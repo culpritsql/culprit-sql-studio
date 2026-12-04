@@ -1,5 +1,6 @@
 //! One cost-share explanation for plan views, brief findings, native exports and portable exports.
-use culprit_model::{PlanNode, PortablePlan as Plan, format, t};
+use culprit_model::plan::{PlanNode, PortablePlan as Plan};
+use culprit_model::{format, t};
 
 use crate::insights::{CheapPlanRuns, PlanInput, PlanRunContext, PlanRunTimes, cheap_plan_runs_with_context};
 

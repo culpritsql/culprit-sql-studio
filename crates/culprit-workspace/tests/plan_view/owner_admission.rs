@@ -4,8 +4,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use culprit_core::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use culprit_core::{
-    Error, ExplainMode, LiveState, Plan, PlanKind, Provider, QueryProgress, Result, ResultSet, Roster, ServerInfo,
-    Snapshot, SnapshotOptions, TimelineSource, signals::telemetry::NativeIdentity,
+    Error, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, Roster, ServerInfo, Snapshot,
+    SnapshotOptions, TimelineSource, telemetry::NativeIdentity,
 };
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 
@@ -126,13 +126,15 @@ fn postgres_wire_plan(depth: usize) -> Plan {
     let leaf = r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12,"Plan Rows":100}"#;
     let end = "]}".repeat(depth - 1);
     let wire = format!(r#"[{{"Plan":{branch}{leaf}{end}}}]"#);
-    let plan = crate::fixture_admission::parse_plan_fixture(&wire).unwrap();
-    let mut plan = plan;
-    plan.edit_portable(|plan| {
-        plan.statement = Some("SELECT id FROM orders".into());
-        Ok(())
-    })
+    let wire = serde_json::from_str(&wire).unwrap();
+    let parsed = culprit_postgres_portable::plan::from_value(
+        &wire,
+        culprit_core::PlanKind::Estimated,
+        Some("SELECT id FROM orders"),
+        None,
+    )
     .unwrap();
+    let plan = Plan::new(parsed.plan).unwrap();
     assert_eq!(plan.depth(), depth);
     plan
 }
@@ -157,7 +159,7 @@ async fn postgres_wire_plans_keep_their_full_explain_and_progress_views() {
         let progress = scoped.query_progress("sample", "42", true).await.unwrap().plan.unwrap();
         assert_eq!(progress.depth(), depth);
         let mut saved = plan;
-        let view = culprit_plans::view::present_progress_plan_in(crate::fixture_admission::admit_plan(&saved));
+        let view = culprit_plans::view::present_progress_plan_in(crate::plan_boundary::portable_input(&saved));
         saved
             .edit_portable(|plan| {
                 plan.view = Some(view);
@@ -280,7 +282,11 @@ async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
 
     let root_only = || culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let foreign = crate::fixture_admission::plan_with_owner(&second, engine_ids::YUGABYTE);
+    let foreign = crate::fixture_admission::parse_native_plan_fixture(
+        r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"customers","Plan Rows":1,"Total Cost":3}}]"#,
+        engine_ids::YUGABYTE,
+    )
+    .unwrap();
     let scoped = workspace(dir.path(), root_only(), PlanSource { first: first.clone(), second: Some(foreign) }, input);
     let expected = culprit_core::Error::from(root_only().resolve(&engine_ids::YUGABYTE).unwrap_err());
     let refused = scoped.changes("sample", &request).await.unwrap_err();

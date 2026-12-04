@@ -41,7 +41,7 @@ fn payload(raw: &str) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(raw.as_bytes())),
-        payload: DefinitionPayload::plan_in(raw, mssql_payload_owner.plan_policy()),
+        payload: culprit_core::telemetry::plan_in(raw, mssql_payload_owner.plan_policy()),
     }
 }
 
@@ -594,7 +594,7 @@ async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_inde
     native.definition.id = native.definition.identity.definition_id(&source).unwrap();
     native.definition.query_definition_id = None;
     native.definition.native_properties = [("cache".into(), native_source.into())].into();
-    native.definition.plan = DefinitionPayload::plan_in(
+    native.definition.plan = culprit_core::telemetry::plan_in(
         include_str!("../../../providers/culprit-yugabyte/tests/data/qpm.json"),
         yugabyte_payload_owner.plan_policy(),
     );

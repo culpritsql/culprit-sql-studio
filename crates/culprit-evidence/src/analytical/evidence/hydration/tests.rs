@@ -196,7 +196,7 @@ fn two_streams() -> (CollectionDescription, Vec<TelemetryRecord>) {
     query.source_text_bytes = Some(sql.len().to_string());
     query.sql = DefinitionPayload::sql_with_grammar(&sql, roster.require(&source.target.engine()).unwrap().grammar());
     let TelemetryRecord::PlanDefinition(plan) = &mut records[1] else { panic!() };
-    plan.plan = DefinitionPayload::plan_in(
+    plan.plan = culprit_core::telemetry::plan_in(
         &serde_json::json!({"Plan":{"Node Type":"Seq Scan","Relation Name":"native_table","Output":columns}})
             .to_string(),
         roster.require(&source.target.engine()).unwrap().plan_policy(),

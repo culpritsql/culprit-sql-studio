@@ -218,10 +218,6 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
     portable
 }
 
-pub fn redact_parameter_context_in(context: &mut culprit_model::plan_facts::PlanParameterContext, policy: PlanPolicy) {
-    redact_parameter_context_for(context, policy.into());
-}
-
 fn redact_parameter_context_for(context: &mut culprit_model::plan_facts::PlanParameterContext, policy: PlanRedaction) {
     for parameter in &mut context.parameters {
         let name = parameter
@@ -237,12 +233,9 @@ fn redact_parameter_context_for(context: &mut culprit_model::plan_facts::PlanPar
         let original_type = parameter.data_type.take();
         let data_type = original_type
             .as_deref()
-            .and_then(|data_type| {
-                if policy.redact_parameter_type_schema {
-                    Some(strip_parts(&redact_plan_text(data_type, policy), 1))
-                } else {
-                    Some(redact_plan_text(data_type, policy))
-                }
+            .map(|data_type| {
+                let redacted = redact_plan_text(data_type, policy);
+                if policy.redact_parameter_type_schema { strip_parts(&redacted, 1) } else { redacted }
             })
             .filter(|data_type| culprit_model::plan_facts::parameter_type_is_valid(data_type));
         if data_type != original_type {

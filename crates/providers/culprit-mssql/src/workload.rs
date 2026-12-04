@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use culprit_core::{Coverage, PlanVariant, QueryStat, SnapshotOptions, StatementTemporaryWork, WaitStat, Workload};
+use culprit_core::{
+    BuiltinPlanExt, Coverage, PlanVariant, QueryStat, SnapshotOptions, StatementTemporaryWork, WaitStat, Workload,
+};
 
 use crate::query_store::waits;
 use crate::read::NativeRead;

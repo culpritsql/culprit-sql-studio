@@ -114,7 +114,7 @@ impl Workspace {
             sources[1].map(|source| connections.optional_saved_route(&source.connection)).transpose()?.flatten()
         };
         let load = |source: &PlanComparisonSource, route: Option<&SavedRoute>| {
-            self.report_service().comparison_snapshot(&source.connection, &source.report_id, route)
+            self.report_service().comparison_snapshot(&source.connection, &source.report_id, route, Some(source))
         };
         let mut first = sources[0].map(|source| load(source, a_route.as_ref())).transpose()?;
         let same_report =
@@ -509,9 +509,7 @@ fn required_comparison_row<'a>(
     snapshot: &'a culprit_core::Snapshot,
     source: &PlanComparisonSource,
 ) -> Result<&'a culprit_core::model::QueryStat> {
-    comparison_row(snapshot, source).ok_or_else(|| {
-        Error::not_found(t!("engine.execution.no_query", query = &source.query_id, name = &source.connection))
-    })
+    comparison_row(snapshot, source).ok_or_else(|| comparison_query_missing(source))
 }
 
 fn required_comparison_plan<'a>(
@@ -519,19 +517,40 @@ fn required_comparison_plan<'a>(
     source: &PlanComparisonSource,
 ) -> Result<&'a Plan> {
     let row = required_comparison_row(snapshot, source)?;
-    selected_comparison_plan(row, source.plan_id.as_deref()).ok_or_else(|| match &source.plan_id {
+    selected_comparison_plan(row, source.plan_id.as_deref()).ok_or_else(|| comparison_plan_missing(source))
+}
+
+pub(crate) fn comparison_query_missing(source: &PlanComparisonSource) -> Error {
+    Error::not_found(t!("engine.execution.no_query", query = &source.query_id, name = &source.connection))
+}
+
+pub(crate) fn comparison_plan_missing(source: &PlanComparisonSource) -> Error {
+    match &source.plan_id {
         Some(id) => Error::not_found(t!("engine.execution.no_stored_plan", plan = id, query = &source.query_id)),
         None => culprit_core::EngineRefusal::InvalidSource.into(),
-    })
+    }
 }
 
 fn selected_comparison_plan<'a>(row: &'a culprit_core::model::QueryStat, plan_id: Option<&str>) -> Option<&'a Plan> {
-    let Some(id) = plan_id else { return row.plan.as_ref() };
-    row.plan_history
+    let retained = row
+        .plan_history
         .as_ref()
-        .filter(|history| history.captured_plan_id.as_deref() == Some(id))
-        .and_then(|history| history.captured_plan.as_ref())
-        .or_else(|| row.plan_id.as_deref().filter(|current| *current == id).and(row.plan.as_ref()))
+        .and_then(|history| history.captured_plan_id.as_deref().zip(history.captured_plan.as_ref()));
+    select_comparison_plan(plan_id, row.plan.as_ref(), row.plan_id.as_deref(), retained)
+}
+
+/// Select the same body during wire preflight and after typed decoding.
+pub(crate) fn select_comparison_plan<'a, T: ?Sized>(
+    requested: Option<&str>,
+    current: Option<&'a T>,
+    current_id: Option<&str>,
+    retained: Option<(&str, &'a T)>,
+) -> Option<&'a T> {
+    let Some(id) = requested else { return current };
+    retained
+        .filter(|(candidate, _)| *candidate == id)
+        .map(|(_, plan)| plan)
+        .or_else(|| current_id.filter(|candidate| *candidate == id).and(current))
 }
 
 // The desktop strips raw text. Check that the selected report still has the expected portable body;
@@ -676,8 +695,10 @@ mod context_tests {
             let bad_before = workspace.plan_view(&unrelated).unwrap();
             let valid = workspace.plan_view(&before).unwrap();
             assert!(workspace.diff_plans_in(bad_before, "Before", valid, "After", [Some(&source), None]).is_err());
-            let snapshot =
-                workspace.report_service().comparison_snapshot(&source.connection, &source.report_id, None).unwrap();
+            let snapshot = workspace
+                .report_service()
+                .comparison_snapshot(&source.connection, &source.report_id, None, None)
+                .unwrap();
             let acquired = required_comparison_plan(&snapshot, &source).unwrap();
             // The report writer omits the derived plan view. Every retained field is still present.
             let mut retained = before.clone();
@@ -777,17 +798,17 @@ mod context_tests {
 
             let snapshot = workspace
                 .report_service()
-                .comparison_snapshot(&source_a.connection, &source_a.report_id, None)
+                .comparison_snapshot(&source_a.connection, &source_a.report_id, None, None)
                 .unwrap();
             let checked = crate::resolve_snapshot(&snapshot, workspace.roster()).unwrap();
             let plan = comparison_row(&snapshot, &source_a).unwrap().plan.as_ref().unwrap();
             let recorded = workspace.plan_view(plan).unwrap();
-            let catalog = CompareCatalog::from_snapshot(recorded, checked).unwrap();
+            let catalog = culprit_checks::plan_catalog::compare_catalog_in(recorded, checked).unwrap();
             let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
             let refusal = crate::plan_io::compare(
                 (recorded.wire(), "Before"),
                 (b_view.wire(), "After"),
-                CompareCatalogs::new(Some(catalog), Some(catalog)),
+                CompareCatalogs::new(Some(catalog.clone()), Some(catalog)),
                 workspace.roster(),
             )
             .unwrap_err();
@@ -846,7 +867,7 @@ mod context_tests {
                 };
                 let snapshot = workspace
                     .report_service()
-                    .comparison_snapshot(&connection, &source.report_id, Some(&route))
+                    .comparison_snapshot(&connection, &source.report_id, Some(&route), None)
                     .unwrap();
                 SelectedPlanComparison {
                     route: route.clone(),
@@ -995,7 +1016,7 @@ mod context_tests {
                         let actual = culprit_plans::export::export_diff_in(
                             (a.wire(), "Before"),
                             (b.wire(), "After"),
-                            catalogs,
+                            catalogs.clone(),
                             format,
                             &safe,
                             "2026-10-01T00:00:00Z",
@@ -1062,7 +1083,7 @@ mod context_tests {
                         let file = culprit_plans::export::export_diff_in(
                             (a.wire(), "Before"),
                             (b.wire(), "After"),
-                            catalogs,
+                            catalogs.clone(),
                             format,
                             &ExportOptions::default(),
                             "2026-10-01T00:00:00Z",
@@ -1112,19 +1133,21 @@ mod context_tests {
         assert!(workspace.latest_report(&report.snapshot.connection, None).is_err());
         let snapshot = workspace
             .report_service()
-            .comparison_snapshot(&report.snapshot.connection, &report.snapshot.id, None)
+            .comparison_snapshot(&report.snapshot.connection, &report.snapshot.id, None, None)
             .unwrap();
         assert_eq!(snapshot.taken_at, report.snapshot.taken_at);
         assert_eq!(
             serde_json::to_value(snapshot.statistics).unwrap(),
             serde_json::to_value(&report.snapshot.statistics).unwrap()
         );
-        assert!(workspace.report_service().comparison_snapshot(&report.snapshot.connection, "missing", None).is_err());
+        assert!(
+            workspace.report_service().comparison_snapshot(&report.snapshot.connection, "missing", None, None).is_err()
+        );
         std::fs::write(&path, "not a report").unwrap();
         assert!(
             workspace
                 .report_service()
-                .comparison_snapshot(&report.snapshot.connection, &report.snapshot.id, None)
+                .comparison_snapshot(&report.snapshot.connection, &report.snapshot.id, None, None)
                 .is_err()
         );
         std::fs::remove_dir_all(dir).unwrap();

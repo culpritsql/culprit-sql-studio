@@ -44,7 +44,7 @@ pub(crate) fn decode(
     let id = identity.definition_id(source)?;
     let bytes = row.text("plan_bytes").map(|value| value.parse::<u64>().map_err(|_| invalid())).transpose()?;
     let plan = match row.text("plan") {
-        Some(plan) if plan.len() <= maximum_bytes => DefinitionPayload::plan_in(&plan, policy),
+        Some(plan) if plan.len() <= maximum_bytes => culprit_core::telemetry::plan_in(&plan, policy),
         Some(_) => return Err(invalid()),
         None => DefinitionPayload::Unavailable {
             reason: if bytes.is_some_and(|bytes| bytes > maximum_bytes as u64) {

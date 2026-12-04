@@ -3,7 +3,8 @@ use super::markdown::{change_word, rows_column};
 use super::svg::{Mark, escape, heat_class};
 use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, kind_label, node_label, rows_text, where_};
 use crate::{ChangeKind, PlanDiff, ScenarioKind};
-use culprit_model::{PlanNode, PortablePlan as Plan, format, t};
+use culprit_model::plan::{PlanNode, PortablePlan as Plan};
+use culprit_model::{format, t};
 use std::collections::HashMap;
 use std::fmt::Write;
 

@@ -3131,7 +3131,13 @@
                           "self_cost": 83.0178672,
                           "subtree_cost": 83.0178672,
                           "table_rows": null,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "shop",
+                              "relation": "orders"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -3487,7 +3493,14 @@
                   "self_cost": 2.15041973,
                   "subtree_cost": 2.15041973,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "orders"
+                    },
+                    "index": "ix_orders_status_created"
+                  }
                 }
               ],
               "detail": null,
@@ -3748,7 +3761,13 @@
                       "self_cost": 83.0178672,
                       "subtree_cost": 83.0178672,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "shop",
+                          "relation": "orders"
+                        }
+                      }
                     }
                   ],
                   "detail": "o.total desc",
@@ -4103,7 +4122,14 @@
                       "self_cost": 0.00708384,
                       "subtree_cost": 0.00708384,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "shop",
+                          "relation": "orders"
+                        },
+                        "index": "fk_orders_customer"
+                      }
                     }
                   ],
                   "detail": "orders.created_at desc",
@@ -4413,7 +4439,14 @@
                       "self_cost": 0.00345856,
                       "subtree_cost": 0.00345856,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "shop",
+                          "relation": "order_items"
+                        },
+                        "index": "fk_items_order"
+                      }
                     },
                     {
                       "act_executions": null,
@@ -4471,7 +4504,14 @@
                       "self_cost": 0.00171364,
                       "subtree_cost": 0.00171364,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "shop",
+                          "relation": "products"
+                        },
+                        "index": "PRIMARY"
+                      }
                     }
                   ],
                   "detail": null,

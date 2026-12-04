@@ -1401,6 +1401,21 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             BOUNDARIES.verify_semantic_boundaries(self.root)
 
+    def test_ui_engine_switch_allows_only_the_pinned_native_payload_projection(self):
+        path = "packages/culprit-plan-viewer/src/PlanSurface.tsx"
+        projection = 'const metrics = plan.native?.engine === "yugabyte" ? plan.native.facts.docdb : undefined;'
+        self.write(path, projection)
+        with redirect_stdout(StringIO()):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+        for extra in (projection, 'const engine = plan.engine === "yugabyte";'):
+            self.write(path, f"{projection}\n{extra}")
+            with self.assertRaisesRegex(RuntimeError, r"PlanSurface.tsx:2.*engine === switch"):
+                BOUNDARIES.verify_semantic_boundaries(self.root)
+        self.write(path, "")
+        self.write("packages/culprit-plan-viewer/src/Other.tsx", projection)
+        with self.assertRaisesRegex(RuntimeError, "Other.tsx:1.*engine === switch"):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+
     def test_ui_engine_switch_still_refuses_other_literals(self):
         for expression in ("engine === 'postgres'", 'engine !== "mssql"', "engine === 'stringent'"):
             with self.subTest(expression=expression):
@@ -2698,7 +2713,8 @@ class SemanticBoundaryTests(unittest.TestCase):
             generated = model / "i18n/mod.rs"
             generated.parent.mkdir(parents=True)
             generated.write_text('include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));\n')
-            (model / "plan.rs").write_text('const STACK: usize = include!("plan/decode_stack_mib.txt");\n')
+            (model / "plan").mkdir()
+            (model / "plan/mod.rs").write_text('const STACK: usize = include!("decode_stack_mib.txt");\n')
             consumer = root / "crates/consumer/src/lib.rs"
             consumer.parent.mkdir(parents=True)
             consumer.write_text(

@@ -175,7 +175,8 @@ pub fn current_execution_profile_result(
     };
     *observed_from = "2020-01-01T12:00:03.25Z".into();
     *observed_until = "2020-01-01T12:00:03.65Z".into();
-    *plan = DefinitionPayload::plan_in(XML, roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy());
+    *plan =
+        culprit_core::telemetry::plan_in(XML, roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy());
     let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
     let operators = MssqlExecutionOperators::Observed {
         context: cache.clone(),

@@ -3539,7 +3539,13 @@
                           "self_cost": 50940.2,
                           "subtree_cost": 50940.2,
                           "table_rows": null,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "shop",
+                              "relation": "orders"
+                            }
+                          }
                         }
                       ],
                       "detail": "using temporary table",
@@ -4086,7 +4092,13 @@
                       "self_cost": 50940.2,
                       "subtree_cost": 50940.2,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "shop",
+                          "relation": "orders"
+                        }
+                      }
                     }
                   ],
                   "detail": "using filesort",
@@ -4601,7 +4613,14 @@
                   "self_cost": 6088.66,
                   "subtree_cost": 6088.66,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "orders"
+                    },
+                    "index": "ix_orders_status_created"
+                  }
                 }
               ],
               "detail": null,
@@ -5167,7 +5186,14 @@
                   "self_cost": 0.1,
                   "subtree_cost": 0.1,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "products"
+                    },
+                    "index": "PRIMARY"
+                  }
                 }
               ],
               "detail": null,
@@ -5782,7 +5808,14 @@
                       "self_cost": 2.14,
                       "subtree_cost": 2.14,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "shop",
+                          "relation": "orders"
+                        },
+                        "index": "fk_orders_customer"
+                      }
                     }
                   ],
                   "detail": "using filesort",
@@ -6322,7 +6355,14 @@
                       "self_cost": 2.2,
                       "subtree_cost": 2.2,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "shop",
+                          "relation": "order_items"
+                        },
+                        "index": "fk_items_order"
+                      }
                     },
                     {
                       "act_executions": null,
@@ -6385,7 +6425,14 @@
                       "self_cost": 2.16,
                       "subtree_cost": 2.16,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "shop",
+                          "relation": "products"
+                        },
+                        "index": "PRIMARY"
+                      }
                     }
                   ],
                   "detail": null,
@@ -6949,7 +6996,14 @@
                   "self_cost": 0.1,
                   "subtree_cost": 0.1,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "orders"
+                    },
+                    "index": "PRIMARY"
+                  }
                 }
               ],
               "detail": null,
@@ -7559,7 +7613,14 @@
                   "self_cost": 7859.91,
                   "subtree_cost": 7859.91,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "order_items"
+                    },
+                    "index": "PRIMARY"
+                  }
                 }
               ],
               "detail": null,

@@ -19,7 +19,7 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
         ))
         .unwrap()
         .items;
-    let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+    let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
     assert_eq!(
         concern.fix,
         format!(

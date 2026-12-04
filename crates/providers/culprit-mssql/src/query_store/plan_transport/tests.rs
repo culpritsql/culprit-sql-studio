@@ -49,8 +49,10 @@ fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across
         assert_eq!(value_bytes(&old), value_bytes(&restored));
         let plan = Payload::read(&restored, Some(n), n).unwrap();
         assert_eq!(plan.text(), Some(xml.as_str()));
-        let archived =
-            DefinitionPayload::plan_in(plan.text().unwrap(), roster.require(&engine_ids::MSSQL).unwrap().plan_policy());
+        let archived = culprit_core::telemetry::plan_in(
+            plan.text().unwrap(),
+            roster.require(&engine_ids::MSSQL).unwrap().plan_policy(),
+        );
         // The historical Showplan redactor masks the two SQL strings and copies the
         // surrounding markup and spaces verbatim. The digests are of those expected UTF-8 bytes.
         let expected = format!(

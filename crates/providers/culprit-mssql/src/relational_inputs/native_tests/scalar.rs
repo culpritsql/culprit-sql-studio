@@ -66,7 +66,7 @@ fn assert_context(run: &RecordedRun, expected: ParameterValues) {
         .unwrap()
         .items
         .iter()
-        .filter(|insight| insight.rule == "parameter-context")
+        .filter(|insight| insight.rule.as_str() == "parameter-context")
     {
         assert_eq!(insight.severity, Severity::Low);
         assert_eq!(insight.impact, 0.0);
@@ -205,7 +205,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
         .unwrap()
         .items
         .into_iter()
-        .find(|insight| insight.rule == "key-lookups")
+        .find(|insight| insight.rule.as_str() == "key-lookups")
         .unwrap();
     let mut ordinary = affected.plan.clone();
     ordinary.facts_mut().parameter_context = None;
@@ -216,7 +216,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
         .unwrap()
         .items
         .into_iter()
-        .find(|insight| insight.rule == "key-lookups")
+        .find(|insight| insight.rule.as_str() == "key-lookups")
         .unwrap();
     assert_eq!(
         public.fix,

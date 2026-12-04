@@ -371,7 +371,7 @@ pub(super) fn qualify_cache_inputs(
     }
     let plan = if left.bodies.plan.text() == right.bodies.plan.text() {
         match left.bodies.plan {
-            Payload::Text(raw) => DefinitionPayload::plan_in(&raw, engine.plan_policy()),
+            Payload::Text(raw) => culprit_core::telemetry::plan_in(&raw, engine.plan_policy()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
         }
     } else {

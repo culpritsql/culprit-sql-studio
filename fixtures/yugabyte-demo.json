@@ -215,7 +215,13 @@
                       "possible_index_names": [],
                       "estimated_row_bytes": 22
                     },
-                    "children": []
+                    "children": [],
+                    "names": {
+                      "relation": {
+                        "schema": "public",
+                        "relation": "orders"
+                      }
+                    }
                   }
                 ]
               }
@@ -556,7 +562,13 @@
                   "possible_index_names": [],
                   "estimated_row_bytes": 22
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "public",
+                    "relation": "orders"
+                  }
+                }
               }
             ]
           },
@@ -858,7 +870,13 @@
                   "possible_index_names": [],
                   "estimated_row_bytes": 0
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "public",
+                    "relation": "orders"
+                  }
+                }
               }
             ]
           },
@@ -1167,7 +1185,13 @@
                   "possible_index_names": [],
                   "estimated_row_bytes": 12
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "public",
+                    "relation": "orders"
+                  }
+                }
               },
               {
                 "id": 2,
@@ -1250,7 +1274,13 @@
                       "possible_index_names": [],
                       "estimated_row_bytes": 17
                     },
-                    "children": []
+                    "children": [],
+                    "names": {
+                      "relation": {
+                        "schema": "public",
+                        "relation": "customers"
+                      }
+                    }
                   }
                 ]
               }
@@ -1582,7 +1612,14 @@
               "possible_index_names": [],
               "estimated_row_bytes": 13
             },
-            "children": []
+            "children": [],
+            "names": {
+              "relation": {
+                "schema": "public",
+                "relation": "customers"
+              },
+              "index": "customers_pkey"
+            }
           },
           "warnings": [],
           "index_hints": [],

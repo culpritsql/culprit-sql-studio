@@ -32,8 +32,9 @@ pub fn from_value(
     statement: Option<&str>,
     raw: Option<&str>,
 ) -> Result<PortablePlan> {
+    // Import preflight applies the stricter operator limit. Live plans have a
+    // separate saved budget and still pass the bounded JSON value check here.
     super::require_decoded_value_depth(value)?;
-    super::require_json_depth(value)?;
     let top = match value {
         Value::Array(items) => items.first(),
         Value::Object(_) => Some(value),

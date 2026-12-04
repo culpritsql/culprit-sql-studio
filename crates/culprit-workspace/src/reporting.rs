@@ -273,7 +273,7 @@ impl Reports<'_> {
         path: &std::path::Path,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let input = reports::load_analysis_input_in(path, Some(self.roster))?;
+        let input = reports::load_selection_input(path, self.roster)?;
         self.select_from_input(path, input, select)
     }
 
@@ -334,9 +334,19 @@ impl Reports<'_> {
         name: &str,
         report_id: &str,
         route: Option<&crate::connection::SavedRoute>,
+        source: Option<&crate::PlanComparisonSource>,
     ) -> Result<culprit_core::Snapshot> {
         let directory = self.paths.reports_dir(route.map_or(name, |route| route.stored.id.as_str()));
-        let snapshot = reports::decode_snapshot_in(&report_path_at(&directory, name, report_id)?, Some(self.roster))?;
+        let path = report_path_at(&directory, name, report_id)?;
+        let snapshot = match source {
+            Some(source) => reports::decode_comparison_snapshot(
+                &path,
+                self.roster,
+                source,
+                route.map(|route| &route.stored.engine),
+            )?,
+            None => reports::decode_snapshot_in(&path, Some(self.roster))?,
+        };
         if snapshot.id != report_id || route.is_some_and(|route| route.stored.engine != snapshot.server.engine) {
             return Err(EngineRefusal::InvalidSource.into());
         }

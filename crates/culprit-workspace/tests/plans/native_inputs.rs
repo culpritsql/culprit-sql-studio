@@ -266,10 +266,8 @@ fn estimated_and_other_engine_plans_keep_the_ordinary_comparison_without_a_scala
         )
         .unwrap()
     ));
-    let mut other_a = a;
-    let mut other_b = b;
-    other_a.engine = culprit_core::engine_ids::POSTGRES;
-    other_b.engine = culprit_core::engine_ids::POSTGRES;
+    let other_a = parse_plan(&fixture("pg-index.json")).unwrap();
+    let other_b = parse_plan(&fixture("pg-seqscan.json")).unwrap();
     let actual = culprit_workspace::plan_io::compare(
         (admit_plan(&other_a).wire(), "A"),
         (admit_plan(&other_b).wire(), "B"),
@@ -277,7 +275,9 @@ fn estimated_and_other_engine_plans_keep_the_ordinary_comparison_without_a_scala
         fixture_roster(),
     )
     .unwrap();
-    let ordinary = crate::fixture_admission::fixture_plan_diff(&other_a, "A", &other_b, "B");
     assert!(!observed(&actual));
-    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(ordinary).unwrap());
+    assert!(actual.comparable);
+    assert!(!actual.same_shape);
+    assert_eq!((actual.cost_a, actual.cost_b), (Some(15.52), Some(53_813.63)));
+    assert!(actual.changes.iter().any(|change| change.kind == ChangeKind::Access));
 }

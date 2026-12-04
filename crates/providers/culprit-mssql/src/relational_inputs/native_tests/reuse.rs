@@ -168,7 +168,7 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
         .unwrap()
         .items
         .into_iter()
-        .find(|insight| insight.rule == "memory-grant")
+        .find(|insight| insight.rule.as_str() == "memory-grant")
         .expect("the controlled large-to-small reuse must actually retain an oversized native grant");
     assert!(insight.nodes.contains(&input(&reused.plan).id));
     assert!(insight.fix_sql.is_none());
@@ -313,7 +313,7 @@ async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixtu
         .unwrap()
         .items
         .into_iter()
-        .find(|insight| insight.rule == "nested-loops")
+        .find(|insight| insight.rule.as_str() == "nested-loops")
         .expect("the actual wrapped TVP must retain actionable measured repeated-work advice");
     assert!(concern.nodes.contains(&tvp.id));
     assert!(concern.fix_sql.is_none());

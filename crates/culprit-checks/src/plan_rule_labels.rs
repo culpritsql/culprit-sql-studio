@@ -43,5 +43,5 @@ const LABELS: &[(PlanRuleId, i18n::CatalogKey<'static>)] = &[
 ];
 
 pub(crate) fn label(rule: &PlanRuleId) -> String {
-    LABELS.iter().find(|(id, _)| id == rule).map_or_else(|| rule.to_string(), |(_, key)| i18n::t(*key, &[]))
+    LABELS.iter().find(|(id, _)| id == rule).map_or_else(|| rule.to_string(), |(_, key)| i18n::t(key, &[]))
 }

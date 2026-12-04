@@ -95,10 +95,10 @@ fn replaces_tree_atomically_and_rekeys_only_surviving_facts() {
     portable.root.children = vec![child, pruned];
     let full = DocdbMetrics { read_requests: Some(50.0), ..Default::default() };
     let local = |reads| DocdbMetrics { read_requests: Some(reads), ..Default::default() };
-    let native = AnyNativePlan::Yugabyte(YugabytePlanFacts {
+    let native = AnyNativePlan::Yugabyte(Box::new(YugabytePlanFacts {
         docdb: Some(full.clone()),
         nodes: [(2, local(4.0)), (3, local(9.0))].into(),
-    });
+    }));
     let mut plan = Plan::from_parts(portable, Some(native)).unwrap();
     let original = serde_json::to_vec(&plan).unwrap();
     let mut replacement = plan.root.clone();
@@ -149,8 +149,10 @@ fn typed_names_and_native_counters_survive_redaction_and_reopen() {
         lob_read_aheads: Some("0".into()),
         issues: Vec::new(),
     };
-    let native =
-        AnyNativePlan::Mssql(MssqlPlanFacts { page_server_io: [(1, io.clone())].into(), ..Default::default() });
+    let native = AnyNativePlan::Mssql(Box::new(MssqlPlanFacts {
+        page_server_io: [(1, io.clone())].into(),
+        ..Default::default()
+    }));
     let original = Plan::from_parts(portable, Some(native)).unwrap();
     let view = crate::engines::PlanView::resolve(&original, &roster).unwrap();
     let redacted = crate::redact::redact_plan_in(view);

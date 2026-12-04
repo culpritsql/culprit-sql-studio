@@ -337,7 +337,7 @@ pub(super) fn is_original_indexed_view(cx: &Cx<'_>, draft: &Draft) -> bool {
         return owners.peek().is_some()
             && owners.all(|node| node.facts().relation_kind == Some(culprit_model::PlanRelationKind::IndexedView));
     }
-    draft.nodes.first().and_then(|id| cx.node(*id)).is_some_and(|primary| original_indexed_view_input(primary))
+    draft.nodes.first().and_then(|id| cx.node(*id)).is_some_and(original_indexed_view_input)
 }
 
 pub(super) fn same_original_subject(

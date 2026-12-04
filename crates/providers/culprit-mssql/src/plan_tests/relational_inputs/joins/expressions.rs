@@ -35,7 +35,7 @@ fn a_native_count_aggregate_preserves_qualified_consumed_filtered_and_final_outp
         ))
         .unwrap()
         .items;
-    let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+    let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
     assert!(concern.detail.contains(&completed_counts()));
     assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.root_output", actual = "1")));
     assert!(concern.fix_sql.is_none());
@@ -63,7 +63,7 @@ fn reported_runtime_rows_and_a_completed_scan_do_not_supply_missing_serial_ances
             ))
             .unwrap()
             .items;
-        let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+        let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
         assert!(!concern.detail.contains(&completed_counts()));
         assert!(concern.detail.contains(&culprit_core::t!(
             "insight.relational_input.access_counts",

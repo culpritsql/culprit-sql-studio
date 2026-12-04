@@ -1,9 +1,9 @@
 use culprit_core::engines::ids;
 
-use super::super::plans::detect;
 use crate::fixture_admission::{
     parse_native_plan_fixture as parse_retained_fixture, parse_plan_fixture as parse_fixture_plan,
 };
+use crate::plans::detect;
 
 fn portable_plan() -> String {
     serde_json::to_string(&parse_fixture_plan(SHOWPLAN).unwrap()).unwrap()

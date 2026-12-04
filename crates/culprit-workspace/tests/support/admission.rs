@@ -1,3 +1,4 @@
+use culprit_plans::PlanReadError;
 use std::sync::OnceLock;
 
 use culprit_core::{
@@ -37,7 +38,7 @@ pub(crate) fn fixture_plan_diff(
     after: &Plan,
     after_name: &str,
 ) -> culprit_plans::PlanDiff {
-    culprit_workspace::plan_io::compare(
+    crate::plan_io::compare(
         (admit_plan(before).wire(), before_name),
         (admit_plan(after).wire(), after_name),
         culprit_plans::CompareCatalogs::default(),
@@ -59,7 +60,7 @@ pub(crate) fn fixture_plan_file(
         format,
         options,
         exported_at,
-        culprit_workspace::plan_io::scope(crate::support::fixture_roster()),
+        crate::plan_io::scope(fixture_roster()),
     )
 }
 
@@ -77,12 +78,12 @@ pub(crate) fn fixture_diff_file(
         format,
         options,
         exported_at,
-        culprit_workspace::plan_io::scope(fixture_roster()),
+        crate::plan_io::scope(fixture_roster()),
     )
 }
 
 pub(crate) fn parse_plan_fixture(text: &str) -> culprit_core::Result<Plan> {
-    culprit_workspace::plan_io::read(text, fixture_roster()).map_err(PlanReadError::into_error)
+    crate::plan_io::read(text, fixture_roster()).map_err(PlanReadError::into_error)
 }
 
 pub(crate) fn parse_native_plan_fixture(text: &str, engine: EngineId) -> culprit_core::Result<Plan> {
@@ -90,12 +91,13 @@ pub(crate) fn parse_native_plan_fixture(text: &str, engine: EngineId) -> culprit
         text,
         culprit_plans::PlanSource::Retained(&(fixture_engine(engine)).id()),
         false,
-        culprit_workspace::plan_io::scope(fixture_roster()),
+        crate::plan_io::scope(fixture_roster()),
         |_, _| {},
     )
     .map_err(PlanReadError::into_error)
 }
 
+/// Rebind a synthetic portable fixture whose fields are valid for either owner.
 #[cfg(test)]
 pub(crate) fn plan_with_owner(plan: &Plan, engine: EngineId) -> Plan {
     let mut portable = plan.portable().clone();

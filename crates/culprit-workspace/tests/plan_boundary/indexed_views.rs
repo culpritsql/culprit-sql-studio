@@ -1,31 +1,39 @@
-use culprit_core::engines::ids;
+use culprit_core::{PortablePlanRule, engines::ids};
+use culprit_mssql_portable::plan::MssqlPlanRule;
 
 use super::*;
+
+fn owner_insights(plan: &Plan) -> Vec<culprit_core::PlanInsight> {
+    let view = crate::fixture_admission::admit_plan(plan);
+    let input = culprit_checks::plan_presentation::PlanInput::from_view(view);
+    culprit_checks::plan_presentation::insights_in(input).unwrap().items
+}
+
+fn edit(plan: &mut Plan, update: impl FnOnce(&mut PortablePlan)) {
+    plan.edit_portable(|plan| {
+        update(plan);
+        Ok(())
+    })
+    .unwrap();
+}
 #[test]
 fn original_view_kind_withholds_table_index_advice_but_keeps_raw_work() {
     let scan = filtered_scan(1, "Clustered Index Scan", "reporting.Revenue", "customer_id = 42");
     let mut original = plan(ids::MSSQL, scan);
-    super::edit(&mut original, |original| original.kind = PlanKind::Actual);
-    assert!(
-        insights_in(crate::fixture_plan_input(&original))
-            .iter()
-            .any(|item| item.rule == PortablePlanRule::ScanFilter.id())
-    );
-    super::edit(&mut original, |original| {
+    edit(&mut original, |original| original.kind = PlanKind::Actual);
+    assert!(owner_insights(&original).iter().any(|item| item.rule == PortablePlanRule::ScanFilter.id()));
+    edit(&mut original, |original| {
         original.root.facts_mut().relation_kind = Some(culprit_core::plan::PlanRelationKind::IndexedView)
     });
-    assert!(!insights_in(crate::fixture_plan_input(&original)).iter().any(|item| item.area == InsightArea::Index));
+    assert!(!owner_insights(&original).iter().any(|item| item.area == InsightArea::Index));
     assert_eq!(original.root.rows_read, Some(100_000.0));
     assert_eq!(original.root.act_rows, Some(10.0));
     let restored: Plan = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
-    assert!(!insights_in(crate::fixture_plan_input(&restored)).iter().any(|item| item.area == InsightArea::Index));
-    super::edit(&mut original, |original| original.engine = ids::POSTGRES);
-    assert!(
-        insights_in(crate::fixture_plan_input(&original))
-            .iter()
-            .any(|item| item.rule == PortablePlanRule::ScanFilter.id()),
-        "vendor facts cannot alter other-provider advice"
-    );
+    assert!(!owner_insights(&restored).iter().any(|item| item.area == InsightArea::Index));
+    let mut postgres = crate::fixture_admission::plan_with_owner(&restored, ids::POSTGRES);
+    assert!(!owner_insights(&postgres).iter().any(|item| item.area == InsightArea::Index));
+    edit(&mut postgres, |plan| plan.root.facts_mut().relation_kind = None);
+    assert!(owner_insights(&postgres).iter().any(|item| item.rule == PortablePlanRule::ScanFilter.id()));
 }
 #[test]
 fn another_original_schema_or_join_branch_cannot_lend_the_view_kind_to_a_table() {
@@ -35,26 +43,26 @@ fn another_original_schema_or_join_branch_cannot_lend_the_view_kind_to_a_table()
     let mut join = node(0, "Nested Loops", NodeKind::Join);
     join.children = vec![table, view];
     let mut original = plan(ids::MSSQL, join);
-    super::edit(&mut original, |original| original.kind = PlanKind::Actual);
-    let found = insights_in(crate::fixture_plan_input(&original));
+    edit(&mut original, |original| original.kind = PlanKind::Actual);
+    let found = owner_insights(&original);
     assert!(found.iter().any(|item| item.rule == PortablePlanRule::ScanFilter.id() && item.nodes.first() == Some(&1)));
     assert!(!found.iter().any(|item| item.rule == PortablePlanRule::ScanFilter.id() && item.nodes.first() == Some(&2)));
-    super::edit(&mut original, |original| {
+    edit(&mut original, |original| {
         original.index_hints.push(culprit_core::PlanIndexHint {
-            target: crate::plan_fixture::relation("dbo.Revenue"),
+            target: Some(relation("dbo", "Revenue")),
             equality: vec![culprit_core::SqlIdent::new("customer_id").unwrap()],
             inequality: vec![],
             include: vec![],
             impact_pct: 90.0,
         })
     });
-    let found = insights_in(crate::fixture_plan_input(&original));
+    let found = owner_insights(&original);
     let hint = found
         .iter()
         .find(|item| item.rule == MssqlPlanRule::MissingIndexHint.id())
         .expect("the table request remains independent");
     assert_eq!(hint.nodes, vec![1]);
-    assert_eq!(hint.index_hint.as_ref().unwrap().target, crate::plan_fixture::relation("dbo.Revenue"));
+    assert_eq!(hint.index_hint.as_ref().unwrap().target, Some(relation("dbo", "Revenue")));
 }
 
 #[test]
@@ -70,15 +78,14 @@ fn an_objectless_spool_keeps_its_actual_original_subject_without_borrowing_a_sib
     spool.seek_predicate = Some("customer_id = 42".into());
     spool.children = vec![input];
     let original = plan(ids::MSSQL, spool);
-    assert!(
-        insights_in(crate::fixture_plan_input(&original))
-            .iter()
-            .any(|item| item.rule == MssqlPlanRule::EagerSpool.id())
-    );
+    assert!(owner_insights(&original).iter().any(|item| item.rule == MssqlPlanRule::EagerSpool.id()));
     let mut other = original.clone();
-    super::edit(&mut other, |other| other.root.children[0].children = vec![view, table]);
+    let mut root = other.root.clone();
+    root.children[0].children = vec![view, table];
+    let ids = other.nodes().into_iter().map(|node| (node.id, node.id)).collect();
+    other.replace_tree(root, &ids).unwrap();
     assert!(
-        !insights_in(crate::fixture_plan_input(&other)).iter().any(|item| item.rule == MssqlPlanRule::EagerSpool.id()),
+        !owner_insights(&other).iter().any(|item| item.rule == MssqlPlanRule::EagerSpool.id()),
         "the actual selected view subject gets no table-index DDL; unrelated table input is not a replacement owner"
     );
 }

@@ -8,7 +8,7 @@ use culprit_model::plan::{INDEX_KEEPS_AT_MOST, NodeKind, PlanNode, PortablePlan 
 use culprit_model::sql::{balanced_parens as balanced, identifier_parts, split_top_level_and as top_level_and};
 use culprit_model::t;
 
-use super::{ConversionEvidence, Cx, MANY_ROWS, column_leaf, conditions, rows_read};
+use super::{ConversionEvidence, Cx, MANY_ROWS, conditions, rows_read};
 
 const NOT_COLUMNS: &[&str] = &[
     "and",

@@ -43,6 +43,8 @@ BROWSER_CATALOG_RAW = {
         "Self::Catalog", "Self::Catalog", "Self::catalog(pair)", "Self::Catalog", "super::t(borrow_catalog_key(key))",
     ),
     # Rules and variants selected from checked catalog_key! literals.
+    "crates/culprit-model/src/plan_leaves.rs": ("i18n::t(key)", "i18n::t(key)"),
+    "crates/culprit-plans/src/lib.rs": ("i18n::t(codec.label)",),
     "crates/culprit-plans/src/insights/mod.rs": ("i18n::t(key)",),
     "crates/culprit-plans/src/insights/parallelism.rs": ("i18n::t(message)",),
     "crates/culprit-plans/src/plan_diff.rs": ("i18n::t(key)", "i18n::t(key)"),

@@ -30,6 +30,7 @@ const MAX_HEADLINES: usize = 3;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum ChangeKind {
     /// The same table is read a different way (Index Seek → Index Scan, another index).
     Access,
@@ -48,6 +49,7 @@ pub enum ChangeKind {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct PlanChange {
     pub kind: ChangeKind,
     /// Node id in plan A, when the change involves a node there.
@@ -62,6 +64,7 @@ pub struct PlanChange {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct NodeMatch {
     pub a: u32,
     pub b: u32,
@@ -70,6 +73,7 @@ pub struct NodeMatch {
 /// Operators that do the same thing in both plans: the same step on the same table and index, connected to each other.
 /// Diagrams tint each region alike on both sides, the way SSMS highlights similar operations.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct PlanRegion {
     pub a: Vec<u32>,
     pub b: Vec<u32>,
@@ -112,12 +116,13 @@ pub struct PlanDiff {
 /// Result of comparing a statement's current estimated plan against a hypothetical plan with one or more virtual
 /// indexes (`CREATE INDEX ...`) in planner memory (`hypopg`).
 #[derive(Serialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 #[ts(concrete(F = NoNativePlanFacts))]
 #[serde(bound(serialize = "F: NativePlanFacts"))]
 pub struct HypotheticalIndexVerification<F: NativePlanFacts> {
-    #[ts(type = "Plan")]
+    #[ts(as = "PlanWire<NoNativePlanFacts>")]
     baseline: PlanWire<F>,
-    #[ts(type = "Plan")]
+    #[ts(as = "PlanWire<NoNativePlanFacts>")]
     hypothetical: PlanWire<F>,
     #[engine_owners(ignore = "comparison projects the two plans already visited above")]
     diff: PlanDiff,

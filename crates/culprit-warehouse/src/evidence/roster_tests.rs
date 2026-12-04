@@ -593,5 +593,5 @@ fn fixture_native_plan(text: &str, engine: culprit_core::EngineId) -> culprit_co
         culprit_checks::plan_presentation::scope(&roster),
         |_, _| {},
     )
-    .map_err(PlanReadError::into_error)
+    .map_err(culprit_plans::PlanReadError::into_error)
 }

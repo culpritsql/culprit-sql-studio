@@ -856,7 +856,7 @@ impl CulpritMcp {
                         plan?
                     }
                 };
-                view::plan_insights_in(self.ws.plan_view(&plan)?)
+                Ok(view::plan_insights_in(self.ws.plan_view(&plan)?)?)
             }),
             "last_actual_plan" => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
@@ -933,7 +933,7 @@ impl CulpritMcp {
                     admitted.statement(self.roster().require(&source.engine())?, &a.sql, &indexes, |_, _| ())?;
                 let plan = source.explain_admitted(statement, &indexes).await;
                 self.publication_connection(&source, &a.connection)?;
-                view::plan_in(self.ws.plan_view(&plan?)?)
+                Ok(view::plan_in(self.ws.plan_view(&plan?)?)?)
             }),
             "live" => tool_task(move || async move {
                 let a: ConnectionArgs = input.decode()?;

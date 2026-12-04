@@ -194,7 +194,7 @@ fn build_scalar_retained(
                 last_start_without_offset: Some("2020-01-01T11:59:59.003".into()),
                 database_last_query_plan_stats: Some(true),
                 batch_plan: MssqlCachedPayload {
-                    payload: DefinitionPayload::plan_in(
+                    payload: culprit_core::telemetry::plan_in(
                         &xml,
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                     ),
@@ -246,7 +246,7 @@ fn build_scalar_retained(
                 last_start_without_offset: Some("2020-01-01T11:59:59.003".into()),
                 database_last_query_plan_stats: Some(true),
                 batch_plan: MssqlCachedPayload {
-                    payload: DefinitionPayload::plan_in(
+                    payload: culprit_core::telemetry::plan_in(
                         &xml,
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                     ),
@@ -778,8 +778,10 @@ async fn competing_forcing_and_same_input_ab_comparisons_keep_conditional_non_ex
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
     let cmp = culprit_plans::plan_compare::compare_native_pair_in(
         pair,
-        crate::fixture_admission::admit_plan(&reused),
-        crate::fixture_admission::admit_plan(&fresh_scan),
+        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&reused))
+            .portable(),
+        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&fresh_scan))
+            .portable(),
         "Cached lookup",
         "Fresh scan",
         Default::default(),

@@ -1,5 +1,8 @@
 //! Engine-neutral plans, wire admission, and owner codec registration contracts.
 
+#[cfg(not(target_family = "wasm"))]
+const DECODE_STACK_BYTES: usize = include!("decode_stack_mib.txt") * 1024 * 1024;
+
 mod activity;
 pub mod actual;
 mod catalog;

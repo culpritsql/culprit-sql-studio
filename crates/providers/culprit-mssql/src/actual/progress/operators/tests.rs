@@ -8,7 +8,7 @@ fn plan(xml: &str) -> MssqlCurrentRequestPlan {
         observed_from: "2020-01-01T06:00:00.2Z".into(),
         observed_until: "2020-01-01T06:00:00.7Z".into(),
         context: Box::new(crate::cached_statements::context(&native::cache("2020-01-01T06:00:00.2Z", 4)).unwrap()),
-        plan: DefinitionPayload::plan_in(xml, roster.require(&engine_ids::MSSQL).unwrap().plan_policy()),
+        plan: culprit_core::telemetry::plan_in(xml, roster.require(&engine_ids::MSSQL).unwrap().plan_policy()),
     }
 }
 fn rows() -> Vec<MssqlOperatorThreadProfile> {

@@ -274,8 +274,8 @@ mod tests {
         let b = "saved:provider-query:provider-plan";
         culprit_workspace::reports::save(&ws.connection_reports_dir("saved"), &report).unwrap();
         let roster = plan_io::scope(ws.roster());
-        let (before, _) = load(&ws, &roster, &a, true).await.unwrap();
-        let (after, _) = load(&ws, &roster, b, true).await.unwrap();
+        let (before, _) = load(&ws, roster, &a, true).await.unwrap();
+        let (after, _) = load(&ws, roster, b, true).await.unwrap();
         assert_eq!((before.plan().root.op.as_str(), after.plan().root.op.as_str()), ("Index Scan", "Sort"));
         let diff = ws.diff_comparison_operands([before.operand(), after.operand()], ["Before", "After"]).unwrap();
         assert_eq!((diff.cost_a, diff.cost_b), (Some(17.0), Some(23.0)));
@@ -307,7 +307,7 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("culprit-retained-plan-{}", std::process::id()));
         let ws = comparison_workspace(&directory, Arc::new(ComparisonCalls::default()));
         let roster = plan_io::scope(ws.roster());
-        let (loaded, _) = load(&ws, &roster, "saved:provider-query:retained-plan", false).await.unwrap();
+        let (loaded, _) = load(&ws, roster, "saved:provider-query:retained-plan", false).await.unwrap();
         let LoadedPlan::Prepared(plan) = loaded else { panic!("retained lookup must carry its preparation") };
         let standalone = culprit_checks::plan_presentation::insight_set_in(plan.view()).unwrap();
         assert!(
@@ -337,7 +337,7 @@ mod tests {
         std::fs::write(&file, bytes).unwrap();
 
         let ws = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()));
-        let result = load(&ws, &plan_io::scope(ws.roster()), file.to_str().unwrap(), false).await;
+        let result = load(&ws, plan_io::scope(ws.roster()), file.to_str().unwrap(), false).await;
         std::fs::remove_dir_all(&dir).unwrap();
 
         let error = result.err().unwrap();
@@ -380,42 +380,42 @@ mod tests {
         assert_eq!(unreadable.message, raw_error.message);
         assert_eq!(unreadable.hint, raw_error.hint);
     }
-}
-/// Keep format recognition available in tests with all native decoders disabled.
-#[cfg(test)]
-fn without_native_codecs(roster: &culprit_core::Roster) -> plan_io::PlanScope<'_> {
-    use culprit_model::plan::{CodecRegistration, PlanRegistration};
-    use culprit_plans::PlanScope;
-    use culprit_workspace::plan_io::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
-    type Registrations = [PlanRegistration<AnyNativePlan, ExtendedEventsBatch>];
-    static DISABLED: std::sync::OnceLock<Box<Registrations>> = std::sync::OnceLock::new();
-    let registrations = DISABLED.get_or_init(|| {
-        PLAN_REGISTRATIONS
-            .iter()
-            .map(|entry| {
-                let codecs = entry
-                    .codecs
-                    .iter()
-                    .map(|codec| CodecRegistration {
-                        tag: codec.tag,
-                        label: codec.label,
-                        priority: codec.priority,
-                        detect: codec.detect,
-                        preflight: codec.preflight,
-                        codec: None,
-                    })
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice();
-                PlanRegistration {
-                    id: entry.id,
-                    policy: entry.policy,
-                    codecs: Box::leak(codecs),
-                    deadlocks: &[],
-                    events: &[],
-                    hooks: None,
-                }
-            })
-            .collect()
-    });
-    PlanScope { registrations, admission: Some(roster) }
+
+    /// Keep format recognition available in tests with all native decoders disabled.
+    fn without_native_codecs(roster: &culprit_core::Roster) -> plan_io::PlanScope<'_> {
+        use culprit_model::plan::{CodecRegistration, PlanRegistration};
+        use culprit_plans::PlanScope;
+        use culprit_workspace::plan_io::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+        type Registrations = [PlanRegistration<AnyNativePlan, ExtendedEventsBatch>];
+        static DISABLED: std::sync::OnceLock<Box<Registrations>> = std::sync::OnceLock::new();
+        let registrations = DISABLED.get_or_init(|| {
+            PLAN_REGISTRATIONS
+                .iter()
+                .map(|entry| {
+                    let codecs = entry
+                        .codecs
+                        .iter()
+                        .map(|codec| CodecRegistration {
+                            tag: codec.tag,
+                            label: codec.label,
+                            priority: codec.priority,
+                            detect: codec.detect,
+                            preflight: codec.preflight,
+                            codec: None,
+                        })
+                        .collect::<Vec<_>>()
+                        .into_boxed_slice();
+                    PlanRegistration {
+                        id: entry.id,
+                        policy: entry.policy,
+                        codecs: Box::leak(codecs),
+                        deadlocks: &[],
+                        events: &[],
+                        hooks: None,
+                    }
+                })
+                .collect()
+        });
+        PlanScope { registrations, admission: Some(roster) }
+    }
 }

@@ -83,7 +83,7 @@ pub(super) fn plans(
         }
     }
     let captured = with_plans.len();
-    let mut ranked: Vec<(String, Group)> = groups.into_iter().collect();
+    let mut ranked: Vec<(culprit_core::PlanRuleId, Group)> = groups.into_iter().collect();
     ranked.sort_by(|a, b| b.1.severity.cmp(&a.1.severity).then(b.1.share.total_cmp(&a.1.share)).then(a.0.cmp(&b.0)));
     let (status, takeaway) = match ranked.first() {
         None if observations > 0 => (

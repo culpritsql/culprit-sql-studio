@@ -1542,7 +1542,6 @@ dependencies = [
  "culprit-pgwire",
  "culprit-plans",
  "culprit-portable-roster",
- "culprit-postgres-family-portable",
  "culprit-postgres-portable",
  "culprit-read",
  "futures-util",

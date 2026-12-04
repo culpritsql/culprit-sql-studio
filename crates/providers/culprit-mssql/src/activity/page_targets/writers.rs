@@ -396,7 +396,7 @@ fn qualify_candidates(
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
         };
         current.plan = match &xml {
-            Payload::Text(raw) => DefinitionPayload::plan_in(raw, engine.plan_policy()),
+            Payload::Text(raw) => culprit_core::telemetry::plan_in(raw, engine.plan_policy()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
         };
         let (Some(statement), Some(xml)) = (statement.text(), xml.text()) else { continue };

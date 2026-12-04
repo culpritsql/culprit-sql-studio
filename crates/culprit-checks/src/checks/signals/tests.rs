@@ -1452,9 +1452,7 @@ fn histograms_for_guessed_filter_columns() {
     let plan = q.plan.as_mut().unwrap();
     crate::plan_fixture::edit(plan, |plan| {
         plan.root.object = Some(format!("`{}`.`{}`", table.schema, table.name));
-        {
-            plan.root.predicate = Some(format!("(`{}`.`{}`.`flavor` = 'x')", table.schema, table.name))
-        };
+        plan.root.predicate = Some(format!("(`{}`.`{}`.`flavor` = 'x')", table.schema, table.name));
         plan.root.props.insert("filtered".into(), "10.00".into());
     });
     // As the parser records it: the plan's facts, not its display properties, are what the checks read.

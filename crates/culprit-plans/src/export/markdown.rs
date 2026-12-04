@@ -1,7 +1,8 @@
 //! Markdown plan/diff rendering and escaped text primitives with an explicit caller-owned footer time.
 use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, rows_text, where_};
 use crate::ChangeKind;
-use culprit_model::{PlanNode, PortablePlan as Plan, format, t};
+use culprit_model::plan::{PlanNode, PortablePlan as Plan};
+use culprit_model::{format, t};
 use std::fmt::Write;
 
 const MAX_STEPS: usize = 40;

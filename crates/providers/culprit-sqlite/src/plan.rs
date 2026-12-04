@@ -19,11 +19,8 @@ pub fn explain(conn: &Connection, statement: &str, grammar: &GrammarProfile) -> 
     let mut plan = plan_from_rows_for_grammar(statement, &rows, grammar)?;
     if parameters > 0 {
         let reason = t!("provider.sqlite.plan.without_values");
-        plan.edit_portable(|plan| {
-            plan.facts.generic_plan_reason = Some(reason.clone());
-            plan.props.insert("Generic Plan".into(), reason);
-            Ok(())
-        })?;
+        plan.facts.generic_plan_reason = Some(reason.clone());
+        plan.props.insert("Generic Plan".into(), reason);
     }
     let scope =
         culprit_plans::PlanScope { registrations: culprit_portable_roster::PLAN_REGISTRATIONS, admission: None };

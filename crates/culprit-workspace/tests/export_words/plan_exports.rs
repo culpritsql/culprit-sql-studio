@@ -12,7 +12,9 @@ fn comparison_exports_rebuild_scenarios_from_redacted_plans() {
     a.facts_mut().compiled_parameters = Some("@p0 = N'private-first-canary'".into());
     b.facts_mut().compiled_parameters = Some("@p0 = N'private-second-canary'".into());
     let diff = crate::fixture_admission::fixture_plan_diff(&a, "A", &b, "B");
-    assert!(serde_json::to_string(&diff).unwrap().contains("private-first-canary"));
+    let diff_wire = serde_json::to_string(&diff).unwrap();
+    assert!(!diff_wire.contains("private-first-canary"));
+    assert!(!diff_wire.contains("private-second-canary"));
     for redacted in [true, false] {
         let options = ExportOptions { redact: redacted, ..Default::default() };
         for output in [
@@ -45,7 +47,7 @@ fn comparison_exports_rebuild_scenarios_from_redacted_plans() {
 fn a_plan_file_never_puts_markup_into_an_html_page() {
     let text = include_str!("../plans/mariadb-index.json");
     let mut plan = parse_plan(text).unwrap();
-    assert_eq!(plan_engine_label_in(crate::fixture_admission::admit_plan(&plan)), "MariaDB");
+    assert_eq!(plan_engine_label_in(crate::plan_boundary::portable_input(&plan)), "MariaDB");
     // A plan opened from a saved JSON file can carry any properties.
     plan.edit_portable(|plan| {
         for key in ["flavor", "server_version", "query_cost", "dop"] {
@@ -56,7 +58,7 @@ fn a_plan_file_never_puts_markup_into_an_html_page() {
     .unwrap();
     plan.facts_mut().flavor = Some("<img src=x onerror=alert(1)>".into());
     plan.facts_mut().server_version = Some("<img src=x onerror=alert(1)>".into());
-    assert_eq!(plan_engine_label_in(crate::fixture_admission::admit_plan(&plan)), "MySQL");
+    assert_eq!(plan_engine_label_in(crate::plan_boundary::portable_input(&plan)), "MySQL");
     let options = ExportOptions::default();
     let page = crate::fixture_admission::fixture_plan_file(
         &plan,
@@ -114,7 +116,13 @@ fn caller_owned_clock_makes_plan_and_comparison_exports_deterministic_without_to
     let native =
         crate::fixture_admission::fixture_plan_file(&plan, "Plan", ExportFormat::Native, &options, EXPORTED_AT)
             .unwrap();
-    assert_eq!(native.contents, plan_native_in(crate::fixture_admission::admit_plan(&plan), &options).unwrap());
+    assert_eq!(
+        native.contents,
+        culprit_core::redact::redact_native_in(
+            plan.raw.as_deref().unwrap(),
+            crate::fixture_admission::admit_plan(&plan).policy()
+        )
+    );
     assert!(!native.contents.contains(EXPORTED_AT));
 }
 
@@ -169,7 +177,8 @@ mod redact_plan_tests {
                 .any(|i| i.area == culprit_core::InsightArea::Index)
             })
             .expect("a plan with index advice");
-        let mut source = culprit_checks::plan_presentation::insight_set_in(admit_plan(&plan)).unwrap().insights().clone();
+        let mut source =
+            culprit_checks::plan_presentation::insight_set_in(admit_plan(&plan)).unwrap().insights().clone();
         source.scan_context = Some(true);
         for item in &mut source.items {
             item.scan_context = Some(true);

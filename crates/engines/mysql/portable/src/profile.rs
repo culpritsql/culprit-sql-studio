@@ -178,6 +178,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
 };
 
 static PLAN: PlanProfile = PlanProfile {
+    system_relation: |_, _, _| false,
     catalog_numbers: culprit_model::PlanCatalogNumbers { logical_table_row_estimates: false, parallel_settings: None },
     plan_work_threshold,
     infer_unqualified_catalog_objects: false,

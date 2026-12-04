@@ -276,41 +276,40 @@ mod admission_tests {
             assert_eq!(error.hint, expected.hint);
         }
     }
-}
-/// Keep format recognition available in tests with all native decoders disabled.
-#[cfg(test)]
-fn without_native_codecs() -> &'static [culprit_model::plan::PlanRegistration<AnyNativePlan, ExtendedEventsBatch>] {
-    use culprit_model::plan::{CodecRegistration, PlanRegistration};
-    use culprit_workspace::plan_io::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
-    type Registrations = [PlanRegistration<AnyNativePlan, ExtendedEventsBatch>];
-    static DISABLED: std::sync::OnceLock<Box<Registrations>> = std::sync::OnceLock::new();
-    let registrations = DISABLED.get_or_init(|| {
-        PLAN_REGISTRATIONS
-            .iter()
-            .map(|entry| {
-                let codecs = entry
-                    .codecs
-                    .iter()
-                    .map(|codec| CodecRegistration {
-                        tag: codec.tag,
-                        label: codec.label,
-                        priority: codec.priority,
-                        detect: codec.detect,
-                        preflight: codec.preflight,
-                        codec: None,
-                    })
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice();
-                PlanRegistration {
-                    id: entry.id,
-                    policy: entry.policy,
-                    codecs: Box::leak(codecs),
-                    deadlocks: &[],
-                    events: &[],
-                    hooks: None,
-                }
-            })
-            .collect()
-    });
-    registrations
+
+    /// Keep format recognition available in tests with all native decoders disabled.
+    fn without_native_codecs() -> &'static [culprit_model::plan::PlanRegistration<AnyNativePlan, ExtendedEventsBatch>] {
+        use culprit_model::plan::{CodecRegistration, PlanRegistration};
+        use culprit_workspace::plan_io::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+        type Registrations = [PlanRegistration<AnyNativePlan, ExtendedEventsBatch>];
+        static DISABLED: std::sync::OnceLock<Box<Registrations>> = std::sync::OnceLock::new();
+        DISABLED.get_or_init(|| {
+            PLAN_REGISTRATIONS
+                .iter()
+                .map(|entry| {
+                    let codecs = entry
+                        .codecs
+                        .iter()
+                        .map(|codec| CodecRegistration {
+                            tag: codec.tag,
+                            label: codec.label,
+                            priority: codec.priority,
+                            detect: codec.detect,
+                            preflight: codec.preflight,
+                            codec: None,
+                        })
+                        .collect::<Vec<_>>()
+                        .into_boxed_slice();
+                    PlanRegistration {
+                        id: entry.id,
+                        policy: entry.policy,
+                        codecs: Box::leak(codecs),
+                        deadlocks: &[],
+                        events: &[],
+                        hooks: None,
+                    }
+                })
+                .collect()
+        })
+    }
 }

@@ -291,7 +291,7 @@ fn parse_explain(json: &str, kind: PlanKind, statement: &str, owner: culprit_cor
         Plan::new(culprit_postgres_portable::plan::from_value(&value, kind, Some(statement), Some(json))?.plan)?
     } else if id == culprit_yugabyte_portable::ID {
         let parsed = culprit_yugabyte_portable::plan::from_value(&value, kind, Some(statement), Some(json))?;
-        Plan::from_parts(parsed.plan, parsed.native.map(AnyNativePlan::Yugabyte))?
+        Plan::from_parts(parsed.plan, parsed.native.map(|facts| AnyNativePlan::Yugabyte(Box::new(facts))))?
     } else {
         return Err(culprit_core::EngineRefusal::InvalidSource.into());
     };

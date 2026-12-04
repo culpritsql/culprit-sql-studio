@@ -10,10 +10,9 @@ use std::collections::HashMap;
 use culprit_core::EngineId;
 use culprit_core::plan::NodeKind;
 use culprit_core::plan::{Plan, PlanNode};
-use culprit_core::sql::identifier_parts;
 
 use culprit_plans::insights::predicates::{column_reference, convert_calls, is_column_operand, same_type};
-use culprit_plans::insights::{catalog_table_matches, conditions, relational_input_kind};
+use culprit_plans::insights::{conditions, relational_input_kind};
 
 const STATISTICS_MAINTENANCE: &str = "Statistics maintenance";
 
@@ -83,13 +82,6 @@ pub(crate) fn mark_parallel_settings(plan: &mut Plan, settings_owner: &EngineId,
         Ok(())
     })
     .expect("marking settings preserves the paired plan");
-}
-
-/// Match a name to one catalog candidate. Callers must reject multiple matches: an unqualified name does not
-/// establish a schema, and an unquoted display name can be ambiguous when identifiers themselves contain dots.
-
-pub(super) fn table_indexes(n: &PlanNode) -> Option<Vec<culprit_core::PlanIndexColumns>> {
-    n.facts().table_indexes.clone()
 }
 
 mod snapshot;
@@ -375,7 +367,7 @@ fn apply_possible_keys_for(plan: &mut Plan, indexes: &[CatalogIndex<'_>], owner:
         }
     }
     plan.edit_portable(|plan| {
-        crate::plan_fixture::edit(&mut plan, |fixture| walk(&mut fixture.root, indexes));
+        walk(&mut plan.root, indexes);
         Ok(())
     })
     .expect("marking index keys preserves the paired plan");

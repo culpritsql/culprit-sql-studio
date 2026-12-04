@@ -28,7 +28,7 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
             ))
             .unwrap()
             .items;
-        let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+        let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
         assert_eq!(
             concern.fix,
             format!(
@@ -135,7 +135,7 @@ fn direct_projections_do_not_supply_missing_completed_scan_or_serial_ancestor_pr
             )
             .unwrap()
             .items;
-            let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+            let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
             assert_eq!(concern.detail.contains(&expressions::completed_counts()), completed, "{sql}: {xml}");
             assert!(concern.fix_sql.is_none());
         }
@@ -333,7 +333,7 @@ fn explicit_column_names_do_not_supply_missing_scan_completion_or_ancestor_runti
             )
             .unwrap()
             .items;
-            let concern = observed.iter().find(|insight| insight.rule == "misestimate").unwrap();
+            let concern = observed.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
             assert_eq!(concern.detail.contains(&expressions::completed_counts()), complete);
             assert!(concern.fix_sql.is_none());
         }

@@ -182,17 +182,3 @@ pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
     out.sort_by(|a, b| b.impact.total_cmp(&a.impact));
     out.into_iter().take(1).collect()
 }
-
-/// Which setting makes MAXDOP 1 for a plan SQL Server ran serially for that reason.
-enum Maxdop {
-    /// The statement's own OPTION (MAXDOP 1).
-    Hint,
-    /// The database's MAXDOP.
-    Database,
-    /// The server's max degree of parallelism, the database leaving it to the server.
-    Server,
-    /// Neither, though both are known: a Query Store hint, a workload group, or a setting changed since.
-    Elsewhere,
-    /// The snapshot doesn't say.
-    Unknown,
-}

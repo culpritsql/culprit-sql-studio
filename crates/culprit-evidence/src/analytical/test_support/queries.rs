@@ -72,7 +72,7 @@ pub fn query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
             engine_version: Some("18.1".into()),
             native_properties: [("native-plan-generation".into(), "5".into())].into(),
             source_text_bytes: None,
-            plan: DefinitionPayload::plan_in(
+            plan: culprit_core::telemetry::plan_in(
                 r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#,
                 roster.require(&source.target.engine()).unwrap().plan_policy(),
             ),

@@ -300,7 +300,7 @@ def render_plan_union(manifest: Manifest) -> list[str]:
     for owner in arms:
         if owner.native_variant.lower() != owner.tag:
             lines.append(f'    #[serde(rename = "{owner.tag}")]')
-        lines.append(f"    {owner.native_variant}({owner.alias}::plan::{owner.native_plan_facts}),")
+        lines.append(f"    {owner.native_variant}(Box<{owner.alias}::plan::{owner.native_plan_facts}>),")
     lines.extend([
         "}", "", "pub type BuiltinPlan = PlanWire<AnyNativePlan>;", "", "impl AnyNativePlan {",
         "    fn claimed_owner(&self) -> Option<EngineId> {", "        Some(self.owner().clone())", "    }", "",
@@ -335,7 +335,7 @@ def render_plan_owner(owner: Owner) -> list[str]:
              f"    const HOOKS: Option<&'static PlanContributions<Self::Facts>> = {owner.alias}::plan::PLAN_HOOKS;", ""]
     lines.extend([
         "    fn wrap(facts: Self::Facts) -> AnyNativePlan {",
-        f"        AnyNativePlan::{variant}(facts)" if variant else "        match facts {}",
+        f"        AnyNativePlan::{variant}(Box::new(facts))" if variant else "        match facts {}",
         "    }", "", "    fn project(facts: &AnyNativePlan) -> Option<&Self::Facts> {" if variant else
         "    fn project(_: &AnyNativePlan) -> Option<&Self::Facts> {",
     ])

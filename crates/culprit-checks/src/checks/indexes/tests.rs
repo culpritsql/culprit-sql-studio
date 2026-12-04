@@ -266,12 +266,10 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
         q.mean_time_ms = 250.0;
         q.executions = 500.0;
         if let Some(plan) = q.plan.as_mut() {
-            crate::plan_fixture::edit(&mut plan, |plan| {
+            crate::plan_fixture::edit(plan, |plan| {
                 plan.root.kind = NodeKind::Seek;
                 plan.root.op = "Index Scan".into();
-                {
-                    plan.root.object = Some(format!("{target_schema}.{target_table}"))
-                };
+                plan.root.object = Some(format!("{target_schema}.{target_table}"));
                 plan.root.index = Some("ix_tenant".into());
                 plan.root.seek_predicate = Some("(tenant_id = $1)".into());
                 plan.root.predicate = Some("(status = 'open')".into());

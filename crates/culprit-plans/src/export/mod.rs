@@ -275,7 +275,7 @@ pub fn export_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
             let raw = plan.wire().raw.as_deref().ok_or_else(missing_native)?;
             let contents = if options.redact {
                 let cleaned = crate::clean(raw);
-                let probe = crate::prepare(raw, &cleaned, false).map_err(crate::PlanReadError::into_error)?;
+                let probe = crate::prepare(raw, &cleaned, false)?;
                 let selected = crate::selected(&probe, PlanSource::Retained(wire.engine_id()), scope)
                     .map_err(crate::PlanReadError::into_error)?;
                 let Some(Selected::Native(owner, registration)) = selected else { return Err(missing_native()) };
@@ -319,14 +319,20 @@ pub fn export_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     exported_at: &str,
     scope: PlanScope<'_, F, E>,
 ) -> Result<ExportFile> {
-    let [before, after] = scope.open_pair(before, after)?;
+    let [before_view, after_view] = scope.open_pair(before, after)?;
+    let native = crate::compare::native_inputs(before, after, scope)?;
+    let [before, after] = [before_view, after_view];
     let catalogs = catalogs.for_pair(before, after)?;
     let before_name = share_title(before_name, before.policy(), options.redact);
     let after_name = share_title(after_name, after.policy(), options.redact);
     let difference = if options.redact {
-        crate::compare::compare_redacted_in(before, &before_name, after, &after_name)
+        crate::compare::compare_redacted_in(before, &before_name, after, &after_name, native)
     } else {
-        crate::plan_diff::diff_for_admitted_pair(before, &before_name, after, &after_name, catalogs)
+        let mut diff = crate::plan_diff::diff_for_admitted_pair(before, &before_name, after, &after_name, catalogs);
+        if let Some(pair) = native {
+            crate::plan_compare::append_native_scenario(&mut diff, &pair, [before, after], &before_name, &after_name);
+        }
+        diff
     };
     let comparison = DiffExport {
         before: before.wire(),

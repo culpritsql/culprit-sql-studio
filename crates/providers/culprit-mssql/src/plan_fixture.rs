@@ -56,6 +56,5 @@ pub fn test_source(
 }
 
 pub mod deadlocks;
-pub const SAMPLE_EVENTS_XEL: &[u8] = include_bytes!("plan_fixture/mssql-events.sample.xel");
 
 mod hints;

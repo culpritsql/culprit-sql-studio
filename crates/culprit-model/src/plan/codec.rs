@@ -37,14 +37,9 @@ pub trait NativePlanFacts:
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum NoNativePlanFacts {}
-
-impl EngineOwners<EngineId> for NoNativePlanFacts {
-    fn visit_engine_owners(&self, _: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
-        match *self {}
-    }
-}
 
 impl NativePlanFacts for NoNativePlanFacts {
     fn owner(&self) -> &'static EngineId {
@@ -131,6 +126,15 @@ impl<'a> Probe<'a> {
         self.saved_plan
     }
 
+    /// Identify the saved format independently of validating its complete body.
+    pub fn saved_owner(&self) -> Option<EngineId> {
+        if !self.is_saved_plan() {
+            return None;
+        }
+        let tag = self.json.as_ref()?.get("engine")?.as_str()?;
+        serde_json::from_value(Value::String(tag.to_owned())).ok()
+    }
+
     pub fn json(&self) -> Option<JsonProbe<'_>> {
         self.json.as_ref().map(JsonProbe)
     }
@@ -203,7 +207,20 @@ pub struct ContributionInput<'a> {
     pub context: &'a PlanViewContext<'a>,
 }
 
+/// A comparison made by the owner from the selected original native inputs.
+/// It contains no input values or hashes and is not part of the wire format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRuntimeInputRelation {
+    Same,
+    Different,
+    Unavailable,
+}
+
+pub type NativeOperand<'a, F> = (&'a PortablePlan, Option<&'a F>);
+pub type CompareNativeInputs<F> = fn(NativeOperand<'_, F>, NativeOperand<'_, F>) -> NativeRuntimeInputRelation;
+
 pub struct PlanContributions<F> {
+    pub compare_runtime_inputs: Option<CompareNativeInputs<F>>,
     pub insights: fn(ContributionInput<'_>, Option<&F>, &mut Vec<PlanInsight>) -> Result<()>,
     pub view: fn(ContributionInput<'_>, Option<&F>, &mut PlanView) -> Result<()>,
 }

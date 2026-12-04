@@ -81,7 +81,10 @@
             "impact_pct": 50.0039,
             "include": [],
             "inequality": [],
-            "table": "shop.order_items"
+            "target": {
+              "relation": "order_items",
+              "schema": "shop"
+            }
           },
           "nodes": [
             12
@@ -195,7 +198,10 @@
             "inequality": [
               "shipped_at"
             ],
-            "table": "shop.orders"
+            "target": {
+              "relation": "orders",
+              "schema": "shop"
+            }
           },
           "nodes": [
             1
@@ -226,7 +232,10 @@
             "impact_pct": 99.4743,
             "include": [],
             "inequality": [],
-            "table": "shop.order_items"
+            "target": {
+              "relation": "order_items",
+              "schema": "shop"
+            }
           },
           "nodes": [
             1

@@ -304,8 +304,8 @@ fn lookup_advice(
         .as_deref()
         .unwrap_or_default()
         .iter()
-        .cloned()
         .filter(|s| !s.is_empty() && !s.starts_with("Expr"))
+        .cloned()
         .collect();
     let note = match engine {
         Some(access) => crate::indexes::drop_large_includes_in(snapshot, access.id(), &schema, &table, &mut include),
@@ -666,7 +666,10 @@ mod tests {
         // Core keeps the strongest request per operator. Its identity must survive that choice, rather than
         // retrieving the first request that happens to name the same table.
         assert_eq!(hints.len(), 1);
-        assert_eq!(hints[0].index_hint.as_ref().unwrap().equality, vec!["status"]);
+        assert_eq!(
+            hints[0].index_hint.as_ref().unwrap().equality.iter().map(|name| name.as_str()).collect::<Vec<_>>(),
+            vec!["status"]
+        );
         for i in hints {
             let key = &i.index_hint.as_ref().unwrap().equality[0];
             assert!(i.fix_sql.as_deref().unwrap().contains(&format!("([{key}])")), "{i:?}");

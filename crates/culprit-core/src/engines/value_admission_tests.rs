@@ -424,13 +424,13 @@ mod fixtures {
     fn plan_admission_checks_a_fixed_native_payload_independently_of_the_plan() {
         use crate::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
 
-        let attachment = crate::AnyNativePlan::Mssql(crate::MssqlPlanFacts {
+        let attachment = crate::AnyNativePlan::Mssql(Box::new(crate::MssqlPlanFacts {
             current_type_schema: Some(Box::new(MssqlCurrentTypeSchema::unavailable(
                 "2026-11-19T12:00:00Z".into(),
                 MssqlCurrentTypeSchemaStatus::Restricted,
             ))),
             ..Default::default()
-        });
+        }));
         let portable = crate::plan::plan_fixture(crate::engine_ids::MSSQL);
         let plan = crate::Plan::from_parts(portable, Some(attachment.clone())).unwrap();
         let roster = sqlite_only();

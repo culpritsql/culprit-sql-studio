@@ -22,7 +22,8 @@ mod buffer;
 
 pub const PLAN_WIRE_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, EngineOwners)]
+#[engine_owners(api = crate, owner = Self::claimed_owner, validate = Self::validate_owner_walk)]
 #[ts(rename = "Plan", type = "Plan", concrete(F = super::NoNativePlanFacts))]
 pub struct PlanWire<F: NativePlanFacts> {
     plan_version: u32,
@@ -197,16 +198,14 @@ impl<F: NativePlanFacts> PlanWire<F> {
     }
 }
 
-impl<F: NativePlanFacts> EngineOwners<EngineId> for PlanWire<F> {
-    fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
-        visitor.descend(|visitor| {
-            visitor.check_depth(self.portable.fits_owner_operator_budget(visitor.remaining_depth()))?;
-            visitor.in_owner(Some(self.engine_id().clone()), |visitor| {
-                F::claim_portable_owners(&self.portable, visitor)?;
-                self.portable.visit_engine_owners(visitor)?;
-                self.native.visit_engine_owners(visitor)
-            })
-        })
+impl<F: NativePlanFacts> PlanWire<F> {
+    fn claimed_owner(&self) -> Option<EngineId> {
+        Some(self.engine_id().clone())
+    }
+
+    fn validate_owner_walk(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+        visitor.check_depth(self.portable.fits_owner_operator_budget(visitor.remaining_depth()))?;
+        visitor.in_owner(self.claimed_owner(), |visitor| F::claim_portable_owners(&self.portable, visitor))
     }
 }
 
@@ -273,15 +272,39 @@ impl WireDepth {
 pub struct WireShape<'a> {
     bytes: &'a [u8],
     engine: EngineId,
+    native_owner: Option<EngineId>,
+    depth: WireDepth,
+    positioned: bool,
 }
 
 impl<'a> WireShape<'a> {
     pub fn new(bytes: &'a [u8], depth: WireDepth) -> Result<Self> {
+        let wire = Self::structure(bytes, depth, false)?;
+        wire.check_companion()?;
+        Ok(wire)
+    }
+
+    /// Check the wire fields before considering how the plan's owner and companion are related.
+    /// For a multi-operand request, every operand can be checked before either owner is resolved.
+    pub fn structure(bytes: &'a [u8], depth: WireDepth, positioned: bool) -> Result<Self> {
         check_wire_size(bytes.len())?;
         check_json_nesting(bytes)?;
-        let shape: HeaderShape = decode_json(bytes)?;
+        let shape: HeaderShape = decode_json(bytes, depth, positioned)?;
         shape.validate(depth)?;
-        Ok(Self { bytes, engine: shape.engine })
+        Ok(Self {
+            bytes,
+            engine: shape.engine,
+            native_owner: shape.native.map(|facts| facts.engine),
+            depth,
+            positioned,
+        })
+    }
+
+    pub fn check_companion(&self) -> Result<()> {
+        if self.native_owner.as_ref().is_some_and(|id| id != self.engine_id()) {
+            return Err(invalid_plan());
+        }
+        Ok(())
     }
 
     pub fn engine_id(&self) -> &EngineId {
@@ -289,6 +312,7 @@ impl<'a> WireShape<'a> {
     }
 
     fn admit(&self, admission: &dyn PlanAdmission, expected: Option<&EngineId>) -> Result<()> {
+        self.check_companion()?;
         if expected.is_some_and(|id| id != self.engine_id()) {
             return Err(invalid_plan());
         }
@@ -302,7 +326,7 @@ impl<'a> WireShape<'a> {
         expected: Option<&EngineId>,
     ) -> Result<PlanWire<F>> {
         self.admit(admission, expected)?;
-        let plan: PlanWire<F> = decode_json(self.bytes)?;
+        let plan: PlanWire<F> = decode_json(self.bytes, self.depth, self.positioned)?;
         admit_owners(&plan, |id| if id == &self.engine { Ok(()) } else { admission.admit(id) })?;
         Ok(plan)
     }
@@ -341,12 +365,24 @@ fn check_json_nesting(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn decode_json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+fn decode_json<T: serde::de::DeserializeOwned>(bytes: &[u8], depth: WireDepth, positioned: bool) -> Result<T> {
+    let diagnostic = |error: serde_json::Error| {
+        let reason = super::json_parse_message(&error, positioned.then_some(bytes));
+        match depth {
+            WireDepth::Import => Error::invalid(crate::message!(
+                "engine.plans.unreadable",
+                format = crate::t!("engine.plans.format.culprit"),
+                why = crate::message!("engine.plans.saved_json_unreadable", reason = reason),
+            ))
+            .with_hint(crate::t!("engine.plans.saved_json_hint")),
+            WireDepth::Saved => Error::invalid(reason),
+        }
+    };
     with_plan_decode_stack(|| {
         let mut reader = serde_json::Deserializer::from_slice(bytes);
         reader.disable_recursion_limit();
-        let value = T::deserialize(&mut reader).map_err(|_| invalid_plan())?;
-        reader.end().map_err(|_| invalid_plan())?;
+        let value = T::deserialize(&mut reader).map_err(diagnostic)?;
+        reader.end().map_err(diagnostic)?;
         Ok(value)
     })
 }
@@ -382,7 +418,9 @@ struct WireNode {
 
 impl HeaderShape {
     fn validate(&self, wire_depth: WireDepth) -> Result<()> {
-        validate_header(self.plan_version, &self.engine, self.native.as_ref().map(|facts| &facts.engine))?;
+        if self.plan_version != PLAN_WIRE_VERSION {
+            return Err(invalid_plan());
+        }
         let mut pending = vec![(&self.root, 1)];
         let mut ids = BTreeSet::new();
         while let Some((node, depth)) = pending.pop() {
@@ -463,8 +501,7 @@ fn with_plan_decode_stack<T>(decode: impl FnOnce() -> T) -> T {
     #[cfg(not(target_family = "wasm"))]
     {
         const RED_ZONE_BYTES: usize = 512 * 1024;
-        const SEGMENT_BYTES: usize = include!("decode_stack_mib.txt") * 1024 * 1024;
-        stacker::maybe_grow(RED_ZONE_BYTES, SEGMENT_BYTES, decode)
+        stacker::maybe_grow(RED_ZONE_BYTES, super::DECODE_STACK_BYTES, decode)
     }
     #[cfg(target_family = "wasm")]
     decode()

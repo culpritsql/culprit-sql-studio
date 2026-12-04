@@ -132,6 +132,14 @@ static TIMESCALE_PER_CHUNK: Timescale = Timescale { per_chunk: true };
 static TIMESCALE_WITHOUT_PER_CHUNK: Timescale = Timescale { per_chunk: false };
 
 pub(crate) static PLAN: PlanProfile = PlanProfile {
+    system_relation: |_, schema, _| {
+        schema.is_some_and(|schema| {
+            let schema = schema.to_ascii_lowercase();
+            schema.starts_with("_timescaledb_")
+                || schema == "timescaledb_information"
+                || family::is_catalog_schema(&schema)
+        })
+    },
     catalog_numbers: PlanCatalogNumbers { logical_table_row_estimates: false, parallel_settings: None },
     plan_work_threshold,
     infer_unqualified_catalog_objects: false,

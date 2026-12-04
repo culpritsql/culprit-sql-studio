@@ -2,15 +2,17 @@
 
 use crate::{dialect::lexical::skip_quoted_bytes, error_detail::LexError};
 
-pub use crate::dialect::lexical::clean_identifier;
+pub use crate::dialect::lexical::{clean_identifier, identifier_parts};
 
 mod inspect;
 pub mod lexer;
+mod pagination;
 mod redact;
 pub mod scanner;
 
 pub use inspect::{identifier_without_escapes, table_aliases_for_grammar, tables_in_for_grammar};
 
+pub use pagination::{has_limit_for_grammar, limit_count_for_grammar, offset_count_for_grammar};
 pub use redact::*;
 
 /// The byte after the closing `*/`. The grammar decides whether inner openers increase depth.

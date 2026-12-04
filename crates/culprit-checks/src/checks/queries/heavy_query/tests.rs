@@ -201,15 +201,9 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     // Larger tables keep the structural concern, without claiming that a rewrite has measured benefit.
     let mut large = p.clone();
     crate::plan_fixture::edit(&mut large, |large| {
-        {
-            large.root.children[0].children[1].children[0].table_rows = Some(6_285_000.0)
-        };
-        {
-            large.root.children[0].children[1].children[0].rows_read = Some(6_285_000.0)
-        };
-        {
-            large.root.children[0].children[1].children[0].est_rows = 5_880_000.0
-        };
+        large.root.children[0].children[1].children[0].table_rows = Some(6_285_000.0);
+        large.root.children[0].children[1].children[0].rows_read = Some(6_285_000.0);
+        large.root.children[0].children[1].children[0].est_rows = 5_880_000.0;
     });
     assert!(rewrite_for_fixture(&s, &q, &large).is_some());
     let mut without_rows = q.clone();
@@ -255,12 +249,8 @@ fn fetched_plan_requires_application_evidence_for_rewrite_advice() {
 
     query.text = APPS_QUERY.into();
     crate::plan_fixture::edit(&mut plan, |plan| {
-        {
-            plan.root.children[0].children[0].object = Some("public.app_shares".into())
-        };
-        {
-            plan.root.children[0].predicate = Some("(((a.owner_id)::text = $1) OR ((s.email)::text = $2))".into())
-        };
+        plan.root.children[0].children[0].object = Some("public.app_shares".into());
+        plan.root.children[0].predicate = Some("(((a.owner_id)::text = $1) OR ((s.email)::text = $2))".into());
     });
     let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
     let scoped = crate::query_plan_insights_in(
@@ -449,7 +439,7 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     let unit = roster.require(&snapshot.server.engine).unwrap().plan_policy().read_unit();
     let runs_cheaply = |plan: &culprit_core::Plan| {
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        crate::plan_runs::runs_cheaply_in(crate::plan_presentation::PlanInput::from_view(view).portable(), &q, unit)
+        crate::plan_runs::runs_cheaply_in(crate::plan_presentation::PlanInput::from_view(view), &q, unit)
     };
     assert!(!runs_cheaply(&plan));
     // The same plan finding its rows through indexes.
@@ -731,18 +721,21 @@ fn point_lookup(looked_up: f64, cost: f64) -> Snapshot {
     crate::plan_fixture::edit(plan, |plan| {
         (plan.total_cost, plan.root.subtree_cost, plan.root.self_cost) = (cost, cost, 0.0);
     });
-    let (seek, lookup) = plan.root.children.split_at_mut(1);
-    let (seek, lookup) = (&mut seek[0], &mut lookup[0]);
-    (seek.op, seek.kind, seek.predicate) = ("Index Seek".into(), NodeKind::Seek, None);
-    (seek.est_rows, seek.rows_read, seek.table_rows) = (looked_up, Some(looked_up), Some(247_435.0));
-    (seek.self_cost, seek.subtree_cost) = (cost * 0.4, cost * 0.4);
-    (lookup.op, lookup.kind, lookup.object) = ("Key Lookup".into(), NodeKind::Lookup, Some("shop.customers".into()));
-    (lookup.est_rows, lookup.est_executions, lookup.rows_read) = (1.0, looked_up, None);
-    lookup.table_rows = Some(247_435.0);
-    (lookup.self_cost, lookup.subtree_cost) = (cost * 0.6, cost * 0.6);
-    for n in [seek, lookup] {
-        n.warnings.clear();
-    }
+    crate::plan_fixture::edit(plan, |plan| {
+        let (seek, lookup) = plan.root.children.split_at_mut(1);
+        let (seek, lookup) = (&mut seek[0], &mut lookup[0]);
+        (seek.op, seek.kind, seek.predicate) = ("Index Seek".into(), NodeKind::Seek, None);
+        (seek.est_rows, seek.rows_read, seek.table_rows) = (looked_up, Some(looked_up), Some(247_435.0));
+        (seek.self_cost, seek.subtree_cost) = (cost * 0.4, cost * 0.4);
+        (lookup.op, lookup.kind, lookup.object) =
+            ("Key Lookup".into(), NodeKind::Lookup, Some("shop.customers".into()));
+        (lookup.est_rows, lookup.est_executions, lookup.rows_read) = (1.0, looked_up, None);
+        lookup.table_rows = Some(247_435.0);
+        (lookup.self_cost, lookup.subtree_cost) = (cost * 0.6, cost * 0.6);
+        for n in [seek, lookup] {
+            n.warnings.clear();
+        }
+    });
     retotal(&mut s);
     s
 }

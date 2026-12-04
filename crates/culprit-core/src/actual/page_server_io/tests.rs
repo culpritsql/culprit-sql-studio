@@ -132,10 +132,10 @@ fn saved_runtime_validation_rejects_repaired_totals_noncanonical_counts_and_dupl
     let original = recorded();
     let plan = crate::Plan::from_parts(
         crate::plan::plan_fixture(crate::engine_ids::MSSQL),
-        Some(crate::AnyNativePlan::Mssql(crate::MssqlPlanFacts {
+        Some(crate::AnyNativePlan::Mssql(Box::new(crate::MssqlPlanFacts {
             page_server_io: [(1, original.clone())].into(),
             ..Default::default()
-        })),
+        }))),
     )
     .unwrap();
     let json = serde_json::to_value(&plan).unwrap();

@@ -269,8 +269,8 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
                 assert!(view.query.is_none());
                 assert!(plan.insights.as_ref().unwrap().note.as_deref().unwrap().contains("No matching measurements"));
             } else {
-                assert_eq!(view.query.unwrap().plan_id.as_deref(), Some(id));
-                let note = view.cost_note.unwrap_or_default();
+                assert_eq!(view.query.as_ref().unwrap().plan_id.as_deref(), Some(id));
+                let note = view.cost_note.as_deref().unwrap_or_default();
                 assert_eq!(note.contains("322 pages a run"), id == "slow", "{id}: {note}");
                 assert_ne!(note, "obsolete");
             }
@@ -406,20 +406,23 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
     for withheld in ["private-plan-marker", "owned-test-machine", "replay.invalid", "\"retained\""] {
         assert!(!text.contains(withheld), "{withheld} escaped redaction");
     }
-    assert_eq!(digest(&bytes), "11f51155c98d3dbef7ce7cda412d9806cdc38b426ad37d0e88de1698e1d568c6");
+    assert_eq!(shared.plan_version(), culprit_core::PLAN_WIRE_VERSION);
+    assert_eq!(digest(&bytes), "c0f3ac4f19a45bb500461e8440d571b96ff97899ad2b289cbd58051a0c42e05c");
 }
 
 #[test]
-fn standalone_plan_ignores_the_removed_retained_field() {
+fn standalone_plan_rejects_the_removed_retained_field() {
     let (_, reader, _) = known_retained_fixture();
     assert!(reader.provenance.is_valid());
     let mut document = serde_json::to_value(reader.plan).unwrap();
     assert!(document.get("format").is_none());
     let current = crate::fixture_admission::parse_plan_fixture(&document.to_string()).unwrap();
+    assert_eq!(current.plan_version(), culprit_core::PLAN_WIRE_VERSION);
 
     document["facts"]["retained"] = serde_json::to_value(reader.provenance).unwrap();
-    let legacy = crate::fixture_admission::parse_plan_fixture(&document.to_string()).unwrap();
-    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&current).unwrap());
+    let error = crate::fixture_admission::parse_plan_fixture(&document.to_string()).unwrap_err();
+    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert!(error.message.contains("the saved plan does not match the expected shape"), "{error}");
 }
 
 #[tokio::test]
@@ -655,7 +658,7 @@ fn browser_plan_view_contracts_match_current_rust_analysis() {
     for frames in actual["progress"].as_object().unwrap().values() {
         for frame in frames.as_array().unwrap().iter().filter(|f| !f["plan"].is_null()) {
             let plan: Plan = serde_json::from_value(frame["plan"].clone()).unwrap();
-            let view = culprit_plans::view::present_progress_plan_in(crate::fixture_admission::admit_plan(&plan));
+            let view = culprit_plans::view::present_progress_plan_in(crate::plan_boundary::portable_input(&plan));
             crate::invariants::assert_browser_json(
                 &frame["plan"]["view"],
                 &serde_json::to_value(&view).unwrap(),

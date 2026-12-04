@@ -516,7 +516,7 @@ fn deadlock_observation(
         event.processes.clone(),
         event.resources.clone(),
     );
-    graph.redact_in(engine.admitted_owner()?.spec());
+    culprit_core::deadlock::redact_in(&mut graph, engine.admitted_owner()?.spec());
     let mut actions = Vec::new();
     for fix in &graph.fixes {
         let entry = match &fix.sql {

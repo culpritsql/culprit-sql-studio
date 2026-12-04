@@ -282,7 +282,7 @@ fn plans_tile_keeps_individual_assessment_notes_in_the_plan() {
         culprit_checks::query_plan_insights_in(
             snapshot,
             query,
-            crate::plan_presentation::PlanInput::from_view(view),
+            culprit_checks::plan_presentation::PlanInput::from_view(view),
             Some(culprit_core::EngineAccess::admitted(owner)),
         )
     };

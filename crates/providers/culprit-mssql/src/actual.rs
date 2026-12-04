@@ -3,7 +3,7 @@
 //! sys.dm_exec_query_statistics_xml). Nothing here runs the user's statement.
 
 use culprit_core::{
-    Error, ErrorCode, NodeProgress, NodeState, Plan, PlanKind, Result, t,
+    BuiltinPlanExt, Error, ErrorCode, NodeProgress, NodeState, Plan, PlanKind, Result, t,
     telemetry::{CollectionStop, RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance},
 };
 

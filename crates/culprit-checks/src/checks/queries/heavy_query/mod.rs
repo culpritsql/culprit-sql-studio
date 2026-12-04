@@ -253,8 +253,7 @@ fn decide_in<'a>(
         .and_then(|p| Some((p, culprit_plans::insights::working_step_in(p.portable())?)))
         .filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.
-    let cheap_plan =
-        input.is_some_and(|p| crate::plan_runs::runs_cheaply_in(p.portable(), q, profile.statement_metrics().reads));
+    let cheap_plan = input.is_some_and(|p| crate::plan_runs::runs_cheaply_in(p, q, profile.statement_metrics().reads));
     // A residual filter may explain the reads, but only an actual plan can establish its row counts.
     let lookups = reads_for_nothing
         .filter(|_| hot.is_none() && idle.is_none())

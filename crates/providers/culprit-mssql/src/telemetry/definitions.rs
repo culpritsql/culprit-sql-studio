@@ -301,7 +301,7 @@ fn payload(
     match native {
         Payload::Text(raw) => match stream {
             TelemetryStream::QueryDefinitions => DefinitionPayload::sql_with_grammar(&raw, engine.grammar()),
-            TelemetryStream::PlanDefinitions => DefinitionPayload::plan_in(&raw, engine.plan_policy()),
+            TelemetryStream::PlanDefinitions => culprit_core::telemetry::plan_in(&raw, engine.plan_policy()),
             _ => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
         },
         Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },

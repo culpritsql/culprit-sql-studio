@@ -2,7 +2,6 @@
  "last_actual": {
   "mssql-demo": {
    "10": {
-    "plan_version": 1,
     "engine": "mssql",
     "facts": {
      "cardinality_estimator": 160,
@@ -15,7 +14,6 @@
      "cpu_ms": 0.0,
      "degree_of_parallelism": 1,
      "elapsed_ms": 0.0,
-     "last_run_at": "2026-10-11T14:10:31.133",
      "memory_desired_kb": 0.0,
      "memory_granted_kb": 0.0,
      "memory_max_used_kb": 0.0,
@@ -24,6 +22,7 @@
     },
     "index_hints": [],
     "kind": "actual",
+    "plan_version": 1,
     "props": {
      "CachedExecutions": "2005",
      "CachedPlanSize": "32",
@@ -254,7 +253,7 @@
      "actual": {
       "cpu_ms": null,
       "elapsed_ms": null,
-      "last_run_at": "2026-10-11T14:10:31.133",
+      "last_run_at": null,
       "logical_reads": null,
       "memory_granted_kb": 0.0,
       "memory_used_kb": 0.0,
@@ -289,7 +288,23 @@
      ],
      "hottest_cost": 4,
      "hottest_time": null,
-     "insights": [],
+     "insights": [
+      {
+       "nodes": [
+        4,
+        2
+       ],
+       "rule": "key-lookups",
+       "share": 0.996
+      },
+      {
+       "nodes": [
+        2
+       ],
+       "rule": "misestimate",
+       "share": 0.005
+      }
+     ],
      "kind": "actual",
      "nodes": [
       {
@@ -363,7 +378,6 @@
     "warnings": []
    },
    "5": {
-    "plan_version": 1,
     "engine": "mssql",
     "facts": {
      "cardinality_estimator": 160,
@@ -376,7 +390,6 @@
      "cpu_ms": 0.0,
      "degree_of_parallelism": 1,
      "elapsed_ms": 0.0,
-     "last_run_at": "2026-10-11T14:10:05.540",
      "memory_desired_kb": 0.0,
      "memory_granted_kb": 0.0,
      "memory_max_used_kb": 0.0,
@@ -386,6 +399,7 @@
     },
     "index_hints": [],
     "kind": "actual",
+    "plan_version": 1,
     "props": {
      "CachedExecutions": "2000",
      "CachedPlanSize": "32",
@@ -605,7 +619,7 @@
        "rows_read": null,
        "runtime": null,
        "seek_predicate": null,
-       "self_cost": 2.080999999999958e-05,
+       "self_cost": 0.00002080999999999958,
        "subtree_cost": 0.0165772,
        "table_rows": null,
        "warnings": []
@@ -661,7 +675,7 @@
      "rows_read": null,
      "runtime": null,
      "seek_predicate": null,
-     "self_cost": 5.000000000005e-07,
+     "self_cost": 5.000000000005e-7,
      "subtree_cost": 0.0165777,
      "table_rows": null,
      "warnings": []
@@ -672,7 +686,7 @@
      "actual": {
       "cpu_ms": null,
       "elapsed_ms": null,
-      "last_run_at": "2026-10-11T14:10:05.540",
+      "last_run_at": null,
       "logical_reads": null,
       "memory_granted_kb": 0.0,
       "memory_used_kb": 0.0,
@@ -717,7 +731,7 @@
        "finding_no_share_reason": "The plan as a whole is cheap, so no share of its cost is put on one step.",
        "guess": null,
        "id": 0,
-       "layout_own_share": 3.0160999414906772e-05,
+       "layout_own_share": 0.000030160999414906772,
        "layout_subtree_share": 1.0,
        "misestimate": 1.2014008333717112,
        "no_share_reason": "The plan as a whole is cheap, so no share of its cost is put on one step.",
@@ -801,7 +815,6 @@
     "warnings": []
    },
    "6": {
-    "plan_version": 1,
     "engine": "mssql",
     "facts": {
      "cardinality_estimator": 160,
@@ -814,7 +827,6 @@
      "cpu_ms": 0.0,
      "degree_of_parallelism": 1,
      "elapsed_ms": 0.0,
-     "last_run_at": "2026-10-11T14:10:10.603",
      "memory_desired_kb": 0.0,
      "memory_granted_kb": 0.0,
      "memory_max_used_kb": 0.0,
@@ -823,6 +835,7 @@
     },
     "index_hints": [],
     "kind": "actual",
+    "plan_version": 1,
     "props": {
      "CachedExecutions": "30000",
      "CachedPlanSize": "24",
@@ -920,7 +933,7 @@
      "actual": {
       "cpu_ms": null,
       "elapsed_ms": null,
-      "last_run_at": "2026-10-11T14:10:10.603",
+      "last_run_at": null,
       "logical_reads": null,
       "memory_granted_kb": 0.0,
       "memory_used_kb": 0.0,
@@ -989,7 +1002,6 @@
     "warnings": []
    },
    "7": {
-    "plan_version": 1,
     "engine": "mssql",
     "facts": {
      "cardinality_estimator": 160,
@@ -1009,7 +1021,6 @@
      "cpu_ms": 0.0,
      "degree_of_parallelism": 1,
      "elapsed_ms": 0.0,
-     "last_run_at": "2026-10-11T14:10:22.243",
      "memory_desired_kb": 0.0,
      "memory_granted_kb": 0.0,
      "memory_max_used_kb": 0.0,
@@ -1018,6 +1029,7 @@
     },
     "index_hints": [],
     "kind": "actual",
+    "plan_version": 1,
     "props": {
      "CachedExecutions": "600",
      "CachedPlanSize": "32",
@@ -1242,7 +1254,7 @@
      "actual": {
       "cpu_ms": null,
       "elapsed_ms": null,
-      "last_run_at": "2026-10-11T14:10:22.243",
+      "last_run_at": null,
       "logical_reads": null,
       "memory_granted_kb": 0.0,
       "memory_used_kb": 0.0,
@@ -1277,7 +1289,15 @@
      ],
      "hottest_cost": 2,
      "hottest_time": null,
-     "insights": [],
+     "insights": [
+      {
+       "nodes": [
+        2
+       ],
+       "rule": "implicit-conversion",
+       "share": 0.88
+      }
+     ],
      "kind": "actual",
      "nodes": [
       {
@@ -1353,7 +1373,6 @@
     ]
    },
    "8": {
-    "plan_version": 1,
     "engine": "mssql",
     "facts": {
      "cardinality_estimator": 160,
@@ -1366,7 +1385,6 @@
      "cpu_ms": 0.0,
      "degree_of_parallelism": 14,
      "elapsed_ms": 0.0,
-     "last_run_at": "2026-10-11T14:10:24.590",
      "memory_desired_kb": 0.0,
      "memory_granted_kb": 232.0,
      "memory_max_used_kb": 232.0,
@@ -1387,6 +1405,7 @@
      }
     ],
     "kind": "actual",
+    "plan_version": 1,
     "props": {
      "CachedExecutions": "150",
      "CachedPlanSize": "24",
@@ -1563,7 +1582,7 @@
      "actual": {
       "cpu_ms": null,
       "elapsed_ms": null,
-      "last_run_at": "2026-10-11T14:10:24.590",
+      "last_run_at": null,
       "logical_reads": null,
       "memory_granted_kb": 232.0,
       "memory_used_kb": 232.0,
@@ -1598,7 +1617,27 @@
      ],
      "hottest_cost": 1,
      "hottest_time": null,
-     "insights": [],
+     "insights": [
+      {
+       "nodes": [
+        1
+       ],
+       "rule": "misestimate",
+       "share": 1.0
+      },
+      {
+       "nodes": [
+        1
+       ],
+       "rule": "scan-filter",
+       "share": 0.974
+      },
+      {
+       "nodes": [],
+       "rule": "missing-index-hint",
+       "share": null
+      }
+     ],
      "kind": "actual",
      "nodes": [
       {
@@ -1652,7 +1691,6 @@
     "warnings": []
    },
    "9": {
-    "plan_version": 1,
     "engine": "mssql",
     "facts": {
      "cardinality_estimator": 160,
@@ -1665,7 +1703,6 @@
      "cpu_ms": 0.0,
      "degree_of_parallelism": 14,
      "elapsed_ms": 0.0,
-     "last_run_at": "2026-10-11T14:10:28.040",
      "memory_desired_kb": 0.0,
      "memory_granted_kb": 232.0,
      "memory_max_used_kb": 232.0,
@@ -1684,6 +1721,7 @@
      }
     ],
     "kind": "actual",
+    "plan_version": 1,
     "props": {
      "CachedExecutions": "300",
      "CachedPlanSize": "24",
@@ -1862,7 +1900,7 @@
      "actual": {
       "cpu_ms": null,
       "elapsed_ms": null,
-      "last_run_at": "2026-10-11T14:10:28.040",
+      "last_run_at": null,
       "logical_reads": null,
       "memory_granted_kb": 232.0,
       "memory_used_kb": 232.0,
@@ -1897,7 +1935,20 @@
      ],
      "hottest_cost": 1,
      "hottest_time": null,
-     "insights": [],
+     "insights": [
+      {
+       "nodes": [
+        1
+       ],
+       "rule": "scan-filter",
+       "share": 0.979
+      },
+      {
+       "nodes": [],
+       "rule": "missing-index-hint",
+       "share": null
+      }
+     ],
      "kind": "actual",
      "nodes": [
       {
@@ -2004,7 +2055,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mssql",
      "facts": {
       "cardinality_estimator": 160,
@@ -2021,6 +2071,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "CachedPlanSize": "40",
       "CardinalityEstimationModelVersion": "160",
@@ -2430,7 +2481,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mssql",
      "facts": {
       "cardinality_estimator": 160,
@@ -2447,6 +2497,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "CachedPlanSize": "40",
       "CardinalityEstimationModelVersion": "160",
@@ -2856,7 +2907,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mssql",
      "facts": {
       "cardinality_estimator": 160,
@@ -2873,6 +2923,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "CachedPlanSize": "40",
       "CardinalityEstimationModelVersion": "160",
@@ -3282,7 +3333,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mssql",
      "facts": {
       "cardinality_estimator": 160,
@@ -3299,6 +3349,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "CachedPlanSize": "40",
       "CardinalityEstimationModelVersion": "160",
@@ -3708,7 +3759,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mssql",
      "facts": {
       "cardinality_estimator": 160,
@@ -3725,6 +3775,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "CachedPlanSize": "40",
       "CardinalityEstimationModelVersion": "160",
@@ -4134,7 +4185,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mssql",
      "facts": {
       "cardinality_estimator": 160,
@@ -4151,6 +4201,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "CachedPlanSize": "40",
       "CardinalityEstimationModelVersion": "160",
@@ -4560,7 +4611,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mssql",
      "facts": {
       "cardinality_estimator": 160,
@@ -4577,6 +4627,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "CachedPlanSize": "40",
       "CardinalityEstimationModelVersion": "160",
@@ -4986,7 +5037,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mssql",
      "facts": {
       "cardinality_estimator": 160,
@@ -5003,6 +5053,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "CachedPlanSize": "40",
       "CardinalityEstimationModelVersion": "160",
@@ -5412,7 +5463,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mssql",
      "facts": {
       "cardinality_estimator": 160,
@@ -5429,6 +5479,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "CachedPlanSize": "40",
       "CardinalityEstimationModelVersion": "160",
@@ -5838,7 +5889,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mssql",
      "facts": {
       "cardinality_estimator": 160,
@@ -5855,6 +5905,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "CachedPlanSize": "40",
       "CardinalityEstimationModelVersion": "160",
@@ -6229,7 +6280,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mysql",
      "facts": {
       "changed_columns": [],
@@ -6238,6 +6288,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "query_cost": "51154.67"
      },
@@ -6531,7 +6582,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mysql",
      "facts": {
       "changed_columns": [],
@@ -6540,6 +6590,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "query_cost": "51154.67"
      },
@@ -6833,7 +6884,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mysql",
      "facts": {
       "changed_columns": [],
@@ -6842,6 +6892,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "query_cost": "51154.67"
      },
@@ -7135,7 +7186,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mysql",
      "facts": {
       "changed_columns": [],
@@ -7144,6 +7194,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "query_cost": "51154.67"
      },
@@ -7437,7 +7488,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mysql",
      "facts": {
       "changed_columns": [],
@@ -7446,6 +7496,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "query_cost": "51154.67"
      },
@@ -7739,7 +7790,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mysql",
      "facts": {
       "changed_columns": [],
@@ -7748,6 +7798,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "query_cost": "51154.67"
      },
@@ -8041,7 +8092,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mysql",
      "facts": {
       "changed_columns": [],
@@ -8050,6 +8100,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "query_cost": "51154.67"
      },
@@ -8343,7 +8394,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mysql",
      "facts": {
       "changed_columns": [],
@@ -8352,6 +8402,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "query_cost": "51154.67"
      },
@@ -8645,7 +8696,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mysql",
      "facts": {
       "changed_columns": [],
@@ -8654,6 +8704,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "query_cost": "51154.67"
      },
@@ -8947,7 +8998,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "mysql",
      "facts": {
       "changed_columns": [],
@@ -8956,6 +9006,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "query_cost": "51154.67"
      },
@@ -9251,7 +9302,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "postgres",
      "facts": {
       "changed_columns": [],
@@ -9261,6 +9311,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "JIT": "{\"Functions\":7,\"Options\":{\"Deforming\":true,\"Expressions\":true,\"Inlining\":false,\"Optimization\":false}}",
       "Query Identifier": "-4658902355889218172"
@@ -9710,7 +9761,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "postgres",
      "facts": {
       "changed_columns": [],
@@ -9720,6 +9770,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "JIT": "{\"Functions\":7,\"Options\":{\"Deforming\":true,\"Expressions\":true,\"Inlining\":false,\"Optimization\":false}}",
       "Query Identifier": "-4658902355889218172"
@@ -10169,7 +10220,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "postgres",
      "facts": {
       "changed_columns": [],
@@ -10179,6 +10229,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "JIT": "{\"Functions\":7,\"Options\":{\"Deforming\":true,\"Expressions\":true,\"Inlining\":false,\"Optimization\":false}}",
       "Query Identifier": "-4658902355889218172"
@@ -10628,7 +10679,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "postgres",
      "facts": {
       "changed_columns": [],
@@ -10638,6 +10688,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "JIT": "{\"Functions\":7,\"Options\":{\"Deforming\":true,\"Expressions\":true,\"Inlining\":false,\"Optimization\":false}}",
       "Query Identifier": "-4658902355889218172"
@@ -11087,7 +11138,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "postgres",
      "facts": {
       "changed_columns": [],
@@ -11097,6 +11147,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "JIT": "{\"Functions\":7,\"Options\":{\"Deforming\":true,\"Expressions\":true,\"Inlining\":false,\"Optimization\":false}}",
       "Query Identifier": "-4658902355889218172"
@@ -11546,7 +11597,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "postgres",
      "facts": {
       "changed_columns": [],
@@ -11556,6 +11606,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "JIT": "{\"Functions\":7,\"Options\":{\"Deforming\":true,\"Expressions\":true,\"Inlining\":false,\"Optimization\":false}}",
       "Query Identifier": "-4658902355889218172"
@@ -12005,7 +12056,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "postgres",
      "facts": {
       "changed_columns": [],
@@ -12015,6 +12065,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "JIT": "{\"Functions\":7,\"Options\":{\"Deforming\":true,\"Expressions\":true,\"Inlining\":false,\"Optimization\":false}}",
       "Query Identifier": "-4658902355889218172"
@@ -12464,7 +12515,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "postgres",
      "facts": {
       "changed_columns": [],
@@ -12474,6 +12524,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "JIT": "{\"Functions\":7,\"Options\":{\"Deforming\":true,\"Expressions\":true,\"Inlining\":false,\"Optimization\":false}}",
       "Query Identifier": "-4658902355889218172"
@@ -12923,7 +12974,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "postgres",
      "facts": {
       "changed_columns": [],
@@ -12933,6 +12983,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "JIT": "{\"Functions\":7,\"Options\":{\"Deforming\":true,\"Expressions\":true,\"Inlining\":false,\"Optimization\":false}}",
       "Query Identifier": "-4658902355889218172"
@@ -13382,7 +13433,6 @@
     "phase": null,
     "phase_percent": null,
     "plan": {
-     "plan_version": 1,
      "engine": "postgres",
      "facts": {
       "changed_columns": [],
@@ -13392,6 +13442,7 @@
      },
      "index_hints": [],
      "kind": "estimated",
+     "plan_version": 1,
      "props": {
       "JIT": "{\"Functions\":7,\"Options\":{\"Deforming\":true,\"Expressions\":true,\"Inlining\":false,\"Optimization\":false}}",
       "Query Identifier": "-4658902355889218172"

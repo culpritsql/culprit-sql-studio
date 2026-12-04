@@ -54,6 +54,8 @@ fn diff_with_registrations(
     let b = saved_shape(b_json)?;
     // Validate the legacy transport field without lending its unassociated statistics to either plan.
     let _: CompareContext = decode(context_json)?;
+    a.check_companion()?;
+    b.check_companion()?;
     let a: BuiltinPlan = a.decode_in(&plan_scope(registrations), None)?;
     let b: BuiltinPlan = b.decode_in(&plan_scope(registrations), None)?;
     culprit_plans::compare_in((&a, name_a), (&b, name_b), CompareCatalogs::default(), plan_scope(registrations))
@@ -113,7 +115,7 @@ fn export_with_registrations(
 }
 
 fn saved_shape(input: &str) -> Result<WireShape<'_>> {
-    WireShape::new(input.as_bytes(), WireDepth::Saved)
+    WireShape::structure(input.as_bytes(), WireDepth::Saved, false)
 }
 
 fn decode<T: DeserializeOwned>(input: &str) -> Result<T> {

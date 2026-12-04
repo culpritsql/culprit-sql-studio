@@ -110,7 +110,7 @@ pub(crate) fn decode_in(
         relational_input_proof: None,
         parameter_context_proof: None,
         batch_plan: cached_payload::from_raw(native.payload, native.source_utf16_bytes, layout.maximum_bytes, |raw| {
-            DefinitionPayload::plan_in(raw, engine.plan_policy())
+            culprit_core::telemetry::plan_in(raw, engine.plan_policy())
         })
         .inspect_err(|_error| {
             #[cfg(test)]

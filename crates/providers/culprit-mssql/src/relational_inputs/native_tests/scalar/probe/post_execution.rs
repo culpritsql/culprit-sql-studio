@@ -34,7 +34,7 @@ pub(super) fn save_completed(directory: &Path, plans: &[String]) -> Result<()> {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let plans = plans
         .iter()
-        .map(|raw| DefinitionPayload::plan_in(raw, roster.require(&engine_ids::MSSQL).unwrap().plan_policy()))
+        .map(|raw| culprit_core::telemetry::plan_in(raw, roster.require(&engine_ids::MSSQL).unwrap().plan_policy()))
         .collect::<Vec<_>>();
     save_cost_receipt(
         directory,

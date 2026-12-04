@@ -16,7 +16,6 @@ native-test-support = ["dep:culprit-collector", "culprit-pgwire/native-test-supp
 
 [dependencies]
 culprit-admission.workspace = true
-culprit-postgres-family-portable = { path = "../../engines/postgres-family/portable", default-features = false, features = ["plan-codecs"] }
 culprit-model = { path = "../../culprit-model", default-features = false }
 culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 culprit-postgres-portable = { path = "../../engines/postgres/portable", default-features = false, features = ["native-profile", "plan-codecs"] }

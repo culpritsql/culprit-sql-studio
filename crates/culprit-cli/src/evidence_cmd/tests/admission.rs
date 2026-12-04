@@ -108,7 +108,7 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     assert_eq!(source.target.engine(), culprit_core::engine_ids::POSTGRES);
     for row in &mut query_rows {
         if let TelemetryRecord::PlanDefinition(plan) = row {
-            plan.plan = DefinitionPayload::plan_in(
+            plan.plan = culprit_core::telemetry::plan_in(
                 FOREIGN_PLAN,
                 culprit_portable_roster::builtin_roster()
                     .require(&culprit_core::engine_ids::POSTGRES)
@@ -127,7 +127,7 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     for row in &mut cached_rows {
         let TelemetryRecord::ObjectDefinition(definition) = row else { continue };
         let ObjectDefinitionFact::RetainedPlan(retained) = &mut definition.fact else { continue };
-        retained.definition.plan = DefinitionPayload::plan_in(
+        retained.definition.plan = culprit_core::telemetry::plan_in(
             FOREIGN_PLAN,
             culprit_portable_roster::builtin_roster()
                 .require(&culprit_core::engine_ids::POSTGRES)
@@ -199,7 +199,8 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
                 assert!(!analysis.report.entries.is_empty());
                 saved.emit(&analysis, || observations::wait_counters(&analysis.report)).unwrap();
             } else {
-                let analysis = culprit_workspace::collected_resources::cached_plans(&capture).unwrap();
+                let analysis =
+                    culprit_workspace::collected_resources::cached_plans_in(&capture, full.roster()).unwrap();
                 assert!(analysis.report.entries.is_empty());
                 saved.emit(&analysis, || observations::cached_plans(&analysis.report)).unwrap();
             }

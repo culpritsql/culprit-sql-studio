@@ -12,7 +12,8 @@ use super::OwnerFacts;
 
 const MANY_ROWS: f64 = SCAN_ROWS;
 
-pub(super) static CONTRIBUTIONS: PlanContributions<OwnerFacts> = PlanContributions { insights, view: |_, _, _| Ok(()) };
+pub(super) static CONTRIBUTIONS: PlanContributions<OwnerFacts> =
+    PlanContributions { compare_runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
 
 enum MysqlPlanRule {
     JoinBuffer,

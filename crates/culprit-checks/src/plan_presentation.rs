@@ -51,6 +51,14 @@ impl<'a> PlanInput<'a> {
         culprit_plans::insights::PlanInput::for_policy(self.wire().portable(), self.policy())
     }
 
+    pub fn uncosted_steps(self) -> Vec<&'a PlanNode> {
+        self.portable().uncosted_steps()
+    }
+
+    pub fn is_system_object(self, object: &str) -> bool {
+        self.portable().is_system_object(object)
+    }
+
     pub fn step_share(self, node: &PlanNode) -> Option<f64> {
         self.portable().step_share(node)
     }

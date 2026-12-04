@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{
-    NodeKind, Plan, PlanKind, PlanNode, Properties,
+    NodeKind, PlanKind, PlanNode, Properties,
     plan_facts::{
         PlanAccessRows, PlanScanCompletion, PlanScanThread, RelationalInput, RelationalInputKind,
         RelationalInputProvenance,
@@ -148,12 +148,8 @@ fn a_count_aggregate_reports_consumed_tvp_rows_separately_from_filtered_rows_and
     let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
     let input = crate::plan_fixture::edit(plan, |plan| plan.root.children.remove(0));
     crate::plan_fixture::edit(plan, |plan| {
-        {
-            plan.statement = Some("SELECT COUNT_BIG(*) FROM @Rows r WHERE (r.id > 9264)".into())
-        };
-        {
-            plan.root = operator(3, NodeKind::Aggregate, "Stream Aggregate", 1.0, 1.0, 1)
-        };
+        plan.statement = Some("SELECT COUNT_BIG(*) FROM @Rows r WHERE (r.id > 9264)".into());
+        plan.root = operator(3, NodeKind::Aggregate, "Stream Aggregate", 1.0, 1.0, 1);
         plan.root.children = vec![input];
     });
     let counts = culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");

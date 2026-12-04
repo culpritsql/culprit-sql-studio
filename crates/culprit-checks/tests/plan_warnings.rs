@@ -446,7 +446,9 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
         said(s)
     };
     let mut no_insight = snapshot();
-    query(&mut no_insight, "10").plan.as_mut().unwrap().warnings.push(PlanWarning::MissingStatistics);
+    crate::plan_fixture::edit(query(&mut no_insight, "10").plan.as_mut().unwrap(), |plan| {
+        plan.warnings.push(PlanWarning::MissingStatistics);
+    });
     assert_eq!(
         [
             statistics(Some(1.0), Some(95.0), true, true),
@@ -642,17 +644,17 @@ fn tvp_conversion_snapshot(input: Option<culprit_core::plan_facts::RelationalInp
         plan.root.facts = culprit_core::PlanNodeFacts::default();
         plan.root.facts_mut().relational_input = input;
         plan.root.facts_mut().table_alias = Some("r".into());
-        {
-            plan.root.facts_mut().access_rows =
-                culprit_core::plan_facts::PlanAccessRows::new(Some(20_000.0), Some(20_000.0))
-        };
+        plan.root.facts_mut().access_rows =
+            culprit_core::plan_facts::PlanAccessRows::new(Some(20_000.0), Some(20_000.0));
         plan.root.warnings = vec![culprit_core::PlanWarning::ImplicitConversion];
     });
-    plan.facts = culprit_core::PlanFacts::default();
-    plan.facts_mut().conversions = vec![culprit_core::PlanConversion {
-        issue: culprit_core::PlanConversionIssue::CardinalityEstimate,
-        expression: expression.into(),
-    }];
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.facts = culprit_core::PlanFacts::default();
+        plan.facts_mut().conversions = vec![culprit_core::PlanConversion {
+            issue: culprit_core::PlanConversionIssue::CardinalityEstimate,
+            expression: expression.into(),
+        }];
+    });
     snapshot
 }
 
@@ -678,7 +680,7 @@ fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_ver
         let plan: &culprit_core::Plan = plan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        culprit_checks::plan_presentation::insights_in(crate::plan_presentation::PlanInput::from_view(view))
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(view))
             .unwrap()
             .items
     }
@@ -892,7 +894,7 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_plans::insights::conversion_evidence_in(
-                crate::plan_presentation::PlanInput::from_view(view).portable(),
+                culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
             )
         };
         let expected = evidence
@@ -1067,7 +1069,7 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 culprit_plans::insights::conversion_evidence_in(
-                    crate::plan_presentation::PlanInput::from_view(view).portable(),
+                    culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
                 )
             }
             .unwrap();

@@ -14,7 +14,8 @@ use culprit_model::{
 
 use super::OwnerFacts;
 
-pub(super) static HOOKS: PlanContributions<OwnerFacts> = PlanContributions { insights, view: |_, _, _| Ok(()) };
+pub(super) static HOOKS: PlanContributions<OwnerFacts> =
+    PlanContributions { compare_runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
 
 #[derive(Clone, Copy)]
 enum PostgresPlanRule {

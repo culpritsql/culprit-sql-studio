@@ -72,6 +72,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
 };
 
 pub(crate) static PLAN: PlanProfile = PlanProfile {
+    system_relation: |_, schema, _| schema.is_some_and(family::is_catalog_schema),
     catalog_numbers: PlanCatalogNumbers { logical_table_row_estimates: true, parallel_settings: None },
     plan_work_threshold,
     infer_unqualified_catalog_objects: false,

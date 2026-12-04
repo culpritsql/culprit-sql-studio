@@ -136,7 +136,7 @@ fn native_plan_records_claim_their_producer_in_the_composed_plan() {
     assert_producer("estimated execution mode", mssql.clone(), |plan| {
         plan.root.facts.estimated_execution_mode = Some(mode.clone())
     });
-    assert_producer("access rows", mssql.clone(), |plan| plan.root.facts.access_rows = Some(rows.clone()));
+    assert_producer("access rows", mssql.clone(), |plan| plan.root.facts.access_rows = Some(*rows));
     assert_producer("index hint", mssql.clone(), |plan| plan.index_hints.push(hint.clone()));
     assert_producer("missing statistics", mssql.clone(), |plan| plan.warnings.push(warning));
     assert_producer("memory grant warning", mssql, |plan| plan.warnings.push(grant));

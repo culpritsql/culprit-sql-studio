@@ -11,12 +11,7 @@ use super::{
 };
 use crate::plan::sql::{MssqlRelationName, mssql_relational_references};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NativeRuntimeInputRelation {
-    Same,
-    Different,
-    Unavailable,
-}
+pub use culprit_model::plan::NativeRuntimeInputRelation;
 
 use NativeRuntimeInputRelation as Relation;
 
@@ -32,7 +27,6 @@ pub fn runtime_input_relation(
 
 /// An owned fixture can select Query Store metadata through this existing exact original-tree owner.
 /// Display properties or a second statement selector cannot provide that bridge.
-
 pub fn original_plan_hash(plan: &PortablePlan, native: Option<&MssqlPlanFacts>) -> Option<String> {
     crate::plan::xml::read(plan.raw.as_deref()?, |document| {
         let document = document.ok()?;

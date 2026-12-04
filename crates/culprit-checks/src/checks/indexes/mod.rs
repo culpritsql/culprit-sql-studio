@@ -9,6 +9,7 @@ mod filtered_scan;
 #[cfg(test)]
 pub(crate) use crate::checks::mssql::parent::permits_table_index_advice;
 pub(crate) use crate::checks::mssql::parent::permits_table_index_advice_in;
+pub(crate) use filtered_scan::plan_target;
 pub(crate) mod notes;
 #[cfg(test)]
 mod tests;

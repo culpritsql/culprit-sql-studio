@@ -1911,12 +1911,8 @@ fn guessed(product: &str, filtered: f64, statements: usize) -> Vec<Finding> {
         let plan = q.plan.as_mut().unwrap();
         crate::plan_fixture::edit(plan, |plan| {
             plan.root.object = Some(format!("`{}`.`{}`", table.schema, table.name));
-            {
-                plan.root.predicate = Some(format!(
-                    "((`{0}`.`{1}`.`flavor` = 'x') and (`{0}`.`{1}`.`size` > 3))",
-                    table.schema, table.name
-                ))
-            };
+            plan.root.predicate =
+                Some(format!("((`{0}`.`{1}`.`flavor` = 'x') and (`{0}`.`{1}`.`size` > 3))", table.schema, table.name));
             plan.root.props.insert("filtered".into(), format!("{filtered}"));
             plan.root.facts_mut().estimated_filtered_percent = Some(filtered);
         });

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::BuiltinPlanExt;
 use culprit_evidence::analytical::test_support::PageServerIoCase as Case;
 use culprit_evidence::analytical::test_support::page_server_io_evidence;
 

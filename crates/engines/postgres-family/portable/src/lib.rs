@@ -12,6 +12,10 @@ use culprit_model::{
     dialect::maintenance::{group_end, invalid, name_end, word},
 };
 
+pub fn is_catalog_schema(schema: &str) -> bool {
+    ["pg_catalog", "pg_toast"].iter().any(|name| name.eq_ignore_ascii_case(schema))
+}
+
 fn is_reserved(token: &str, reserved: &[&str]) -> bool {
     if token.bytes().any(|byte| byte.is_ascii_uppercase()) {
         reserved.binary_search(&token.to_ascii_lowercase().as_str()).is_ok()

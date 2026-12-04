@@ -623,7 +623,6 @@ prefixes = [
     "insight.temp_table_sort.",
     "provider.mysql.lock_mode.",
     "provider.mysql.plan.",
-    "provider.mysql.plans.sample.",
 ]
 keys = [
     "core.engines.mysql.mariadb_plan_format",
@@ -2873,6 +2872,7 @@ prefixes = [
     "common.error.",
     "common.list.",
     "common.month.",
+    "core.plan.sample.",
     "core.sql.lex.",
 ]
 keys = [

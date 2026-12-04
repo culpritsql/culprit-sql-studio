@@ -82,7 +82,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
             observed_from: "2020-01-01T12:00:01.2Z".into(),
             observed_until: "2020-01-01T12:00:01.4Z".into(),
             context: Box::new(cache),
-            plan: DefinitionPayload::plan_in(
+            plan: culprit_core::telemetry::plan_in(
                 r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-current-request-secret'" /></Statements></Batch></BatchSequence></ShowPlanXML>"#,
                 roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy(),
             ),

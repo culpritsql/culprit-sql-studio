@@ -156,7 +156,7 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
             id: identity.definition_id(&source).unwrap(),
             query_definition_id: Some(identity.query.definition_id(&source).unwrap()),
             source_text_bytes: Some("200".into()),
-            plan: DefinitionPayload::plan_in(
+            plan: culprit_core::telemetry::plan_in(
                 "<ShowPlanXML><StmtSimple StatementText=\"SELECT 'private-value'\" /></ShowPlanXML>",
                 culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL])
                     .unwrap()

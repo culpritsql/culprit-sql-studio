@@ -188,21 +188,10 @@ fn on_system_objects(cx: &Cx<'_>, draft: &Draft) -> bool {
         cx.nodes.iter().filter_map(|node| node.object.as_deref()).filter(|name| name.contains('.')).peekable();
     let catalog_plan = cx.policy.infer_unqualified_catalog_objects()
         && qualified.peek().is_some()
-        && qualified.all(|name| is_system_object(cx.policy, name));
+        && qualified.all(|name| cx.policy.is_system_object(name));
     let mut objects = involved.into_iter().filter_map(|node| node.object.as_deref()).peekable();
     objects.peek().is_some()
-        && objects.all(|name| is_system_object(cx.policy, name) || (catalog_plan && !name.contains('.')))
-}
-
-fn is_system_object(policy: &PlanPolicy, object: &str) -> bool {
-    let parts: Vec<_> = object.split('.').map(|part| clean_identifier(part).to_ascii_lowercase()).collect();
-    let schema = parts.len().checked_sub(2).and_then(|at| parts.get(at)).map(String::as_str);
-    let database = (parts.len() >= 3).then(|| parts[0].as_str());
-    schema.is_some_and(|schema| matches!(schema, "sys" | "information_schema"))
-        || [schema, database].into_iter().flatten().any(|name| {
-            name == "mssqlsystemresource"
-                || policy.system_databases().iter().any(|value| value.eq_ignore_ascii_case(name))
-        })
+        && objects.all(|name| cx.policy.is_system_object(name) || (catalog_plan && !name.contains('.')))
 }
 
 fn rows_out(n: &PlanNode) -> f64 {

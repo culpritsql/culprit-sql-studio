@@ -123,7 +123,7 @@ fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
         context,
         query_plan_hash: None,
         statement: stored_payload(SQL, |text, policy| DefinitionPayload::sql_with_grammar(text, policy.grammar())),
-        estimated_plan: stored_payload(&xml(SQL, "app", "r"), DefinitionPayload::plan_in),
+        estimated_plan: stored_payload(&xml(SQL, "app", "r"), culprit_core::telemetry::plan_in),
         current_type_schema: None,
         relational_input_proof: None,
     };
@@ -142,7 +142,7 @@ fn stored_payload(text: &str, redact: fn(&str, culprit_core::PlanPolicy) -> Defi
 
 #[test]
 fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampered_proof_cannot_rebind() {
-    let source = crate::mssql::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+    let source = super::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
     let definition = stored_definition(&source);
     assert!(definition.is_valid());
     let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else { panic!() };

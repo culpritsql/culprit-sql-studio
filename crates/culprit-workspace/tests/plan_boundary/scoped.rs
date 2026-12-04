@@ -1,3 +1,4 @@
+use culprit_core::BuiltinPlanExt;
 use culprit_core::engines::ids;
 
 use culprit_core::{
@@ -85,7 +86,7 @@ fn check_presentation(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>, query:
         (if runs.matches(view) {
             culprit_plans::export::shares_note_in(
                 PlanInput::from_view(view).portable(),
-                Some(&runs).map(WorkloadPlan::context),
+                Some(WorkloadPlan::context(&runs)),
             )
         } else {
             None
@@ -99,7 +100,7 @@ fn check_presentation(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>, query:
                 culprit_plans::export::no_share_reason_in(
                     PlanInput::from_view(view).portable(),
                     node,
-                    Some(&runs).map(WorkloadPlan::context),
+                    Some(WorkloadPlan::context(&runs)),
                 )
             } else {
                 None
@@ -111,7 +112,7 @@ fn check_presentation(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>, query:
                 culprit_plans::export::finding_no_share_reason_in(
                     PlanInput::from_view(view).portable(),
                     node,
-                    Some(&runs).map(WorkloadPlan::context),
+                    Some(WorkloadPlan::context(&runs)),
                 )
             } else {
                 None
@@ -282,6 +283,12 @@ fn scan_plan(engine: EngineId, object: &str, cost: f64) -> Plan {
         plan.root.subtree_cost = cost;
         plan.root.self_cost = cost;
         plan.root.object = Some(object.into());
+        let (schema, name) = object.split_once('.').unwrap();
+        plan.root.names.relation = Some(culprit_core::PlanRelationName {
+            catalog: None,
+            schema: Some(culprit_core::SqlIdent::new(schema).unwrap()),
+            relation: culprit_core::SqlIdent::new(name).unwrap(),
+        });
     });
     plan
 }
@@ -511,10 +518,13 @@ fn timed_plan_shows_measured_work_and_owner_triggers_while_progress_shows_estima
     assert_eq!(progress.nodes[0].cost_share, Some(1.0));
     assert!(progress.actual.is_none());
     assert!(progress.nodes[0].own_ms.is_none());
-    let mut unsupported = plan.clone();
-    super::edit(&mut unsupported, |unsupported| unsupported.engine = ids::MYSQL);
-    assert_eq!(PlanView::resolve(&unsupported, &roster).err(), Some(culprit_core::EngineRefusal::InvalidSource));
-    unsupported.facts_mut().trigger_timings.clear();
+    let mut foreign = plan.portable().clone();
+    foreign.engine = ids::MYSQL;
+    let refused = Plan::new(foreign.clone()).unwrap_err();
+    let expected: culprit_core::Error = culprit_core::EngineRefusal::InvalidSource.into();
+    same_bytes(&refused, &expected, "foreign trigger timings", ids::MYSQL);
+    foreign.facts.trigger_timings.clear();
+    let unsupported = Plan::new(foreign).unwrap();
     let admitted = PlanView::resolve(&unsupported, &roster).unwrap();
     let displayed = presentation::plan_view_resolved(admitted).unwrap();
     assert_eq!(displayed.hottest_time, Some(unsupported.root.id));
@@ -576,7 +586,7 @@ fn scoped_plan_measurements_and_insights_reject_unrelated_operands() {
         (if matched.matches(other_view) {
             culprit_plans::export::shares_note_in(
                 PlanInput::from_view(other_view).portable(),
-                Some(&matched).map(WorkloadPlan::context),
+                Some(WorkloadPlan::context(&matched)),
             )
         } else {
             None
@@ -589,7 +599,7 @@ fn scoped_plan_measurements_and_insights_reject_unrelated_operands() {
             culprit_plans::export::no_share_reason_in(
                 PlanInput::from_view(view).portable(),
                 &other_view.wire().root,
-                Some(&matched).map(WorkloadPlan::context),
+                Some(WorkloadPlan::context(&matched)),
             )
         } else {
             None
@@ -601,7 +611,7 @@ fn scoped_plan_measurements_and_insights_reject_unrelated_operands() {
             culprit_plans::export::finding_no_share_reason_in(
                 PlanInput::from_view(view).portable(),
                 &other_view.wire().root,
-                Some(&matched).map(WorkloadPlan::context),
+                Some(WorkloadPlan::context(&matched)),
             )
         } else {
             None
@@ -613,7 +623,7 @@ fn scoped_plan_measurements_and_insights_reject_unrelated_operands() {
             culprit_plans::export::no_share_reason_in(
                 PlanInput::from_view(view).portable(),
                 &view.wire().root,
-                Some(&matched).map(WorkloadPlan::context),
+                Some(WorkloadPlan::context(&matched)),
             )
         } else {
             None
@@ -631,11 +641,9 @@ fn scoped_insights_rederive_evidence_from_the_admitted_plan() {
         plan.root.kind = NodeKind::Spool;
         plan.root.op = "Index Spool".into();
         plan.root.detail = Some("Eager Spool".into());
-        {
-            plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager)
-        };
+        plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
     });
-    let mut scan = scan_plan(ids::MSSQL, "dbo.orders", 100.0).root;
+    let mut scan = scan_plan(ids::MSSQL, "dbo.orders", 100.0).root.clone();
     scan.id = plan.root.id + 1;
     scan.est_rows = 10_000.0;
     super::edit(&mut plan, |plan| plan.root.children.push(scan));
@@ -771,7 +779,7 @@ fn catalog_marks_require_the_recorded_plan_and_its_own_catalog() {
     let batch = insights::mark_snapshot_in(admitted).unwrap();
     let detached = insights::mark_plan_in(foreign_view, admitted).unwrap();
     let postgres_only = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
-    let reader = crate::admission::PlanRoster::new(&postgres_only, &[]);
+    let reader = culprit_workspace::plan_io::scope(&postgres_only);
     for marked in [batch[0].as_ref().unwrap(), &detached] {
         let indexes = marked.root.facts().table_indexes.as_ref().expect("portable index columns");
         assert!(indexes.iter().all(|index| index.hash_columns.is_none()));
