@@ -117,7 +117,6 @@ impl ProviderIncident {
             | Self::InnodbPurgeBacklog { .. }
             | Self::InnodbWaits { .. }
             | Self::ReplicationMemberChange { .. }
-            | Self::ReplicationPressure { .. }
             | Self::AutoIncrementBoundary { .. }
             | Self::ThreadPoolGroupStalled { .. }
             | Self::GaleraNonPrimary
@@ -135,6 +134,7 @@ impl ProviderIncident {
                 Some(crate::engines::admission_ids::YUGABYTE)
             }
             Self::AgentJobFailed { .. } => Some(crate::engines::admission_ids::MSSQL),
+            Self::ReplicationPressure { trigger } => trigger.gauge.incident_source().admission_owner(),
             Self::Replication { .. } => None,
         }
     }

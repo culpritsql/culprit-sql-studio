@@ -462,16 +462,11 @@ async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyze
         (false, Roster::new([Engine::Sqlite]).unwrap()),
     ] {
         let temporary = tempfile::tempdir().unwrap();
-        let (_, mut outbox) = box_at(&temporary);
-        let (mut source, rows) = mssql_schema_catalog_evidence(MssqlSchemaCatalogCase::Exact)
+        let (root, mut outbox) = box_at(&temporary);
+        let (source, rows) = mssql_schema_catalog_evidence(MssqlSchemaCatalogCase::Exact)
             .into_iter()
             .find(|(source, _)| source.observation.snapshot().unwrap().dataset == SnapshotDataset::CheckConstraints)
             .unwrap();
-        if foreign {
-            source.target =
-                DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None).into();
-            source.partition = SourcePartition::Target;
-        }
         let owner = source.target.engine();
         let roster = Arc::new(roster);
         let seen = Arc::new(Mutex::new(vec![]));
@@ -482,12 +477,33 @@ async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyze
         )
         .unwrap();
         install(&mut outbox, &worker).await;
-        let manifest = captured_fixture(&mut outbox, source, rows).await;
+        let mut manifest = captured_fixture(&mut outbox, source, rows).await;
         assert_eq!(manifest.status, CollectionStatus::Complete);
+        if foreign {
+            // Manufacture contradictory stored evidence after the checked writer has completed.
+            let source = manifest.description.as_mut().unwrap();
+            source.target =
+                DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None).into();
+            source.partition = SourcePartition::Target;
+            let path = root.join("captures").join(&manifest.capture.observation_id).join("manifest.json");
+            fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        }
         match turn(&outbox, &worker).await {
             SynthesisTurn::Failed { code, .. } if foreign => {
                 assert_eq!(code, DeliveryProblem::Integrity.error().code);
                 assert!(seen.lock().unwrap().is_empty());
+                let entry = outbox
+                    .status(10, None)
+                    .await
+                    .unwrap()
+                    .entries
+                    .into_iter()
+                    .find(|entry| entry.capture == manifest.capture)
+                    .unwrap();
+                assert_eq!(
+                    entry.quarantine_rule.as_ref().map(|rule| rule.as_str()),
+                    Some("telemetry.export.owner_matches_capture")
+                );
             }
             SynthesisTurn::Failed { code, .. } if roster.resolve(&owner).is_err() => {
                 assert_eq!(code, roster.require(&owner).unwrap_err().code);

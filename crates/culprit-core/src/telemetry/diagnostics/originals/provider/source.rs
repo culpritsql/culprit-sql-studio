@@ -23,7 +23,7 @@ pub enum ProviderIncidentSource {
     TimescaleJobs,
 }
 impl ProviderIncidentSource {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    pub(super) fn admission_owner(&self) -> Option<crate::EngineId> {
         match self {
             Self::PostgresDatabase
             | Self::PostgresSequences

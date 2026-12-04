@@ -78,7 +78,8 @@ impl DiagnosticEvidenceRef {
         row: &ExportedRecord,
         row_ordinal: u32,
     ) -> Result<Self> {
-        let expected = ExportedRecord::new(source, &row.capture, row.record.clone())?;
+        let owner = receipt_owner(source)?;
+        let expected = ExportedRecord::new_in(source, &row.capture, row.record.clone(), owner)?;
         if &expected != row {
             return Err(crate::locate_error!(invalid()));
         }
@@ -128,11 +129,12 @@ impl DiagnosticEvidenceRef {
     /// Match the supplied canonical record and receipt without repairing the record that a caller will use.
     /// This checks structural binding only; the caller must independently authenticate the capture and manifest.
     pub fn validate_canonical_record(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-        if !self.is_valid() || !record.is_valid() {
+        if !self.is_valid() {
             return Err(crate::locate_error!(invalid()));
         }
-        let exported = ExportedRecord::new(source, &self.capture, record.clone())?;
-        if record != &exported.record {
+        let owner = receipt_owner(source)?;
+        let exported = ExportedRecord::new_in(source, &self.capture, record.clone(), owner)?;
+        if record != &exported.record || !record.is_valid() {
             return Err(crate::locate_error!(invalid()));
         }
         let exported_bytes = serde_json::to_vec(&exported).map_err(|_| crate::locate_error!(invalid()))?;
@@ -161,6 +163,12 @@ impl DiagnosticEvidenceRef {
         }
         digest_value(self)
     }
+}
+
+// The caller authenticates the capture, and the scoped exporter checks every nested owner.
+fn receipt_owner(source: &CollectionDescription) -> Result<crate::ResolvedEngine> {
+    let id = source.target.engine();
+    crate::Roster::new([id]).expect("single receipt source").require(&id)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

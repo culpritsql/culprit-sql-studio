@@ -42,13 +42,17 @@ pub(crate) trait VerificationObserver {
 pub(crate) struct NoObservation;
 impl VerificationObserver for NoObservation {}
 
-#[derive(Default)]
 pub(crate) struct RecordVerification {
+    owner: culprit_core::ResolvedEngine,
     references: ObservationReferences,
     native: HashSet<NativeRecordIdentity>,
     semantic: HashSet<String>,
 }
 impl RecordVerification {
+    pub fn new(owner: culprit_core::ResolvedEngine) -> Self {
+        Self { owner, references: ObservationReferences::default(), native: HashSet::new(), semantic: HashSet::new() }
+    }
+
     pub fn references(&self) -> &ObservationReferences {
         &self.references
     }
@@ -131,6 +135,7 @@ pub(crate) fn verify_file(
             .map_err(|_| locate_error!((errors.integrity)(), "outbox.record_file.row.json_decodes"))?;
         let row: ExportedRecord = serde_json::from_value(value.clone())
             .map_err(|_| locate_error!((errors.integrity)(), "outbox.record_file.row.shape_decodes"))?;
+        let descriptor_mismatch = || locate_error!((errors.integrity)(), "outbox.record_file.row.matches_descriptor");
         if serde_json::to_value(&row)
             .map_err(|_| locate_error!((errors.integrity)(), "outbox.record_file.row.shape_encodes"))?
             != value
@@ -139,12 +144,17 @@ pub(crate) fn verify_file(
             || row.representation_version != REPRESENTATION_VERSION
             || row.batch_id != file.batch_id
             || row.record.stream() != file.stream
-            || !row.record.is_valid()
         {
-            return Err(locate_error!((errors.integrity)(), "outbox.record_file.row.matches_descriptor"));
+            return Err(descriptor_mismatch());
         }
-        let expected = ExportedRecord::new(source, &manifest.capture, row.record.clone())
-            .map_err(|_| locate_error!((errors.integrity)(), "outbox.record_file.row.reconstructs"))?;
+        let expected = ExportedRecord::new_in(source, &manifest.capture, row.record.clone(), verification.owner)
+            .map_err(|cause| match cause.diagnostic() {
+                Some(_) => (errors.integrity)().with_diagnostic_from(&cause),
+                None => locate_error!((errors.integrity)(), "outbox.record_file.row.reconstructs"),
+            })?;
+        if !row.record.is_valid() {
+            return Err(descriptor_mismatch());
+        }
         if expected != row || expected.payload_sha256()? != row.payload_sha256()? {
             return Err(locate_error!((errors.integrity)(), "outbox.record_file.row.matches_reconstruction"));
         }

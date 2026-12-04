@@ -48,6 +48,7 @@ pub(crate) struct ObservationFiles {
     local_saved_binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
     outputs: Vec<OutputFile>,
     source_rechecked: bool,
+    owner: Option<culprit_core::ResolvedEngine>,
     references: ObservationReferences,
 }
 
@@ -109,6 +110,7 @@ impl ObservationFiles {
             },
             outputs: vec![],
             source_rechecked: false,
+            owner: None,
             references: ObservationReferences::default(),
         };
         let initial_manifest = writer.manifest_bytes()?;
@@ -132,20 +134,26 @@ impl ObservationFiles {
         Ok(writer)
     }
     pub(crate) fn describe(&mut self, description: CollectionDescription) -> Result<()> {
-        if let Err(mismatch) = self.check_description(&description) {
-            return Err(Error::new(culprit_core::ErrorCode::QueryFailed, t!("collection.invalid_source"))
+        let owner = self.check_description(&description).map_err(|mismatch| {
+            Error::new(culprit_core::ErrorCode::QueryFailed, t!("collection.invalid_source"))
                 .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
-                .with_diagnostic_from(&mismatch));
-        }
+                .with_diagnostic_from(&mismatch)
+        })?;
         self.manifest.description = Some(description);
+        self.owner = Some(owner);
         self.persist()
     }
 
-    fn check_description(&self, description: &CollectionDescription) -> Result<()> {
+    fn check_description(&self, description: &CollectionDescription) -> Result<culprit_core::ResolvedEngine> {
         description.matches_request(&self.manifest.request)?;
-        let owner = description.target.engine();
-        culprit_core::OwnerVisitor::walk(description, &mut |id| *id == owner)
-            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target"))
+        let id = self.owner.map_or_else(|| description.target.engine(), culprit_core::ResolvedEngine::id);
+        culprit_core::OwnerVisitor::walk(description, &mut |owner| *owner == id).map_err(|_| {
+            locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target")
+        })?;
+        match self.owner {
+            Some(owner) => Ok(owner),
+            None => culprit_core::Roster::new([id]).expect("single capture target").require(&id),
+        }
     }
 
     pub(crate) fn write_stream(&mut self, index: usize, records: &[TelemetryRecord]) -> Result<()> {
@@ -225,12 +233,12 @@ impl ObservationFiles {
         let mut buffer = durable_fs::LimitedBuffer::new(budget.page_bytes as usize);
         let stream = self.manifest.files[index].stream;
         let mut page_ids = HashSet::new();
-        let source = self.manifest.description.as_ref().ok_or_else(|| {
+        let (source, owner) = self.manifest.description.as_ref().zip(self.owner).ok_or_else(|| {
             CaptureStop::from_error(locate_error!(CollectionStop::InvalidPage.error(), "capture.encode.source_present"))
         })?;
         let mut prepared = Vec::with_capacity(records.len());
         for record in records {
-            let exported = ExportedRecord::new(source, &self.manifest.capture, record.clone())
+            let exported = ExportedRecord::new_in(source, &self.manifest.capture, record.clone(), owner)
                 .map_err(|error| CaptureStop::with_reason(CollectionStop::InvalidPage, error))?;
             let record = &exported.record;
             if record.stream() != stream
@@ -427,7 +435,8 @@ impl ObservationFiles {
             return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.finalize.artifact_bytes_bounded"));
         }
         let errors = RecordFileErrors { integrity: || CollectionStop::InvalidPage.error(), storage: file_error };
-        let mut verification = RecordVerification::default();
+        let owner = self.owner.ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+        let mut verification = RecordVerification::new(owner);
         for file in &self.manifest.files {
             crate::record_verification::verify_file(
                 &self.directory,
@@ -513,6 +522,51 @@ mod tests {
         files.write_stream(0, &rows).unwrap();
         files.confirm_source(SourceCompletion::Verified).unwrap();
         assert_eq!(files.finish_diagnosed(0).unwrap().manifest.status, CollectionStatus::Complete);
+    }
+
+    #[test]
+    fn foreign_rows_are_refused_during_append_and_record_reopen() {
+        use culprit_core::telemetry::*;
+        use culprit_evidence::analytical::test_support::{
+            node_statement_work_evidence_cases, runtime_distribution_evidence_cases,
+        };
+
+        let (source, rows) = runtime_distribution_evidence_cases().remove(0);
+        let (_, mut other) = node_statement_work_evidence_cases().remove(0);
+        let foreign = other.remove(0);
+        assert_eq!(foreign.stream(), rows[0].stream());
+        let request = CollectionRequest {
+            subject: CollectionSubject::Database,
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+            budget: CollectionBudget::default(),
+        };
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("capture");
+        let capture = CaptureIdentity { observation_id: "mixed-row-fixture".into(), revision: None };
+        let mut files = ObservationFiles::create(&directory, request, capture, None).unwrap();
+        files.describe(source.clone()).unwrap();
+
+        let stop = files.write_page(0, std::slice::from_ref(&foreign)).unwrap().unwrap();
+        assert_eq!(stop.reason, CollectionStop::InvalidPage);
+        let rule = Some("telemetry.export.owner_matches_capture");
+        assert_eq!(stop.diagnostic().unwrap().locator(), rule);
+        assert_eq!(files.manifest.files[0].rows, 0);
+
+        files.write_stream(0, &rows).unwrap();
+        files.verify_source_records().unwrap();
+        let path = directory.join(&files.manifest.files[0].file);
+        let original = fs::read_to_string(&path).unwrap();
+        let mut first: ExportedRecord = serde_json::from_str(original.lines().next().unwrap()).unwrap();
+        first.record = foreign;
+        let error = DiagnosticEvidenceRef::from_export(&source, &digest(b"fixture-manifest"), &first, 0).unwrap_err();
+        assert_eq!(error.diagnostic().unwrap().locator(), rule);
+        let mut replacement = serde_json::to_string(&first).unwrap();
+        replacement.push_str(&original[original.find('\n').unwrap()..]);
+        fs::write(&path, replacement.as_bytes()).unwrap();
+        files.manifest.files[0].bytes = u32::try_from(replacement.len()).unwrap();
+        files.manifest.files[0].sha256 = Some(digest(replacement.as_bytes()));
+        let error = files.verify_source_records().unwrap_err();
+        assert_eq!(error.diagnostic().unwrap().locator(), rule);
     }
 
     #[test]
