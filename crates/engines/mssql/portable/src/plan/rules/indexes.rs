@@ -21,7 +21,11 @@ pub(super) fn index_sql_for_policy(
     // names, so quote complete components before invoking the dialect's statement-key path.
     let quoted = keys.iter().map(|key| dialect.quote(key.as_str())).collect::<Vec<_>>();
     let tokens = quoted.iter().map(String::as_str).collect::<Vec<_>>();
-    let include = include.iter().map(|key| key.as_str().to_owned()).collect::<Vec<_>>();
+    let include = include
+        .iter()
+        .filter(|column| !keys.iter().any(|key| key.as_str().eq_ignore_ascii_case(column.as_str())))
+        .map(|column| column.as_str().to_owned())
+        .collect::<Vec<_>>();
     let name: String = std::iter::once(format!("IX_{}", table.relation.as_str()))
         .chain(keys.iter().map(|key| key.as_str().replace(' ', "")))
         .collect::<Vec<_>>()
