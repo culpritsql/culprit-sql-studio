@@ -44,7 +44,7 @@ fn expected(byte: u8) -> ExpectedRow {
     ExpectedRow::new([byte; 32], 1024).unwrap()
 }
 fn key(schema: u8, rows: usize) -> IndexKey {
-    let hash = |byte| culprit_core::telemetry::digest(&[byte]);
+    let hash = |byte| culprit_model::plan::digest(&[byte]);
     IndexKey::new(&hash(1), &hash(2), &hash(3), &hash(4), &hash(schema), rows).unwrap()
 }
 #[tokio::test]
@@ -92,6 +92,6 @@ async fn empty_batches_need_no_object_and_oversized_or_inconsistent_indexes_are_
     assert!(indexes.put(&first, &[]).await.is_err());
     let maximum = key(5, MAX_RANGE_RECORDS);
     assert_eq!(maximum.encoded_bytes(), 3_600_072);
-    let hash = culprit_core::telemetry::digest(b"id");
+    let hash = culprit_model::plan::digest(b"id");
     assert!(IndexKey::new(&hash, &hash, &hash, &hash, &hash, MAX_RANGE_RECORDS + 1).is_err());
 }

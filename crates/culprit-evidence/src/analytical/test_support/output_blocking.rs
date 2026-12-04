@@ -51,7 +51,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                 observed_from: result.focus.original_observed_at.clone(),
                 observed_until: result.focus.original_observed_at.clone(),
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
-                scope: culprit_core::MeasurementScope::Database,
+                scope: culprit_model::MeasurementScope::Database,
                 native_rows: 1,
                 observations: 1,
                 coverage: StateSourceCoverage::collected(result.focus.source.clone(), 1),
@@ -258,7 +258,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                 observed_from: "2020-01-01T12:00:01Z".into(),
                 observed_until: "2020-01-01T12:00:02Z".into(),
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
-                scope: culprit_core::MeasurementScope::Database,
+                scope: culprit_model::MeasurementScope::Database,
                 native_rows: rows.len() as u32,
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::observed(

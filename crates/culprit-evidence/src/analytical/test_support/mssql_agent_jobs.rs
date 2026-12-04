@@ -1,6 +1,6 @@
 //! Controlled native-shaped Agent facts exercise transport, not native cost or production availability.
 use super::*;
-use culprit_core::{DatabaseIdentity, ErrorCode};
+use culprit_model::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug)]
 pub enum MssqlAgentJobsCase {
     Failed,

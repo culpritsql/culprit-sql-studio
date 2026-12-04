@@ -1,8 +1,9 @@
 //! Bounded ownership bridge for blocking object transports. Native EOF is required before successful async EOF.
 use super::transport::ObjectRead;
-use culprit_core::error::{FailureClass, IoFailure, StorageCode};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::Result;
+use culprit_model::error::{FailureClass, IoFailure, StorageCode};
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use std::{
     io,
     path::Path,
@@ -113,11 +114,11 @@ pub fn stream(mut body: impl io::Read, bytes: u64, sender: mpsc::Sender<Chunk>) 
         }
     }
 }
-fn transport() -> culprit_core::Error {
+fn transport() -> culprit_model::Error {
     DeliveryProblem::Transport.error()
 }
 
-fn upload_io(error: culprit_core::Error, cause: &io::Error, path: &Path) -> culprit_core::Error {
+fn upload_io(error: culprit_model::Error, cause: &io::Error, path: &Path) -> culprit_model::Error {
     let Some(code) = cause.raw_os_error() else { return error };
     error
         .with_class(FailureClass::Io { kind: IoFailure::from(cause.kind()), code: Some(StorageCode::Os(code)) })
@@ -140,7 +141,7 @@ pub fn open_upload(path: &Path, bytes: u64) -> Result<std::fs::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::ErrorDetail;
+    use culprit_model::ErrorDetail;
     use tokio::io::AsyncReadExt;
 
     #[tokio::test]
@@ -169,14 +170,14 @@ mod tests {
         let diagnostic = error.diagnostic().unwrap();
         assert!(diagnostic.locator().is_some());
         assert_eq!(diagnostic.class, None);
-        assert!(culprit_core::error::local_operation_error_detail(&error).is_none());
+        assert!(culprit_model::error::local_operation_error_detail(&error).is_none());
     }
 
     #[test]
     fn upload_distinguishes_a_missing_file_from_an_invalid_file_shape() {
         let executable = std::env::current_exe().unwrap();
         let directory = executable.parent().unwrap();
-        let missing = directory.join(culprit_read::durable_fs::random_id().unwrap());
+        let missing = directory.join(culprit_admission::durable_fs::random_id().unwrap());
         let error = open_upload(&missing, 0).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
         let diagnostic = error.diagnostic().unwrap();
@@ -186,7 +187,7 @@ mod tests {
             diagnostic.class,
             Some(FailureClass::Io { kind: IoFailure::NotFound, code: cause.raw_os_error().map(StorageCode::Os) })
         );
-        let local = culprit_core::error::local_operation_error_detail(&error).unwrap();
+        let local = culprit_model::error::local_operation_error_detail(&error).unwrap();
         assert!(local.contains(&cause.to_string()));
         assert!(local.contains(&missing.display().to_string()));
         assert!(!serde_json::to_string(&error).unwrap().contains(&missing.display().to_string()));

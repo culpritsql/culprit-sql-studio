@@ -38,7 +38,7 @@ fn capture(point: Option<ConfiguredLogRateLimits>) -> (CollectionDescription, Ve
     let configured = if records.is_empty() {
         StateSourceCoverage::unavailable(
             CONFIGURED_LOG_RATES_SOURCE.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {
@@ -48,12 +48,12 @@ fn capture(point: Option<ConfiguredLogRateLimits>) -> (CollectionDescription, Ve
         "independent-native-counters",
         NativeCounterSet {
             identity: NativeIdentity::new("unrelated"),
-            scope: culprit_core::MeasurementScope::Server,
+            scope: culprit_model::MeasurementScope::Server,
             counters: vec![NativeCounterSample::gauge(
                 "unrelated",
                 0,
                 CounterUnit::Count,
-                culprit_core::MeasurementScope::Server,
+                culprit_model::MeasurementScope::Server,
                 "native",
                 "unrelated",
             )],
@@ -65,7 +65,7 @@ fn capture(point: Option<ConfiguredLogRateLimits>) -> (CollectionDescription, Ve
     .unwrap();
     records.push(TelemetryRecord::Operational(unrelated));
     let mut database =
-        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
+        culprit_model::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some("native-logical-database-guid".into());
     let source = CollectionDescription {
         target: database.into(),

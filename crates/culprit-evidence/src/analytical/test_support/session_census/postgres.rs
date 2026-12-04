@@ -1,6 +1,6 @@
 //! Native-shaped PostgreSQL caller labels and generations, shared by canonical SDK/Outbox/store consumers.
 use super::*;
-use culprit_core::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{DatabaseIdentity, MeasurementScope};
 
 pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let epoch = digest(b"postgres-database-process-native-generation");

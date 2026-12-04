@@ -143,7 +143,7 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
         if case == StorageCase::FileCensusDenied {
             StateSourceCoverage::unavailable(
                 culprit_core::source_id::FILE_CAPACITY.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::ErrorCode::PermissionDenied,
                 None,
             )
         } else {
@@ -156,7 +156,7 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
         if case == StorageCase::FileCensusLogDenied {
             StateSourceCoverage::unavailable(
                 culprit_core::source_id::LOG_CAPACITY.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::ErrorCode::PermissionDenied,
                 None,
             )
         } else {
@@ -198,14 +198,14 @@ pub fn assert_storage_file_summary(report: &StorageReport, case: StorageCase) {
         assert_eq!(
             summary.source_state,
             if case == StorageCase::FileCensusDenied {
-                culprit_core::SourceState::Unavailable
+                culprit_model::SourceState::Unavailable
             } else {
-                culprit_core::SourceState::Partial
+                culprit_model::SourceState::Partial
             }
         );
         return;
     }
-    assert_eq!(summary.source_state, culprit_core::SourceState::Collected);
+    assert_eq!(summary.source_state, culprit_model::SourceState::Collected);
     assert_eq!(summary.data_file_count, Some(if case == StorageCase::FileCensusLarge { DATA_FILES_LARGE } else { 2 }));
     assert_eq!(summary.log_file_count, Some(1));
     assert_eq!(summary.other_file_count, Some(1));
@@ -232,7 +232,7 @@ pub fn assert_storage_file_summary(report: &StorageReport, case: StorageCase) {
         if case == StorageCase::FileCensusUnknownBasis { None } else { Some("262144") }
     );
     if case == StorageCase::FileCensusLogDenied {
-        assert_eq!(report.source_state, culprit_core::SourceState::Partial);
+        assert_eq!(report.source_state, culprit_model::SourceState::Partial);
     } else {
         let log = report.entries.iter().find(|entry| entry.source == culprit_core::source_id::LOG_CAPACITY).unwrap();
         assert_eq!(

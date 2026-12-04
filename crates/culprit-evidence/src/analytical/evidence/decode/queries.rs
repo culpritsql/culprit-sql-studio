@@ -1,6 +1,6 @@
 //! Reconstruct native query evidence only from the already proven canonical projection.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) fn record(
     stream: TelemetryStream,

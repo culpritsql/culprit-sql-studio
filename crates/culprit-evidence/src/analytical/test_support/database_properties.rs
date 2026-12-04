@@ -186,7 +186,7 @@ pub fn database_properties_evidence(case: DatabasePropertiesCase) -> (Collection
     let coverage = if denied {
         StateSourceCoverage::unavailable(
             DATABASE_PROPERTIES_SOURCE.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else if not_applicable {
@@ -199,7 +199,7 @@ pub fn database_properties_evidence(case: DatabasePropertiesCase) -> (Collection
         )
     };
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",

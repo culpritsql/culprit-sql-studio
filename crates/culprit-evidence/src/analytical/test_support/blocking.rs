@@ -1,6 +1,6 @@
 //! One canonical retained lock closure for warehouse, offline-consumer and privacy conformance.
 use super::*;
-use culprit_core::MeasurementScope;
+use culprit_model::MeasurementScope;
 
 const SOURCE: &str = "postgres-blocking";
 const EPOCH: &str = "private-blocking-native-process";
@@ -148,7 +148,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
         vec![waiter, owner]
     };
     let mut coverage = if case == BlockingCase::Unavailable {
-        StateSourceCoverage::unavailable(SOURCE.into(), culprit_core::ErrorCode::PermissionDenied, None)
+        StateSourceCoverage::unavailable(SOURCE.into(), culprit_model::ErrorCode::PermissionDenied, None)
     } else {
         StateSourceCoverage::observed(SOURCE.into(), rows.len() as u32, false)
     };
@@ -211,7 +211,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
 
 fn original_source() -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::POSTGRES,
             "db",
             "fixture.invalid",

@@ -75,7 +75,7 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
             expensive_directive = false;
         }
         "endpoint_alias" => {
-            database(&mut definitions.0).location = culprit_core::DatabaseLocation::Server {
+            database(&mut definitions.0).location = culprit_model::DatabaseLocation::Server {
                 host: "another-original-route.invalid".into(),
                 port: 1433,
                 instance: None,
@@ -214,7 +214,7 @@ fn definition(record: &mut TelemetryRecord) -> &mut QueryDefinition {
     let TelemetryRecord::QueryDefinition(value) = record else { panic!() };
     value
 }
-fn database(source: &mut CollectionDescription) -> &mut culprit_core::DatabaseIdentity {
+fn database(source: &mut CollectionDescription) -> &mut culprit_model::DatabaseIdentity {
     let CollectionTarget::Database(value) = &mut source.target else { panic!() };
     value
 }

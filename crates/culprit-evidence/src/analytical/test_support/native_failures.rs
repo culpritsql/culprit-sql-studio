@@ -118,7 +118,7 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
 }
 
 fn capture(
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
     native_source: &str,
     native: Vec<(String, culprit_core::ObservationBody)>,
     complete_scope: bool,

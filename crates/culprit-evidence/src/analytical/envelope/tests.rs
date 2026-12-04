@@ -1,9 +1,8 @@
 use super::*;
 use crate::analytical::schema::LogicalSchema;
 use crate::analytical::test_support::fixture;
-use culprit_core::telemetry::{
-    CollectionTarget, NativeIdentity, SharedResourceIdentity, SharedResourceKind, TelemetryRecord,
-};
+use culprit_core::telemetry::{CollectionTarget, TelemetryRecord};
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
 #[test]
 fn shared_capture_context_keeps_resource_identity_and_kind_without_exporting_private_namespace() {
@@ -65,6 +64,43 @@ fn unexpected_rows_wrong_ordinals_and_native_payload_changes_are_rejected() {
     sample.metrics[0].value = Some(99.5);
     assert!(envelope.input(1, &changed).is_err());
     assert!(Envelope::new(&manifest, &"a".repeat(64)).is_err());
+}
+
+#[test]
+fn supplied_publication_uses_exact_original_bytes_and_never_sees_a_mismatched_row() {
+    use crate::analytical::publication::PublicationSource;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Projection(AtomicUsize);
+    impl PublicationDomain<CollectionDescription, ExportedRecord> for Projection {
+        fn observation(&self, source: PublicationSource<'_, CollectionDescription>) -> Result<Value> {
+            LegacyPublication.observation(source)
+        }
+        fn prepare_row(
+            &self,
+            input: &mut Value,
+            row: PublicationRow<'_, CollectionDescription, ExportedRecord>,
+        ) -> Result<()> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            LegacyPublication.prepare_row(input, row)
+        }
+    }
+
+    let (manifest, row) = fixture();
+    let envelope = Envelope::new(&manifest, &row.batch_id).unwrap();
+    let before = serde_json::to_vec(&row).unwrap();
+    let projection = Projection(AtomicUsize::new(0));
+    let mut foreign = row.clone();
+    foreign.capture.revision.as_mut().unwrap().outbox_id = "other".into();
+    assert!(envelope.input_in(1, &foreign, &projection).is_err());
+    assert_eq!(projection.0.load(Ordering::Relaxed), 0);
+    let registered = envelope.input_in(1, &row, &projection).unwrap();
+    assert_eq!(projection.0.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        serde_json::to_vec(&registered).unwrap(),
+        serde_json::to_vec(&envelope.input(1, &row).unwrap()).unwrap()
+    );
+    assert_eq!(serde_json::to_vec(&row).unwrap(), before);
 }
 
 #[test]

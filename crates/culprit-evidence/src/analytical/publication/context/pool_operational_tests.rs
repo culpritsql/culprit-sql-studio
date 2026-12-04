@@ -30,7 +30,7 @@ fn public_pool_coverage_keeps_dataset_and_gaps_without_minting_native_member_or_
     snapshot.records = 0;
     snapshot.sources = MSSQL_POOL_OPERATIONAL_SOURCES
         .iter()
-        .map(|name| StateSourceCoverage::unavailable((*name).into(), culprit_core::ErrorCode::Unsupported, None))
+        .map(|name| StateSourceCoverage::unavailable((*name).into(), culprit_model::ErrorCode::Unsupported, None))
         .collect();
     assert!(source.partition_is_consistent());
     let public = observation(&source.observation).unwrap();

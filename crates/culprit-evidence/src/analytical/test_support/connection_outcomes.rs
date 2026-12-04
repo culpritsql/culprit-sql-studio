@@ -1,6 +1,7 @@
 //! One provider-free native-counter corpus serves warehouse and SDK conformance without another reader/parser.
 use super::*;
-use culprit_core::{ConnectionOutcomeSnapshot, EngineId, MeasurementScope, ResetMarker, SourceState};
+use culprit_core::ConnectionOutcomeSnapshot;
+use culprit_model::{EngineId, MeasurementScope, ResetMarker, SourceState};
 use std::collections::BTreeMap;
 
 pub fn connection_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -227,14 +228,14 @@ fn capture(
         .into_iter()
         .map(|(source, count)| {
             if state == SourceState::Unavailable {
-                StateSourceCoverage::unavailable(source, culprit_core::ErrorCode::PermissionDenied, None)
+                StateSourceCoverage::unavailable(source, culprit_model::ErrorCode::PermissionDenied, None)
             } else {
                 StateSourceCoverage::observed(source, count, state != SourceState::Partial)
             }
         })
         .collect();
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             engine.clone(),
             "application",
             "fixture.invalid",

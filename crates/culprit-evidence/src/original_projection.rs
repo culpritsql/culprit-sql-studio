@@ -1,20 +1,28 @@
 //! Borrowed analysis input and the privately constructed warehouse adapter.
 //! The public projection interface is not a proof/capability and invents no warehouse range.
 use crate::analytical::evidence::EvidenceCapture;
-use culprit_core::locate_error;
-use culprit_core::{
-    EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkError, Result, Roster,
-    collected_analysis::EvidenceGap, telemetry::*,
+use culprit_core::{collected_analysis::EvidenceGap, telemetry::*};
+use culprit_model::locate_error;
+use culprit_model::{
+    CaptureIdentity, EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkError, Result, Roster,
+    error_detail::DeliveryProblem,
 };
+use culprit_protocol::TelemetryStream;
 
-#[derive(culprit_core::EngineOwners)]
-#[engine_owners(api = culprit_core, owner = Self::admission_owner)]
-struct OriginalRowOwners<'a> {
+mod domain;
+mod legacy;
+pub(crate) use domain::authenticate_row;
+pub use domain::{CaptureDomain, RecordBinding};
+pub(crate) use legacy::LegacyCapture;
+
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, owner = Self::admission_owner)]
+struct OriginalRowOwners<'a, P> {
     engine: EngineId,
-    record: &'a TelemetryRecord,
+    record: &'a P,
 }
 
-impl OriginalRowOwners<'_> {
+impl<P> OriginalRowOwners<'_, P> {
     fn admission_owner(&self) -> Option<EngineId> {
         Some(self.engine.clone())
     }
@@ -41,10 +49,22 @@ impl OriginalOwners {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = &'a ExportedRecord>,
     ) -> Result<()> {
+        self.include_in(&LegacyCapture, source, rows)
+    }
+
+    pub fn include_in<'a, D: CaptureDomain>(
+        &mut self,
+        domain: &D,
+        source: &D::Source,
+        rows: impl IntoIterator<Item = &'a D::Row>,
+    ) -> Result<()>
+    where
+        D::Row: 'a,
+    {
         self.inspect(source)?;
-        let engine = source.target.engine();
+        let engine = domain.source_owner(source);
         for row in rows {
-            self.inspect(&OriginalRowOwners { engine: engine.clone(), record: &row.record })?;
+            self.inspect(&OriginalRowOwners { engine: engine.clone(), record: domain.payload(row) })?;
         }
         Ok(())
     }
@@ -80,11 +100,23 @@ pub fn validate_native_records<'a>(
     source: &CollectionDescription,
     rows: impl IntoIterator<Item = &'a ExportedRecord>,
 ) -> Result<()> {
-    let engine = source.target.engine();
+    validate_native_records_in(&LegacyCapture, source, rows)
+}
+
+pub fn validate_native_records_in<'a, D: CaptureDomain>(
+    domain: &D,
+    source: &D::Source,
+    rows: impl IntoIterator<Item = &'a D::Row>,
+) -> Result<()>
+where
+    D::Row: 'a,
+{
+    let engine = domain.source_owner(source);
     let mut foreign = false;
     for row in rows {
-        row.record.validate_retained_native_row(source).map_err(|_| locate_error!(invalid()))?;
-        let value = OriginalRowOwners { engine: engine.clone(), record: &row.record };
+        let record = domain.payload(row);
+        domain.validate_retained(source, record).map_err(|_| locate_error!(invalid()))?;
+        let value = OriginalRowOwners { engine: engine.clone(), record };
         OwnerVisitor::walk(&value, &mut |id| {
             foreign |= *id != engine;
             true
@@ -254,14 +286,14 @@ impl EvidenceCapture {
         })
     }
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::OwnerWalkResult;
+    use culprit_model::OwnerWalkResult;
 
     struct NestedRow(u16);
 
@@ -286,7 +318,7 @@ mod tests {
                 .inspect(&NestedRow(0))
                 .and_then(|_| owners.inspect(&NestedRow(256)))
                 .and_then(|_| owners.admit(&roster));
-            let expected = culprit_core::Error::from(EngineRefusal::DepthLimit);
+            let expected = culprit_model::Error::from(EngineRefusal::DepthLimit);
             assert_eq!(serde_json::to_value(result.unwrap_err()).unwrap(), serde_json::to_value(expected).unwrap());
         }
     }

@@ -1,11 +1,13 @@
 //! Publication search yields opaque hints. Only the existing committed-manifest/publication verifier grants labels.
 use super::{EvidenceReadBudget, EvidenceReadMetrics};
 use crate::delivery::{contract::Contract, recovery::CommittedRange};
-use culprit_core::locate_error;
 use culprit_core::{
-    IncidentDatabaseSelector, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest, Result,
-    telemetry::{DeliveryProblem, digest, valid_digest},
+    IncidentDatabaseSelector, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest,
 };
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
+use culprit_model::{Result, valid_digest};
 use serde_json::{Map, Value};
 
 /// Opaque consistency identity of the selected read contract and the actually opened recovery namespace.
@@ -255,7 +257,7 @@ fn nullable_text<'a>(values: &'a Map<String, Value>, key: &str) -> Result<Option
 fn text<'a>(values: &'a Map<String, Value>, key: &str) -> Result<&'a str> {
     values.get(key).and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

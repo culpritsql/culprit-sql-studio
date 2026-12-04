@@ -19,7 +19,7 @@ pub fn resource_role_evidence_cases() -> Vec<(CollectionDescription, Vec<Telemet
     use ResourceLimitBasis::{Absolute, DatabaseLimit, InstanceLimit, PoolLimit};
     use ResourceStatistic::{Maximum, Mean, Point};
     use ResourceUnit::{Cores, DatabaseTransactionUnits, Percent};
-    use culprit_core::MeasurementScope::{Database, Server};
+    use culprit_model::MeasurementScope::{Database, Server};
     [None, Some(Primary), Some(HighAvailabilitySecondary), Some(GeoReplicationForwarder), Some(NamedReplica)]
         .into_iter()
         .map(|role| {
@@ -78,8 +78,8 @@ pub fn rbio_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 .native_wait_mechanism(name),
                 source: culprit_core::source_id::WAITS.into(),
                 wait_type: name.into(),
-                scope: culprit_core::MeasurementScope::Database,
-                reset: culprit_core::ResetMarker::Unknown,
+                scope: culprit_model::MeasurementScope::Database,
+                reset: culprit_model::ResetMarker::Unknown,
                 waiting_tasks_count: "9007199254740993".into(),
                 wait_time_ms: "9007199254740993".into(),
                 signal_wait_time_ms: "0".into(),

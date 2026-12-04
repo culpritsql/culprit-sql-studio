@@ -1,6 +1,6 @@
 use super::*;
 use crate::delivery::{heads::*, mutations::Fence, originals::OriginalGroupHeads, pending::PendingRanges};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -63,7 +63,7 @@ impl Root {
     pub fn new(contract: Contract) -> Result<Self> {
         contract.validate()?;
         let store_id = digest(
-            &serde_json::to_vec(&(&contract, culprit_read::durable_fs::random_id()?))
+            &serde_json::to_vec(&(&contract, culprit_admission::durable_fs::random_id()?))
                 .map_err(|_| locate_error!(integrity()))?,
         );
         Ok(Self {
@@ -116,7 +116,7 @@ impl Root {
             return Err(locate_error!(integrity(), "evidence.committed_root.empty_state"));
         }
         if self.checkpoints.iter().any(|(key, value)| {
-            !bounded_id(key) || value.is_empty() || value.len() > culprit_core::telemetry::MAX_CURSOR_BYTES
+            !bounded_id(key) || value.is_empty() || value.len() > culprit_protocol::MAX_CURSOR_BYTES
         }) {
             return Err(locate_error!(integrity(), "evidence.committed_root.checkpoints"));
         }

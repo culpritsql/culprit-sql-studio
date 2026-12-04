@@ -3,8 +3,8 @@ use crate::{
     analytical::{catalog::PhysicalCatalog, publication},
     delivery::recovery::CommittedRange,
 };
-use culprit_core::DatabaseIdentity;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::DatabaseIdentity;
 use serde_json::{Map, Value, json};
 
 fn project(

@@ -2,8 +2,9 @@
 use super::evidence::*;
 pub use super::object::RecoveryRecords;
 use async_trait::async_trait;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use std::{pin::Pin, sync::Arc};
 /// The recovery provider owns transport; common consumers bound and verify the stream at EOF.
 pub type RecoveryReader = Pin<Box<dyn tokio::io::AsyncRead + Send>>;
@@ -24,7 +25,7 @@ impl From<&BatchManifest> for PayloadObject {
 pub trait RecoveryRead: Send + Sync {
     fn id(&self) -> &str;
     async fn load(&self, range_id: &str) -> Result<RangeManifest>;
-    async fn capture_manifest(&self, capture: &culprit_core::telemetry::CaptureIdentity) -> Result<RangeManifest>;
+    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest>;
     async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader>;
 }
 /// Deliberately not deserializable: reopening a journal requires asking the recovery store for the committed manifest.

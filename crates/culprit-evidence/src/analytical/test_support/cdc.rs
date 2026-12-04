@@ -1,7 +1,7 @@
 //! Synthetic original CDC conformance points. Native acceptance is a separate owned experiment.
 use super::*;
-use culprit_core::ErrorCode;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::ErrorCode;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CdcCase {
     ErrorAndProgress,
@@ -119,7 +119,7 @@ pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecor
                 database_id: 5,
                 observed_at: "2020-01-01T00:00:00.500Z".into(),
                 position: 1,
-                reset: culprit_core::ResetMarker::Unknown,
+                reset: culprit_model::ResetMarker::Unknown,
                 data,
             };
             TelemetryRecord::Operational(culprit_core::Observation::sample(

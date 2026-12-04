@@ -1,8 +1,9 @@
 //! Logical analytical fields shared by every warehouse. Physical layouts belong to the destination adapter.
 use super::projection;
 use super::projection::ScalarType;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -62,7 +63,7 @@ impl LogicalSchema {
             super::prepared::PREPARATION_VERSION,
         ))
         .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
-        Ok(Self { table, fields, digest: culprit_core::telemetry::digest(&bytes) })
+        Ok(Self { table, fields, digest: culprit_model::plan::digest(&bytes) })
     }
     pub fn table(&self) -> &'static str {
         self.table

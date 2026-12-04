@@ -1,6 +1,6 @@
 //! Controlled original SHOW/global settings facts; canonical readers still supply all original proof.
 use super::*;
-use culprit_core::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{DatabaseIdentity, MeasurementScope};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlobalSettingsFindingCase {
     Disabled,

@@ -1,10 +1,8 @@
 //! Immutable expected projection digests, bounded to one native batch. Receipt paging never rereads its source blob.
 use crate::delivery::{contract::MAX_RANGE_RECORDS, object_store::transport::*, recovery::CommittedRange};
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, valid_digest},
-};
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::{Result, valid_digest};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
@@ -177,7 +175,7 @@ fn decode(key: &IndexKey, bytes: &[u8]) -> Result<Vec<ExpectedRow>> {
         })
         .collect()
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

@@ -1,9 +1,9 @@
 //! Controlled native-shaped corpus shared by controller and canonical EOF consumer controls. No cost proof.
 use super::*;
 use crate::original_projection::OriginalProjection;
-use culprit_core::MeasurementScope;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::MeasurementScope;
 use std::collections::BTreeMap;
 
 pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -68,7 +68,7 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
                 unit,
                 nature,
                 scope: MeasurementScope::Server,
-                reset: culprit_core::ResetMarker::Unknown,
+                reset: culprit_model::ResetMarker::Unknown,
                 native_instance: None,
                 native_type: None,
             }),

@@ -3,9 +3,9 @@ mod memory;
 mod mssql;
 use culprit_core::telemetry::{
     CollectionDescription, DIAGNOSTICS_SOURCE, DefinitionCoverage, DiagnosticCheckpoint, DiagnosticCheckpointPart,
-    DiagnosticRevision, NativeDefinitionReference, NativeIdentity, ReferenceCoverage, SourceObservation,
-    TelemetryRecord,
+    DiagnosticRevision, NativeDefinitionReference, ReferenceCoverage, SourceObservation, TelemetryRecord,
 };
+use culprit_model::NativeIdentity;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]

@@ -27,7 +27,7 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
     sample.identity.qualifiers.insert("instance_id".into(), owner.telemetry_id().unwrap());
     sample.identity.qualifiers.insert("instance_epoch".into(), epoch.clone());
     for counter in &mut sample.counters {
-        counter.reset = culprit_core::ResetMarker::Generation(epoch.clone());
+        counter.reset = culprit_model::ResetMarker::Generation(epoch.clone());
         if case == ProcessCpuCase::Zero {
             counter.value = MeasurementValue::Integer("0".into());
         }
@@ -38,7 +38,7 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
     let coverage = if case == ProcessCpuCase::Denied {
         StateSourceCoverage::unavailable(
             culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {
@@ -54,7 +54,7 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
                     key,
                     value,
                     CounterUnit::Count,
-                    culprit_core::MeasurementScope::Server,
+                    culprit_model::MeasurementScope::Server,
                     MSSQL_PROCESS_CPU_OBJECT,
                     name,
                 )),
@@ -132,7 +132,7 @@ pub fn instance_resource_evidence(case: InstanceResourceCase) -> (CollectionDesc
     let coverage = if case == InstanceResourceCase::Denied {
         StateSourceCoverage::unavailable(
             INSTANCE_RESOURCES_SOURCE.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {

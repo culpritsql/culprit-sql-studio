@@ -1,6 +1,7 @@
 //! Source-qualified cleanup points shared by both warehouse readers and offline analysis tests.
 use super::*;
-use culprit_core::{ErrorCode, MeasurementScope, source_id};
+use culprit_core::source_id;
+use culprit_model::{ErrorCode, MeasurementScope};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CleanupCase {

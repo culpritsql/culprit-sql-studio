@@ -1,7 +1,7 @@
 //! One exact original group/member corpus drives SDK, stores and local consumers without a provider.
 use super::*;
 use culprit_core::telemetry::MysqlDataset;
-use culprit_core::{ErrorCode, SourceState};
+use culprit_model::{ErrorCode, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupReplicationCase {
     Queued,

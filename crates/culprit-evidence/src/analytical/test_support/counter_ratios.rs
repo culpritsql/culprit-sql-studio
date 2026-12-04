@@ -1,6 +1,6 @@
 //! Controlled native fraction inputs use the real common capture/archive path; they qualify no engine or cost.
 use super::*;
-use culprit_core::{MeasurementScope, ResetMarker};
+use culprit_model::{MeasurementScope, ResetMarker};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CounterRatioCase {
@@ -103,7 +103,7 @@ pub fn counter_ratio_evidence(case: CounterRatioCase) -> (CollectionDescription,
     let coverage = match case {
         CounterRatioCase::PermissionDenied => StateSourceCoverage::unavailable(
             culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         ),
         CounterRatioCase::PartialSource => StateSourceCoverage::observed(

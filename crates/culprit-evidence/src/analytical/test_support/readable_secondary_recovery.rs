@@ -1,6 +1,6 @@
 //! Controlled native facts for the one canonical EOF/receipt reader; these are not live native qualification.
 use super::*;
-use culprit_core::{EngineId, MeasurementScope, ResetMarker};
+use culprit_model::{EngineId, MeasurementScope, ResetMarker};
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadableSecondaryCase {
@@ -371,7 +371,7 @@ pub fn readable_secondary_result(
         snapshot.records = 0;
         snapshot.sources = vec![StateSourceCoverage::unavailable(
             culprit_core::source_id::READABLE_SECONDARY_RECOVERY.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )];
         return (source, vec![]);

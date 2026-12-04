@@ -63,7 +63,7 @@ fn apply(original: &mut CommitPipelineOriginalFixture, change: &Change) {
             let SourceObservation::Snapshot { snapshot: header, .. } = &mut original.source.observation else {
                 unreachable!()
             };
-            header.sources[0].state = culprit_core::SourceState::Partial;
+            header.sources[0].state = culprit_model::SourceState::Partial;
             header.sources[0].complete_scope = false;
             if *empty {
                 original.records.clear();

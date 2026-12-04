@@ -1,6 +1,6 @@
 //! One synthetic native context for the two independent database log-capture corpora.
 use super::*;
-use culprit_core::DatabaseIdentity;
+use culprit_model::DatabaseIdentity;
 pub(super) fn context(writable: bool) -> NativeReadContext {
     NativeReadContext {
         target: DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),

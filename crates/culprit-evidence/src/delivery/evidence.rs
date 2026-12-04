@@ -1,7 +1,13 @@
 //! The delivery manifest carries exact row membership, independently from physical submission attempts.
 use super::contract::*;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use crate::original_projection::{CaptureDomain, LegacyCapture, RecordBinding, authenticate_row};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
+use culprit_model::{CaptureIdentity, valid_digest};
+use culprit_protocol::TelemetryStream;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -93,24 +99,30 @@ impl BatchManifest {
         ordinal: usize,
         row: &ExportedRecord,
     ) -> Result<RowReceipt> {
+        self.validate_row_in(&LegacyCapture, source, capture, ordinal, row)
+    }
+
+    pub fn validate_row_in<D: CaptureDomain<Receipt = RowReceipt>>(
+        &self,
+        domain: &D,
+        source: &D::Source,
+        capture: &CaptureIdentity,
+        ordinal: usize,
+        row: &D::Row,
+    ) -> Result<RowReceipt> {
         let invalid = || DeliveryProblem::Integrity.error();
         let expected = ordinal
             .checked_sub(1)
             .and_then(|index| self.rows.get(index))
             .ok_or_else(|| locate_error!(invalid(), "evidence.batch_row.expected_ordinal"))?;
-        let receipt = RowReceipt::from_export(
-            row,
+        authenticate_row(
+            domain,
+            source,
+            RecordBinding { capture, batch_id: &self.batch_id, stream: self.stream },
             ordinal.try_into().map_err(|_| locate_error!(invalid(), "evidence.batch_row.ordinal_width"))?,
-        )?;
-        if row.capture != *capture
-            || row.batch_id != self.batch_id
-            || row.record.stream() != self.stream
-            || ExportedRecord::new(source, capture, row.record.clone())? != *row
-            || *expected != receipt
-        {
-            return Err(locate_error!(invalid(), "evidence.batch_row.receipt_binding"));
-        }
-        Ok(receipt)
+            expected,
+            row,
+        )
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

@@ -1,10 +1,9 @@
 //! Configured query assets bind one actual archive namespace. They never authorize source reads or diagnose SQL.
 use crate::delivery::contract::Contract;
-use culprit_core::locate_error;
-use culprit_core::{
-    ComponentVersion, Result,
-    telemetry::{DeliveryProblem, valid_digest},
-};
+use culprit_core::ComponentVersion;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::{Result, valid_digest};
 use serde::{Deserialize, Serialize};
 pub mod operators;
 
@@ -102,7 +101,7 @@ pub fn utc(value: &str) -> bool {
 fn label(value: &str) -> bool {
     !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::InvalidContract.error()
 }
 #[cfg(test)]

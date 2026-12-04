@@ -118,7 +118,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
                 key,
                 value,
                 CounterUnit::Count,
-                culprit_core::MeasurementScope::Server,
+                culprit_model::MeasurementScope::Server,
                 object,
                 name,
             )),
@@ -134,7 +134,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
     totals.properties.insert("observed_at".into(), at.into());
     totals.properties.insert("sample_ms_ticks".into(), ticks.into());
     for counter in &mut totals.counters {
-        counter.reset = culprit_core::ResetMarker::Generation(epoch.clone());
+        counter.reset = culprit_model::ResetMarker::Generation(epoch.clone());
     }
     rows.push(TelemetryRecord::Operational(
         culprit_core::Observation::from_counters(culprit_core::source_id::PROCESSOR_TOPOLOGY, totals).unwrap(),
@@ -171,8 +171,8 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
                 value: MeasurementValue::Integer(total.to_string()),
                 unit: CounterUnit::Milliseconds,
                 nature: CounterNature::Cumulative,
-                scope: culprit_core::MeasurementScope::Server,
-                reset: culprit_core::ResetMarker::Unknown,
+                scope: culprit_model::MeasurementScope::Server,
+                reset: culprit_model::ResetMarker::Unknown,
             });
         }
         rows.push(TelemetryRecord::Operational(
@@ -216,7 +216,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
         if case == ProcessCpuIntervalCase::HistoryDenied {
             StateSourceCoverage::unavailable(
                 MSSQL_CPU_HISTORY_SOURCE.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::ErrorCode::PermissionDenied,
                 None,
             )
         } else {
@@ -241,7 +241,7 @@ fn header(id: &str, epoch: &str, at: &str, ticks: &str, kind: &str, object: &str
             .qualified("native_object", object)
             .qualified("instance_id", id)
             .qualified("instance_epoch", epoch),
-        scope: culprit_core::MeasurementScope::Server,
+        scope: culprit_model::MeasurementScope::Server,
         counters: vec![],
         ratios: vec![],
         ratio_gaps: vec![],
@@ -326,16 +326,16 @@ pub fn assert_process_cpu_history_capture(
         })
         .collect::<Vec<_>>();
     if case == ProcessCpuIntervalCase::HistoryDenied {
-        assert_eq!(coverage.state, culprit_core::SourceState::Unavailable);
+        assert_eq!(coverage.state, culprit_model::SourceState::Unavailable);
         assert!(history.is_empty());
         return;
     }
     assert_eq!(
         coverage.state,
         if case == ProcessCpuIntervalCase::PartialHistory {
-            culprit_core::SourceState::Partial
+            culprit_model::SourceState::Partial
         } else {
-            culprit_core::SourceState::Collected
+            culprit_model::SourceState::Collected
         }
     );
     let [row] = history.as_slice() else { panic!("one original scheduler record") };

@@ -92,7 +92,7 @@ pub fn request_memory_evidence(
             GrantStatementRelationship::Unresolved
         },
         request: associated.then_some(request),
-        scope: associated.then_some(culprit_core::MeasurementScope::Database),
+        scope: associated.then_some(culprit_model::MeasurementScope::Database),
         requested_without_offset: "2020-01-01T10:00:00.003".into(),
         granted_without_offset: Some("2020-01-01T10:00:00.006".into()),
         requested_kibibytes: Some("9007199254740993".into()),
@@ -173,7 +173,7 @@ pub fn retention_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
         source: source.into(),
         identity: NativeIdentity::new("replication-slot").qualified("slot_type", "logical"),
         observed_at: "2020-01-01T12:00:00.123456Z".into(),
-        scope: culprit_core::MeasurementScope::Server,
+        scope: culprit_model::MeasurementScope::Server,
         holder: culprit_core::CleanupHolder::ReplicationSlot,
         name: "replication-slot".into(),
         horizons: vec![

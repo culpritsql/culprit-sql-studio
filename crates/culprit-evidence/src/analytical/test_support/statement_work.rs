@@ -42,14 +42,14 @@ pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         let records = samples.into_iter().enumerate().map(|(index, totals)| record(index, totals)).collect::<Vec<_>>();
         let source = "native-statement-counters";
         let coverage = if unavailable {
-            StateSourceCoverage::unavailable(source.into(), culprit_core::ErrorCode::PermissionDenied, None)
+            StateSourceCoverage::unavailable(source.into(), culprit_model::ErrorCode::PermissionDenied, None)
         } else {
             StateSourceCoverage::observed(source.into(), records.len() as u32, complete)
         };
         (
             CollectionDescription {
                 partition: culprit_core::telemetry::SourcePartition::Target,
-                target: culprit_core::DatabaseIdentity::server(engine, "db", "fixture.invalid", 5432, None).into(),
+                target: culprit_model::DatabaseIdentity::server(engine, "db", "fixture.invalid", 5432, None).into(),
                 source: "statement-counter-capture".into(),
                 continuity: SourceContinuity::Unverified,
                 observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
@@ -91,9 +91,9 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
                 query_id: "0123456789abcdef0123456789abcdef".into(),
                 qualifiers: [("schema".into(), database.into())].into(),
             },
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             observed_at: "2020-01-01T12:00:00.123456Z".into(),
-            reset: culprit_core::ResetMarker::Unknown,
+            reset: culprit_model::ResetMarker::Unknown,
             totals,
             distributions: vec![],
         };
@@ -103,7 +103,7 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
             culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
         ))];
         let description = CollectionDescription {
-            target: culprit_core::DatabaseIdentity::server(
+            target: culprit_model::DatabaseIdentity::server(
                 culprit_core::engine_ids::MYSQL,
                 database,
                 "fixture.invalid",
@@ -178,9 +178,9 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
                         ]
                         .into(),
                     },
-                    scope: culprit_core::MeasurementScope::Node,
+                    scope: culprit_model::MeasurementScope::Node,
                     observed_at: format!("2020-01-01T12:00:00.{}00000000Z", ordinal + 1),
-                    reset: culprit_core::ResetMarker::Unknown,
+                    reset: culprit_model::ResetMarker::Unknown,
                     totals,
                     distributions: vec![],
                 };
@@ -193,7 +193,7 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
             })
             .collect::<Vec<_>>();
         let source = CollectionDescription {
-            target: culprit_core::DatabaseIdentity::server(
+            target: culprit_model::DatabaseIdentity::server(
                 culprit_core::engine_ids::YUGABYTE,
                 "db",
                 "fixture.invalid",
@@ -232,12 +232,12 @@ fn record(index: usize, totals: Vec<StatementCounter>) -> TelemetryRecord {
             query_id: format!("native-query-{index}"),
             qualifiers: [("opaque-context".into(), "native-qualified-identity".into())].into(),
         },
-        scope: culprit_core::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         observed_at: format!("2020-01-01T12:00:00.{}00000000Z", index + 1),
         reset: if index == 0 {
-            culprit_core::ResetMarker::Unknown
+            culprit_model::ResetMarker::Unknown
         } else {
-            culprit_core::ResetMarker::At("2020-01-01T10:00:00Z".into())
+            culprit_model::ResetMarker::At("2020-01-01T10:00:00Z".into())
         },
         totals,
         distributions: vec![],

@@ -16,7 +16,7 @@ use culprit_core::WaitResourceKind;
 fn focused_source() -> CollectionDescription {
     let roster = culprit_portable_roster::builtin_roster();
     let mut baseline = test_support::activity_evidence_cases().remove(0).0;
-    baseline.target = culprit_core::DatabaseIdentity::server(
+    baseline.target = culprit_model::DatabaseIdentity::server(
         culprit_core::engine_ids::MSSQL,
         "private-target-db",
         "private-endpoint.invalid",

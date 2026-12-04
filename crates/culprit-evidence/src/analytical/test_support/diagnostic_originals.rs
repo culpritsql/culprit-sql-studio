@@ -51,7 +51,7 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
         let (mut source, mut rows) =
             native_failure_evidence_cases().into_iter().find(|(source, _)| source.target.engine() == engine).unwrap();
         if case == MssqlDatabaseExtendedEvent {
-            let mut database = culprit_core::DatabaseIdentity::server(
+            let mut database = culprit_model::DatabaseIdentity::server(
                 culprit_core::engine_ids::MSSQL,
                 "azure-events-db",
                 "azure-events.database.windows.net",
@@ -329,7 +329,7 @@ pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryReco
     };
     let row = reading.observation("2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z").unwrap();
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::YUGABYTE,
             "app",
             "route.invalid",

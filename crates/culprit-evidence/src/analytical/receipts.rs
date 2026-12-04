@@ -6,11 +6,10 @@ use super::{
     read_store::MAX_READ_RESPONSE_BYTES,
 };
 use crate::delivery::{receipts::ReceiptPage, recovery::CommittedRange};
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, MAX_CURSOR_BYTES},
-};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_protocol::MAX_CURSOR_BYTES;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
@@ -145,7 +144,7 @@ fn page_end(expected: &[ExpectedRow], after: usize, limit: usize) -> Result<usiz
     }
     Ok(end)
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

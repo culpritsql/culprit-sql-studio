@@ -1,6 +1,6 @@
 //! Three adjacent observations of one Performance Schema digest with recorded time and disk-table counts.
 use super::*;
-use culprit_core::{MeasurementScope, ResetMarker};
+use culprit_model::{MeasurementScope, ResetMarker};
 pub const MYSQL_DIGEST_FIXTURE_BIRTH: &str = "1577836800000000";
 pub const MYSQL_DIGEST_FIXTURE_ID: &str = "5428c3a7ac044ed5a14b3b5442f49a08";
 const PICOSECONDS_PER_MS: u64 = 1_000_000_000;
@@ -20,8 +20,13 @@ pub fn mysql_digest_sample(
         native: NativeIdentity::new("original-member"),
     };
     let partition = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("native-start".into()) };
-    let target =
-        CollectionTarget::Database(culprit_core::DatabaseIdentity::server(engine, "shop", "route.invalid", 1234, None));
+    let target = CollectionTarget::Database(culprit_model::DatabaseIdentity::server(
+        engine,
+        "shop",
+        "route.invalid",
+        1234,
+        None,
+    ));
     let snapshot = StateSnapshotDescription {
         dataset: SnapshotDataset::StatementCounters,
         observed_from: format!("2020-01-01T12:00:{second:02}Z"),

@@ -68,7 +68,7 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
     let coverage = if case == MaintenanceBlockingCase::ProgressUnavailable {
         StateSourceCoverage::unavailable(
             "pg_stat_progress_create_index".into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {

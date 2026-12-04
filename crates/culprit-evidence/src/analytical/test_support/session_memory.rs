@@ -60,10 +60,10 @@ pub fn session_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     let mut partial = full.clone();
     partial.push(record(disabled));
     [
-        (full, culprit_core::SourceState::Collected),
-        (partial, culprit_core::SourceState::Partial),
-        (vec![], culprit_core::SourceState::Empty),
-        (vec![], culprit_core::SourceState::Unavailable),
+        (full, culprit_model::SourceState::Collected),
+        (partial, culprit_model::SourceState::Partial),
+        (vec![], culprit_model::SourceState::Empty),
+        (vec![], culprit_model::SourceState::Unavailable),
     ]
     .into_iter()
     .map(|(rows, state)| {
@@ -73,13 +73,13 @@ pub fn session_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: rows.len() as u32,
-            sources: vec![if state == culprit_core::SourceState::Unavailable {
-                StateSourceCoverage::unavailable(source_id.into(), culprit_core::ErrorCode::PermissionDenied, None)
+            sources: vec![if state == culprit_model::SourceState::Unavailable {
+                StateSourceCoverage::unavailable(source_id.into(), culprit_model::ErrorCode::PermissionDenied, None)
             } else {
                 StateSourceCoverage::observed(
                     source_id.into(),
                     rows.len() as u32,
-                    state != culprit_core::SourceState::Partial,
+                    state != culprit_model::SourceState::Partial,
                 )
             }],
         });

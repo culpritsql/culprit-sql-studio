@@ -34,7 +34,7 @@ mod tests {
             observed_from: "2026-11-14T08:00:00Z".into(),
             observed_until: "2026-11-14T08:00:01Z".into(),
             at: "2026-11-14T08:00:00Z".into(),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: records,
             observations: records,

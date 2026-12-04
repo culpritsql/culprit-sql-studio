@@ -1,6 +1,6 @@
 //! One native-shaped Settings corpus for projection/recovery/SDK/CLI; fixture facts are not native qualification.
 use super::*;
-use culprit_core::{ErrorCode, MeasurementScope};
+use culprit_model::{ErrorCode, MeasurementScope};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PoolSettingsCase {
     Exact,
@@ -167,6 +167,6 @@ pub fn assert_pool_settings_capture(
     }
 }
 
-fn member_database(server: &str) -> culprit_core::DatabaseIdentity {
-    culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "recorded-member", server, 1433, None)
+fn member_database(server: &str) -> culprit_model::DatabaseIdentity {
+    culprit_model::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "recorded-member", server, 1433, None)
 }

@@ -5,11 +5,11 @@ use super::{
     PublishedResourceQuery,
 };
 use crate::delivery::contract::Contract;
-use culprit_core::locate_error;
-use culprit_core::{
-    PublishedResourceRequest, Result, WarehouseFleetCursor, WarehouseFleetRequest,
-    telemetry::{DeliveryProblem, digest, valid_digest},
-};
+use culprit_core::{PublishedResourceRequest, WarehouseFleetCursor, WarehouseFleetRequest};
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
+use culprit_model::{Result, valid_digest};
 use serde_json::{Map, Value};
 
 #[derive(Clone, Debug)]
@@ -120,6 +120,6 @@ pub(super) fn page(
     Ok(FleetDiscoveryPage { candidates, next, charged_candidate_rows, metrics })
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

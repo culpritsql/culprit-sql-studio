@@ -73,7 +73,7 @@ pub fn database_performance_counter_evidence(
     }
     let count = records.len() as u32;
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "shop",
             "fixture.invalid",
@@ -101,7 +101,7 @@ pub fn database_performance_counter_evidence(
                 sources: vec![if case == DatabasePerformanceCounterCase::Denied {
                     StateSourceCoverage::unavailable(
                         culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
-                        culprit_core::ErrorCode::PermissionDenied,
+                        culprit_model::ErrorCode::PermissionDenied,
                         None,
                     )
                 } else {

@@ -112,7 +112,7 @@ pub fn commit_pipeline_interval_fixture(case: CommitPipelineIntervalCase) -> Com
     match case {
         Case::Partial => {
             let mut header = after.source.observation.snapshot().unwrap().clone();
-            header.sources[0].state = culprit_core::SourceState::Partial;
+            header.sources[0].state = culprit_model::SourceState::Partial;
             header.sources[0].complete_scope = false;
             after.source.observation = SourceObservation::plain_snapshot(header);
         }
@@ -167,7 +167,7 @@ pub fn commit_pipeline_interval_fixture(case: CommitPipelineIntervalCase) -> Com
         header.records = 0;
         header.sources[0] = StateSourceCoverage::unavailable(
             header.sources[0].source.clone(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         );
         fixture.originals.push(unavailable);

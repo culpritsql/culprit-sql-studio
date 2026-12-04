@@ -1,6 +1,6 @@
 //! Controlled current MySQL/MariaDB events replay through the ordinary authenticated operational envelope.
 use super::*;
-use culprit_core::{MeasurementScope, SourceState};
+use culprit_model::{MeasurementScope, SourceState};
 
 mod mssql;
 mod postgres_copy;
@@ -138,7 +138,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
             | Case::Denied
     );
     let mut coverage = if case == Case::Denied {
-        StateSourceCoverage::unavailable(SOURCE.into(), culprit_core::ErrorCode::PermissionDenied, None)
+        StateSourceCoverage::unavailable(SOURCE.into(), culprit_model::ErrorCode::PermissionDenied, None)
     } else {
         StateSourceCoverage::observed(SOURCE.into(), rows.len() as u32, complete)
     };
@@ -197,7 +197,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
 
 pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut original) = original(Case::Matched, "");
-    let db = culprit_core::DatabaseIdentity::server(
+    let db = culprit_model::DatabaseIdentity::server(
         culprit_core::engine_ids::CLICKHOUSE,
         "db",
         "fixture.invalid",
@@ -324,7 +324,7 @@ fn original(case: Case, sql: &str) -> (CollectionDescription, ActivityObservatio
         host: Some("private-current-work-client".into()),
     });
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MYSQL,
             "db",
             "fixture.invalid",

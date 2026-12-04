@@ -64,7 +64,7 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
     let mut coverage = if matches!(case, MysqlEventsCase::Unavailable) {
         StateSourceCoverage::unavailable(
             MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {
@@ -84,7 +84,7 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
         native: NativeIdentity::new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
     };
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MYSQL,
             "shop",
             "fixture.invalid",

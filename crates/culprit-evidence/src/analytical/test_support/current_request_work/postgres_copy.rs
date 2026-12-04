@@ -38,9 +38,14 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         "COPY (SELECT id FROM orders) TO STDOUT".into()
     };
     let (mut source, mut original) = super::original(Case::Matched, &sql);
-    source.target =
-        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
-            .into();
+    source.target = culprit_model::DatabaseIdentity::server(
+        culprit_core::engine_ids::POSTGRES,
+        "db",
+        "fixture.invalid",
+        5432,
+        None,
+    )
+    .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
     member.engine = culprit_core::engine_ids::POSTGRES;
     member.namespace = NativeIdentity::new("pg-native-test-namespace");
@@ -115,7 +120,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let coverage = if matches!(case, CopyCase::Denied) {
         StateSourceCoverage::unavailable(
             "pg_stat_progress_copy".into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {

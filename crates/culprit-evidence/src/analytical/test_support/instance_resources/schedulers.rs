@@ -1,6 +1,6 @@
 //! Synthetic original scheduler rows exercise the existing source/receipt path, never native cost qualification.
 use super::*;
-use culprit_core::{ErrorCode, MeasurementScope, ResetMarker};
+use culprit_model::{ErrorCode, MeasurementScope, ResetMarker};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2,7 +2,7 @@
 use super::*;
 use culprit_core::telemetry::PostgresDataset;
 use culprit_core::telemetry::PostgresQuestion;
-use culprit_core::{MeasurementScope, SourceState};
+use culprit_model::{MeasurementScope, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionMetadataCase {
     Overflow,
@@ -99,7 +99,7 @@ pub fn transaction_metadata_original_at(
     let roster = culprit_portable_roster::builtin_roster();
     let actor = actor("42", Some(mechanism));
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::POSTGRES,
             "db",
             "fixture.invalid",
@@ -323,7 +323,7 @@ pub fn transaction_metadata_result_at(
     let mut coverage = if case == Unavailable {
         StateSourceCoverage::unavailable(
             POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {

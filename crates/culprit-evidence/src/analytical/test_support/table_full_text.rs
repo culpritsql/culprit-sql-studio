@@ -111,7 +111,7 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
     let coverage = if case == TableFullTextCase::SourceDenied {
         StateSourceCoverage::unavailable(
             culprit_core::source_id::TABLES.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {

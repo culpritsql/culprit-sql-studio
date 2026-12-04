@@ -41,7 +41,7 @@ pub fn wait_counter_evidence(case: WaitCounterCase) -> (CollectionDescription, V
     snapshot.sources = vec![match case {
         WaitCounterCase::Denied => StateSourceCoverage::unavailable(
             culprit_core::source_id::WAITS.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         ),
         _ => StateSourceCoverage::observed(
@@ -91,8 +91,8 @@ pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescr
             culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
         )
         .native_wait_mechanism(name);
-        row.scope = culprit_core::MeasurementScope::Pool;
-        row.reset = culprit_core::ResetMarker::Unknown;
+        row.scope = culprit_model::MeasurementScope::Pool;
+        row.reset = culprit_model::ResetMarker::Unknown;
     }
     let tier = match case {
         PoolWaitCounterCase::BusinessCritical => Some("Business Critical"),
@@ -131,9 +131,9 @@ pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescr
         StateSourceCoverage::unavailable(
             culprit_core::source_id::WAITS.into(),
             if matches!(case, PoolWaitCounterCase::Denied | PoolWaitCounterCase::VisibilityUnknown) {
-                culprit_core::ErrorCode::PermissionDenied
+                culprit_model::ErrorCode::PermissionDenied
             } else {
-                culprit_core::ErrorCode::Unsupported
+                culprit_model::ErrorCode::Unsupported
             },
             None,
         )

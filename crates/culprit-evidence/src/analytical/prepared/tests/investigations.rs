@@ -1,7 +1,7 @@
 use super::*;
 use crate::analytical::{envelope, test_support};
-use culprit_core::DatabaseIdentity;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::DatabaseIdentity;
 
 const PRIVATE_VALUES: &[&str] = &[
     "private-investigation-database",

@@ -1,7 +1,8 @@
 //! Bounded recovery work index. Historical native commits remain retained after analytical publication.
 use super::{contract::valid_digest, recovery::RecoveryOrder};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Included};
@@ -219,7 +220,7 @@ impl PendingRanges {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::telemetry::digest;
+    use culprit_model::plan::digest;
     #[test]
     fn newest_first_pages_are_frozen_and_remain_valid_after_retirement() {
         let store = digest(b"store");

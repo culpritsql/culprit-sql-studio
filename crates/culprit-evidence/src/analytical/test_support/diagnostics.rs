@@ -1,6 +1,6 @@
 //! Synthetic diagnostic captures preserve private target authority only in recovery, not warehouse Details.
 use super::*;
-use culprit_core::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{DatabaseIdentity, MeasurementScope};
 #[cfg(test)]
 mod tests;
 

@@ -1,8 +1,9 @@
 //! Typed projection checks compare every returned value with its expected projection, not an opaque source hash.
 //! Digests are computed in Rust on both sides, independently of a query dialect's JSON or numeric formatting.
 use chrono::{Datelike, SecondsFormat, Timelike};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -118,6 +119,6 @@ pub fn digest(values: &[Value]) -> Result<[u8; 32]> {
     canonical::append_array(values, &mut hash)?;
     Ok(hash.finalize().into())
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

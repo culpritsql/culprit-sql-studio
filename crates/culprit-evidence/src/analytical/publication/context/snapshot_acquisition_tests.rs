@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn ordinary_snapshot_public_context_cannot_restore_private_acquisition_authority() {
     let context = NativeReadContext {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::POSTGRES,
             "private-db-canary",
             "private-route.invalid",

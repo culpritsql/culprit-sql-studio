@@ -1,7 +1,7 @@
 //! One synthetic original native-backup corpus for SDK and both offline destinations. No native cost proof.
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, ErrorCode};
+use culprit_model::{DatabaseIdentity, ErrorCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackupHistoryCase {

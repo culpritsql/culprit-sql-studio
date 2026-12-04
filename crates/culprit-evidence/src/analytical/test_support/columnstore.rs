@@ -81,7 +81,7 @@ pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription,
         ));
         let source = CollectionDescription {
             partition: SourcePartition::Target,
-            target: culprit_core::DatabaseIdentity::server(
+            target: culprit_model::DatabaseIdentity::server(
                 culprit_core::engine_ids::MSSQL,
                 "db",
                 "fixture.invalid",

@@ -5,8 +5,11 @@ mod mysql;
 mod postgres;
 mod sqlite;
 mod yugabyte;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
 use serde_json::{Value, json};
 
 pub const PREPARATION_VERSION: u32 = 66;
@@ -57,7 +60,7 @@ pub fn prepare(input: &mut Value, record: &TelemetryRecord, target: &CollectionT
             )
             .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.derived_context_decode"))?;
             input["_projection"]["output_limitations"] =
-                json!(culprit_core::i18n::scope("en", || description.limitations()));
+                json!(culprit_model::i18n::scope("en", || description.limitations()));
             input["_projection"]["detail_state"] = json!("retained");
             input["_projection"]["detail_sha256"] = json!(digest(&bytes));
             input["_projection"]["details"] = details;
@@ -220,7 +223,7 @@ fn detail(input: &mut Value, details: Value) -> Result<()> {
     input["_projection"]["details"] = if inline { details } else { Value::Null };
     Ok(())
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

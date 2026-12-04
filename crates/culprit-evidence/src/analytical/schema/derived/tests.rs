@@ -1,6 +1,7 @@
 use crate::analytical::{catalog::LogicalCatalog, envelope::Envelope, test_support};
 use crate::delivery::recovery::reopen;
-use culprit_core::telemetry::{ExportedRecord, SourceObservation, TelemetryStream};
+use culprit_core::telemetry::{ExportedRecord, SourceObservation};
+use culprit_protocol::TelemetryStream;
 use serde_json::{Value, json};
 
 #[test]

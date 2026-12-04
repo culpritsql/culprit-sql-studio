@@ -1,6 +1,6 @@
 //! Native-shaped grouped allocations use the existing sealed CounterSet capture; no source or cost is qualified.
 use super::*;
-use culprit_core::MeasurementScope;
+use culprit_model::MeasurementScope;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemoryClerkCase {
@@ -81,7 +81,7 @@ fn clerk_evidence(case: MemoryClerkCase, target: ClerkTarget) -> (CollectionDesc
     let coverage = if case == MemoryClerkCase::Denied {
         StateSourceCoverage::unavailable(
             culprit_core::source_id::MEMORY_CLERKS.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {
@@ -97,7 +97,7 @@ fn clerk_evidence(case: MemoryClerkCase, target: ClerkTarget) -> (CollectionDesc
     let target = if instance {
         CollectionTarget::Shared(member.clone())
     } else {
-        culprit_core::DatabaseIdentity::server(
+        culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "app",
             "fixture.invalid",

@@ -35,7 +35,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
                 executions: Some("9007199254740993".into()),
                 counters,
                 last_execution_without_offset: Some("2020-01-01T11:59:00.007".into()),
-                reset: culprit_core::ResetMarker::Unknown,
+                reset: culprit_model::ResetMarker::Unknown,
             };
             assert!(native.is_valid());
             let source_id = "native-completed-statement-work";

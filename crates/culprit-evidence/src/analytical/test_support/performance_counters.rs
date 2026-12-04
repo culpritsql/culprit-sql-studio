@@ -1,6 +1,6 @@
 //! Native-shaped fixed counters use the existing authentic Operational capture and shared Details codec.
 use super::*;
-use culprit_core::{MeasurementScope, ResetMarker};
+use culprit_model::{MeasurementScope, ResetMarker};
 mod common;
 mod database;
 mod resource_governor;
@@ -82,7 +82,7 @@ pub fn performance_counter_evidence(case: PerformanceCounterCase) -> (Collection
                 if case == PerformanceCounterCase::Denied {
                     StateSourceCoverage::unavailable(
                         culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
-                        culprit_core::ErrorCode::PermissionDenied,
+                        culprit_model::ErrorCode::PermissionDenied,
                         None,
                     )
                 } else {

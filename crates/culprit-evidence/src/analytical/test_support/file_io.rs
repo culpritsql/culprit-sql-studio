@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{FileIoContext, FileKind, FileScope, IoAccounting, ResetMarker, SourceState};
+use culprit_core::{FileIoContext, FileKind, FileScope, IoAccounting};
+use culprit_model::{ResetMarker, SourceState};
 
 /// Native counters and independent catalog gauges. The large queue values fit native bigint; logical catalog
 /// sizes remain realistic int-page values. These points establish no delta, pressure grade or reset lifetime.
@@ -138,13 +139,13 @@ fn capture(files: Vec<FileIoCounters>, state: SourceState) -> (CollectionDescrip
         })
         .collect::<Vec<_>>();
     let coverage = if state == SourceState::Unavailable {
-        StateSourceCoverage::unavailable(source_name.into(), culprit_core::ErrorCode::PermissionDenied, None)
+        StateSourceCoverage::unavailable(source_name.into(), culprit_model::ErrorCode::PermissionDenied, None)
     } else {
         StateSourceCoverage::observed(source_name.into(), records.len() as u32, state != SourceState::Partial)
     };
     assert_eq!(coverage.state, state);
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "app",
             "fixture.invalid",

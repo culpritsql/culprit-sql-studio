@@ -1,7 +1,7 @@
 use super::*;
 use crate::analytical::page_target_contexts;
 use culprit_core::facts::MssqlFact;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub(super) fn prepare(input: &mut Value, fact: &MssqlFact) -> Result<()> {
     match fact {
         MssqlFact::ReadableSecondaryRecovery(point) => project_mssql_recovery(input, point)?,

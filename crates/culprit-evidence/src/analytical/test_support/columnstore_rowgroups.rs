@@ -1,7 +1,7 @@
 //! One original selected-current-rowgroup corpus, reused by SDK and both offline destinations.
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, ErrorCode};
+use culprit_model::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColumnstoreRowgroupCase {
     States,

@@ -39,7 +39,7 @@ pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<Tel
         if denied {
             sources.push(StateSourceCoverage::unavailable(
                 kind.source().into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::ErrorCode::PermissionDenied,
                 None,
             ));
             continue;
@@ -48,7 +48,7 @@ pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<Tel
         for id in 0..count {
             let mut sample = NativeCounterSet {
                 identity: NativeIdentity::new(id.to_string()).qualified("native_object", kind.object()),
-                scope: culprit_core::MeasurementScope::Server,
+                scope: culprit_model::MeasurementScope::Server,
                 counters: vec![],
                 properties: BTreeMap::new(),
                 ratios: vec![],
@@ -84,7 +84,7 @@ pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<Tel
                         unit,
                         nature,
                         scope: sample.scope,
-                        reset: culprit_core::ResetMarker::Unknown,
+                        reset: culprit_model::ResetMarker::Unknown,
                         native_object: kind.object().into(),
                         native_name: field.name.into(),
                         native_instance: None,

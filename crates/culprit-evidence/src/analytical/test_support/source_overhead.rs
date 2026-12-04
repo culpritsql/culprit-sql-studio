@@ -1,7 +1,7 @@
 //! Synthetic source-task accounting for metadata replay; no SQL is sent or native cost qualified.
-use culprit_core::telemetry::{
-    CollectionStop, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome, ReadWorkMetrics, digest,
-};
+use culprit_core::telemetry::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome, ReadWorkMetrics};
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::plan::digest;
 use std::{sync::atomic::Ordering, time::Duration};
 
 pub const SOURCE_OVERHEAD_QUERY_COUNT: u32 = 100;
@@ -27,7 +27,8 @@ pub fn source_overhead_read_metrics() -> ReadWorkMetrics {
 
 /// Independent synthetic source-session authority. A shared dataset does not identify its connected database.
 pub fn native_source_overhead_read_metrics() -> ReadWorkMetrics {
-    use culprit_core::{DatabaseIdentity, telemetry::*};
+    use culprit_core::telemetry::*;
+    use culprit_model::DatabaseIdentity;
     let mut metrics = source_overhead_read_metrics();
     let context = NativeReadContext {
         target: DatabaseIdentity::server(
@@ -131,13 +132,13 @@ pub fn connection_source_overhead_read_metrics() -> ReadWorkMetrics {
                 phases: vec![
                     phase(
                         ReadConnectionStage::Acquire,
-                        ReadConnectionOutcome::Failed { code: culprit_core::ErrorCode::AuthFailed, native_code: None },
+                        ReadConnectionOutcome::Failed { code: culprit_model::ErrorCode::AuthFailed, native_code: None },
                         None,
                     ),
                     phase(
                         ReadConnectionStage::HandshakeAndLogin,
                         ReadConnectionOutcome::Failed {
-                            code: culprit_core::ErrorCode::AuthFailed,
+                            code: culprit_model::ErrorCode::AuthFailed,
                             native_code: Some(18456),
                         },
                         None,
@@ -154,7 +155,7 @@ pub fn connection_source_overhead_read_metrics() -> ReadWorkMetrics {
                     phase(
                         ReadConnectionStage::FirstQuery,
                         ReadConnectionOutcome::Failed {
-                            code: culprit_core::ErrorCode::PermissionDenied,
+                            code: culprit_model::ErrorCode::PermissionDenied,
                             native_code: None,
                         },
                         Some(digest(b"original-query-template")),

@@ -1,9 +1,10 @@
 //! Controlled native-shaped originals. Only the ordinary canonical writer/EOF reader produces proof handles.
 use super::*;
 use crate::original_projection::OriginalProjection;
+use culprit_core::NodeKind;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{MeasurementScope, NodeKind};
+use culprit_model::MeasurementScope;
 #[derive(Clone, Copy, Debug)]
 pub enum ExecutionProfileCase {
     Observed,

@@ -61,7 +61,7 @@ pub fn assert_replica_activity_capture(
     assert_eq!(capture.source().partition, source.partition);
     if !source.is_partition_qualified() {
         let frame = capture.source().observation.activity().unwrap();
-        assert_eq!(frame.coverage.state, culprit_core::SourceState::Partial);
+        assert_eq!(frame.coverage.state, culprit_model::SourceState::Partial);
         assert!(!frame.coverage.complete_scope);
     }
 }
@@ -83,7 +83,7 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         };
         let (mut activity, _) = replica_activity_evidence_cases().remove(0);
         activity.partition = partition.clone();
-        activity.target = culprit_core::DatabaseIdentity::server(
+        activity.target = culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "db",
             "ag-listener.invalid",
@@ -131,7 +131,7 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             };
             source.partition = partition.clone();
             // A caller's stable endpoint alias is deliberately identical: only native member/epoch facts isolate it.
-            source.target = culprit_core::DatabaseIdentity::server(
+            source.target = culprit_model::DatabaseIdentity::server(
                 culprit_core::engine_ids::MSSQL,
                 "db",
                 "ag-listener.invalid",
@@ -294,7 +294,7 @@ pub fn instance_activity_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
             };
             let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { unreachable!() };
             frame.epoch = source.partition.native_epoch().map(str::to_owned);
-            frame.scope = culprit_core::MeasurementScope::Server;
+            frame.scope = culprit_model::MeasurementScope::Server;
             frame.population = ActivityPopulation::UserSessionsCurrentRequestsAndBlockers;
             frame.database_writable = None;
             frame.native_rows = rows.len() as u32;

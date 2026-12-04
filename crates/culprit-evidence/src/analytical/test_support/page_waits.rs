@@ -43,10 +43,10 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
     undecoded.plan_identity = None;
     partial.push(record(undecoded));
     let mut cases = vec![
-        (full, culprit_core::SourceState::Collected),
-        (partial, culprit_core::SourceState::Partial),
-        (vec![], culprit_core::SourceState::Empty),
-        (vec![], culprit_core::SourceState::Unavailable),
+        (full, culprit_model::SourceState::Collected),
+        (partial, culprit_model::SourceState::Partial),
+        (vec![], culprit_model::SourceState::Empty),
+        (vec![], culprit_model::SourceState::Unavailable),
     ];
     for relation in [
         PageIndexOperationRelation::CheckedTarget,
@@ -61,9 +61,9 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
             observed.resolution = PageWaitResolution::ChangedMetadata;
         }
         let state = if relation == PageIndexOperationRelation::CheckedTarget {
-            culprit_core::SourceState::Collected
+            culprit_model::SourceState::Collected
         } else {
-            culprit_core::SourceState::Partial
+            culprit_model::SourceState::Partial
         };
         cases.push((vec![record(observed)], state));
     }
@@ -71,7 +71,7 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
     {
         let mut observed = observation("68", "5:1:42", WaitResourceKind::MemoryPage, 42);
         observed.index_operations = Some(point);
-        cases.push((vec![record(observed)], culprit_core::SourceState::Partial));
+        cases.push((vec![record(observed)], culprit_model::SourceState::Partial));
     }
     cases.extend(task_wait_cases());
     let mut cases = cases
@@ -84,10 +84,10 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
                     observed_from: "2020-01-01T12:00:00Z".into(),
                     observed_until: "2020-01-01T12:00:01Z".into(),
                     records: records.len() as u32,
-                    sources: vec![if state == culprit_core::SourceState::Unavailable {
+                    sources: vec![if state == culprit_model::SourceState::Unavailable {
                         StateSourceCoverage::unavailable(
                             source_id.into(),
-                            culprit_core::ErrorCode::PermissionDenied,
+                            culprit_model::ErrorCode::PermissionDenied,
                             None,
                         )
                     } else {
@@ -189,7 +189,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     };
     snapshot.sources[0] = StateSourceCoverage::unavailable(
         culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
-        culprit_core::ErrorCode::PermissionDenied,
+        culprit_model::ErrorCode::PermissionDenied,
         None,
     );
     let mut focused = source.clone();
@@ -305,7 +305,7 @@ fn primary_tempdb_map(original: &PageWaitObservation, page: u32) -> PageWaitObse
     row
 }
 
-fn task_wait_cases() -> Vec<(Vec<TelemetryRecord>, culprit_core::SourceState)> {
+fn task_wait_cases() -> Vec<(Vec<TelemetryRecord>, culprit_model::SourceState)> {
     let first = parallel_observation("71", WaitResourceKind::MemoryPage, 42, 1);
     let mut second = first.clone();
     let task = second.task_wait.as_mut().unwrap();
@@ -348,9 +348,9 @@ fn task_wait_cases() -> Vec<(Vec<TelemetryRecord>, culprit_core::SourceState)> {
     })
     .collect();
     vec![
-        (parallel, culprit_core::SourceState::Collected),
-        (owner_context, culprit_core::SourceState::Collected),
-        (finished, culprit_core::SourceState::Partial),
+        (parallel, culprit_model::SourceState::Collected),
+        (owner_context, culprit_model::SourceState::Collected),
+        (finished, culprit_model::SourceState::Partial),
     ]
 }
 
@@ -418,7 +418,7 @@ pub(super) fn index_point(target: &MappedPageTarget, relation: PageIndexOperatio
                 (MssqlIndexCounter::PageIoLatchWaitMs, Some("0".into())),
             ]
             .into(),
-            reset: culprit_core::ResetMarker::Unknown,
+            reset: culprit_model::ResetMarker::Unknown,
         }),
     }
 }

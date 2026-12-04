@@ -1,13 +1,33 @@
 //! Canonical publication projection shared by writers and proof readers.
 mod context;
+mod domain;
 use super::{ProjectionCatalog, envelope::capture_context};
 use crate::delivery::recovery::CommittedRange;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, digest},
+use culprit_core::telemetry::{CollectionDescription, ExportedRecord};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
+pub use domain::{
+    PublicationDeclarations, PublicationDomain, PublicationKey, PublicationRow, PublicationSource, RowPreparation,
 };
 use serde_json::{Value, json};
+
+pub(crate) struct LegacyPublication;
+
+impl PublicationDomain<CollectionDescription, ExportedRecord> for LegacyPublication {
+    fn observation(&self, source: PublicationSource<'_, CollectionDescription>) -> Result<Value> {
+        context::observation(&source.source().observation)
+    }
+
+    fn prepare_row(
+        &self,
+        input: &mut Value,
+        row: PublicationRow<'_, CollectionDescription, ExportedRecord>,
+    ) -> Result<()> {
+        super::prepared::prepare(input, &row.row().record, &row.source().target)
+    }
+}
 
 pub fn input(catalog: &dyn ProjectionCatalog, range: &CommittedRange) -> Result<Value> {
     let manifest = range.manifest();
@@ -21,7 +41,7 @@ pub fn input(catalog: &dyn ProjectionCatalog, range: &CommittedRange) -> Result<
         Ok(json!({"batch_id":batch.batch_id,"stream":batch.stream,"table":table,"rows":batch.rows.len(),
             "native_object":batch.object,"native_sha256":batch.sha256,"bytes":batch.bytes,"delivery_required":batch.delivery_required}))
     }).collect::<Result<Vec<_>>>()?;
-    let observation = context::observation(&manifest.source.observation)?;
+    let observation = catalog.publication_domain().observation(PublicationSource { source: &manifest.source })?;
     let read_metrics =
         manifest.read_metrics.as_ref().map(|metrics| metrics.summary(Some(&manifest.source))).transpose()?;
     // Coverage is public analytical evidence; raw target identities remain in the private recovery manifest.

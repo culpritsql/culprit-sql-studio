@@ -1,7 +1,8 @@
 //! Synthetic, exactly selected native cache objects; no live ownership or cost qualification is claimed.
 use super::*;
+use culprit_core::source_id;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{ErrorCode, source_id};
+use culprit_model::ErrorCode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheEntryMemoryCase {

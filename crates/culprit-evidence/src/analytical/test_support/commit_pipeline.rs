@@ -1,7 +1,8 @@
 //! Shared controlled canonical facts. No source/native workload or cost qualification is manufactured.
 use super::*;
 mod intervals;
-use culprit_core::{FileKind, MeasurementScope, ResetMarker};
+use culprit_core::FileKind;
+use culprit_model::{MeasurementScope, ResetMarker};
 pub use intervals::{CommitPipelineIntervalCase, commit_pipeline_interval_fixture};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommitPipelineCase {
@@ -289,14 +290,14 @@ fn mutate_after(original: &mut CommitPipelineOriginalFixture, case: CommitPipeli
             };
             if case == CommitPipelineCase::Partial {
                 for coverage in &mut header.sources {
-                    coverage.state = culprit_core::SourceState::Partial;
+                    coverage.state = culprit_model::SourceState::Partial;
                     coverage.complete_scope = false;
                 }
             } else {
                 for coverage in &mut header.sources {
                     *coverage = StateSourceCoverage::unavailable(
                         coverage.source.clone(),
-                        culprit_core::ErrorCode::PermissionDenied,
+                        culprit_model::ErrorCode::PermissionDenied,
                         None,
                     );
                 }
@@ -338,7 +339,7 @@ fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
     let key = if case == CommitPipelineCase::Postgres17 { "wal_sync_time" } else { "fsync_time" };
     if case == CommitPipelineCase::MysqlTotals {
         let database = source.target.database().unwrap();
-        source.target = culprit_core::DatabaseIdentity::server(
+        source.target = culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MYSQL,
             &database.database,
             "fixture.invalid",

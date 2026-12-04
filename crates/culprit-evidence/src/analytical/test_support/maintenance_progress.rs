@@ -1,6 +1,6 @@
 //! Controlled native maintenance points exercise archive semantics, never production work authority.
 use super::*;
-use culprit_core::{EngineId, MeasurementScope};
+use culprit_model::{EngineId, MeasurementScope};
 mod non_index;
 
 pub fn maintenance_progress_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -81,7 +81,7 @@ fn evidence(
     let coverage = if membership == FocusedRequestMembership::Unavailable {
         StateSourceCoverage::unavailable(
             "pg_stat_progress_create_index".into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {
@@ -125,7 +125,7 @@ fn evidence(
 
 fn original_source(engine: EngineId) -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(engine.clone(), "db", "fixture.invalid", 5432, None).into(),
+        target: culprit_model::DatabaseIdentity::server(engine.clone(), "db", "fixture.invalid", 5432, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
                 engine: engine.clone(),

@@ -56,8 +56,8 @@ async fn object_definitions_reconstruct_exact_native_versions_contexts_and_paylo
 
 #[test]
 fn generic_object_definitions_refuse_the_old_foreign_dataset() {
-    use culprit_core::ErrorDetail;
-    use culprit_core::telemetry::CollectionStop;
+    use culprit_model::ErrorDetail;
+    use culprit_model::error_detail::CollectionStop;
 
     let capture = CaptureIdentity { observation_id: "generic-definitions".into(), revision: None };
     let full = culprit_portable_roster::builtin_roster();

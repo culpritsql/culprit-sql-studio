@@ -1,7 +1,7 @@
 //! Synthetic original change-feed points; these do not attest native support or collection cost.
 use super::*;
-use culprit_core::ErrorCode;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::ErrorCode;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeFeedCase {
     ProgressAndError,
@@ -137,7 +137,7 @@ pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec
                 database_id: 5,
                 observed_at: "2020-01-01T00:00:00.500Z".into(),
                 position,
-                reset: culprit_core::ResetMarker::Unknown,
+                reset: culprit_model::ResetMarker::Unknown,
                 data,
             };
             TelemetryRecord::Operational(culprit_core::Observation::sample(

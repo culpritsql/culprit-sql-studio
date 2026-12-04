@@ -1,7 +1,10 @@
 //! Public control provenance retains recovery pointers without duplicating private questions or source authority.
 use super::{projection::ScalarType, schema::Field};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
 use serde::Serialize;
 use serde_json::{Value, json};
 

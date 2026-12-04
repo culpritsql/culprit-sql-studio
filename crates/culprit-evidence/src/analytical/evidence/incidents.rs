@@ -1,7 +1,8 @@
 //! Bounded database/time discovery returns hints only; original manifests and rows remain the proof owner.
 use super::{EvidenceReadBudget, EvidenceReadMetrics};
-use culprit_core::locate_error;
-use culprit_core::{IncidentDatabaseSelector, Result, telemetry::*};
+use culprit_core::{IncidentDatabaseSelector, telemetry::*};
+use culprit_model::Result;
+use culprit_model::locate_error;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -274,7 +275,7 @@ fn integer(values: &Map<String, Value>, key: &str) -> Result<u32> {
         .and_then(|value| u32::try_from(value).ok())
         .ok_or_else(|| locate_error!(invalid()))
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::InvalidContract.error()
 }
 

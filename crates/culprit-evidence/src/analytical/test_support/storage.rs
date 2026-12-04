@@ -106,7 +106,7 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
     let coverage = if case == StorageCase::Denied {
         StateSourceCoverage::unavailable(
             culprit_core::source_id::FILE_CAPACITY.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {
@@ -117,7 +117,7 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
         )
     };
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",
@@ -204,7 +204,7 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
         if case == StorageCase::SharedTempdbLogDenied {
             StateSourceCoverage::unavailable(
                 culprit_core::source_id::LOG_CAPACITY.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::ErrorCode::PermissionDenied,
                 None,
             )
         } else {

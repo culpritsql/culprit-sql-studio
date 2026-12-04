@@ -1,6 +1,6 @@
 //! Synthetic installed-view points exercise existing archive protocols, never native work qualification.
 use super::*;
-use culprit_core::{DatabaseIdentity, ErrorCode};
+use culprit_model::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug)]
 pub enum JobsCase {
     Failed,

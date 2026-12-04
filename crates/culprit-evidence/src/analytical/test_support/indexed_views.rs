@@ -81,7 +81,7 @@ pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription,
     header.sources = vec![if case == IndexedViewsCase::Denied {
         StateSourceCoverage::unavailable(
             culprit_core::source_id::INDEXES.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {

@@ -1,6 +1,11 @@
 use super::evidence::RangeManifest;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
+use culprit_model::valid_digest;
+use culprit_protocol::TelemetryStream;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS: usize = MAX_DIAGNOSTIC_EPISODES;
@@ -82,7 +87,7 @@ impl OriginalHistoryPointer {
         manifest: &RangeManifest,
         row: &ExportedRecord,
         ordinal: u32,
-        owner: culprit_core::ResolvedEngine,
+        owner: culprit_model::ResolvedEngine,
     ) -> Result<Option<Self>> {
         let Some(revision) = original_revision(&row.record) else { return Ok(None) };
         let Some(group_key) = revision.episode.original_group_key()? else { return Ok(None) };
@@ -178,6 +183,6 @@ pub fn original_revision(record: &TelemetryRecord) -> Option<&DiagnosticRevision
     .then_some(revision.as_ref())
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

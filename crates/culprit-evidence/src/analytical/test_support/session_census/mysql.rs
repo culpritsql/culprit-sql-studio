@@ -1,6 +1,6 @@
 //! Native-shaped current-default-schema metadata; synthetic contract controls, not native acceptance.
 use super::*;
-use culprit_core::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{DatabaseIdentity, MeasurementScope};
 
 pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let switched = matches!(case, SessionCensusCase::MysqlSwitched);

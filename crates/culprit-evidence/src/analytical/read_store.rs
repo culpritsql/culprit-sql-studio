@@ -5,11 +5,10 @@ use super::{
 };
 use crate::delivery::{contract::Contract, recovery::CommittedRange};
 use async_trait::async_trait;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, TelemetryStream},
-};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 

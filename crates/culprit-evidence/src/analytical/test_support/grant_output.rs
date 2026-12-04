@@ -87,8 +87,8 @@ pub fn assert_grant_output_capture(
             assert_eq!(source.partition, SourcePartition::Target);
             assert_eq!(counter.wait_type, "ASYNC_NETWORK_IO");
             assert_eq!(counter.mechanism, Some(WaitMechanism::ClientResultOutput));
-            assert_eq!(counter.scope, culprit_core::MeasurementScope::Database);
-            assert_eq!(counter.reset, culprit_core::ResetMarker::Unknown);
+            assert_eq!(counter.scope, culprit_model::MeasurementScope::Database);
+            assert_eq!(counter.reset, culprit_model::ResetMarker::Unknown);
             assert_eq!(counter.waiting_tasks_count, "9007199254740993");
             assert_eq!(counter.wait_time_ms, "9007199254740993");
             assert_eq!(counter.signal_wait_time_ms, "0");

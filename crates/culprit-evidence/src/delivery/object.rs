@@ -4,11 +4,10 @@ use super::{
     evidence::BatchManifest,
     recovery::{PayloadObject, RecoveryRead, RecoveryReader},
 };
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, ExportedRecord},
-};
+use culprit_core::telemetry::ExportedRecord;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 

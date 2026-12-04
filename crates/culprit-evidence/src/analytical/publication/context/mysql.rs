@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::facts::MysqlFact;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MysqlQuestion;
+use culprit_model::locate_error;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

@@ -154,7 +154,7 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
         result.request_end = BlockingRequestState::Changed;
     }
     if case == MetadataQueueCase::PermissionLimited {
-        snapshot.coverage.error_code = Some(culprit_core::ErrorCode::PermissionDenied);
+        snapshot.coverage.error_code = Some(culprit_model::ErrorCode::PermissionDenied);
     }
     let borrowed = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();

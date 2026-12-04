@@ -1,6 +1,6 @@
 //! Native-shaped metadata points use existing authenticated CounterSet captures; no source or cost is qualified.
 use super::*;
-use culprit_core::MeasurementScope;
+use culprit_model::MeasurementScope;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub fn assert_tempdb_metadata_memory_capture(
     assert!(tempdb_metadata_memory_source_is_valid(coverage));
     assert_eq!(sets.len(), coverage.records as usize);
     assert_eq!(
-        coverage.state == culprit_core::SourceState::Partial,
+        coverage.state == culprit_model::SourceState::Partial,
         matches!(case, TempdbMetadataMemoryCase::Unknown | TempdbMetadataMemoryCase::NativePartial)
     );
     if expected_enabled == Some(true) {

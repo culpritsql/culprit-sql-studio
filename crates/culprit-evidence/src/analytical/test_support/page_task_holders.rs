@@ -162,7 +162,7 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
     let mut coverage = StateSourceCoverage::observed(culprit_core::source_id::PAGE_WAIT_TARGETS.into(), 1, false);
     match case {
         PageTaskHolderCase::PermissionUnavailable | PageTaskHolderCase::SqlUnavailable => {
-            coverage.error_code = Some(culprit_core::ErrorCode::PermissionDenied);
+            coverage.error_code = Some(culprit_model::ErrorCode::PermissionDenied);
             coverage.stopped = Some(CollectionStop::SourceUnavailable);
         }
         PageTaskHolderCase::OversizedSql => coverage.stopped = Some(CollectionStop::ByteLimit),

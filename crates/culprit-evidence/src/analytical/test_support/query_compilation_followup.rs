@@ -80,7 +80,7 @@ pub fn query_compilation_followup_result(
     }
     let source = culprit_core::source_id::QUERY_COMPILATION;
     let coverage = if case == QueryCompilationFollowupCase::Unavailable {
-        StateSourceCoverage::unavailable(source.into(), culprit_core::ErrorCode::PermissionDenied, None)
+        StateSourceCoverage::unavailable(source.into(), culprit_model::ErrorCode::PermissionDenied, None)
     } else {
         StateSourceCoverage::observed(source.into(), rows.len() as u32, case != QueryCompilationFollowupCase::Partial)
     };
@@ -307,10 +307,10 @@ pub fn assert_query_compilation_followup_capture(
         _ => assert_eq!(answer.selection, QueryCompilationSelection::NotObserved),
     }
     if case == QueryCompilationFollowupCase::Partial {
-        assert_eq!(answer.source_state, culprit_core::SourceState::Partial)
+        assert_eq!(answer.source_state, culprit_model::SourceState::Partial)
     }
     if case == QueryCompilationFollowupCase::Unavailable {
-        assert_eq!(answer.source_state, culprit_core::SourceState::Unavailable)
+        assert_eq!(answer.source_state, culprit_model::SourceState::Unavailable)
     }
 }
 

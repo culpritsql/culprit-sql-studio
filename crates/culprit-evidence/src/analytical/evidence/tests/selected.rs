@@ -12,8 +12,8 @@ use crate::{
         recovery::{CommittedRange, reopen},
     },
 };
-use culprit_core::ErrorDetail;
-use culprit_core::Result;
+use culprit_model::ErrorDetail;
+use culprit_model::Result;
 use serde_json::{Map, Value};
 use std::sync::{
     Arc, Mutex,

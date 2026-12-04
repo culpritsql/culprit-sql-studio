@@ -1,6 +1,7 @@
 //! One canonical corpus for existing native xmin-retainer fields. These are controlled facts, not native acceptance.
 use super::*;
-use culprit_core::{CleanupHolder, MeasurementScope, SourceState, TransactionActivity};
+use culprit_core::{CleanupHolder, TransactionActivity};
+use culprit_model::{MeasurementScope, SourceState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionMetadataXminCase {

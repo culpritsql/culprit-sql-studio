@@ -1,6 +1,6 @@
 //! Controlled native Settings originals, shared across pure/Gold and physical canonical reader controls.
 use super::*;
-use culprit_core::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{DatabaseIdentity, MeasurementScope};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsFindingCase {

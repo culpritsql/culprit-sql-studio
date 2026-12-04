@@ -374,7 +374,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
     let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
@@ -407,7 +407,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
         metrics: vec![ResourceMetricSample {
             key: "cpu".into(),
             unit: ResourceUnit::Percent,
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             statistic: ResourceStatistic::Mean,
             period_ms: Some(15000),
             limit_basis: ResourceLimitBasis::DatabaseLimit,
@@ -432,7 +432,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
         Contract::new("pipeline".into(), "shard-0".into(), "fixture:test".into(), digest(b"schema")).unwrap();
     let range_id = digest(&serde_json::to_vec(&(&contract, &capture)).unwrap());
     let manifest = RangeManifest {
-        capture_manifest_sha256: culprit_core::telemetry::digest(b"fixture-manifest"),
+        capture_manifest_sha256: culprit_model::plan::digest(b"fixture-manifest"),
         investigation: None,
         contract,
         range_id,
@@ -494,7 +494,7 @@ pub fn pool_history() -> (CollectionDescription, TelemetryRecord) {
     storage.value = Some(512.0 * 1024.0 * 1024.0);
     let mut host = cpu.clone();
     host.key = "instance_memory".into();
-    host.scope = culprit_core::MeasurementScope::Server;
+    host.scope = culprit_model::MeasurementScope::Server;
     host.limit_basis = ResourceLimitBasis::InstanceLimit;
     host.value = Some(65.0);
     sample.metrics.extend([io, storage, host]);
@@ -503,7 +503,7 @@ pub fn pool_history() -> (CollectionDescription, TelemetryRecord) {
 
 use crate::delivery::{object_store::transport::*, recovery::*};
 use async_trait::async_trait;
-use culprit_core::Result;
+use culprit_model::Result;
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -607,17 +607,17 @@ impl Recovery {
         source: CollectionDescription,
         records: Vec<TelemetryRecord>,
         sequence: u64,
-        owner: culprit_core::ResolvedEngine,
+        owner: culprit_model::ResolvedEngine,
     ) -> Result<Self> {
         let streams = source.observation.collection().streams();
         if records.iter().any(|record| !streams.contains(&record.stream())) {
-            return Err(culprit_core::locate_error!(
+            return Err(culprit_model::locate_error!(
                 CollectionStop::InvalidPage.error(),
                 "telemetry.fixture.stream_matches_capture"
             ));
         }
-        culprit_core::OwnerVisitor::walk(&source, &mut |id| *id == owner.id()).map_err(|_| {
-            culprit_core::locate_error!(CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
+        culprit_model::OwnerVisitor::walk(&source, &mut |id| *id == owner.id()).map_err(|_| {
+            culprit_model::locate_error!(CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
         })?;
         Self::seal_capture(destination, schema, source, records, sequence, |source, capture, record| {
             ExportedRecord::new_in(source, capture, record, owner)
@@ -833,14 +833,14 @@ pub fn cumulative_queries(destination: &str, schema: &str) -> Recovery {
     });
     let sample = StatementCounterSample {
         member: None,
-        scope: culprit_core::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         distributions: vec![],
         identity: NativeQueryIdentity {
             query_id: "fingerprint".into(),
             qualifiers: [("userid".into(), "17".into()), ("dbid".into(), "42".into())].into(),
         },
         observed_at: "2020-01-01T12:00:00Z".into(),
-        reset: culprit_core::ResetMarker::Unknown,
+        reset: culprit_model::ResetMarker::Unknown,
         totals: vec![
             StatementCounter {
                 key: RuntimeMetricKey::Executions,
@@ -915,7 +915,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
             maximum_kb: Some(65536.0),
         }),
         seconds_since_first_compile: 21600,
-        reset: culprit_core::ResetMarker::Unknown,
+        reset: culprit_model::ResetMarker::Unknown,
     };
     let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
         source,
@@ -970,25 +970,25 @@ pub fn native_counter_sets() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 "allocations",
                 9_007_199_254_740_993,
                 CounterUnit::Count,
-                culprit_core::MeasurementScope::Server,
+                culprit_model::MeasurementScope::Server,
                 source,
                 "allocations",
             );
             cumulative.nature = CounterNature::Cumulative;
-            cumulative.reset = culprit_core::ResetMarker::At("2020-01-01T01:00:00.000000001Z".into());
+            cumulative.reset = culprit_model::ResetMarker::At("2020-01-01T01:00:00.000000001Z".into());
             let set = NativeCounterSet {
                 ratios: Vec::new(),
                 ratio_gaps: Vec::new(),
                 identity: NativeIdentity::new("native-clerk")
                     .qualified("memory_node_id", node.to_string())
                     .qualified("incarnation", "native-generation"),
-                scope: culprit_core::MeasurementScope::Server,
+                scope: culprit_model::MeasurementScope::Server,
                 counters: vec![
                     NativeCounterSample::gauge(
                         "pages_kb",
                         0,
                         CounterUnit::Kibibytes,
-                        culprit_core::MeasurementScope::Server,
+                        culprit_model::MeasurementScope::Server,
                         source,
                         "pages_kb",
                     ),
@@ -1031,7 +1031,7 @@ pub fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecord>) {
             "connections",
             0,
             CounterUnit::Count,
-            culprit_core::MeasurementScope::Server,
+            culprit_model::MeasurementScope::Server,
             "native-instance",
             "connections",
         )),
@@ -1148,8 +1148,8 @@ pub fn waits(destination: &str, schema: &str, sequence: u64, empty: bool, comple
         mechanism: None,
         source: "native-waits".into(),
         wait_type: "LCK_M_X".into(),
-        scope: culprit_core::MeasurementScope::Database,
-        reset: culprit_core::ResetMarker::Unknown,
+        scope: culprit_model::MeasurementScope::Database,
+        reset: culprit_model::ResetMarker::Unknown,
         waiting_tasks_count: "9007199254740993".into(),
         wait_time_ms: "9223372036854775807".into(),
         signal_wait_time_ms: "0".into(),

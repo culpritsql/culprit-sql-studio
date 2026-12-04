@@ -32,11 +32,11 @@ pub fn task_space_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     ordinary_unassigned.internal_allocated_pages = Some("0".into());
     ordinary_unassigned.internal_deallocated_pages = Some("0".into());
     [
-        (full, culprit_core::SourceState::Collected),
-        (partial, culprit_core::SourceState::Partial),
-        (vec![], culprit_core::SourceState::Empty),
-        (vec![], culprit_core::SourceState::Unavailable),
-        (vec![record(quiet_checked), record(ordinary_unassigned)], culprit_core::SourceState::Partial),
+        (full, culprit_model::SourceState::Collected),
+        (partial, culprit_model::SourceState::Partial),
+        (vec![], culprit_model::SourceState::Empty),
+        (vec![], culprit_model::SourceState::Unavailable),
+        (vec![record(quiet_checked), record(ordinary_unassigned)], culprit_model::SourceState::Partial),
     ]
     .into_iter()
     .map(|(records, state)| {
@@ -47,17 +47,17 @@ pub fn task_space_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: records.len() as u32,
-            sources: vec![if state == culprit_core::SourceState::Unavailable {
+            sources: vec![if state == culprit_model::SourceState::Unavailable {
                 StateSourceCoverage::unavailable(
                     culprit_core::source_id::TASK_SPACE.into(),
-                    culprit_core::ErrorCode::PermissionDenied,
+                    culprit_model::ErrorCode::PermissionDenied,
                     None,
                 )
             } else {
                 StateSourceCoverage::observed(
                     culprit_core::source_id::TASK_SPACE.into(),
                     records.len() as u32,
-                    state != culprit_core::SourceState::Partial,
+                    state != culprit_model::SourceState::Partial,
                 )
             }],
         });

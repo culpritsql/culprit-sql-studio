@@ -191,7 +191,7 @@ pub fn session_census_evidence(case: SessionCensusCase) -> (CollectionDescriptio
             header.epoch = None;
             header.coverage = StateSourceCoverage::unavailable(
                 culprit_core::source_id::SESSIONS.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::ErrorCode::PermissionDenied,
                 None,
             );
         }

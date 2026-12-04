@@ -12,7 +12,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Result, SourceState};
+use culprit_model::{Result, SourceState};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
@@ -132,7 +132,7 @@ async fn published_zero_row_snapshots_preserve_empty_unavailable_and_partial_nat
     {
         for coverage in [
             StateSourceCoverage::collected("native-buffer".into(), 0),
-            StateSourceCoverage::unavailable("native-buffer".into(), culprit_core::ErrorCode::PermissionDenied, None),
+            StateSourceCoverage::unavailable("native-buffer".into(), culprit_model::ErrorCode::PermissionDenied, None),
             StateSourceCoverage::observed("native-buffer".into(), 0, false),
         ] {
             let result = empty_capture(dataset, coverage.clone(), true, &[EvidenceFamily::OperationalSamples]).await;

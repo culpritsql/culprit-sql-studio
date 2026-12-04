@@ -12,15 +12,15 @@ pub fn temporary_resource_basis() -> (CollectionDescription, Vec<TelemetryRecord
 pub fn temporary_resource_result(
     focus: &SourceReadFocus,
     execution: &SourceReadExecutionScope,
-    state: culprit_core::SourceState,
+    state: culprit_model::SourceState,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let cases = task_space_evidence_cases();
     let index = match state {
-        culprit_core::SourceState::Collected => 0,
-        culprit_core::SourceState::Partial => 1,
-        culprit_core::SourceState::Empty => 2,
-        culprit_core::SourceState::Unavailable => 3,
-        culprit_core::SourceState::NotApplicable => panic!("separate unsupported source admission"),
+        culprit_model::SourceState::Collected => 0,
+        culprit_model::SourceState::Partial => 1,
+        culprit_model::SourceState::Empty => 2,
+        culprit_model::SourceState::Unavailable => 3,
+        culprit_model::SourceState::NotApplicable => panic!("separate unsupported source admission"),
     };
     let (mut source, mut records) = cases[index].clone();
     let mut snapshot = source.observation.snapshot().unwrap().clone();
@@ -119,7 +119,7 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
     let (result_source, result_records) = temporary_resource_result(
         &focus,
         &execution,
-        if partial { culprit_core::SourceState::Partial } else { culprit_core::SourceState::Collected },
+        if partial { culprit_model::SourceState::Partial } else { culprit_model::SourceState::Collected },
     );
     let mut result_capture = basis_capture;
     result_capture.observation_id = "temporary-task-result".into();
@@ -234,7 +234,7 @@ mod tests {
             };
             assert_eq!(
                 answer.source_state,
-                if partial { culprit_core::SourceState::Partial } else { culprit_core::SourceState::Collected }
+                if partial { culprit_model::SourceState::Partial } else { culprit_model::SourceState::Collected }
             );
             assert_eq!(answer.observed_tasks, if partial { 5 } else { 2 });
             let canonical = ExportedRecord::new_in(

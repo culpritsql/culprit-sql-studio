@@ -24,7 +24,7 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
                     last_failure_reason: None,
                     last_execution_at: Some("2020-01-01T06:00:00Z".into()),
                     forcing: Some("MANUAL".into()),
-                    reset: culprit_core::ResetMarker::Unknown,
+                    reset: culprit_model::ResetMarker::Unknown,
                 })),
             )),
         }));
@@ -70,7 +70,7 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
     }
     let source = CollectionDescription {
         partition: SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "fixture",
             "fixture.invalid",
@@ -196,7 +196,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
         let mut source = super::object_definitions::qualified_source(
             SnapshotDataset::Mssql(MssqlDataset::Tuning),
             records.len(),
-            culprit_core::SourceState::Collected,
+            culprit_model::SourceState::Collected,
         );
         source.source = "tuning-state".into();
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
@@ -274,7 +274,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
                 last_failure_reason: None,
                 native_source: Some(0),
                 native_source_name: Some("USER".into()),
-                reset: culprit_core::ResetMarker::Unknown,
+                reset: culprit_model::ResetMarker::Unknown,
             })),
         )),
     }));
@@ -323,7 +323,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
                 if case == TuningCase::UnavailableSource && source == source_id::FORCED_PLANS {
                     return StateSourceCoverage::unavailable(
                         source.into(),
-                        culprit_core::ErrorCode::PermissionDenied,
+                        culprit_model::ErrorCode::PermissionDenied,
                         None,
                     );
                 }

@@ -94,7 +94,7 @@ pub fn index_configuration_evidence(case: IndexConfigurationCase) -> (Collection
         culprit_core::source_id::INDEXES
     };
     header.sources = vec![if case == IndexConfigurationCase::Denied {
-        StateSourceCoverage::unavailable(name.into(), culprit_core::ErrorCode::PermissionDenied, None)
+        StateSourceCoverage::unavailable(name.into(), culprit_model::ErrorCode::PermissionDenied, None)
     } else {
         StateSourceCoverage::observed(name.into(), rows.len() as u32, case != IndexConfigurationCase::Partial)
     }];

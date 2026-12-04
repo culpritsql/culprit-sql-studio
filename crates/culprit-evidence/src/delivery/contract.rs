@@ -1,9 +1,8 @@
 //! Pipeline identity is persisted with backlog and cannot be changed by a configuration reload.
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, digest},
-};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
 use serde::{Deserialize, Serialize};
 
 pub const DELIVERY_SCHEMA_VERSION: u32 = 5;
@@ -75,7 +74,7 @@ impl Contract {
         &self.schema_digest
     }
 }
-pub use culprit_core::telemetry::valid_digest;
+pub use culprit_model::valid_digest;
 pub fn bounded_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 256

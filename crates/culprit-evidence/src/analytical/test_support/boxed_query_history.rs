@@ -8,7 +8,7 @@ pub fn boxed_query_history_evidence() -> (CollectionDescription, Vec<TelemetryRe
         .into_iter()
         .find(|case| case.name == "single_fragment_with_definitions")
         .unwrap();
-    case.source.target = culprit_core::DatabaseIdentity::server(
+    case.source.target = culprit_model::DatabaseIdentity::server(
         culprit_core::engine_ids::MSSQL,
         "owned-history",
         "native-instance.invalid",

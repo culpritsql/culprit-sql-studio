@@ -14,8 +14,11 @@ use crate::{
         recovery::{CommittedRange, RecoveryRead},
     },
 };
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
+use culprit_model::locate_error;
+use culprit_protocol::TelemetryStream;
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
@@ -387,7 +390,7 @@ impl EvidenceReader {
         state.proof(key.encoded_bytes())?;
         let expected = match self.indexes.read(&key).await {
             Ok(expected) => expected,
-            Err(error) if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
                 rows.gaps.push(gap(batch, None, EvidenceGapReason::ProjectionProofUnavailable));
                 return Ok(());
             }
@@ -560,10 +563,10 @@ fn gap(batch: &BatchManifest, ordinal: Option<usize>, reason: EvidenceGapReason)
         reason,
     }
 }
-fn capacity() -> culprit_core::Error {
+fn capacity() -> culprit_model::Error {
     DeliveryProblem::Capacity.error()
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

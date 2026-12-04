@@ -64,7 +64,7 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
         metrics: vec![ResourceMetricSample {
             key: "cpu".into(),
             unit: ResourceUnit::Percent,
-            scope: culprit_core::MeasurementScope::Server,
+            scope: culprit_model::MeasurementScope::Server,
             statistic: ResourceStatistic::Mean,
             period_ms: Some(15_000),
             limit_basis: ResourceLimitBasis::InstanceLimit,
@@ -144,7 +144,7 @@ pub fn managed_instance_resource_case(
             let denied = case == ManagedInstanceResourceCase::Denied;
             history.coverage = StateSourceCoverage::unavailable(
                 MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
-                if denied { culprit_core::ErrorCode::PermissionDenied } else { culprit_core::ErrorCode::Unsupported },
+                if denied { culprit_model::ErrorCode::PermissionDenied } else { culprit_model::ErrorCode::Unsupported },
                 None,
             );
             history.native_rows = 0;

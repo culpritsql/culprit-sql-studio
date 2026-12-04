@@ -3,7 +3,8 @@ use crate::analytical::{
     RowProjection, projection,
     schema::{LogicalSchema, OutputColumn},
 };
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use serde_json::{Map, Value};
 
 pub struct JsonProjection {

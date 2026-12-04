@@ -1,4 +1,5 @@
-use culprit_core::{DatabaseIdentity, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::DatabaseIdentity;
 
 pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
     let failure = ClickHouseObservation::Failure(ClickHouseFailure {

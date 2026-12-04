@@ -47,7 +47,7 @@ fn unavailable_profiling_does_not_discard_independently_acquired_input_context_o
         fixture.episode.source_read_context_reuse(&retained(&fixture.episode).focus).map(|reuse| reuse.reference),
         Some(&fixture.reference)
     );
-    assert_eq!(fixture.answer.source_state, culprit_core::SourceState::Partial);
+    assert_eq!(fixture.answer.source_state, culprit_model::SourceState::Partial);
 }
 #[test]
 fn missing_changed_or_truncated_selected_context_cannot_suppress_the_retained_question() {

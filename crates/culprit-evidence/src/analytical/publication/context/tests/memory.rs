@@ -56,5 +56,5 @@ async fn a_different_structurally_valid_memory_question_cannot_borrow_the_sealed
     result.focus.parent.payload_sha256 = digest(b"another valid original payload digest");
     assert!(result.is_valid());
     let error = reopen(&recovery, &recovery.manifest.range_id).await.err().unwrap();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }

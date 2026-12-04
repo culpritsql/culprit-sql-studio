@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 /// A numeric token is sign × digits × 10^exponent. Integer normalization never passes through f64.
 struct Decimal {

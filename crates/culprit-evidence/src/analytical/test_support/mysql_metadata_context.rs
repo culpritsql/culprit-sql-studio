@@ -1,7 +1,8 @@
 //! Canonical native-shaped ticket cohorts, not actual engine execution or native-work qualification.
 use super::*;
 use culprit_core::telemetry::MysqlQuestion;
-use culprit_core::{LockWait, MeasurementScope, blocking::*};
+use culprit_core::{LockWait, blocking::*};
+use culprit_model::MeasurementScope;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetadataLockContextCase {
     Mysql,

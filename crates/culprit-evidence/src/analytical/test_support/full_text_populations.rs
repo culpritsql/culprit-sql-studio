@@ -1,7 +1,7 @@
 //! One original runtime corpus; SDK, local captures and both stores reuse these same rows and gaps.
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, ErrorCode};
+use culprit_model::{DatabaseIdentity, ErrorCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullTextPopulationCase {

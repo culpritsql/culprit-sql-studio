@@ -1,7 +1,7 @@
 //! Import documents for existing Grafana installations. Adapters own their query syntax.
 use super::*;
-use culprit_core::locate_error;
-use culprit_core::t;
+use culprit_model::locate_error;
+use culprit_model::t;
 use serde_json::{Value, json};
 
 pub const DASHBOARD_ROW_LIMIT: u32 = 501;
@@ -66,7 +66,7 @@ impl OperatorPanel {
         }
     }
     fn description(self) -> String {
-        let limit = culprit_core::format::count(f64::from(DASHBOARD_ROW_LIMIT));
+        let limit = culprit_model::format::count(f64::from(DASHBOARD_ROW_LIMIT));
         match self {
             Self::Resources | Self::Incidents => t!("query_helpers.operator.panel.scope_note", limit = limit),
             Self::Collection => t!("query_helpers.operator.panel.collection_note", limit = limit),
@@ -140,7 +140,7 @@ fn identity(binding: &QueryHelperBinding) -> Result<String> {
         &binding.policy.name,
     ))
     .map_err(|_| locate_error!(invalid()))?;
-    Ok(culprit_core::telemetry::digest(&bytes)[..16].to_string())
+    Ok(culprit_model::plan::digest(&bytes)[..16].to_string())
 }
 fn dashboard(binding: &QueryHelperBinding, plugin: &str, id: &str, query: impl Fn(OperatorPanel) -> Value) -> Value {
     let datasource = json!({"type": plugin, "uid": "${DS_CULPRIT}"});

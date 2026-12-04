@@ -1,8 +1,9 @@
 //! Explicit recovery mutation capability; read-only callers receive only RecoveryRead.
 use super::{contract::*, evidence::*, recovery::*};
 use async_trait::async_trait;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use std::{path::Path, sync::Arc};
 /// Returned by the recovery provider. Implementations must fence every authoritative mutation against this epoch.
 #[derive(Clone)]

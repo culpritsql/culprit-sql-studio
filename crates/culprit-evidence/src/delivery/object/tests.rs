@@ -37,7 +37,7 @@ fn reader(actual: Vec<u8>, expected: &[u8], late_error: bool, stall: bool) -> (V
         VerifiedReader {
             reader: Box::pin(input),
             expected_bytes: expected.len() as u64,
-            expected_hash: culprit_core::telemetry::digest(expected),
+            expected_hash: culprit_model::plan::digest(expected),
             bytes: 0,
             hash: Sha256::new(),
             state: State::Reading,

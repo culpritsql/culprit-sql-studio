@@ -11,11 +11,17 @@ doctest = false
 
 [features]
 default = []
+http-agent = ["dep:ureq"]
 test-support = ["dep:culprit-portable-roster"]
 
 [dependencies]
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"], optional = true }
+# Concrete native capture envelopes and rows remain on Core until the capture-domain assembly.
 culprit-core.workspace = true
+culprit-model.workspace = true
+culprit-protocol = { path = "../culprit-protocol", default-features = false }
+culprit-admission = { path = "../culprit-admission" }
+culprit-auth.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
@@ -23,7 +29,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
+ureq = { workspace = true, optional = true }
 
 [dev-dependencies]
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 tokio = { workspace = true, features = ["test-util"] }
+ureq.workspace = true

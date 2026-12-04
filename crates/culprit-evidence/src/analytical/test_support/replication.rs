@@ -1,6 +1,6 @@
 //! Source-owned replication points for the common codec, warehouse and SDK paths. No provider or database I/O.
 use super::*;
-use culprit_core::{DatabaseIdentity, ErrorCode, MeasurementScope};
+use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope};
 
 #[derive(Clone, Copy, Debug)]
 pub enum ReplicationCase {
@@ -797,7 +797,7 @@ fn geo_links() -> Vec<ReplicationObservation> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::SourceState;
+    use culprit_model::SourceState;
 
     #[test]
     fn every_case_seals_through_original_capture_and_native_receipts_without_changing_facts() {
@@ -837,7 +837,7 @@ mod tests {
         let refusal = Recovery::try_capture("fixture:stream-membership", &schema, source, records, 42)
             .err()
             .expect("an unexpected resource record must not disappear from the fixture");
-        assert_eq!(refusal.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),);
+        assert_eq!(refusal.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),);
     }
 
     #[test]

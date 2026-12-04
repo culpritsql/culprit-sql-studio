@@ -1,7 +1,7 @@
 //! One source-owned definition population shared by warehouse and SDK tests, without native work.
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{EngineId, MeasurementScope, SourceState};
+use culprit_model::{EngineId, MeasurementScope, SourceState};
 
 mod bound_joins;
 pub use bound_joins::object_definition_bound_join_evidence;
@@ -347,7 +347,7 @@ fn source(engine: EngineId, dataset: SnapshotDataset, count: usize, state: Sourc
             observed_until: OBSERVED_UNTIL.into(),
             records: count as u32,
             sources: vec![if state == SourceState::Unavailable {
-                StateSourceCoverage::unavailable(name, culprit_core::ErrorCode::PermissionDenied, None)
+                StateSourceCoverage::unavailable(name, culprit_model::ErrorCode::PermissionDenied, None)
             } else {
                 StateSourceCoverage::observed(name, count as u32, state != SourceState::Partial)
             }],

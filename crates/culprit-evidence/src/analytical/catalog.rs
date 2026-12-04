@@ -3,11 +3,11 @@ use super::envelope::COMMON;
 use super::prepared;
 use super::schema;
 use super::schema::LogicalSchema;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, TelemetryStream, digest},
-};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
+use culprit_protocol::TelemetryStream;
 
 pub struct LogicalCatalog {
     schemas: Vec<(TelemetryStream, LogicalSchema)>,

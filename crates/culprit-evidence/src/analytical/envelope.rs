@@ -1,15 +1,15 @@
 //! Destination context is derived from the committed native manifest; source artifacts and logical IDs stay intact.
 use super::projection::ScalarType::*;
+use super::publication::{LegacyPublication, PublicationDomain, PublicationRow};
 use super::schema::Field;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 #[cfg(test)]
 mod tests;
 use crate::delivery::evidence::{BatchManifest, RangeManifest};
 use crate::delivery::recovery::CommittedRange;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, ExportedRecord, TelemetryRange},
-};
+use culprit_core::telemetry::{CollectionDescription, ExportedRecord, TelemetryRange};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use serde_json::{Value, json};
 
 pub const COMMON: &[Field] = &[
@@ -82,6 +82,14 @@ impl<'a> Envelope<'a> {
         Ok(Self { manifest, batch, context })
     }
     pub fn input(&self, ordinal: usize, row: &ExportedRecord) -> Result<Value> {
+        self.input_in(ordinal, row, &LegacyPublication)
+    }
+    pub fn input_in(
+        &self,
+        ordinal: usize,
+        row: &ExportedRecord,
+        publication: &dyn PublicationDomain<CollectionDescription, ExportedRecord>,
+    ) -> Result<Value> {
         let receipt = self.batch.validate_row(&self.manifest.source, &self.manifest.capture, ordinal, row)?;
         let mut context = self.context.clone();
         context["row_ordinal"] = json!(ordinal);
@@ -89,7 +97,7 @@ impl<'a> Envelope<'a> {
         let mut value = serde_json::to_value(row)
             .map_err(|_| locate_error!(invalid(), "evidence.projection_envelope.export_serialize"))?;
         value["_culprit"] = context;
-        super::prepared::prepare(&mut value, &row.record, &self.manifest.source.target)?;
+        publication.prepare_row(&mut value, PublicationRow { source: &self.manifest.source, row })?;
         Ok(value)
     }
 }
@@ -168,6 +176,6 @@ pub fn capture_context(manifest: &RangeManifest, manifest_digest: &str) -> Resul
     Ok(context)
 }
 /// Dataset is a scalar warehouse dimension. The capture retains its typed, engine-tagged representation.
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

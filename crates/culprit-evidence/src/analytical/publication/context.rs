@@ -1,6 +1,10 @@
 //! Public coverage is an explicit projection, not a partially serialized private native source description.
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::CaptureIdentity;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -433,7 +437,7 @@ mod readable_resource_tests {
     use super::*;
     #[test]
     fn readable_history_public_context_keeps_role_and_unknowns_without_native_reader_authority() {
-        let mut database = culprit_core::DatabaseIdentity::server(
+        let mut database = culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "shop",
             "fixture.invalid",

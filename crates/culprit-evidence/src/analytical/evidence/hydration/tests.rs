@@ -17,7 +17,8 @@ use crate::analytical::{ProjectionCatalog, RowProjection};
 use crate::delivery::evidence::RowReceipt;
 use crate::delivery::recovery::reopen;
 use async_trait::async_trait;
-use culprit_core::{ErrorDetail, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{ErrorDetail, Result};
 use serde_json::{Map, Value};
 use std::sync::{
     Arc, Mutex,

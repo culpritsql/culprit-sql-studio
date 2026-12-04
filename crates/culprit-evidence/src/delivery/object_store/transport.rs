@@ -1,7 +1,7 @@
 //! Conditional object operations. Native transports own HTTP and receive credentials from the host.
 use crate::delivery::recovery::RecoveryReader;
 use async_trait::async_trait;
-use culprit_core::Result;
+use culprit_model::Result;
 use std::path::Path;
 
 pub struct ObjectRead {

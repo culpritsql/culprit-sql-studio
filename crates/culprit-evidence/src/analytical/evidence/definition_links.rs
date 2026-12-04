@@ -1,8 +1,11 @@
 //! One validated manifest snapshot yields locators only for exact source-owned native definition references.
 use super::*;
 use crate::delivery::{evidence::BatchManifest, recovery::CommittedRange};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_protocol::TelemetryStream;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
@@ -116,6 +119,6 @@ fn locator(range: &CommittedRange, batch: &BatchManifest, ordinal: usize) -> Res
     }
     Ok(reference)
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

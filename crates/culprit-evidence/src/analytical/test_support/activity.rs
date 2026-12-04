@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{MeasurementScope, ObservedWaitResource, WaitResourceKind};
+use culprit_core::{ObservedWaitResource, WaitResourceKind};
+use culprit_model::MeasurementScope;
 
 pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation {
     ActivityObservation {
@@ -125,7 +126,7 @@ pub fn activity_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRec
                 None,
                 StateSourceCoverage::unavailable(
                     culprit_core::source_id::SESSIONS.into(),
-                    culprit_core::ErrorCode::PermissionDenied,
+                    culprit_model::ErrorCode::PermissionDenied,
                     None,
                 ),
             ),
@@ -206,7 +207,7 @@ pub fn scalar_blocking_activity_evidence() -> (CollectionDescription, Vec<Teleme
 fn frame(native_rows: u32, epoch: Option<String>, coverage: StateSourceCoverage) -> CollectionDescription {
     let description = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "db",
             "fixture.invalid",

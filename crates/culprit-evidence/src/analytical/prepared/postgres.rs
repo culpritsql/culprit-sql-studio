@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::facts::PostgresFact;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub(super) fn prepare(input: &mut Value, fact: &PostgresFact) -> Result<()> {
     if let PostgresFact::ReadableSecondaryRecovery(point) = fact {
         project_postgres_recovery(input, point)?;

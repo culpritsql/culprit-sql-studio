@@ -1,7 +1,8 @@
 //! Warehouse references disclose no native member names. Only the authenticated manifest can restore them;
 //! reference digests bind content and relationships, not independently measured native authority.
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use serde_json::{Value, json};
 
 pub(super) fn project(context: &NativeReadContext) -> Result<Value> {
@@ -57,7 +58,7 @@ fn partition_key(partition: &SourcePartition) -> Result<String> {
         .map_err(|_| locate_error!(invalid(), "evidence.page_target_projection.partition_serialize"))
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
@@ -114,7 +115,7 @@ mod tests {
             *details.pointer_mut(path).unwrap() = value;
             assert_eq!(
                 restore(&mut details, &source).unwrap_err().detail,
-                Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
                 "{path}"
             );
         }
@@ -143,7 +144,7 @@ mod tests {
             }
             assert_eq!(
                 restore(&mut details, &source).unwrap_err().detail,
-                Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
                 "{change}"
             );
         }

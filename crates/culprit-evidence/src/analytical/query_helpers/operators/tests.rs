@@ -59,8 +59,8 @@ fn imported_rules_are_paused_numeric_table_conditions_without_contact_points_or_
 #[test]
 fn scoped_translations_change_presentation_without_changing_namespace_or_rule_identity() {
     let binding = binding();
-    let english = culprit_core::i18n::scope("en", || assets(&binding));
-    let spanish = culprit_core::i18n::scope("es", || assets(&binding));
+    let english = culprit_model::i18n::scope("en", || assets(&binding));
+    let spanish = culprit_model::i18n::scope("es", || assets(&binding));
     assert_ne!(english.dashboard["panels"][3]["title"], spanish.dashboard["panels"][3]["title"]);
     assert_eq!(english.dashboard["uid"], spanish.dashboard["uid"]);
     assert_eq!(english.alerts["groups"][0]["rules"][0]["uid"], spanish.alerts["groups"][0]["rules"][0]["uid"]);

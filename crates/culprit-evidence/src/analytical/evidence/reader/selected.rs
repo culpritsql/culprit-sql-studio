@@ -1,7 +1,7 @@
 //! Exact native receipt positions use the SAME publication/membership/index/page/decoder/EOF owners.
 //! The result deliberately cannot impersonate a complete EvidenceCapture or OriginalProjection.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
 impl EvidenceReader {
@@ -110,10 +110,11 @@ fn requested(
         return Err(locate_error!(capacity()));
     }
     // Local request admission only; this does not spend/refill native-response, proof or recovery-body allowances.
-    culprit_core::serialization::json_size(&references, culprit_core::MAX_DERIVED_OUTPUT_BYTES).map_err(|error| {
+    super::super::response_bytes::measure(&references, culprit_core::MAX_DERIVED_OUTPUT_BYTES).map_err(|error| {
+        use super::super::response_bytes::MeasureError;
         match error {
-            culprit_core::serialization::JsonSizeError::LimitExceeded => locate_error!(capacity()),
-            culprit_core::serialization::JsonSizeError::Serialization => locate_error!(invalid()),
+            MeasureError::LimitExceeded => locate_error!(capacity()),
+            MeasureError::Serialization => locate_error!(invalid()),
         }
     })?;
     let manifest = range.manifest();

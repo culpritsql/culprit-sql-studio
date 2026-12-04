@@ -1,7 +1,10 @@
 use super::*;
 use crate::delivery::{evidence::RowReceipt, recovery::CommittedRange};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value, json};
 
 mod payloads;
@@ -268,7 +271,7 @@ fn optional_text<'a>(values: &'a Map<String, Value>, key: &str) -> Result<Option
         _ => Err(locate_error!(invalid())),
     }
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

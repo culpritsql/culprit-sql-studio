@@ -1,9 +1,10 @@
 use super::*;
 use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{
-    DistributionPopulation, EngineId, MeasurementScope, ResetMarker, RuntimeDistribution, RuntimeDistributionOrigin,
-    RuntimeDuration, RuntimeHistogramBucket, RuntimeQuantile,
+    DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket,
+    RuntimeQuantile,
 };
+use culprit_model::{EngineId, MeasurementScope, ResetMarker};
 
 /// Independent native populations have different clocks/count qualification; no runtime or SQL row is invented.
 pub fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -64,7 +65,7 @@ pub fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<
                 StateSourceCoverage::collected("retained-native-runs".into(), 1),
                 StateSourceCoverage::unavailable(
                     "native-histogram".into(),
-                    culprit_core::ErrorCode::PermissionDenied,
+                    culprit_model::ErrorCode::PermissionDenied,
                     None,
                 ),
             ],
@@ -79,7 +80,7 @@ pub fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<
             vec![],
             vec![StateSourceCoverage::unavailable(
                 "native-histogram".into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::ErrorCode::PermissionDenied,
                 None,
             )],
         ),
@@ -110,7 +111,7 @@ fn frame(
     (
         CollectionDescription {
             partition: culprit_core::telemetry::SourcePartition::Target,
-            target: culprit_core::DatabaseIdentity::server(engine, "db", "fixture.invalid", 3306, None).into(),
+            target: culprit_model::DatabaseIdentity::server(engine, "db", "fixture.invalid", 3306, None).into(),
             source: "runtime-populations".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
@@ -164,7 +165,7 @@ mod tests {
                 .expect("the MySQL dataset cannot belong to a PostgreSQL capture");
                 assert_eq!(
                     refusal.detail,
-                    Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
+                    Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
                 );
                 assert_eq!(
                     refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),

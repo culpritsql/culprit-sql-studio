@@ -1,6 +1,7 @@
 //! Structural admission fixture only. Its synthetic cost artifact does not qualify any production recipe.
 use super::*;
-use culprit_core::{ComponentVersion, MeasurementScope, ObservedWaitResource, WaitResourceKind};
+use culprit_core::{ComponentVersion, ObservedWaitResource, WaitResourceKind};
+use culprit_model::MeasurementScope;
 mod compiler_admission;
 mod memory;
 pub use compiler_admission::{compiler_admission_evidence, compiler_admission_investigation_fixture};

@@ -1,6 +1,7 @@
 //! Only an authenticated original source can restore the selected counter population's native database proof.
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use serde_json::{Value, json};
 
 pub(in crate::analytical) fn project(identity: &NativeIdentity) -> Result<Value> {
@@ -35,7 +36,7 @@ pub(in crate::analytical) fn restore(details: &mut Value, source: &CollectionDes
     *identity = serde_json::to_value(native_database).map_err(|_| locate_error!(invalid()))?;
     Ok(())
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

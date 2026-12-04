@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::facts::YugabyteFact;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) fn project(_observation: &SourceObservation, fact: &YugabyteFact) -> Result<Value> {
     match fact {

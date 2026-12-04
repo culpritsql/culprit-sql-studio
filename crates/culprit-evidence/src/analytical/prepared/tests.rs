@@ -16,7 +16,7 @@ fn resource_projection_distinguishes_subject_usage_from_shared_context_without_c
     let TelemetryRecord::ResourceSample(mut sample) = row.record else { panic!("resource fixture") };
     sample.metrics[0].limit_basis = ResourceLimitBasis::PoolLimit;
     let mut shared = sample.metrics[0].clone();
-    shared.scope = culprit_core::MeasurementScope::Server;
+    shared.scope = culprit_model::MeasurementScope::Server;
     shared.limit_basis = ResourceLimitBasis::InstanceLimit;
     shared.value = Some(80.0);
     sample.metrics.push(shared);
@@ -255,7 +255,7 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
         last_failure_reason: None,
         native_source: None,
         native_source_name: None,
-        reset: culprit_core::ResetMarker::Unknown,
+        reset: culprit_model::ResetMarker::Unknown,
     };
     let row = TelemetryRecord::Tuning(TuningObservation {
         source: "query-hints".into(),
@@ -315,14 +315,14 @@ fn large_deadlock_graphs_keep_signal_fields_and_explicit_full_evidence_reference
 fn cumulative_query_facts_keep_exact_totals_units_and_resets_in_the_analytical_contract() {
     let sample = StatementCounterSample {
         member: None,
-        scope: culprit_core::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         distributions: vec![],
         identity: NativeQueryIdentity {
             query_id: "fingerprint".into(),
             qualifiers: [("userid".into(), "17".into())].into(),
         },
         observed_at: "2020-01-01T06:00:00Z".into(),
-        reset: culprit_core::ResetMarker::Unknown,
+        reset: culprit_model::ResetMarker::Unknown,
         totals: vec![
             StatementCounter {
                 key: RuntimeMetricKey::Executions,

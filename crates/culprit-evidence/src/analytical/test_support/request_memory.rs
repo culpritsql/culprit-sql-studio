@@ -37,10 +37,10 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     let mut partial = known.clone();
     partial.push(record(unowned));
     let mut cases: Vec<_> = [
-        (known, culprit_core::SourceState::Collected),
-        (partial, culprit_core::SourceState::Partial),
-        (vec![], culprit_core::SourceState::Empty),
-        (vec![], culprit_core::SourceState::Unavailable),
+        (known, culprit_model::SourceState::Collected),
+        (partial, culprit_model::SourceState::Partial),
+        (vec![], culprit_model::SourceState::Empty),
+        (vec![], culprit_model::SourceState::Unavailable),
     ]
     .into_iter()
     .map(|(rows, state)| {
@@ -50,10 +50,10 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         };
         native.records = rows.len() as u32;
         let source_id = native.sources[0].source.clone();
-        native.sources = vec![if state == culprit_core::SourceState::Unavailable {
-            StateSourceCoverage::unavailable(source_id, culprit_core::ErrorCode::PermissionDenied, None)
+        native.sources = vec![if state == culprit_model::SourceState::Unavailable {
+            StateSourceCoverage::unavailable(source_id, culprit_model::ErrorCode::PermissionDenied, None)
         } else {
-            StateSourceCoverage::observed(source_id, rows.len() as u32, state != culprit_core::SourceState::Partial)
+            StateSourceCoverage::observed(source_id, rows.len() as u32, state != culprit_model::SourceState::Partial)
         }];
         (source, rows)
     })

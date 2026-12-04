@@ -1,7 +1,8 @@
 //! Synthetic original cache-entry facts exercise transport fidelity; no production cost or ownership is inferred.
 use super::*;
+use culprit_core::source_id;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, ErrorCode, ResetMarker, source_id};
+use culprit_model::{DatabaseIdentity, ErrorCode, ResetMarker};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatementGrantCase {

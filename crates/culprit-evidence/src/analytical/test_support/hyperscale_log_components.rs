@@ -20,13 +20,13 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
     [
         (vec![point.clone(), storage], None),
         (vec![unknown], None),
-        (vec![], Some(culprit_core::SourceState::Empty)),
-        (vec![point], Some(culprit_core::SourceState::Partial)),
-        (vec![], Some(culprit_core::SourceState::Unavailable)),
+        (vec![], Some(culprit_model::SourceState::Empty)),
+        (vec![point], Some(culprit_model::SourceState::Partial)),
+        (vec![], Some(culprit_model::SourceState::Unavailable)),
     ]
     .into_iter()
     .map(|(points, state)| {
-        let mut database = culprit_core::DatabaseIdentity::server(
+        let mut database = culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "app",
             "fixture.invalid",
@@ -47,12 +47,12 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
             })
             .collect::<Vec<_>>();
         let coverage = match state {
-            Some(culprit_core::SourceState::Unavailable) => StateSourceCoverage::unavailable(
+            Some(culprit_model::SourceState::Unavailable) => StateSourceCoverage::unavailable(
                 HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::ErrorCode::PermissionDenied,
                 None,
             ),
-            Some(culprit_core::SourceState::Partial) => {
+            Some(culprit_model::SourceState::Partial) => {
                 StateSourceCoverage::observed(HYPERSCALE_LOG_COMPONENTS_SOURCE.into(), records.len() as u32, false)
             }
             _ => StateSourceCoverage::collected(HYPERSCALE_LOG_COMPONENTS_SOURCE.into(), records.len() as u32),

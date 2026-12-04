@@ -50,7 +50,7 @@ pub fn collector_connection_evidence(case: CollectorConnectionCase) -> (Collecti
         let acquire = attempt.phase(ReadConnectionStage::Acquire, None);
         if case == CollectorConnectionCase::Failure {
             acquire.finish(ReadConnectionOutcome::Failed {
-                code: culprit_core::ErrorCode::ConnectionFailed,
+                code: culprit_model::ErrorCode::ConnectionFailed,
                 native_code: Some(18456),
             });
         } else {
@@ -60,7 +60,7 @@ pub fn collector_connection_evidence(case: CollectorConnectionCase) -> (Collecti
             query.finish(match case {
                 CollectorConnectionCase::Unconfirmed => ReadConnectionOutcome::Unconfirmed,
                 CollectorConnectionCase::QueryDenied => ReadConnectionOutcome::Failed {
-                    code: culprit_core::ErrorCode::PermissionDenied,
+                    code: culprit_model::ErrorCode::PermissionDenied,
                     native_code: Some(229),
                 },
                 _ => ReadConnectionOutcome::Completed,
@@ -99,9 +99,9 @@ pub fn collector_connection_evidence(case: CollectorConnectionCase) -> (Collecti
         collector_outcome: if interrupted {
             CollectorCaptureOutcome::Unknown
         } else if case == CollectorConnectionCase::Failure {
-            CollectorCaptureOutcome::Failed { code: culprit_core::ErrorCode::ConnectionFailed }
+            CollectorCaptureOutcome::Failed { code: culprit_model::ErrorCode::ConnectionFailed }
         } else if case == CollectorConnectionCase::QueryDenied {
-            CollectorCaptureOutcome::Failed { code: culprit_core::ErrorCode::PermissionDenied }
+            CollectorCaptureOutcome::Failed { code: culprit_model::ErrorCode::PermissionDenied }
         } else {
             CollectorCaptureOutcome::Returned
         },

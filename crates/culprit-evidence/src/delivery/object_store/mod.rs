@@ -5,17 +5,16 @@ pub mod state;
 pub mod transport;
 use super::{contract::*, coverage::coverage_key, evidence::*, recovery::*};
 use async_trait::async_trait;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, digest},
-};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_model::plan::digest;
 use serde::{Serialize, de::DeserializeOwned};
 use state::*;
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 use transport::*;
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 pub struct ObjectRecoveryReader {
@@ -99,7 +98,7 @@ impl ObjectRecoveryReader {
         index: &CommitIndex,
         requested: &culprit_core::telemetry::CapturedRange,
         root: &Root,
-    ) -> Result<culprit_core::telemetry::CaptureIdentity> {
+    ) -> Result<culprit_model::CaptureIdentity> {
         let committed = self
             .committed_index(&index.range_id, root)
             .await?
@@ -130,7 +129,7 @@ impl RecoveryRead for ObjectRecoveryReader {
             .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         self.manifest(&index).await
     }
-    async fn capture_manifest(&self, capture: &culprit_core::telemetry::CaptureIdentity) -> Result<RangeManifest> {
+    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest> {
         let manifest = self.load(&range_id_for(&self.contract, capture)?).await?;
         if &manifest.capture != capture {
             return Err(locate_error!(integrity(), "evidence.recovery_capture.identity"));

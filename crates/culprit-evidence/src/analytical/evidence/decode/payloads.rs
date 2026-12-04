@@ -1,6 +1,6 @@
 //! Restore only the proven payload inventory; native model validation and the exact native receipt still follow.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type References<'a> = BTreeMap<&'a str, &'a Value>;

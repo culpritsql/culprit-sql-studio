@@ -124,7 +124,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 }
                 let CollectionTarget::Database(other) = &mut definitions.0.target else { panic!() };
                 other.incarnation = database.incarnation.clone();
-                other.location = culprit_core::DatabaseLocation::Server {
+                other.location = culprit_model::DatabaseLocation::Server {
                     host: "different-route.invalid".into(),
                     port: 1433,
                     instance: None,
@@ -205,7 +205,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 snapshot.sources[0] = if name == "native_unavailable" {
                     StateSourceCoverage::unavailable(
                         snapshot.sources[0].source.clone(),
-                        culprit_core::ErrorCode::PermissionDenied,
+                        culprit_model::ErrorCode::PermissionDenied,
                         Some(CollectionStop::SourceUnavailable),
                     )
                 } else {

@@ -4,8 +4,9 @@ use crate::delivery::{
     evidence::BatchManifest,
     recovery::{CommittedRange, RecoveryRead, RecoveryRecords},
 };
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct SelectedBatch<'a> {
@@ -132,10 +133,10 @@ async fn read_batch(
 fn eligible(reason: EvidenceGapReason) -> bool {
     matches!(reason, EvidenceGapReason::DetailInRecovery | EvidenceGapReason::NativeRepresentationRequired)
 }
-fn capacity() -> culprit_core::Error {
+fn capacity() -> culprit_model::Error {
     DeliveryProblem::Capacity.error()
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

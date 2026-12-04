@@ -1,6 +1,7 @@
 //! Controlled SQL Server native originals for transport/pure/Gold conformance. No runtime or cost qualification.
 use super::*;
-use culprit_core::{LockWait, MeasurementScope, blocking::*};
+use culprit_core::{LockWait, blocking::*};
+use culprit_model::MeasurementScope;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MssqlMetadataQueueCase {
     Observed,
@@ -243,7 +244,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
 }
 fn parent_source() -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "db",
             "fixture.invalid",

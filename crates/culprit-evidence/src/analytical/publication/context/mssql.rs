@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::ObservedWaitResource;
 use culprit_core::facts::MssqlFact;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

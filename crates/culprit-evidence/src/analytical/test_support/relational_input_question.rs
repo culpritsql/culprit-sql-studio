@@ -86,7 +86,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
             observed_until: focus.original_observed_at.clone(),
             epoch: Some(focus.epoch.clone()),
             database_writable: Some(writable),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
             observations: 1,
