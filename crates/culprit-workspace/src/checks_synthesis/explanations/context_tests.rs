@@ -552,4 +552,6 @@ mod native_output_blocking;
 #[cfg(feature = "postgres-native-tests")]
 mod native_transaction_metadata;
 
-use culprit_synthesis::checks_synthesis::explanations::mssql::{compilation, holders, request_memory, writers};
+use culprit_core::retained_synthesis::checks_synthesis::explanations::mssql::{
+    compilation, holders, request_memory, writers,
+};

@@ -10,6 +10,7 @@ pub mod mssql;
 pub mod mysql;
 pub mod postgres;
 pub mod sqlite;
+mod synthesis;
 pub mod yugabyte;
 
 pub use clickhouse::ClickhouseFact;

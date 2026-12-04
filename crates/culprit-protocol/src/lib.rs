@@ -11,10 +11,13 @@ mod incident_read;
 mod outbox;
 mod published_resources;
 mod request;
-mod retained_analysis;
 mod session;
 mod stream;
 mod subject;
+pub mod synthesis_archived_advice;
+mod synthesis_catalog;
+mod synthesis_contract;
+pub mod synthesis_output_budget;
 mod warehouse_artifact;
 mod warehouse_fleet;
 mod warehouse_window;
@@ -36,13 +39,15 @@ pub use request::{
     CollectionRequest, CollectionRequestFields, Dataset, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, Selection,
     SelectionFields,
 };
-pub use retained_analysis::{
-    CollectedAnalysisRecord, CollectedEvidenceContext, MeaningKey, OperationalDomain, OperationalMeaning,
-    OperationalRows, OperationalWindow, ReportInput, ReportParts, assemble_report,
-};
 pub use session::{SettledSession, SourceShutdown, confirm_shutdown};
 pub use stream::{TelemetrySemantics, TelemetryStream};
 pub use subject::{CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
+pub use synthesis_catalog::{CatalogCandidate, CatalogHeads};
+pub use synthesis_contract::{
+    CollectedAnalysisRecord, CollectedEvidenceContext, MAX_SYNTHESIS_CAPTURES, MeaningKey, OperationalDomain,
+    OperationalMeaning, OperationalRows, OperationalWindow, ReportInput, ReportParts, SelectedOriginals,
+    SynthesisBackend, SynthesisRequest, assemble_report, verify_originals,
+};
 pub use warehouse_artifact::*;
 pub use warehouse_fleet::*;
 pub use warehouse_window::*;

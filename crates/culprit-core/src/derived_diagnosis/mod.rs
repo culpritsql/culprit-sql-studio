@@ -21,7 +21,7 @@ pub use inputs::*;
 pub use records::*;
 pub use selector::*;
 pub const MAX_DERIVED_REFERENCES: usize = 256;
-pub const MAX_DERIVED_CAPTURES: usize = 256;
+pub use culprit_protocol::MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES;
 pub const MAX_DERIVED_ROWS: usize = 4096;
 fn invalid() -> crate::Error {
     DeliveryProblem::InvalidContract.error()

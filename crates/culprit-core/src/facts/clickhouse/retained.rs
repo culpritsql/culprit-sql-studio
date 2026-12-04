@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     DerivedQuery, Finding, WindowClickHouseCapture, WindowTelemetry, locate_error,
-    retained_operational::OperationalFacts,
+    synthesis_operational::OperationalFacts,
 };
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{OperationalMeaning, OperationalRows, OperationalWindow};

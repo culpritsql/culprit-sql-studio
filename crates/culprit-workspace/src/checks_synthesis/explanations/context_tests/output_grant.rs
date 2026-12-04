@@ -118,7 +118,9 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
         let revisions = history(episode, 920_002 + index as u64 * 10).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        let read = culprit_synthesis::operational_read_from_original(&result.verified_original().unwrap()).unwrap();
+        let read =
+            culprit_core::retained_synthesis::operational_read_from_original(&result.verified_original().unwrap())
+                .unwrap();
         let report = culprit_checks::output_grant_retention::explain(
             &answer,
             &read,
@@ -158,7 +160,9 @@ async fn changed_wait_zero_null_or_missing_reservation_retains_the_original_symp
  {
     for (index, case) in [Case::OtherWait, Case::Zero, Case::Null, Case::Missing].into_iter().enumerate() {
         let (basis, result, episode, answer) = scenario(case, 921_000 + index as u64 * 10).await;
-        let read = culprit_synthesis::operational_read_from_original(&result.verified_original().unwrap()).unwrap();
+        let read =
+            culprit_core::retained_synthesis::operational_read_from_original(&result.verified_original().unwrap())
+                .unwrap();
         let report = culprit_checks::output_grant_retention::explain(
             &answer,
             &read,
@@ -217,7 +221,8 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
         .is_none()
     );
     let (_, result, episode, answer) = scenario(Case::Held, 922_000).await;
-    let mut read = culprit_synthesis::operational_read_from_original(&result.verified_original().unwrap()).unwrap();
+    let mut read =
+        culprit_core::retained_synthesis::operational_read_from_original(&result.verified_original().unwrap()).unwrap();
     let mut changed_original_role = answer.clone();
     changed_original_role.basis_context.database_writable = Some(false);
     let matched_focus =
@@ -367,7 +372,8 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
     assert!(result.is_read_complete());
     assert_eq!(result.records().len(), peers + 1);
     assert_eq!(answer.peers.len(), peers);
-    let native_read = culprit_synthesis::operational_read_from_original(&result.verified_original().unwrap()).unwrap();
+    let native_read =
+        culprit_core::retained_synthesis::operational_read_from_original(&result.verified_original().unwrap()).unwrap();
     let full_report = culprit_checks::output_grant_retention::explain(
         &answer,
         &native_read,

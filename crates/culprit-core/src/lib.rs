@@ -35,11 +35,13 @@ pub mod platform;
 pub mod provenance;
 pub mod read_adapter;
 pub mod redact;
-pub mod retained_operational;
-pub mod retained_report;
+#[doc(hidden)]
+pub mod retained_synthesis;
 pub mod serialization;
 pub mod signals;
 pub mod sql;
+pub mod synthesis_operational;
+pub mod synthesis_report;
 pub mod telemetry;
 pub mod wait_resources;
 pub mod window;

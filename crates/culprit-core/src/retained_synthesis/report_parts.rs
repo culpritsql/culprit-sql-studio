@@ -1,0 +1,48 @@
+//! The host supplies check preparation and report assembly after retained inputs have been bound.
+use crate::{Report, SnapshotDraft as Snapshot};
+use culprit_check_kit::Contributions;
+use culprit_model::{Capability, Engine, Result, Roster, error_detail::DeliveryProblem};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+pub type ReportInput<'a> = culprit_protocol::ReportInput<'a, Snapshot, Contributions>;
+
+pub trait ReportPartsBuilder: Send + Sync {
+    fn archive_placeholder_sources(&self, _owner: Engine) -> &'static [&'static str] {
+        &[]
+    }
+    fn required_capabilities(&self, roster: &Roster) -> BTreeSet<Capability>;
+    fn build(&self, input: ReportInput<'_>) -> Result<Report>;
+}
+
+/// Current built-in assembly. Hosts using declared meaning install a builder that consumes its contributions.
+impl ReportPartsBuilder for culprit_checks::Pipeline {
+    fn archive_placeholder_sources(&self, owner: Engine) -> &'static [&'static str] {
+        crate::native_spec(owner).archive_placeholder_sources()
+    }
+
+    fn required_capabilities(&self, roster: &Roster) -> BTreeSet<Capability> {
+        self.checks().iter().flat_map(|check| check.info_in(crate::CheckEngines::Admitted(roster)).requires).collect()
+    }
+
+    fn build(&self, input: ReportInput<'_>) -> Result<Report> {
+        if *input.contributions != Contributions::default() {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
+        self.run_admitted(input.snapshot, input.roster, input.owner)
+    }
+}
+
+impl<T: ReportPartsBuilder + ?Sized> ReportPartsBuilder for Arc<T> {
+    fn archive_placeholder_sources(&self, owner: Engine) -> &'static [&'static str] {
+        (**self).archive_placeholder_sources(owner)
+    }
+
+    fn required_capabilities(&self, roster: &Roster) -> BTreeSet<Capability> {
+        (**self).required_capabilities(roster)
+    }
+
+    fn build(&self, input: ReportInput<'_>) -> Result<Report> {
+        (**self).build(input)
+    }
+}
