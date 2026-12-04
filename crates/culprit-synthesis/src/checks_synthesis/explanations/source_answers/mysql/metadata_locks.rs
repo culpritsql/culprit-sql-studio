@@ -2,20 +2,12 @@
 use super::super::*;
 use culprit_core::locate_error;
 pub fn append(
-    originals: &[&dyn OriginalProjection],
+    original: &dyn OriginalProjection,
     answer: &MetadataLockContextAnswer,
     roster: Option<&Roster>,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    if !answer.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
-    let mut matching = originals.iter().copied().filter(|original| original.original() == &answer.result);
-    let Some(original) = matching.next() else {
-        super::note_missing(explanation);
-        return Ok(());
-    };
-    if matching.next().is_some() || original.source().observation.execution_context() != Some(&answer.result_context) {
+    if !answer.is_valid() || original.source().observation.execution_context() != Some(&answer.result_context) {
         return Err(locate_error!(invalid()));
     }
     if !original.is_read_complete() {
@@ -30,15 +22,20 @@ pub fn append(
             _ => Err(locate_error!(invalid())),
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = match roster {
-        Some(roster) => culprit_checks::focused_blocking::explain_in_roster(
-            original.source(),
-            &rows,
-            original.is_read_complete(),
-            roster,
-        )?,
-        None => culprit_checks::focused_blocking::explain(original.source(), &rows, original.is_read_complete())?,
+    let builtin;
+    let roster = match roster {
+        Some(roster) => roster,
+        None => {
+            builtin = culprit_core::builtin_roster();
+            &builtin
+        }
     };
+    let report = culprit_checks::focused_blocking::explain_in_roster(
+        original.source(),
+        &rows,
+        original.is_read_complete(),
+        roster,
+    )?;
     if report.metadata_queue.evidence != answer.evidence {
         return Err(locate_error!(invalid()));
     }

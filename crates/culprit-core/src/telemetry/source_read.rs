@@ -262,8 +262,8 @@ impl SourceReadFocus {
             }
         }
     }
-    /// Authenticate the exact retained prerequisite independently of the new read's native admission.
-    pub fn matches_original(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
+    /// Bind the exact original row without classifying its native wait.
+    pub fn matches_original_structure(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
         self.is_valid()
             && source.target.telemetry_id().ok() == self.target.telemetry_id().ok()
             && self.original_condition_matches(source, &row.record)
@@ -271,20 +271,57 @@ impl SourceReadFocus {
             && self.basis.capture == row.capture
             && row.batch_id == self.basis.batch_id
             && row.payload_sha256().is_ok_and(|digest| digest == self.basis.payload_sha256)
+    }
+
+    fn matches_original_with(
+        &self,
+        source: &CollectionDescription,
+        row: &ExportedRecord,
+        output_wait: impl FnOnce(&ActivityRequestFocus) -> bool,
+    ) -> bool {
+        self.matches_original_structure(source, row)
             && match &self.prerequisite {
-                // Only interpret the wait after binding the source and exact original Activity body.
-                SourceReadPrerequisite::Mssql(proof) => proof.original_policy_matches(),
+                SourceReadPrerequisite::Mssql(proof) => proof.original_policy_matches(output_wait),
                 _ => true,
             }
     }
+
+    /// Authenticate the exact retained prerequisite before interpreting its wait.
+    pub fn matches_original(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
+        self.matches_original_with(source, row, ActivityRequestFocus::is_output_memory_focus)
+    }
+
+    pub fn matches_original_in(
+        &self,
+        source: &CollectionDescription,
+        row: &ExportedRecord,
+        owner: crate::ResolvedEngine,
+    ) -> bool {
+        owner.id() == source.target.engine()
+            && self.matches_original_with(source, row, |request| request.is_output_memory_focus_in(owner))
+    }
+
+    /// Check the exact row and its execution scope before interpreting the original wait.
+    pub fn matches_basis_structure(
+        &self,
+        source: &CollectionDescription,
+        row: &ExportedRecord,
+        execution: &SourceReadExecutionScope,
+    ) -> bool {
+        self.matches_original_structure(source, row) && self.matches_execution_scope(source, execution)
+    }
+
     pub fn matches_basis(
         &self,
         source: &CollectionDescription,
         row: &ExportedRecord,
         execution: &SourceReadExecutionScope,
     ) -> bool {
-        self.matches_original(source, row)
-            && execution.matches_target(&self.target)
+        self.matches_original(source, row) && self.matches_execution_scope(source, execution)
+    }
+
+    fn matches_execution_scope(&self, source: &CollectionDescription, execution: &SourceReadExecutionScope) -> bool {
+        execution.matches_target(&self.target)
             && execution.accepts_question(self.question)
             && self.original_context(source).is_ok_and(|context| execution.matches_original_context(&context))
     }

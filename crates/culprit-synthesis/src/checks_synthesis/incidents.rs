@@ -85,7 +85,7 @@ fn contributes_to_episode(
             return explanations::source_answers::matches_result(focus, answer, source);
         }
         if focus.basis.as_ref() == reference {
-            return Ok(focus.matches_original(source, row));
+            return Ok(focus.matches_original_structure(source, row));
         }
     }
     // Focused peers are from the same authenticated body as the validated report's primary row.

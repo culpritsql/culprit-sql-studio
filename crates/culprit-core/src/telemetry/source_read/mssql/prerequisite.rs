@@ -260,9 +260,12 @@ impl MssqlPrerequisite {
 }
 
 impl MssqlPrerequisite {
-    pub(in crate::telemetry::source_read) fn original_policy_matches(&self) -> bool {
+    pub(in crate::telemetry::source_read) fn original_policy_matches(
+        &self,
+        output_wait: impl FnOnce(&ActivityRequestFocus) -> bool,
+    ) -> bool {
         match self {
-            Self::ObservedClientOutputWait { request } => request.is_output_memory_focus(),
+            Self::ObservedClientOutputWait { request } => output_wait(request),
             _ => true,
         }
     }

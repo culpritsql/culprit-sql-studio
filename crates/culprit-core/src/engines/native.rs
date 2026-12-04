@@ -227,6 +227,11 @@ pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
 
 impl super::ResolvedEngine {
     #[cfg(feature = "telemetry")]
+    pub(crate) fn native_wait_mechanism(self, wait: &str) -> Option<crate::telemetry::WaitMechanism> {
+        native_spec(self.id()).native_wait_mechanism(wait)
+    }
+
+    #[cfg(feature = "telemetry")]
     pub fn commit_wait_stage(self, native_wait: &str) -> Option<crate::CommitPipelineStage> {
         native_spec(self.id()).commit_wait_stage(native_wait)
     }
