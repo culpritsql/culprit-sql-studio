@@ -76,6 +76,8 @@ mod progress_presentation;
 mod provider_registration;
 mod query_log;
 pub mod reading;
+#[allow(dead_code, reason = "Stage 4 integration connects the qualified snapshot and collector inputs")]
+mod redaction_ingress;
 pub mod registry;
 mod reply_admission;
 mod reporting;

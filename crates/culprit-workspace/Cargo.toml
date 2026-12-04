@@ -68,6 +68,7 @@ culprit-auth-aws = { workspace = true, optional = true }
 culprit-auth-azure = { workspace = true, optional = true }
 async-trait.workspace = true
 culprit-core.workspace = true
+culprit-model.workspace = true
 culprit-collector = { workspace = true, optional = true }
 culprit-evidence = { workspace = true, optional = true }
 culprit-synthesis = { workspace = true, optional = true }

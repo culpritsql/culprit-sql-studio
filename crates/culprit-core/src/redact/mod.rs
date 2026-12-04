@@ -32,6 +32,7 @@ mod replication;
 mod resource_counters;
 #[cfg(feature = "telemetry")]
 mod resources;
+mod sensitive;
 mod sql;
 #[cfg(feature = "telemetry")]
 pub(crate) mod sqlite;
@@ -47,6 +48,7 @@ pub(crate) use plan::redact_mssql_parameter_context;
 #[cfg(feature = "telemetry")]
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
+pub use sensitive::shared_sensitive_label;
 pub use sql::{redact_prose_for_grammar, strip_database};
 pub use sql::{
     redact_prose_in_mode_for_grammar, redact_sql_for_grammar, redact_sql_in_mode_for_grammar,
@@ -59,6 +61,7 @@ pub(crate) enum FactShareDisposition {
     DropAndRecordUnavailable { order: u8, source: &'static str, message: crate::i18n::Message },
 }
 
+/// Mask a string on the pre-token wire. A masked string here is never an admitted identity token.
 pub(crate) fn opaque(value: &str) -> String {
     use sha2::{Digest, Sha256};
     // Preserve our own tokens when a shared artifact is read again.
