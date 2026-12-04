@@ -84,7 +84,7 @@ impl NativeEngineSpec for Sqlite {
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| {
-                t!("common.widen_index.no_include", engine = portable::PROFILE.server_policy(change.server).name())
+                t!("common.widen_index.no_include", engine = portable::PROFILE.server_policy(change.server()).name())
             });
         }
         change.restore(

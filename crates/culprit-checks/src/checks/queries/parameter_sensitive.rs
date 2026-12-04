@@ -34,7 +34,7 @@ pub(crate) const MIN_TAIL_RUNS: f64 = 3.0;
 
 pub fn parameter_sensitive_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.parameter_sensitive.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),
@@ -228,7 +228,7 @@ impl Diagnosis for ParameterSensitiveDiagnosis<'_> {
     }
 }
 
-culprit_check_kit::check!(ParameterSensitiveDiagnosis<'_>);
+culprit_check_kit::diagnose!(ParameterSensitiveDiagnosis<'_>);
 
 fn has_runtime_evidence(scan: &Scan<'_>) -> bool {
     let fields = scan.base().fields();

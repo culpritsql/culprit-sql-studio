@@ -28,6 +28,12 @@ mod telemetry_finding {
         pub base: culprit_model::finding::Finding<crate::FindingFacts>,
     }
 
+    impl From<culprit_model::finding::Finding> for Finding {
+        fn from(finding: culprit_model::finding::Finding) -> Self {
+            Self { base: finding.map_facts(|base| crate::FindingFacts { base, ..Default::default() }) }
+        }
+    }
+
     impl std::ops::Deref for Finding {
         type Target = culprit_model::finding::Finding<crate::FindingFacts>;
 

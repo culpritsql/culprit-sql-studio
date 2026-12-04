@@ -37,7 +37,7 @@ use culprit_core::{CleanupEvidence, OpenTransaction};
 
 pub fn held_cleanup_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.held_cleanup.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.operational_signals),
@@ -150,7 +150,7 @@ impl Diagnosis for HeldCleanupDiagnosis<'_> {
     }
 }
 
-culprit_check_kit::check!(HeldCleanupDiagnosis<'_>);
+culprit_check_kit::diagnose!(HeldCleanupDiagnosis<'_>);
 
 fn held_cleanups(snapshot: &Snapshot, access: EngineAccess) -> Vec<HeldCleanup> {
     let Some(pressure) = pressure(snapshot) else { return Vec::new() };

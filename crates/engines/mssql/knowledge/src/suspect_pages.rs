@@ -267,8 +267,7 @@ fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Re
     }
     if let Some(sample) = read.rows.first() {
         let row = &sample.row;
-        if outcome
-            .is_some_and(|outcome| matches!(outcome.state, SourceState::Unavailable | SourceState::NotApplicable))
+        if outcome.is_some_and(|outcome| matches!(outcome.state, SourceState::Unavailable | SourceState::NotApplicable))
         {
             return invalid();
         }

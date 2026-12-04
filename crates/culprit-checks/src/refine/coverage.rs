@@ -175,9 +175,8 @@ fn decide_in(
     grammar: &culprit_core::dialect::GrammarProfile,
     plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Vec<Decision> {
-    let base = s.base();
     let heavy = if matches!(policy, Policy::Heavy) {
-        heavy_causes(base.fields().workload.as_ref(), crate::tuning::plan_workload(s).is_some(), findings)
+        heavy_causes(s.workload.as_ref(), crate::tuning::plan_workload(s).is_some(), findings)
     } else {
         BTreeMap::new()
     };
@@ -251,7 +250,7 @@ fn decide_in(
 }
 
 fn heavy_causes(
-    workload: Option<&culprit_model::Workload>,
+    workload: Option<&culprit_core::Workload>,
     matched_tuning_population: bool,
     findings: &[Finding],
 ) -> BTreeMap<String, Vec<(usize, Severity, f64)>> {

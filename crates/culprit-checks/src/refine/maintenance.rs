@@ -81,7 +81,7 @@ fn retention_proofs(snapshot: &Snapshot, findings: &[Finding]) -> Vec<SlotHold> 
 
 fn decide(
     policy: Policy,
-    tables: &[culprit_model::catalog::TableStat],
+    tables: &[culprit_core::TableStat],
     slots: &[SlotHold],
     findings: &[Finding],
     dialect: &dyn culprit_core::dialect::Dialect,
@@ -143,10 +143,7 @@ fn decide(
 
 /// A table subject selects the one distinct typed owner whose qualified name agrees exactly.
 /// Only a finding without table-owning references can resolve its subject from the snapshot catalog.
-fn table_identity<'a>(
-    tables: &'a [culprit_model::catalog::TableStat],
-    finding: &'a Finding,
-) -> Option<(&'a str, &'a str)> {
+fn table_identity<'a>(tables: &'a [culprit_core::TableStat], finding: &'a Finding) -> Option<(&'a str, &'a str)> {
     if finding.subject.kind != SubjectKind::Table {
         return None;
     }
@@ -203,7 +200,7 @@ impl Rule {
         dialect: &dyn culprit_core::dialect::Dialect,
     ) -> Vec<RefinementDecision> {
         let slots = if matches!(self.0, Policy::Slot) { retention_proofs(s, findings) } else { Vec::new() };
-        let decisions = decide(self.0, &s.base().fields().tables, &slots, findings, dialect);
+        let decisions = decide(self.0, &s.tables, &slots, findings, dialect);
         let sources: Vec<_> = decisions.iter().map(|d| findings[d.from].clone()).collect();
         let trace = decisions
             .iter()

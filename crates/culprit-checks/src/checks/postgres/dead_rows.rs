@@ -517,4 +517,4 @@ impl<'a> Diagnosis for DeadRowsDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(DeadRowsDiagnosis<'_>);
+culprit_check_kit::diagnose!(DeadRowsDiagnosis<'_>);

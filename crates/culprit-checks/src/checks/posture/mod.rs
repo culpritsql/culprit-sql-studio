@@ -12,7 +12,7 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, Scan, Verdict, Wording, Words,
     evidence::Requirement,
 };
-use culprit_core::{Check, CheckInfo, CheckPlans, EngineAccess, Snapshot};
+use culprit_core::{Check, CheckInfo, CheckPlans, EngineAccess, SnapshotDraft as Snapshot};
 use culprit_model::{
     CheckId, Engine, Fix, Result, Severity, Unit,
     finding::{Actionability, Category, Confidence, Subject, SubjectKind},
@@ -33,10 +33,10 @@ pub(super) struct Measurements {
     last_integrity_check_days: Option<f64>,
 }
 
-fn posture(snapshot: &Snapshot) -> Option<Bound<'_, Measurements>> {
+fn posture<'a>(snapshot: &Snapshot, base: &'a culprit_model::SnapshotBase) -> Option<Bound<'a, Measurements>> {
     let posture = snapshot.posture()?;
     Some(Bound::new(
-        snapshot.base(),
+        base,
         Measurements {
             public_network_access: posture.public_network_access,
             tls_enforced: posture.tls_enforced,
@@ -93,8 +93,10 @@ macro_rules! posture_check {
             proof: Option<Bound<'a, Measurements>>,
         }
 
-        pub(super) fn prepare<'a>(snapshot: &'a Snapshot, _: EngineAccess, _: CheckPlans<'_>) -> PostureDiagnosis<'a> {
-            PostureDiagnosis { proof: posture(snapshot) }
+        pub(super) fn prepare<'a>(
+            snapshot: &Snapshot, _: EngineAccess, _: CheckPlans<'_>, base: &'a culprit_model::SnapshotBase,
+        ) -> PostureDiagnosis<'a> {
+            PostureDiagnosis { proof: posture(snapshot, base) }
         }
 
         impl Diagnosis for PostureDiagnosis<'_> {
@@ -126,7 +128,7 @@ macro_rules! posture_check {
             }
         }
 
-        culprit_check_kit::check!(PostureDiagnosis<'_>);
+        culprit_check_kit::diagnose!(PostureDiagnosis<'_>);
         kit_entry!($legacy: $info, decide = prepare, evidence = &[UpperEvidence::Posture(PostureMeasure::$measure)]);
     };
 }
@@ -154,13 +156,14 @@ pub(crate) fn portable<'a>(
     snapshot: &'a Snapshot,
     access: EngineAccess,
     plans: CheckPlans<'_>,
+    base: &'a culprit_model::SnapshotBase,
 ) -> Vec<Box<dyn culprit_check_kit::Check + 'a>> {
     vec![
-        Box::new(public_endpoint::prepare(snapshot, access, plans)),
-        Box::new(unencrypted_connections::prepare(snapshot, access, plans)),
-        Box::new(password_auth_enabled::prepare(snapshot, access, plans)),
-        Box::new(audit_disabled::prepare(snapshot, access, plans)),
-        Box::new(backup_retention_short::prepare(snapshot, access, plans)),
-        Box::new(integrity_check_overdue::prepare(snapshot, access, plans)),
+        Box::new(public_endpoint::prepare(snapshot, access, plans, base)),
+        Box::new(unencrypted_connections::prepare(snapshot, access, plans, base)),
+        Box::new(password_auth_enabled::prepare(snapshot, access, plans, base)),
+        Box::new(audit_disabled::prepare(snapshot, access, plans, base)),
+        Box::new(backup_retention_short::prepare(snapshot, access, plans, base)),
+        Box::new(integrity_check_overdue::prepare(snapshot, access, plans, base)),
     ]
 }

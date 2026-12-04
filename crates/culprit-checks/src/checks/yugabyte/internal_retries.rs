@@ -28,7 +28,7 @@ const CALLS_PER_RETRY: u64 = 2;
 
 pub fn internal_retries_info() -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.internal_retries.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::YUGABYTE],
@@ -115,7 +115,7 @@ impl Diagnosis for InternalRetriesDiagnosis<'_> {
     }
 }
 
-culprit_check_kit::check!(InternalRetriesDiagnosis<'_>);
+culprit_check_kit::diagnose!(InternalRetriesDiagnosis<'_>);
 
 pub struct RetriedStatement<'a> {
     query: &'a QueryStat,

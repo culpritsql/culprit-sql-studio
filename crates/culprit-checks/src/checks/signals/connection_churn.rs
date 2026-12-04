@@ -60,11 +60,11 @@ impl Diagnosis for ConnectionChurnDiagnosis<'_> {
     }
 }
 
-culprit_check_kit::check!(ConnectionChurnDiagnosis<'_>);
+culprit_check_kit::diagnose!(ConnectionChurnDiagnosis<'_>);
 
 pub fn connection_churn_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.connection_churn.info.title"),
         category: Category::Configuration,
         engines: engines.where_supported(|s| s.operational_signals),

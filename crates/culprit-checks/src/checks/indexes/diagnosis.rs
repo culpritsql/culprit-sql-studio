@@ -5,34 +5,35 @@ use culprit_check_kit::{
     Verdict, Words, evidence::RateBasis,
 };
 use culprit_core::{
-    Actionability, Category, CheckEngines, CheckPlans, Confidence, EngineAccess, Finding, Metric, ResolvedSnapshot,
-    Severity, Snapshot, Subject, Unit,
+    Actionability, Category, CheckEngines, CheckPlans, Confidence, EngineAccess, Finding, Metric, Severity,
+    SnapshotDraft as Snapshot, Subject, Unit,
 };
 use culprit_model::{EngineRefusal, FindingFacts, MetricKey, i18n::Message};
 
 /// The admitted companions belong to the same scan as the portable facts. They supply native index shape,
 /// complete read-member scope and attached plan admission to decision code only.
 #[derive(Clone, Copy)]
-pub struct IndexEvidence<'s>(ResolvedSnapshot<'s>);
+pub struct IndexEvidence<'s>(&'s crate::portable::ScanInputs<'s>);
 
 impl<'s> IndexEvidence<'s> {
-    pub fn from_snapshot(snapshot: ResolvedSnapshot<'s>) -> Self {
-        Self(snapshot)
+    pub(crate) fn from_inputs(inputs: &'s crate::portable::ScanInputs<'s>) -> Self {
+        Self(inputs)
     }
 
     pub(crate) fn for_scan(self, scan: &Scan<'_>) -> kit::Result<(&'s Snapshot, EngineAccess, CheckPlans<'s>)> {
-        let snapshot = self.0.wire();
+        let source = self.0.source();
+        let snapshot = source.wire();
         let base = scan.base().fields();
-        if !std::ptr::eq(scan.base(), snapshot.base())
+        if !std::ptr::eq(scan.base(), self.0.base())
             || base.id.as_str() != snapshot.id.as_str()
             || base.taken_at.as_str() != snapshot.taken_at.as_str()
             || base.identity != snapshot.identity
-            || scan.engine().id() != self.0.engine().id()
-            || !std::ptr::eq(scan.engine().spec(), self.0.engine().spec())
+            || scan.engine().id() != source.engine().id()
+            || !std::ptr::eq(scan.engine().spec(), source.engine().spec())
         {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        Ok((snapshot, EngineAccess::admitted(self.0.engine()), CheckEngines::Admitted(self.0.roster()).plans()))
+        Ok((snapshot, EngineAccess::admitted(source.engine()), CheckEngines::Admitted(source.roster()).plans()))
     }
 }
 
@@ -231,7 +232,7 @@ macro_rules! index_diagnosis {
             }
         }
 
-        culprit_check_kit::check!($check<'_>);
+        culprit_check_kit::diagnose!($check<'_>);
     };
     (@word $word:ident, $case:ident, $wording:ident, plans_ddl) => {
         $word($case, Some($wording))
@@ -321,11 +322,13 @@ mod tests {
         let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
         let other: Snapshot = serde_json::from_str(fixture).unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let resolved = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-        let evidence = IndexEvidence::from_snapshot(resolved);
+        let resolved = culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let inputs = crate::portable::ScanInputs::new(resolved).unwrap();
+        let other_pair = other.checked_pair().unwrap();
+        let evidence = IndexEvidence::from_inputs(&inputs);
         let contributions = Contributions::default();
-        let scan = Scan::open(snapshot.base(), resolved.engine(), &contributions).unwrap();
-        let another = Scan::open(other.base(), resolved.engine(), &contributions).unwrap();
+        let scan = Scan::open(inputs.base(), resolved.engine(), &contributions).unwrap();
+        let another = Scan::open(other_pair.base(), resolved.engine(), &contributions).unwrap();
         let access = EngineAccess::admitted(resolved.engine());
         let plans = CheckEngines::Admitted(&roster).plans();
 

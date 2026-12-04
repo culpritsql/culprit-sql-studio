@@ -35,7 +35,7 @@ kit::native_diagnosis!(
 
 pub fn lock_escalations_info() -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.lock_escalations.info.title"),
         category: Category::Indexes,
         engines: vec![culprit_core::engine_ids::MSSQL],

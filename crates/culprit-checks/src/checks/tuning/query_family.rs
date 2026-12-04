@@ -43,8 +43,9 @@ pub(crate) fn prepare_query_families<'a>(
     snapshot: &'a Snapshot,
     access: culprit_core::EngineAccess,
     _: culprit_core::CheckPlans<'_>,
+    base: &'a culprit_model::SnapshotBase,
 ) -> QueryFamilyDiagnosis<'a> {
-    QueryFamilyDiagnosis { families: Bound::new(snapshot.base(), query_family_cases(snapshot, access)) }
+    QueryFamilyDiagnosis { families: Bound::new(base, query_family_cases(snapshot, access)) }
 }
 
 impl<'a> Diagnosis for QueryFamilyDiagnosis<'a> {
@@ -70,7 +71,7 @@ impl<'a> Diagnosis for QueryFamilyDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(QueryFamilyDiagnosis<'_>);
+culprit_check_kit::diagnose!(QueryFamilyDiagnosis<'_>);
 
 /// What the workload's statement families and the plan cache establish.
 #[derive(Clone)]
@@ -576,7 +577,8 @@ mod tests {
             let snapshot = crate::waits::snapshot_with(engine.clone());
             let owner = crate::test_engine_access(&snapshot).resolved().unwrap();
             let contributions = culprit_check_kit::Contributions::default();
-            let scan = Scan::open(snapshot.base(), owner, &contributions).unwrap();
+            let paired = snapshot.checked_pair().unwrap();
+            let scan = Scan::open(paired.base(), owner, &contributions).unwrap();
             let case = FamilyCase::Copies(Copies {
                 family: &family,
                 differ: Differ::ValueLists,
@@ -586,7 +588,7 @@ mod tests {
                 retains_entries: owner.spec().retains_statement_family_entries(),
                 query_ids: Vec::new(),
             });
-            let diagnosis = QueryFamilyDiagnosis { families: Bound::new(snapshot.base(), vec![case]) };
+            let diagnosis = QueryFamilyDiagnosis { families: Bound::new(paired.base(), vec![case]) };
             let mut findings =
                 culprit_core::i18n::scope("en", || culprit_check_kit::Check::run(&diagnosis, &scan)).unwrap();
             let finding = findings.pop().expect("query family finding");

@@ -75,11 +75,11 @@ impl Diagnosis for PlanningTimeDiagnosis<'_> {
     }
 }
 
-culprit_check_kit::check!(PlanningTimeDiagnosis<'_>);
+culprit_check_kit::diagnose!(PlanningTimeDiagnosis<'_>);
 
 pub fn planning_time_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.planning_time.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.large_rows_or_log_or_planning),

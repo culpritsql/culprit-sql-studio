@@ -11,7 +11,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
     query.max_time_ms = Some(9_000.0);
     query.waits = vec![WaitStat {
         mechanism: None,
-        category: Some(WaitClass::Lock),
+        category: culprit_model::waits::WaitClass::Lock.category().into(),
         wait_type: Some("Native.SchemaLock".into()),
         wait_ms: Some(recorded_ms),
         tasks: None,

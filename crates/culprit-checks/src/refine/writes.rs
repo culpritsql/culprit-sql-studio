@@ -86,13 +86,13 @@ fn write_proofs(
 
 fn decide(
     policy: Policy,
-    base: &culprit_model::SnapshotBase,
+    workload: Option<&culprit_core::Workload>,
+    tables: &[culprit_core::TableStat],
     findings: &[Finding],
     writes: &BTreeMap<String, WriteProof>,
 ) -> Option<Decision> {
-    let fields = base.fields();
     let queries = |finding: &Finding| {
-        let workload = fields.workload.as_ref()?;
+        let workload = workload?;
         finding.queries.iter().map(|reference| workload.query(&reference.id)).collect::<Option<Vec<_>>>()
     };
     for (from, f) in findings.iter().enumerate() {
@@ -100,8 +100,7 @@ fn decide(
         let (into, evidence) = match policy {
             Policy::DeadRows if f.facts.refine_role == Some(FindingRole::TableBloat) => {
                 let Some(bloat) = &f.facts.bloat else { continue };
-                if !fields
-                    .tables
+                if !tables
                     .iter()
                     .find(|t| t.qualified().eq_ignore_ascii_case(&table))
                     .and_then(signals::dead_share)
@@ -121,7 +120,7 @@ fn decide(
                     if *verb != "update" {
                         continue;
                     }
-                    let Some(t) = fields.tables.iter().find(|t| t.qualified().eq_ignore_ascii_case(table)) else {
+                    let Some(t) = tables.iter().find(|t| t.qualified().eq_ignore_ascii_case(table)) else {
                         continue;
                     };
                     let Some(cold) = t
@@ -184,7 +183,7 @@ impl Rule {
         } else {
             write_proofs(s, findings, grammar, plans)
         };
-        while let Some(d) = decide(self.0, s.base(), findings, &writes) {
+        while let Some(d) = decide(self.0, s.workload.as_ref(), &s.tables, findings, &writes) {
             trace.push(merge::trace(self.0.id(), findings, d.from, d.into));
             let a = merge::Absorption::decide(s, findings, d.into, d.from);
             a.apply_state(findings);

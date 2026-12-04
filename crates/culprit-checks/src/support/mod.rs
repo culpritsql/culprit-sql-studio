@@ -1184,7 +1184,7 @@ pub fn catches_live(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) -> b
 
 fn lock_advice(snapshot: &Snapshot, query: &QueryStat, waits: Option<f64>) -> culprit_check_kit::evidence::LockAdvice {
     culprit_check_kit::evidence::lock_advice(
-        snapshot.base().fields().workload.as_ref(),
+        snapshot.workload.as_ref(),
         query,
         snapshot.workload_absence_problem().is_none(),
         waits,

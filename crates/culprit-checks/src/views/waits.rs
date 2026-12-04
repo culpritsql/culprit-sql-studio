@@ -6,8 +6,10 @@ use std::collections::BTreeMap;
 use crate::checks::pressure::kit;
 use culprit_check_kit::Scan;
 use culprit_core::engines::WaitPolicyPeriod;
-use culprit_core::waits::category_info_in;
-use culprit_core::{ActivityReport, QueryStat, Snapshot, WaitCategory, WaitQuery, WaitScope, WaitsReport, format, t};
+use culprit_core::waits::{category_info_in, category_key};
+use culprit_core::{
+    ActivityReport, QueryStat, SnapshotDraft as Snapshot, WaitCategory, WaitQuery, WaitScope, WaitsReport, format, t,
+};
 use culprit_model::{
     Engine, ServerInfo,
     resources::Pressure,
@@ -33,20 +35,24 @@ pub(crate) fn explain_with(
     engine: culprit_core::ResolvedEngine,
     profile: &culprit_core::Profile,
 ) -> Option<WaitsReport> {
-    let input = WaitInput {
-        engine,
-        server: &snapshot.server,
-        waits: &snapshot.waits,
-        workload: snapshot.workload.as_ref(),
-        pressure: snapshot.pressure.as_ref().map(|pressure| &pressure.base),
+    let WaitTotals { categories: totals, measured, total } = wait_totals(
+        snapshot
+            .waits
+            .iter()
+            .map(|wait| (wait.measured_wait_ms(), category_key(&wait.category), wait.wait_type.as_deref())),
+    );
+    let period = WaitPolicyPeriod {
+        server: profile.server_policy(&snapshot.server),
+        workload_hours: snapshot.workload.as_ref().and_then(culprit_core::Workload::measurement_hours),
+        uptime_hours: snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
     };
-    let (scope, source) = input.scope_and_source();
-    let WaitTotals { categories: totals, measured, total } = wait_totals(input.waits);
     // Plans Culprit (or a person) asked for are not part of the application's workload.
-    let queries: Vec<&QueryStat> = input
-        .application_queries()
-        .filter(|q| !q.text.trim_start().to_ascii_uppercase().starts_with("EXPLAIN"))
-        .collect();
+    let application_queries = || crate::support::app_queries_with_profile(snapshot, profile);
+    let has_attribution =
+        application_queries().any(|q| q.waits.iter().any(|wait| wait.measured_wait_ms().is_some_and(|ms| ms > 0.0)));
+    let (scope, source) = profile.wait_report_scope_and_source(period, has_attribution);
+    let queries: Vec<&QueryStat> =
+        application_queries().filter(|q| !q.text.trim_start().to_ascii_uppercase().starts_with("EXPLAIN")).collect();
     let attributed: BTreeMap<&'static str, Vec<(&QueryStat, f64)>> = attribute(&queries);
     let activity = activity(snapshot, profile);
     if measured <= 0.0 && attributed.is_empty() {
@@ -115,14 +121,14 @@ pub(crate) fn explain_with(
         notes.push(t!("view.waits.note.independent_totals"));
     }
     if queries.iter().any(|query| {
-        query.waits.iter().any(|wait| observed_ms(wait).is_some_and(|ms| ms > 0.0))
+        query.waits.iter().any(|wait| wait.measured_wait_ms().is_some_and(|ms| ms > 0.0))
             && !query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
     }) {
         notes.push(t!("view.waits.note.observed_attribution"));
     }
     let timing_off = match snapshot.setting("track_io_timing") {
         Some(s) => !matches!(s.value.trim().to_ascii_lowercase().as_str(), "on" | "true" | "1"),
-        None => !snapshot.waits.iter().any(|w| w.category == Some(WaitClass::Io) && observed_ms(w).is_some()),
+        None => !snapshot.waits.iter().any(|w| category_key(&w.category) == "io" && w.measured_wait_ms().is_some()),
     };
     let io_timing_change = timing_off.then(|| setting_change_in(&snapshot.server, "track_io_timing", "on", profile));
     notes.extend(culprit_core::native_spec(engine).wait_report_notes(snapshot, scope, io_timing_change.as_ref()));
@@ -145,22 +151,23 @@ fn class_key(wait: &WaitStat) -> &'static str {
     wait.category.map_or("other", WaitClass::key)
 }
 
-fn wait_totals(waits: &[WaitStat]) -> WaitTotals {
+fn wait_totals<'a>(rows: impl Iterator<Item = (Option<f64>, &'static str, Option<&'a str>)>) -> WaitTotals {
     let mut categories = CategoryTotals::new();
-    let mut all_measured = !waits.is_empty();
-    for wait in waits {
-        let Some(ms) = observed_ms(wait) else {
+    let mut all_measured = true;
+    for (duration, key, native) in rows {
+        let Some(ms) = duration else {
             all_measured = false;
             continue;
         };
-        let (total, types) = categories.entry(class_key(wait)).or_default();
+        let (total, types) = categories.entry(key).or_default();
         *total += ms;
-        if let Some(native) = &wait.wait_type {
-            *types.entry(native.clone()).or_default() += ms;
+        if let Some(native) = native {
+            *types.entry(native.to_owned()).or_default() += ms;
         }
     }
     let measured: f64 = categories.values().map(|(ms, _)| ms).sum();
-    WaitTotals { categories, measured, total: (all_measured && measured.is_finite()).then_some(measured) }
+    let total = (!categories.is_empty() && all_measured && measured.is_finite()).then_some(measured);
+    WaitTotals { categories, measured, total }
 }
 
 fn mechanisms(
@@ -170,10 +177,10 @@ fn mechanisms(
 ) -> Vec<culprit_core::waits::WaitMechanismSummary> {
     let mut summaries =
         BTreeMap::<culprit_core::telemetry::WaitMechanism, culprit_core::waits::WaitMechanismSummary>::new();
-    for wait in snapshot.waits.iter().filter(|wait| class_key(wait) == category) {
+    for wait in snapshot.waits.iter().filter(|wait| category_key(&wait.category) == category) {
         let Some(mechanism) = wait.mechanism else { continue };
         let Some(native_type) = wait.wait_type.as_deref() else { continue };
-        let Some(ms) = observed_ms(wait).filter(|ms| *ms > 0.0) else { continue };
+        let Some(ms) = wait.measured_wait_ms().filter(|ms| *ms > 0.0) else { continue };
         if mechanism.class().key() != category
             || culprit_core::native_spec(engine).native_wait_mechanism(native_type) != Some(mechanism)
         {
@@ -245,10 +252,10 @@ impl<'s> WaitInput<'s> {
     }
 
     pub(crate) fn total_ms(&self) -> Option<f64> {
-        wait_totals(self.waits).total
+        wait_totals(self.waits.iter().map(|wait| (observed_ms(wait), class_key(wait), wait.wait_type.as_deref()))).total
     }
 
-    fn application_queries(&self) -> impl Iterator<Item = &'s QueryStat> {
+    fn application_queries(&self) -> impl Iterator<Item = &'s culprit_model::workload::QueryStat> {
         let engine = self.engine;
         self.workload.into_iter().flat_map(move |workload| kit::app_queries(workload, engine))
     }
@@ -272,8 +279,8 @@ fn attribute<'a>(queries: &[&'a QueryStat]) -> BTreeMap<&'static str, Vec<(&'a Q
     for q in queries {
         let mut per_key: BTreeMap<&'static str, f64> = BTreeMap::new();
         for w in &q.waits {
-            if let Some(ms) = observed_ms(w) {
-                *per_key.entry(class_key(w)).or_default() += ms;
+            if let Some(ms) = w.measured_wait_ms() {
+                *per_key.entry(category_key(&w.category)).or_default() += ms;
             }
         }
         for (key, ms) in per_key {
@@ -426,13 +433,10 @@ mod tests {
         snapshot
     }
 
-    fn wait(category: &str, wait_type: &str, ms: f64) -> WaitStat {
-        WaitStat {
+    fn wait(category: &str, wait_type: &str, ms: f64) -> culprit_core::WaitStat {
+        culprit_core::WaitStat {
             mechanism: None,
-            category: WaitClass::ALL
-                .iter()
-                .copied()
-                .find(|class| Some(class.key()) == culprit_core::waits::known_category_key(category)),
+            category: category.into(),
             wait_type: Some(wait_type.into()),
             wait_ms: Some(ms),
             tasks: None,
@@ -486,11 +490,17 @@ mod tests {
     #[test]
     fn unknown_waits_are_neither_a_measured_zero_nor_a_complete_total() {
         let zero = wait("network", "sample", 0.0);
-        let unknown = WaitStat { wait_ms: None, ..zero.clone() };
+        let unknown = culprit_core::WaitStat { wait_ms: None, ..zero.clone() };
         let positive = wait("network", "sample", 50.0);
-        assert_eq!(wait_totals(&[zero]).total, Some(0.0));
-        assert_eq!(wait_totals(std::slice::from_ref(&unknown)).total, None);
-        let partial = wait_totals(&[unknown, positive]);
+        let totals = |rows: &[culprit_core::WaitStat]| {
+            wait_totals(
+                rows.iter()
+                    .map(|wait| (wait.measured_wait_ms(), category_key(&wait.category), wait.wait_type.as_deref())),
+            )
+        };
+        assert_eq!(totals(&[zero]).total, Some(0.0));
+        assert_eq!(totals(std::slice::from_ref(&unknown)).total, None);
+        let partial = totals(&[unknown, positive]);
         assert_eq!(partial.total, None);
         assert_eq!(partial.measured, 50.0);
     }
@@ -958,8 +968,8 @@ mod log_governance_tests {
         ];
         snapshot.waits = names
             .into_iter()
-            .map(|name| WaitStat {
-                category: Some(culprit_model::waits::WaitClass::LogGovernance),
+            .map(|name| culprit_core::WaitStat {
+                category: culprit_model::waits::WaitClass::LogGovernance.category().into(),
                 wait_type: Some(name.into()),
                 wait_ms: Some(100.0),
                 tasks: Some(1.0),
@@ -969,8 +979,8 @@ mod log_governance_tests {
                 .native_wait_mechanism(name),
             })
             .collect();
-        snapshot.waits.push(WaitStat {
-            category: Some(culprit_model::waits::WaitClass::Log),
+        snapshot.waits.push(culprit_core::WaitStat {
+            category: culprit_model::waits::WaitClass::Log.category().into(),
             wait_type: Some("WRITELOG".into()),
             wait_ms: Some(10.0),
             tasks: Some(1.0),
@@ -1006,8 +1016,8 @@ mod log_governance_tests {
         let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines().filter(|owner| owner.spec().wait_sampling().is_some()) {
             let mut snapshot = snapshot_with(owner.id());
-            snapshot.waits = vec![WaitStat {
-                category: Some(culprit_model::waits::WaitClass::LogGovernance),
+            snapshot.waits = vec![culprit_core::WaitStat {
+                category: culprit_model::waits::WaitClass::LogGovernance.category().into(),
                 wait_type: Some("WRITELOG".into()),
                 wait_ms: Some(100.0),
                 tasks: None,

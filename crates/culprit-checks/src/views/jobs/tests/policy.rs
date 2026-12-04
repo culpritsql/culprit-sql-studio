@@ -131,7 +131,7 @@ fn shared_jobs_only_place_a_run_with_both_clock_and_namespace_proof() {
     use culprit_model::{JobState, LocalizedText, SourceId};
     let mut snapshot = snapshot();
     let sources = [SourceId::parse(TIMESCALE_JOB_RUNS_SOURCE).unwrap()];
-    let project = |snapshot: &culprit_core::Snapshot| {
+    let project = |snapshot: &culprit_core::SnapshotDraft| {
         section_snapshot(
             snapshot,
             crate::test_engine_access(snapshot),

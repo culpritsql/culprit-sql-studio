@@ -48,7 +48,7 @@ use parameterized::{LiteralFilter, literal_filter, literal_filter_finding};
 
 pub fn missing_index_info() -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.missing_index.info.title"),
         category: Category::Indexes,
         engines: vec![culprit_core::engine_ids::MSSQL],

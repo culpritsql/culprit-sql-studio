@@ -1,7 +1,7 @@
 //! Narrow wording inputs for index advice shared by the check and legacy presentation paths.
 
 use crate::support::{counted, counter_days, counters_may_be_reset_in, days_between, days_counted};
-use culprit_core::{EngineAccess, Snapshot, format, key, t};
+use culprit_core::{EngineAccess, SnapshotDraft as Snapshot, format, key, t};
 use culprit_model::i18n::{CatalogKey, Message};
 
 #[derive(Clone, Copy)]

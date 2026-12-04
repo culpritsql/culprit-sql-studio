@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use culprit_core::format::friendly_date;
 use culprit_core::{
-    Category, CheckInfo, Confidence, Deadlock, DeadlockPattern, Finding, Fix, Severity, Snapshot, SubjectKind, Unit,
-    format, t,
+    Category, CheckInfo, Confidence, Deadlock, DeadlockPattern, Finding, Fix, Severity, SnapshotDraft as Snapshot,
+    SubjectKind, Unit, format, t,
 };
 
 use culprit_check_kit::{
@@ -105,11 +105,7 @@ pub(crate) fn deadlock_severity(n: usize, hours: f64) -> Severity {
 }
 
 fn deadlock_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<DeadlockCase<'_>> {
-    cases(
-        snapshot.base().fields().deadlocks.as_ref(),
-        &snapshot.taken_at,
-        access.profile().deadlocks_keep_latest_only(),
-    )
+    cases(snapshot.deadlocks.as_ref(), &snapshot.taken_at, access.profile().deadlocks_keep_latest_only())
 }
 
 fn cases<'s>(
@@ -232,7 +228,7 @@ impl Diagnosis for DeadlocksDiagnosis {
     }
 }
 
-culprit_check_kit::check!(DeadlocksDiagnosis);
+culprit_check_kit::diagnose!(DeadlocksDiagnosis);
 
 fn verdict(case: &DeadlockCase<'_>) -> Verdict {
     let (severity, confidence) = match case {

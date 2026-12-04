@@ -139,4 +139,4 @@ impl<'a> Diagnosis for ParallelWorkerShortfallDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(ParallelWorkerShortfallDiagnosis<'_>);
+culprit_check_kit::diagnose!(ParallelWorkerShortfallDiagnosis<'_>);

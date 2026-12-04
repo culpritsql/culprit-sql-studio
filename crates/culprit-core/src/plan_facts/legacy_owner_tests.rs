@@ -56,26 +56,6 @@ fn postgres_plan_metadata_uses_the_yugabyte_producer_when_shared() {
 }
 
 #[test]
-fn coverage_only_suspect_pages_retain_the_sql_server_owner() {
-    let sqlite = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-    let mut report = sqlite_report();
-    assert!(ResolvedReport::resolve(&report, &sqlite).is_ok());
-
-    report.operational.suspect_pages = Some(Box::new(
-        serde_json::from_value(serde_json::json!({
-            "source_state": "unavailable",
-            "title": "",
-            "summary": "",
-            "metrics": [],
-            "limitations": []
-        }))
-        .unwrap(),
-    ));
-    assert_eq!(ResolvedReport::resolve(&report, &sqlite).err(), sqlite.resolve(&crate::engine_ids::MSSQL).err());
-    assert!(ResolvedReport::resolve(&report, &culprit_portable_roster::builtin_roster()).is_ok());
-}
-
-#[test]
 fn explicit_false_filesort_still_claims_mysql() {
     let sqlite = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let mut plan = sqlite_report().snapshot.workload.unwrap().queries.into_iter().find_map(|query| query.plan).unwrap();

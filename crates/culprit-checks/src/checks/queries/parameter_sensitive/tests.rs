@@ -379,7 +379,8 @@ fn the_kit_and_legacy_entries_word_the_same_observed_runtime_variation() {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let engine = roster.require(&snapshot.server.engine).unwrap();
         let contributions = culprit_check_kit::Contributions::default();
-        let scan = Scan::open(snapshot.base(), engine, &contributions).unwrap();
+        let paired = snapshot.checked_pair().unwrap();
+        let scan = Scan::open(paired.base(), engine, &contributions).unwrap();
         let check = ParameterSensitiveDiagnosis { roster: &roster };
         let found = culprit_check_kit::Check::run(&check, &scan).unwrap();
         let [portable] = found.as_slice() else { panic!("expected one observation") };

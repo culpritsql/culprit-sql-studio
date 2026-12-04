@@ -318,4 +318,4 @@ impl<'a> Diagnosis for RowLockWaitsDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(RowLockWaitsDiagnosis<'_>);
+culprit_check_kit::diagnose!(RowLockWaitsDiagnosis<'_>);

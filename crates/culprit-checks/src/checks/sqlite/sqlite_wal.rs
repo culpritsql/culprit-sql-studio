@@ -148,4 +148,4 @@ impl<'a> Diagnosis for SqliteWalDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(SqliteWalDiagnosis<'_>);
+culprit_check_kit::diagnose!(SqliteWalDiagnosis<'_>);

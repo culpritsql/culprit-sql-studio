@@ -290,7 +290,7 @@ impl NativeEngineSpec for UnregisteredNativeSpec {
 
     #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        change.separate_index(|| crate::t!("common.widen_index.no_include", engine = change.server.engine.as_str()))
+        change.separate_index(|| crate::t!("common.widen_index.no_include", engine = change.server().engine.as_str()))
     }
 }
 

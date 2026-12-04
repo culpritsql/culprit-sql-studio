@@ -28,7 +28,7 @@ kit::native_diagnosis!(
 
 pub fn compilation_policy_info() -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.compilation_policy.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],

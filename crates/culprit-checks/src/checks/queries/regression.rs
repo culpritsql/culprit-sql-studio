@@ -2,8 +2,8 @@
 
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::{
-    Category, CheckInfo, Confidence, Finding, Fix, PlanVariant, QueryStat, QueryTrend, Severity, Snapshot, SubjectKind,
-    Timeline, TimelineSource, Unit, format, key, t,
+    Category, CheckInfo, Confidence, Finding, Fix, PlanVariant, QueryStat, QueryTrend, Severity,
+    SnapshotDraft as Snapshot, SubjectKind, Timeline, TimelineSource, Unit, format, key, t,
 };
 
 use crate::queries::time_noun;
@@ -296,7 +296,7 @@ impl Diagnosis for RegressionDiagnosis {
     }
 }
 
-culprit_check_kit::check!(RegressionDiagnosis);
+culprit_check_kit::diagnose!(RegressionDiagnosis);
 
 fn time_basis(kind: Option<WorkloadKind>) -> String {
     t!("queries.time_noun", of = if kind == Some(WorkloadKind::SlowLog) { "slow_log" } else { "database" })

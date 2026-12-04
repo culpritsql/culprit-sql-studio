@@ -148,4 +148,4 @@ impl<'a> Diagnosis for MultixactAgeDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(MultixactAgeDiagnosis<'_>);
+culprit_check_kit::diagnose!(MultixactAgeDiagnosis<'_>);

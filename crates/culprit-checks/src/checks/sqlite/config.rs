@@ -288,7 +288,7 @@ impl Diagnosis for SqliteConfigDiagnosis {
     }
 }
 
-culprit_check_kit::check!(SqliteConfigDiagnosis);
+culprit_check_kit::diagnose!(SqliteConfigDiagnosis);
 
 /// The findings this file makes of `snapshot`.
 #[cfg(test)]

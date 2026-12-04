@@ -2,8 +2,8 @@
 //! read in full over and over. Every engine where the statistics exist.
 
 use culprit_core::{
-    Capability, Category, CheckInfo, Confidence, Finding, Fix, IndexStat, QueryStat, Severity, Snapshot, SubjectKind,
-    Unit, format,
+    Capability, Category, CheckInfo, Confidence, Finding, Fix, IndexStat, QueryStat, Severity,
+    SnapshotDraft as Snapshot, SubjectKind, Unit, format,
 };
 
 use crate::indexes::{backs_foreign_key, measured_writes, same_keys, scan_groups_in, too_new};

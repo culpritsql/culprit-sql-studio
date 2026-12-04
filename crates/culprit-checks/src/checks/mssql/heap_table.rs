@@ -31,7 +31,7 @@ kit::native_diagnosis!(
 
 pub fn heap_table_info() -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.heap_table.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::MSSQL],

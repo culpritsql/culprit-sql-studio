@@ -41,7 +41,7 @@ struct Decision {
 fn normal(name: &str) -> String {
     name.replace(['[', ']', '"', '`'], "").to_ascii_lowercase()
 }
-fn same_table(tables: &[culprit_model::catalog::TableStat], a: &str, b: &str) -> bool {
+fn same_table(tables: &[culprit_core::TableStat], a: &str, b: &str) -> bool {
     let resolve = |name: &str| {
         let mut found =
             tables.iter().filter(|t| culprit_plans::insights::catalog_table_matches(name, &t.schema, &t.name));
@@ -65,7 +65,7 @@ fn decide_in(
     plans: Option<culprit_core::CheckPlans<'_>>,
     engine: Option<culprit_core::EngineAccess>,
 ) -> Vec<Decision> {
-    let tables = &s.base().fields().tables;
+    let tables = &s.tables;
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
         let action = match policy {

@@ -151,7 +151,7 @@ impl Diagnosis for TempSpillDiagnosis {
     }
 }
 
-culprit_check_kit::check!(TempSpillDiagnosis);
+culprit_check_kit::diagnose!(TempSpillDiagnosis);
 
 fn relevant_work(work: &StatementTemporaryWork) -> bool {
     match work {

@@ -2,7 +2,7 @@
 
 use culprit_check_kit::{Check, Contributions, Scan};
 use culprit_core::{CheckEngines, EngineAccess, ResolvedSnapshot};
-use culprit_model::{Result, Roster, finding::Finding};
+use culprit_model::{Result, Roster, SnapshotBase, finding::Finding};
 
 use crate::{checks, plugin_scan};
 
@@ -25,12 +25,33 @@ fn analyze_builtins(scan: &Scan<'_>, roster: &Roster, extra: &[&dyn Check]) -> R
     plugin_scan::analyze(scan, roster, &ordered)
 }
 
+/// One admitted draft supplies both the portable scan and the owner-specific projections.
+pub(crate) struct ScanInputs<'s> {
+    source: ResolvedSnapshot<'s>,
+    paired: culprit_core::Snapshot,
+}
+
+impl<'s> ScanInputs<'s> {
+    pub(crate) fn new(source: ResolvedSnapshot<'s>) -> Result<Self> {
+        Ok(Self { source, paired: source.wire().checked_pair()? })
+    }
+
+    pub(crate) fn base(&self) -> &SnapshotBase {
+        self.paired.base()
+    }
+
+    pub(crate) fn source(&self) -> ResolvedSnapshot<'s> {
+        self.source
+    }
+}
+
 /// Open an admitted Core snapshot, attaching the configuration contribution from its owning read.
 pub fn analyze_portable_snapshot(
     source: ResolvedSnapshot<'_>,
     mut contributions: Contributions,
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
+    let inputs = ScanInputs::new(source)?;
     let snapshot = source.wire();
     let roster = source.roster();
     let access = EngineAccess::admitted(source.engine());
@@ -38,7 +59,7 @@ pub fn analyze_portable_snapshot(
         contributions.config_cases = checks::config::query_store::query_store_contribution(snapshot, access)?;
     }
     if let Some(enabled) = checks::tuning::automatic_plan_correction(snapshot) {
-        let fields = snapshot.base().fields();
+        let fields = inputs.base().fields();
         contributions.automatic_plan_correction = Some(culprit_check_kit::Contributed::new(
             culprit_model::SectionProvenance {
                 engine: source.engine().id(),
@@ -49,8 +70,8 @@ pub fn analyze_portable_snapshot(
             enabled,
         ));
     }
-    let scan = plugin_scan::open_scan(roster, snapshot.base(), &contributions)?;
-    let mut bound_checks = snapshot_checks(source, &scan)?;
+    let scan = plugin_scan::open_scan(roster, inputs.base(), &contributions)?;
+    let mut bound_checks = snapshot_checks(&inputs, &scan)?;
     if let Some(check) = checks::config::kit_check(snapshot, access, CheckEngines::Admitted(roster).plans())? {
         bound_checks.push(check);
     }
@@ -105,8 +126,7 @@ fn analyze_with_native_signals(
         .and_then(|pressure| pressure.retention.clone())
         .map(|value| ScanEvidence::new(origin.clone(), value));
     let threadpool = ScanEvidence::new(origin.clone(), mssql::worker_pressure::threadpool_pressure(snapshot, access));
-    let clickhouse =
-        ScanEvidence::new(origin.clone(), culprit_core::facts::clickhouse::observations(snapshot).cloned().collect());
+    let clickhouse = clickhouse::clickhouse_health::scan_evidence(snapshot, origin.clone());
     let retries = ScanEvidence::new(
         origin,
         workload
@@ -129,9 +149,10 @@ fn analyze_with_native_signals(
     analyze_builtins(scan, source.roster(), &checks)
 }
 
-fn snapshot_checks<'a>(source: ResolvedSnapshot<'a>, scan: &Scan<'_>) -> Result<Vec<Box<dyn Check + 'a>>> {
+fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'_>) -> Result<Vec<Box<dyn Check + 'a>>> {
+    let source = inputs.source();
     use checks::{index_health, indexes, maintenance, mssql, mysql, postgres, sqlite};
-    let index = indexes::IndexEvidence::from_snapshot(source);
+    let index = indexes::IndexEvidence::from_inputs(inputs);
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
     let plans = CheckEngines::Admitted(source.roster()).plans();
@@ -143,14 +164,14 @@ fn snapshot_checks<'a>(source: ResolvedSnapshot<'a>, scan: &Scan<'_>) -> Result<
         Box::new(index_health::OverlappingIndexDiagnosis::bind(index)),
         Box::new(index_health::OverIndexedDiagnosis::bind(index)),
         Box::new(index_health::ScanHeavyDiagnosis::bind(index)),
-        Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans)),
-        Box::new(checks::tuning::query_family::prepare_query_families(snapshot, access, plans)),
+        Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans, inputs.base())),
+        Box::new(checks::tuning::query_family::prepare_query_families(snapshot, access, plans, inputs.base())),
     ];
-    result.extend(checks::posture::portable(snapshot, access, plans));
+    result.extend(checks::posture::portable(snapshot, access, plans, inputs.base()));
     use culprit_core::engine_ids;
     let owner = source.engine().id();
     if owner == engine_ids::MSSQL {
-        let evidence = mssql::kit::MssqlCheckEvidence::open(scan, source)?;
+        let evidence = mssql::kit::MssqlCheckEvidence::open(scan, inputs)?;
         macro_rules! bound {
             ($($marker:path),+ $(,)?) => {
                 $(result.push(Box::new(evidence.bind($marker)));)+

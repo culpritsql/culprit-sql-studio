@@ -633,4 +633,4 @@ impl<'a> Diagnosis for MssqlConfigDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(MssqlConfigDiagnosis<'_>);
+culprit_check_kit::diagnose!(MssqlConfigDiagnosis<'_>);

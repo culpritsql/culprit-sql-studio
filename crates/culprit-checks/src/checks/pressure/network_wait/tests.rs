@@ -11,7 +11,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
     query.rows = Some(4_000.0);
     query.waits = vec![WaitStat {
         mechanism: None,
-        category: Some(WaitClass::Network),
+        category: WaitClass::Network.category().into(),
         wait_type: Some("Native.TransportWait".into()),
         wait_ms: Some(recorded_ms),
         tasks: None,

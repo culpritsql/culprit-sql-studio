@@ -87,16 +87,29 @@ fn report_admission_applies_identity_rule_to_each_snapshot_root() {
 }
 
 #[test]
-fn report_admission_checks_every_snapshot_identity_before_operational_owners() {
+fn report_admission_checks_snapshot_and_section_identity_before_policy() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let mut report = sqlite_report_with_evidence();
-    report.operational.suspect_pages = Some(Box::new(
-        serde_json::from_value(serde_json::json!({"title": "", "summary": "", "metrics": [], "limitations": []}))
-            .unwrap(),
-    ));
-    let excluded = roster.resolve(&crate::engine_ids::MSSQL).unwrap_err();
-    assert_eq!(roster.admit_value(&report), Err(ValueAdmissionError::Refused(excluded.clone())));
-    assert_eq!(ResolvedReport::resolve(&report, &roster).err(), Some(excluded));
+    report.operational.sections = Some(vec![culprit_model::GenericSection {
+        header: culprit_model::SectionHeader {
+            id: crate::reports::suspect_pages::SECTION_ID.into(),
+            title: crate::LocalizedText::raw(""),
+            provenance: culprit_model::SectionProvenance {
+                engine: crate::engine_ids::MSSQL,
+                scan_id: Some(report.snapshot.id.clone()),
+                database: None,
+                taken_at: crate::UtcInstant::parse(&report.snapshot.taken_at).unwrap(),
+            },
+            status: culprit_model::SectionStatus::Unavailable,
+            sources: Vec::new(),
+            observed_rows: None,
+            unavailable_reasons: Vec::new(),
+            limitations: Vec::new(),
+        },
+        body: Default::default(),
+    }]);
+    assert_eq!(roster.admit_value(&report), Err(ValueAdmissionError::InvalidValue));
+    assert_eq!(ResolvedReport::resolve(&report, &roster).err(), Some(EngineRefusal::InvalidSource));
 
     let foreign_identity = mysql().database_identity();
     let mut prepared = report.clone();

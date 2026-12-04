@@ -253,7 +253,7 @@ impl NativeEngineSpec for Postgres {
         }
         let name = change.qualified_name(portable::PROFILE.dialect());
         let index = &change.index.name;
-        if crate::version_at_least(&change.server.version, [12, 0, 0]) {
+        if crate::version_at_least(&change.server().version, [12, 0, 0]) {
             change.restore(
                 Some(format!("REINDEX INDEX CONCURRENTLY {name};")),
                 t!("common.bring_back.postgres", index = index),

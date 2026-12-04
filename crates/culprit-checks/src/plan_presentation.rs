@@ -65,11 +65,12 @@ impl<'a> PlanInput<'a> {
 }
 
 pub fn insights_in(input: PlanInput<'_>) -> Result<culprit_plans::insights::PlanInsights> {
-    culprit_plans::insights_in(
+    culprit_plans::insights::assess_in(
         input.wire(),
         &PlanViewContext { measurement: None, runs: None, insights: None },
         scoped_view(&ViewAdmission(input.admitted_view())),
     )
+    .map(culprit_plans::insights::PlanAssessment::into_insights)
 }
 
 pub fn project_in(
@@ -87,6 +88,7 @@ pub fn project_in(
         PlanViewContext { measurement, runs: runs.as_ref(), insights },
         scoped_view(&ViewAdmission(input.admitted_view())),
     )
+    .map(culprit_plans::insights::PlanAssessment::into_insights)
 }
 
 pub fn plan_view_resolved(view: PlanView<'_>) -> Result<culprit_core::plan_view::PlanView> {

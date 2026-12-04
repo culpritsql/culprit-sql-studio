@@ -34,7 +34,6 @@ fn scoped(snapshot: &mut Snapshot, group: Option<(&str, bool)>) {
             .map(|(id, _)| RuntimePopulation {
                 identity: NativeIdentity::new(id),
                 label: Message::from("native group"),
-                native_properties: Default::default(),
             })
             .into_iter()
             .collect(),

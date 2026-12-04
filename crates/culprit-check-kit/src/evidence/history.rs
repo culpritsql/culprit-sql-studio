@@ -15,7 +15,12 @@ pub enum LockAdvice {
     Log,
 }
 
-pub fn lock_advice(workload: Option<&Workload>, query: &QueryStat, complete: bool, waits: Option<f64>) -> LockAdvice {
+pub fn lock_advice<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    query: &QueryStat<P, C, V, W, T>,
+    complete: bool,
+    waits: Option<f64>,
+) -> LockAdvice {
     if ran_once(query) {
         return LockAdvice::RanOnce;
     }
@@ -32,7 +37,7 @@ pub fn lock_advice(workload: Option<&Workload>, query: &QueryStat, complete: boo
 }
 
 /// A single run has no cadence. It cannot establish that a statement stopped.
-pub fn ran_once(query: &QueryStat) -> bool {
+pub fn ran_once<P, C, V, W, T>(query: &QueryStat<P, C, V, W, T>) -> bool {
     query.executions <= 1.0
 }
 
@@ -46,7 +51,11 @@ pub fn all_stopped(workload: &Workload, queries: &[&QueryStat], complete: bool) 
 
 /// Silence establishes a stopped query only in a complete population and beyond its observed cadence.
 /// A slow-only log cannot establish whether the same query still runs quickly.
-pub fn query_stopped<'q>(workload: &Workload, query: &'q QueryStat, complete: bool) -> Option<(f64, &'q str)> {
+pub fn query_stopped<'q, P, C, V, W, T>(
+    workload: &Workload<P, C, V, W, T>,
+    query: &'q QueryStat<P, C, V, W, T>,
+    complete: bool,
+) -> Option<(f64, &'q str)> {
     const QUIET_INTERVALS: f64 = 20.0;
     const MIN_BUCKET_SECONDS: f64 = 900.0;
     // Allow nightly work enough time to return after a burst inside the window.

@@ -28,7 +28,7 @@ pub fn explain_snapshot(
 }
 
 pub(crate) fn explained_snapshot(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
     engine: culprit_core::EngineAccess,
 ) -> Result<Option<(JobsReport, bool)>> {
     let Some(read) = snapshot.jobs_fact() else {

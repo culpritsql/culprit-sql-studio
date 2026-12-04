@@ -30,11 +30,7 @@ fn select(snapshot: &mut Snapshot, group: &str) {
         requires_selection: true,
         populations: ["7", "8"]
             .into_iter()
-            .map(|id| RuntimePopulation {
-                identity: NativeIdentity::new(id),
-                label: Message::from(id),
-                native_properties: Default::default(),
-            })
+            .map(|id| RuntimePopulation { identity: NativeIdentity::new(id), label: Message::from(id) })
             .collect(),
     });
 }

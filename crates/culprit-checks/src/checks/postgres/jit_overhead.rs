@@ -288,4 +288,4 @@ impl<'a> Diagnosis for JitOverheadDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(JitOverheadDiagnosis<'_>);
+culprit_check_kit::diagnose!(JitOverheadDiagnosis<'_>);

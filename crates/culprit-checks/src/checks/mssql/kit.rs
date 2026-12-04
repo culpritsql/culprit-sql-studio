@@ -6,7 +6,7 @@ use culprit_check_kit::evidence::Requirement;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict, Words,
 };
-use culprit_core::{CheckEngines, CheckPlans, EngineAccess, Finding, ResolvedSnapshot, Snapshot, t};
+use culprit_core::{CheckEngines, CheckPlans, EngineAccess, Finding, SnapshotDraft as Snapshot, t};
 use culprit_model::{
     Capability, CheckId, EngineId, EngineRefusal, Metric, MetricKey, Result, Unit,
     finding::{Category, Confidence, FindingFacts, Subject, SubjectKind},
@@ -30,22 +30,23 @@ pub(super) fn declaration(
 /// Native evidence supplied by the Core host for this acquisition. The pointer check ties the witness to its
 /// paired portable base even if a separate report claims the same id, database identity and clock.
 #[derive(Clone, Copy)]
-pub(crate) struct MssqlCheckEvidence<'n>(ResolvedSnapshot<'n>);
+pub(crate) struct MssqlCheckEvidence<'n>(&'n crate::portable::ScanInputs<'n>);
 
 impl<'n> MssqlCheckEvidence<'n> {
-    pub(crate) fn open(scan: &Scan<'_>, snapshot: ResolvedSnapshot<'n>) -> Result<Self> {
-        let evidence = Self(snapshot);
+    pub(crate) fn open(scan: &Scan<'_>, inputs: &'n crate::portable::ScanInputs<'n>) -> Result<Self> {
+        let evidence = Self(inputs);
         evidence.for_scan(scan)?;
         Ok(evidence)
     }
 
     fn for_scan(self, scan: &Scan<'_>) -> Result<NativeInput<'n>> {
         let expected = scan.base().fields();
-        let snapshot = self.0.wire();
-        let actual = snapshot.base().fields();
-        if self.0.engine().id() != OWNERS[0]
-            || !std::ptr::eq(self.0.engine().spec(), scan.engine().spec())
-            || !std::ptr::eq(scan.base(), snapshot.base())
+        let source = self.0.source();
+        let snapshot = source.wire();
+        let actual = self.0.base().fields();
+        if source.engine().id() != OWNERS[0]
+            || !std::ptr::eq(source.engine().spec(), scan.engine().spec())
+            || !std::ptr::eq(scan.base(), self.0.base())
             || expected.id != actual.id
             || expected.identity != actual.identity
             || culprit_model::parse_utc_instant(expected.taken_at.as_str())?
@@ -55,8 +56,8 @@ impl<'n> MssqlCheckEvidence<'n> {
         }
         Ok(NativeInput {
             snapshot,
-            access: EngineAccess::admitted(self.0.engine()),
-            plans: CheckEngines::Admitted(self.0.roster()).plans(),
+            access: EngineAccess::admitted(source.engine()),
+            plans: CheckEngines::Admitted(source.roster()).plans(),
         })
     }
 
@@ -266,7 +267,7 @@ macro_rules! native_diagnosis {
             }
         }
 
-        culprit_check_kit::check!(super::kit::NativeCheck<'_, $check>);
+        culprit_check_kit::diagnose!(super::kit::NativeCheck<'_, $check>);
     };
 }
 pub(super) use native_diagnosis;
@@ -283,14 +284,16 @@ mod tests {
         let wire: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         let other = wire.clone();
         let roster = culprit_portable_roster::builtin_subset(OWNERS).unwrap();
-        let snapshot = ResolvedSnapshot::resolve(&wire, &roster).unwrap();
+        let snapshot = culprit_core::ResolvedSnapshot::resolve(&wire, &roster).unwrap();
+        let inputs = crate::portable::ScanInputs::new(snapshot).unwrap();
+        let other_pair = other.checked_pair().unwrap();
         let contributions = Contributions::default();
-        let scan = Scan::open(wire.base(), snapshot.engine(), &contributions).unwrap();
-        let other_scan = Scan::open(other.base(), snapshot.engine(), &contributions).unwrap();
+        let scan = Scan::open(inputs.base(), snapshot.engine(), &contributions).unwrap();
+        let other_scan = Scan::open(other_pair.base(), snapshot.engine(), &contributions).unwrap();
 
-        let check = MssqlCheckEvidence::open(&scan, snapshot).unwrap().bind(HeapTableCheck);
+        let check = MssqlCheckEvidence::open(&scan, &inputs).unwrap().bind(HeapTableCheck);
         assert!(check.evidence(&scan).is_ok());
-        assert!(MssqlCheckEvidence::open(&other_scan, snapshot).is_err());
+        assert!(MssqlCheckEvidence::open(&other_scan, &inputs).is_err());
         assert!(check.evidence(&other_scan).is_err());
     }
 }

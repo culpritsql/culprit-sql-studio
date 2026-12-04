@@ -369,7 +369,7 @@ impl<'a> Diagnosis for MissingHistogramDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(MissingHistogramDiagnosis<'_>);
+culprit_check_kit::diagnose!(MissingHistogramDiagnosis<'_>);
 
 #[cfg(test)]
 #[test]

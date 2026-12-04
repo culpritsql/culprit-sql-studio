@@ -52,11 +52,11 @@ impl Diagnosis for UntrustedConstraintDiagnosis {
     }
 }
 
-culprit_check_kit::check!(UntrustedConstraintDiagnosis);
+culprit_check_kit::diagnose!(UntrustedConstraintDiagnosis);
 
 pub fn untrusted_constraint_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.untrusted_constraint.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.untrusted_or_query_family),

@@ -126,8 +126,9 @@ fn build(
     let active: Vec<&Finding> = report.findings.iter().filter(|f| f.is_actionable()).collect();
     let previous_at =
         baseline.as_ref().and_then(|(reference, _)| culprit_model::UtcInstant::parse(&reference.taken_at).ok());
+    let paired = report.snapshot.checked_pair()?;
     let inputs = DigestInputs {
-        base: report.snapshot.base(),
+        base: paired.base(),
         findings: &report.findings,
         headline: &report.summary.headline,
         measurement: report.snapshot.identified_measurement(),
@@ -650,7 +651,8 @@ mod tests {
     #[test]
     fn an_unknown_bucket_is_not_a_measured_zero_in_the_daily_digest() {
         let report = report();
-        let mut workload = report.snapshot.base().fields().workload.clone().expect("workload fixture");
+        let mut workload =
+            report.snapshot.checked_pair().unwrap().base().fields().workload.clone().expect("workload fixture");
         workload.window_start = Some("2026-01-01T00:00:00Z".into());
         workload.timeline = Some(culprit_model::workload::Timeline {
             starts: vec!["2026-01-01T00:00:00Z".into()],

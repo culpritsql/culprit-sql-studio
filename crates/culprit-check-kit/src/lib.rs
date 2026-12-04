@@ -39,3 +39,6 @@ pub use wording::{IndexTarget, Wording};
 
 #[cfg(test)]
 mod tests;
+
+// The lower adapter also has a distinct name for source-level item tooling.
+pub use crate::diagnose as check;

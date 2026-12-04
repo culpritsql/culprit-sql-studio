@@ -15,11 +15,7 @@ fn snapshot() -> Snapshot {
         },
         partitioned: true,
         requires_selection: false,
-        populations: vec![RuntimePopulation {
-            identity: NativeIdentity::new("1"),
-            label: Message::from("observed"),
-            native_properties: Default::default(),
-        }],
+        populations: vec![RuntimePopulation { identity: NativeIdentity::new("1"), label: Message::from("observed") }],
     });
     snapshot.sources.retain(|source| source.source != culprit_core::source_id::QUERY_STORE);
     snapshot.sources.push(SourceOutcome {

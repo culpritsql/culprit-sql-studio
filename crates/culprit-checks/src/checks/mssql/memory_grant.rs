@@ -30,7 +30,7 @@ kit::native_diagnosis!(
 
 pub fn memory_grant_info() -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.memory_grant.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],

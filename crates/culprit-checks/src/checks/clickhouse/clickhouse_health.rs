@@ -19,11 +19,18 @@ const ID: &str = "clickhouse-health";
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("a valid check id"), Category::Maintenance);
     declaration.applicability = Applicability::Engines(&[culprit_core::engine_ids::CLICKHOUSE]);
-    declaration.dashboard_slot = Some(DashboardSignalSlot::ClickHouseHealth);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::ColumnarHealth);
     // Negative assessment still requires the upper observation-source coverage contract.
     declaration.requires = &[Requirement::Observed(|_| false)];
     declaration
 });
+
+pub(crate) fn scan_evidence(
+    snapshot: &Snapshot,
+    origin: culprit_model::SectionProvenance,
+) -> ScanEvidence<Vec<ClickHouseObservation>> {
+    ScanEvidence::new(origin, culprit_core::facts::clickhouse::observations(snapshot).cloned().collect())
+}
 
 fn has_clickhouse_observations(s: &Snapshot) -> bool {
     culprit_core::facts::clickhouse::observations(s).next().is_some()
@@ -31,7 +38,7 @@ fn has_clickhouse_observations(s: &Snapshot) -> bool {
 
 pub fn clickhouse_health_info() -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("provider.clickhouse.check"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::CLICKHOUSE],
@@ -94,7 +101,7 @@ impl Diagnosis for ClickHouseHealthDiagnosis<'_> {
     }
 }
 
-culprit_check_kit::check!(ClickHouseHealthDiagnosis<'_>);
+culprit_check_kit::diagnose!(ClickHouseHealthDiagnosis<'_>);
 
 fn verdict(case: &Case) -> Verdict {
     let severity = match case.incident {
@@ -122,7 +129,10 @@ fn cases(snapshot: &Snapshot) -> Vec<Case> {
     select_cases(snapshot.workload.as_ref(), culprit_core::facts::clickhouse::observations(snapshot).collect())
 }
 
-fn select_cases(workload: Option<&Workload>, points: Vec<&ClickHouseObservation>) -> Vec<Case> {
+fn select_cases<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    points: Vec<&ClickHouseObservation>,
+) -> Vec<Case> {
     let mut cases = std::collections::BTreeMap::new();
     let inserts = culprit_core::telemetry::ClickHouseInsertFailures::from_capture(points.iter().copied());
     for point in points.iter().copied() {
@@ -157,10 +167,10 @@ fn select_cases(workload: Option<&Workload>, points: Vec<&ClickHouseObservation>
         .collect::<Arc<[_]>>();
     cases.into_iter().map(|(key, group)| select_context(key, group, workload, &points, &resource_points)).collect()
 }
-fn select_context(
+fn select_context<P, C, V, W, T>(
     key: String,
     group: Group<'_>,
-    workload: Option<&Workload>,
+    workload: Option<&Workload<P, C, V, W, T>>,
     points: &[&ClickHouseObservation],
     resource_points: &Arc<[ClickHouseObservation]>,
 ) -> Case {

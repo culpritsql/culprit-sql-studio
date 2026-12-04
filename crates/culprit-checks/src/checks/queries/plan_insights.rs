@@ -120,10 +120,9 @@ fn cases_for_queries_in<'s>(
         if impact.share < MIN_SHARE {
             continue;
         }
-        let Ok(input) = crate::views::plan_advice::plan_input(plan, plans) else {
-            continue;
-        };
+        let Some(input) = crate::support::check_query_plan(q, plans) else { continue };
         let view = input.admitted_view();
+        let plan = view.wire();
         for (i, plan_share) in crate::views::plan_advice::catalog_insights_with_shares(snapshot, q, view, engine) {
             let weighed_here = WEIGHED_BY_THE_STATEMENT.contains(&i.rule);
             if COVERED.contains(&i.rule) || (i.severity == Severity::Low && !weighed_here) {

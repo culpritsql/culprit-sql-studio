@@ -301,7 +301,7 @@ fn score(basis: ScoreBasis, severity: Severity) -> Result<f64> {
 
 /// Expose an implemented typed diagnosis through the portable object-safe check trait.
 #[macro_export]
-macro_rules! check {
+macro_rules! diagnose {
     ($check:ty $(,)?) => {
         impl $crate::Check for $check {
             fn declaration(&self) -> &$crate::CheckDecl {

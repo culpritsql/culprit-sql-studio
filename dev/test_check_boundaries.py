@@ -1483,6 +1483,24 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no concrete store manifests"):
             BOUNDARIES.cli_store_sites(self.root)
 
+    def test_check_owner_recognizes_typed_declaration_ids(self):
+        forms = (
+            ('const ID: &str = "owned-check";',
+             'CheckInfo { id: culprit_model::CheckId::parse(ID).unwrap() }'),
+            ('static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| kit::declared("owned-check", category, owners));',
+             'CheckInfo { id: DECLARATION.id.clone() }'),
+            ('fn declaration() -> CheckDecl { CheckDecl::new(CheckId::parse("owned-check").unwrap(), category) }',
+             'declaration().info()'),
+        )
+        for declaration, body in forms:
+            with self.subTest(declaration=declaration):
+                source = f"{declaration}\nfn example_info() -> CheckInfo {{ {body} }}\n"
+                start = source.index("{", source.index("fn example_info"))
+                syntax = BOUNDARIES.mask_tokens(source, literals=True)
+                self.assertEqual(
+                    BOUNDARIES.check_info_identity(source, syntax, start + 1, len(source)), "owned-check"
+                )
+
     def test_only_the_declaring_check_owns_its_id(self):
         owner = "crates/culprit-checks/src/checks/example/mod.rs"
         declaration = '''

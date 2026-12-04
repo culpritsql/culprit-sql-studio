@@ -13,16 +13,16 @@ pub mod pipeline;
 mod plugin_scan;
 mod portable;
 #[cfg(test)]
-#[path = "../tests/postgres_settings_fixture.rs"]
+#[path = "test_fixtures/postgres_settings_fixture.rs"]
 mod postgres_settings_fixture;
 #[cfg(test)]
 mod provenance_tests;
 mod refine;
 #[cfg(test)]
-#[path = "../tests/retention_fixture.rs"]
+#[path = "test_fixtures/retention_fixture.rs"]
 mod retention_fixture;
 #[cfg(test)]
-#[path = "../tests/statement_grant_fixture.rs"]
+#[path = "test_fixtures/statement_grant_fixture.rs"]
 mod statement_grant_fixture;
 mod summary;
 pub(crate) mod support;

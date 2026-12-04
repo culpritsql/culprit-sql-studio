@@ -325,60 +325,10 @@ impl NativeEngineSpec for Mssql {
 
     #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        let portable = &portable::PROFILE;
-        let existing = change.index;
-        let target = portable::PROFILE.dialect().qualified(&[&existing.schema, &existing.table]);
-        let name = portable::PROFILE.dialect().quote(&existing.name);
-        let add = change.missing();
-        if existing.is_disabled && (add.is_empty() || existing.is_clustered || existing.is_primary_key) {
-            let online =
-                portable.supports_online_rebuild(portable.server_policy(change.server)) && !existing.is_clustered;
-            let sql =
-                format!("ALTER INDEX {name} ON {target} REBUILD{};", if online { " WITH (ONLINE = ON)" } else { "" });
-            return change.restore(Some(sql), t!("common.bring_back.mssql", index = &existing.name));
+        match mssql_widening(change) {
+            Ok(advice) => advice,
+            Err(_) => change.separate_index(|| t!("view.plan_advice.index.definitions_unavailable")),
         }
-        if let Some(reason) = change.definition_refusal() {
-            return ExistingIndexAdvice::Refused(reason);
-        }
-        let keys: Vec<String> = existing
-            .columns
-            .iter()
-            .map(|k| match k.strip_suffix(" DESC") {
-                Some(column) => format!("{} DESC", portable::PROFILE.dialect().quote(column)),
-                None => portable::PROFILE.dialect().quote(k),
-            })
-            .collect();
-        let all_include: Vec<String> =
-            existing.include.iter().chain(add).map(|c| portable::PROFILE.dialect().quote(c)).collect();
-        let mut options = vec!["DROP_EXISTING = ON"];
-        if portable.supports_online_rebuild(portable.server_policy(change.server)) {
-            options.push("ONLINE = ON");
-        }
-        // The rebuild replaces the definition whole: without UNIQUE a unique index would stop enforcing it, and without its
-        // filter a filtered index would take every row.
-        let filter = existing.filter.as_deref().map(|f| format!("\n    WHERE {f}")).unwrap_or_default();
-        let sql = format!(
-            "CREATE {}NONCLUSTERED INDEX {name}\n    ON {target} ({})\n    INCLUDE ({}){filter}\n    WITH ({});",
-            if existing.is_unique { "UNIQUE " } else { "" },
-            keys.join(", "),
-            all_include.join(", "),
-            options.join(", ")
-        );
-        let columns = crate::format::list(add);
-        let mut summary = vec![if existing.is_disabled {
-            t!("common.widen_index.disabled", index = &existing.name, columns = &columns)
-        } else {
-            t!("common.widen_index.lookups", index = &existing.name, columns = &columns)
-        }];
-        summary.push(t!("common.widen_index.keeps"));
-        if existing.is_unique {
-            summary.push(t!("common.widen_index.unique", index = &existing.name));
-        }
-        ExistingIndexAdvice::Applicable(Fix {
-            summary: summary.join(" "),
-            sql: Some(sql),
-            cost: existing.size_bytes.map(|b| t!("common.widen_index.cost", size = crate::format::bytes(b))),
-        })
     }
 
     #[cfg(feature = "telemetry")]
@@ -585,4 +535,44 @@ mod posture_tests {
         never_checked_old.last_good_checkdb_without_offset = Some("1900-01-01T00:00:00".into());
         assert!(integrity_check_age_days(&never_checked_old, false).unwrap() > 400.0);
     }
+}
+
+#[cfg(feature = "telemetry")]
+fn mssql_widening(change: &ExistingIndexChange<'_>) -> crate::Result<ExistingIndexAdvice> {
+    use culprit_model::SqlIdent;
+    use culprit_mssql::index_widening::{
+        ExistingIndex, IndexFilter, IndexKey, IndexTarget, WideningDecision, assess_widening,
+    };
+
+    let index = change.index;
+    let schema = SqlIdent::new(&index.schema)?;
+    let table = SqlIdent::new(&index.table)?;
+    let name = SqlIdent::new(&index.name)?;
+    let target = IndexTarget { schema: &schema, table: &table, name: &name };
+    let keys = index
+        .columns
+        .iter()
+        .map(|key| {
+            let (column, descending) = key.strip_suffix(" DESC").map_or((key.as_str(), false), |column| (column, true));
+            Ok(IndexKey { column: SqlIdent::new(column)?, descending })
+        })
+        .collect::<crate::Result<Vec<_>>>()?;
+    let identifiers = |names: &[String]| names.iter().map(SqlIdent::new).collect::<crate::Result<Vec<_>>>();
+    let includes = identifiers(&index.include)?;
+    let requested = identifiers(change.requested)?;
+    let existing = ExistingIndex {
+        target,
+        keys: &keys,
+        includes: &includes,
+        filter: index.filter.as_deref().map_or(IndexFilter::Unfiltered, IndexFilter::CatalogPredicate),
+        unique: index.is_unique,
+        clustered: index.is_clustered,
+        primary_key: index.is_primary_key,
+        disabled: index.is_disabled,
+        size_bytes: index.size_bytes,
+    };
+    Ok(match assess_widening(change.admitted_server(), &existing, &requested)? {
+        WideningDecision::Applicable(assessment) => ExistingIndexAdvice::Applicable(assessment.word()),
+        WideningDecision::Refused(refusal) => ExistingIndexAdvice::Refused(refusal.word(target, &requested)),
+    })
 }

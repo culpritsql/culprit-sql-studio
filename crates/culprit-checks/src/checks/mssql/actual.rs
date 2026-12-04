@@ -10,7 +10,9 @@ use culprit_check_kit::{
 use culprit_model::Result;
 
 use super::kit;
-use culprit_core::{Category, CheckInfo, Confidence, EngineAccess, Finding, Fix, Severity, Snapshot, SubjectKind, t};
+use culprit_core::{
+    Category, CheckInfo, Confidence, EngineAccess, Finding, Fix, Severity, SnapshotDraft as Snapshot, SubjectKind, t,
+};
 
 use culprit_core::Check;
 
@@ -66,11 +68,11 @@ impl Diagnosis for LastActualPlansCheck {
     }
 }
 
-culprit_check_kit::check!(LastActualPlansCheck);
+culprit_check_kit::diagnose!(LastActualPlansCheck);
 
 pub fn last_actual_plans_info() -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.last_actual_plans.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],

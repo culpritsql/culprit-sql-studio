@@ -254,13 +254,13 @@ impl NativeEngineSpec for Mysql {
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| {
-                t!("common.widen_index.no_include", engine = portable::PROFILE.server_policy(change.server).name())
+                t!("common.widen_index.no_include", engine = portable::PROFILE.server_policy(change.server()).name())
             });
         }
         let index = &change.index;
         let target = portable::PROFILE.dialect().qualified(&[&index.schema, &index.table]);
         let name = portable::PROFILE.dialect().quote(&index.name);
-        let (visibility, summary) = match index_visibility(change.server) {
+        let (visibility, summary) = match index_visibility(change.server()) {
             IndexVisibility::Ignored => ("NOT IGNORED", t!("common.bring_back.mariadb", index = &index.name)),
             IndexVisibility::Invisible => ("VISIBLE", t!("common.bring_back.mysql", index = &index.name)),
         };

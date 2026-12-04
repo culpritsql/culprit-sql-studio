@@ -1,7 +1,7 @@
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
     Capability, Category, Check, CheckInfo, Confidence, EngineId, Finding, Fix, IndexStat, MissingIndex, NodeKind,
-    QueryStat, Severity, Snapshot, SubjectKind, Unit, format, t,
+    QueryStat, Severity, SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
 };
 
 pub(crate) mod diagnosis;
@@ -67,8 +67,12 @@ fn widen_index_for(
     existing: &IndexStat,
     include: &[String],
 ) -> Widening {
+    let engine = access.resolved().expect("check access is admitted");
+    let Ok(server) = culprit_core::ResolvedServer::open(server, engine) else {
+        return Widening::Refused(t!("view.plan_advice.index.definitions_unavailable"));
+    };
     let change = culprit_core::engines::ExistingIndexChange::new(server, existing, include);
-    culprit_core::native_spec(access.resolved().expect("check access is admitted")).modify_existing_index(&change)
+    culprit_core::native_spec(engine).modify_existing_index(&change)
 }
 
 /// [`widen_index`] as a fix: the statement, or, where none is safe, the sentence that says why and no SQL.

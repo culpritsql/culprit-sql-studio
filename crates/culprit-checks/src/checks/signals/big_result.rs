@@ -70,11 +70,11 @@ impl Diagnosis for BigResultDiagnosis<'_> {
     }
 }
 
-culprit_check_kit::check!(BigResultDiagnosis<'_>);
+culprit_check_kit::diagnose!(BigResultDiagnosis<'_>);
 
 pub fn big_result_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.big_result.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.query_plans_or_regression),

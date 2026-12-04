@@ -192,4 +192,4 @@ impl Diagnosis for CheckpointPressureDiagnosis {
     }
 }
 
-culprit_check_kit::check!(CheckpointPressureDiagnosis);
+culprit_check_kit::diagnose!(CheckpointPressureDiagnosis);

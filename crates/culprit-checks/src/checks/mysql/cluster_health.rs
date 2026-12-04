@@ -163,4 +163,4 @@ impl<'a> Diagnosis for ClusterHealthDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(ClusterHealthDiagnosis<'_>);
+culprit_check_kit::diagnose!(ClusterHealthDiagnosis<'_>);

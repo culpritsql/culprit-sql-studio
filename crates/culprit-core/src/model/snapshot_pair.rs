@@ -304,6 +304,11 @@ impl Snapshot {
 }
 
 impl SnapshotDraft {
+    /// Assemble the portable base and validate its native companions without consuming the draft.
+    pub fn checked_pair(&self) -> Result<Snapshot> {
+        Snapshot::try_from(self.clone())
+    }
+
     pub fn mssql_suspect_pages(&self) -> Option<&SuspectPagesRead> {
         self.suspect_pages.as_ref()
     }

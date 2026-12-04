@@ -46,11 +46,11 @@ impl Diagnosis for ReplicaLagDiagnosis {
     }
 }
 
-culprit_check_kit::check!(ReplicaLagDiagnosis);
+culprit_check_kit::diagnose!(ReplicaLagDiagnosis);
 
 pub fn replica_lag_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.replica_lag.info.title"),
         category: Category::Configuration,
         engines: engines.where_supported(|s| s.operational_signals),

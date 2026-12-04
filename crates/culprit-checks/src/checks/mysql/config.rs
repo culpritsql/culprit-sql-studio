@@ -533,4 +533,4 @@ impl<'a> Diagnosis for MysqlConfigDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(MysqlConfigDiagnosis<'_>);
+culprit_check_kit::diagnose!(MysqlConfigDiagnosis<'_>);

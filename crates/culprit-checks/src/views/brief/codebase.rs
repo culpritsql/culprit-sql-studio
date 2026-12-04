@@ -23,13 +23,12 @@ pub(super) fn codebase(
     // What a driver or a pool sends isn't in the application's code (`is_session_statement`).
     let app: Vec<&QueryStat> =
         statements.iter().copied().filter(|q| !culprit_core::sql::is_session_statement(&q.text)).collect();
-    let base = s.base().fields();
     let reads_only =
         |statement: &str| owner.is_some_and(|owner| culprit_core::sql::reads_only_for_grammar(statement, owner));
     let sql = FixSql::read(finding, reads_only);
     let waited = (!app.is_empty()).then(|| wait_investigation(s, finding, &app, profile, plans, &sql)).flatten();
     word_codebase(
-        CodebaseInputs { connection: &base.connection, workload: base.workload.as_ref(), statements, app, sql, waited },
+        CodebaseInputs { connection: &s.connection, workload: s.workload.as_ref(), statements, app, sql, waited },
         finding,
         profile,
     )
@@ -758,7 +757,7 @@ fn wait_investigation(
     match finding.facts.refine_role {
         Some(FindingRole::UnstableQuery | FindingRole::ParameterSensitive) => Some(Waited::SlowRuns {
             written: written_tables(app, profile, plans),
-            referenced: referenced_tables(&s.base().fields().foreign_keys, app, profile, plans),
+            referenced: referenced_tables(&s.foreign_keys, app, profile, plans),
         }),
         // A lock total establishes waiting, not its resource, holder or exclusive cause.
         Some(FindingRole::LockTime) => Some(Waited::Locks),

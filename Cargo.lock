@@ -1089,6 +1089,7 @@ dependencies = [
 name = "culprit-check-kit"
 version = "0.6.5"
 dependencies = [
+ "culprit-model",
  "culprit-portable-roster",
 ]
 
@@ -1097,9 +1098,11 @@ name = "culprit-checks"
 version = "0.6.5"
 dependencies = [
  "chrono",
+ "culprit-check-kit",
  "culprit-core",
  "culprit-evidence",
  "culprit-model",
+ "culprit-mssql",
  "culprit-mssql-portable",
  "culprit-plans",
  "culprit-portable-roster",
@@ -1299,6 +1302,13 @@ dependencies = [
 [[package]]
 name = "culprit-mssql"
 version = "0.6.5"
+dependencies = [
+ "culprit-model",
+ "culprit-mssql-portable",
+ "culprit-protocol",
+ "serde",
+ "ts-rs",
+]
 
 [[package]]
 name = "culprit-mssql-portable"
@@ -1323,9 +1333,12 @@ dependencies = [
  "culprit-collector",
  "culprit-core",
  "culprit-evidence",
+ "culprit-model",
+ "culprit-mssql",
  "culprit-mssql-portable",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-protocol",
  "culprit-read",
  "flate2",
  "futures-util",
@@ -1716,6 +1729,7 @@ dependencies = [
  "culprit-auth-azure",
  "culprit-blob-azure",
  "culprit-blob-s3",
+ "culprit-check-kit",
  "culprit-checks",
  "culprit-clickhouse-provider",
  "culprit-cloud",

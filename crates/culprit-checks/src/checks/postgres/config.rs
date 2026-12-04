@@ -7,7 +7,7 @@ use culprit_check_kit::{
     evidence::Requirement,
 };
 use culprit_core::{Profile, Workload};
-use culprit_model::{finding::FindingCause, waits::WaitClass};
+use culprit_model::finding::FindingCause;
 
 use crate::checks::config::*;
 
@@ -136,8 +136,12 @@ fn health<'s>(
         && data >= 2.0 * 1024.0 * 1024.0 * 1024.0
     {
         // A miss can be an operating-system cache hit. Only this database's measured I/O time establishes a cost.
-        let io_ms: f64 =
-            snapshot.waits.iter().filter(|w| w.category == Some(WaitClass::Io)).filter_map(|w| w.wait_ms).sum();
+        let io_ms: f64 = snapshot
+            .waits
+            .iter()
+            .filter(|w| culprit_core::waits::category_key(&w.category) == "io")
+            .filter_map(culprit_core::WaitStat::measured_wait_ms)
+            .sum();
         let runtime = snapshot.workload.as_ref().map(|w| w.total_time_ms).unwrap_or(0.0);
         let slow_io = runtime > 0.0 && severity_for_time(snapshot, io_ms, io_ms / runtime) >= Severity::Medium;
         out.push(Case::SharedBuffers { shared, data, slow_io });
@@ -711,4 +715,4 @@ impl<'a> Diagnosis for PostgresConfigDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(PostgresConfigDiagnosis<'_>);
+culprit_check_kit::diagnose!(PostgresConfigDiagnosis<'_>);

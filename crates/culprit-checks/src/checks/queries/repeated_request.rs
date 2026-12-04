@@ -89,11 +89,11 @@ impl Diagnosis for RepeatedRequestDiagnosis {
     }
 }
 
-culprit_check_kit::check!(RepeatedRequestDiagnosis);
+culprit_check_kit::diagnose!(RepeatedRequestDiagnosis);
 
 pub fn repeated_request_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.repeated_request.info.title"),
         category: DECLARATION.category,
         engines: engines.where_supported(|s| s.btree_duplicate_or_fk),

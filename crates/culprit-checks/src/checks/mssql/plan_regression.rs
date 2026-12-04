@@ -43,7 +43,7 @@ kit::native_diagnosis!(
 
 pub fn plan_regression_info() -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.plan_regression.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],

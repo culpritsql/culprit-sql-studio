@@ -128,7 +128,7 @@ fn table_leaf(name: &str) -> String {
 /// and "stopped" is said only once that silence covers [`STOPPED_MIN_HOURS`]: a request every two hours, or a batch that
 /// ran an hour ago, comes back. Returns how long it has been quiet (seconds) and when it last ran.
 pub(crate) fn query_stopped(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
-    let workload = snapshot.base().fields().workload.as_ref()?;
+    let workload = snapshot.workload.as_ref()?;
     culprit_check_kit::evidence::query_stopped(workload, q, snapshot.workload_absence_problem().is_none())
         .map(|(silence, last)| (silence, last.to_owned()))
 }

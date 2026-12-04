@@ -651,4 +651,4 @@ impl<'a> Diagnosis for TableBloatDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(TableBloatDiagnosis<'_>);
+culprit_check_kit::diagnose!(TableBloatDiagnosis<'_>);

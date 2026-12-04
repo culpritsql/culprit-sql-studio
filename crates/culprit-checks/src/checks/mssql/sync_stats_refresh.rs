@@ -33,7 +33,7 @@ kit::native_diagnosis!(
 
 pub fn sync_stats_refresh_info() -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.sync_stats_refresh.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],

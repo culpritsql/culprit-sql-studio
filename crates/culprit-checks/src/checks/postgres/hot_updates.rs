@@ -271,4 +271,4 @@ impl Diagnosis for HotUpdatesDiagnosis<'_> {
     }
 }
 
-culprit_check_kit::check!(HotUpdatesDiagnosis<'_>);
+culprit_check_kit::diagnose!(HotUpdatesDiagnosis<'_>);

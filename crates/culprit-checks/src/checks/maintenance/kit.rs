@@ -35,7 +35,7 @@ pub(crate) fn legacy_info(
     description: String,
 ) -> culprit_core::CheckInfo {
     let engines = engines.roster().into_iter().flat_map(|roster| roster.engines());
-    declaration.info(engines, title, description).into()
+    declaration.info(engines, title, description)
 }
 
 pub(crate) fn product_label(engine: Engine, server: &culprit_model::ServerInfo) -> &'static str {
@@ -57,16 +57,17 @@ macro_rules! kit_entry {
 
                 fn run_in(
                     &self,
-                    snapshot: &culprit_core::Snapshot,
+                    snapshot: &culprit_core::SnapshotDraft,
                     access: culprit_core::EngineAccess,
                     plans: culprit_core::CheckPlans<'_>,
                 ) -> Vec<culprit_core::Finding> {
                     let Some(owner) = access.resolved() else { return Vec::new() };
                     let contributions = culprit_check_kit::Contributions::default();
-                    let Ok(scan) = culprit_check_kit::Scan::open(snapshot.base(), owner, &contributions) else {
+                    let Ok(paired) = snapshot.checked_pair() else { return Vec::new() };
+                    let Ok(scan) = culprit_check_kit::Scan::open(paired.base(), owner, &contributions) else {
                         return Vec::new();
                     };
-                    let diagnosis = $prepare(snapshot, access, plans);
+                    let diagnosis = $prepare(snapshot, access, plans, paired.base());
                     culprit_check_kit::Check::run(&diagnosis, &scan)
                         .unwrap_or_default()
                         .into_iter()
@@ -76,7 +77,7 @@ macro_rules! kit_entry {
 
                 fn evidence_in(
                     &self,
-                    snapshot: &culprit_core::Snapshot,
+                    snapshot: &culprit_core::SnapshotDraft,
                     access: culprit_core::EngineAccess,
                 ) -> culprit_core::CheckEvidence {
                     crate::evidence::assess_in($evidence, snapshot, access)

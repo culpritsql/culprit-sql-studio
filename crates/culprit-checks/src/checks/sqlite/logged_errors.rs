@@ -251,4 +251,4 @@ impl<'a> Diagnosis for LoggedErrorsDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(LoggedErrorsDiagnosis<'_>);
+culprit_check_kit::diagnose!(LoggedErrorsDiagnosis<'_>);

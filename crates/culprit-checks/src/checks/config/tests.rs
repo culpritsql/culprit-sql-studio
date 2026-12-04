@@ -33,7 +33,7 @@ fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
     let read = w.queries.iter_mut().find(|q| q.text.starts_with("SELECT")).unwrap();
     read.waits.push(WaitStat {
         mechanism: None,
-        category: Some(WaitClass::Lock),
+        category: culprit_model::waits::WaitClass::Lock.category().into(),
         wait_type: None,
         wait_ms: Some(300_000.0),
         tasks: None,
@@ -64,7 +64,7 @@ fn rcsi_candidate_keeps_share_cadence_and_largest_reader_as_observations() {
     let read = w.queries.iter_mut().find(|q| q.text.starts_with("SELECT")).unwrap();
     read.waits.push(WaitStat {
         mechanism: None,
-        category: Some(WaitClass::Lock),
+        category: culprit_model::waits::WaitClass::Lock.category().into(),
         wait_type: None,
         wait_ms: Some(71_692.0),
         tasks: None,
@@ -99,7 +99,7 @@ fn schema_and_unknown_aggregate_lock_waits_require_resource_investigation_before
         let read = w.queries.iter_mut().find(|query| mssql::row_versioning_candidate(query, None)).unwrap();
         read.waits = vec![WaitStat {
             mechanism: None,
-            category: Some(WaitClass::Lock),
+            category: culprit_model::waits::WaitClass::Lock.category().into(),
             wait_type: native_type.map(str::to_owned),
             wait_ms: Some(300_000.0),
             tasks: None,

@@ -25,11 +25,7 @@ fn snapshot() -> Snapshot {
         membership: RuntimePopulationMembership::NativeCatalog,
         partitioned: true,
         requires_selection: false,
-        populations: vec![RuntimePopulation {
-            identity,
-            label: Message::from("7"),
-            native_properties: Default::default(),
-        }],
+        populations: vec![RuntimePopulation { identity, label: Message::from("7") }],
     });
     snapshot.sources = vec![SourceOutcome {
         source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::QUERY_STORE)

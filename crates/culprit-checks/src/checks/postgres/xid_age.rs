@@ -203,4 +203,4 @@ impl<'a> Diagnosis for XidAgeDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(XidAgeDiagnosis<'_>);
+culprit_check_kit::diagnose!(XidAgeDiagnosis<'_>);

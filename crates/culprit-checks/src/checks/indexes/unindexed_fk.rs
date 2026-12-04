@@ -7,9 +7,9 @@ use crate::checks::indexes::diagnosis::{
     IndexCase, IndexDecision, IndexMetric, index_diagnosis, legacy_finding, set_label,
 };
 use crate::evidence::Requirement as Evidence;
+use crate::plan_presentation::PlanInput;
 use culprit_check_kit::Wording;
 use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
-use crate::plan_presentation::PlanInput;
 use culprit_core::{ForeignKey, t};
 
 pub fn unindexed_fk_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {

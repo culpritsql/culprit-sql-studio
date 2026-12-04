@@ -38,8 +38,9 @@ pub(crate) fn prepare_stale_stats<'a>(
     snapshot: &'a Snapshot,
     access: culprit_core::EngineAccess,
     plans: culprit_core::CheckPlans<'_>,
+    base: &'a culprit_model::SnapshotBase,
 ) -> StaleStatsDiagnosis<'a> {
-    StaleStatsDiagnosis { tables: Bound::new(snapshot.base(), stale_tables(snapshot, access, plans)) }
+    StaleStatsDiagnosis { tables: Bound::new(base, stale_tables(snapshot, access, plans)) }
 }
 
 impl<'a> Diagnosis for StaleStatsDiagnosis<'a> {
@@ -62,7 +63,7 @@ impl<'a> Diagnosis for StaleStatsDiagnosis<'a> {
     }
 }
 
-culprit_check_kit::check!(StaleStatsDiagnosis<'_>);
+culprit_check_kit::diagnose!(StaleStatsDiagnosis<'_>);
 
 /// The stale-stats findings of `snapshot`: its cases, each worded.
 #[cfg(test)]

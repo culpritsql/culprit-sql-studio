@@ -68,7 +68,7 @@ fn network_and_memory_wait_totals_are_independent_of_retained_grant_counters() {
     query.query_hash = Some("0x0123456789ABCDEF".into());
     query.waits = vec![WaitStat {
         mechanism: None,
-        category: Some(culprit_model::waits::WaitClass::Memory),
+        category: culprit_model::waits::WaitClass::Memory.category().into(),
         wait_type: None,
         wait_ms: Some(query.total_time_ms * 0.1),
         tasks: None,
@@ -112,7 +112,7 @@ fn memory_waits_need_an_amount_not_only_a_share() {
     s.waits.retain(|w| w.category != Some(culprit_model::waits::WaitClass::Memory));
     s.waits.push(WaitStat {
         mechanism: None,
-        category: Some(culprit_model::waits::WaitClass::Memory),
+        category: culprit_model::waits::WaitClass::Memory.category().into(),
         wait_type: Some("Memory".into()),
         wait_ms: Some(planted),
         tasks: None,
@@ -389,7 +389,7 @@ fn network_waits_preserve_counted_rows_without_inferring_result_consumption() {
     let q = &mut s.workload.as_mut().unwrap().queries[0];
     q.waits = vec![WaitStat {
         mechanism: None,
-        category: Some(culprit_model::waits::WaitClass::Network),
+        category: culprit_model::waits::WaitClass::Network.category().into(),
         wait_type: Some("Network IO".into()),
         wait_ms: Some(q.total_time_ms * 0.6),
         tasks: None,
@@ -501,7 +501,7 @@ fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
     s.workload.as_mut().unwrap().window_hours = Some(1.0);
     s.workload.as_mut().unwrap().queries[0].waits = vec![culprit_core::WaitStat {
         mechanism: None,
-        category: Some(culprit_model::waits::WaitClass::Lock),
+        category: culprit_model::waits::WaitClass::Lock.category().into(),
         wait_type: None,
         wait_ms: Some(0.0),
         tasks: None,

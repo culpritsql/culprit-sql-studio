@@ -122,7 +122,9 @@ pub(crate) fn window_phrase(snapshot: &Snapshot) -> String {
     workload_window_phrase(snapshot.workload.as_ref())
 }
 
-fn workload_window_phrase(workload: Option<&culprit_model::workload::Workload>) -> String {
+fn workload_window_phrase<P, C, V, W, T>(
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
+) -> String {
     if let Some(workload) = workload {
         if workload.log.is_some() {
             return t!("common.signals.window.over", window = workload.window_phrase());
@@ -157,7 +159,10 @@ pub(crate) fn ran_phrase(snapshot: &Snapshot, q: &QueryStat) -> String {
     workload_ran_phrase(snapshot.workload.as_ref(), q)
 }
 
-fn workload_ran_phrase(workload: Option<&culprit_model::workload::Workload>, q: &QueryStat) -> String {
+fn workload_ran_phrase<P, C, V, W, T>(
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+) -> String {
     workload
         .map(|w| w.cadence(q))
         .filter(|c| c.is_burst())
@@ -226,7 +231,10 @@ pub(crate) fn looks_like_export(snapshot: &Snapshot, q: &QueryStat) -> bool {
     workload_export(snapshot.workload.as_ref(), q)
 }
 
-fn workload_export(workload: Option<&culprit_model::workload::Workload>, q: &QueryStat) -> bool {
+fn workload_export<P, C, V, W, T>(
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+) -> bool {
     let lower = q.text.to_ascii_lowercase();
     if lower.contains("sql_no_cache") {
         return true;
@@ -316,11 +324,11 @@ pub(crate) fn window_at_least(
         .is_some_and(|workload| workload_at_least(workload, &snapshot.server, profile, q, total, per_day))
 }
 
-fn workload_at_least(
-    workload: &culprit_model::workload::Workload,
+fn workload_at_least<P, C, V, W, T>(
+    workload: &culprit_model::workload::Workload<P, C, V, W, T>,
     server: &culprit_model::ServerInfo,
     profile: &culprit_core::Profile,
-    q: &QueryStat,
+    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
     total: f64,
     per_day: f64,
 ) -> bool {

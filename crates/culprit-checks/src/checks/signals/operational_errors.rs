@@ -53,11 +53,11 @@ impl Diagnosis for OperationalErrorsDiagnosis<'_> {
     }
 }
 
-culprit_check_kit::check!(OperationalErrorsDiagnosis<'_>);
+culprit_check_kit::diagnose!(OperationalErrorsDiagnosis<'_>);
 
 pub fn operational_errors_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: ID.into(),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.operational_errors.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.operational_signals),

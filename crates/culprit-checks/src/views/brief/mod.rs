@@ -30,7 +30,7 @@ fn brief_with_profile(
     plans: Option<CheckPlans<'_>>,
     snapshot: Option<ResolvedSnapshot<'_>>,
 ) -> culprit_core::Result<String> {
-    let s = report.snapshot.base().fields();
+    let s = &report.snapshot;
     let mut out = String::new();
     let _ = writeln!(out, "# {}\n", finding.title);
     let _ = writeln!(
@@ -151,7 +151,7 @@ pub fn query_share(workload: &Workload, _finding: &Finding, q: &QueryStat) -> f6
 /// "Plan: the most expensive step (64% of estimated cost) is `Seq Scan` on `public.orders` …": the step the reader looks
 /// at, with its share only where the plan can state one, and why there is none where it can't.
 struct PlanStep<'a> {
-    input: culprit_plans::insights::PlanInput<'a>,
+    input: crate::plan_presentation::PlanInput<'a>,
     node: &'a PlanNode,
     no_share_reason: Option<String>,
 }
@@ -161,14 +161,18 @@ impl<'a> PlanStep<'a> {
         finding: &Finding,
         reference: &QueryRef,
         query: &QueryStat,
-        input: culprit_plans::insights::PlanInput<'a>,
+        input: crate::plan_presentation::PlanInput<'a>,
         snapshot: Option<ResolvedSnapshot<'_>>,
     ) -> Option<Self> {
         let node = plan_share::finding_step_with(finding, reference, input)?;
         let no_share_reason = if input.wire().weighed() && finding.facts.uncosted_plan_explained != Some(true) {
             let view = input.admitted_view();
-            let runs = snapshot.and_then(|snapshot| culprit_plans::insights::WorkloadPlan::open(view, snapshot, query));
-            culprit_plans::export::finding_no_share_reason_in(view, node, runs.as_ref())
+            let runs = snapshot.and_then(|snapshot| crate::plan_runs::WorkloadPlan::open(view, snapshot, query));
+            culprit_plans::export::finding_no_share_reason_in(
+                input.portable(),
+                node,
+                runs.as_ref().map(crate::plan_runs::WorkloadPlan::context),
+            )
         } else {
             None
         };

@@ -548,8 +548,12 @@ mod telemetry_model {
         ) -> crate::OwnerWalkResult {
             visitor.check_integrity(
                 self.identity_names_this_database()
-                    && snapshot_pair::validate_suspect_pages(&self.server, self.identity.as_ref(), self.suspect_pages.as_ref())
-                        .is_ok(),
+                    && snapshot_pair::validate_suspect_pages(
+                        &self.server,
+                        self.identity.as_ref(),
+                        self.suspect_pages.as_ref(),
+                    )
+                    .is_ok(),
             )
         }
 

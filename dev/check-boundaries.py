@@ -861,6 +861,49 @@ CHECK_INFO_ID = re.compile(
 )
 
 
+CHECK_ID_CONSTANT = re.compile(r'\bid\s*:\s*(?:(?:culprit_core|culprit_model)::)?CheckId::parse\(\s*(\w+)\s*\)')
+CHECK_DECLARATION_ID = re.compile(r'\bid\s*:\s*(\w+)\.id\.clone\(\)')
+CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
+
+
+def check_info_identity(body, syntax, start, end):
+    if literal := CHECK_INFO_ID.search(body, start, end):
+        return literal[1]
+    constants = {name: value for first, last, name, value in string_constants(body, syntax)
+                 if first <= start < last}
+    if value := CHECK_ID_CONSTANT.search(syntax, start, end):
+        return constants.get(value[1])
+    info = syntax[start:end]
+    if value := CHECK_DECLARATION_ID.search(info) or re.search(r"\blegacy_info\(\s*&(\w+)\s*,", info):
+        declarations = [item for item in CHECK_DECLARATION.finditer(syntax) if item[1] == value[1]]
+    elif value := re.search(r"\b(\w+)\(\)\.info\(", info):
+        declarations = list(re.finditer(
+            rf"\bfn\s+{value[1]}\s*\(\s*\)\s*->\s*CheckDecl\s*\{{", syntax,
+        ))
+    else:
+        declarations = []
+    if len(declarations) != 1:
+        return None
+    declaration = declarations[0]
+    if declaration[0].endswith("{"):
+        block = declaration.end() - 1
+        decl_end = after_balanced(syntax, declaration.end(), BRACES, "{")
+    else:
+        init = re.match(r"\s*=\s*LazyLock::new\(", syntax[declaration.end():])
+        if not init:
+            return None
+        block = declaration.end() + init.end() - 1
+        decl_end = after_balanced(syntax, block + 1, PARENTHESES, "(")
+    ids = re.findall(
+        r'\b(?:CheckId::parse|kit::declared|kit::declaration)\(\s*(?:"([a-z0-9_-]+)"|(\w+))\s*[,)]',
+        body[block:decl_end],
+    )
+    if len(ids) != 1:
+        return None
+    literal, constant = ids[0]
+    return literal or constants.get(constant)
+
+
 def location(path, body, offset, description):
     line = body.count("\n", 0, offset) + 1
     return f"{path.as_posix()}:{line} {description}"
@@ -907,9 +950,9 @@ def check_owners(crates, rust):
             if info[1] not in registered:
                 continue
             end = after_balanced(syntax, info.end(), BRACES, "{")
-            identity = CHECK_INFO_ID.search(body, info.end(), end)
+            identity = check_info_identity(body, syntax, info.end(), end)
             if identity:
-                owners.setdefault(identity[1], set()).add(path)
+                owners.setdefault(identity, set()).add(path)
                 missing.discard(info[1])
             else:
                 raise RuntimeError(location(path, body, info.start(), f"cannot identify the CheckInfo id of {info[1]}"))
