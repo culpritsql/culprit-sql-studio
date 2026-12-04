@@ -105,9 +105,16 @@ fn scoped_share_and_redacted_exports_keep_the_parent_output_of_a_mixed_plan() {
         let scoped = export_plan_in(before_view, "Before", format, &options, EXPORTED_AT).unwrap();
         assert_eq!((scoped.name, scoped.contents), (saved.name, saved.contents));
         let saved = export_diff(&comparison, format, &options, EXPORTED_AT).unwrap();
-        let scoped =
-            export_diff_in((before_view, "Before"), (after_view, "After"), &difference, format, &options, EXPORTED_AT)
-                .unwrap();
+        let scoped = export_diff_in(
+            (before_view, "Before"),
+            (after_view, "After"),
+            crate::CompareCatalogs::default(),
+            format,
+            &options,
+            EXPORTED_AT,
+            &full,
+        )
+        .unwrap();
         assert_eq!((scoped.name, scoped.contents), (saved.name, saved.contents));
     }
 
