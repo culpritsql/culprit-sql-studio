@@ -6,8 +6,9 @@ use std::{
 };
 
 use serde::{
-    Deserialize, Deserializer, Serialize,
+    Deserialize, Deserializer, Serialize, Serializer,
     de::{self, IgnoredAny},
+    ser::SerializeStruct,
 };
 use ts_rs::TS;
 
@@ -27,8 +28,22 @@ pub struct PlanWire<F: NativePlanFacts> {
     plan_version: u32,
     #[serde(flatten)]
     portable: PortablePlan,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "serialize_native")]
     native: Option<F>,
+}
+
+fn serialize_native<F: NativePlanFacts, S: Serializer>(
+    native: &Option<F>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    let Some(facts) = native else { return serializer.serialize_none() };
+    if F::WIRE_TAGGED {
+        return facts.serialize(serializer);
+    }
+    let mut envelope = serializer.serialize_struct("NativeEnvelope", 2)?;
+    envelope.serialize_field("engine", facts.owner())?;
+    envelope.serialize_field("facts", facts)?;
+    envelope.end()
 }
 
 impl<F: NativePlanFacts> Deref for PlanWire<F> {
@@ -57,6 +72,18 @@ impl<F: NativePlanFacts> PlanWire<F> {
 
     pub fn decode_wire(bytes: &[u8], admission: &dyn PlanAdmission, expected: Option<&EngineId>) -> Result<Self> {
         WireShape::new(bytes, WireDepth::Saved)?.decode_in(admission, expected)
+    }
+
+    pub fn encode_wire(&self) -> Result<Vec<u8>> {
+        let bytes = serde_json::to_vec(self).map_err(|_| invalid_plan())?;
+        check_wire_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    pub fn encode_wire_pretty(&self) -> Result<String> {
+        let text = serde_json::to_string_pretty(self).map_err(|_| invalid_plan())?;
+        check_wire_size(text.len())?;
+        Ok(text)
     }
 
     pub fn engine_id(&self) -> &EngineId {
@@ -199,6 +226,30 @@ impl PlanAdmission for Roster {
     }
 }
 
+/// Admit typed owner claims without flattening the value into serialized data.
+pub fn admit_plan_owners(
+    value: &(impl EngineOwners<EngineId> + ?Sized),
+    admission: &dyn PlanAdmission,
+) -> ResolveResult<()> {
+    admit_owners(value, |id| admission.admit(id))
+}
+
+/// The same owner check at a boundary that returns a localized model error.
+pub fn require_plan_owners(
+    value: &(impl EngineOwners<EngineId> + ?Sized),
+    admission: &dyn PlanAdmission,
+) -> Result<()> {
+    admit_plan_owners(value, admission).map_err(Into::into)
+}
+
+fn admit_owners(
+    value: &(impl EngineOwners<EngineId> + ?Sized),
+    require: impl FnMut(&EngineId) -> ResolveResult<()>,
+) -> ResolveResult<()> {
+    let claims = crate::roster::collect_claims(value)?;
+    crate::roster::admit_claims(claims, require).map_err(Into::into)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WireDepth {
     Import,
@@ -248,11 +299,7 @@ impl<'a> WireShape<'a> {
     ) -> Result<PlanWire<F>> {
         self.admit(admission, expected)?;
         let plan: PlanWire<F> = decode_json(self.bytes)?;
-        let claims = crate::roster::collect_claims(&plan)?;
-        claims.admit(
-            |id| if id == &self.engine { Ok(()) } else { admission.admit(id) },
-            || crate::EngineRefusal::InvalidSource,
-        )?;
+        admit_owners(&plan, |id| if id == &self.engine { Ok(()) } else { admission.admit(id) })?;
         Ok(plan)
     }
 }
@@ -311,7 +358,7 @@ struct HeaderShape {
     root: WireNode,
     warnings: Vec<PlanWarning>,
     index_hints: Vec<PlanIndexHint>,
-    props: crate::model::Properties,
+    props: crate::Properties,
     facts: BTreeMap<String, IgnoredAny>,
     #[serde(default, deserialize_with = "present")]
     native: Option<NativeEnvelope<BTreeMap<String, IgnoredAny>>>,
@@ -388,7 +435,8 @@ impl<'de, F: NativePlanFacts> Deserialize<'de> for PlanWire<F> {
 
 impl NativeEnvelope<buffer::NativeFacts> {
     fn decode<F: NativePlanFacts>(self) -> Result<F> {
-        let wire = serde_json::json!({"engine": self.engine, "facts": self.facts.into_json()});
+        let facts = self.facts.into_json();
+        let wire = if F::WIRE_TAGGED { serde_json::json!({"engine": self.engine, "facts": facts}) } else { facts };
         serde_json::from_value(wire).map_err(|_| invalid_plan())
     }
 }

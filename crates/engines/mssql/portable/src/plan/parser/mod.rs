@@ -10,7 +10,7 @@ use culprit_model::{Error, Properties, Result};
 use culprit_model::{PlanJoinKind, PlanNodeNames, PlanRelationKind};
 use roxmltree::{Document, Node};
 
-use super::{MssqlPlanFacts, XmlFailure, invalid_data, page_server_io::PlanPageServerIo};
+use super::{MssqlPlanFacts, invalid_data, page_server_io::PlanPageServerIo};
 
 #[cfg(test)]
 use super::OwnerPlan;
@@ -36,6 +36,25 @@ pub use statement_input::{
 const EXCHANGE_SPILL: &str = "ExchangeSpill";
 
 use super::shape::RELOP_METADATA;
+
+/// RelOp attributes worth showing in the node detail panel.
+const RELOP_PROPS: &[&str] = &[
+    "PhysicalOp",
+    "LogicalOp",
+    "EstimateRows",
+    "EstimateRowsWithoutRowGoal",
+    "EstimatedRowsRead",
+    "TableCardinality",
+    "EstimateIO",
+    "EstimateCPU",
+    "AvgRowSize",
+    "EstimatedTotalSubtreeCost",
+    "EstimateRebinds",
+    "EstimateRewinds",
+    "EstimatedExecutionMode",
+    "Parallel",
+    "Partitioned",
+];
 
 const STATEMENT_PROPS: &[&str] = &[
     "StatementOptmLevel",

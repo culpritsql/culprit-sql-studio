@@ -4,7 +4,9 @@ use ts_rs::TS;
 
 use super::native_clock::{digest, valid_local_time};
 
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlCatalogIndexColumn {
     pub index_column_id: u32,
     pub column_id: u32,
@@ -16,7 +18,8 @@ pub struct MssqlCatalogIndexColumn {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlObjectIdentity {
     pub database_id: u32,
     pub object_id: u32,

@@ -33,6 +33,8 @@ impl NativeLogLimits {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "field", rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum NativeLogProblem {
     InvalidLimits,
     InputLimit,
@@ -51,7 +53,8 @@ pub enum NativeLogProblem {
     UnsupportedEvent,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct NativeLogIssue {
     /// Zero-based supplied record position, not an occurrence identity across acquisitions.
     pub position: u32,

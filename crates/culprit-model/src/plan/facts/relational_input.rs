@@ -6,6 +6,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum RelationalInputKind {
     TableValuedParameter,
     LocalTableVariable,
@@ -17,6 +18,7 @@ pub enum RelationalInputKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum RelationalInputProvenance {
     /// An explicit native operator or qualified native temporary-object reference.
     NativePlan,
@@ -28,6 +30,7 @@ pub enum RelationalInputProvenance {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct RelationalInput {
     pub kind: RelationalInputKind,
     pub provenance: RelationalInputProvenance,

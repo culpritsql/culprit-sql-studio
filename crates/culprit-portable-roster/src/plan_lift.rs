@@ -1,8 +1,9 @@
+use culprit_model::plan::PortablePlan;
 use culprit_model::plan::{
     CodecRegistration, ContributionInput, NativePlanFacts, ParsedPlan, PlanCodec, PlanContributions, PlanInsight,
     PlanView, Probe,
 };
-use culprit_model::{EngineRefusal, PlanPolicy, Result};
+use culprit_model::{EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result};
 
 use super::AnyNativePlan;
 
@@ -62,4 +63,67 @@ fn insights<L: Lift>(
 
 fn view<L: Lift>(input: ContributionInput<'_>, facts: Option<&AnyNativePlan>, output: &mut PlanView) -> Result<()> {
     (L::HOOKS.expect("only installed hooks are lifted").view)(input, owner_facts::<L>(facts)?, output)
+}
+
+/// Check a portable tree even when it has no native companion. The owner hooks describe producer facts.
+pub(super) fn validate_portable(plan: &PortablePlan) -> Result<()> {
+    struct Claims<'a>(&'a PortablePlan);
+    impl EngineOwners<EngineId> for Claims<'_> {
+        fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+            visitor.in_owner(Some(self.0.engine.clone()), |visitor| claim_portable_owners(self.0, visitor))
+        }
+    }
+    let claims = culprit_model::roster::collect_claims(&Claims(plan))?;
+    culprit_model::roster::admit_claims(claims, |id| {
+        if id == &plan.engine { Ok(()) } else { Err(EngineRefusal::InvalidSource) }
+    })?;
+    Ok(())
+}
+
+pub(super) fn claim_portable_owners(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+    culprit_mssql_portable::plan::claim_portable_plan(plan, visitor)?;
+    // The family check covers both wire-compatible owners. Heap counters belong to just one of them.
+    culprit_yugabyte_portable::plan::claim_portable_plan(plan, visitor)?;
+    culprit_postgres_portable::plan::claim_portable_plan(plan, visitor)?;
+    culprit_mysql_portable::plan::claim_portable_plan(plan, visitor)?;
+    culprit_sqlite_portable::plan::claim_portable_plan(plan, visitor)?;
+    if plan.nodes().into_iter().any(|node| node.facts.temporary_table.is_some()) {
+        visitor.check_context(|id| *id == culprit_mysql_portable::ID || *id == culprit_sqlite_portable::ID)?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "plan-codecs"))]
+mod tests {
+    use culprit_model::plan::{PlanTemporaryTableUse, Probe};
+
+    use crate::{BuiltinPlan, PLAN_REGISTRATIONS};
+
+    #[test]
+    fn portable_producer_claims_are_checked_without_a_companion() {
+        let input = "QUERY PLAN\n`--SCAN example";
+        let probe = Probe::new(input, input, input, input, true).unwrap();
+        let owner = PLAN_REGISTRATIONS.iter().find(|entry| *entry.id == culprit_sqlite_portable::ID).unwrap();
+        let plan = (owner.codecs[0].codec.unwrap()).parse(&probe, owner.policy).unwrap().plan;
+        let mut forged = plan.clone();
+        forged.root.facts.temporary_table = Some(PlanTemporaryTableUse::Grouping);
+        assert!(BuiltinPlan::new(forged.clone()).is_ok());
+        forged.engine = culprit_mysql_portable::ID;
+        assert!(BuiltinPlan::new(forged.clone()).is_ok());
+        forged.engine = culprit_clickhouse_portable::ID;
+        assert!(BuiltinPlan::new(forged).is_err());
+
+        let mut forged = plan.clone();
+        forged.root.facts.estimated_execution_mode = Some(culprit_model::plan::PlanExecutionMode::Row);
+        assert!(BuiltinPlan::new(forged).is_err());
+
+        let mut family = plan;
+        family.engine = culprit_yugabyte_portable::ID;
+        family.facts.jit_time_ms = Some(10.0);
+        assert!(BuiltinPlan::new(family.clone()).is_ok());
+        family.root.facts.heap_fetches = Some(1.0);
+        assert!(BuiltinPlan::new(family.clone()).is_err());
+        family.engine = culprit_postgres_portable::ID;
+        assert!(BuiltinPlan::new(family).is_ok());
+    }
 }

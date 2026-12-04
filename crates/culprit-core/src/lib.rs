@@ -64,7 +64,7 @@ pub use connection_security::route::describe_connection_security;
 pub use connection_security::{
     ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecurityMode, ConnectionSecuritySpec,
 };
-pub use culprit_model::{Digest, UtcInstant};
+pub use culprit_model::UtcInstant;
 pub use deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource,
     LockHolder,

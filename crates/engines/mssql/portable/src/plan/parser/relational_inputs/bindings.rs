@@ -2,9 +2,9 @@
 //! another scope's variable kind merely because its Table or Alias has the same spelling.
 use super::{LocalName, Node};
 use crate::plan::sql::{
-    MssqlRelationName, MssqlRelationReference, identifier_parts, mssql_redacted_relational_references,
-    mssql_relational_references,
+    MssqlRelationName, MssqlRelationReference, mssql_redacted_relational_references, mssql_relational_references,
 };
+use culprit_model::sql::lexer::identifier_parts;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) enum Namespace<'a> {

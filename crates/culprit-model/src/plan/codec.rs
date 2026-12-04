@@ -16,6 +16,9 @@ use super::{Deadlock, NativeLogLimits, PlanInsight, PlanView, PlanViewContext, P
 pub trait NativePlanFacts:
     Clone + Debug + Serialize + DeserializeOwned + EngineOwners<EngineId> + Send + Sync + 'static
 {
+    /// A composed wire sum already serializes as the native envelope. A single owner's payload does not.
+    const WIRE_TAGGED: bool = false;
+
     fn owner(&self) -> &'static EngineId;
     fn is_empty(&self) -> bool;
     fn validate(&self, plan: &PortablePlan) -> Result<()>;
@@ -73,33 +76,72 @@ pub struct Probe<'a> {
     pub text: &'a str,
     pub positioned: bool,
     json: Option<Value>,
+    saved_plan: bool,
 }
 
 #[derive(Clone, Copy)]
 pub struct JsonProbe<'a>(&'a Value);
 
 impl<'a> Probe<'a> {
-    pub fn new(original: &'a str, document: &'a str, block: &'a str, text: &'a str, positioned: bool) -> Result<Self> {
+    pub fn new(
+        original: &'a str,
+        document: &'a str,
+        block: &'a str,
+        text: &'a str,
+        mut positioned: bool,
+    ) -> Result<Self> {
         let size = [original, document, block, text].into_iter().map(str::len).max().unwrap_or(0);
         if size > super::MAX_PLAN_BYTES {
             return Err(Error::invalid(t!("engine.plans.too_large", size = (size / (1024 * 1024)).to_string())));
         }
+        let mut saved_plan = false;
         let json = if text.trim_start().starts_with(['{', '[']) {
             let original_json = (positioned && original.trim() == text.trim()).then_some(original);
-            let input = original_json.unwrap_or(text);
-            Some(serde_json::from_str(input).map_err(|error| {
-                let reason = super::json_parse_message(&error, original_json.map(str::as_bytes));
-                Error::invalid(message!("plans.parse.invalid_json", reason = reason))
-            })?)
+            let mut value = decode_probe_json(original_json.unwrap_or(text), original_json.is_some())?;
+            saved_plan = value.as_object().is_some_and(|object| {
+                object.contains_key("plan_version")
+                    || ["engine", "root", "total_cost"].iter().all(|key| object.contains_key(*key))
+            });
+            for _ in 0..3 {
+                let outer = match &mut value {
+                    Value::Array(items) if items.len() == 1 => &mut items[0],
+                    other => other,
+                };
+                let Some(wrapper) = outer.as_object_mut().filter(|object| object.len() == 1) else { break };
+                let Some(inner) = ["QUERY PLAN", "EXPLAIN", "explain"].iter().find_map(|key| wrapper.remove(*key))
+                else {
+                    break;
+                };
+                value = match inner {
+                    Value::String(inner) => {
+                        positioned = false;
+                        decode_probe_json(&inner, false)?
+                    }
+                    other => other,
+                };
+            }
+            Some(value)
         } else {
             None
         };
-        Ok(Self { original, document, block, text, positioned, json })
+        Ok(Self { original, document, block, text, positioned, json, saved_plan })
+    }
+
+    pub fn is_saved_plan(&self) -> bool {
+        self.saved_plan
     }
 
     pub fn json(&self) -> Option<JsonProbe<'_>> {
         self.json.as_ref().map(JsonProbe)
     }
+}
+
+fn decode_probe_json(input: &str, positioned: bool) -> Result<Value> {
+    serde_json::from_str(input).map_err(|error| {
+        let reason = super::json_parse_message(&error, positioned.then_some(input.as_bytes()));
+        Error::invalid(message!("plans.parse.invalid_json", reason = reason))
+            .with_hint(t!("engine.plans.unrecognized.hint"))
+    })
 }
 
 impl<'a> JsonProbe<'a> {
@@ -215,4 +257,35 @@ pub enum PlanReadStep {
     Codec,
     Insights,
     Presentation,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_unwraps_three_json_envelopes_and_preserves_original_document() {
+        let inner = serde_json::json!({"Plan": {"Node Type": "Seq Scan"}});
+        let wrapped = serde_json::json!([{"QUERY PLAN": {"EXPLAIN": {"explain": inner.to_string()}}}]).to_string();
+        let probe = Probe::new(&wrapped, &wrapped, &wrapped, &wrapped, true).unwrap();
+        assert_eq!(probe.json().unwrap().as_value(), &inner);
+        assert!(std::ptr::eq(probe.document, wrapped.as_str()));
+        assert!(!probe.positioned);
+        assert!(!probe.is_saved_plan());
+
+        let object_only = r#"{"EXPLAIN":{"Plan":{"Node Type":"Seq Scan"}}}"#;
+        assert!(Probe::new(object_only, object_only, object_only, object_only, true).unwrap().positioned);
+    }
+
+    #[test]
+    fn saved_plan_discriminator_identifies_even_an_invalid_version_for_wire_validation() {
+        for (text, expected) in [
+            (r#"{"plan_version":0}"#, true),
+            (r#"{"engine":"fixture","root":{},"total_cost":1}"#, true),
+            (r#"{"EXPLAIN":{"plan_version":1}}"#, false),
+            (r#"{"engine":"fixture","total_cost":1}"#, false),
+        ] {
+            assert_eq!(Probe::new(text, text, text, text, true).unwrap().is_saved_plan(), expected);
+        }
+    }
 }

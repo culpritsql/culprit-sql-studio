@@ -3,6 +3,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanAccessRows {
     /// Native estimated rows accessed before the residual predicate, per operator execution.
     #[serde(default, with = "super::nonnegative_number")]

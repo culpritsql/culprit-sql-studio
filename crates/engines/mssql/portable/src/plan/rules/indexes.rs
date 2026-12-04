@@ -195,9 +195,9 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
                     n = rows_read(n),
                     rows = format::count(rows_read(n)),
                     op = &n.op,
-                    leaf = &leaf
+                    leaf = leaf
                 ),
-                None => t!("insight.missing_index_hint.detail", table = &table, leaf = &leaf),
+                None => t!("insight.missing_index_hint.detail", table = &table, leaf = leaf),
             };
             d.fix = if include.is_empty() {
                 t!("insight.missing_index_hint.fix", keys = format::list(&keys))
@@ -210,7 +210,7 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
             };
             let keys = h.equality.iter().chain(&h.inequality).cloned().collect::<Vec<_>>();
             d.fix_sql = target.and_then(|table| index_sql_for_policy(policy, table, &keys, &h.include, None));
-            d.verify = t!("insight.missing_index_hint.verify", table = &leaf);
+            d.verify = t!("insight.missing_index_hint.verify", table = leaf);
             d
         })
         .collect()

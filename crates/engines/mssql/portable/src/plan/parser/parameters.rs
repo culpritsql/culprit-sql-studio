@@ -143,7 +143,7 @@ fn parameter(native: Node<'_, '_>, runtime: bool, issues: &mut BTreeSet<Issue>) 
     PlanParameter { name, data_type, compiled, runtime: runtime_state, comparison, integer_values_equal }
 }
 
-fn parameter_name(name: &str) -> bool {
+pub(super) fn parameter_name(name: &str) -> bool {
     parameter_name_is_valid(name) && name.starts_with('@') && !name.starts_with("@@") && name.len() > 1
 }
 

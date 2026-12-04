@@ -12,7 +12,7 @@ use crate::{
 };
 
 use crate::{
-    Digest, Metric, Period, PlanBitmapOperation, PlanJoinKind, PlanNodeNames, PlanRelationKind, PlanRelationName,
+    Metric, Period, PlanBitmapOperation, PlanJoinKind, PlanNodeNames, PlanRelationKind, PlanRelationName,
     PlanTemporaryTableUse, Severity, SqlIdent, Unit, UtcInstant,
 };
 
@@ -57,7 +57,6 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     Metric::export(&config)?;
     Period::export(&config)?;
     UtcInstant::export(&config)?;
-    Digest::export(&config)?;
     SqlIdent::export(&config)?;
     PlanRelationKind::export(&config)?;
     PlanRelationName::export(&config)?;

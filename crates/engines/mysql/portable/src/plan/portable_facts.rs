@@ -30,13 +30,13 @@ pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, E
 mod tests {
     use super::*;
     use culprit_model::plan::PlanNodeFacts;
-    use serde_json::json;
 
     #[test]
     fn raw_owner_fields_remain_visible_before_numeric_normalization() {
         for field in RAW_NODE_FACTS {
-            let raw = json!({(*field): -1});
-            assert!(raw.get(*field).is_some());
+            let mut raw = serde_json::to_value(PlanNodeFacts::default()).unwrap();
+            raw[*field] = (-1).into();
+            assert_eq!(raw.get(*field).and_then(serde_json::Value::as_i64), Some(-1));
             let normalized: PlanNodeFacts = serde_json::from_value(raw).unwrap();
             assert!(normalized.estimated_filtered_percent.is_none());
             assert!(normalized.sort_merge_passes.is_none());

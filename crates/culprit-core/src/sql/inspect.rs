@@ -1,80 +1,11 @@
 //! Statement shape and object inspection: table/alias references, CTE write targets, pagination, and DDL/hint checks.
 
 use crate::dialect::{CompilationDirective, GrammarProfile};
-use crate::sql::lexer::{Token, lex_for_grammar, readings_for_grammar};
+use crate::sql::lexer::{Token, readings_for_grammar};
 use crate::sql::safety::without_parameter_list;
 
-/// Words that end a table reference or can't be one.
-const NOT_NAMES: &[&str] = &[
-    "as",
-    "cross",
-    "except",
-    "fetch",
-    "for",
-    "full",
-    "group",
-    "having",
-    "inner",
-    "intersect",
-    "join",
-    "lateral",
-    "left",
-    "limit",
-    "natural",
-    "offset",
-    "on",
-    "only",
-    "option",
-    "order",
-    "outer",
-    "partition",
-    "returning",
-    "right",
-    "select",
-    "set",
-    "straight_join",
-    "tablesample",
-    "union",
-    "using",
-    "values",
-    "when",
-    "where",
-    "window",
-    "with",
-];
-
-/// A name whose token body is already its spelling. Inspection has no escape decoder.
-fn identifier_without_escapes<'a>(token: &Token<'a>, grammar: &GrammarProfile) -> Option<&'a str> {
-    match token {
-        Token::Word(name) => Some(name),
-        Token::Quoted(name, close) => {
-            let backslash_escapes = match *close {
-                b'"' => grammar.double_quoted_identifier_backslash_escapes,
-                b'`' => grammar.backtick_identifier_backslash_escapes,
-                _ => false,
-            };
-            let has_backslash_escape = backslash_escapes && name.contains('\\');
-            let has_doubled_delimiter = name.as_bytes().windows(2).any(|pair| pair == [*close, *close]);
-            (!has_backslash_escape && !has_doubled_delimiter).then_some(*name)
-        }
-        _ => None,
-    }
-}
-
-pub fn tables_in_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for (name, _) in table_refs_for_grammar(text, grammar) {
-        if !out.contains(&name) {
-            out.push(name);
-        }
-    }
-    out
-}
-
-/// Like [`table_aliases`], parameterized directly by [`GrammarProfile`] when no [`Engine`] is involved.
-pub fn table_aliases_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, String)> {
-    table_refs_for_grammar(text, grammar).into_iter().filter_map(|(name, alias)| Some((alias?, name))).collect()
-}
+use culprit_model::sql::identifier_without_escapes;
+pub use culprit_model::sql::{table_aliases_for_grammar, tables_in_for_grammar};
 
 /// Whether suggested SQL creates an index under the supplied grammar.
 pub fn creates_index_for_grammar(text: &str, grammar: &GrammarProfile) -> bool {
@@ -324,89 +255,6 @@ pub fn resolve_write_targets_for_grammar(snapshot: &mut crate::Snapshot, grammar
             q.resolved_write_target = cte_write_target_for_grammar(&q.text, grammar);
         }
     }
-}
-
-fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, Option<String>)> {
-    let Some(tokens) = grammar.modes.iter().find_map(|m| lex_for_grammar(text, grammar, *m).ok()) else {
-        return Vec::new();
-    };
-    let word = |i: usize| match tokens.get(i) {
-        Some(Token::Word(w)) => Some((*w, false)),
-        Some(Token::Quoted(w, _)) => Some((*w, true)),
-        Some(Token::OpaqueIdentifier(raw)) => Some((*raw, true)),
-        _ => None,
-    };
-    let keyword = |i: usize, list: &[&str]| matches!(tokens.get(i), Some(Token::Word(w)) if list.iter().any(|k| w.eq_ignore_ascii_case(k)));
-    // Find the whole reference even if we can't report its name, so inspection can continue after it.
-    let name_at = |mut i: usize| -> Option<(Option<String>, usize)> {
-        let start = i;
-        loop {
-            let (w, quoted) = word(i)?;
-            if !quoted && (w.starts_with('@') || NOT_NAMES.iter().any(|k| w.eq_ignore_ascii_case(k))) {
-                return None;
-            }
-            i += 1;
-            if tokens.get(i) == Some(&Token::Punct('.')) && word(i + 1).is_some() {
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        // Check every component before retaining only the last two.
-        let name = tokens[start..i]
-            .iter()
-            .step_by(2)
-            .map(|token| identifier_without_escapes(token, grammar))
-            .collect::<Option<Vec<_>>>()
-            .map(|parts| parts[parts.len().saturating_sub(2)..].join(".").to_ascii_lowercase());
-        Some((name, i))
-    };
-    let mut out: Vec<(String, Option<String>)> = Vec::new();
-    let mut i = 0;
-    while i < tokens.len() {
-        let into = keyword(i, &["into", "update", "table", "insert", "delete", "merge"]);
-        if !into && !keyword(i, &["from", "join", "using"]) {
-            i += 1;
-            continue;
-        }
-        i += 1;
-        // T-SQL's `INSERT t`, `DELETE t` and `MERGE t` may leave out INTO and FROM.
-        if keyword(i, &["into", "from"]) {
-            i += 1;
-        }
-        while keyword(i, &["only", "lateral"]) {
-            i += 1;
-        }
-        while let Some((name, next)) = name_at(i) {
-            // `FROM generate_series(…)` is a function; `INSERT INTO t (a, b)` lists columns.
-            if !into && tokens.get(next) == Some(&Token::Punct('(')) {
-                i = next;
-                break;
-            }
-            i = next;
-            if keyword(i, &["as"]) {
-                i += 1;
-            }
-            let alias = if let Some((a, quoted)) = word(i)
-                && (quoted || !NOT_NAMES.iter().any(|k| a.eq_ignore_ascii_case(k)))
-            {
-                let alias = identifier_without_escapes(&tokens[i], grammar).map(str::to_ascii_lowercase);
-                i += 1;
-                alias
-            } else {
-                None
-            };
-            if let Some(name) = name {
-                out.push((name, alias));
-            }
-            if tokens.get(i) == Some(&Token::Punct(',')) {
-                i += 1;
-                continue;
-            }
-            break;
-        }
-    }
-    out
 }
 
 /// The most rows a LIMIT count is read as: past it the number isn't a page size, and a count taken from a real

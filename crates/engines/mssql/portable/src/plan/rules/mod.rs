@@ -6,7 +6,7 @@ use culprit_model::plan::{
     PlanKind, PlanNode, PlanWarning, PortablePlan,
 };
 use culprit_model::sql::{clean_identifier, split_top_level_and as top_level_and};
-use culprit_model::{PlanPolicy, PlanRelationKind, PlanRuleId, Result, Severity, format, t};
+use culprit_model::{PlanPolicy, PlanRuleId, Result, Severity, format, t};
 
 use super::MssqlPlanFacts;
 

@@ -1,6 +1,6 @@
 //! Portable SQL Server policy. Native reads and connection setup live above this crate.
 
-use culprit_model::{EngineId, EngineOwners, OwnerVisitor, OwnerWalkResult};
+use culprit_model::EngineId;
 
 mod dialect;
 pub mod plan;

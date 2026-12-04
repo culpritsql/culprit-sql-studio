@@ -8,6 +8,7 @@ use super::{PlanKind, PlanNode, PortablePlan};
 /// Runtime counters an operator reports beyond rows, executions and time. Every field is optional: engines report
 /// different subsets (Postgres has buffers but no CPU per operator, MySQL has neither).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct NodeRuntime {
     pub cpu_ms: Option<f64>,
@@ -85,6 +86,7 @@ pub fn self_times(plan: &PortablePlan) -> Option<std::collections::HashMap<u32, 
 
 /// The headline numbers of an actual plan, for the CLI and agents.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ActualSummary {
     pub triggers: Vec<TriggerTiming>,
     pub elapsed_ms: Option<f64>,
@@ -110,6 +112,7 @@ pub struct ActualSummary {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct WorkerSkew {
     pub node: u32,
     pub busiest: f64,
@@ -198,6 +201,7 @@ pub fn actual_summary_for(plan: &PortablePlan, triggers: impl FnOnce() -> Vec<Tr
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct TriggerTiming {
     pub name: String,
     pub relation: Option<String>,

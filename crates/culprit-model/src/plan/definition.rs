@@ -12,6 +12,7 @@ pub fn digest(bytes: &[u8]) -> String {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(rename_all = "kebab-case")]
 pub enum PayloadUnavailable {
     Missing,
@@ -26,6 +27,7 @@ pub enum PayloadUnavailable {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum DefinitionPayload {
     Available {
         #[engine_owners(ignore = "opaque retained text from the enclosing record's admitted source")]

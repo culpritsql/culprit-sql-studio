@@ -8,10 +8,13 @@ pub mod deadlock;
 mod definition;
 pub mod export;
 pub mod facts;
+mod insight;
 mod native_log;
 mod node_map;
 mod parse_failure;
 mod portable;
+mod redact;
+mod serialization;
 pub mod view;
 mod wire;
 
@@ -29,13 +32,19 @@ pub use deadlock::{
 };
 pub use definition::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest};
 pub use export::*;
+pub use facts as plan_facts;
 pub use facts::*;
+pub use insight::{InsightDraft, subtree_share};
 pub use native_log::*;
 pub use node_map::decode_node_map;
 pub use parse_failure::json_parse_message;
 pub use portable::*;
+pub use redact::{is_measurement, redact_json_plan, redact_text_plan};
+pub use serialization::{JsonSizeError, json_size};
 pub use view::*;
-pub use wire::{PLAN_WIRE_VERSION, PlanAdmission, PlanWire, WireDepth, WireShape};
+pub use wire::{
+    PLAN_WIRE_VERSION, PlanAdmission, PlanWire, WireDepth, WireShape, admit_plan_owners, require_plan_owners,
+};
 
 pub const MAX_PLAN_BYTES: usize = 32 * 1024 * 1024;
 

@@ -4,9 +4,7 @@ use std::collections::HashMap;
 use culprit_model::plan::{MAX_PLAN_BYTES, condition_count, fixed_filtered_guess};
 
 use culprit_model::plan::{NodeKind, PlanKind, PlanNode, PlanWarning, PortablePlan};
-use culprit_model::{
-    Error, PlanJoinKind, PlanPolicy, PlanRelationName, PlanTemporaryTableUse, Properties, Result, SqlIdent, t,
-};
+use culprit_model::{Error, PlanJoinKind, PlanRelationName, PlanTemporaryTableUse, Properties, Result, SqlIdent, t};
 use serde_json::{Map, Value};
 
 use super::{
@@ -26,7 +24,12 @@ pub(crate) fn read_mysql_fixture(
     statement: Option<&str>,
     schema: Option<&str>,
 ) -> Result<PortablePlan> {
-    parse_in(json, kind, statement, schema, fixture_policy())
+    let mut plan = parse_in(json, kind, statement, schema, fixture_policy())?;
+    if plan.kind == PlanKind::Actual {
+        plan.root.flag_misestimates();
+    }
+    plan.compute_self_costs();
+    Ok(plan)
 }
 
 /// Parse EXPLAIN JSON. `schema` is the session's default database, used for unqualified tables; `statement` lets table
@@ -114,7 +117,7 @@ impl Context {
     }
 
     /// Native table names can be aliases. Internal steps have no catalog relation.
-    fn table(&self, node: &mut PlanNode, name: &str, index: Option<String>) {
+    pub(super) fn table(&self, node: &mut PlanNode, name: &str, index: Option<String>) {
         node.index = index;
         if name.is_empty() || name.starts_with('<') {
             return;
@@ -146,6 +149,7 @@ pub(crate) fn new_node(id: &mut u32, op: &str, kind: NodeKind) -> PlanNode {
     let node = PlanNode {
         facts: Default::default(),
         id: *id,
+        names: Default::default(),
         op: op.to_string(),
         kind,
         detail: None,

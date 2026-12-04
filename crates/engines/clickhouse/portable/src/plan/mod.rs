@@ -60,7 +60,7 @@ impl culprit_model::plan::PlanCodec for ClickHouseJson {
         raw: &str,
         policy: &'static culprit_model::PlanPolicy,
     ) -> culprit_model::Result<Option<String>> {
-        Ok(Some(culprit_model::plan::redact_json_plan(raw, policy.grammar())))
+        Ok(culprit_model::plan::redact_json_plan(raw, policy.grammar()))
     }
 }
 

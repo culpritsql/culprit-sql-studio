@@ -2,8 +2,9 @@
 //! distinguish a TVP from a typed local variable; `@` and ParameterDataType therefore never establish either kind.
 //! Native schema: https://schemas.microsoft.com/sqlserver/2004/07/showplan/sql2019/showplanxml.xsd
 
+use culprit_model::Result;
 use culprit_model::plan::{
-    PlanNode, Result,
+    PlanNode,
     plan_facts::{RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance},
 };
 use roxmltree::Node;

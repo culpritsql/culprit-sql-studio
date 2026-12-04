@@ -13,6 +13,7 @@ pub const CLICKHOUSE_MAX_PLAN_NODES: u32 = 4096;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[engine_owners(api = culprit_model)]
 pub struct ClickHouseOperatorShape {
     #[ts(type = "string")]
     pub fingerprint: Digest,
@@ -32,7 +33,7 @@ impl ClickHouseOperatorShape {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[engine_owners(fixed = crate::ID)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct ClickHousePlanFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

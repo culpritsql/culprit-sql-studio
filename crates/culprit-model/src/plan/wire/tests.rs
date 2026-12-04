@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 use crate::{EngineRefusal, PlanNodeNames, Properties, plan::NoNativePlanFacts};
 
-const OWNER: EngineId = EngineId::from_static("test-engine");
+static OWNER: EngineId = EngineId::from_static("test-engine");
 const OTHER: EngineId = EngineId::from_static("excluded-engine");
 type TestPlan = PlanWire<NoNativePlanFacts>;
 
@@ -41,7 +41,7 @@ fn fixture(depth: usize) -> PortablePlan {
         root = PlanNode { children: vec![root], ..parent };
     }
     PortablePlan {
-        engine: OWNER,
+        engine: OWNER.clone(),
         kind: PlanKind::Estimated,
         statement: None,
         total_cost: 0.0,
@@ -152,5 +152,18 @@ fn validation_and_owner_hooks_run_with_no_companion() {
     let admission = Admission(Cell::new(0));
     let refusal = PlanWire::<Claims>::decode_wire(&bytes, &admission, Some(&OWNER)).unwrap_err();
     assert_eq!(refusal.hint.as_deref(), Some(OTHER.as_str()));
+    assert_eq!(admission.0.get(), 2);
+}
+
+#[test]
+fn wire_encoders_round_trip_a_saved_plan_without_using_the_import_depth_limit() {
+    let plan = TestPlan::new(fixture(MAX_PLAN_DEPTH + 1)).unwrap();
+    let encoded = plan.encode_wire().unwrap();
+    let pretty = plan.encode_wire_pretty().unwrap();
+    let admission = Admission(Cell::new(0));
+    for input in [&encoded, &pretty.into_bytes()] {
+        let decoded = TestPlan::decode_wire(input, &admission, Some(&OWNER)).unwrap();
+        assert_eq!(decoded.encode_wire().unwrap(), encoded);
+    }
     assert_eq!(admission.0.get(), 2);
 }

@@ -11,6 +11,7 @@ pub const MAX_PLAN_PARAMETER_USES: usize = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanParameterValueState {
     /// The native attribute was observed, not that its literal is retained or describes every execution.
     Recorded,
@@ -23,6 +24,7 @@ pub enum PlanParameterValueState {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanParameterComparison {
     /// Exact equality of the original, decoded native attribute text, not SQL value equivalence.
     SameRepresentation,
@@ -33,6 +35,7 @@ pub enum PlanParameterComparison {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanParameterIssue {
     DuplicateName,
     InvalidMetadata,
@@ -50,12 +53,14 @@ pub enum PlanParameterIssue {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanParameterUseKind {
     /// One native equality seek key whose only range expression is this parameter.
     EqualitySeek,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanParameterUse {
     pub parameter_index: u16,
     pub node_id: u32,
@@ -63,6 +68,7 @@ pub struct PlanParameterUse {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanParameter {
     pub name: Option<String>,
     pub data_type: Option<String>,
@@ -96,6 +102,7 @@ impl PlanParameter {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[engine_owners(validate = Self::validate_admission)]
 pub struct PlanParameterContext {
     /// The selected actual statement's native cache-use verdict, not a cache lifetime/count inference.

@@ -20,6 +20,7 @@ pub const PLAN_FOCUS_CHECKS: &[&str] = &[
 ];
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -43,6 +44,7 @@ pub struct PlanView {
 
 /// Words for the separately timed catalog context; the native bounded metadata stays on PlanFacts once.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanCurrentTypeSchemaView {
     pub title: String,
     pub summary: String,
@@ -50,12 +52,14 @@ pub struct PlanCurrentTypeSchemaView {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanMeasurementRef {
     pub query_id: String,
     pub plan_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanOperatorView {
     pub id: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,12 +86,14 @@ pub struct PlanOperatorView {
 
 /// One operator's native page-server counters, formatted once without a statement-wide sum or cost verdict.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanPageServerIoView {
     pub metrics: Vec<crate::Metric>,
     pub limitations: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanInsightShare {
     pub rule: crate::PlanRuleId,
     pub nodes: Vec<u32>,

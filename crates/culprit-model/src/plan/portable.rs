@@ -8,6 +8,7 @@ use crate::{EngineId, PlanJoinKind, PlanNodeNames, PlanRelationName, PlanRuleId,
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanKind {
     /// The server recorded a physical plan for a request without proving that its steps executed.
     Compiled,
@@ -19,6 +20,7 @@ pub enum PlanKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum NodeKind {
     Scan,
     Seek,
@@ -36,6 +38,7 @@ pub enum NodeKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanWarning {
     ImplicitConversion,
     Spill,
@@ -75,6 +78,7 @@ impl PlanWarning {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanNode {
     pub id: u32,
     #[serde(default, skip_serializing_if = "PlanNodeNames::is_empty")]
@@ -222,7 +226,7 @@ impl PlanNode {
             && let Some(filtered) = self.facts().estimated_filtered_percent.and_then(super::facts::percentage)
         {
             let conditions = self.predicate.as_deref().map_or(1, condition_count);
-            return (!mysql_guessed_filtered(filtered, conditions)).then_some((filtered / 100.0).clamp(0.0, 1.0));
+            return (!fixed_filtered_guess(filtered, conditions)).then_some((filtered / 100.0).clamp(0.0, 1.0));
         }
         if self.act_rows.is_none() && self.facts().estimated_rows_unavailable {
             return None;
@@ -362,6 +366,7 @@ impl PlanNode {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum Guess {
     /// The step, or a step below it, was planned on the guess: the rows it works on are the guess.
     Rows,
@@ -370,6 +375,7 @@ pub enum Guess {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct PlanIndexHint {
     pub target: Option<PlanRelationName>,
@@ -380,6 +386,7 @@ pub struct PlanIndexHint {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PortablePlan {
     pub engine: EngineId,
     pub kind: PlanKind,
@@ -598,6 +605,7 @@ impl PortablePlan {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum InsightArea {
     /// An index would fix it.
     Index,
@@ -614,6 +622,7 @@ pub enum InsightArea {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanInsight {
     /// Stable rule id, e.g. `key-lookups`.
     pub rule: PlanRuleId,
@@ -651,6 +660,7 @@ pub struct PlanInsight {
 /// Insights for one plan plus what this plan can't tell (an estimated plan has no actual rows; MySQL keeps no memory
 /// grants), shown next to an empty list so "nothing found" is honest.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanInsights {
     pub items: Vec<PlanInsight>,
     pub note: Option<String>,

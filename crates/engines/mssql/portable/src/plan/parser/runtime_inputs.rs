@@ -2,10 +2,10 @@
 use std::collections::BTreeSet;
 
 use culprit_model::plan::{PlanKind, PlanNode, PortablePlan};
-use culprit_model::plan_facts::{PlanParameterIssue as Issue, PlanParameterValueState as State};
+use culprit_model::plan_facts::{MAX_PLAN_PARAMETERS, PlanParameterIssue as Issue, PlanParameterValueState as State};
 use roxmltree::{Document, Node};
 
-use super::parameters::{integers, read, uses, value_state};
+use super::parameters::{integers, parameter_name, read, uses, value_state};
 use super::{
     LocalName, MssqlPlanFacts, StatementSelection, children, query_plan_of, read_statement, select_native_statement,
 };
@@ -202,9 +202,6 @@ fn runtime_parameters<'a, 'input>(query_plan: Node<'a, 'input>) -> Option<Vec<(&
     }
     (!parameters.is_empty() && parameters.len() == context.parameters.len()).then_some(parameters)
 }
-
-#[cfg(test)]
-mod tests;
 
 #[cfg(test)]
 mod tests;

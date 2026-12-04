@@ -100,7 +100,7 @@ impl<'a> ConversionEvidence<'a> {
     }
 }
 
-pub fn conversion_evidence(plan: &PortablePlan, policy: &'static PlanPolicy) -> Option<ConversionEvidence<'_>> {
+pub fn conversion_evidence<'a>(plan: &'a PortablePlan, policy: &'static PlanPolicy) -> Option<ConversionEvidence<'a>> {
     if plan.engine != crate::ID || *policy.id != crate::ID {
         return None;
     }

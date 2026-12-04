@@ -29,12 +29,12 @@ pub use inspect::{
     isolated_counter_update_for_grammar, limit_count_for_grammar, offset_count_for_grammar, table_aliases_for_grammar,
     tables_in_for_grammar,
 };
-pub(crate) use lexer::{DoubleQuote, readings_for_grammar, strip_outer_parens};
 pub use lexer::{
     LexError, balanced_parens, block_comment_end, block_comments_for_grammar, block_comments_in_prefix_for_grammar,
     clean_identifier, dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end, identifier_parts, line_end,
     opaque_identifier_spans, quoted_end, skip_quoted_bytes, split_top_level_and, unquote_identifier,
 };
+pub(crate) use lexer::{readings_for_grammar, strip_outer_parens};
 #[cfg(feature = "telemetry")]
 pub use maintenance::maintenance_statement_for_grammar;
 pub use mssql::*;

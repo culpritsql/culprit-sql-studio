@@ -8,7 +8,7 @@
 //! pages. A running statement's `SHOW ANALYZE` has the same members, counted so far.
 
 use culprit_model::plan::{NodeKind, NodeRuntime, PlanFacts, PlanKind, PlanNode, PlanWarning, PortablePlan};
-use culprit_model::{PlanPolicy, PlanTemporaryTableUse, Properties, Result, t};
+use culprit_model::{PlanTemporaryTableUse, Properties, Result, t};
 use serde_json::{Map, Value};
 
 use super::json::{

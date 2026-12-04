@@ -4,8 +4,12 @@ use crate::{dialect::lexical::skip_quoted_bytes, error_detail::LexError};
 
 pub use crate::dialect::lexical::clean_identifier;
 
+mod inspect;
+pub mod lexer;
 mod redact;
 pub mod scanner;
+
+pub use inspect::{identifier_without_escapes, table_aliases_for_grammar, tables_in_for_grammar};
 
 pub use redact::*;
 
@@ -68,7 +72,7 @@ pub fn balanced_parens(text: &str) -> &str {
 }
 
 /// Strip outer balanced parentheses and surrounding whitespace: `((a = 1))` → `a = 1`.
-pub(crate) fn strip_outer_parens(mut text: &str) -> &str {
+pub fn strip_outer_parens(mut text: &str) -> &str {
     loop {
         let s = text.trim();
         if s.starts_with('(') && s.ends_with(')') && balanced_parens(&s[1..]).len() == s.len() - 2 {

@@ -20,6 +20,7 @@ mod scan_completion;
 pub use scan_completion::{MAX_PLAN_SCAN_THREADS, PlanScanCompletion, PlanScanThread};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct PlanFacts {
     /// The single original request whose terminal record supplied this plan.
@@ -103,8 +104,8 @@ pub struct PlanFacts {
     #[ts(as = "Option<f64>")]
     pub jit_time_ms: Option<f64>,
     #[serde(default, with = "trigger_measurements")]
-    #[ts(as = "Vec<super::TriggerTiming>")]
-    pub trigger_timings: Vec<super::TriggerTiming>,
+    #[ts(as = "Vec<crate::plan::TriggerTiming>")]
+    pub trigger_timings: Vec<crate::plan::TriggerTiming>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallelism_blocker: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -151,6 +152,7 @@ pub struct PlanFacts {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum ExecutionProtection {
     ReadOnlyTransaction,
     RolledBackTransaction,
@@ -158,9 +160,10 @@ pub enum ExecutionProtection {
 
 /// A temporary intermediate result explicitly identified by the selected native plan. This records its
 /// operation, never storage placement, allocation size, spill duration or a memory-limit cause.
-pub use culprit_model::PlanTemporaryTableUse;
+pub use crate::PlanTemporaryTableUse;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct PlanNodeFacts {
     /// A native index spool established by the plan reader. The portable spool kind alone cannot establish this.
@@ -352,6 +355,7 @@ pub struct PlanNodeFacts {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanIndexSpool {
     Eager,
 }
@@ -359,6 +363,7 @@ pub enum PlanIndexSpool {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanParentRelationship {
     Outer,
     Inner,
@@ -383,6 +388,7 @@ impl PlanParentRelationship {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanExecutionMode {
     Row,
     Batch,
@@ -488,14 +494,14 @@ mod trigger_measurements {
         time_ms: Option<f64>,
         calls: Option<f64>,
     }
-    pub fn serialize<S: serde::Serializer>(value: &[super::TriggerTiming], s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: serde::Serializer>(value: &[crate::plan::TriggerTiming], s: S) -> Result<S::Ok, S::Error> {
         value.serialize(s)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<super::TriggerTiming>, D::Error> {
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<crate::plan::TriggerTiming>, D::Error> {
         Ok(Vec::<Input>::deserialize(d)?
             .into_iter()
             .filter_map(|t| {
-                Some(super::TriggerTiming {
+                Some(crate::plan::TriggerTiming {
                     name: t.name,
                     relation: t.relation,
                     time_ms: t.time_ms.and_then(nonnegative)?,
@@ -507,6 +513,7 @@ mod trigger_measurements {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanIndexColumns {
     pub name: String,
     pub columns: Vec<String>,
@@ -517,6 +524,7 @@ pub struct PlanIndexColumns {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanAutomaticIndex {
     pub table: String,
     pub columns: Vec<String>,
@@ -539,6 +547,7 @@ impl PlanAutomaticIndex {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanConversionIssue {
     SeekPlan,
     CardinalityEstimate,
@@ -561,6 +570,7 @@ impl PlanConversionIssue {
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanConversion {
     pub issue: PlanConversionIssue,
     pub expression: String,
@@ -571,6 +581,7 @@ impl PlanConversion {
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct PlanChangedColumn {
     pub schema: Option<crate::SqlIdent>,
@@ -586,6 +597,7 @@ fn is_false(value: &bool) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanSampleSource {
     Digest,
     History,

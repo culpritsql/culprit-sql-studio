@@ -51,7 +51,7 @@ pub struct YugabytePlanFacts {
 
 impl NativePlanFacts for YugabytePlanFacts {
     fn owner(&self) -> &'static EngineId {
-        &crate::ID
+        crate::PLAN_POLICY.id
     }
 
     fn is_empty(&self) -> bool {

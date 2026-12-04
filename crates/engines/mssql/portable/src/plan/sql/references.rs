@@ -229,7 +229,8 @@ fn identifier(token: &Token<'_>) -> Option<String> {
         Token::Quoted(name, delimiter) => {
             let close = char::from(*delimiter);
             let open = if *delimiter == b']' { '[' } else { close };
-            Some(crate::sql::lexer::clean_identifier(&format!("{open}{name}{close}"))).filter(|name| !name.is_empty())
+            Some(culprit_model::sql::lexer::clean_identifier(&format!("{open}{name}{close}")))
+                .filter(|name| !name.is_empty())
         }
         _ => None,
     }

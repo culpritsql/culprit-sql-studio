@@ -9,6 +9,7 @@ pub type Properties = BTreeMap<String, String>;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum Severity {
     Low,
     Medium,
@@ -18,6 +19,7 @@ pub enum Severity {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum Unit {
     Ms,
     Count,
@@ -30,6 +32,7 @@ pub enum Unit {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct Metric {
     pub label: String,
     pub value: f64,
@@ -75,6 +78,7 @@ impl Metric {
 
 /// A span of time, UTC ISO 8601, as the source could actually measure it (snapped to Query Store intervals or scans).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct Period {
     pub start: String,
     pub end: String,
@@ -92,6 +96,7 @@ impl Period {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum PlanTemporaryTableUse {
     Grouping,
     DuplicateRemoval,

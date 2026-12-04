@@ -8,6 +8,7 @@ use ts_rs::TS;
 use crate::{Error, Result, t};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlanRelationKind {
     Table,
@@ -16,6 +17,7 @@ pub enum PlanRelationKind {
 
 /// One decoded component. Delimiters in its value are literal characters.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
 pub struct SqlIdent(String);
@@ -55,6 +57,7 @@ impl std::fmt::Display for SqlIdent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct PlanRelationName {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -67,6 +70,7 @@ pub struct PlanRelationName {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct PlanNodeNames {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,6 +95,7 @@ impl PlanNodeNames {
 
 /// A saved rule key for presentation. The registry owns executable rule decisions.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(try_from = "String", into = "String")]
 #[ts(rename = "PlanRule", type = "PlanRule")]
 pub struct PlanRuleId(Cow<'static, str>);
@@ -197,6 +202,7 @@ impl PortablePlanRule {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlanJoinKind {
     Inner,
@@ -208,6 +214,7 @@ pub enum PlanJoinKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlanBitmapOperation {
     And,

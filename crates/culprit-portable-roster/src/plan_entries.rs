@@ -5,7 +5,7 @@ use culprit_clickhouse_portable as owner_clickhouse;
 use culprit_model::plan::{
     CodecRegistration, NativePlanFacts, PlanContributions, PlanRegistration, PlanWire, PortablePlan,
 };
-use culprit_model::{EngineId, PlanPolicy, Result};
+use culprit_model::{EngineId, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result};
 use culprit_mssql_portable as owner_mssql;
 use culprit_mysql_portable as owner_mysql;
 use culprit_postgres_portable as owner_postgres;
@@ -35,14 +35,16 @@ impl AnyNativePlan {
 
     pub fn owner(&self) -> &'static EngineId {
         match self {
-            Self::Mssql(_) => &owner_mssql::ID,
-            Self::Yugabyte(_) => &owner_yugabyte::ID,
-            Self::ClickHouse(_) => &owner_clickhouse::ID,
+            Self::Mssql(_) => owner_mssql::PLAN_POLICY.id,
+            Self::Yugabyte(_) => owner_yugabyte::PLAN_POLICY.id,
+            Self::ClickHouse(_) => owner_clickhouse::PLAN_POLICY.id,
         }
     }
 }
 
 impl NativePlanFacts for AnyNativePlan {
+    const WIRE_TAGGED: bool = true;
+
     fn owner(&self) -> &'static EngineId {
         self.owner()
     }
@@ -77,6 +79,14 @@ impl NativePlanFacts for AnyNativePlan {
             Self::Yugabyte(facts) => facts.redact(plan, policy),
             Self::ClickHouse(facts) => facts.redact(plan, policy),
         }
+    }
+
+    fn validate_portable(plan: &PortablePlan) -> Result<()> {
+        super::plan_lift::validate_portable(plan)
+    }
+
+    fn claim_portable_owners(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+        super::plan_lift::claim_portable_owners(plan, visitor)
     }
 }
 

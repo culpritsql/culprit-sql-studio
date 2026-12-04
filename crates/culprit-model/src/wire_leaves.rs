@@ -24,6 +24,7 @@ pub fn parse_utc_instant(value: &str) -> Result<DateTime<Utc>> {
 
 /// RFC 3339 at supported precision. Preserve the observed spelling on the wire.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
 pub struct UtcInstant(String);
@@ -62,6 +63,7 @@ impl From<UtcInstant> for String {
 
 /// Canonical lowercase SHA-256 identifier.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
 pub struct Digest(String);

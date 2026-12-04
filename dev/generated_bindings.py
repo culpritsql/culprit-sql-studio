@@ -8,19 +8,19 @@ ROOT = Path(__file__).resolve().parents[1]
 ROSTER = frozenset({"Engine.ts", "SqlSyntax.ts", "DatabaseProduct.ts", "engines.json",
                     "Plan.ts", "AnyNativePlan.ts", "PlanRule.ts", "PlanFormat.ts"})
 PLAN_MODEL = frozenset(name + ".ts" for name in """
-    Severity Unit Metric Period UtcInstant Digest SqlIdent PlanRelationKind PlanRelationName
+    Severity Unit Metric Period UtcInstant SqlIdent PlanRelationKind PlanRelationName
     PlanNodeNames PlanTemporaryTableUse PlanJoinKind PlanBitmapOperation PortablePlan
     ActualSummary ActivityClient Deadlock DeadlockFix DeadlockFixKind DeadlockPattern DeadlockProcess
-    DeadlockResource DefinitionPayload ExecutionProtection ExportFile ExportFormat ExportNote ExportOptions
+    DeadlockReport DeadlockResource DefinitionPayload ExecutionProtection ExportFile ExportFormat ExportNote ExportOptions
     Guess InsightArea LockHolder NativeLogIssue NativeLogLimits NativeLogProblem NodeKind NodeRuntime
     PayloadUnavailable PlanAccessRows PlanAutomaticIndex PlanChangedColumn PlanConversion PlanConversionIssue
     PlanCurrentTypeSchemaView PlanExecutionMode PlanFacts PlanIndexColumns PlanIndexHint PlanIndexSpool
     PlanInsight PlanInsightShare PlanInsights PlanKind PlanMeasurementRef PlanMemoryGrantFeedback
     PlanMemoryGrantFeedbackIssue PlanMemoryGrantFeedbackState PlanNode PlanNodeFacts PlanOperatorView
     PlanPageServerIoView PlanParameter PlanParameterComparison PlanParameterContext PlanParameterIssue
-    PlanParameterUse PlanParameterUseKind PlanParameterValueState PlanParentRelationship PlanSampleSource
+    PlanParameterUse PlanParameterUseKind PlanParameterValueState PlanParentRelationship PlanSample PlanSampleSource
     PlanScanCompletion PlanScanThread PlanView PlanWarning RelationalInput RelationalInputKind
-    RelationalInputProvenance StatisticsInfo TriggerTiming WorkerSkew
+    RelationalInputProvenance TriggerTiming WorkerSkew
 """.split())
 PLANS = frozenset(name + ".ts" for name in """
     ChangeKind CompareContext HypotheticalIndexVerification NodeMatch PlanChange PlanDiff PlanRegion Scenario ScenarioKind

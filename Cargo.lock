@@ -1125,6 +1125,9 @@ name = "culprit-clickhouse-portable"
 version = "0.6.5"
 dependencies = [
  "culprit-model",
+ "serde",
+ "serde_json",
+ "ts-rs",
 ]
 
 [[package]]
@@ -1190,6 +1193,7 @@ dependencies = [
  "chrono",
  "culprit-clickhouse-portable",
  "culprit-model",
+ "culprit-mssql",
  "culprit-mssql-portable",
  "culprit-mysql-portable",
  "culprit-portable-roster",
@@ -1199,7 +1203,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "stacker",
  "ts-rs",
  "zeroize",
 ]
@@ -1260,6 +1263,8 @@ dependencies = [
  "icu_locale_core",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "stacker",
  "thiserror 2.0.21",
  "ts-rs",
 ]
@@ -1272,7 +1277,12 @@ version = "0.6.5"
 name = "culprit-mssql-portable"
 version = "0.6.5"
 dependencies = [
+ "chrono",
  "culprit-model",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "ts-rs",
 ]
 
 [[package]]
@@ -1305,6 +1315,8 @@ name = "culprit-mysql-portable"
 version = "0.6.5"
 dependencies = [
  "culprit-model",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1474,6 +1486,7 @@ name = "culprit-postgres-family-portable"
 version = "0.6.5"
 dependencies = [
  "culprit-model",
+ "serde_json",
 ]
 
 [[package]]
@@ -1482,6 +1495,7 @@ version = "0.6.5"
 dependencies = [
  "culprit-model",
  "culprit-postgres-family-portable",
+ "serde_json",
 ]
 
 [[package]]
@@ -1538,6 +1552,7 @@ name = "culprit-sqlite-portable"
 version = "0.6.5"
 dependencies = [
  "culprit-model",
+ "serde_json",
 ]
 
 [[package]]
@@ -1641,7 +1656,6 @@ dependencies = [
 name = "culprit-wasm"
 version = "0.6.5"
 dependencies = [
- "culprit-core",
  "culprit-model",
  "culprit-plans",
  "culprit-portable-roster",
@@ -1713,6 +1727,9 @@ dependencies = [
  "chrono",
  "culprit-model",
  "culprit-postgres-family-portable",
+ "serde",
+ "serde_json",
+ "ts-rs",
 ]
 
 [[package]]

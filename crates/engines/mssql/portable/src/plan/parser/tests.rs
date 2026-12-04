@@ -381,7 +381,7 @@ fn grant_wait_plan(grant: &str) -> OwnerPlan {
           </StmtSimple>
         </Statements></Batch></BatchSequence></ShowPlanXML>"#,
     );
-    parse_native_statement(&xml, Some("0x01")).unwrap()
+    parse_statement(&xml, Some("0x01")).unwrap()
 }
 
 #[test]
@@ -431,16 +431,18 @@ fn the_owner_hook_uses_the_admitted_plan_and_refuses_a_foreign_plan() {
     use crate::plan::{MssqlPlanRule, PLAN_HOOKS};
     use culprit_model::plan::{ContributionInput, PlanViewContext};
 
-    let plan = parse(ESTIMATED).unwrap();
     let context = PlanViewContext { measurement: None, runs: None, insights: None };
-    let mut insights = Vec::new();
     let hook = PLAN_HOOKS.unwrap().insights;
-    hook(
-        ContributionInput { plan: plan.portable(), policy: &crate::PLAN_POLICY, context: &context },
-        plan.native(),
-        &mut insights,
-    )
-    .unwrap();
+    let estimate = parse(ESTIMATED).unwrap();
+    let input = |plan| ContributionInput { plan, policy: &crate::PLAN_POLICY, context: &context };
+    let mut insights = Vec::new();
+    // The existing lookup would propose the same keys, suppressing the duplicate hint.
+    hook(input(estimate.portable()), estimate.native(), &mut insights).unwrap();
+    assert!(!insights.iter().any(|row| row.rule == MssqlPlanRule::MissingIndexHint.id()));
+
+    let plan = parse(&ESTIMATED.replace("Lookup=\"1\"", "Lookup=\"0\"")).unwrap();
+    insights.clear();
+    hook(input(plan.portable()), plan.native(), &mut insights).unwrap();
     let hint = insights.iter().find(|row| row.rule == MssqlPlanRule::MissingIndexHint.id()).unwrap();
     assert!(hint.fix_sql.as_deref().is_some_and(|sql| sql.contains("[CustomerId]")));
 

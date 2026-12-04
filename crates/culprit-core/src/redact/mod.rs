@@ -47,7 +47,6 @@ pub(crate) use plan::redact_mssql_parameter_context;
 #[cfg(feature = "telemetry")]
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
-pub(crate) use sql::redact_sql_with_grammar;
 pub use sql::{redact_prose_for_grammar, strip_database};
 pub use sql::{
     redact_prose_in_mode_for_grammar, redact_sql_for_grammar, redact_sql_in_mode_for_grammar,

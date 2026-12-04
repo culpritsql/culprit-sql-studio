@@ -10,7 +10,8 @@ use culprit_model::plan_facts::MAX_PLAN_SCAN_THREADS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 #[engine_owners(context = super::mssql_owner)]
 pub enum PlanPageServerMetric {
     Reads,
@@ -25,7 +26,8 @@ impl PlanPageServerMetric {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 #[engine_owners(context = super::mssql_owner)]
 pub enum PlanPageServerIoIssue {
     MissingCounter { metric: PlanPageServerMetric },
@@ -51,7 +53,8 @@ impl PlanPageServerIoIssue {
 /// These counters have no independently established UTC interval, reset marker or execution-group identity.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 #[engine_owners(fixed = crate::ID)]
 pub struct PlanPageServerIo {
     /// Runtime rows retained up to the existing thread policy. ThreadLimit means the population is incomplete.

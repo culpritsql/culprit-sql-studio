@@ -27,7 +27,8 @@ pub const MSSQL_DATABASE_EVENTS_SOURCE: &str = "mssql-database-events";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "event", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum MssqlExtendedEventKind {
     /// An attention can be a client cancel or timeout. The event alone cannot distinguish them.
     Attention {
@@ -49,7 +50,8 @@ pub enum MssqlExtendedEventKind {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 #[engine_owners(fixed = crate::ID)]
 pub struct MssqlExtendedEventObservation {
     pub position: u32,
@@ -128,7 +130,8 @@ fn native_int(value: &str) -> bool {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct ImportedEventLocation {
     /// Zero-based position in `evidence.observations` within this supplied artifact.
     pub position: u32,
@@ -142,7 +145,8 @@ pub struct ImportedEventLocation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct ImportedEventDeadlock {
     /// Position in this artifact only; graph IDs do not prove a distinct native occurrence across imports.
     pub position: u32,
@@ -152,7 +156,8 @@ pub struct ImportedEventDeadlock {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum ExtendedEventsFormat {
     Xel,
     Xml,
@@ -162,7 +167,8 @@ pub enum ExtendedEventsFormat {
 /// Captured metadata, client labels, and statements are contextual; they establish neither database ownership nor complete history.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 #[engine_owners(fixed = crate::ID)]
 pub struct ExtendedEventsBatch {
     pub format: ExtendedEventsFormat,

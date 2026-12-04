@@ -51,7 +51,9 @@ fn original_native_attributes_remain_exact_independent_pages_on_the_selected_ope
     assert_eq!(native.read_aheads.as_deref(), Some("7"));
     assert_eq!(native.lob_reads.as_deref(), Some("10"));
     assert_eq!(native.lob_read_aheads.as_deref(), Some("0"));
-    assert!(actual.root.runtime.is_none(), "remote pages do not become generic disk I/O");
+    let runtime = actual.root.runtime.as_ref().unwrap();
+    assert_eq!(runtime.thread_rows, [10.0, 10.0]);
+    assert_eq!((runtime.logical_reads, runtime.physical_reads), (None, None), "remote pages are independent");
     let summary = actual_summary_for(&actual, Vec::new).unwrap();
     assert_eq!(summary.logical_reads, None);
     assert_eq!(summary.physical_reads, None);

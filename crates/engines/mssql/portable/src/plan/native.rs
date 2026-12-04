@@ -9,7 +9,8 @@ use ts_rs::TS;
 
 use super::{MssqlCurrentTypeSchema, PlanPageServerIo, invalid_data};
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(fixed = crate::ID)]
 #[ts(export)]
@@ -32,7 +33,7 @@ impl NativePlanFacts for MssqlPlanFacts {
     }
 
     fn owner(&self) -> &'static EngineId {
-        &crate::ID
+        crate::PLAN_POLICY.id
     }
 
     fn is_empty(&self) -> bool {

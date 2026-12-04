@@ -26,7 +26,7 @@ fn node_keys_are_canonical_and_duplicate_inputs_cannot_overwrite_measurements() 
     }
     let facts: YugabytePlanFacts = serde_json::from_str(r#"{"nodes":{"12":{},"2":{"rows_scanned":0}}}"#).unwrap();
     let wire = serde_json::to_string(&facts).unwrap();
-    assert!(wire.find(""2"").unwrap() < wire.find(""12"").unwrap());
+    assert!(wire.find(r#""2""#).unwrap() < wire.find(r#""12""#).unwrap());
     assert_eq!(facts.nodes[&2].rows_scanned, Some(0.0));
 }
 
