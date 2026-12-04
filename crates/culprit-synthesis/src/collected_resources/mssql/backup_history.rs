@@ -1,6 +1,7 @@
 //! Original database backup metadata enters one canonical interpretation without consulting recovery media.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedBackupHistoryAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn backup_history(capture: &EvidenceCapture) -> Result<CollectedBackupHistoryAnalysis> {

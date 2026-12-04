@@ -102,20 +102,20 @@ impl PendingRanges {
         }
         self.0.retain(|_, entry| entry.publication_pending || entry.diagnostic_input.is_some());
     }
-    pub fn observe(
+    pub fn observe<D: super::range::RangeDomain>(
         &mut self,
         order: u64,
-        manifest: &super::evidence::RangeManifest,
+        manifest: &super::range::RangeManifest<D>,
         diagnostic_eligible: bool,
+        completed_parent: Option<&culprit_protocol::DiagnosticCaptureRef>,
     ) -> Result<()> {
-        use culprit_core::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, SourceObservation};
         use culprit_protocol::DiagnosticCaptureRef;
         self.insert(order, &manifest.range_id)?;
         if diagnostic_eligible {
             let input = DiagnosticCaptureRef {
                 capture: manifest.capture.clone(),
                 manifest_sha256: manifest.capture_manifest_sha256.clone(),
-                source_scope_id: manifest.source.captured_range()?.scope_id,
+                source_scope_id: D::captured_range(&manifest.source)?.scope_id,
             };
             self.0
                 .get_mut(&order)
@@ -124,11 +124,9 @@ impl PendingRanges {
                 })?
                 .diagnostic_input = Some(input);
         }
-        if let SourceObservation::Diagnostics(description) = &manifest.source.observation
-            && description.controller_version == DIAGNOSTIC_CONTROLLER_VERSION
-        {
+        if let Some(parent) = completed_parent {
             for pending in self.0.values_mut() {
-                if pending.diagnostic_input.as_ref() == Some(&description.parent) {
+                if pending.diagnostic_input.as_ref() == Some(parent) {
                     pending.diagnostic_input = None;
                 }
             }

@@ -2,10 +2,9 @@
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::blocking::{MetadataQueueIssue, MetadataQueueStatus};
-use culprit_evidence::analytical::{
-    evidence::EvidenceFamily,
-    test_support::{self, MetadataQueueCase},
-};
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::MetadataQueueCase;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
 
 #[tokio::test]
 async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_callers_and_original_refs() {

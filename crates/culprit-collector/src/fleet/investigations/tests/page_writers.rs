@@ -6,10 +6,10 @@ use super::{
 use crate::diagnostics::drain_pending;
 use crate::fleet::journal::FocusedStage;
 use crate::fleet::scheduler::Outcome;
+use culprit_core::evidence::test_support::PageWriterCase;
+use culprit_core::evidence::test_support::investigation_fixture;
+use culprit_core::evidence::test_support::page_writer_fixture;
 use culprit_core::telemetry::*;
-use culprit_evidence::analytical::test_support::PageWriterCase;
-use culprit_evidence::analytical::test_support::investigation_fixture;
-use culprit_evidence::analytical::test_support::page_writer_fixture;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(in crate::fleet::investigations) fn mapped_frame(focus: &ActivityWaitFocus) -> Frame {

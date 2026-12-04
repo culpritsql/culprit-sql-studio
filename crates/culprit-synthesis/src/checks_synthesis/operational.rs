@@ -1,15 +1,16 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, and Cleanup captures.
+use culprit_core::evidence::NativeProjection;
 mod mssql;
 use super::*;
 use crate::collected_evidence::catalogs::CatalogContext;
 use culprit_evidence::original_projection::OriginalProjection;
 
-pub(super) fn supports(original: &dyn OriginalProjection) -> bool {
+pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     crate::collected_evidence::supports_operational(original)
 }
 
 pub(super) fn findings(
-    primary: &dyn OriginalProjection,
+    primary: &dyn OriginalProjection<NativeProjection>,
     description: &DerivedDiagnosisDescription,
     pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &CatalogContext,
@@ -47,7 +48,7 @@ pub(super) fn findings(
 }
 
 fn references(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     finding: &Finding,
     native: Option<&dyn crate::collected_evidence::native_operations::OperationalProjection>,
 ) -> Result<Vec<DiagnosticEvidenceRef>> {

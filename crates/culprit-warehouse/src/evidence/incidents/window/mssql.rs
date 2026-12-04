@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::{
     WindowMemoryGrantKind, WindowMemoryGrantPoint, WindowTelemetry,
     telemetry::{MssqlDataset, SnapshotDataset},

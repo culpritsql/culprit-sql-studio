@@ -1,11 +1,11 @@
 //! Diagnostic recovery retains the entire working set and exact original receipt references, not one latest episode.
 use super::recovery::RecoveryStore;
+use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::RangeManifest;
+use culprit_core::evidence::RecoveryRecords;
 use culprit_core::telemetry::*;
-use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::evidence::range_id_for;
-use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
-use culprit_evidence::delivery::recovery::RecoveryRecords;
 use culprit_model::Result;
 use culprit_model::locate_error;
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,7 +60,7 @@ impl RecoveredDiagnosticEvidence {
 
 /// Resolve an artifact by exact receipt, including operational qualification evidence outside the work queue.
 pub async fn load_diagnostic_evidence(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     reference: &DiagnosticEvidenceRef,
 ) -> Result<RecoveredDiagnosticEvidence> {
     if !reference.is_valid() {
@@ -166,7 +166,10 @@ pub(super) fn validate_pending_input(
     }
     Ok(())
 }
-pub async fn load_diagnostic_input(store: &dyn RecoveryRead, range_id: &str) -> Result<RecoveredDiagnosticInput> {
+pub async fn load_diagnostic_input(
+    store: &dyn RecoveryRead<NativeRange>,
+    range_id: &str,
+) -> Result<RecoveredDiagnosticInput> {
     let range = culprit_evidence::delivery::recovery::reopen(store, range_id).await?;
     if !crate::outbox::diagnostic_manifest_eligible(
         &range.manifest().source,
@@ -196,7 +199,10 @@ pub async fn load_diagnostic_input(store: &dyn RecoveryRead, range_id: &str) -> 
     Ok(RecoveredDiagnosticInput { range, rows })
 }
 
-async fn input_body(store: &dyn RecoveryRead, manifest: &RangeManifest) -> Result<Vec<(u32, ExportedRecord)>> {
+async fn input_body(
+    store: &dyn RecoveryRead<NativeRange>,
+    manifest: &RangeManifest,
+) -> Result<Vec<(u32, ExportedRecord)>> {
     let focus = crate::outbox::source_read_result_focus(&manifest.source, manifest.investigation.as_ref())?;
     let (rows, references) = read_positions(store, manifest, None, focus).await?;
     if !references.coverage(true, Some(&manifest.source)).complete {
@@ -205,7 +211,7 @@ async fn input_body(store: &dyn RecoveryRead, manifest: &RangeManifest) -> Resul
     Ok(rows)
 }
 pub async fn load_diagnostic_checkpoint(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     head: &DiagnosticHead,
 ) -> Result<RecoveredDiagnosticCheckpoint> {
     head.validate()?;
@@ -216,7 +222,7 @@ pub async fn load_diagnostic_checkpoint(
     let checkpoint = read_checkpoint(store, range.manifest()).await?;
     if checkpoint.key()? != head.controller_key
         || checkpoint.input != head.parent
-        || checkpoint.target != head.target
+        || culprit_protocol::CollectionTarget::from(checkpoint.target.clone()) != head.target
         || checkpoint.controller_version != head.controller_version
     {
         return Err(locate_error!(invalid()));
@@ -246,7 +252,7 @@ fn input_rows(input: &RecoveredDiagnosticInput) -> Result<Vec<(DiagnosticEvidenc
 }
 
 async fn original_source_evidence<'a>(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
     originals: &'a mut BTreeMap<String, DiagnosticOriginalEvidence>,
 ) -> Result<&'a DiagnosticOriginalEvidence> {
@@ -276,7 +282,7 @@ async fn original_source_evidence<'a>(
 }
 
 async fn original_participant_id(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
     reference: &DiagnosticEvidenceRef,
     originals: &mut BTreeMap<String, DiagnosticOriginalEvidence>,
@@ -297,7 +303,7 @@ async fn original_participant_id(
 }
 
 async fn authenticate_report_participants(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
     episode: &DiagnosticEpisode,
     originals: &mut BTreeMap<String, DiagnosticOriginalEvidence>,
@@ -380,7 +386,7 @@ async fn authenticate_report_participants(
 }
 
 async fn authenticate_owned_report(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
     episode: &DiagnosticEpisode,
     authenticated: &mut BTreeSet<String>,
@@ -414,7 +420,7 @@ fn authorize_shared_owner(
 }
 
 async fn authenticate_investigation_intent(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     contract: &culprit_evidence::delivery::contract::Contract,
     intent: &DiagnosticInvestigationIntent,
     authenticated: &mut BTreeSet<String>,
@@ -463,7 +469,7 @@ async fn authenticate_investigation_intent(
 }
 
 async fn authenticate_page_writer_focus(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     contract: &culprit_evidence::delivery::contract::Contract,
     focus: &PageWaitWriterFocus,
 ) -> Result<Vec<DiagnosticEvidenceRef>> {
@@ -510,7 +516,10 @@ pub fn verify_reference(manifest: &RangeManifest, reference: &DiagnosticEvidence
     }
     Ok(())
 }
-async fn read_checkpoint(store: &dyn RecoveryRead, manifest: &RangeManifest) -> Result<DiagnosticCheckpoint> {
+async fn read_checkpoint(
+    store: &dyn RecoveryRead<NativeRange>,
+    manifest: &RangeManifest,
+) -> Result<DiagnosticCheckpoint> {
     let SourceObservation::Diagnostics(description) = &manifest.source.observation else {
         return Err(locate_error!(invalid()));
     };
@@ -535,7 +544,7 @@ async fn read_checkpoint(store: &dyn RecoveryRead, manifest: &RangeManifest) -> 
     Ok(checkpoint)
 }
 async fn read_rows(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
     only: Option<TelemetryStream>,
 ) -> Result<Vec<ExportedRecord>> {
@@ -546,7 +555,7 @@ async fn read_rows(
 /// Selection changes retained memory only. The same paid stream still verifies all original bytes, rows,
 /// source references and EOF before any selected native position becomes usable.
 async fn read_positions(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
     only: Option<TelemetryStream>,
     focus: Option<&SourceReadFocus>,

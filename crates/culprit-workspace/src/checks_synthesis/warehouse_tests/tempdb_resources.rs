@@ -4,6 +4,8 @@
 //! PVS/ADR retention vs tempdb data/log capacity vs XTP metadata memory vs shared PFS/GAM/SGAM,
 //! missing task generations, request reuse, and recovery before enrichment.
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{
     SourceOutcome, SourceState, TaskAllocationActivity, collected_analysis::EvidenceGapReason, source_id,
@@ -593,5 +595,5 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     let _ = TaskAllocationActivity::InternalObjects;
     let _ = EvidenceGapReason::MissingRows;
     let _ = reference(&shared_cap, 0);
-    let _: &dyn OriginalProjection = &shared_orig;
+    let _: &dyn OriginalProjection<NativeProjection> = &shared_orig;
 }

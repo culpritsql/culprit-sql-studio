@@ -3,17 +3,18 @@ use super::{
     EvidenceService, EvidenceSession,
     session::{MetadataAccounting, ReadFence, SessionUsage, add_metrics, deduct},
 };
+use culprit_core::evidence::EvidenceCaptureMetadata;
+use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_core::{telemetry::*, *};
-use culprit_evidence::{
-    analytical::evidence::{
-        EvidenceCaptureMetadata, EvidenceReadBudget, EvidenceReadMetrics, PublishedResourceClock,
-        PublishedResourceContent, PublishedResourceHint, PublishedResourceQuery, resource_namespace_id,
-    },
-    delivery::{
-        object_store::ObjectRecoveryReader,
-        recovery::{RecoveryRead, reopen},
-    },
-};
+use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
+use culprit_evidence::analytical::evidence::PublishedResourceClock;
+use culprit_evidence::analytical::evidence::PublishedResourceContent;
+use culprit_evidence::analytical::evidence::PublishedResourceHint;
+use culprit_evidence::analytical::evidence::PublishedResourceQuery;
+use culprit_evidence::analytical::evidence::resource_namespace_id;
+use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_evidence::delivery::recovery::reopen;
 use culprit_read::cancellation::CollectionCancellation;
 
 impl EvidenceService {
@@ -117,7 +118,12 @@ async fn discover(
             }
             Err(error) => return Err(error),
         };
-        if !hint.matches_original(&range)? || !content.accepts_source(&range.manifest().source) {
+        if !culprit_core::evidence::matches_resource_hint(&hint, &range)?
+            || !content.accepts_observation_kind(match &range.manifest().source.observation {
+                culprit_core::telemetry::SourceObservation::DerivedDiagnosis(_) => "derived-diagnosis",
+                _ => "",
+            })
+        {
             return Err(DeliveryProblem::Integrity.error());
         }
         let mut acquisition = request.selection.clone();
@@ -168,7 +174,7 @@ async fn discover(
 }
 fn project(
     hint: &PublishedResourceHint,
-    metadata: &culprit_evidence::analytical::evidence::EvidenceCaptureMetadata,
+    metadata: &culprit_core::evidence::EvidenceCaptureMetadata,
     namespace_id: &str,
 ) -> Result<PublishedDatabaseResource> {
     let source = metadata.source();

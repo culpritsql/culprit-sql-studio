@@ -7,8 +7,10 @@ use crate::delivery::file_store::FileRecoveryStore;
 use crate::delivery::recovery::*;
 use crate::delivery::sink::PublishedRange;
 use crate::outbox::DiagnosticInputState;
+use culprit_core::evidence::NativeRange;
+use culprit_core::evidence::RangeManifest;
+use culprit_core::evidence::{CommittedRange, RecoveryPage};
 use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::{ErrorCode, ErrorDetail};
@@ -211,7 +213,7 @@ impl RecoveryStore for RecoveryProbe {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::recovery::RecoveryRead for RecoveryProbe {
+impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for RecoveryProbe {
     fn id(&self) -> &str {
         self.store.id()
     }
@@ -241,7 +243,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for RecoveryProbe {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::mutations::RecoveryWrite for RecoveryProbe {
+impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for RecoveryProbe {
     async fn stage(&self, _: &PayloadObject, _: &Path) -> Result<StagedBatch> {
         panic!("analysis never stages recovery objects")
     }
@@ -373,7 +375,7 @@ impl ArchivedCost {
         .unwrap();
         let store = Arc::new(FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap());
         let owner = store.acquire().await.unwrap();
-        let proof = culprit_evidence::analytical::test_support::investigation_fixture();
+        let proof = culprit_core::evidence::test_support::investigation_fixture();
         let first = proof.record.record;
         let mut second = first.clone();
         let TelemetryRecord::Operational(observation) = &mut second else { panic!() };
@@ -500,7 +502,7 @@ async fn a_recovered_activity_parent_can_be_pinned_without_becoming_consumed_or_
     );
     assert_eq!(cold.harness.outbox.status(10, None).await.unwrap().captures, 0);
     let episode = &cold.checkpoint.episodes[0];
-    let mut intent = culprit_evidence::analytical::test_support::investigation_fixture().intent;
+    let mut intent = culprit_core::evidence::test_support::investigation_fixture().intent;
     intent.focus = cold.focus.clone().into();
     intent.episode_id = episode.id.clone();
     intent.episode_revision = episode.revision.clone();

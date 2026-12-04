@@ -3,18 +3,19 @@ use super::{
     EvidenceReadPermit, EvidenceService, EvidenceSession,
     session::{MetadataAccounting, ReadFence, SessionUsage, add_metrics, deduct},
 };
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::EvidenceCaptureMetadata;
+use culprit_core::evidence::NativeCaptureRows;
+use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_core::{collected_analysis::EvidenceGapReason, serialization::JsonSizeError, telemetry::*, *};
+use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_evidence::analytical::evidence::FleetResourceQuery;
+use culprit_evidence::analytical::evidence::PublishedResourceHint;
+use culprit_evidence::analytical::evidence::resource_namespace_id;
+use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::reader_contract::{FleetReadFailure, FleetRequestTask};
-use culprit_evidence::{
-    analytical::evidence::{
-        EvidenceCapture, EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, FleetResourceQuery,
-        PublishedResourceHint, resource_namespace_id,
-    },
-    delivery::{
-        object_store::ObjectRecoveryReader,
-        recovery::{RecoveryRead, reopen},
-    },
-};
 use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeMap;
 
@@ -564,11 +565,11 @@ fn capacity() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_evidence::analytical::{
-        evidence::EvidenceReader,
-        indexes::ProjectionIndexes,
-        test_support::{ReadOnlyFixture, derived_diagnosis_evidence_cases, waits},
-    };
+    use culprit_core::evidence::test_support::ReadOnlyFixture;
+    use culprit_core::evidence::test_support::derived_diagnosis_evidence_cases;
+    use culprit_core::evidence::test_support::waits;
+    use culprit_evidence::analytical::evidence::EvidenceReader;
+    use culprit_evidence::analytical::indexes::ProjectionIndexes;
     use std::sync::Arc;
 
     fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {

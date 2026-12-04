@@ -63,7 +63,7 @@ async fn selected_manifest_rows_consume_the_action_budget_even_when_no_verified_
 
 #[tokio::test]
 async fn distinct_selected_families_can_complete_in_one_action_without_charging_unselected_rows() {
-    let (source, records) = culprit_evidence::analytical::test_support::query_evidence();
+    let (source, records) = culprit_core::evidence::test_support::query_evidence();
     let families = [EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions];
     let expected =
         families.map(|family| records.iter().filter(|record| record.stream() == family.stream()).count() as u32);
@@ -143,7 +143,7 @@ async fn warehouse_queries_complete_responses_and_projection_proofs_share_one_ac
 
 #[tokio::test]
 async fn whole_recovery_objects_and_bytes_are_not_refilled_for_the_next_capture_read() {
-    let (source, records) = culprit_evidence::analytical::test_support::object_definition_recovery_only_evidence();
+    let (source, records) = culprit_core::evidence::test_support::object_definition_recovery_only_evidence();
     let mut fixture = Fixture::capture(source, records).await;
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());
@@ -216,7 +216,7 @@ async fn later_recovery_work_gets_only_the_unspent_absolute_time_and_drops_its_o
 
 #[tokio::test(start_paused = true)]
 async fn cancellation_drops_a_later_owned_payload_body_and_permanently_closes_the_session() {
-    let (source, records) = culprit_evidence::analytical::test_support::object_definition_recovery_only_evidence();
+    let (source, records) = culprit_core::evidence::test_support::object_definition_recovery_only_evidence();
     let mut fixture = Fixture::capture(source, records).await;
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());
@@ -330,7 +330,7 @@ async fn cancelled_exact_ancestry_read_cannot_reopen_the_action_or_publish_a_par
 
 #[tokio::test]
 async fn three_materialized_gold_families_share_one_action_row_allowance_without_default_or_source_reads() {
-    let (source, records) = culprit_evidence::analytical::test_support::derived_diagnosis_evidence_cases().remove(0);
+    let (source, records) = culprit_core::evidence::test_support::derived_diagnosis_evidence_cases().remove(0);
     let fixture = Fixture::capture(source, records).await;
     let families = [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
     let cancellation = CollectionCancellation::default();
@@ -357,7 +357,7 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
         manifest_sha256: first.capture_manifest_sha256().into(),
         source_scope_id: first.source().captured_range().unwrap().scope_id,
     };
-    let (source, rows) = culprit_evidence::analytical::test_support::memory_failure_evidence();
+    let (source, rows) = culprit_core::evidence::test_support::memory_failure_evidence();
     let next = fixture.append_capture(source, rows, 100_001).await;
     let next_reference = culprit_core::telemetry::DiagnosticCaptureRef {
         capture: next.manifest().capture.clone(),

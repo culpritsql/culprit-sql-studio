@@ -43,7 +43,9 @@ pub use request::{
 };
 pub use session::{SettledSession, SourceShutdown, confirm_shutdown};
 pub use stream::{TelemetrySemantics, TelemetryStream};
-pub use subject::{CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
+pub use subject::{
+    CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition, scoped_id,
+};
 pub use warehouse_artifact::*;
 pub use warehouse_fleet::*;
 pub use warehouse_window::*;

@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::engine_ids;
+use culprit_core::evidence::test_support::investigation_fixture;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     path::PathBuf,

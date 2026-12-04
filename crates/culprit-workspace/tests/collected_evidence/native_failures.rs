@@ -1,7 +1,7 @@
 use super::fixture::Fixture;
+use culprit_core::evidence::test_support::native_failure_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_evidence::analytical::test_support::native_failure_evidence_cases;
 use culprit_workspace::collected_resources;
 
 fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot {

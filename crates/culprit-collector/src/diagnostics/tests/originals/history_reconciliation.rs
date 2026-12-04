@@ -3,10 +3,10 @@ use crate::delivery::diagnostic_recovery::authenticate_original_history;
 use crate::delivery::file_store::FileOwnership;
 use crate::delivery::file_store::FileRecoveryStore;
 use crate::delivery::recovery::RecoveryStore;
+use culprit_core::evidence::CommittedRange;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::original_revision;
 use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeSet;
@@ -264,9 +264,9 @@ async fn unavailable_missing_tampered_or_partial_history_defers_without_new_epis
 }
 #[test]
 fn canonical_answered_question_is_unchanged_after_reobserving_its_original_without_new_question_or_recovery() {
-    use culprit_evidence::analytical::test_support::{
-        QueryCompilationFollowupCase, query_compilation_followup_evidence, query_compilation_followup_original,
-    };
+    use culprit_core::evidence::test_support::QueryCompilationFollowupCase;
+    use culprit_core::evidence::test_support::query_compilation_followup_evidence;
+    use culprit_core::evidence::test_support::query_compilation_followup_original;
     let basis = query_compilation_followup_original();
     let (_, rows) = query_compilation_followup_evidence(QueryCompilationFollowupCase::Exact);
     let terminal = rows.iter().find_map(original_revision).unwrap().episode.clone();
@@ -304,7 +304,7 @@ fn canonical_answered_question_is_unchanged_after_reobserving_its_original_witho
 }
 #[test]
 fn an_owed_original_question_stays_working_and_cannot_be_installed_as_retired_history() {
-    use culprit_evidence::analytical::test_support::query_compilation_followup_original;
+    use culprit_core::evidence::test_support::query_compilation_followup_original;
     let basis = query_compilation_followup_original();
     let owed = basis
         .episode

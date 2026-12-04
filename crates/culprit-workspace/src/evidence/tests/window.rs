@@ -585,7 +585,7 @@ mod artifacts;
 
 #[tokio::test]
 async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family() {
-    let (source, rows) = culprit_evidence::analytical::test_support::clickhouse_failure_with_family();
+    let (source, rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
     let fixture = Fixture::capture(source, rows).await;
     let budget = EvidenceReadBudget::default();
     let cancel = CollectionCancellation::default();

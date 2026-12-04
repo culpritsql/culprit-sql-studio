@@ -10,8 +10,6 @@ use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 
 /// A host may install publication meaning without replacing a destination's physical schema.
-pub type CatalogBinding<'a> =
-    dyn Fn(std::sync::Arc<dyn super::ProjectionCatalog>) -> std::sync::Arc<dyn super::ProjectionCatalog> + 'a;
 
 pub struct LogicalCatalog {
     schemas: Vec<(TelemetryStream, LogicalSchema)>,

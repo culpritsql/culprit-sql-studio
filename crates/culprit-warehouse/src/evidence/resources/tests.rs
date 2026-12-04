@@ -1,21 +1,18 @@
 use super::*;
-use culprit_evidence::{
-    analytical::{
-        ProjectionCatalog,
-        indexes::ProjectionIndexes,
-        publication,
-        read_store::{AnalyticalReadPage, AnalyticalReadStore},
-        test_support::{self, Blobs, ReadOnlyFixture},
-    },
-    delivery::{
-        contract::Contract,
-        object_store::{
-            state::{CommitIndex, Root},
-            transport::{ObjectRead, ObjectReadTransport},
-        },
-        recovery::RangeProof,
-    },
-};
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::Blobs;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
+use culprit_evidence::analytical::ProjectionCatalog;
+use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_evidence::analytical::publication;
+use culprit_evidence::analytical::read_store::AnalyticalReadPage;
+use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::object_store::state::CommitIndex;
+use culprit_evidence::delivery::object_store::state::Root;
+use culprit_evidence::delivery::object_store::transport::ObjectRead;
+use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_evidence::delivery::recovery::RangeProof;
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
@@ -152,7 +149,7 @@ struct Archive {
     service: EvidenceService,
     store: Arc<Publications>,
     objects: Arc<Blobs>,
-    manifests: Vec<culprit_evidence::delivery::evidence::RangeManifest>,
+    manifests: Vec<culprit_core::evidence::RangeManifest>,
 }
 impl Archive {
     /// All originals are canonical fixture captures. Only committed root/index ownership is assembled here,

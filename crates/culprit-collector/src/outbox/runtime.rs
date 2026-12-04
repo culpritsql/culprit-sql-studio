@@ -499,10 +499,7 @@ impl OutboxDelivery {
             })
             .await
     }
-    pub(crate) async fn mark_archived(
-        &self,
-        range: &culprit_evidence::delivery::recovery::CommittedRange,
-    ) -> Result<()> {
+    pub(crate) async fn mark_archived(&self, range: &culprit_core::evidence::CommittedRange) -> Result<()> {
         self.files
             .run(|| {
                 let range = range.clone();
@@ -534,7 +531,7 @@ impl OutboxDelivery {
             .await
     }
     /// Returns false while the capture is the latest activity checkpoint required by the next source poll.
-    pub async fn evict(&self, committed: &culprit_evidence::delivery::recovery::CommittedRange) -> Result<bool> {
+    pub async fn evict(&self, committed: &culprit_core::evidence::CommittedRange) -> Result<bool> {
         self.files
             .run(|| {
                 let committed = committed.clone();

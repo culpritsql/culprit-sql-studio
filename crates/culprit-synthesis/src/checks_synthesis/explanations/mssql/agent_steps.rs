@@ -1,11 +1,12 @@
 //! Attach the retained failed step to its own job outcome and cite that exact history row.
 use super::super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
 pub struct FailedSteps<'a>(BTreeMap<(&'a str, usize), usize>);
 impl<'a> FailedSteps<'a> {
-    pub fn new(originals: &[&'a dyn OriginalProjection]) -> Self {
+    pub fn new(originals: &[&'a dyn OriginalProjection<NativeProjection>]) -> Self {
         let mut steps = BTreeMap::new();
         for &original in originals {
             let SourceObservation::Snapshot {
@@ -45,7 +46,12 @@ impl<'a> FailedSteps<'a> {
         }
         Self(steps)
     }
-    pub fn annotate(&self, original: &dyn OriginalProjection, position: usize, answer: &mut Explanation) -> Result<()> {
+    pub fn annotate(
+        &self,
+        original: &dyn OriginalProjection<NativeProjection>,
+        position: usize,
+        answer: &mut Explanation,
+    ) -> Result<()> {
         let Some(&step) = self.0.get(&(original.capture_manifest_sha256(), position)) else { return Ok(()) };
         let TelemetryRecord::Operational(row) = &original.records()[step].row().record else {
             return Err(locate_error!(invalid()));

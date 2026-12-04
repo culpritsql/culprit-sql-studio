@@ -17,7 +17,7 @@ pub use config::{EvidenceConfig, EvidenceStoreConfig};
 pub use session::{EvidenceMetadataLookup, EvidenceReadPermit, EvidenceSession, ReadFence};
 pub use stores::EvidenceStoreProvider;
 
-use culprit_evidence::analytical::evidence::EvidenceCapture;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;

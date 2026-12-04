@@ -2,9 +2,9 @@ use super::*;
 use culprit_core::SourceState;
 #[cfg(test)]
 use culprit_core::engine_ids;
-use culprit_evidence::analytical::test_support::BlockingCase;
-use culprit_evidence::analytical::test_support::blocking_evidence;
-use culprit_evidence::analytical::test_support::blocking_evidence_cases;
+use culprit_core::evidence::test_support::BlockingCase;
+use culprit_core::evidence::test_support::blocking_evidence;
+use culprit_core::evidence::test_support::blocking_evidence_cases;
 
 async fn analyze(reader: &OutboxCaptureReader, id: &str) -> Result<LocalBlockingAnalysis> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -146,10 +146,10 @@ async fn cold_reads_retain_the_exact_original_capture_and_refuse_an_ordinary_act
 #[tokio::test]
 async fn selected_ticket_context_reopens_the_exact_original_and_keeps_candidates_across_cold_local_reads() {
     for case in [
-        culprit_evidence::analytical::test_support::MetadataLockContextCase::Mysql,
-        culprit_evidence::analytical::test_support::MetadataLockContextCase::Mariadb,
+        culprit_core::evidence::test_support::MetadataLockContextCase::Mysql,
+        culprit_core::evidence::test_support::MetadataLockContextCase::Mariadb,
     ] {
-        let (source, rows) = culprit_evidence::analytical::test_support::metadata_lock_context_evidence(case);
+        let (source, rows) = culprit_core::evidence::test_support::metadata_lock_context_evidence(case);
         let mut fixture = LocalCaptureFixture::activity(source, rows).await;
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),

@@ -1,6 +1,7 @@
 //! Authenticated original change-feed rows reuse the same pure explanation as local Outbox replay.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedChangeFeedAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 pub fn change_feed(capture: &EvidenceCapture) -> Result<CollectedChangeFeedAnalysis> {
     let mut rows = Vec::new();

@@ -1,5 +1,6 @@
 //! Authenticate staged diagnostic evidence before publishing any original heads.
 use super::*;
+use culprit_core::evidence::RangeManifest;
 
 use culprit_core::telemetry::ObservationReferences;
 

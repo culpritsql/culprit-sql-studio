@@ -91,5 +91,24 @@ mod fleet;
 mod incidents;
 mod resources;
 
-#[cfg(all(test, feature = "write"))]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_evidence::analytical::{envelope::Envelope, test_support::FixtureRecovery};
+    use culprit_evidence::delivery::recovery::reopen;
+
+    #[tokio::test]
+    async fn physical_reader_accepts_a_typed_original_without_native_capture_types() {
+        let catalog = SchemaCatalog::new().unwrap();
+        let recovery = FixtureRecovery::new("fixture:test", &catalog).unwrap();
+        let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
+        let batch = &range.manifest().batches[0];
+        let schema = catalog.get(batch.stream).unwrap();
+        let envelope = Envelope::committed(&range, &batch.batch_id).unwrap();
+        let input = envelope.input(1, &recovery.row).unwrap();
+        let projected = schema.project(&input).unwrap();
+        let ordinal = schema.columns().iter().position(|column| column.name == "RowOrdinal").unwrap();
+        assert_eq!(projected[ordinal], serde_json::json!(1));
+        assert!(envelope.input(2, &recovery.row).is_err());
+    }
+}

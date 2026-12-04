@@ -2,16 +2,17 @@
 use super::*;
 use crate::collected_evidence::CatalogProvenance;
 use culprit_core::CatalogObjectRef;
+use culprit_core::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::collections::BTreeSet;
 
-pub(super) fn supports(original: &dyn OriginalProjection) -> bool {
+pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     crate::collected_evidence::supports_catalog_findings(original)
 }
 
 pub(super) fn analyze(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,
 ) -> Result<crate::collected_evidence::RetainedCatalogAnalysis> {
@@ -23,8 +24,8 @@ pub(super) fn analyze(
 }
 
 pub(super) fn project(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     analysis: crate::collected_evidence::RetainedCatalogAnalysis,
     description: &DerivedDiagnosisDescription,
     engine: RetainedAccess<'_>,
@@ -54,7 +55,7 @@ pub(super) fn project(
 }
 
 fn references(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     provenance: &CatalogProvenance,
     finding: &Finding,
     default_schema: &str,

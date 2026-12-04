@@ -15,11 +15,14 @@ def command(arguments, *, timeout=120, **kwargs):
     return result
 
 
-def test_binary(package):
-    build = command(["cargo", "test", "--locked", "-p", package, "--lib", "--no-run", "--message-format=json"],
+def test_binary(package, *, integration=None, features=()):
+    selection = ["--test", integration] if integration else ["--lib"]
+    if features:
+        selection += ["--features", ",".join(features)]
+    build = command(["cargo", "test", "--locked", "-p", package, *selection, "--no-run", "--message-format=json"],
                     timeout=1200, text=True, stdout=subprocess.PIPE)
     artifacts = [json.loads(line) for line in build.stdout.splitlines() if line.startswith("{")]
-    target = package.replace("-", "_")
+    target = integration or package.replace("-", "_")
     binaries = [item["executable"] for item in artifacts if item.get("reason") == "compiler-artifact"
                 and item.get("target", {}).get("name") == target and item.get("executable")]
     if len(binaries) != 1:

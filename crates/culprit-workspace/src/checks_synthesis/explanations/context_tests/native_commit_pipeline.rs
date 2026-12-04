@@ -10,6 +10,7 @@ use culprit_collector::{
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
 use culprit_core::TelemetryProvider;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     CommitPipelineCounterKind, CommitPipelineIntervalMechanism, CommitPipelineIntervalScope, CommitPipelineStage,
     MeasurementScope, limits::OperationGuard,
@@ -289,7 +290,7 @@ async fn evaluate_arm(
         .unwrap();
     let rev = history(episode, seq + 1).await;
     let rev_orig = rev.verified_original().unwrap();
-    let borrowed: Vec<&dyn OriginalProjection> = vec![&rev_orig, &orig, &before_orig, &after_orig];
+    let borrowed: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&rev_orig, &orig, &before_orig, &after_orig];
     let inputs = super::super::commit_pipeline::inputs(&borrowed[1..], orig.original()).unwrap();
     let report = culprit_checks::commit_pipeline::explain(&inputs, &first_ref).unwrap();
     let gold = ChecksSynthesizer::new_in(

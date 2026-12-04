@@ -1,6 +1,7 @@
 use super::*;
+use culprit_core::evidence::test_support;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_evidence::analytical::{envelope, test_support};
+use culprit_evidence::analytical::envelope;
 use culprit_model::DatabaseIdentity;
 
 const PRIVATE_VALUES: &[&str] = &[

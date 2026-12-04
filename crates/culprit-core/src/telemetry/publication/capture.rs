@@ -19,7 +19,7 @@ pub fn describe_capture(source: &CollectionDescription, context: &mut Value) -> 
             context["observed_until"] = json!(snapshot.observed_until);
         }
         Env::CollectorConnection(description) => {
-            let culprit_protocol::CollectionTarget::ConfiguredConnection(connection) = &source.target else {
+            let crate::telemetry::CollectionTarget::ConfiguredConnection(connection) = &source.target else {
                 return Err(locate_error!(invalid(), "evidence.capture_context.configured_connection"));
             };
             context["configured_connection"] = json!(connection);

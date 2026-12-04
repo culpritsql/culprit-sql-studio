@@ -1,5 +1,6 @@
 //! One immutable QueryHistory family conversion; neither a source reader nor a native decoder.
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_model::locate_error;
 pub(super) fn original(capture: &EvidenceCapture, stream: TelemetryStream) -> Result<CapturedQueryHistoryRead> {
     references::validate_capture(capture)?;

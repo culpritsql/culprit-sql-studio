@@ -9,17 +9,16 @@ use async_trait::async_trait;
 use culprit_collector::analytical::encoding::EncodedBatch;
 use culprit_collector::analytical::sink::AnalyticalSink;
 use culprit_collector::analytical::sink::AnalyticalStore;
+use culprit_collector::analytical::sink::{NativePublication, NativePublicationDomain, NativeRecoveryRead};
 use culprit_collector::delivery::sink::DeliveryAttempt;
 use culprit_collector::delivery::sink::Submission;
+use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::analytical::{ProjectionCatalog, catalog::CatalogBinding};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
-use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RangeProof;
-use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::Result;
 use serde_json::Value;
 use std::{path::Path, sync::Arc};
@@ -37,23 +36,23 @@ impl AdxStore {
 }
 pub fn new(
     contract: Contract,
-    recovery: Arc<dyn RecoveryRead>,
+    recovery: Arc<NativeRecoveryRead>,
     validation: Arc<dyn ObjectTransport>,
     ingestion: Arc<dyn IngestionTransport>,
     query: Arc<dyn QueryTransport>,
     scratch: &Path,
 ) -> Result<AnalyticalSink> {
-    new_in(contract, recovery, validation, ingestion, query, scratch, &std::convert::identity)
+    new_in(contract, recovery, validation, ingestion, query, scratch, Arc::new(NativePublication))
 }
 
 pub(crate) fn new_in(
     contract: Contract,
-    recovery: Arc<dyn RecoveryRead>,
+    recovery: Arc<NativeRecoveryRead>,
     validation: Arc<dyn ObjectTransport>,
     ingestion: Arc<dyn IngestionTransport>,
     query: Arc<dyn QueryTransport>,
     scratch: &Path,
-    bind_catalog: &CatalogBinding<'_>,
+    publication: Arc<NativePublicationDomain>,
 ) -> Result<AnalyticalSink> {
     let indexes = Arc::new(ProjectionIndexWriter::new(validation));
     AnalyticalSink::new_in(
@@ -62,7 +61,7 @@ pub(crate) fn new_in(
         indexes,
         Arc::new(AdxStore::new(query, ingestion)?),
         scratch,
-        bind_catalog,
+        publication,
     )
 }
 #[async_trait]
@@ -104,14 +103,14 @@ impl AnalyticalStore for AdxStore {
     }
     async fn dispatch(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         attempt: &DeliveryAttempt,
         batch: Arc<EncodedBatch>,
     ) -> Result<Submission> {
         self.ingestion.submit(Arc::new(IngestionBatch::encoded(range, attempt, batch)?)).await?;
         Ok(Submission::Accepted)
     }
-    async fn publish(&self, range: &CommittedRange, attempt: &DeliveryAttempt, id: &str, bytes: Vec<u8>) -> Result<()> {
+    async fn publish(&self, range: &dyn RangeProof, attempt: &DeliveryAttempt, id: &str, bytes: Vec<u8>) -> Result<()> {
         self.control.publish(range, attempt, id, bytes).await
     }
 }

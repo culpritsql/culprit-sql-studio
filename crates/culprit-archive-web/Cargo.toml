@@ -37,4 +37,5 @@ serde_json = { workspace = true, features = ["raw_value"] }
 tokio = { workspace = true, features = ["io-util", "signal"] }
 
 [dev-dependencies]
+culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }

@@ -7,7 +7,7 @@ use crate::fleet::scheduler::Scheduler;
 use crate::fleet::scheduler::Work;
 use crate::fleet::scheduler::WorkKey;
 use chrono::{DateTime, TimeDelta, Utc};
-use culprit_evidence::analytical::test_support::investigation_fixture;
+use culprit_core::evidence::test_support::investigation_fixture;
 use std::time::Duration;
 
 mod stages;

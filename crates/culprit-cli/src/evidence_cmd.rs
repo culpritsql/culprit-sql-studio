@@ -5,11 +5,11 @@ use crate::{
 };
 use clap::{Args, Subcommand, ValueEnum};
 mod mssql;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::{
     NativeRuntimePopulationCatalog, Result, format, t,
     telemetry::{DeliveryProblem, NativeIdentity, SourceObservation, valid_digest},
 };
-use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -567,7 +567,7 @@ async fn source_overhead(common: &CommonArgs, out: &Out, roster: std::sync::Arc<
 }
 
 fn present_source_overhead(
-    metadata: &culprit_evidence::analytical::evidence::EvidenceCaptureMetadata,
+    metadata: &culprit_core::evidence::EvidenceCaptureMetadata,
     roster: &culprit_core::Roster,
     output: &mut EvidenceOutput<'_>,
 ) -> Result<u8> {

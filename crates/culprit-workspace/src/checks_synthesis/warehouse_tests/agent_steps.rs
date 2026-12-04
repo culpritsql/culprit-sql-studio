@@ -1,5 +1,6 @@
 //! Verify the failed step's original warehouse receipt through incident synthesis.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
 
 #[tokio::test]
@@ -61,7 +62,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     .unwrap();
     assert_eq!(update.revisions.len(), 1);
     let episode = update.revisions[0].episode.finish_original_observation_planning().unwrap();
-    let originals: &[&dyn OriginalProjection] = &[&original];
+    let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
     let result = explanations::IncidentExplanations::new(originals).for_episode(&episode).unwrap();
     assert!(result.mechanism.unwrap().contains("Original recorded step"));
     let [receipt] = result.context_evidence.as_slice() else { panic!("expected a single failed step") };

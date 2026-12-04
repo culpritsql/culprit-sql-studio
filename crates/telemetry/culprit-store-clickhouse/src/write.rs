@@ -1,4 +1,5 @@
 //! ClickHouse write registration. Credentials are fetched when the sink is opened.
+use culprit_collector::analytical::sink::{NativePublicationDomain, NativeRecoveryRead};
 
 use crate::{
     READ,
@@ -10,10 +11,8 @@ use crate::{
 };
 use culprit_auth::CredentialResolver;
 use culprit_collector::analytical::sink::AnalyticalSink;
-use culprit_evidence::analytical::catalog::CatalogBinding;
-use culprit_evidence::delivery::{
-    contract::Contract, object_store::transport::ObjectTransport, recovery::RecoveryRead,
-};
+
+use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectTransport};
 use culprit_model::Result;
 use std::{path::Path, sync::Arc};
 
@@ -74,9 +73,9 @@ impl WriteDestination {
     pub fn open(
         self,
         contract: Contract,
-        recovery: Arc<dyn RecoveryRead>,
+        recovery: Arc<NativeRecoveryRead>,
         scratch: &Path,
-        bind_catalog: &CatalogBinding<'_>,
+        publication: Arc<NativePublicationDomain>,
     ) -> Result<AnalyticalSink> {
         let credential = self.credentials.password(&self.profile)?;
         let ingestion = Arc::new(ClickHouseIngestor::new(
@@ -85,6 +84,6 @@ impl WriteDestination {
             self.policy,
         )?);
         let query = ingestion.query_transport();
-        sink::new_in(contract, recovery, self.validation, ingestion, query, scratch, bind_catalog)
+        sink::new_in(contract, recovery, self.validation, ingestion, query, scratch, publication)
     }
 }

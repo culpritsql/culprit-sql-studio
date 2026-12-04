@@ -1,9 +1,6 @@
 //! One validated manifest snapshot yields locators only for exact source-owned native definition references.
 use super::*;
-use crate::delivery::{
-    evidence::{BatchManifest, NativeRange},
-    recovery::CommittedRange,
-};
+use crate::delivery::{evidence::BatchManifest, recovery::CommittedRange};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -11,7 +8,7 @@ use culprit_protocol::{DefinitionContentKind, DiagnosticEvidenceRef, NativeRecor
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
-pub struct EvidenceDefinitionLink<D: EvidenceDomain = NativeRange> {
+pub struct EvidenceDefinitionLink<D: EvidenceDomain> {
     from: DiagnosticEvidenceRef,
     kind: DefinitionContentKind,
     reference: Option<DiagnosticEvidenceRef>,

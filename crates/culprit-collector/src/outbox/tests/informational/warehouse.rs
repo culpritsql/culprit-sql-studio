@@ -3,11 +3,11 @@ use super::*;
 use crate::analytical::encoding::EncodedBatch;
 use crate::analytical::sink::AnalyticalStore;
 use crate::delivery::sink::Submission;
+use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::recovery::RangeProof;
-use culprit_evidence::{analytical::ProjectionCatalog, delivery::recovery::CommittedRange};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, sync::Mutex};
 
@@ -77,11 +77,11 @@ impl AnalyticalStore for Warehouse {
     }
     async fn dispatch(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         _: &DeliveryAttempt,
         encoded: Arc<EncodedBatch>,
     ) -> Result<Submission> {
-        let batch = range.manifest().batches.iter().find(|batch| batch.batch_id == encoded.batch_id).unwrap();
+        let batch = range.batches().iter().find(|batch| batch.batch_id == encoded.batch_id).unwrap();
         let schema = self.catalog.get(batch.stream)?;
         let rows = std::fs::read_to_string(encoded.path())
             .unwrap()
@@ -94,7 +94,7 @@ impl AnalyticalStore for Warehouse {
         self.rows.lock().unwrap().insert(batch.batch_id.clone(), rows);
         Ok(Submission::Accepted)
     }
-    async fn publish(&self, _: &CommittedRange, _: &DeliveryAttempt, _: &str, bytes: Vec<u8>) -> Result<()> {
+    async fn publish(&self, _: &dyn RangeProof, _: &DeliveryAttempt, _: &str, bytes: Vec<u8>) -> Result<()> {
         let fields: Map<String, Value> = serde_json::from_slice(&bytes).unwrap();
         *self.publication.lock().unwrap() =
             Some(self.catalog.publication().columns().iter().map(|column| fields[&column.name].clone()).collect());

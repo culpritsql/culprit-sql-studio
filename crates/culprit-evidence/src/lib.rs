@@ -11,5 +11,3 @@ pub mod reader_contract;
 
 #[cfg(test)]
 mod adapter_registration_tests;
-#[cfg(test)]
-mod boundary_tests;

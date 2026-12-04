@@ -1,5 +1,6 @@
 //! One complete retained partition population must contain a coherent, dense native boundary roster per index.
 use super::super::*;
+use culprit_core::evidence::NativeProjection;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct Group {
@@ -7,7 +8,7 @@ struct Group {
     fanout: u32,
     boundaries: BTreeSet<Option<u32>>,
 }
-pub(in crate::collected_evidence::catalogs) fn complete(original: &dyn OriginalProjection) -> bool {
+pub(in crate::collected_evidence::catalogs) fn complete(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     let mut groups = BTreeMap::new();
     let mut functions = BTreeMap::new();
     for row in original.records() {

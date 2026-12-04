@@ -6,16 +6,16 @@ use culprit_collector::analytical::encoding::BatchEncoder;
 use culprit_collector::delivery::object_store::ObjectRecoveryStore;
 use culprit_collector::delivery::recovery::RecoveryStore;
 use culprit_core::PublishedResourcePosition;
+use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::test_support::JsonProjection;
+use culprit_core::evidence::test_support::Recovery;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::analytical::test_support::JsonProjection;
-use culprit_evidence::analytical::test_support::Recovery;
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::object_store::transport::*;
-use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
@@ -337,7 +337,7 @@ pub(in crate::evidence::tests) struct Fixture {
 }
 impl Fixture {
     pub(in crate::evidence::tests) async fn new() -> Self {
-        let (source, records) = culprit_evidence::analytical::test_support::memory_failure_evidence();
+        let (source, records) = culprit_core::evidence::test_support::memory_failure_evidence();
         Self::capture(source, records).await
     }
     pub(in crate::evidence::tests) async fn capture(

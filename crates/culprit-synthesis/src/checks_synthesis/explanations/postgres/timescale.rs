@@ -1,5 +1,6 @@
 //! Retained job results and current policy definitions have independent clocks and original receipts.
 use super::super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
@@ -19,7 +20,7 @@ struct Aggregate<'a> {
 }
 
 impl<'a> PolicyCatalog<'a> {
-    pub fn new(originals: &[&'a dyn OriginalProjection]) -> Self {
+    pub fn new(originals: &[&'a dyn OriginalProjection<NativeProjection>]) -> Self {
         let mut definitions = BTreeMap::new();
         let mut aggregates = BTreeMap::new();
         for &original in originals {
@@ -82,7 +83,7 @@ impl<'a> PolicyCatalog<'a> {
 
     pub fn annotate_failed_run(
         &self,
-        original: &dyn OriginalProjection,
+        original: &dyn OriginalProjection<NativeProjection>,
         position: usize,
         answer: &mut Explanation,
     ) -> Result<()> {
@@ -123,7 +124,11 @@ impl<'a> PolicyCatalog<'a> {
 }
 
 impl Aggregate<'_> {
-    fn attach_pending(&self, original: &dyn OriginalProjection, answer: &mut Explanation) -> Result<()> {
+    fn attach_pending(
+        &self,
+        original: &dyn OriginalProjection<NativeProjection>,
+        answer: &mut Explanation,
+    ) -> Result<()> {
         let Some(state) = &self.point.materialization else { return Ok(()) };
         let Some(range) = &state.pending else { return Ok(()) };
         append_paragraph(
@@ -150,7 +155,7 @@ impl Aggregate<'_> {
 }
 
 impl Definition<'_> {
-    fn attach(&self, original: &dyn OriginalProjection, explanation: &mut Explanation) -> Result<()> {
+    fn attach(&self, original: &dyn OriginalProjection<NativeProjection>, explanation: &mut Explanation) -> Result<()> {
         let state = self.state;
         let detail = match &state.hypertable {
             Some(table) => t!(

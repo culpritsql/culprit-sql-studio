@@ -1,7 +1,8 @@
 use super::*;
 use crate::outbox::artifacts;
 use crate::outbox::investigations::tests::{activity, baseline};
-use culprit_evidence::analytical::test_support::{DiagnosticOriginalCase, diagnostic_original_evidence};
+use culprit_core::evidence::test_support::DiagnosticOriginalCase;
+use culprit_core::evidence::test_support::diagnostic_original_evidence;
 
 fn original(files: &mut Files, case: DiagnosticOriginalCase) -> DiagnosticInput {
     let (source, records) = diagnostic_original_evidence(case);

@@ -1,6 +1,8 @@
 //! Recovery scheduling and publication obligations, separate from shared read and mutation capabilities.
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
+use culprit_core::evidence::NativeRange;
+pub use culprit_core::evidence::{CommittedRange, NativeRecoveryRead, RangeManifest, RecoveryPage};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::Result;
@@ -9,7 +11,7 @@ use culprit_model::locate_error;
 #[cfg(test)]
 mod tests;
 #[async_trait]
-pub trait RecoveryStore: RecoveryWrite {
+pub trait RecoveryStore: RecoveryWrite<NativeRange> {
     async fn checkpoint_head(&self) -> Result<Option<String>>;
     /// A complete committed capture of this exact native range. Never inferred from a latest-N scan.
     async fn captured_range(

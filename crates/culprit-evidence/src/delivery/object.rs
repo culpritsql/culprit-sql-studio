@@ -4,7 +4,6 @@ use super::{
     evidence::BatchManifest,
     recovery::{PayloadObject, RecoveryRead, RecoveryReader},
 };
-use culprit_core::telemetry::ExportedRecord;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -84,8 +83,6 @@ impl VerifiedReader {
 }
 
 /// One record is retained at a time. The final None requires complete byte and checksum verification.
-pub type RecoveryRecords = TypedRecoveryRecords<ExportedRecord>;
-
 pub struct TypedRecoveryRecords<Row> {
     reader: VerifiedReader,
     buffer: Vec<u8>,

@@ -1,11 +1,11 @@
 use super::{EvidenceDefinitionLink, EvidenceDomain};
-use crate::delivery::{evidence::NativeRange, range::RangeDomain};
-use culprit_core::telemetry::*;
+use crate::delivery::range::RangeDomain;
 use culprit_model::CaptureIdentity;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::{DiagnosticEvidenceRef, ReferenceCoverage};
 pub use culprit_protocol::{EvidenceGap, EvidenceGapReason};
 use culprit_protocol::{ExportedRecord, RetainedRecord};
 use serde::{Deserialize, Serialize};
@@ -163,7 +163,7 @@ pub struct EvidenceReadMetrics {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct VerifiedEvidenceRecord<Row: RetainedRecord = TelemetryRecord> {
+pub struct VerifiedEvidenceRecord<Row: RetainedRecord> {
     pub(super) batch_id: String,
     pub(super) row_ordinal: u32,
     pub(super) native_payload_sha256: String,
@@ -197,7 +197,7 @@ impl<Row: RetainedRecord> VerifiedEvidenceRecord<Row> {
 /// explicit; no membership audit, row proof or recovery payload is requested by this metadata-only read.
 /// It is intentionally not serializable: domain views project safe previews instead of exposing full source focus.
 #[derive(Clone, Debug)]
-pub struct EvidenceCaptureMetadata<D: EvidenceDomain = NativeRange> {
+pub struct EvidenceCaptureMetadata<D: EvidenceDomain> {
     pub(super) range_id: String,
     pub(super) recovery_manifest_sha256: String,
     pub(super) capture_manifest_sha256: String,
@@ -255,7 +255,7 @@ impl<D: EvidenceDomain> EvidenceCaptureMetadata<D> {
 /// counter epochs remain separate facts in the source and records.
 #[derive(Clone, Debug, Serialize)]
 #[serde(bound = "")]
-pub struct EvidenceCapture<D: EvidenceDomain = NativeRange> {
+pub struct EvidenceCapture<D: EvidenceDomain> {
     pub(super) range_id: String,
     pub(super) recovery_manifest_sha256: String,
     pub(super) capture_manifest_sha256: String,
@@ -319,48 +319,10 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
     }
 }
 
-impl EvidenceCapture<NativeRange> {
-    /// The authenticated original synthesis header, including declared counts, independent clocks and output
-    /// coverage. It describes the source capture, not which families this caller selected or completely read.
-    pub fn derived_description(&self) -> Option<&culprit_core::DerivedDiagnosisDescription> {
-        match &self.source.observation {
-            SourceObservation::DerivedDiagnosis(description) => Some(description.as_ref()),
-            _ => None,
-        }
-    }
-    /// Successfully verified selected rows only. Empty iteration does not establish evaluated-empty output;
-    /// inspect captured_rows, read gaps and the original derived output coverage independently.
-    pub fn derived_incidents(&self) -> impl Iterator<Item = &culprit_core::DerivedIncident> {
-        self.records.iter().filter_map(|row| match &row.row.record {
-            TelemetryRecord::DerivedIncident(row) => Some(row.as_ref()),
-            _ => None,
-        })
-    }
-    pub fn derived_findings(&self) -> impl Iterator<Item = &culprit_core::DerivedFinding> {
-        self.records.iter().filter_map(|row| match &row.row.record {
-            TelemetryRecord::DerivedFinding(row) => Some(row.as_ref()),
-            _ => None,
-        })
-    }
-    /// Exact collector attempt observations only; missing rows/ledgers never establish native health.
-    pub fn collector_connections(&self) -> impl Iterator<Item = &CollectorConnectionObservation> {
-        self.records.iter().filter_map(|row| match &row.row.record {
-            TelemetryRecord::CollectorConnection(row) => Some(row.as_ref()),
-            _ => None,
-        })
-    }
-    pub fn derived_changes(&self) -> impl Iterator<Item = &culprit_core::DerivedChange> {
-        self.records.iter().filter_map(|row| match &row.row.record {
-            TelemetryRecord::DerivedChange(row) => Some(row.as_ref()),
-            _ => None,
-        })
-    }
-}
-
 /// Exact requested records, NOT a complete native family/capture. No OriginalProjection implementation or
 /// verified_original conversion exists: callers cannot analyze unselected rows as a healthy complete population.
 #[derive(Debug)]
-pub struct SelectedEvidenceRecords<D: EvidenceDomain = NativeRange> {
+pub struct SelectedEvidenceRecords<D: EvidenceDomain> {
     pub(super) metadata: EvidenceCaptureMetadata<D>,
     pub(super) requested: std::collections::BTreeMap<(String, u32), DiagnosticEvidenceRef>,
     pub(super) definition_links: Vec<EvidenceDefinitionLink<D>>,

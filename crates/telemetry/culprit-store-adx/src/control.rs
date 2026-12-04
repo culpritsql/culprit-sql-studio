@@ -8,8 +8,6 @@ use crate::{
 #[cfg(feature = "write")]
 use culprit_collector::delivery::sink::DeliveryAttempt;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
-#[cfg(feature = "write")]
-use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;
@@ -28,7 +26,7 @@ impl AdxPublication {
     }
     pub async fn publish(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         attempt: &DeliveryAttempt,
         id: &str,
         bytes: Vec<u8>,
@@ -70,5 +68,3 @@ pub(crate) async fn read_rows(
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-#[cfg(all(test, feature = "write"))]
-mod tests;

@@ -4,7 +4,7 @@ use chrono::{Datelike, SecondsFormat, Timelike};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -15,7 +15,7 @@ mod tests;
 const MAX_COLUMN_BYTES: usize = 256 * 1024;
 pub const PROJECTION_NORMALIZATION_VERSION: u32 = 3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScalarType {
     String,
     Bool,

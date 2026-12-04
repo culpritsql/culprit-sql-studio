@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::ComponentVersion;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::ComponentVersion;
 fn binding() -> QueryHelperBinding {
     let catalog = SchemaCatalog::new().unwrap();
     let contract =
@@ -415,7 +415,7 @@ fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explic
 #[test]
 fn namespace_revision_extension_keeps_the_existing_scalar_renderer_byte_for_byte() {
     let catalog = SchemaCatalog::new().unwrap();
-    let schema = catalog.get(culprit_core::telemetry::TelemetryStream::DeadlockEvents).unwrap();
+    let schema = catalog.get(culprit_protocol::TelemetryStream::DeadlockEvents).unwrap();
     let previous = r#".create function $TABLE$SCOPERows(contract:string,store:string,resource:string,captured_from:datetime,asof:datetime) {
 let Rows=materialize($TABLE$SCOPEEligible(contract,store,resource,captured_from,asof) | where HasRecordId and ReferencesComplete);
 let Epochs=Rows | summarize HeadEpoch=max(OwnerEpoch) by SourceId, RecordId;

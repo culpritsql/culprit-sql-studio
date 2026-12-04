@@ -35,14 +35,6 @@ pub trait ProjectionCatalog: Send + Sync {
     fn schema(&self, stream: TelemetryStream) -> Result<&dyn RowProjection>;
     fn streams(&self) -> Vec<(TelemetryStream, &dyn RowProjection)>;
     fn publication(&self) -> &dyn RowProjection;
-    fn publication_domain(
-        &self,
-    ) -> &dyn publication::PublicationDomain<
-        culprit_core::telemetry::CollectionDescription,
-        culprit_core::telemetry::ExportedRecord,
-    > {
-        &publication::LegacyPublication
-    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

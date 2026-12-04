@@ -7,9 +7,9 @@ use culprit_collector::outbox::CompletedCaptureBudget;
 use culprit_collector::outbox::Outbox;
 use culprit_collector::outbox::OutboxDelivery;
 use culprit_core::engine_ids;
+use culprit_core::evidence::test_support::cached_runtime_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
-use culprit_evidence::analytical::test_support::cached_runtime_evidence_cases;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 

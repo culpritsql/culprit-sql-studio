@@ -1,10 +1,11 @@
 //! Native stage words and selected producer candidates reuse the one pure view; no source acquisition/detector.
 use super::*;
 use culprit_checks::commit_pipeline::{Original, OriginalRow};
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 
 pub fn append_in(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     episode: &DiagnosticEpisode,
     owner: ResolvedEngine,
     explanation: &mut Explanation,
@@ -13,7 +14,7 @@ pub fn append_in(
 }
 
 fn append_impl(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     episode: &DiagnosticEpisode,
     explanation: &mut Explanation,
     owner: ResolvedEngine,
@@ -75,7 +76,7 @@ fn append_impl(
 
 // Keep the production and canonical-control inventory identical; unrelated catalogs are not commit context.
 pub fn inputs<'a>(
-    originals: &[&'a dyn OriginalProjection],
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
     primary: &DiagnosticCaptureRef,
 ) -> Result<Vec<Original<'a>>> {
     originals

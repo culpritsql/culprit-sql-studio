@@ -1,7 +1,7 @@
 //! Controlled facts exercise the real outbox, scheduler and admission path; no fixture approves native cost.
 use super::*;
+use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_evidence::analytical::test_support::hyperscale_log_component_evidence_cases;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 

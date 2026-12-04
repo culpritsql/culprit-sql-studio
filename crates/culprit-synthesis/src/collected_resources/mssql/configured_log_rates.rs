@@ -2,6 +2,7 @@
 use super::super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedConfiguredLogRateAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_model::locate_error;
 
 pub fn configured_log_rates(capture: &EvidenceCapture) -> Result<CollectedConfiguredLogRateAnalysis> {

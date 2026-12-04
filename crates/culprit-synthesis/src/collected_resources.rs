@@ -1,13 +1,13 @@
 //! Authenticated resource observations need neither a live provider nor invented query ownership.
 use crate::remap_integrity;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     SourceOutcome, SourceState, collected_resource_analysis::CollectedRetainedFailureAnalysis, locate_error,
     operations::MemoryFailureSnapshot, telemetry::*,
 };
-use culprit_evidence::{
-    analytical::evidence::{EvidenceCapture, EvidenceFamily},
-    original_projection::OriginalProjection,
-};
+use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 mod incident_history;
 mod mssql;
@@ -160,13 +160,13 @@ fn native_failures_impl(
 }
 
 pub fn native_failures_from_original(
-    original: &dyn culprit_evidence::original_projection::OriginalProjection,
+    original: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
 ) -> Result<culprit_core::RetainedFailureReport> {
     native_failures_from_original_impl(original, None)
 }
 
 fn native_failures_from_original_impl(
-    original: &dyn culprit_evidence::original_projection::OriginalProjection,
+    original: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
     roster: Option<&culprit_core::Roster>,
 ) -> Result<culprit_core::RetainedFailureReport> {
     let source = original.source();

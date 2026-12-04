@@ -116,6 +116,3 @@ fn page_query(
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-
-#[cfg(all(test, feature = "write"))]
-mod tests;

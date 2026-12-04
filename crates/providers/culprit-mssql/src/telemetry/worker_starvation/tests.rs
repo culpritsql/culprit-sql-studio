@@ -3,9 +3,9 @@ use crate::{
     activity::worker_starvation::tests::{context_from_owner, replies},
     resources::test_support::FakeRead,
 };
+use culprit_core::evidence::test_support::worker_starvation_basis;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_evidence::analytical::test_support::worker_starvation_basis;
 
 /// Controlled original capture with an independently observed FakeRead owner. No native acceptance or cost claim.
 fn request_in_context(context: NativeReadContext) -> CollectionRequest {

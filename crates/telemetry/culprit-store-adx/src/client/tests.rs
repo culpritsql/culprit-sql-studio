@@ -113,7 +113,7 @@ fn native_http_and_server_options_obey_the_smaller_query_response_limit() {
 }
 #[test]
 fn query_http_checks_native_completion_and_never_exposes_service_error_bodies() {
-    use culprit_core::error::{FailureClass, HttpFailure};
+    use culprit_model::error::{FailureClass, HttpFailure};
     const REQUEST_MARKER: &str = "adx-request-canary";
     const HEADER_MARKER: &str = "adx-header-canary";
     const BODY_MARKER: &str = "adx-body-canary";
@@ -172,7 +172,7 @@ fn query_http_checks_native_completion_and_never_exposes_service_error_bodies() 
 #[test]
 fn raw_census_batches_fit_actual_query_contract_and_keep_every_cohort_row_and_expected_class() {
     let batches = crate::emulator::query_helpers::census::raw_batches(
-        &culprit_core::ComponentVersion::package("controlled-gold-analyzer", "1", None),
+        &culprit_model::ComponentVersion::package("controlled-gold-analyzer", "1", None),
         "controlled-rules-1",
     );
     assert!(batches.len() > 1, "the complete corpus cannot fit in one bounded query");

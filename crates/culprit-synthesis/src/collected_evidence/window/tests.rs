@@ -3,7 +3,10 @@
 use super::super::tests::capture_selected;
 use super::super::window_fixture::{case, move_interval, rebind, window};
 use super::*;
-use culprit_evidence::analytical::{evidence::EvidenceFamily, test_support};
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
+use culprit_core::evidence::test_support;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
 
 async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
     capture_selected(
@@ -213,7 +216,7 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
     use std::cell::Cell;
     let capture = standard(6, 1).await;
     let original = capture.verified_original().unwrap();
-    let originals: [&dyn OriginalProjection; 1] = [&original];
+    let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
     let calls = Cell::new(0);
     let error = analyze_originals(
         &originals,

@@ -1,8 +1,8 @@
 //! The real planner/scheduler/Outbox operate on canonically sealed controlled originals; no production cost is qualified.
 use super::*;
-use culprit_evidence::analytical::test_support::{
-    ReadableSecondaryCase as Case, readable_secondary_original, readable_secondary_result,
-};
+use culprit_core::evidence::test_support::ReadableSecondaryCase as Case;
+use culprit_core::evidence::test_support::readable_secondary_original;
+use culprit_core::evidence::test_support::readable_secondary_result;
 
 async fn runtime(child_qualified: bool) -> Runtime {
     let original = readable_secondary_original(culprit_core::engine_ids::POSTGRES);

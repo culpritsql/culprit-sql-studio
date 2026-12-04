@@ -1,6 +1,7 @@
 //! Original Settings rows reuse the same pure report as authenticated local originals.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedPoolSettingsAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 pub fn pool_settings(capture: &EvidenceCapture) -> Result<CollectedPoolSettingsAnalysis> {
     let inputs = CapturedState::sources_for(capture, SnapshotDataset::Settings, EvidenceFamily::SettingObservations)?;
     let mut rows = Vec::new();

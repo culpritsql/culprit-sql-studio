@@ -1,4 +1,6 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{Capability, WindowClickHouseCapture, locate_error};
 
 pub(super) static LEGACY_PROJECTION: Projection = Projection { roster: None };
@@ -68,7 +70,11 @@ impl OperationalProjection for Projection {
     }
 
     /// A representative belongs to a single recorded family and its own capture interval.
-    fn representative(&self, original: &dyn OriginalProjection, finding: &Finding) -> Result<Option<DerivedQuery>> {
+    fn representative(
+        &self,
+        original: &dyn OriginalProjection<NativeProjection>,
+        finding: &Finding,
+    ) -> Result<Option<DerivedQuery>> {
         let [query] = finding.queries.as_slice() else {
             return Ok(None);
         };

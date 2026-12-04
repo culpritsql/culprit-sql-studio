@@ -27,7 +27,7 @@ async fn sealed_original_and_cost_evidence_prepare_one_verified_candidate_withou
 
 #[tokio::test]
 async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualified_cost_cannot_open_or_enroll_it() {
-    let fixture = culprit_evidence::analytical::test_support::investigation_fixture();
+    let fixture = culprit_core::evidence::test_support::investigation_fixture();
     let mut record = fixture.baseline_record.record;
     let TelemetryRecord::Activity(row) = &mut record else { panic!("original native Activity point") };
     row.waiting_on_lock = Some(true);

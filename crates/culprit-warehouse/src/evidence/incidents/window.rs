@@ -1,6 +1,7 @@
 //! One namespace-bound database/window action shares publication, original, ancestry and CPU ownership.
 use super::*;
 use crate::evidence::resources::SelectedPublications;
+use culprit_core::evidence::{EvidenceCapture, EvidenceCaptureMetadata};
 use culprit_core::serialization::JsonSizeError;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
 mod clickhouse;

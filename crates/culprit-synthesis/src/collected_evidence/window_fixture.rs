@@ -1,6 +1,7 @@
 //! Deterministic query-cohort window fixture shared by pure synthesis and engine window tests.
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::QueryCohortCase;
 use culprit_core::{PublishedResourceWindow, RuntimePopulationMembership, telemetry::*};
-use culprit_evidence::analytical::test_support::{self, QueryCohortCase};
 
 pub fn window(from: u32, until: u32) -> PublishedResourceWindow {
     PublishedResourceWindow {

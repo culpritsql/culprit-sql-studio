@@ -1,8 +1,9 @@
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 
 pub(in crate::checks_synthesis) fn holder(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     report: &PageTaskHolderReport,
     entry: &PageTaskHolderExplanation,

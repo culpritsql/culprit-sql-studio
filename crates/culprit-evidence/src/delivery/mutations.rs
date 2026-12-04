@@ -1,7 +1,7 @@
 //! Explicit recovery mutation capability; read-only callers receive only RecoveryRead.
 use super::{
     contract::*,
-    evidence::{BatchManifest, NativeRange},
+    evidence::BatchManifest,
     range::{RangeDomain, RangeManifest},
     recovery::*,
 };
@@ -50,7 +50,7 @@ pub struct CommitReceipt {
 }
 
 #[async_trait]
-pub trait RecoveryWrite<D: RangeDomain = NativeRange>: RecoveryRead<D> {
+pub trait RecoveryWrite<D: RangeDomain>: RecoveryRead<D> {
     async fn stage(&self, batch: &PayloadObject, path: &Path) -> Result<StagedBatch>;
     async fn commit(
         &self,

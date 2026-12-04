@@ -2,12 +2,13 @@ use culprit_core::telemetry::*;
 use serde_json::json;
 #[test]
 fn public_recovery_context_keeps_values_without_copying_private_request_or_source_authority() {
-    use culprit_evidence::analytical::test_support::{ReadableSecondaryCase as Case, readable_secondary_evidence};
+    use culprit_core::evidence::test_support::ReadableSecondaryCase as Case;
+    use culprit_core::evidence::test_support::readable_secondary_evidence;
     for case in [Case::PostgresRelation, Case::MssqlRedo] {
         let (source, records) = readable_secondary_evidence(case);
         let original = serde_json::to_value(&records[0]).unwrap();
         let mut prepared = json!({"record":records[0]});
-        culprit_evidence::analytical::prepared::prepare(&mut prepared, &records[0], &source.target).unwrap();
+        culprit_core::telemetry::publication::prepare(&mut prepared, &records[0], &source.target).unwrap();
         let details = &prepared["_projection"]["details"];
         assert!(details["context"].get("target").is_none());
         assert!(details["context"].get("partition").is_none());
@@ -25,7 +26,7 @@ fn public_recovery_context_keeps_values_without_copying_private_request_or_sourc
 #[test]
 fn public_worker_details_retain_values_and_clocks_without_native_target_member_or_authority() {
     for shared in [false, true] {
-        let (source, records) = culprit_evidence::analytical::test_support::worker_starvation_evidence(shared);
+        let (source, records) = culprit_core::evidence::test_support::worker_starvation_evidence(shared);
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -38,7 +39,7 @@ fn public_worker_details_retain_values_and_clocks_without_native_target_member_o
         };
         let original = point.as_ref().clone();
         let mut prepared = json!({"record":records[0]});
-        culprit_evidence::analytical::prepared::prepare(&mut prepared, &records[0], &source.target).unwrap();
+        culprit_core::telemetry::publication::prepare(&mut prepared, &records[0], &source.target).unwrap();
         let projected = prepared["_projection"]["details"].clone();
         assert!(projected["context"].get("target").is_none());
         assert!(projected["context"].get("partition").is_none());

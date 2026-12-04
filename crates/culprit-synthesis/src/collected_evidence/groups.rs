@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     Plan, PlanHistory, PlanHistoryKind, PlanVariant, QueryStat, Spread, collected_analysis::CollectedQueryInput,
     locate_error, telemetry::*,
@@ -18,7 +19,7 @@ pub(super) struct CapturedTotals {
 /// Unresolved original references or missing runtime withhold the denominator. If original references closed but
 /// a definition body was not retrieved, keep its known cost so the remaining queries cannot claim the whole.
 pub(super) fn captured_totals(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     definitions: &validation::Definitions<'_>,
     rows: &super::populations::NativeRows<'_>,
 ) -> Result<Option<CapturedTotals>> {
@@ -108,7 +109,7 @@ fn inclusion(query: Option<&QueryDefinition>) -> QueryInclusion {
 }
 
 pub(super) fn project(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     definitions: &validation::Definitions<'_>,
     population: &CollectedQueryPopulation,
     rows: &super::populations::NativeRows<'_>,
@@ -197,7 +198,7 @@ pub(super) fn project(
 }
 
 fn group_key(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     key: &NativeMeasurementKey,
     population: &CollectedQueryPopulation,
 ) -> Result<String> {
@@ -212,7 +213,7 @@ fn group_key(
     }
 }
 
-fn plan_key(capture: &dyn OriginalProjection, references: &StatementReferences) -> Result<String> {
+fn plan_key(capture: &dyn OriginalProjection<NativeProjection>, references: &StatementReferences) -> Result<String> {
     capture.source().scoped_id("collected-runtime-plan-v1", references)
 }
 
@@ -267,7 +268,7 @@ fn page_server_summary(
 }
 
 fn query(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     id: &str,
     groups: &[&NativeGroup<'_>],
     engine: super::RetainedAccess<'_>,
@@ -373,7 +374,7 @@ pub(super) fn known_runtime(stats: &culprit_core::PeriodStats) -> Option<(f64, f
 }
 
 fn aggregate(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     id: &str,
     fragments: &[RuntimeRow<'_>],
     limitations: &mut Vec<CollectedAnalysisLimitation>,

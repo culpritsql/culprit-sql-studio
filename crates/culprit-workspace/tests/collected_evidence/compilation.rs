@@ -1,10 +1,10 @@
 use super::fixture::Fixture;
+use culprit_core::evidence::RecoveryRecords;
+use culprit_core::evidence::test_support::query_compilation;
+use culprit_core::evidence::test_support::query_compilation_policy_evidence;
 use culprit_core::{ErrorDetail, SourceOutcome, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
-use culprit_evidence::analytical::test_support::query_compilation;
-use culprit_evidence::analytical::test_support::query_compilation_policy_evidence;
-use culprit_evidence::delivery::recovery::RecoveryRecords;
 use culprit_workspace::collected_resources;
 mod intervals;
 
@@ -268,7 +268,7 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
                 point.dataset = SnapshotDataset::Operational;
             }
             "fact" => {
-                let (_, mut other) = culprit_evidence::analytical::test_support::memory_failure_evidence();
+                let (_, mut other) = culprit_core::evidence::test_support::memory_failure_evidence();
                 let TelemetryRecord::Operational(row) = &mut other[0] else { panic!() };
                 row.source = source.observation.snapshot().unwrap().sources[0].source.clone().into();
                 rows = vec![other.remove(0)];

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::GaleraCase;
-use culprit_evidence::analytical::test_support::galera_evidence;
+use culprit_core::evidence::test_support::GaleraCase;
+use culprit_core::evidence::test_support::galera_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
 #[tokio::test]
 async fn actual_local_mcp_galera_route_keeps_native_values_and_authenticated_references_without_original_proof_exposure()

@@ -1,4 +1,6 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
 
 fn galera_sample(
     case: test_support::GaleraCase,
@@ -223,7 +225,7 @@ async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_option
     let [entry] = history.entries.as_slice() else { panic!("expected the incident in Studio history") };
     assert!(entry.title.contains("purged binary logs") && entry.next_step.contains("another source"));
     let episode = revision.episode.finish_original_observation_planning().unwrap();
-    let originals: &[&dyn OriginalProjection] = &[&original];
+    let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
     let answer = explanations::IncidentExplanations::new(originals).for_episode(&episode).unwrap();
     let mechanism = answer.mechanism.unwrap();
     assert!(mechanism.contains("orders") && mechanism.contains("purged binary logs"));

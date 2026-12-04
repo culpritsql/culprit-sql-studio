@@ -8,10 +8,10 @@ mod source_read;
 use super::*;
 use culprit_core::ObservedWaitResource;
 use culprit_core::WaitResourceKind;
-use culprit_evidence::{
-    analytical::{catalog::PhysicalCatalog, envelope, test_support},
-    delivery::recovery::reopen,
-};
+use culprit_core::evidence::test_support;
+use culprit_evidence::analytical::catalog::PhysicalCatalog;
+use culprit_evidence::analytical::envelope;
+use culprit_evidence::delivery::recovery::reopen;
 
 fn focused_source() -> CollectionDescription {
     let roster = culprit_portable_roster::builtin_roster();

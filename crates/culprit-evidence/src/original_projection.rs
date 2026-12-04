@@ -2,9 +2,8 @@
 //! The public projection interface is not a proof/capability and invents no warehouse range.
 use crate::{
     analytical::evidence::{EvidenceCapture, EvidenceDomain},
-    delivery::{evidence::NativeRange, range::RangeDomain},
+    delivery::range::RangeDomain,
 };
-use culprit_core::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::locate_error;
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::EvidenceGap;
@@ -20,7 +19,6 @@ pub use proof::{
 
 pub use domain::{CaptureDomain, RecordBinding};
 pub(crate) use domain::{ExportCapture, authenticate_row};
-pub type LegacyProjection = ExportProjection<TelemetryRecord>;
 
 /// Admit the selected rows after the reader has authenticated their receipt and membership.
 pub fn admit_records_in<'a, Row: culprit_protocol::RetainedRecord + 'a>(
@@ -53,7 +51,7 @@ pub fn validate_native_records<'a, Row: culprit_protocol::RetainedRecord + 'a>(
 
 /// Structural row qualification remains below the transport-specific proof wrappers. Every ordinal here is
 /// zero-based in its original stream; destination RowReceipt ordinals are converted once by the warehouse adapter.
-pub struct VerifiedOriginal<'a, D: EvidenceDomain = NativeRange> {
+pub struct VerifiedOriginal<'a, D: EvidenceDomain> {
     source: &'a <D as RangeDomain>::Source,
     original: DiagnosticCaptureRef,
     rows: Vec<OriginalProjectionRecord<'a, culprit_protocol::ExportedRecord<D::Row>>>,
@@ -149,7 +147,7 @@ mod tests {
     impl EngineOwners<EngineId> for NestedRow {
         fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
             if self.0 == 0 {
-                visitor.claim(&culprit_core::engine_ids::MSSQL)
+                visitor.claim(&EngineId::from_static("test-owner"))
             } else {
                 visitor.descend(|visitor| Self(self.0 - 1).visit_engine_owners(visitor))
             }
@@ -158,10 +156,8 @@ mod tests {
 
     #[test]
     fn a_later_structural_owner_walk_failure_precedes_roster_membership() {
-        for roster in [
-            culprit_portable_roster::builtin_roster(),
-            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
-        ] {
+        {
+            let roster = Roster::new([], &[]).unwrap();
             let mut owners = OriginalOwners::default();
             let result = owners
                 .inspect(&NestedRow(0))

@@ -1,17 +1,18 @@
 //! Indexed, authenticated endpoints yield replayable replication changes. No source connection is involved.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 
 pub(super) struct ReplicationComparison<'a> {
-    before: &'a dyn OriginalProjection,
-    after: &'a dyn OriginalProjection,
+    before: &'a dyn OriginalProjection<NativeProjection>,
+    after: &'a dyn OriginalProjection<NativeProjection>,
     previous_index: u16,
     earlier: NativeReadContext,
     later: NativeReadContext,
 }
 
 impl<'a> ReplicationComparison<'a> {
-    pub fn select(originals: &[&'a dyn OriginalProjection]) -> Result<Option<Self>> {
+    pub fn select(originals: &[&'a dyn OriginalProjection<NativeProjection>]) -> Result<Option<Self>> {
         let after = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
         let Some(later) = replication_trend_context(after.source()) else { return Ok(None) };
         let history = ReplicationHistory::select(
@@ -79,9 +80,9 @@ impl<'a> ReplicationComparison<'a> {
         Ok(output)
     }
 }
-fn complete(original: &dyn OriginalProjection) -> bool {
+fn complete(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     original.is_read_complete() && replication_scope_complete(original.source())
 }
-fn gauges(original: &dyn OriginalProjection) -> Result<ReplicationReadings> {
+fn gauges(original: &dyn OriginalProjection<NativeProjection>) -> Result<ReplicationReadings> {
     ReplicationReadings::from_records(original.source(), original.records().iter().map(|row| &row.row().record))
 }

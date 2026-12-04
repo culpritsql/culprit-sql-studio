@@ -1,6 +1,7 @@
 //! Authenticated original rows enter the same CDC interpretation as the local Outbox action.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedCdcAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn cdc(capture: &EvidenceCapture) -> Result<CollectedCdcAnalysis> {

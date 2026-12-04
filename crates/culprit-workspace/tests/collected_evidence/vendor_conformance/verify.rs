@@ -3,6 +3,7 @@
 //! CollectorHealth readiness/freshness safety invariants. Runs in normal `cargo test` without I/O.
 use super::*;
 use culprit_core::engine_ids;
+use culprit_core::evidence::Envelope;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct WatcherDatasetSpec {

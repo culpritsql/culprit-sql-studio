@@ -2,6 +2,7 @@
 use super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedReplicationAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_model::locate_error;
 
 pub fn replication(capture: &EvidenceCapture) -> Result<CollectedReplicationAnalysis> {

@@ -1,11 +1,11 @@
 //! Automatic question planning/capture/CAS over controlled originals; no cost/native qualification.
 use super::*;
 use crate::fleet::investigations::tests::support::capture_frame;
+use culprit_core::evidence::test_support::DiagnosticOriginalCase;
+use culprit_core::evidence::test_support::QueryCompilationFollowupCase;
+use culprit_core::evidence::test_support::diagnostic_original_evidence;
+use culprit_core::evidence::test_support::query_compilation_followup_result;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_evidence::analytical::test_support::DiagnosticOriginalCase;
-use culprit_evidence::analytical::test_support::QueryCompilationFollowupCase;
-use culprit_evidence::analytical::test_support::diagnostic_original_evidence;
-use culprit_evidence::analytical::test_support::query_compilation_followup_result;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_read::cancellation::CollectionCancellation;

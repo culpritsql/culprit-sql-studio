@@ -1194,14 +1194,11 @@ mod tests {
 
     #[tokio::test]
     async fn archive_fleet_validates_the_issued_cursor_before_the_warehouse_query() {
+        use culprit_core::evidence::test_support::ReadOnlyFixture;
+        use culprit_core::evidence::test_support::derived_diagnosis_evidence_cases;
         use culprit_core::{WarehouseFleetCursor, WarehouseFleetSort};
-        use culprit_evidence::{
-            analytical::{
-                read_store::AnalyticalReadStore,
-                test_support::{ReadOnlyFixture, derived_diagnosis_evidence_cases},
-            },
-            delivery::object_store::transport::ObjectReadTransport,
-        };
+        use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+        use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
         use culprit_warehouse::{
             CredentialProfile,
             evidence::{EvidenceRecoveryProvider, EvidenceRuntime, EvidenceStoreConfig, EvidenceStoreProvider},

@@ -1,8 +1,9 @@
 //! Ordinary configuration findings use native settings, the installed Pipeline and the common Gold rows.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
 
-pub(super) fn supports(original: &dyn OriginalProjection) -> bool {
+pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     original.source().observation.snapshot_acquisition_context().is_some()
         && original
             .source()
@@ -16,7 +17,7 @@ pub(super) fn supports(original: &dyn OriginalProjection) -> bool {
             .is_some_and(|context| context.is_valid_for(original.source().target.engine()))
 }
 
-pub(super) fn role_limitation(original: &dyn OriginalProjection) -> Option<DerivedContextIssue> {
+pub(super) fn role_limitation(original: &dyn OriginalProjection<NativeProjection>) -> Option<DerivedContextIssue> {
     if !supports(original)
         || original.source().observation.snapshot_settings_context()?.format != NativeSettingsFormat::PostgresSettings
     {
@@ -30,7 +31,7 @@ pub(super) fn role_limitation(original: &dyn OriginalProjection) -> Option<Deriv
 }
 
 pub(super) fn findings(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     description: &DerivedDiagnosisDescription,
     pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,
@@ -58,7 +59,7 @@ pub(super) fn findings(
     Ok(queries::FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })
 }
 fn references(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     finding: &Finding,
     engine: RetainedAccess<'_>,
 ) -> Result<Vec<DiagnosticEvidenceRef>> {

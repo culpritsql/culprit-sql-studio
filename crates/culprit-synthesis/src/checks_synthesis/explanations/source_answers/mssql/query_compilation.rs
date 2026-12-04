@@ -3,10 +3,11 @@
 use super::super::*;
 use crate::remap_integrity;
 use culprit_checks::compilation::CompilationEvidence;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 
 pub fn append(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &QueryCompilationAnswer,
     roster: Option<&Roster>,
     explanation: &mut Explanation,

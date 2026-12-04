@@ -160,6 +160,3 @@ pub fn quote(name: &str) -> String {
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-
-#[cfg(test)]
-mod tests;

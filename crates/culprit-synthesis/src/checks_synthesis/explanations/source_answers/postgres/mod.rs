@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::NativeProjection;
 mod transaction_metadata;
 
 pub(super) fn matches_result(
@@ -16,7 +17,7 @@ pub(super) fn matches_result(
 }
 
 pub(super) fn append(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     episode: &DiagnosticEpisode,
     value: &PostgresAnswer,
     followup: &mut Explanation,

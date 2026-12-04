@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::CdcCase;
-use culprit_evidence::analytical::test_support::cdc_evidence;
+use culprit_core::evidence::test_support::CdcCase;
+use culprit_core::evidence::test_support::cdc_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
 #[tokio::test]
 async fn cdc_local_mcp_action_reuses_original_native_outcomes_without_source_calls_or_private_payloads() {

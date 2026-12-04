@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::NativeProjection;
 mod metadata_locks;
 
 pub(super) fn note_missing_answer(value: &MysqlAnswer, explanation: &mut Explanation) {
@@ -12,7 +13,7 @@ fn note_missing(explanation: &mut Explanation) {
 }
 
 pub(super) fn append(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     value: &MysqlAnswer,
     roster: Option<&Roster>,
     followup: &mut Explanation,

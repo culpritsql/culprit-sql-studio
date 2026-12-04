@@ -1,8 +1,12 @@
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{DerivedContextIssue as Issue, EngineId, MeasurementScope};
 
 /// The same native-to-Setting mapping is used by scans, retained analysis and historical comparisons.
-pub fn project(original: &dyn OriginalProjection, value: &SettingObservation) -> std::result::Result<Setting, Issue> {
+pub fn project(
+    original: &dyn OriginalProjection<NativeProjection>,
+    value: &SettingObservation,
+) -> std::result::Result<Setting, Issue> {
     project_with_owner(original, value, original.source().target.engine())
 }
 
@@ -15,7 +19,7 @@ fn has_qualified_server_partition(source: &CollectionDescription) -> bool {
 
 /// Companion catalog projection into check snapshots withholds primary-only PostgreSQL maintenance settings on standbys.
 pub(super) fn project_for_checks(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     value: &SettingObservation,
     engine: EngineId,
 ) -> std::result::Result<Option<Setting>, Issue> {
@@ -57,7 +61,7 @@ pub(super) fn project_for_checks(
 }
 
 pub(crate) fn project_with_owner(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     value: &SettingObservation,
     engine: EngineId,
 ) -> std::result::Result<Setting, Issue> {

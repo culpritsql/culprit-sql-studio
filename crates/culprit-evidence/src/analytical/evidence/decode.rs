@@ -7,7 +7,8 @@ use culprit_protocol::TelemetryStream;
 use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, ExportedRecord};
 use serde_json::{Map, Value};
 
-pub(super) fn record<D: EvidenceDomain>(
+#[doc(hidden)]
+pub fn record<D: EvidenceDomain>(
     range: &CommittedRange<D>,
     stream: TelemetryStream,
     values: &Map<String, Value>,

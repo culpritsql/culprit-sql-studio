@@ -1,6 +1,7 @@
 //! Exact authenticated original rows, interpreted once without another database read or implicit recovery.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedFullTextPopulationAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn full_text_populations(capture: &EvidenceCapture) -> Result<CollectedFullTextPopulationAnalysis> {

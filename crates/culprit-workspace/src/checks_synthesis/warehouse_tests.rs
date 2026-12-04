@@ -1,4 +1,5 @@
 //! Real canonical warehouse originals enter the same pure analyzer with the Collector feature disabled.
+use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::delivery::recovery::RangeProof;
 mod agent_steps;
 mod digest_regression;
@@ -10,22 +11,21 @@ mod tempdb_resources;
 mod timescale_policies;
 use super::test_support::CaptureFinding;
 use super::*;
-use culprit_evidence::{
-    analytical::{
-        ProjectionCatalog,
-        evidence::{EvidenceFamily, EvidenceReadBudget, EvidenceReader, RecoveryPayloadBudget},
-        indexes::ProjectionIndexes,
-        read_store::{AnalyticalReadPage, AnalyticalReadStore},
-        test_support::{self, ReadOnlyFixture},
-    },
-    delivery::{
-        object_store::{
-            ObjectRecoveryReader,
-            transport::{ObjectRead, ObjectReadTransport},
-        },
-        recovery::{CommittedRange, reopen},
-    },
-};
+use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
+use culprit_evidence::analytical::ProjectionCatalog;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_evidence::analytical::evidence::EvidenceReader;
+use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_evidence::analytical::read_store::AnalyticalReadPage;
+use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::delivery::object_store::transport::ObjectRead;
+use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_evidence::delivery::recovery::reopen;
 use serde_json::{Map, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

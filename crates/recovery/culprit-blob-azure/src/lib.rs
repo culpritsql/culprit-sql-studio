@@ -33,7 +33,7 @@ const MAX_PARALLEL_REQUESTS: usize = 4;
 
 enum Authorization {
     Azure(Arc<dyn BearerTokenProvider>),
-    #[cfg(all(test, feature = "write"))]
+    #[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
     Emulator {
         account: String,
         key: Secret<Vec<u8>>,
@@ -57,7 +57,7 @@ impl AzureBlobTransport {
             Authorization::Azure(credential) => {
                 Ok(RequestAuthorization::Bearer(credential.bearer_token("https://storage.azure.com/").await?))
             }
-            #[cfg(all(test, feature = "write"))]
+            #[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
             Authorization::Emulator { account, key } => {
                 Ok(RequestAuthorization::SharedKey { account: account.clone(), key: key.copy_secret() })
             }
@@ -141,7 +141,7 @@ impl From<WriteCondition<'_>> for Condition {
 }
 enum RequestAuthorization {
     Bearer(Secret),
-    #[cfg(all(test, feature = "write"))]
+    #[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
     SharedKey {
         account: String,
         key: Secret<Vec<u8>>,
@@ -161,9 +161,9 @@ impl RequestAuthorization {
                 let _ = (method, path, bytes, condition, date);
                 Secret::new(format!("Bearer {}", token.expose_secret()))
             }
-            #[cfg(all(test, feature = "write"))]
+            #[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
             Self::SharedKey { account, key } => {
-                tests::shared_key(account, key.expose_secret(), method, path, bytes, condition, date)
+                shared_key(account, key.expose_secret(), method, path, bytes, condition, date)
             }
         }
     }
@@ -264,4 +264,51 @@ fn configure(
         transport: Arc::new(AzureBlobTransport::new(config, credentials.bearer(profile)?)?),
         access_scope,
     })
+}
+
+#[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
+#[doc(hidden)]
+pub fn fixture_transport(port: u16, prefix: &str) -> AzureBlobTransport {
+    AzureBlobTransport {
+        endpoint: Arc::new(Endpoint { origin: format!("http://127.0.0.1:{port}"), path_prefix: prefix.into() }),
+        authorization: Authorization::Emulator { account: "culprittest".into(), key: Secret::new(vec![42; 32]) },
+        requests: Arc::new(Semaphore::new(MAX_PARALLEL_REQUESTS)),
+    }
+}
+
+#[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
+fn shared_key(
+    account: &str,
+    key: &[u8],
+    method: &str,
+    path: &str,
+    bytes: u64,
+    condition: Option<&WriteCondition<'_>>,
+    date: &str,
+) -> Secret {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    let mut fields = vec![
+        method.to_owned(),
+        String::new(),
+        String::new(),
+        if bytes == 0 { String::new() } else { bytes.to_string() },
+        String::new(),
+        if method == "PUT" { "application/octet-stream".into() } else { String::new() },
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ];
+    match condition {
+        Some(WriteCondition::Matches(etag)) => fields[8] = (*etag).to_owned(),
+        Some(WriteCondition::Absent) => fields[9] = "*".into(),
+        None => (),
+    }
+    let blob_type = if method == "PUT" { "x-ms-blob-type:BlockBlob\n" } else { "" };
+    let canonical =
+        format!("{}\n{blob_type}x-ms-date:{date}\nx-ms-version:{STORAGE_VERSION}\n/{account}{path}", fields.join("\n"));
+    let signature = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key), canonical.as_bytes());
+    Secret::new(format!("SharedKey {account}:{}", BASE64_STANDARD.encode(signature.as_ref())))
 }

@@ -1,8 +1,8 @@
 use super::*;
+use culprit_core::evidence::test_support::MetadataLockContextCase as Case;
+use culprit_core::evidence::test_support::metadata_lock_context_result;
+use culprit_core::evidence::test_support::metadata_lock_original;
 use culprit_core::telemetry::MysqlQuestion;
-use culprit_evidence::analytical::test_support::{
-    MetadataLockContextCase as Case, metadata_lock_context_result, metadata_lock_original,
-};
 async fn scenario(
     case: Case,
     sequence: u64,

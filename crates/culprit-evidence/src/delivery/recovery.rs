@@ -1,6 +1,6 @@
 //! Read-only committed recovery capabilities. No local journal, source or scheduler is linked here.
-use super::evidence::{BatchManifest, NativeRange};
-pub use super::object::{RecoveryRecords, TypedRecoveryRecords};
+use super::evidence::BatchManifest;
+pub use super::object::TypedRecoveryRecords;
 use super::range::{RangeDomain, RangeManifest};
 use async_trait::async_trait;
 use culprit_model::Result;
@@ -23,7 +23,7 @@ impl From<&BatchManifest> for PayloadObject {
 }
 
 #[async_trait]
-pub trait RecoveryRead<D: RangeDomain = NativeRange>: Send + Sync {
+pub trait RecoveryRead<D: RangeDomain>: Send + Sync {
     fn id(&self) -> &str;
     async fn load(&self, range_id: &str) -> Result<RangeManifest<D>>;
     async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest<D>>;
@@ -31,7 +31,7 @@ pub trait RecoveryRead<D: RangeDomain = NativeRange>: Send + Sync {
 }
 /// Deliberately not deserializable: reopening a journal requires asking the recovery store for the committed manifest.
 #[derive(Clone)]
-pub struct CommittedRange<D: RangeDomain = NativeRange> {
+pub struct CommittedRange<D: RangeDomain> {
     manifest: Arc<RangeManifest<D>>,
     store_id: String,
     digest: String,
@@ -99,7 +99,7 @@ pub enum RecoveryOrder {
     NewestFirst,
 }
 #[derive(Clone)]
-pub struct RecoveryPage<D: RangeDomain = NativeRange> {
+pub struct RecoveryPage<D: RangeDomain> {
     pub ranges: Vec<RangeManifest<D>>,
     pub next_cursor: Option<String>,
     pub high_sequence: u64,

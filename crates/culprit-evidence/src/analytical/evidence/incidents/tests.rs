@@ -1,15 +1,22 @@
 use super::*;
-use crate::analytical::test_support;
-use culprit_core::telemetry::{ExportedRecord, TelemetryRecord};
 use serde_json::json;
 
 fn original() -> DiagnosticEvidenceRef {
-    let roster = culprit_portable_roster::builtin_roster();
-    let (source, rows) = test_support::diagnostic_evidence_cases().remove(0);
-    let row = rows.into_iter().find(|row| matches!(row, TelemetryRecord::Operational(_))).unwrap();
-    let capture = test_support::fixture().0.capture;
-    let row = ExportedRecord::new_in(&source, &capture, row, roster.require(&source.target.engine()).unwrap()).unwrap();
-    DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled original manifest"), &row, 0).unwrap()
+    DiagnosticEvidenceRef {
+        capture: culprit_model::CaptureIdentity { observation_id: "fixture".into(), revision: None },
+        manifest_sha256: digest(b"manifest"),
+        source_scope_id: digest(b"scope"),
+        stream: culprit_protocol::TelemetryStream::OperationalSamples,
+        native_key: culprit_protocol::NativeRecordIdentity::Operational {
+            source: "fixture".into(),
+            key: "sample".into(),
+        },
+        batch_id: culprit_protocol::batch_id("fixture", culprit_protocol::TelemetryStream::OperationalSamples).unwrap(),
+        record_id: digest(b"row"),
+        payload_sha256: digest(b"payload"),
+        representation_version: culprit_protocol::REPRESENTATION_VERSION,
+        row_ordinal: 0,
+    }
 }
 fn request() -> IncidentDiscoveryRequest {
     IncidentDiscoveryRequest {

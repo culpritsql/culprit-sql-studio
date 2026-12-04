@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::ComponentVersion;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::ComponentVersion;
 fn binding() -> QueryHelperBinding {
     let catalog = SchemaCatalog::new().unwrap();
     let contract =

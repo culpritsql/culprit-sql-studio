@@ -1,5 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::{PoolWaitCounterCase, pool_wait_counter_evidence};
+use culprit_core::evidence::test_support::PoolWaitCounterCase;
+use culprit_core::evidence::test_support::pool_wait_counter_evidence;
 #[test]
 fn public_pool_coverage_keeps_dataset_and_gaps_without_minting_native_member_or_process_authority() {
     let (mut source, _) = pool_wait_counter_evidence(PoolWaitCounterCase::GeneralPurpose);

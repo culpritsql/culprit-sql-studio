@@ -9,9 +9,9 @@ from telemetry_fixture import command, test_binary, run_test
 
 IMAGE = "clickhouse/clickhouse-server@sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6851273833817a296bb327e63aa7a7"
 TESTS = (
-    "functional::functional_contract_and_canonical_sets",
-    "functional::evidence::typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter_epochs",
-    "functional::waits::authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_evidence",
+    "adapter_conformance::clickhouse::functional::functional_contract_and_canonical_sets",
+    "adapter_conformance::clickhouse::functional::evidence::typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter_epochs",
+    "adapter_conformance::clickhouse::functional::waits::authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_evidence",
 )
 
 
@@ -56,7 +56,7 @@ def fixture():
 
 
 def main():
-    binary = test_binary("culprit-store-clickhouse")
+    binary = test_binary("culprit-workspace", integration="all", features=("adapter-conformance",))
     with fixture() as environment:
         for test in TESTS:
             run_test(binary, test, environment)

@@ -1,8 +1,9 @@
 //! Matched current-execution context belongs to the affected/candidate request. It never becomes a culprit.
 use super::super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 pub fn append(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &CurrentExecutionProfileAnswer,
     explanation: &mut Explanation,
 ) -> Result<()> {

@@ -6,6 +6,7 @@ use crate::collected_evidence::{
     catalogs::CatalogContext,
     statement_counters::{StatementCounterOutcome, StatementFindingEvidence, analyze_statement_counters_in},
 };
+use culprit_core::evidence::NativeProjection;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct StatementCounterProjection {
@@ -14,13 +15,13 @@ pub(super) struct StatementCounterProjection {
     pub evaluated: bool,
 }
 
-pub(super) fn supports(original: &dyn OriginalProjection) -> bool {
+pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     original.source().observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::StatementCounters)
 }
 
 pub(super) fn project(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     description: &DerivedDiagnosisDescription,
     pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &CatalogContext,

@@ -126,7 +126,3 @@ impl BatchManifest {
     }
 }
 pub use culprit_protocol::StreamAdvance;
-
-pub use culprit_core::telemetry::NativeRange;
-
-pub type RangeManifest = super::range::RangeManifest<NativeRange>;

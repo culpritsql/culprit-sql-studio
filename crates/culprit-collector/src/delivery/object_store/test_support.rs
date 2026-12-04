@@ -1,6 +1,7 @@
 //! The same executable recovery contract runs against every native object provider.
 use super::ObjectRecoveryStore;
 use crate::delivery::recovery::RecoveryStore;
+use culprit_core::evidence::RangeManifest;
 use culprit_evidence::delivery::object_store::transport::*;
 use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
 use culprit_model::error_detail::DeliveryProblem;
@@ -76,7 +77,7 @@ fn fixture_contract() -> culprit_evidence::delivery::contract::Contract {
 fn empty_range(
     contract: culprit_evidence::delivery::contract::Contract,
     epoch: u64,
-) -> culprit_evidence::delivery::evidence::RangeManifest {
+) -> culprit_core::evidence::RangeManifest {
     use culprit_core::telemetry::*;
     use culprit_evidence::delivery::evidence::*;
     let capture = CaptureIdentity {

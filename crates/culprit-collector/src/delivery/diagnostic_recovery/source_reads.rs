@@ -1,9 +1,13 @@
 //! Original prerequisite bodies are authenticated; query-history body visibility is a separate bounded read.
 use super::*;
+use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::locate_error;
 
-pub(super) async fn authenticate(store: &dyn RecoveryRead, intent: &DiagnosticInvestigationIntent) -> Result<()> {
+pub(super) async fn authenticate(
+    store: &dyn RecoveryRead<NativeRange>,
+    intent: &DiagnosticInvestigationIntent,
+) -> Result<()> {
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
         return Err(locate_error!(invalid(), "delivery.diagnostic_source_read.intent.focus_variant"));
     };

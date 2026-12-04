@@ -1,6 +1,7 @@
 //! Authenticated task counters reuse the same explanation as an explicit scan, without a synthetic workload.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedTaskSpaceAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::locate_error;
 

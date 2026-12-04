@@ -11,7 +11,7 @@ from telemetry_fixture import command, test_binary, run_test
 
 IMAGE = "rustfs/rustfs@sha256:1cfa82fb394a7c6a4ffc24f5333b52afee608d258503f94b37fcce5cc965c896"
 OWNER_LABEL = "dev.culprit.s3-recovery"
-TEST = "tests::s3_conditional_checkpoint_and_streamed_payload_roundtrip"
+TEST = "adapter_conformance::s3::s3_conditional_checkpoint_and_streamed_payload_roundtrip"
 
 
 @contextmanager
@@ -49,14 +49,14 @@ def fixture():
 
 
 def main():
-    binary = test_binary("culprit-blob-s3")
+    binary = test_binary("culprit-workspace", integration="all", features=("adapter-conformance",))
     specification = importlib.util.spec_from_file_location("clickhouse_fixture", Path(__file__).with_name("smoke-clickhouse.py"))
     clickhouse = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(clickhouse)
     with fixture() as environment:
         run_test(binary, TEST, environment)
         with clickhouse.fixture() as warehouse:
-            run_test(binary, "tests::s3_recovery_clickhouse_delivery_and_restart", {**environment, **warehouse})
+            run_test(binary, "adapter_conformance::s3::s3_recovery_clickhouse_delivery_and_restart", {**environment, **warehouse})
 
 
 if __name__ == "__main__":

@@ -25,5 +25,9 @@ pub use resources::{
 };
 pub use types::*;
 
-#[cfg(test)]
-mod tests;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use decode::record as decode_fixture_record;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use hydration::restore as restore_fixture_payloads;

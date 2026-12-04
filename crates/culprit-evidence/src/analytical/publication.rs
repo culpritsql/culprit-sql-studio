@@ -1,9 +1,7 @@
 //! Canonical publication projection shared by writers and proof readers.
-mod context;
 mod domain;
 use super::{ProjectionCatalog, evidence::EvidenceDomain};
-use crate::delivery::{evidence::NativeRange, range::RangeManifest, recovery::CommittedRange};
-use culprit_core::telemetry::{CollectionDescription, ExportedRecord, ReadWorkSummary};
+use crate::delivery::{range::RangeManifest, recovery::CommittedRange};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -14,22 +12,6 @@ pub use domain::{
 };
 use serde_json::{Value, json};
 
-pub(crate) struct LegacyPublication;
-
-impl PublicationDomain<CollectionDescription, ExportedRecord> for LegacyPublication {
-    fn observation(&self, source: PublicationSource<'_, CollectionDescription>) -> Result<Value> {
-        context::observation(&source.source().observation)
-    }
-
-    fn prepare_row(
-        &self,
-        input: &mut Value,
-        row: PublicationRow<'_, CollectionDescription, ExportedRecord>,
-    ) -> Result<()> {
-        NativeRange::prepare_row(input, row)
-    }
-}
-
 pub struct PublicationContent<'a, Metrics> {
     pub source: &'a str,
     pub continuity: &'a SourceContinuity,
@@ -38,33 +20,10 @@ pub struct PublicationContent<'a, Metrics> {
 }
 
 pub fn input<D: EvidenceDomain>(catalog: &dyn ProjectionCatalog, range: &CommittedRange<D>) -> Result<Value> {
-    build_input(catalog, range, |manifest| D::publication_content(catalog, manifest))
+    input_in(catalog, range, D::publication_content)
 }
 
-pub fn input_in(
-    catalog: &dyn ProjectionCatalog,
-    range: &CommittedRange,
-    domain: &dyn PublicationDomain<CollectionDescription, ExportedRecord>,
-) -> Result<Value> {
-    build_input(catalog, range, |manifest| native_content(manifest, domain))
-}
-
-pub(crate) fn native_content<'a>(
-    manifest: &'a RangeManifest<NativeRange>,
-    domain: &dyn PublicationDomain<CollectionDescription, ExportedRecord>,
-) -> Result<PublicationContent<'a, ReadWorkSummary>> {
-    let observation = domain.observation(PublicationSource { source: &manifest.source })?;
-    let read_metrics =
-        manifest.read_metrics.as_ref().map(|metrics| metrics.summary(Some(&manifest.source))).transpose()?;
-    Ok(PublicationContent {
-        source: &manifest.source.source,
-        continuity: &manifest.source.continuity,
-        observation,
-        read_metrics,
-    })
-}
-
-fn build_input<'a, D: EvidenceDomain>(
+pub fn input_in<'a, D: EvidenceDomain>(
     catalog: &dyn ProjectionCatalog,
     range: &'a CommittedRange<D>,
     content: impl FnOnce(&'a RangeManifest<D>) -> Result<PublicationContent<'a, D::MetricsSummary>>,

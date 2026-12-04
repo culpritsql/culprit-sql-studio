@@ -1,0 +1,140 @@
+use async_trait::async_trait;
+use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
+use culprit_blob_s3::{S3Config, fixture_transport};
+use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
+use culprit_model::Result;
+use std::{sync::Arc, time::Duration};
+struct Keys;
+#[async_trait]
+impl AccessKeyProvider for Keys {
+    async fn access_keys(&self) -> Result<AccessKeyCredential> {
+        Ok(AccessKeyCredential {
+            key_id: "fixture-access-key".into(),
+            secret_key: "fixture-secret-key".into(),
+            session_token: None,
+            expires_at: None,
+        })
+    }
+}
+fn config(endpoint: Option<String>) -> S3Config {
+    S3Config {
+        bucket: "culprit-recovery".into(),
+        region: "us-east-1".into(),
+        prefix: "pipeline/shard".into(),
+        endpoint,
+        expected_owner: Some("123456789012".into()),
+    }
+}
+#[tokio::test]
+#[ignore = "requires the owned loopback S3 fixture; CULPRIT_TEST_S3_PORT"]
+async fn s3_conditional_checkpoint_and_streamed_payload_roundtrip() {
+    let port = std::env::var("CULPRIT_TEST_S3_PORT").expect("owned fixture port").parse::<u16>().unwrap();
+    let settings = config(Some(format!("http://127.0.0.1:{port}")));
+    let transport = fixture_transport(settings, Arc::new(Keys)).await;
+    culprit_collector::delivery::object_store::test_support::verify_recovery_contract(transport).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the owned S3 and ClickHouse fixtures from dev/smoke-s3.py"]
+async fn s3_recovery_clickhouse_delivery_and_restart() {
+    use culprit_collector::delivery::{
+        object_store::ObjectRecoveryStore,
+        sink::{DeliveryAttempt, TelemetrySink, VerificationBudget, dispatch_range, verify},
+    };
+    use culprit_core::evidence::test_support;
+    use culprit_evidence::delivery::recovery::PayloadObject;
+    use culprit_evidence::delivery::recovery::reopen;
+    use culprit_store_clickhouse::{
+        catalog::SchemaCatalog,
+        client::{ClickHouseConfig, Credentials},
+        deployment::DeploymentAssets,
+        ingestion::{ClickHouseIngestor, WritePolicy},
+    };
+    let s3_port = std::env::var("CULPRIT_TEST_S3_PORT").unwrap().parse::<u16>().unwrap();
+    let ch_port = std::env::var("CULPRIT_TEST_CLICKHOUSE_PORT").unwrap().parse::<u16>().unwrap();
+    let mut settings = config(Some(format!("http://127.0.0.1:{s3_port}")));
+    settings.bucket = "delivery-fixture".into();
+    let objects = fixture_transport(settings, Arc::new(Keys)).await;
+    let endpoint = format!("http://127.0.0.1:{ch_port}");
+    let origin = endpoint.clone();
+    tokio::task::spawn_blocking(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .into();
+        for sql in DeploymentAssets::new().unwrap().commands {
+            let response = agent
+                .post(format!("{origin}/"))
+                .header("X-ClickHouse-User", "culprit_fixture")
+                .header("X-ClickHouse-Key", "owned-fixture-password")
+                .query("database", "culprit_fixture")
+                .send(format!("/* culprit */ {sql}"))
+                .unwrap();
+            assert_eq!(response.status().as_u16(), 200);
+        }
+    })
+    .await
+    .unwrap();
+    let ingestion = Arc::new(
+        ClickHouseIngestor::new(
+            ClickHouseConfig { endpoint, database: "culprit_fixture".into() },
+            Credentials::new("culprit_fixture".into(), "owned-fixture-password".into()).unwrap(),
+            WritePolicy::default(),
+        )
+        .unwrap(),
+    );
+    let client = ingestion.query_transport();
+    let (mut manifest, row) = test_support::fixture();
+    manifest.contract = culprit_evidence::delivery::contract::Contract::new(
+        "s3-clickhouse".into(),
+        "shard-0".into(),
+        client.destination().into(),
+        SchemaCatalog::new().unwrap().digest().into(),
+    )
+    .unwrap();
+    manifest.range_id =
+        culprit_core::telemetry::digest(&serde_json::to_vec(&(&manifest.contract, &manifest.capture)).unwrap());
+    let store = Arc::new(ObjectRecoveryStore::create(objects.clone(), manifest.contract.clone()).await.unwrap());
+    let owner = store.acquire().await.unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("native.ndjson");
+    let mut bytes = serde_json::to_vec(&row).unwrap();
+    bytes.push(b'\n');
+    std::fs::write(&path, &bytes).unwrap();
+    let payload = PayloadObject::from(&manifest.batches[0]);
+    let staged = store.stage(&payload, &path).await.unwrap();
+    store.commit(&owner, None, &manifest, &[staged]).await.unwrap();
+    let range = reopen(store.as_ref(), &manifest.range_id).await.unwrap();
+    let sink = culprit_store_clickhouse::sink::new(
+        manifest.contract.clone(),
+        store.clone(),
+        objects.clone(),
+        ingestion.clone(),
+        client.clone(),
+        scratch.path(),
+    )
+    .unwrap();
+    dispatch_range(&sink, &range, &DeliveryAttempt::new(1).unwrap()).await.unwrap();
+    let verified = verify(&sink, &range, VerificationBudget::default()).await.unwrap();
+    let publication = sink.publish(&verified, &DeliveryAttempt::new(2).unwrap()).await.unwrap();
+    assert!(sink.publication_visible(&publication, &range).await.unwrap());
+    drop(sink);
+    drop(store);
+    std::fs::remove_file(path).unwrap();
+    let restored = Arc::new(ObjectRecoveryStore::open(objects.clone(), manifest.contract.clone()).await.unwrap());
+    assert_eq!(restored.load(&manifest.range_id).await.unwrap(), manifest);
+    let range = reopen(restored.as_ref(), &manifest.range_id).await.unwrap();
+    let resumed = culprit_store_clickhouse::sink::new(
+        manifest.contract.clone(),
+        restored,
+        objects,
+        ingestion,
+        client,
+        scratch.path(),
+    )
+    .unwrap();
+    verify(&resumed, &range, VerificationBudget::default()).await.unwrap();
+    assert!(resumed.publication_visible(&publication, &range).await.unwrap());
+}

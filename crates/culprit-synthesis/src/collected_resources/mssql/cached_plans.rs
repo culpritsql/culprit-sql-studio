@@ -2,6 +2,7 @@
 use super::super::*;
 use crate::retained_access::RetainedAccess;
 use culprit_checks::plan_presentation::PlanInput;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,

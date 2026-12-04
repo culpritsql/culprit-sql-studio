@@ -1,10 +1,11 @@
 //! Resolve only original rows from the same bounded node/database capture.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 
 const MAX_CONTEXT_REFERENCES: usize = 6;
 
-pub fn explain(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+pub fn explain(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
     let record = &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record;
     let Some(DiagnosticOriginalCondition::ClickHouse { incident, .. }) =
         DiagnosticOriginalCondition::from_record(original.source(), record)
@@ -142,7 +143,7 @@ fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation)
 pub(super) fn focused_report(
     _fact: &culprit_core::facts::ClickhouseFact,
     _report: &DiagnosticReport,
-    _original: &dyn OriginalProjection,
+    _original: &dyn OriginalProjection<NativeProjection>,
     _position: usize,
 ) -> Result<Explanation> {
     Err(locate_error!(invalid()))

@@ -82,8 +82,8 @@ async fn focus_for_original(writable: bool, statement: Option<(&NativeIdentity, 
     let mut reader =
         io(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![authority("2020-01-01T06:00:00Z", Some(role))])]);
     let owner = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
-    let (source, _) = culprit_evidence::analytical::test_support::mssql_current_work_evidence(
-        culprit_evidence::analytical::test_support::MssqlWorkCase::Observed,
+    let (source, _) = culprit_core::evidence::test_support::mssql_current_work_evidence(
+        culprit_core::evidence::test_support::MssqlWorkCase::Observed,
     );
     let (_, _, result) = source.observation.current_request_work_result().unwrap();
     let focus = result.focus.clone().unwrap();

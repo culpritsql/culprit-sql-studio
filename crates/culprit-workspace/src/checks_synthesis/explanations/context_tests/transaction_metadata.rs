@@ -1,9 +1,10 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::test_support::TransactionMetadataCase as Case;
+use culprit_core::evidence::test_support::transaction_metadata_answer;
+use culprit_core::evidence::test_support::transaction_metadata_original;
+use culprit_core::evidence::test_support::transaction_metadata_result;
 use culprit_core::telemetry::PostgresQuestion;
-use culprit_evidence::analytical::test_support::{
-    TransactionMetadataCase as Case, transaction_metadata_answer, transaction_metadata_original,
-    transaction_metadata_result,
-};
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {
     let (basis, result, episode, _) = scenario_with_slru(case, sequence, None).await;
     (basis, result, episode)

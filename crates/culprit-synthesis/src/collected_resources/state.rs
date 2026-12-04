@@ -1,5 +1,6 @@
 //! One admitted point capture owns its native source coverage and read qualification.
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_model::locate_error;
 
 pub(super) struct CapturedState<'a> {

@@ -1,7 +1,8 @@
 use super::*;
+use culprit_core::evidence::RangeManifest;
+use culprit_core::evidence::test_support::PageWriterCase;
+use culprit_core::evidence::test_support::page_writer_fixture;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_evidence::analytical::test_support::PageWriterCase;
-use culprit_evidence::analytical::test_support::page_writer_fixture;
 
 struct WriterArchive {
     root: tempfile::TempDir,

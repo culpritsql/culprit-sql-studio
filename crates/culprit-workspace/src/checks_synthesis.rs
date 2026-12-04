@@ -1,11 +1,12 @@
 //! Thin Workspace/Collector adapter over pure `culprit_synthesis::ChecksSynthesizer`.
 #[cfg(feature = "collector")]
 use culprit_collector::synthesis::{SynthesisInput, Synthesizer};
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
 #[cfg(not(test))]
 use culprit_core::{ComponentVersion, DerivedContextIssue, DerivedDiagnosis, DerivedDisplayContext, Result, Roster};
 #[cfg(test)]
 use culprit_core::{telemetry::*, *};
-use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::sync::Arc;
 
@@ -55,7 +56,7 @@ impl ChecksSynthesizer {
 
     pub fn analyze_originals(
         &self,
-        originals: &[&dyn OriginalProjection],
+        originals: &[&dyn OriginalProjection<NativeProjection>],
         recorded_at: &str,
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
@@ -87,7 +88,8 @@ impl Synthesizer for ChecksSynthesizer {
     }
     fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
         let originals = input.captures().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-        let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
+        let borrowed =
+            originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
         self.analyze_originals(&borrowed, input.recorded_at(), input.display(), input.derived_context_issues())
     }
 }

@@ -1,13 +1,11 @@
 use super::*;
+use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_core::{ComponentVersion, telemetry::DeliveryProblem};
-use culprit_evidence::{
-    analytical::{
-        evidence::EvidenceReader,
-        indexes::ProjectionIndexes,
-        test_support::{self, ReadOnlyFixture},
-    },
-    delivery::{object_store::ObjectRecoveryReader, recovery::RecoveryRead},
-};
+use culprit_evidence::analytical::evidence::EvidenceReader;
+use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_evidence::delivery::recovery::RecoveryRead;
 use std::sync::Arc;
 async fn service() -> (EvidenceService, ReadOnlyFixture) {
     let (source, rows) = test_support::informational_query_evidence();

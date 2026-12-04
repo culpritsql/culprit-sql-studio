@@ -1,8 +1,9 @@
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 
 pub(super) fn populate_backup_history(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     snapshot: &mut Snapshot,
     _engine: RetainedAccess<'_>,
 ) -> Result<()> {
@@ -110,7 +111,7 @@ pub(super) fn apply_cleanup_facts(observations: &[culprit_core::Observation], sn
 }
 
 pub(super) fn apply_posture(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     read: &CapturedOperationalRead,
     snapshot: &mut Snapshot,
 ) {
@@ -129,7 +130,7 @@ pub(super) fn apply_posture(
     }
 }
 
-type Projection = fn(&dyn OriginalProjection, &mut Snapshot, RetainedAccess<'_>) -> Result<()>;
+type Projection = fn(&dyn OriginalProjection<NativeProjection>, &mut Snapshot, RetainedAccess<'_>) -> Result<()>;
 pub(super) fn projector(dataset: MssqlDataset) -> Option<Projection> {
     match dataset {
         MssqlDataset::PlanCacheSummary => Some(populate_plan_cache),
@@ -140,7 +141,7 @@ pub(super) fn projector(dataset: MssqlDataset) -> Option<Projection> {
 }
 
 fn populate_plan_cache(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     snapshot: &mut Snapshot,
     _engine: RetainedAccess<'_>,
 ) -> Result<()> {
@@ -181,7 +182,7 @@ fn populate_plan_cache(
 }
 
 fn populate_wait_counters(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     snapshot: &mut Snapshot,
     engine: RetainedAccess<'_>,
 ) -> Result<()> {

@@ -151,7 +151,7 @@ async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_co
         receipt.tested_budget.max_queries
     );
     assert!(receipt.is_valid(), "the independent synthetic history approval remains structurally bounded");
-    let (_, rows) = culprit_evidence::analytical::test_support::compiler_admission_evidence();
+    let (_, rows) = culprit_core::evidence::test_support::compiler_admission_evidence();
     let template = rows
         .into_iter()
         .find_map(|row| match row {

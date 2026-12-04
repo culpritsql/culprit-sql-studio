@@ -2,6 +2,7 @@
 use super::super::*;
 use culprit_checks::cache_entry_memory::CacheEntryMemoryEvidence;
 use culprit_core::collected_resource_analysis::CollectedCacheEntryMemoryAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::locate_error;
 

@@ -1,7 +1,7 @@
 use super::*;
+use culprit_core::evidence::test_support::TableMemoryCase;
+use culprit_core::evidence::test_support::table_memory_evidence;
 use culprit_core::{Report, TableMemoryReport};
-use culprit_evidence::analytical::test_support::TableMemoryCase;
-use culprit_evidence::analytical::test_support::table_memory_evidence;
 use culprit_workspace::{
     LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis, OutboxCaptureReader,
 };

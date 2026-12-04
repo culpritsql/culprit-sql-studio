@@ -1,5 +1,6 @@
 //! The existing one-root/index/manifest loader and metadata allowance. Absence is a value ONLY after a valid root.
 use super::*;
+use culprit_core::evidence::{CommittedRange, EvidenceCaptureMetadata, ObjectRecoveryReader};
 use culprit_evidence::delivery::recovery::reopen;
 use std::sync::Arc;
 

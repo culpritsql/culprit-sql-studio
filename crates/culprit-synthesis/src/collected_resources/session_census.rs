@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::collected_resource_analysis::CollectedSessionCensusAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 
 /// The existing Activity owner authenticates the original header, positions and every retained row once.
 pub fn session_census(capture: &EvidenceCapture) -> Result<CollectedSessionCensusAnalysis> {

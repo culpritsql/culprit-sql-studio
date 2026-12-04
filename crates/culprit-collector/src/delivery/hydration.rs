@@ -4,7 +4,7 @@ use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
 use super::recovery::RecoveryStore;
 use super::worker::fatal;
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;

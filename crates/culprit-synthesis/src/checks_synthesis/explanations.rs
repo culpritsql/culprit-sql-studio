@@ -1,4 +1,5 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
+use culprit_core::evidence::NativeProjection;
 use culprit_core::facts::EngineFact;
 pub mod mssql;
 mod mysql;
@@ -76,12 +77,12 @@ pub mod commit_pipeline;
 pub(super) mod source_answers;
 
 pub struct IncidentExplanations<'a> {
-    originals: &'a [&'a dyn OriginalProjection],
+    originals: &'a [&'a dyn OriginalProjection<NativeProjection>],
     jobs: std::sync::OnceLock<job_history::JobHistory<'a>>,
 }
 
 impl<'a> IncidentExplanations<'a> {
-    pub fn new(originals: &'a [&'a dyn OriginalProjection]) -> Self {
+    pub fn new(originals: &'a [&'a dyn OriginalProjection<NativeProjection>]) -> Self {
         Self { originals, jobs: std::sync::OnceLock::new() }
     }
 
@@ -162,7 +163,7 @@ impl<'a> IncidentExplanations<'a> {
 }
 
 fn from_report(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     episode: &DiagnosticEpisode,
     jobs: &job_history::JobHistory<'_>,
     roster: Option<&Roster>,
@@ -216,7 +217,7 @@ fn from_report(
         },
     }
 }
-pub fn native_rows(original: &dyn OriginalProjection) -> Result<CapturedOperationalRead> {
+pub fn native_rows(original: &dyn OriginalProjection<NativeProjection>) -> Result<CapturedOperationalRead> {
     crate::original_projection::operational_read(original)
 }
 fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
@@ -224,7 +225,11 @@ fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
     let rows = read.observations.iter().filter(|row| row.source == name).count();
     crate::collected_resources::read_outcome(coverage, rows, read.read_complete)
 }
-pub fn current_work(original: &dyn OriginalProjection, position: usize, owner: ResolvedEngine) -> Result<Explanation> {
+pub fn current_work(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+    owner: ResolvedEngine,
+) -> Result<Explanation> {
     let read = native_rows(original)?;
     let TelemetryRecord::Operational(point) = &original.records()[position].row().record else {
         return Err(locate_error!(invalid()));
@@ -250,12 +255,12 @@ fn push_unique(values: &mut Vec<String>, value: String) {
     }
 }
 #[cfg(any(test, feature = "test-support"))]
-pub fn blocking(original: &dyn OriginalProjection) -> Result<Explanation> {
+pub fn blocking(original: &dyn OriginalProjection<NativeProjection>) -> Result<Explanation> {
     let fixture_roster = culprit_portable_roster::builtin_roster();
     blocking_impl(original, RetainedAccess::resolve(Some(&fixture_roster), original.source().target.engine())?)
 }
 
-fn blocking_rows(original: &dyn OriginalProjection) -> Vec<ActivityFrameRow<'_>> {
+fn blocking_rows(original: &dyn OriginalProjection<NativeProjection>) -> Vec<ActivityFrameRow<'_>> {
     original
         .records()
         .iter()
@@ -266,7 +271,10 @@ fn blocking_rows(original: &dyn OriginalProjection) -> Vec<ActivityFrameRow<'_>>
         .collect()
 }
 
-fn blocking_impl(original: &dyn OriginalProjection, engine: RetainedAccess<'_>) -> Result<Explanation> {
+fn blocking_impl(
+    original: &dyn OriginalProjection<NativeProjection>,
+    engine: RetainedAccess<'_>,
+) -> Result<Explanation> {
     let rows = blocking_rows(original);
     let source = original.source();
     let complete = original.is_read_complete();
@@ -322,7 +330,7 @@ fn blocking_impl(original: &dyn OriginalProjection, engine: RetainedAccess<'_>) 
 }
 
 fn enrich_blocking_root_cause(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     context: &NativeReadContext,
     rows: &[ActivityFrameRow<'_>],
     blocking: &Blocking,
@@ -415,7 +423,10 @@ fn chain_contains_session(node: &culprit_core::blocking::BlockNode, session_id: 
     node.session == session_id || node.children.iter().any(|child| chain_contains_session(child, session_id))
 }
 #[cfg(any(test, feature = "test-support"))]
-pub fn original_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+pub fn original_observation(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+) -> Result<Explanation> {
     let fixture_roster = culprit_portable_roster::builtin_roster();
     original_observation_impl(
         original,
@@ -425,7 +436,7 @@ pub fn original_observation(original: &dyn OriginalProjection, position: usize) 
 }
 
 pub fn original_observation_in(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     roster: &Roster,
 ) -> Result<Explanation> {
@@ -436,7 +447,7 @@ pub fn original_observation_in(
     original_observation_impl(original, position, RetainedAccess::resolve(Some(roster), source.target.engine())?)
 }
 
-fn qualify_original_observation(original: &dyn OriginalProjection, position: usize) -> Result<()> {
+fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<()> {
     let source = original.source();
     let records = original.records();
     let record = &records.get(position).ok_or_else(|| locate_error!(invalid()))?.row().record;
@@ -468,7 +479,7 @@ fn qualify_original_observation(original: &dyn OriginalProjection, position: usi
 }
 
 fn original_observation_impl(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     engine: RetainedAccess<'_>,
 ) -> Result<Explanation> {
@@ -501,7 +512,7 @@ fn original_observation_impl(
 }
 
 fn deadlock_observation(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     engine: RetainedAccess<'_>,
 ) -> Result<Explanation> {
@@ -568,7 +579,10 @@ fn failure_context(fact: &EngineFact) -> Option<(u32, DefinitionPayload, Option<
     }
 }
 
-fn native_failure_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+fn native_failure_observation(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+) -> Result<Explanation> {
     let (row_position, candidate_sql, candidate_client) = original
         .records()
         .get(position)

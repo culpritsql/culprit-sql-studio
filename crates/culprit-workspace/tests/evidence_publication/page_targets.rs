@@ -6,7 +6,7 @@ use culprit_model::error_detail::DeliveryProblem;
 use serde_json::{Value, json};
 
 fn evidence() -> (CollectionDescription, Value, PageWaitObservation) {
-    let (source, records) = culprit_evidence::analytical::test_support::shared_page_wait_evidence_cases().remove(0);
+    let (source, records) = culprit_core::evidence::test_support::shared_page_wait_evidence_cases().remove(0);
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

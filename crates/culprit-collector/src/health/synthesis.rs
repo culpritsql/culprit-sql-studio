@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn pending_analysis_reports_its_queue_clock_without_exposing_original_capture_identifiers() {
         let health = initialized();
-        let (_, diagnosis) = culprit_evidence::analytical::test_support::derived_diagnosis_output(false, false);
+        let (_, diagnosis) = culprit_core::evidence::test_support::derived_diagnosis_output(false, false);
         let primary = diagnosis.description.inputs[0].capture.clone();
         health.synthesis_registered().unwrap();
         health
@@ -221,7 +221,7 @@ mod failure_tests {
         health
     }
     fn failure() -> SynthesisFailure {
-        let (_, diagnosis) = culprit_evidence::analytical::test_support::derived_diagnosis_output(false, false);
+        let (_, diagnosis) = culprit_core::evidence::test_support::derived_diagnosis_output(false, false);
         SynthesisFailure {
             primary: diagnosis.description.inputs[0].capture.clone(),
             code: culprit_model::ErrorCode::Timeout,

@@ -1,13 +1,10 @@
-use super::{
-    evidence::RangeManifest,
-    range::{RangeDomain, RangeManifest as TypedRangeManifest},
-};
-use culprit_core::telemetry::*;
+use super::range::{RangeDomain, RangeManifest};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_model::valid_digest;
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -23,13 +20,7 @@ pub struct DiagnosticHead {
 }
 impl DiagnosticHead {
     pub fn validate(&self) -> Result<()> {
-        let expected = DiagnosticCheckpoint {
-            controller_version: self.controller_version,
-            target: self.target.clone(),
-            input: self.parent.clone(),
-            episodes: vec![],
-        }
-        .key()?;
+        let expected = checkpoint_key(self.controller_version, &self.target, &self.parent)?;
         if expected != self.controller_key
             || !self.capture.is_valid()
             || !valid_digest(&self.range_id)
@@ -80,22 +71,19 @@ impl DiagnosticHeads {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
-    pub fn observe(&mut self, manifest: &RangeManifest, manifest_digest: &str) -> Result<()> {
-        let SourceObservation::Diagnostics(description) = &manifest.source.observation else {
-            return Ok(());
-        };
-        let key = DiagnosticCheckpoint {
-            controller_version: description.controller_version,
-            target: manifest.source.target.clone(),
-            input: description.parent.clone(),
-            episodes: vec![],
-        }
-        .key()?;
+    pub fn observe<D: RangeDomain>(
+        &mut self,
+        manifest: &RangeManifest<D>,
+        manifest_digest: &str,
+        completion: Option<DiagnosticCompletion<'_>>,
+    ) -> Result<()> {
+        let Some(completion) = completion else { return Ok(()) };
+        let key = checkpoint_key(completion.controller_version, &completion.target, completion.parent)?;
         let candidate = DiagnosticHead {
             controller_key: key.clone(),
-            controller_version: description.controller_version,
-            target: manifest.source.target.clone(),
-            parent: description.parent.clone(),
+            controller_version: completion.controller_version,
+            target: completion.target,
+            parent: completion.parent.clone(),
             capture: capture_reference(manifest)?,
             range_id: manifest.range_id.clone(),
             manifest_digest: manifest_digest.into(),
@@ -159,7 +147,7 @@ impl DiagnosticHeads {
     }
 }
 
-pub fn capture_reference<D: RangeDomain>(manifest: &TypedRangeManifest<D>) -> Result<DiagnosticCaptureRef> {
+pub fn capture_reference<D: RangeDomain>(manifest: &RangeManifest<D>) -> Result<DiagnosticCaptureRef> {
     let reference = DiagnosticCaptureRef {
         capture: manifest.capture.clone(),
         manifest_sha256: manifest.capture_manifest_sha256.clone(),
@@ -173,4 +161,20 @@ pub fn capture_reference<D: RangeDomain>(manifest: &TypedRangeManifest<D>) -> Re
 
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
+}
+
+pub struct DiagnosticCompletion<'a> {
+    pub controller_version: u32,
+    pub target: CollectionTarget,
+    pub parent: &'a DiagnosticCaptureRef,
+}
+
+fn checkpoint_key(version: u32, target: &CollectionTarget, parent: &DiagnosticCaptureRef) -> Result<String> {
+    use culprit_model::error_detail::CollectionStop;
+    if version == 0 || !target.is_valid() || !parent.is_valid() {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    serde_json::to_vec(&("diagnostic-checkpoint-v1", target.telemetry_id()?, version))
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))
 }

@@ -14,7 +14,8 @@ struct SelectedBatch<'a> {
     ordinals: BTreeSet<usize>,
 }
 
-pub(super) async fn restore<D: EvidenceDomain>(
+#[doc(hidden)]
+pub async fn restore<D: EvidenceDomain>(
     range: &CommittedRange<D>,
     recovery: &dyn RecoveryRead<D>,
     budget: RecoveryPayloadBudget,
@@ -142,6 +143,3 @@ fn capacity() -> culprit_model::Error {
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-
-#[cfg(test)]
-mod tests;

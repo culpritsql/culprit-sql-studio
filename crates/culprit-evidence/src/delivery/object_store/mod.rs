@@ -6,7 +6,7 @@ pub mod transport;
 use super::{
     contract::*,
     coverage::coverage_key,
-    evidence::{NativeRange, range_id_for},
+    evidence::range_id_for,
     range::{RangeDomain, RangeManifest},
     recovery::*,
 };
@@ -23,8 +23,6 @@ use transport::*;
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-pub type ObjectRecoveryReader = TypedRecoveryReader<NativeRange>;
-
 pub struct TypedRecoveryReader<D: RangeDomain> {
     id: String,
     contract: Contract,

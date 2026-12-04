@@ -1,5 +1,7 @@
 use super::*;
 use async_trait::async_trait;
+use culprit_core::evidence::NativeRange;
+use culprit_core::evidence::{RangeManifest, RecoveryPage};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_model::locate_error;
 
@@ -184,7 +186,7 @@ impl RecoveryStore for ObjectRecoveryStore {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::recovery::RecoveryRead for ObjectRecoveryStore {
+impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for ObjectRecoveryStore {
     fn id(&self) -> &str {
         self.reader.id()
     }
@@ -199,7 +201,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for ObjectRecoveryStore 
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::mutations::RecoveryWrite for ObjectRecoveryStore {
+impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for ObjectRecoveryStore {
     async fn stage(&self, batch: &PayloadObject, path: &Path) -> Result<StagedBatch> {
         validate_payload(batch)?;
         self.transport.put_file(&batch.object, path, batch.bytes).await?;
@@ -246,7 +248,11 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite for ObjectRecoveryStor
             let hash = root.original_groups.observe(&pointer)?;
             self.immutable(&format!("diagnostic-originals/{hash}.json"), pointer.bytes()?).await?;
         }
-        root.diagnostic_heads.observe(manifest, &manifest_digest)?;
+        root.diagnostic_heads.observe(
+            manifest,
+            &manifest_digest,
+            culprit_core::evidence::diagnostic_completion(&manifest.source),
+        )?;
         self.repair_indexes(&root).await?;
         for advance in &manifest.advances {
             if root.checkpoints.get(&advance.stream_key) != advance.previous.as_ref() {
@@ -275,6 +281,7 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite for ObjectRecoveryStor
                 manifest.investigation.as_ref(),
                 &manifest.reference_coverage,
             )?,
+            culprit_core::evidence::settled_diagnostic_parent(&manifest.source),
         )?;
         let index = CommitIndex {
             store_id: self.reader.id().to_owned(),

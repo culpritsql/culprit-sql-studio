@@ -1,6 +1,7 @@
 //! Guarded PostgreSQL statement-counter points join same-owner SQL definitions by exact native entry identity.
 //! Counter-only captures and unqualified scopes remain explicitly limited without inventing intervals or origins.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     DatabaseIdentity, QueryStat, ResetMarker, WaitStat, Workload, WorkloadKind, locate_error, t, telemetry::*,
 };
@@ -28,8 +29,8 @@ pub struct StatementFindingEvidence {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn analyze_statement_counters(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<StatementCounterOutcome> {
@@ -43,8 +44,8 @@ pub fn analyze_statement_counters(
 }
 
 pub fn analyze_statement_counters_in(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
@@ -53,8 +54,8 @@ pub fn analyze_statement_counters_in(
 }
 
 fn analyze_statement_counters_impl(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
     roster: Option<&Roster>,
@@ -114,7 +115,9 @@ struct CounterRow<'a> {
     sample: &'a StatementCounterSample,
 }
 
-fn counter_snapshot(original: &dyn OriginalProjection) -> Result<(StatementCounterSnapshot, Vec<CounterRow<'_>>)> {
+fn counter_snapshot(
+    original: &dyn OriginalProjection<NativeProjection>,
+) -> Result<(StatementCounterSnapshot, Vec<CounterRow<'_>>)> {
     if !original
         .source()
         .observation
@@ -208,13 +211,18 @@ fn entry_key(identity: &NativeQueryIdentity) -> EntryKey {
 type DefinitionMap<'a> = BTreeMap<EntryKey, (usize, &'a QueryDefinition)>;
 
 fn select_definitions<'a>(
-    primary: &dyn OriginalProjection,
+    primary: &dyn OriginalProjection<NativeProjection>,
     primary_ctx: &NativeReadContext,
-    originals: &[&'a dyn OriginalProjection],
-) -> Result<Option<(&'a dyn OriginalProjection, DefinitionMap<'a>)>> {
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
+) -> Result<Option<(&'a dyn OriginalProjection<NativeProjection>, DefinitionMap<'a>)>> {
     let primary_until = validation::time(&primary_ctx.observed_until)?;
-    let mut before: Option<(chrono::DateTime<chrono::FixedOffset>, &'a dyn OriginalProjection, bool)> = None;
-    let mut after: Option<(chrono::DateTime<chrono::FixedOffset>, &'a dyn OriginalProjection, bool)> = None;
+    let mut before: Option<(
+        chrono::DateTime<chrono::FixedOffset>,
+        &'a dyn OriginalProjection<NativeProjection>,
+        bool,
+    )> = None;
+    let mut after: Option<(chrono::DateTime<chrono::FixedOffset>, &'a dyn OriginalProjection<NativeProjection>, bool)> =
+        None;
     for &candidate in originals.iter().skip(1) {
         if candidate.capture() == primary.capture() {
             continue;
@@ -289,11 +297,11 @@ struct StatementWindows {
 
 impl StatementWindows {
     fn select(
-        primary: &dyn OriginalProjection,
+        primary: &dyn OriginalProjection<NativeProjection>,
         context: &NativeReadContext,
         rows: &[CounterRow<'_>],
         definitions: &DefinitionMap<'_>,
-        originals: &[&dyn OriginalProjection],
+        originals: &[&dyn OriginalProjection<NativeProjection>],
     ) -> Result<Self> {
         let Some(middle) = preceding_roster(primary, context, originals)? else { return Ok(Self::default()) };
         let Some(current) = middle.interval_until(context, rows, definitions)? else { return Ok(Self::default()) };
@@ -311,18 +319,19 @@ impl StatementWindows {
 }
 
 struct CounterRoster<'a> {
-    original: &'a dyn OriginalProjection,
+    original: &'a dyn OriginalProjection<NativeProjection>,
     context: &'a NativeReadContext,
     rows: Vec<CounterRow<'a>>,
 }
 
 fn preceding_roster<'a>(
-    primary: &dyn OriginalProjection,
+    primary: &dyn OriginalProjection<NativeProjection>,
     primary_ctx: &NativeReadContext,
-    originals: &[&'a dyn OriginalProjection],
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
 ) -> Result<Option<CounterRoster<'a>>> {
     let primary_from = validation::time(&primary_ctx.observed_from)?;
-    let mut best: Option<(chrono::DateTime<chrono::FixedOffset>, &'a dyn OriginalProjection, bool)> = None;
+    let mut best: Option<(chrono::DateTime<chrono::FixedOffset>, &'a dyn OriginalProjection<NativeProjection>, bool)> =
+        None;
     for &candidate in originals.iter().skip(1) {
         if candidate.capture() == primary.capture()
             || candidate.source().target != primary.source().target
@@ -516,11 +525,11 @@ fn is_top_level(sample: &StatementCounterSample) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 fn evaluate_population<'a>(
-    primary: &dyn OriginalProjection,
+    primary: &dyn OriginalProjection<NativeProjection>,
     primary_ctx: &NativeReadContext,
     database: DatabaseIdentity,
     primary_rows: &[CounterRow<'_>],
-    defs: &dyn OriginalProjection,
+    defs: &dyn OriginalProjection<NativeProjection>,
     defs_map: &DefinitionMap<'a>,
     windows: StatementWindows,
     pipeline: &dyn crate::report_parts::ReportPartsBuilder,

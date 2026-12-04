@@ -7,8 +7,8 @@ mod database_counter_tests {
     use super::*;
     #[test]
     fn selected_database_public_observation_retains_scope_counts_and_role_without_recovery_owned_proof() {
-        let (source, _) = culprit_evidence::analytical::test_support::database_performance_counter_evidence(
-            culprit_evidence::analytical::test_support::DatabasePerformanceCounterCase::Exact,
+        let (source, _) = culprit_core::evidence::test_support::database_performance_counter_evidence(
+            culprit_core::evidence::test_support::DatabasePerformanceCounterCase::Exact,
         );
         let public = observation(&source.observation).unwrap();
         assert_eq!(public["kind"], "database-performance-counters-context");
@@ -29,7 +29,8 @@ mod database_counter_tests {
 
 mod suspect_page_tests {
     use super::*;
-    use culprit_evidence::analytical::test_support::{self, SuspectPageHistoryCase};
+    use culprit_core::evidence::test_support;
+    use culprit_core::evidence::test_support::SuspectPageHistoryCase;
     #[test]
     fn each_retained_history_state_has_a_curated_header_without_private_native_authority() {
         for case in SuspectPageHistoryCase::ALL {
@@ -76,7 +77,8 @@ mod suspect_page_tests {
 
 mod table_memory_tests {
     use super::*;
-    use culprit_evidence::analytical::test_support::{TableMemoryCase, table_memory_evidence};
+    use culprit_core::evidence::test_support::TableMemoryCase;
+    use culprit_core::evidence::test_support::table_memory_evidence;
     #[test]
     fn public_selected_table_context_keeps_exact_target_digest_not_private_member_epoch_proof() {
         for case in TableMemoryCase::ALL {
@@ -120,8 +122,8 @@ mod group_replication_tests {
     use super::*;
     #[test]
     fn native_group_context_publication_keeps_counts_and_layout_but_withholds_native_group_and_process_proof() {
-        for case in culprit_evidence::analytical::test_support::GroupReplicationCase::ALL {
-            let (source, _) = culprit_evidence::analytical::test_support::group_replication_evidence(case);
+        for case in culprit_core::evidence::test_support::GroupReplicationCase::ALL {
+            let (source, _) = culprit_core::evidence::test_support::group_replication_evidence(case);
             let public = observation(&source.observation).unwrap();
             assert_eq!(public["kind"], "group-replication-context");
             assert_eq!(
@@ -145,10 +147,10 @@ mod hyperscale_tests {
     #[test]
     fn selected_replication_public_context_keeps_coverage_and_role_but_withholds_original_native_scope() {
         for case in [
-            culprit_evidence::analytical::test_support::ReplicationCase::MssqlHyperscale,
-            culprit_evidence::analytical::test_support::ReplicationCase::MssqlHyperscaleUnavailable,
+            culprit_core::evidence::test_support::ReplicationCase::MssqlHyperscale,
+            culprit_core::evidence::test_support::ReplicationCase::MssqlHyperscaleUnavailable,
         ] {
-            let (source, _) = culprit_evidence::analytical::test_support::replication_evidence(case);
+            let (source, _) = culprit_core::evidence::test_support::replication_evidence(case);
             let public = observation(&source.observation).unwrap();
             assert_eq!(public["kind"], "mssql-replication-context");
             assert_eq!(
@@ -167,8 +169,8 @@ mod galera_tests {
     use super::*;
     #[test]
     fn native_group_context_publication_keeps_counts_and_layout_but_withholds_native_group_and_process_proof() {
-        for case in culprit_evidence::analytical::test_support::GaleraCase::ALL {
-            let (source, _) = culprit_evidence::analytical::test_support::galera_evidence(case);
+        for case in culprit_core::evidence::test_support::GaleraCase::ALL {
+            let (source, _) = culprit_core::evidence::test_support::galera_evidence(case);
             let public = observation(&source.observation).unwrap();
             assert_eq!(public["kind"], "galera-context");
             assert_eq!(
@@ -193,8 +195,8 @@ mod pool_settings_tests {
     use super::*;
     #[test]
     fn curated_pool_settings_context_keeps_original_coverage_but_withholds_member_guid_scope() {
-        let (source, _) = culprit_evidence::analytical::test_support::pool_settings_evidence(
-            culprit_evidence::analytical::test_support::PoolSettingsCase::Exact,
+        let (source, _) = culprit_core::evidence::test_support::pool_settings_evidence(
+            culprit_core::evidence::test_support::PoolSettingsCase::Exact,
         );
         let value = observation(&source.observation).unwrap();
         assert_eq!(value["kind"], "mssql-pool-settings-context");
@@ -260,8 +262,8 @@ mod collector_connection_tests {
 
     #[test]
     fn collector_control_projection_keeps_client_clocks_and_no_native_admission_authority() {
-        let (source, _) = culprit_evidence::analytical::test_support::collector_connection_evidence(
-            culprit_evidence::analytical::test_support::CollectorConnectionCase::MissingRecorder,
+        let (source, _) = culprit_core::evidence::test_support::collector_connection_evidence(
+            culprit_core::evidence::test_support::CollectorConnectionCase::MissingRecorder,
         );
         let SourceObservation::CollectorConnection(original) = &source.observation else { panic!() };
         let public = observation(&source.observation).unwrap();
