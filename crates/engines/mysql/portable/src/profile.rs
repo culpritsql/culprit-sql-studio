@@ -184,6 +184,9 @@ static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: None,
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(culprit_model::catalog_key!(
+        "insight.leading_wildcard.fix.mysql"
+    ))),
     plan_export_flavor_labels: &[PlanFlavorLabel { token: MARIADB_PRODUCT.id, label: MARIADB_PRODUCT.label }],
     coverage_wording: PlanCoverageWording { generic_override: None, regular: Some(plan_coverage_note) },
     deadlock_retry_detail: Some(TextSpec {

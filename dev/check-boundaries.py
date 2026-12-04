@@ -1374,7 +1374,7 @@ PROFILE_SURFACE_TYPES = {
     "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CoverageInput", "DateCastIndexUse",
     "Dialect", "EngineAbilities", "EngineId", "DatabaseProduct", "SqlSyntax",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
-    "MeasurementScope", "Message", "OnlineIndexDdlKind", "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail",
+    "LeadingWildcardAdvice", "MeasurementScope", "Message", "OnlineIndexDdlKind", "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail",
     "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "QueryFamilyGrouping", "Refusal",
     "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionIdFormat", "SettingChange",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",

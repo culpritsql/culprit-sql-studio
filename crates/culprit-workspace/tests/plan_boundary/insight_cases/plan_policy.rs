@@ -504,6 +504,7 @@ fn fixture_policy(
         parallel_worker_rows: if decline_worker_rows { None } else { base.plan.parallel_worker_rows },
         plan_export_flavor_labels: base.plan.plan_export_flavor_labels,
         coverage_wording: base.plan.coverage_wording,
+        leading_wildcard_advice: base.plan.leading_wildcard_advice,
         deadlock_retry_detail: base.plan.deadlock_retry_detail,
         deadlock_limitation: base.plan.deadlock_limitation,
         dialect: base.plan.dialect,

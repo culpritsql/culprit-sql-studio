@@ -131,6 +131,22 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
 static TIMESCALE_PER_CHUNK: Timescale = Timescale { per_chunk: true };
 static TIMESCALE_WITHOUT_PER_CHUNK: Timescale = Timescale { per_chunk: false };
 
+fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Option<String> {
+    let concurrently = match input.table_kind {
+        Some("timescale-unresolved") => return None,
+        Some("hypertable" | "timescale-chunk") => "",
+        _ => " CONCURRENTLY",
+    };
+    let column = input.column.as_str();
+    let index = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
+    Some(format!(
+        "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX{concurrently} {}\n    ON {} USING gin ({} gin_trgm_ops);",
+        input.dialect.quote(&index),
+        input.qualified_table,
+        input.dialect.quote(column),
+    ))
+}
+
 pub(crate) static PLAN: PlanProfile = PlanProfile {
     system_relation: |_, schema, _| {
         schema.is_some_and(|schema| {
@@ -145,6 +161,10 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: false, unit: ParallelWorkerUnit::Processes }),
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice {
+        wording: catalog_key!("insight.leading_wildcard.fix.postgres"),
+        index_sql: Some(trigram_index_sql),
+    }),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording {
         generic_override: None,

@@ -149,6 +149,9 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: true,
     date_cast_index_use: DateCastIndexUse::MaySeek,
     parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: true, unit: ParallelWorkerUnit::Threads }),
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(culprit_model::catalog_key!(
+        "insight.leading_wildcard.fix.mssql"
+    ))),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording {
         generic_override: None,

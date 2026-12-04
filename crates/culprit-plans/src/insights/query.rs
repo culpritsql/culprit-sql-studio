@@ -58,28 +58,40 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
+    let Some(advice) = cx.input.policy().leading_wildcard_advice() else { return Vec::new() };
     let mut out = Vec::new();
     for n in cx.nodes.iter().filter(|n| index_could_pay(cx, n) || seek_filter_could_pay(cx, n)) {
         let Some(filter) = scan_filter_text(cx, n) else { continue };
         let Some(Blocker::Wildcard(at)) = blocker(cx, n, &filter) else { continue };
         let column = identifiers(&filter[..at]).into_iter().last();
-        let (named, col) = (known(column.is_some()), column.clone().unwrap_or_default());
+        let (named, col) = (known(column.is_some()), column.as_deref().unwrap_or_default());
         let table = what(n);
         let leaf = table_leaf(&table);
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
         let mut d = Draft::new(PortablePlanRule::LeadingWildcard.id(), InsightArea::Query, impact, vec![n.id]);
-        d.title = t!("insight.leading_wildcard.title", named = named, column = &col, table = &leaf);
+        d.title = t!("insight.leading_wildcard.title", named = named, column = col, table = &leaf);
         let read = rows_read(n);
         d.detail = t!(
             "insight.leading_wildcard.detail",
             op = &n.op,
             named = named,
-            column = &col,
+            column = col,
             n = read,
             rows = format::count(read),
             kept = format::percent(filter_keeps(cx, n).unwrap_or(1.0))
         );
-        d.fix = t!("core.redact.plan.index_context");
+        d.fix = culprit_model::i18n::t(advice.wording, &[("named", named.into()), ("column", col.into())]);
+        d.fix_sql = advice.index_sql.and_then(|sql| {
+            let column = culprit_model::SqlIdent::new(column.as_deref()?).ok()?;
+            let qualified_table = cx.input.qualified(actionable_relation(n)?)?;
+            sql(culprit_model::LeadingWildcardIndexInput {
+                dialect: cx.input.dialect(),
+                qualified_table: &qualified_table,
+                table_leaf: &leaf,
+                column: &column,
+                table_kind: n.facts().table_kind.as_deref(),
+            })
+        });
         d.verify = t!("insight.leading_wildcard.verify", table = &leaf);
         out.push(d);
     }

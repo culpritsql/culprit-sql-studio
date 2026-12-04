@@ -115,6 +115,10 @@ impl PlanPolicy {
         self.plan.coverage_wording
     }
 
+    pub fn leading_wildcard_advice(self) -> Option<crate::LeadingWildcardAdvice> {
+        self.plan.leading_wildcard_advice
+    }
+
     pub fn nested_loop_conditions_support_cross_join_inference(self) -> bool {
         self.plan.nested_loop_conditions_support_cross_join_inference
     }

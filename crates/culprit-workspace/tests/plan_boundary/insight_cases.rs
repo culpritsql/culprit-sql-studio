@@ -127,24 +127,38 @@ fn trigram_advice_respects_managed_storage_and_native_engine_support() {
     scan.table_rows = Some(100000.0);
     scan.est_rows = 10.0;
     scan.self_cost = 100.0;
-    for kind in [None, Some("hypertable"), Some("timescale-chunk"), Some("timescale-unresolved")] {
+    let advice_for = |plan: &Plan| {
+        insight_items(plan).into_iter().find(|item| item.rule == PortablePlanRule::LeadingWildcard.id()).unwrap()
+    };
+    for (kind, table, parent, index_clause) in [
+        (None, "public.events", None, Some("CREATE INDEX CONCURRENTLY")),
+        (Some("hypertable"), "public.events", None, Some("CREATE INDEX")),
+        (Some("timescale-chunk"), "archive.events_chunk", Some("public.events"), Some("CREATE INDEX")),
+        (Some("timescale-chunk"), "archive.events_chunk", None, None),
+        (Some("timescale-unresolved"), "public.events", None, None),
+        (None, "events", None, None),
+    ] {
         let mut p = plan(ids::POSTGRES, scan.clone());
-        crate::plan_boundary::fixture::edit(&mut p, |p| p.root.facts_mut().table_kind = kind.map(str::to_string));
-        let advice = insight_items(&p).into_iter().find(|i| i.rule == PortablePlanRule::LeadingWildcard.id()).unwrap();
-        if kind == Some("timescale-unresolved") {
-            assert!(advice.fix_sql.is_none());
-        } else {
-            let sql = advice.fix_sql.unwrap();
-            assert_eq!(sql.contains("CONCURRENTLY"), kind.is_none(), "{sql}");
-            assert!(sql.contains("USING gin"));
-        }
+        crate::plan_boundary::fixture::edit(&mut p, |p| {
+            p.root.object = Some(table.into());
+            p.root.facts_mut().table_kind = kind.map(str::to_string);
+            p.root.names.partition_parent = parent.and_then(crate::plan_boundary::fixture::relation);
+        });
+        let advice = advice_for(&p);
+        assert_eq!(
+            advice.fix,
+            "A trigram index answers '%…%' searches: enable pg_trgm and index message with gin_trgm_ops. If you only need prefixes, drop the leading %."
+        );
+        assert_eq!(advice.fix_sql, index_clause.map(|clause| format!(
+            "CREATE EXTENSION IF NOT EXISTS pg_trgm;\n{clause} ix_events_message_trgm\n    ON public.events USING gin (message gin_trgm_ops);"
+        )), "{kind:?}, {table}, {parent:?}");
     }
-    let advice = insight_items(&plan(ids::YUGABYTE, scan))
-        .into_iter()
-        .find(|i| i.rule == PortablePlanRule::LeadingWildcard.id())
-        .unwrap();
+    let advice = advice_for(&plan(ids::YUGABYTE, scan));
     assert!(advice.fix_sql.is_none());
-    assert!(advice.fix.contains("not assumed for DocDB"));
+    assert_eq!(
+        advice.fix,
+        "Use a prefix filter when it preserves the intended search. For substring search, evaluate a supported search index or search service; PostgreSQL trigram GIN support is not assumed for DocDB."
+    );
 }
 
 #[test]

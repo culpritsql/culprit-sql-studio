@@ -63,6 +63,7 @@ pub struct PlanProfile {
     pub parallel_worker_rows: Option<ParallelWorkerRows>,
     pub plan_export_flavor_labels: &'static [PlanFlavorLabel],
     pub coverage_wording: PlanCoverageWording,
+    pub leading_wildcard_advice: Option<LeadingWildcardAdvice>,
     pub deadlock_retry_detail: Option<TextSpec>,
     pub deadlock_limitation: Option<TextSpec>,
     pub dialect: &'static dyn Dialect,
@@ -86,6 +87,28 @@ pub struct PlanProfile {
     pub redact_function_to_two_parts: bool,
     pub redact_parameter_type_schema: bool,
     pub redact_xml_plan: bool,
+}
+
+/// Advice an owner can give for a leading wildcard on a filtered column.
+#[derive(Clone, Copy)]
+pub struct LeadingWildcardAdvice {
+    pub wording: CatalogKey<'static>,
+    pub index_sql: Option<fn(LeadingWildcardIndexInput<'_>) -> Option<String>>,
+}
+
+impl LeadingWildcardAdvice {
+    pub const fn text(wording: CatalogKey<'static>) -> Self {
+        Self { wording, index_sql: None }
+    }
+}
+
+/// SQL generation receives a qualified, quoted target and a decoded column.
+pub struct LeadingWildcardIndexInput<'a> {
+    pub dialect: &'a dyn Dialect,
+    pub qualified_table: &'a str,
+    pub table_leaf: &'a str,
+    pub column: &'a crate::SqlIdent,
+    pub table_kind: Option<&'a str>,
 }
 
 /// How this engine's own catalog numbers qualify its plans.

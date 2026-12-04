@@ -180,6 +180,9 @@ static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: None,
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(culprit_model::catalog_key!(
+        "core.engines.clickhouse.sort_key"
+    ))),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording { generic_override: None, regular: None },
     deadlock_retry_detail: None,

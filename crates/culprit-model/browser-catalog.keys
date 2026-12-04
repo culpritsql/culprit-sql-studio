@@ -657,6 +657,11 @@ insight.key_lookups.title.measured
 insight.key_lookups.together
 insight.key_lookups.verify
 insight.leading_wildcard.detail
+insight.leading_wildcard.fix.mssql
+insight.leading_wildcard.fix.mysql
+insight.leading_wildcard.fix.postgres
+insight.leading_wildcard.fix.sqlite
+insight.leading_wildcard.fix.yugabyte
 insight.leading_wildcard.title
 insight.leading_wildcard.verify
 insight.legacy_ce.detail
