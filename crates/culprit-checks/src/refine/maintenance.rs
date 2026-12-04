@@ -43,9 +43,46 @@ struct Decision {
     evidence: Evidence,
 }
 
+/// Positive native retention proof for a finding's exact slot and horizon.
+struct SlotHold {
+    from: usize,
+    name: String,
+    transactions: f64,
+    catalog_only: bool,
+}
+
+fn retention_proofs(snapshot: &Snapshot, findings: &[Finding]) -> Vec<SlotHold> {
+    use culprit_core::telemetry::CleanupHorizon::Catalog;
+    let Some(retention) = snapshot.pressure.as_ref().and_then(|p| p.retention.as_ref()).filter(|r| r.is_valid()) else {
+        return Vec::new();
+    };
+    findings
+        .iter()
+        .enumerate()
+        .filter(|(_, finding)| finding.facts.refine_role == Some(FindingRole::HeldCleanup))
+        .filter_map(|(from, finding)| {
+            let key = finding.facts.cleanup_retention_key.as_ref()?;
+            let horizon = finding.facts.cleanup_horizon?;
+            if !retention.is_horizon_complete(horizon) || retention.oldest_observed(horizon).len() != 1 {
+                return None;
+            }
+            let holder = retention.holders.iter().find(|holder| {
+                holder.holder == CleanupHolder::ReplicationSlot && holder.key().is_ok_and(|native| &native == key)
+            })?;
+            Some(SlotHold {
+                from,
+                name: holder.name.clone(),
+                transactions: holder.transactions_behind(horizon).filter(|age| *age > 0)? as f64,
+                catalog_only: horizon == Catalog,
+            })
+        })
+        .collect()
+}
+
 fn decide(
     policy: Policy,
-    s: &Snapshot,
+    tables: &[culprit_model::catalog::TableStat],
+    slots: &[SlotHold],
     findings: &[Finding],
     dialect: &dyn culprit_core::dialect::Dialect,
 ) -> Vec<Decision> {
@@ -64,14 +101,14 @@ fn decide(
             for (index, cleanup) in
                 findings.iter().enumerate().filter(|(_, f)| f.facts.cause == Some(FindingCause::DeadRows))
             {
-                if let Some(table) = table_identity(s, cleanup) {
+                if let Some(table) = table_identity(tables, cleanup) {
                     cleanup_by_table.entry(table).or_insert(index);
                 }
             }
             for (from, f) in
                 findings.iter().enumerate().filter(|(_, f)| f.facts.cause == Some(FindingCause::TableStatistics))
             {
-                let Some(table) = table_identity(s, f) else { continue };
+                let Some(table) = table_identity(tables, f) else { continue };
                 if let Some(&into) = cleanup_by_table.get(&table) {
                     let changes = f
                         .metrics
@@ -84,42 +121,17 @@ fn decide(
             }
         }
         Policy::Slot => {
-            let Some(retention) =
-                s.pressure.as_ref().and_then(|p| p.retention.as_ref()).filter(|retention| retention.is_valid())
-            else {
-                return out;
-            };
-            for (from, finding) in findings
-                .iter()
-                .enumerate()
-                .filter(|(_, finding)| finding.facts.refine_role == Some(FindingRole::HeldCleanup))
-            {
-                let (Some(key), Some(horizon)) = (&finding.facts.cleanup_retention_key, finding.facts.cleanup_horizon)
-                else {
-                    continue;
-                };
-                if !retention.is_horizon_complete(horizon) {
-                    continue;
-                }
-                if retention.oldest_observed(horizon).len() != 1 {
-                    continue;
-                }
-                let Some(holder) = retention.holders.iter().find(|holder| {
-                    holder.holder == CleanupHolder::ReplicationSlot && holder.key().is_ok_and(|native| &native == key)
-                }) else {
-                    continue;
-                };
-                let Some(transactions) = holder.transactions_behind(horizon).filter(|age| *age > 0) else { continue };
+            for holder in slots {
                 if let Some(into) = findings
                     .iter()
                     .position(|f| f.facts.refine_role == Some(FindingRole::ReplicaLag) && f.subject.name == holder.name)
                 {
                     out.push(Decision {
-                        from,
+                        from: holder.from,
                         into,
                         evidence: Evidence::Slot {
-                            transactions: transactions as f64,
-                            catalog_only: horizon == culprit_core::telemetry::CleanupHorizon::Catalog,
+                            transactions: holder.transactions,
+                            catalog_only: holder.catalog_only,
                         },
                     });
                 }
@@ -131,7 +143,10 @@ fn decide(
 
 /// A table subject selects the one distinct typed owner whose qualified name agrees exactly.
 /// Only a finding without table-owning references can resolve its subject from the snapshot catalog.
-fn table_identity<'a>(snapshot: &'a Snapshot, finding: &'a Finding) -> Option<(&'a str, &'a str)> {
+fn table_identity<'a>(
+    tables: &'a [culprit_model::catalog::TableStat],
+    finding: &'a Finding,
+) -> Option<(&'a str, &'a str)> {
     if finding.subject.kind != SubjectKind::Table {
         return None;
     }
@@ -152,7 +167,7 @@ fn table_identity<'a>(snapshot: &'a Snapshot, finding: &'a Finding) -> Option<(&
     if owners.peek().is_some() {
         return unique_subject_table(&finding.subject.name, owners);
     }
-    let tables = snapshot.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str()));
+    let tables = tables.iter().map(|t| (t.schema.as_str(), t.name.as_str()));
     unique_subject_table(&finding.subject.name, tables)
 }
 
@@ -187,7 +202,8 @@ impl Rule {
         findings: &mut Vec<Finding>,
         dialect: &dyn culprit_core::dialect::Dialect,
     ) -> Vec<RefinementDecision> {
-        let decisions = decide(self.0, s, findings, dialect);
+        let slots = if matches!(self.0, Policy::Slot) { retention_proofs(s, findings) } else { Vec::new() };
+        let decisions = decide(self.0, &s.base().fields().tables, &slots, findings, dialect);
         let sources: Vec<_> = decisions.iter().map(|d| findings[d.from].clone()).collect();
         let trace = decisions
             .iter()

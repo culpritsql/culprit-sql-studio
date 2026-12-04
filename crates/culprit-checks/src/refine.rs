@@ -94,7 +94,7 @@ pub(crate) fn rules() -> Vec<Arc<dyn Refine>> {
 /// establishing their cause, and native spill warnings establish resource work without measuring its delay. An
 /// optimizer guess, estimated index benefit or forced-plan inventory also cannot explain a heavy query away.
 /// Native plan recommendations retain their independently evidenced regression or forced-plan scan.
-fn does_not_explain_elapsed_time(s: &Snapshot, f: &Finding) -> bool {
+fn does_not_explain_elapsed_time(matched_tuning_population: bool, f: &Finding) -> bool {
     f.facts.runtime_variation.is_some()
         || f.facts.cause == Some(FindingCause::Spill)
         || matches!(
@@ -102,7 +102,7 @@ fn does_not_explain_elapsed_time(s: &Snapshot, f: &Finding) -> bool {
             Some(culprit_core::FindingRole::MissingHistogram | culprit_core::FindingRole::StaleStats)
         )
         || (f.facts.refine_role == Some(culprit_core::FindingRole::TuningAdvice)
-            && (crate::tuning::plan_workload(s).is_none()
+            && (!matched_tuning_population
                 || (f.facts.recommended_plan.is_none() && f.facts.cause != Some(FindingCause::ForcedPlanScan))))
 }
 
@@ -127,7 +127,9 @@ fn table_leaf(name: &str) -> String {
 /// and "stopped" is said only once that silence covers [`STOPPED_MIN_HOURS`]: a request every two hours, or a batch that
 /// ran an hour ago, comes back. Returns how long it has been quiet (seconds) and when it last ran.
 pub(crate) fn query_stopped(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
-    query_quiet(snapshot, q).filter(|(silence, _)| silent_long_enough(*silence))
+    let workload = snapshot.base().fields().workload.as_ref()?;
+    culprit_check_kit::evidence::query_stopped(workload, q, snapshot.workload_absence_problem().is_none())
+        .map(|(silence, last)| (silence, last.to_owned()))
 }
 
 /// Whether a finding on `queries` is told in the past: every one stopped running ([`query_stopped`]), the test
@@ -161,7 +163,8 @@ fn query_quiet(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
     }
     let workload = snapshot.workload.as_ref()?;
     let end = workload.window_end.as_deref().and_then(support::parse_epoch_seconds)?;
-    let window_start = end - workload.measurement_hours() * 3600.0;
+    let span = workload.measurement_hours()? * 3600.0;
+    let window_start = end - span;
     let last_text = q.last_seen.clone()?;
     let last = support::parse_epoch_seconds(&last_text)?;
     let first = q.first_seen.as_deref().and_then(support::parse_epoch_seconds).unwrap_or(window_start);
@@ -181,7 +184,7 @@ fn query_quiet(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
         })
         .unwrap_or(900.0);
     let began_inside = first - window_start > bucket.max(900.0);
-    if began_inside && (last - first) < workload.measurement_hours() * 3600.0 * 0.5 && silence < DAILY_SECONDS {
+    if began_inside && (last - first) < span * 0.5 && silence < DAILY_SECONDS {
         return None;
     }
     // A query that runs in bursts (an eval run, a batch) is quiet between them: being silent no longer than a gap it
@@ -225,9 +228,7 @@ pub(crate) fn query_successor_in<'a>(
 
 /// A statement seen once in the window: an export, a backfill, a migration or a query someone ran by hand looks like
 /// this. One run shows what it cost, not that it will run again, so it isn't a pattern to fix.
-pub(crate) fn ran_once(q: &QueryStat) -> bool {
-    q.executions <= 1.0
-}
+pub(crate) use culprit_check_kit::evidence::ran_once;
 
 /// Whether a statement's cost is behind it: it stopped running, or it ran once. Advice (an index to add, a plan to
 /// look at) is for statements that keep running.

@@ -1,64 +1,54 @@
 //! The `public-endpoint` check: database server exposes a public network endpoint instead of private-only connectivity.
 
 use super::*;
-use crate::evidence::{PostureMeasure, Requirement as Evidence};
-use culprit_core::t;
 
-pub fn public_endpoint_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: "public-endpoint".into(),
-        title: t!("check.public_endpoint.info.title"),
-        category: Category::Posture,
-        engines: engines.where_supported(|s| s.network_and_backup_posture),
-        requires: vec![],
-        description: t!("check.public_endpoint.info.description"),
-    }
-}
-
-check!(
-    PublicEndpointCheck: public_endpoint_info, select = roster,
-    decide = decide_public_endpoint, policy = admitted,
-    render = render_public_endpoint,
-    case<'s> = PublicEndpointCase,
-    evidence = &[Evidence::Posture(PostureMeasure::PublicEndpoint)],
+posture_check!(
+    PublicEndpointCheck: public_endpoint_info,
+    "public-endpoint",
+    network_posture, PublicEndpoint, decide = decide
 );
 
-pub struct PublicEndpointCase {
+pub fn public_endpoint_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    legacy_info(
+        &DECLARATION,
+        engines,
+        t!("check.public_endpoint.info.title"),
+        t!("check.public_endpoint.info.description"),
+    )
+}
+
+struct Case {
+    production: bool,
     product: &'static str,
-    severity: Severity,
 }
 
-fn decide_public_endpoint(snapshot: &Snapshot, access: EngineAccess) -> Vec<PublicEndpointCase> {
-    if !access.profile().abilities().sessions {
-        return Vec::new();
+fn decide(scan: &Scan<'_>, evidence: &Measurements) -> Option<Case> {
+    if !scan.engine().abilities().sessions {
+        return None;
     }
-    let Some(posture) = snapshot.posture() else {
-        return Vec::new();
-    };
-    if posture.public_network_access != Some(true) {
-        return Vec::new();
-    }
-    let severity = if snapshot.environment.is_production() { Severity::High } else { Severity::Medium };
-    vec![PublicEndpointCase { severity, product: crate::signals::engine_name(snapshot, access) }]
+    (evidence.public_network_access == Some(true)).then(|| Case {
+        production: scan.environment().is_production(),
+        product: product_label(scan.engine(), scan.server()),
+    })
 }
 
-fn render_public_endpoint(snapshot: &Snapshot, case: PublicEndpointCase) -> Finding {
-    let db = &snapshot.server.database;
-    let mut f = finding("public-endpoint", db, Category::Posture, subject(SubjectKind::Database, db));
-    f.severity = case.severity;
-    f.actionability = if snapshot.environment.is_production() {
-        Actionability::NeedsAttention
-    } else {
-        Actionability::OptionalImprovement
-    };
-    f.confidence = Confidence::High;
-    f.title = t!("check.public_endpoint.title", database = db);
-    f.summary = t!("check.public_endpoint.summary", database = db, product = case.product);
-    f.impact.score = base_score(f.severity);
-    f.impact.db_time_share = None;
-    f.impact.time_ms_per_day = None;
-    f.impact.set_label(t!("check.public_endpoint.impact"));
-    f.fix = Some(Fix { summary: t!("check.public_endpoint.fix"), sql: None, cost: None });
-    f.verify = vec![t!("check.public_endpoint.verify")];
-    f
+fn metrics(_: &Case) -> Result<Vec<MetricEvidence>> {
+    Ok(Vec::new())
+}
+
+fn judge(case: &Case) -> Verdict {
+    let severity = if case.production { Severity::High } else { Severity::Medium };
+    verdict(severity, if case.production { Actionability::NeedsAttention } else { Actionability::OptionalImprovement })
+}
+
+fn word(wording: &Wording<'_>, case: &Case) -> Words {
+    let db = &wording.server().database;
+    Words {
+        title: t!("check.public_endpoint.title", database = db),
+        summary: t!("check.public_endpoint.summary", database = db, product = case.product),
+        impact_label: t!("check.public_endpoint.impact"),
+        fix: Some(Fix { summary: t!("check.public_endpoint.fix"), sql: None, cost: None }),
+        verify: vec![t!("check.public_endpoint.verify")],
+        ..Default::default()
+    }
 }

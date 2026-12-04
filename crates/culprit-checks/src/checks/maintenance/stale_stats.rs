@@ -1,27 +1,68 @@
 //! The `stale-stats` check: Tables whose optimizer statistics are far behind their data, which leads to bad row estimates and plans.
 
+use std::sync::LazyLock;
+
+use super::kit::{Bound, kit_entry, legacy_info, native_assessment, number};
 use super::*;
-use crate::evidence::Requirement as Evidence;
+use crate::evidence::Requirement as UpperEvidence;
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Verdict, Wording, Words,
+    evidence::Requirement,
+};
 use culprit_core::{QueryStat, key, t};
+use culprit_model::{
+    CheckId, FindingFacts, Result,
+    finding::{Actionability, FindingRole, Subject},
+};
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = CheckDecl::new(CheckId::parse("stale-stats").expect("a valid check id"), Category::Maintenance);
+    decl.applicability = Applicability::Where(|engine| engine.spec().check_support().stale_stats);
+    decl.capabilities = &[Capability::Statistics];
+    decl.requires = &[Requirement::Observed(native_assessment)];
+    decl.refine_role = Some(FindingRole::StaleStats);
+    decl
+});
 
 pub fn stale_stats_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: "stale-stats".into(),
-        title: t!("check.stale_stats.info.title"),
-        category: Category::Maintenance,
-        engines: engines.where_supported(|s| s.stale_stats),
-        requires: vec![Capability::Statistics],
-        description: t!("check.stale_stats.info.description"),
+    legacy_info(&DECLARATION, engines, t!("check.stale_stats.info.title"), t!("check.stale_stats.info.description"))
+}
+
+kit_entry!(StaleStatsCheck: stale_stats_info, decide = prepare_stale_stats, evidence = &[UpperEvidence::Statistics]);
+
+pub(crate) struct StaleStatsDiagnosis<'a> {
+    tables: Bound<'a, Vec<StaleTable<'a>>>,
+}
+
+pub(crate) fn prepare_stale_stats<'a>(
+    snapshot: &'a Snapshot,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> StaleStatsDiagnosis<'a> {
+    StaleStatsDiagnosis { tables: Bound::new(snapshot.base(), stale_tables(snapshot, access, plans)) }
+}
+
+impl<'a> Diagnosis for StaleStatsDiagnosis<'a> {
+    type Case<'s> = StaleTable<'a>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        self.tables.get(scan).into_iter().flatten().cloned().map(decision).collect()
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        judge(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(wording, case)
     }
 }
 
-check!(
-    StaleStatsCheck: stale_stats_info, select = roster,
-    decide = stale_tables, policy = plans,
-    render = stale_stats_finding,
-    case<'s> = StaleTable<'s>,
-    evidence = &[Evidence::Statistics],
-);
+culprit_check_kit::check!(StaleStatsDiagnosis<'_>);
 
 /// The stale-stats findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
@@ -43,6 +84,7 @@ pub(crate) fn stale_stats(snapshot: &Snapshot) -> Vec<Finding> {
 /// PostgreSQL's n_mod_since_analyze count changes: a row updated twice is two), as refine finds it.
 pub(crate) const CHANGES_SINCE_UPDATE: &str = key!("check.stale_stats.metric.changes");
 
+#[derive(Clone)]
 pub struct Stale {
     pub(crate) schema: String,
     pub(crate) table: String,
@@ -69,6 +111,7 @@ pub(crate) fn new_stale(
 }
 
 /// A table whose statistics are far behind its data, and what the scan establishes about it.
+#[derive(Clone)]
 pub struct StaleTable<'s> {
     access: culprit_core::EngineAccess,
     stale: Stale,
@@ -81,7 +124,6 @@ pub struct StaleTable<'s> {
     in_use: Vec<&'s QueryStat>,
     /// Heavy reads of the table are in this workload (where nothing updates the statistics by itself).
     hot: bool,
-    severity: Severity,
 }
 
 /// Saved plans that name a statistic. Their XML describes the captured compilation, which may predate both the
@@ -129,38 +171,69 @@ fn stale_tables<'s>(
                 Vec::new()
             };
             let hot = !auto_update && heavy_reads(snapshot, access, plans, &s.schema, &s.table);
-            let severity = if hot && ratio >= 0.5 { Severity::Medium } else { Severity::Low };
-            StaleTable { access, stale: s, ratio, auto_update, in_use, hot, severity }
+            StaleTable { access, stale: s, ratio, auto_update, in_use, hot }
         })
         .collect()
 }
 
-fn stale_stats_finding(_snapshot: &Snapshot, case: StaleTable<'_>) -> Finding {
+fn decision(case: StaleTable<'_>) -> Result<Decision<StaleTable<'_>>> {
+    use culprit_model::finding::QueryRef;
     let s = &case.stale;
     let table_name = format!("{}.{}", s.schema, s.table);
-    let mut f = finding("stale-stats", &table_name, Category::Maintenance, subject(SubjectKind::Table, &table_name));
-    f.facts.cause = Some(culprit_core::FindingCause::TableStatistics);
-    f.facts
+    let mut facts =
+        FindingFacts { cause: Some(culprit_model::finding::FindingCause::TableStatistics), ..Default::default() };
+    facts
         .catalog_refs
-        .push(culprit_core::CatalogObjectRef::Table { schema: s.schema.clone(), table: s.table.clone() });
-    if s.names.is_empty() {
-        f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Statistics {
+        .push(culprit_model::finding::CatalogObjectRef::Table { schema: s.schema.clone(), table: s.table.clone() });
+    let names = if s.names.is_empty() { std::slice::from_ref(&s.table) } else { &s.names };
+    for name in names {
+        facts.catalog_refs.push(culprit_model::finding::CatalogObjectRef::Statistics {
             schema: s.schema.clone(),
             table: s.table.clone(),
-            name: s.table.clone(),
+            name: name.clone(),
         });
-    } else {
-        for stat_name in &s.names {
-            f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Statistics {
-                schema: s.schema.clone(),
-                table: s.table.clone(),
-                name: stat_name.clone(),
-            });
-        }
     }
+    let mut metrics = vec![
+        number(CHANGES_SINCE_UPDATE, s.modifications, Unit::Count)?,
+        number("check.stale_stats.metric.rows", s.rows, Unit::Rows)?,
+    ];
+    if !s.names.is_empty() {
+        metrics.push(number("check.stale_stats.metric.statistics", 0.0, Unit::Text)?);
+    }
+    let queries = case.in_use.iter().map(|q| QueryRef { id: q.id.clone(), plan_node: None, note: None }).collect();
+    let score = base_score(judge(&case).severity) + case.ratio.min(2.0) * 3.0;
+    Ok(Decision {
+        subject_key: table_name.clone(),
+        subject: Subject { kind: SubjectKind::Table, name: table_name },
+        evidence: Evidence {
+            impact: ImpactEvidence { score: ScoreBasis::Explicit(score), ..Default::default() },
+            metrics,
+            queries,
+            verification_basis: culprit_model::finding::VerificationBasis::Rescan,
+            ..Default::default()
+        },
+        facts,
+        rate_basis: Default::default(),
+        tense: culprit_check_kit::Tense::Current,
+        case,
+    })
+}
+
+fn judge(case: &StaleTable<'_>) -> Verdict {
+    Verdict {
+        severity: if case.hot && case.ratio >= 0.5 { Severity::Medium } else { Severity::Low },
+        actionability: if case.auto_update { Actionability::Information } else { Actionability::OptionalImprovement },
+        confidence: Confidence::Medium,
+        category: Category::Maintenance,
+    }
+}
+
+fn words(wording: &Wording<'_>, case: &StaleTable<'_>) -> Words {
+    let s = &case.stale;
+    let table_name = format!("{}.{}", s.schema, s.table);
     // The modification counter counts changes (a row updated twice is two), not rows.
     let changes = format::count(s.modifications);
-    f.title = if case.auto_update {
+    let title = if case.auto_update {
         t!("check.stale_stats.title.recorded", table = &s.table, changes = &changes)
     } else {
         t!(
@@ -185,35 +258,34 @@ fn stale_stats_finding(_snapshot: &Snapshot, case: StaleTable<'_>) -> Finding {
     if case.hot {
         summary.push(t!("check.stale_stats.summary.heavy_reads"));
     }
-    f.summary = summary.join(" ");
-    f.severity = case.severity;
-    if case.auto_update {
-        f.actionability = culprit_core::Actionability::Information;
-        f.caveats.push(t!("check.stale_stats.caveat.auto_update"));
-    }
-    f.impact.score = base_score(f.severity) + case.ratio.min(2.0) * 3.0;
-    f.impact.set_label(t!("check.stale_stats.impact", changes = &changes));
-    f.confidence = Confidence::Medium;
-    f.queries = query_refs(&case.in_use);
-    f.metrics.push(Metric::said(CHANGES_SINCE_UPDATE, s.modifications, Unit::Count));
-    f.metrics.push(Metric::said(culprit_core::key!("check.stale_stats.metric.rows"), s.rows, Unit::Rows));
+
+    let mut metric_labels = vec![t!("check.stale_stats.metric.changes"), t!("check.stale_stats.metric.rows")];
+    let mut metric_texts = vec![None; metric_labels.len()];
     if !s.names.is_empty() {
-        f.metrics
-            .push(Metric::said_text(culprit_core::key!("check.stale_stats.metric.statistics"), format::list(&s.names)));
+        metric_labels.push(t!("check.stale_stats.metric.statistics"));
+        metric_texts.push(Some(format::list(&s.names)));
     }
-    let profile = case.access.profile();
-    let target = profile.dialect().qualified(&[&s.schema, &s.table]);
-    f.fix = Some(if case.auto_update {
+    let fix = if case.auto_update {
         Fix { summary: t!("check.stale_stats.fix.auto_update"), sql: None, cost: None }
     } else {
-        profile.refresh_statistics(&target)
-    });
-    f.verify = vec![if case.auto_update {
-        t!("check.stale_stats.verify.auto_update")
-    } else {
-        t!("check.stale_stats.verify.estimates", table = &s.table)
-    }];
-    f
+        let target = wording.qualified_name(&[&s.schema, &s.table]);
+        case.access.profile().refresh_statistics(&target)
+    };
+    Words {
+        title,
+        summary: summary.join(" "),
+        impact_label: t!("check.stale_stats.impact", changes = &changes),
+        caveats: if case.auto_update { vec![t!("check.stale_stats.caveat.auto_update")] } else { Vec::new() },
+        metric_labels,
+        metric_texts,
+        fix: Some(fix),
+        verify: vec![if case.auto_update {
+            t!("check.stale_stats.verify.auto_update")
+        } else {
+            t!("check.stale_stats.verify.estimates", table = &s.table)
+        }],
+        ..Default::default()
+    }
 }
 
 /// Since when the changes were counted: the count and the date said together are one statistic's, the most changed

@@ -1,64 +1,51 @@
 //! The `audit-disabled` check: server or database audit logging is disabled.
 
 use super::*;
-use crate::evidence::{PostureMeasure, Requirement as Evidence};
-use culprit_core::t;
 
-pub fn audit_disabled_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: "audit-disabled".into(),
-        title: t!("check.audit_disabled.info.title"),
-        category: Category::Posture,
-        engines: engines.where_supported(|s| s.server_posture),
-        requires: vec![],
-        description: t!("check.audit_disabled.info.description"),
-    }
-}
-
-check!(
-    AuditDisabledCheck: audit_disabled_info, select = roster,
-    decide = decide_audit_disabled, policy = admitted,
-    render = render_audit_disabled,
-    case<'s> = AuditDisabledCase,
-    evidence = &[Evidence::Posture(PostureMeasure::Auditing)],
+posture_check!(
+    AuditDisabledCheck: audit_disabled_info,
+    "audit-disabled",
+    server_posture, Auditing, decide = decide
 );
 
-pub struct AuditDisabledCase {
+pub fn audit_disabled_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    legacy_info(
+        &DECLARATION,
+        engines,
+        t!("check.audit_disabled.info.title"),
+        t!("check.audit_disabled.info.description"),
+    )
+}
+
+struct Case {
+    production: bool,
     product: &'static str,
-    severity: Severity,
 }
 
-fn decide_audit_disabled(snapshot: &Snapshot, access: EngineAccess) -> Vec<AuditDisabledCase> {
-    if !access.profile().check_support().server_posture {
-        return Vec::new();
-    }
-    let Some(posture) = snapshot.posture() else {
-        return Vec::new();
-    };
-    if posture.auditing_enabled != Some(false) {
-        return Vec::new();
-    }
-    let severity = if snapshot.environment.is_production() { Severity::Medium } else { Severity::Low };
-    vec![AuditDisabledCase { severity, product: crate::signals::engine_name(snapshot, access) }]
+fn decide(scan: &Scan<'_>, evidence: &Measurements) -> Option<Case> {
+    (evidence.auditing_enabled == Some(false)).then(|| Case {
+        production: scan.environment().is_production(),
+        product: product_label(scan.engine(), scan.server()),
+    })
 }
 
-fn render_audit_disabled(snapshot: &Snapshot, case: AuditDisabledCase) -> Finding {
-    let db = &snapshot.server.database;
-    let mut f = finding("audit-disabled", db, Category::Posture, subject(SubjectKind::Database, db));
-    f.severity = case.severity;
-    f.actionability = if snapshot.environment.is_production() {
-        Actionability::NeedsAttention
-    } else {
-        Actionability::OptionalImprovement
-    };
-    f.confidence = Confidence::High;
-    f.title = t!("check.audit_disabled.title", database = db);
-    f.summary = t!("check.audit_disabled.summary", database = db, product = case.product);
-    f.impact.score = base_score(f.severity);
-    f.impact.db_time_share = None;
-    f.impact.time_ms_per_day = None;
-    f.impact.set_label(t!("check.audit_disabled.impact"));
-    f.fix = Some(Fix { summary: t!("check.audit_disabled.fix"), sql: None, cost: None });
-    f.verify = vec![t!("check.audit_disabled.verify")];
-    f
+fn metrics(_: &Case) -> Result<Vec<MetricEvidence>> {
+    Ok(Vec::new())
+}
+
+fn judge(case: &Case) -> Verdict {
+    let severity = if case.production { Severity::Medium } else { Severity::Low };
+    verdict(severity, if case.production { Actionability::NeedsAttention } else { Actionability::OptionalImprovement })
+}
+
+fn word(wording: &Wording<'_>, case: &Case) -> Words {
+    let db = &wording.server().database;
+    Words {
+        title: t!("check.audit_disabled.title", database = db),
+        summary: t!("check.audit_disabled.summary", database = db, product = case.product),
+        impact_label: t!("check.audit_disabled.impact"),
+        fix: Some(Fix { summary: t!("check.audit_disabled.fix"), sql: None, cost: None }),
+        verify: vec![t!("check.audit_disabled.verify")],
+        ..Default::default()
+    }
 }
