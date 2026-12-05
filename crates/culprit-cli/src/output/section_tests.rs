@@ -58,3 +58,28 @@ fn point_utc_and_last_active_native_local_time_keep_separate_labels_and_values()
     assert!(!text.contains(&format!("{local}Z")), "the native local maximum has no established UTC offset");
     assert_eq!(serde_json::to_value(&report).unwrap(), before);
 }
+
+#[test]
+fn shared_sections_preserve_table_order_and_distinguish_zero_from_missing() {
+    use culprit_model::{SectionCell, SectionColumn, SectionTable, Unit};
+    let mut section = report(SuspectPageHistoryCase::Active);
+    section.body.tables = vec![SectionTable {
+        columns: vec![
+            SectionColumn { key: "zero".into(), label: "Measured".into() },
+            SectionColumn { key: "missing".into(), label: "Unavailable".into() },
+        ],
+        rows: vec![
+            [
+                ("zero".into(), SectionCell::Number { value: Some(0.0), unit: Unit::Count }),
+                ("missing".into(), SectionCell::Number { value: None, unit: Unit::Count }),
+            ]
+            .into(),
+        ],
+    }];
+    let text = Section::Generic(&section).text();
+    assert!(text.contains(&format!("Measured | Unavailable\n0 | {}", t!("ui.common.unknown"))));
+    assert!(Section::Generic(&section).markdown().contains(&text));
+    let public = culprit_model::presentation::section::public_generic(&section);
+    assert_eq!(public.body.tables, section.body.tables);
+    assert!(public.header.provenance.database.is_none());
+}

@@ -428,7 +428,23 @@ fn present_captures(
         }
         Some(Analysis::Jobs) => {
             let analysis = culprit_workspace::collected_resources::jobs_in(&capture, service.roster())?;
-            output.emit(&analysis, || observations::jobs(&analysis.report))?;
+            if output.format == Format::Json {
+                let section = culprit_model::presentation::section::public_jobs(&analysis.section);
+                output.emit(
+                    &serde_json::json!({
+                        "context": analysis.context,
+                        "section": section,
+                        "execution_assessment": analysis.report.executions.assessment,
+                        "read_bounds": {
+                            "from": analysis.report.context.observed_from,
+                            "until": analysis.report.context.observed_until,
+                        },
+                    }),
+                    String::new,
+                )?;
+            } else {
+                output.line(&observations::archived_jobs(&analysis))?;
+            }
         }
         Some(Analysis::Replication) => {
             let analysis = culprit_workspace::collected_resources::replication_in(&capture, service.roster())?;
