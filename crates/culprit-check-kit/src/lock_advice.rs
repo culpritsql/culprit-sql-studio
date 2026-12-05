@@ -1,0 +1,55 @@
+//! Present one established way to observe a statement's next lock wait.
+
+use culprit_model::{
+    Profile, ServerInfo,
+    catalog::Setting,
+    format, t,
+    workload::{QueryStat, Workload},
+};
+
+use crate::{evidence::LockAdvice, workload_finding::runs_of};
+
+pub struct LockHolder {
+    pub lead: String,
+    pub sql: Option<String>,
+}
+
+pub type CaptureWords = fn(&ServerInfo, &[Setting], Option<f64>, &Profile) -> LockHolder;
+
+#[allow(clippy::too_many_arguments)]
+pub fn words<P, C, V, W, T>(
+    advice: LockAdvice,
+    server: &ServerInfo,
+    settings: &[Setting],
+    profile: &Profile,
+    workload: Option<&Workload<P, C, V, W, T>>,
+    query: &QueryStat<P, C, V, W, T>,
+    waits: Option<f64>,
+    log_waits: CaptureWords,
+) -> LockHolder {
+    // What logs the next ones, by name: no settings are given for a statement that ran once or no longer runs.
+    let log = || culprit_model::i18n::t(profile.lock_history(profile.server_policy(server)).label, &[]);
+    match advice {
+        LockAdvice::RanOnce => {
+            let window = workload.map(|w| w.window_phrase()).unwrap_or_else(|| t!("support.lock_holder.the_window"));
+            return LockHolder { lead: t!("support.lock_holder.ran_once", window = window, log = log()), sql: None };
+        }
+        LockAdvice::Stopped { rare } => {
+            let lead = if rare {
+                t!("support.lock_holder.stopped_rare", log = log())
+            } else {
+                t!("support.lock_holder.stopped")
+            };
+            return LockHolder { lead, sql: None };
+        }
+        LockAdvice::Live => return LockHolder { lead: t!("support.lock_holder.live"), sql: None },
+        LockAdvice::Log => {}
+    }
+    let logged = log_waits(server, settings, None, profile);
+    let window = workload.map(|w| w.window_phrase()).unwrap_or_default();
+    let few = match waits {
+        Some(n) => t!("support.lock_holder.few_waits", n = n.ceil(), count = format::count(n.ceil()), window = window),
+        None => t!("support.lock_holder.few_runs", runs = runs_of(workload, query)),
+    };
+    LockHolder { lead: [few, logged.lead].join(" "), sql: logged.sql }
+}

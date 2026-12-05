@@ -53,38 +53,14 @@ fn failing_runs_name_the_timeout() {
         aborted_mean_ms: Some(30_050.0),
         ..Default::default()
     });
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &FailingQueryCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&FailingQueryCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].title, "A read from orders times out 6% of the time, at about 30 s");
     assert_eq!(f[0].severity, Severity::Medium);
     assert!(f[0].fix.as_ref().unwrap().summary.contains("command timeout"));
     // A handful of failures is noise.
     first_query(&mut s).costs = Some(QueryCosts { failed: Some(3.0), ..Default::default() });
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &FailingQueryCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&FailingQueryCheck, &s).is_empty());
 }
 
 #[test]
@@ -96,17 +72,7 @@ fn mysql_errors_carry_the_code_not_the_message() {
     q.query_hash = Some("abc123".into());
     q.costs =
         Some(QueryCosts { failed: Some(30.0), top_error: Some("1205 lock wait timeout".into()), ..Default::default() });
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &FailingQueryCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&FailingQueryCheck, &s);
     assert_eq!(f[0].title, "An update of orders fails 15% of the time (1205 lock wait timeout)");
     assert_eq!(f[0].severity, Severity::High);
     let fix = f[0].fix.as_ref().unwrap();
@@ -288,17 +254,7 @@ fn lock_time_keeps_the_native_total_and_recorded_mean() {
         wait_ms: Some(60_000.0),
         tasks: None,
     }];
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LockTimeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&LockTimeCheck, &s);
     assert_eq!(f[0].title, "An update of stock has at least 1 min of recorded lock waits");
     assert_eq!(f[0].facts.lock_wait.as_ref().unwrap().ms, 60_000.0);
     assert_eq!(f[0].metrics.iter().find(|metric| metric.is("check.lock_time.metric.per_run")).unwrap().value, 60.0);

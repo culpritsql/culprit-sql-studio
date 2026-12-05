@@ -78,7 +78,7 @@ pub(super) fn escalation_session_sql(database: &str, azure_sql_database: bool) -
         )
     };
     // One session catches the escalations on every table: each table's finding starts the same one, once.
-    let start = crate::analysis::checks::signals::event_session_sql(
+    let start = culprit_mssql::error_capture::event_session_sql(
         ESCALATION_SESSION,
         azure_sql_database,
         &format!(
@@ -88,7 +88,7 @@ pub(super) fn escalation_session_sql(database: &str, azure_sql_database: bool) -
              ADD TARGET package0.ring_buffer{startup}"
         ),
     );
-    let stop = crate::analysis::checks::signals::event_session_drop(ESCALATION_SESSION, azure_sql_database);
+    let stop = culprit_mssql::error_capture::event_session_drop(ESCALATION_SESSION, azure_sql_database);
     format!(
         "-- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.\n\
          -- It catches them on every table, so another table's finding starts this same session: once is enough.\n\

@@ -182,3 +182,73 @@ pub fn severity_for_statement_share<P, C, V, W, T>(
     let time = share * workload.total_time_ms;
     severity_for_workload_time(Some(workload), rate_per_day_of(workload, queries, time), time, share)
 }
+
+/// "once", never "1 times": a count of runs in a sentence.
+pub fn times(n: f64) -> String {
+    let n = n.round();
+    t!("support.times", n = n, count = format::count(n))
+}
+
+/// "about 48K times a day".
+pub fn about_a_day(per_day: f64) -> String {
+    t!("support.runs.per_day", times = times(per_day))
+}
+
+/// "48K times in the last 6 days".
+pub fn times_in(runs: f64, window: String) -> String {
+    t!("support.runs.in", times = times(runs), window = window)
+}
+
+/// "about 48K times a day" over a day or more of history, otherwise the real count: extrapolating 35 minutes to a day
+/// misleads, and so does "0.2 times a day" for one run in six days.
+pub fn runs_phrase<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, executions: f64) -> String {
+    match workload {
+        Some(w)
+            if w.measurement_hours().is_some_and(|hours| hours >= 20.0)
+                && w.per_day(executions).is_some_and(|runs| runs < 1.0) =>
+        {
+            times_in(executions, w.window_phrase())
+        }
+        Some(w) if w.measurement_hours().is_some_and(|hours| hours >= 20.0) => {
+            about_a_day(w.per_day(executions).expect("a measured positive window"))
+        }
+        // A window nobody can date (a log without timestamps, counters with no reset time) isn't "1 minute".
+        Some(w) if w.window_unknown() => {
+            t!("support.runs.over", times = times(executions), window = w.window_phrase())
+        }
+        Some(w) => times_in(executions, culprit_model::span::span_words(w.measurement_hours().unwrap_or_default())),
+        None => times(executions),
+    }
+}
+
+/// How often statement `q` ran, said whole for a title or a sentence that names no window after it: "30K times on Oct
+/// 17 at 10:17 UTC" for a burst, "120K times on Oct 11 and Oct 17" for runs on a few days, "about 4.2K times a day"
+/// where its runs came that way, otherwise [`runs_phrase`]'s count and window ("4.0K times in 2 hours").
+pub fn runs_of<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, q: &QueryStat<P, C, V, W, T>) -> String {
+    let Some(w) = workload else { return times(q.executions) };
+    let cadence = w.cadence(q);
+    // On a source of running totals, what Culprit's scans measured where they did: "about 31K times a day over 89
+    // hours of Culprit's scans".
+    if let Some(s) = w.scans_of(q).filter(|_| !matches!(cadence, culprit_model::workload::Cadence::Burst { .. })) {
+        let per_day = s.per_day(s.runs);
+        return if per_day >= 1.0 {
+            t!("support.runs.per_day_over", times = times(per_day), span = s.phrase())
+        } else {
+            t!("support.runs.over", times = times(s.runs), window = s.phrase())
+        };
+    }
+    match (&cadence, cadence.when()) {
+        (culprit_model::workload::Cadence::Burst { runs, .. }, Some(when)) => {
+            t!("support.runs.when", times = times(*runs), when = when)
+        }
+        (
+            culprit_model::workload::Cadence::Daily(per_day)
+            | culprit_model::workload::Cadence::DailyWithin { per_day, .. },
+            when,
+        ) => match when {
+            Some(when) => t!("support.runs.per_day_when", times = times(*per_day), when = when),
+            None => about_a_day(*per_day),
+        },
+        _ => runs_phrase(workload, q.executions),
+    }
+}
