@@ -195,27 +195,29 @@ async fn expired_original_worker_queue_does_not_open_the_native_scan_factory() {
     let delivery = original.outbox.delivery();
     let blocking_delivery = delivery.clone();
     let observation = original.attempt.capture.observation_id.clone();
-    let entered = Arc::new(tokio::sync::Notify::new());
-    let worker_entered = entered.clone();
+    let connection_id = original.route.id.clone();
+    let (worker_entered, entered) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let holding = tokio::spawn(async move {
         let guard = OperationGuard::new(Duration::from_secs(5)).unwrap();
         let operation = guard.handle();
         blocking_delivery
             .with_completed_snapshot(
-                CompletedCaptureLookup { connection_id: "shop", observation_id: &observation },
+                CompletedCaptureLookup { connection_id: &connection_id, observation_id: &observation },
                 SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
                 CompletedCaptureBudget::default(),
                 operation,
                 guard,
                 move |_| {
-                    worker_entered.notify_one();
+                    worker_entered.send(()).expect("queue test must be waiting for the worker");
                     wait.recv_timeout(Duration::from_secs(1)).map_err(|_| CollectionStop::TimedOut.error())
                 },
             )
             .await
     });
-    entered.notified().await;
+    if entered.await.is_err() {
+        panic!("capture worker exited before acquiring the original: {:?}", holding.await.unwrap());
+    }
     let cancellation = CollectionCancellation::default();
     let mut input = original.input(&delivery, &cancellation);
     input.analysis = CompletedCaptureAnalysis::from_dataset(
