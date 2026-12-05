@@ -4,6 +4,7 @@ use crate::collected_resources::*;
 use crate::remap_integrity;
 use culprit_checks::compilation::{CompilationEvidence, check_definition_binding};
 use culprit_core::collected_resource_analysis::CollectedCompilationAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::locate_error;
 

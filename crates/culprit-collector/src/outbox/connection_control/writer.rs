@@ -159,7 +159,7 @@ pub(in crate::outbox) fn complete_output(
 /// Acknowledging a control output never authorizes deleting partial native evidence or clearing native debt.
 pub(in crate::outbox) fn archived(
     tx: &Transaction<'_>,
-    manifest: &culprit_evidence::delivery::evidence::RangeManifest,
+    manifest: &culprit_core::evidence::RangeManifest,
     digest: &str,
     empty_candidate: Option<&str>,
 ) -> Result<Option<String>> {
@@ -209,7 +209,7 @@ pub(in crate::outbox) fn preidentity_expiry(conn: &Connection, capture: &journal
 impl Files {
     pub(in crate::outbox) fn connection_original_expiry_candidate(
         &self,
-        manifest: &culprit_evidence::delivery::evidence::RangeManifest,
+        manifest: &culprit_core::evidence::RangeManifest,
     ) -> Result<Option<String>> {
         let SourceObservation::CollectorConnection(header) = &manifest.source.observation else { return Ok(None) };
         let original = match self.journal.capture(&header.attempt.observation_id) {

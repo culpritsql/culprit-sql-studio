@@ -1,5 +1,6 @@
 //! Merge prepared disjoint populations; the original row decoder, metric conversion and pipeline stay single-owned.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{PeriodStats, PlanVariant, QueryStat, Spread, WaitStat, locate_error};
 mod native;
 
@@ -9,7 +10,7 @@ struct QueryParts {
 }
 pub(super) fn prepare(
     prepared: impl IntoIterator<Item = PreparedPopulation>,
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     observed: &PublishedResourceWindow,
     engine: RetainedAccess<'_>,
 ) -> Result<PreparedPopulation> {

@@ -1,5 +1,6 @@
 //! A failed run and its current policy definition keep separate clocks and original row receipts.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
 use test_support::{JobsCase, jobs_evidence};
 
@@ -64,7 +65,7 @@ async fn archived_explanation(
             .unwrap();
     assert_eq!(update.revisions.len(), 1);
     let episode = update.revisions[0].episode.finish_original_observation_planning().unwrap();
-    let originals: &[&dyn OriginalProjection] = &[&original];
+    let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
     let result = explanations::IncidentExplanations::new(originals).for_episode(&episode).unwrap();
     for evidence in &result.context_evidence {
         let reference = evidence.reference.as_ref().unwrap();

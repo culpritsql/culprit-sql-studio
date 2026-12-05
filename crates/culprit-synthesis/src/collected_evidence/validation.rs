@@ -1,7 +1,8 @@
 use super::*;
 use crate::remap_integrity;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{DatabaseIdentity, locate_error, telemetry::*};
-use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,7 +44,7 @@ pub(super) fn warehouse_capture(capture: &EvidenceCapture) -> Result<DatabaseIde
     Ok(database.clone())
 }
 
-pub(super) fn capture(capture: &dyn OriginalProjection) -> Result<DatabaseIdentity> {
+pub(super) fn capture(capture: &dyn OriginalProjection<NativeProjection>) -> Result<DatabaseIdentity> {
     let CollectionTarget::Database(database) = &capture.source().target else { return Err(locate_error!(invalid())) };
     let history = capture.source().query_history().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     if !capture.original().is_valid()
@@ -81,7 +82,7 @@ pub(super) struct Joined<'a> {
     pub plan: Option<&'a PlanDefinition>,
 }
 impl<'a> Definitions<'a> {
-    pub fn new(capture: &'a dyn OriginalProjection) -> Result<Self> {
+    pub fn new(capture: &'a dyn OriginalProjection<NativeProjection>) -> Result<Self> {
         let mut definitions = Self { source: capture.source(), queries: BTreeMap::new(), plans: BTreeMap::new() };
         for record in capture.records() {
             match &record.row().record {

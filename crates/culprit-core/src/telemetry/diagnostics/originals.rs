@@ -494,3 +494,29 @@ impl DiagnosticScope {
         digest_value(&("diagnostic-original-group-v1", self.key()?, signal.key()?))
     }
 }
+
+pub fn original_revision(record: &TelemetryRecord) -> Option<&DiagnosticRevision> {
+    let TelemetryRecord::Operational(crate::Observation {
+        source,
+        key,
+        body: crate::ObservationBody::DiagnosticRevision(revision),
+        ..
+    }) = record
+    else {
+        return None;
+    };
+    (source == DIAGNOSTICS_SOURCE
+        && key == &revision.id
+        && revision.is_valid()
+        && matches!(revision.episode.signal, DiagnosticSignal::OriginalObservation { .. }))
+    .then_some(revision.as_ref())
+}
+
+impl culprit_protocol::OriginalHistoryRow for TelemetryRecord {
+    fn original_group_key(&self) -> Result<Option<String>> {
+        match original_revision(self) {
+            Some(revision) => revision.episode.original_group_key(),
+            None => Ok(None),
+        }
+    }
+}

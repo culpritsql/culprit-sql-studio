@@ -2,10 +2,9 @@
 use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
 use super::recovery::RecoveryStore;
-use culprit_evidence::delivery::evidence::RangeManifest;
+use culprit_core::evidence::{RangeManifest, RecoveryPage};
 use culprit_evidence::delivery::heads::{DiagnosticHead, DiagnosticHeadPage};
 use culprit_evidence::delivery::recovery::RecoveryOrder;
-use culprit_evidence::delivery::recovery::RecoveryPage;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;

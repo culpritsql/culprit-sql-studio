@@ -1,11 +1,12 @@
 //! Authentication remains with the original local canonical recovery owner.
 use super::*;
+use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::locate_error;
 /// Authentication reuses the current recovery reader, complete original row receipt and native scope checks.
 /// This does not authorize source work and never labels an absent/partial lookup healthy or recovered.
 pub async fn authenticate_original_history(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     key: &str,
     pointer: &OriginalHistoryPointer,
 ) -> Result<Box<RecoveredDiagnosticEvidence>> {
@@ -21,7 +22,7 @@ pub async fn authenticate_original_history(
 /// The current reader verifies every byte/receipt to EOF once, then each selected original row is checked against
 /// that immutable body. This proof is owned by this call only, never a cross-call validation cache.
 pub(crate) async fn authenticate_original_capture(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     pointers: &[&OriginalHistoryPointer],
 ) -> Result<Box<RecoveredDiagnosticInput>> {
     let first = pointers

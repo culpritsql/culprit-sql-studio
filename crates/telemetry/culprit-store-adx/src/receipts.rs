@@ -6,7 +6,7 @@ use crate::{
     schema::Schema,
 };
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
@@ -21,24 +21,21 @@ impl AdxReadback {
     }
     pub async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch_id: &str,
         after: usize,
         until: usize,
         byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
-        let batch = range.manifest().batches.iter().find(|batch| batch.batch_id == batch_id).ok_or_else(invalid)?;
+        let batch = range.batches().iter().find(|batch| batch.batch_id == batch_id).ok_or_else(invalid)?;
         let schema = self.catalog.get(batch.stream)?;
-        let table = self
-            .query
-            .query(page_query(schema, &range.manifest().range_id, batch_id, after, until, byte_limit))
-            .await?;
+        let table = self.query.query(page_query(schema, range.range_id(), batch_id, after, until, byte_limit)).await?;
         if table.columns != schema.verification_columns() {
             return Err(invalid());
         }
         Ok(AnalyticalReadPage { rows: table.rows, response_bytes: table.response_bytes })
     }
-    pub async fn audit_membership(&self, range: &CommittedRange, byte_limit: usize) -> Result<usize> {
+    pub async fn audit_membership(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<usize> {
         // Check every landing table, including families absent from this capture. A foreign batch or ordinal
         // cannot hide outside the expected per-batch value pages. This count is only an envelope guard;
         // every admitted typed value is separately compared with its immutable expected projection.
@@ -54,7 +51,7 @@ impl AdxReadback {
             })
             .collect::<Vec<_>>();
         let mut choices = Vec::new();
-        for batch in range.manifest().batches.iter().filter(|batch| batch.delivery_required) {
+        for batch in range.batches().iter().filter(|batch| batch.delivery_required) {
             let schema = self.catalog.get(batch.stream)?;
             choices.push(format!(
                 "LandingTable == \"{}\" and BatchId == \"{}\", {}",
@@ -75,7 +72,7 @@ impl AdxReadback {
             .query
             .query(QueryRequest {
                 text,
-                parameters: BTreeMap::from([("pRange".into(), json!(range.manifest().range_id))]),
+                parameters: BTreeMap::from([("pRange".into(), json!(range.range_id()))]),
                 columns: columns.clone(),
                 row_limit: 1,
                 byte_limit,
@@ -119,6 +116,3 @@ fn page_query(
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-
-#[cfg(all(test, feature = "write"))]
-mod tests;

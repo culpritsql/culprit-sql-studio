@@ -1,7 +1,9 @@
 //! Controlled native-shaped cases through the actual pure view; no live owner or source-cost claim.
+use culprit_core::evidence::test_support::RecentClientCase;
+use culprit_core::evidence::test_support::SessionCensusCase;
+use culprit_core::evidence::test_support::recent_client_evidence;
+use culprit_core::evidence::test_support::session_census_evidence;
 use culprit_core::telemetry::*;
-use culprit_evidence::analytical::test_support::session_census_evidence;
-use culprit_evidence::analytical::test_support::{RecentClientCase, SessionCensusCase, recent_client_evidence};
 use std::{collections::BTreeMap, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

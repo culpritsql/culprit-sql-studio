@@ -470,3 +470,11 @@ pub use culprit_model::time::canonical_time;
 fn valid_utc_instant(value: &str) -> bool {
     parse_utc_instant(value).is_ok()
 }
+
+/// Maximum number of entries in one diagnostic checkpoint or recovery head index.
+pub const MAX_DIAGNOSTIC_EPISODES: usize = 4_096;
+
+/// Native qualification of original history, before an immutable pointer is recorded.
+pub trait OriginalHistoryRow: RetainedRecord {
+    fn original_group_key(&self) -> Result<Option<String>>;
+}

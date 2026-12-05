@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::{WindowMemoryGrantKind, WindowMemoryGrantPoint, WindowTelemetry, telemetry::MysqlDataset};
 pub(super) fn append_operational(
     dataset: MysqlDataset,

@@ -104,6 +104,3 @@ pub fn findings(common: &[Field]) -> Result<LogicalSchema> {
 pub fn changes(common: &[Field]) -> Result<LogicalSchema> {
     LogicalSchema::new("CulpritChangesV1", common.iter().chain(SHARED).chain(CHANGE).copied())
 }
-
-#[cfg(test)]
-mod tests;

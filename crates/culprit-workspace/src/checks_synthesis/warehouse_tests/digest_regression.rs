@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
 
 async fn digest_originals() -> Vec<EvidenceCapture> {

@@ -17,8 +17,7 @@ struct CursorProvider;
 
 impl TelemetryProvider for CursorProvider {
     fn telemetry_source(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let (description, records) =
-            culprit_evidence::analytical::test_support::statement_work_evidence_cases().remove(0);
+        let (description, records) = culprit_core::evidence::test_support::statement_work_evidence_cases().remove(0);
         Ok(Box::new(InvalidCursorSource { description, records }))
     }
 }

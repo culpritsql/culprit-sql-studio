@@ -1,5 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::{self, TransactionMetadataSlruCase as Case};
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::TransactionMetadataSlruCase as Case;
 struct Original {
     source: CollectionDescription,
     row: ExportedRecord,

@@ -1,5 +1,6 @@
 //! Actual neutral capture/proof/EOF then the same pure synthesizer, without Collector or source credentials.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
 use test_support::{worker_starvation_basis, worker_starvation_result};
 
@@ -216,7 +217,8 @@ async fn shared_worker_scope_and_actual_point_are_required_and_a_tampered_answer
         original.verified_original().unwrap(),
         result.verified_original().unwrap(),
     ];
-    let originals = projections.iter().map(|input| input as &dyn OriginalProjection).collect::<Vec<_>>();
+    let originals =
+        projections.iter().map(|input| input as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
     let accepted = match SourceReadStages::from_stages(stages) {
         Ok(stages) => {
             episode.source_reads = stages;

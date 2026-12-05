@@ -53,30 +53,7 @@ pub(crate) fn unsigned_decimal(value: &str) -> bool {
     culprit_model::Counter::parse(value).is_ok()
 }
 
-pub(crate) fn scoped_id(
-    domain: &str,
-    database: &DatabaseIdentity,
-    source: &str,
-    identity: &impl Serialize,
-) -> Result<String> {
-    #[derive(Serialize)]
-    #[serde(untagged)]
-    enum DatabaseScope<'a> {
-        Native { engine: crate::EngineId, incarnation: &'a str },
-        Endpoint(&'a DatabaseIdentity),
-    }
-    let database = match database
-        .incarnation
-        .as_deref()
-        .filter(|value| !value.is_empty() && !matches!(database.location, crate::DatabaseLocation::File { .. }))
-    {
-        Some(incarnation) => DatabaseScope::Native { engine: database.engine.clone(), incarnation },
-        None => DatabaseScope::Endpoint(database),
-    };
-    let bytes = serde_json::to_vec(&(domain, database, source, identity))
-        .map_err(|_| crate::Error::internal(crate::t!("collection.invalid_source")))?;
-    Ok(digest(&bytes))
-}
+pub(crate) use culprit_protocol::scoped_id;
 
 /// Destination keys are derived in the telemetry owner.
 pub trait DatabaseIdentityExt {

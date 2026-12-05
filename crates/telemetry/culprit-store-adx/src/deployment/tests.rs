@@ -59,9 +59,9 @@ fn gold_outputs_are_deployed_through_the_same_catalog_without_native_current_or_
     let script = assets.script();
     let catalog = SchemaCatalog::new().unwrap();
     for (stream, name) in [
-        (culprit_core::telemetry::TelemetryStream::DerivedIncidents, "CulpritIncidentsV1"),
-        (culprit_core::telemetry::TelemetryStream::DerivedFindings, "CulpritFindingsV1"),
-        (culprit_core::telemetry::TelemetryStream::DerivedChanges, "CulpritChangesV1"),
+        (culprit_protocol::TelemetryStream::DerivedIncidents, "CulpritIncidentsV1"),
+        (culprit_protocol::TelemetryStream::DerivedFindings, "CulpritFindingsV1"),
+        (culprit_protocol::TelemetryStream::DerivedChanges, "CulpritChangesV1"),
     ] {
         let schema = catalog.get(stream).unwrap();
         assert_eq!(schema.table(), name);
@@ -91,7 +91,7 @@ fn gold_outputs_are_deployed_through_the_same_catalog_without_native_current_or_
 
 #[test]
 fn collector_connections_use_one_catalog_table_and_canonical_append_only_eligibility_without_native_heads() {
-    let stream = culprit_core::telemetry::TelemetryStream::CollectorConnections;
+    let stream = culprit_protocol::TelemetryStream::CollectorConnections;
     let catalog = SchemaCatalog::new().unwrap();
     let schema = catalog.get(stream).unwrap();
     let assets = DeploymentAssets::new().unwrap();

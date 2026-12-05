@@ -10,6 +10,7 @@ use crate::delivery::tests::contract;
 use crate::delivery::tests::prepared;
 use crate::delivery::tests::problem;
 use async_trait::async_trait;
+use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_protocol::DeliveryPhase;
 use std::{

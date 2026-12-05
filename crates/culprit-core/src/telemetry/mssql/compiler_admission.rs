@@ -191,3 +191,45 @@ fn invalid() -> Error {
 
 #[cfg(test)]
 pub(in crate::telemetry) mod tests;
+
+#[derive(Default)]
+pub struct CompilerAdmissionReferences {
+    gateways: BTreeSet<NativeIdentity>,
+    waiters: usize,
+    duplicate: bool,
+}
+impl CompilerAdmissionReferences {
+    pub fn record(&mut self, row: &crate::Observation) {
+        if row.source != crate::source_id::COMPILATION_GATEWAYS {
+            return;
+        }
+        match &row.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::CompilerWaiter(_),
+            )) => self.waiters += 1,
+            crate::ObservationBody::CounterSet(counters) => {
+                self.duplicate |= !self.gateways.insert(counters.identity.clone())
+            }
+            _ => (),
+        }
+    }
+    pub fn complete(&self, source: Option<&CollectionDescription>) -> bool {
+        let Some(SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    result,
+                    ..
+                })),
+            ..
+        }) = source.map(|source| &source.observation)
+        else {
+            return true;
+        };
+        !self.duplicate
+            && result.is_valid()
+            && self.waiters == usize::from(result.membership == CompilationAdmissionMembership::Observed)
+            && self.gateways.len() == result.gateways.len()
+            && result.gateways.iter().all(|identity| self.gateways.contains(identity))
+    }
+}

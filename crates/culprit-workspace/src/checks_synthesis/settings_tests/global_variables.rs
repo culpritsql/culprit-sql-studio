@@ -1,5 +1,6 @@
 //! The same physical original and installed pure Settings handler, with explicit native formats.
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
 use test_support::{GlobalSettingsFindingCase as GlobalCase, global_settings_finding_evidence};
 const FORMATS: [NativeSettingsFormat; 2] =
     [NativeSettingsFormat::MysqlGlobalVariables, NativeSettingsFormat::MariaDbGlobalVariables];

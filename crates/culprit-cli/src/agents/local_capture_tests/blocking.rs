@@ -1,7 +1,7 @@
 use super::*;
-use culprit_evidence::analytical::test_support::BlockingCase;
-use culprit_evidence::analytical::test_support::blocking_evidence;
-use culprit_evidence::analytical::test_support::blocking_evidence_cases;
+use culprit_core::evidence::test_support::BlockingCase;
+use culprit_core::evidence::test_support::blocking_evidence;
+use culprit_core::evidence::test_support::blocking_evidence_cases;
 use culprit_workspace::LocalCaptureAnalysisKind;
 
 fn parent(fixture: &LocalCaptureFixture) -> DiagnosticCaptureRef {

@@ -351,7 +351,8 @@ fn raw_native_namespace_requires_valid_database_read_context() {
 
 #[test]
 fn selected_retained_source_read_uses_the_existing_native_parser_and_original_binding_proof() {
-    use culprit_evidence::analytical::test_support::{TvpLoopCase, relational_input_question_fixture};
+    use culprit_core::evidence::test_support::TvpLoopCase;
+    use culprit_core::evidence::test_support::relational_input_question_fixture;
     let fixture = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
     let [TelemetryRecord::ObjectDefinition(record)] = fixture.records.as_slice() else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -375,7 +376,8 @@ fn selected_retained_source_read_uses_the_existing_native_parser_and_original_bi
 
 #[test]
 fn selected_retained_parser_refuses_changed_focus_or_unknown_native_context_and_never_widens_cached_definitions() {
-    use culprit_evidence::analytical::test_support::{TvpLoopCase, relational_input_question_fixture};
+    use culprit_core::evidence::test_support::TvpLoopCase;
+    use culprit_core::evidence::test_support::relational_input_question_fixture;
     let fixture = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
     let [TelemetryRecord::ObjectDefinition(record)] = fixture.records.as_slice() else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(

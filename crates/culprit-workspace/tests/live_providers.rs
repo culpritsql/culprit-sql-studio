@@ -549,8 +549,10 @@ async fn sqlite_telemetry_survives_outbox_restart_and_analytical_projection() {
 #[cfg(feature = "collector")]
 async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     use culprit_collector::outbox::Outbox;
+    use culprit_core::evidence::Envelope;
     use culprit_core::{AuthKind, telemetry::*};
-    use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope, projection};
+    use culprit_evidence::analytical::catalog::LogicalCatalog;
+    use culprit_evidence::analytical::projection;
     use culprit_evidence::delivery::contract::Contract;
     use culprit_read::cancellation::CollectionCancellation;
     use culprit_workspace::{NewConnection, Workspace};

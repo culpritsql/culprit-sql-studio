@@ -1,6 +1,7 @@
 //! The immutable native result owns its original participant and roster even when warehouse rows are missing.
 use super::*;
 use crate::remap_integrity;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::{
     MaintenanceProgressReport, collected_resource_analysis::CollectedMaintenanceProgressAnalysis, locate_error,
 };

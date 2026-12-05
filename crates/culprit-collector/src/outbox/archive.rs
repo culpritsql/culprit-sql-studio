@@ -1,7 +1,7 @@
 //! Remote archive acknowledgement is independent of publication and remains durable while a baseline stays local.
 use super::*;
 use crate::failure::journal_failure;
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_core::evidence::CommittedRange;
 use culprit_model::locate_error;
 impl Files {
     pub(super) fn next_archive(&mut self) -> Result<Option<String>> {

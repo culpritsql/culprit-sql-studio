@@ -178,7 +178,8 @@ impl Synthesizer for JobChangeAnalysis {
 
 #[tokio::test]
 async fn scoped_worker_rejects_a_foreign_analyzer_reply_before_reserving_output() {
-    use culprit_evidence::analytical::test_support::{JobExecutionCase, job_execution_evidence};
+    use culprit_core::evidence::test_support::JobExecutionCase;
+    use culprit_core::evidence::test_support::job_execution_evidence;
     for foreign in [true, false] {
         let temp = tempfile::tempdir().unwrap();
         let (root, mut outbox) = box_at(&temp);
@@ -311,7 +312,7 @@ impl Synthesizer for IncidentCallerAnalysis {
 
 #[tokio::test]
 async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
-    use culprit_evidence::analytical::test_support::blocking_evidence_with_backend_context;
+    use culprit_core::evidence::test_support::blocking_evidence_with_backend_context;
     use culprit_model::EngineRefusal;
 
     for (narrow, mismatched) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -651,9 +652,9 @@ fn history_rows(source: &CollectionDescription) -> Vec<TelemetryRecord> {
 }
 
 fn catalog_with_native_incarnation(
-    case: culprit_evidence::analytical::test_support::TableTemporalCase,
+    case: culprit_core::evidence::test_support::TableTemporalCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (mut source, rows) = culprit_evidence::analytical::test_support::table_temporal_evidence(case);
+    let (mut source, rows) = culprit_core::evidence::test_support::table_temporal_evidence(case);
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.incarnation = Some("recorded-native-catalog-generation".into());
     (source, rows)
@@ -661,7 +662,7 @@ fn catalog_with_native_incarnation(
 
 #[tokio::test]
 async fn selected_catalog_context_keeps_exact_incarnation_partial_coverage_and_its_own_acquisition_clock() {
-    use culprit_evidence::analytical::test_support::TableTemporalCase;
+    use culprit_core::evidence::test_support::TableTemporalCase;
     let temp = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temp);
     let seen = Arc::new(Mutex::new(vec![]));
@@ -691,7 +692,7 @@ async fn selected_catalog_context_keeps_exact_incarnation_partial_coverage_and_i
 
 #[tokio::test]
 async fn newer_catalogs_and_changed_native_database_generations_are_not_substituted_for_missing_context() {
-    use culprit_evidence::analytical::test_support::TableTemporalCase;
+    use culprit_core::evidence::test_support::TableTemporalCase;
     let temp = tempfile::tempdir().unwrap();
     let (_, mut outbox) = box_at(&temp);
     let seen = Arc::new(Mutex::new(vec![]));

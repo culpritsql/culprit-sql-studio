@@ -39,3 +39,12 @@ pub struct CollectedEvidenceMetrics {
     pub recovery_objects: u32,
     pub recovery_bytes: u64,
 }
+
+/// Available native content, or a gap left by a bounded analytical projection.
+pub enum DecodedProjection<Row> {
+    Record(Box<Row>),
+    Unavailable(EvidenceGapReason),
+}
+
+/// One complete derived synthesis output, independently of native/read/delivery budgets.
+pub const MAX_DERIVED_OUTPUT_BYTES: usize = 16 * 1024 * 1024;

@@ -1,6 +1,7 @@
 //! Reuse the original OperationalSamples read and pure interpreter; never query current catalog metadata.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedGroupReplicationAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MysqlDataset;
 pub fn group_replication(capture: &EvidenceCapture) -> Result<CollectedGroupReplicationAnalysis> {
     let inputs = CapturedState::sources(capture, SnapshotDataset::Mysql(MysqlDataset::GroupReplication))?;

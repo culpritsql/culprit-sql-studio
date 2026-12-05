@@ -9,9 +9,9 @@ use super::journal::DeliveryJournal;
 use super::recovery::RecoveryStore;
 use super::sink::TelemetrySink;
 use crate::lifecycle::with_background;
+use culprit_core::evidence::{CommittedRange, NativeRange};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
-use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
@@ -51,7 +51,7 @@ struct AnalyticalWorker<'a> {
     after: u64,
     next_poll: i64,
     committed: Arc<Notify>,
-    capabilities: CommittedRangeCache,
+    capabilities: CommittedRangeCache<NativeRange>,
     hydration: Hydration,
 }
 impl<'a> DeliveryWorker<'a> {

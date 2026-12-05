@@ -6,9 +6,9 @@ use super::{
 use crate::diagnostics::DiagnosticPolicies;
 use crate::diagnostics::drain_pending;
 use crate::fleet::scheduler::Outcome;
+use culprit_core::evidence::test_support::PageTaskHolderCase;
+use culprit_core::evidence::test_support::page_task_holder_fixture;
 use culprit_core::telemetry::*;
-use culprit_evidence::analytical::test_support::PageTaskHolderCase;
-use culprit_evidence::analytical::test_support::page_task_holder_fixture;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(in crate::fleet::investigations) fn focused_frame(focus: &PageTaskHolderFocus) -> Frame {

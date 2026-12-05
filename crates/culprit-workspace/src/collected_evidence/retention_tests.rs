@@ -1,5 +1,5 @@
 use super::*;
-use culprit_evidence::analytical::test_support::query_population_evidence;
+use culprit_core::evidence::test_support::query_population_evidence;
 
 // The same sealed recovery/publication/readback fixture serves the public SDK integration tests. Its unrelated
 // corruption and hydration controls are intentionally unused in these private small-limit tests.

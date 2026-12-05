@@ -1,8 +1,9 @@
 //! Real planner/scheduler/Outbox answer ownership over controlled native-shaped inputs; no native approval.
 use super::*;
+use culprit_core::evidence::test_support::worker_starvation_basis;
+use culprit_core::evidence::test_support::worker_starvation_result;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_evidence::analytical::test_support::{worker_starvation_basis, worker_starvation_result};
 
 pub(in crate::fleet::investigations) fn frame(focus: &SourceReadFocus, execution: &SourceReadExecutionScope) -> Frame {
     let (source, records) = worker_starvation_result(focus, execution);

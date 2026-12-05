@@ -3,7 +3,7 @@ use culprit_protocol::PagePrerequisite;
 
 pub(super) async fn authenticate(
     prerequisite: PageFocusPrerequisite<'_>,
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     contract: &culprit_evidence::delivery::contract::Contract,
     intent: &DiagnosticInvestigationIntent,
 ) -> Result<()> {

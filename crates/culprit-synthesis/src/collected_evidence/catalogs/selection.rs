@@ -1,8 +1,9 @@
 use super::*;
 use culprit_core::DerivedContextIssue as Issue;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 
-pub fn dataset(original: &dyn OriginalProjection) -> Option<SnapshotDataset> {
+pub fn dataset(original: &dyn OriginalProjection<NativeProjection>) -> Option<SnapshotDataset> {
     let dataset = original.source().observation.snapshot()?.dataset;
     matches!(
         dataset,
@@ -22,7 +23,10 @@ pub fn dataset(original: &dyn OriginalProjection) -> Option<SnapshotDataset> {
 }
 
 #[cfg(test)]
-pub fn same_scope(primary: &dyn OriginalProjection, original: &dyn OriginalProjection) -> bool {
+pub fn same_scope(
+    primary: &dyn OriginalProjection<NativeProjection>,
+    original: &dyn OriginalProjection<NativeProjection>,
+) -> bool {
     let fixture_roster = culprit_portable_roster::builtin_roster();
     same_scope_with(
         primary,
@@ -32,8 +36,8 @@ pub fn same_scope(primary: &dyn OriginalProjection, original: &dyn OriginalProje
 }
 
 pub(crate) fn same_scope_with(
-    primary: &dyn OriginalProjection,
-    original: &dyn OriginalProjection,
+    primary: &dyn OriginalProjection<NativeProjection>,
+    original: &dyn OriginalProjection<NativeProjection>,
     engine: RetainedAccess<'_>,
 ) -> bool {
     let Some(database) = primary.source().target.database() else { return false };
@@ -137,17 +141,17 @@ fn same_local_catalog_owner(primary: &CollectionDescription, catalog: &Collectio
 }
 
 pub(super) struct CatalogSelection<'a> {
-    pub originals: Vec<(u16, &'a dyn OriginalProjection)>,
+    pub originals: Vec<(u16, &'a dyn OriginalProjection<NativeProjection>)>,
     pub issues: Vec<Issue>,
 }
 
 pub(super) fn heads<'a>(
-    primary: &dyn OriginalProjection,
-    originals: &[&'a dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
     engine: RetainedAccess<'_>,
 ) -> Result<CatalogSelection<'a>> {
     let as_of = validation::time(primary.collected_from())?;
-    let mut heads: Vec<(SnapshotDataset, u16, &'a dyn OriginalProjection, bool)> = Vec::new();
+    let mut heads: Vec<(SnapshotDataset, u16, &'a dyn OriginalProjection<NativeProjection>, bool)> = Vec::new();
     let mut issues = Vec::new();
     for (index, &original) in originals.iter().enumerate() {
         if original.capture() == primary.capture() {
@@ -192,8 +196,8 @@ pub(super) fn heads<'a>(
 }
 
 pub(super) fn heads_including_primary<'a, 'r>(
-    primary: &'a dyn OriginalProjection,
-    originals: &[&'a dyn OriginalProjection],
+    primary: &'a dyn OriginalProjection<NativeProjection>,
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
     admit: impl FnOnce() -> Result<RetainedAccess<'r>>,
 ) -> Result<(CatalogSelection<'a>, RetainedAccess<'r>)> {
     let as_of = validation::time(primary.collected_until())?;
@@ -211,7 +215,7 @@ pub(super) fn heads_including_primary<'a, 'r>(
         }
     }
     let engine = admit()?;
-    let mut heads: Vec<(SnapshotDataset, u16, &'a dyn OriginalProjection, bool)> =
+    let mut heads: Vec<(SnapshotDataset, u16, &'a dyn OriginalProjection<NativeProjection>, bool)> =
         vec![(primary_dataset, 0, primary, false)];
     let mut issues = Vec::new();
     for (index, &original) in originals.iter().enumerate().skip(1) {
@@ -264,7 +268,7 @@ pub(super) fn heads_including_primary<'a, 'r>(
     Ok((CatalogSelection { originals: selected, issues }, engine))
 }
 
-fn validate_catalog_envelope(original: &dyn OriginalProjection) -> Result<()> {
+fn validate_catalog_envelope(original: &dyn OriginalProjection<NativeProjection>) -> Result<()> {
     let source = original.source();
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     if source.target.database().is_none()

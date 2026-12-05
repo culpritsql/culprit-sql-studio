@@ -1,11 +1,11 @@
 use super::fixture::Fixture;
 use culprit_core::engine_ids;
+use culprit_core::evidence::test_support::activity_evidence_cases;
+use culprit_core::evidence::test_support::maintenance_activity_evidence;
 use culprit_core::{MaintenanceDirection, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
-use culprit_evidence::analytical::test_support::activity_evidence_cases;
-use culprit_evidence::analytical::test_support::maintenance_activity_evidence;
 use culprit_workspace::collected_resources;
 
 fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {

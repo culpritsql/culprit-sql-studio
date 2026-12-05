@@ -29,5 +29,6 @@ chrono.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+culprit-core = { workspace = true, features = ["test-support"] }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }

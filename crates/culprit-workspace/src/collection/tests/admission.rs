@@ -267,8 +267,8 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
             // Standalone collection must refuse even a structurally qualified context before authenticating it.
             Box::new(
                 NativeReadContext::from_activity(
-                    &culprit_evidence::analytical::test_support::page_task_holder_fixture(
-                        culprit_evidence::analytical::test_support::PageTaskHolderCase::QualifiedBoth,
+                    &culprit_core::evidence::test_support::page_task_holder_fixture(
+                        culprit_core::evidence::test_support::PageTaskHolderCase::QualifiedBoth,
                     )
                     .activity_source,
                 )

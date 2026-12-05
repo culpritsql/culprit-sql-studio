@@ -11,7 +11,7 @@ mod tasks;
 pub use originals::*;
 mod transition;
 
-pub const MAX_DIAGNOSTIC_EPISODES: usize = 4_096;
+pub use culprit_protocol::MAX_DIAGNOSTIC_EPISODES;
 pub const MAX_DIAGNOSTIC_INPUTS: usize = 256;
 pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 21;
 pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";

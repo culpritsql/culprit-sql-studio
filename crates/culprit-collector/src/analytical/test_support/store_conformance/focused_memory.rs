@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
 use std::sync::atomic::Ordering;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];

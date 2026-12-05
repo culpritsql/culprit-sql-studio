@@ -1,6 +1,7 @@
 //! Archived native counters use the scan's pure explanation; analysis never opens a source or recovery object.
 use super::*;
 use crate::remap_integrity;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::{
     ConnectionOutcomeSnapshot, collected_resource_analysis::CollectedConnectionOutcomeAnalysis, locate_error,
 };

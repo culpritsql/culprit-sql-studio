@@ -56,7 +56,8 @@ fn invalid() -> culprit_core::Error {
 mod tests {
     use super::*;
     use crate::collected_evidence::RetainedEvidenceFixture;
-    use culprit_evidence::analytical::test_support::{self, IncidentHistoryCase};
+    use culprit_core::evidence::test_support;
+    use culprit_core::evidence::test_support::IncidentHistoryCase;
     use culprit_evidence::original_projection::OriginalProjection;
 
     #[tokio::test]

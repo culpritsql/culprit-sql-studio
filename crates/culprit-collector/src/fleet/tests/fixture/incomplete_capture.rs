@@ -31,7 +31,7 @@ impl SourceFactory for FixtureSource {
 
     async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let (mut description, records) =
-            culprit_evidence::analytical::test_support::statement_work_evidence_cases().remove(0);
+            culprit_core::evidence::test_support::statement_work_evidence_cases().remove(0);
         if matches!(self.refusal, Refusal::Description) {
             description.observation = SourceObservation::paged(PagedSnapshotDescription {
                 dataset: SnapshotDataset::Settings,

@@ -1,8 +1,8 @@
 //! A queued directory read is woken only after the previous real filesystem owner has been released.
 use super::*;
-use culprit_evidence::analytical::test_support::MemoryClerkCase;
-use culprit_evidence::analytical::test_support::hyperscale_log_component_evidence_cases;
-use culprit_evidence::analytical::test_support::memory_clerk_evidence;
+use culprit_core::evidence::test_support::MemoryClerkCase;
+use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
+use culprit_core::evidence::test_support::memory_clerk_evidence;
 use std::{
     future::Future,
     sync::{
@@ -87,23 +87,23 @@ pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureF
     }
     match analysis {
         LocalCaptureAnalysisKind::SessionCensus => {
-            let (source, rows) = culprit_evidence::analytical::test_support::session_census_evidence(
-                culprit_evidence::analytical::test_support::SessionCensusCase::Mars,
+            let (source, rows) = culprit_core::evidence::test_support::session_census_evidence(
+                culprit_core::evidence::test_support::SessionCensusCase::Mars,
             );
             LocalCaptureFixture::activity(source, rows).await
         }
         LocalCaptureAnalysisKind::Blocking => {
-            let (source, rows) = culprit_evidence::analytical::test_support::blocking_evidence(
-                culprit_evidence::analytical::test_support::BlockingCase::Matched,
+            let (source, rows) = culprit_core::evidence::test_support::blocking_evidence(
+                culprit_core::evidence::test_support::BlockingCase::Matched,
             );
             LocalCaptureFixture::activity(source, rows).await
         }
         LocalCaptureAnalysisKind::RuntimeFragments => {
-            let (source, records) = culprit_evidence::analytical::test_support::query_runtime_fragment_evidence(true);
+            let (source, records) = culprit_core::evidence::test_support::query_runtime_fragment_evidence(true);
             LocalCaptureFixture::query_history(source, records).await
         }
         LocalCaptureAnalysisKind::QueryWaitFragments => {
-            let (source, records) = culprit_evidence::analytical::test_support::query_wait_fragment_evidence();
+            let (source, records) = culprit_core::evidence::test_support::query_wait_fragment_evidence();
             LocalCaptureFixture::query_history(source, records).await
         }
         LocalCaptureAnalysisKind::SourceOverhead
@@ -126,20 +126,20 @@ pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureF
         LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
         ) => {
-            let (source, rows) = culprit_evidence::analytical::test_support::managed_instance_resource_case(
-                culprit_evidence::analytical::test_support::ManagedInstanceResourceCase::Complete,
+            let (source, rows) = culprit_core::evidence::test_support::managed_instance_resource_case(
+                culprit_core::evidence::test_support::ManagedInstanceResourceCase::Complete,
             );
             LocalCaptureFixture::with_shutdown(source, rows, SourceShutdown::Quiescent).await
         }
         LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings) => {
-            let (source, rows) = culprit_evidence::analytical::test_support::pool_settings_evidence(
-                culprit_evidence::analytical::test_support::PoolSettingsCase::Exact,
+            let (source, rows) = culprit_core::evidence::test_support::pool_settings_evidence(
+                culprit_core::evidence::test_support::PoolSettingsCase::Exact,
             );
             LocalCaptureFixture::snapshot(source, rows).await
         }
         LocalCaptureAnalysisKind::Replication => {
-            let (source, rows) = culprit_evidence::analytical::test_support::replication_evidence(
-                culprit_evidence::analytical::test_support::ReplicationCase::MssqlHyperscale,
+            let (source, rows) = culprit_core::evidence::test_support::replication_evidence(
+                culprit_core::evidence::test_support::ReplicationCase::MssqlHyperscale,
             );
             LocalCaptureFixture::snapshot(source, rows).await
         }

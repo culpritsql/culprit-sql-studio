@@ -90,7 +90,7 @@ pub(super) async fn advance(
     entry.state.verification = None;
     journal.save(entry).await
 }
-pub(super) fn check(entry: &PendingRange, range: &culprit_evidence::delivery::recovery::CommittedRange) -> Result<()> {
+pub(super) fn check(entry: &PendingRange, range: &culprit_core::evidence::CommittedRange) -> Result<()> {
     if range.manifest() != entry.manifest.as_ref() {
         return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.committed.manifest_matches"));
     }

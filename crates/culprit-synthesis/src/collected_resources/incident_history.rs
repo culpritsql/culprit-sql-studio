@@ -1,6 +1,7 @@
 //! The selected authenticated diagnostic stream is read once; referenced application evidence is not reopened.
 use super::*;
 use culprit_core::collected_resource_analysis::CollectedIncidentHistoryAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_model::locate_error;
 
 pub fn incident_history(capture: &EvidenceCapture) -> Result<CollectedIncidentHistoryAnalysis> {

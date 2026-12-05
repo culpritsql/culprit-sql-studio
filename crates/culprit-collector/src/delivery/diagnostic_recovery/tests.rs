@@ -4,8 +4,9 @@ use crate::delivery::evidence::PreparedRange;
 use crate::delivery::file_store::FileOwnership;
 use crate::delivery::file_store::FileRecoveryStore;
 use crate::delivery::recovery::stage_and_commit;
+use culprit_core::evidence::test_support::investigation_fixture;
+use culprit_core::evidence::{CommittedRange, RangeManifest};
 use culprit_core::telemetry::MssqlDataset;
-use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_evidence::delivery::contract::Contract;
 use std::path::Path;
 

@@ -1,5 +1,6 @@
 //! Native wait meaning comes only from the selected authenticated capture. Sparse waits are lower bounds.
 use super::{groups, limit};
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     QueryStat, QueryWaitCoverage, WaitStat,
     collected_analysis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
@@ -17,7 +18,7 @@ pub(super) struct Projection<'a> {
 }
 impl<'a> Projection<'a> {
     pub fn new(
-        capture: &'a dyn OriginalProjection,
+        capture: &'a dyn OriginalProjection<NativeProjection>,
         joins_complete: bool,
         limitations: &mut Vec<CollectedAnalysisLimitation>,
     ) -> Self {

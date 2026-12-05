@@ -1,8 +1,8 @@
 use super::fixture::Fixture;
+use culprit_core::evidence::test_support::completed_spill_evidence_cases;
 use culprit_core::{CompletedSpillState, CompletedSpillStatementBinding, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
-use culprit_evidence::analytical::test_support::completed_spill_evidence_cases;
 use culprit_workspace::collected_resources;
 
 const RUNTIME: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];

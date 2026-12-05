@@ -7,22 +7,10 @@ use culprit_model::{CaptureIdentity, Result, error_detail::DeliveryProblem, loca
 use culprit_protocol::{
     MAX_CURSOR_BYTES, NativeRecordIdentity, REPRESENTATION_VERSION, ReferenceCoverage, TelemetryStream, batch_id,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-/// Native meaning is supplied by composition. The manifest's serialized form contains no domain tag.
-pub trait RangeDomain: Clone + Send + Sync + 'static {
-    type Source: Serialize + DeserializeOwned + Clone + std::fmt::Debug + PartialEq + Send + Sync;
-    type Investigation: Serialize + DeserializeOwned + Clone + std::fmt::Debug + PartialEq + Send + Sync;
-    type ReadMetrics: Serialize + DeserializeOwned + Clone + std::fmt::Debug + PartialEq + Send + Sync;
-
-    fn streams(source: &Self::Source) -> &[TelemetryStream];
-    fn source_is_complete(source: &Self::Source) -> bool;
-    fn captured_range(source: &Self::Source) -> Result<culprit_protocol::CapturedRange>;
-    fn validate_investigation(source: &Self::Source, investigation: &Self::Investigation) -> Result<()>;
-    fn read_work_is_settled(metrics: &Self::ReadMetrics) -> bool;
-    fn file_feed_advance(source: &Self::Source) -> Result<Option<StreamAdvance>>;
-}
+pub use culprit_protocol::RangeDomain;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, bound = "")]

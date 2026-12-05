@@ -1,5 +1,6 @@
 //! Authenticated catalogs are acquisition-time context. They never reconstruct a historical execution schema.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat, telemetry::*,
 };
@@ -38,7 +39,10 @@ pub struct CatalogContext {
 }
 impl CatalogContext {
     #[cfg(any(test, feature = "test-support"))]
-    pub fn from_originals(primary: &dyn OriginalProjection, originals: &[&dyn OriginalProjection]) -> Result<Self> {
+    pub fn from_originals(
+        primary: &dyn OriginalProjection<NativeProjection>,
+        originals: &[&dyn OriginalProjection<NativeProjection>],
+    ) -> Result<Self> {
         let fixture_roster = culprit_portable_roster::builtin_roster();
         Self::from_originals_with(
             primary,
@@ -48,8 +52,8 @@ impl CatalogContext {
     }
 
     pub(crate) fn from_originals_with(
-        primary: &dyn OriginalProjection,
-        originals: &[&dyn OriginalProjection],
+        primary: &dyn OriginalProjection<NativeProjection>,
+        originals: &[&dyn OriginalProjection<NativeProjection>],
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
         let selection = selection::heads(primary, originals, engine)?;
@@ -62,15 +66,15 @@ impl CatalogContext {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn from_catalog_primary(
-        primary: &dyn OriginalProjection,
-        originals: &[&dyn OriginalProjection],
+        primary: &dyn OriginalProjection<NativeProjection>,
+        originals: &[&dyn OriginalProjection<NativeProjection>],
     ) -> Result<Self> {
         Self::from_catalog_primary_in(primary, originals, &culprit_portable_roster::builtin_roster())
     }
 
     pub fn from_catalog_primary_in(
-        primary: &dyn OriginalProjection,
-        originals: &[&dyn OriginalProjection],
+        primary: &dyn OriginalProjection<NativeProjection>,
+        originals: &[&dyn OriginalProjection<NativeProjection>],
         roster: &Roster,
     ) -> Result<Self> {
         Self::select_catalog_primary(primary, originals, true, || {
@@ -80,8 +84,8 @@ impl CatalogContext {
     }
 
     pub(super) fn select_catalog_primary<'r>(
-        primary: &dyn OriginalProjection,
-        originals: &[&dyn OriginalProjection],
+        primary: &dyn OriginalProjection<NativeProjection>,
+        originals: &[&dyn OriginalProjection<NativeProjection>],
         scoped: bool,
         admit: impl FnOnce() -> Result<RetainedAccess<'r>>,
     ) -> Result<(Self, RetainedAccess<'r>)> {
@@ -106,7 +110,7 @@ impl CatalogContext {
     }
 
     fn project_selection(
-        primary: &dyn OriginalProjection,
+        primary: &dyn OriginalProjection<NativeProjection>,
         selection::CatalogSelection { originals: mut heads, mut issues }: selection::CatalogSelection<'_>,
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
@@ -148,7 +152,7 @@ impl CatalogContext {
         context.finish_relational_projection();
         Ok(context)
     }
-    pub(super) fn require_primary(&self, original: &dyn OriginalProjection) -> Result<()> {
+    pub(super) fn require_primary(&self, original: &dyn OriginalProjection<NativeProjection>) -> Result<()> {
         if self
             .primary
             .as_ref()
@@ -208,7 +212,7 @@ impl CatalogContext {
     }
 }
 
-fn validate_rows(original: &dyn OriginalProjection) -> Result<()> {
+fn validate_rows(original: &dyn OriginalProjection<NativeProjection>) -> Result<()> {
     culprit_evidence::original_projection::validate_native_records(
         original.source(),
         original.records().iter().map(|row| row.row()),
@@ -216,7 +220,7 @@ fn validate_rows(original: &dyn OriginalProjection) -> Result<()> {
 }
 
 /// Successful delivery alone does not establish a complete native catalog population.
-pub fn complete(original: &dyn OriginalProjection) -> bool {
+pub fn complete(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     let mut native_keys = std::collections::BTreeSet::new();
     original.is_read_complete()
         && original

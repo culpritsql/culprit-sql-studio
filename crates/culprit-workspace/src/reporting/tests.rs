@@ -443,8 +443,9 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
 }
 
 fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
+    use culprit_core::evidence::test_support::JobExecutionCase;
+    use culprit_core::evidence::test_support::job_execution_evidence;
     use culprit_core::{facts::EngineFact, telemetry::TelemetryRecord};
-    use culprit_evidence::analytical::test_support::{JobExecutionCase, job_execution_evidence};
 
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let (source, rows) = job_execution_evidence(JobExecutionCase::TimescaleFailed);
@@ -693,12 +694,13 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
 }
 
 fn add_mismatched_native_observation(snapshot: &mut Snapshot) {
+    use culprit_core::evidence::test_support::ReadableSecondaryCase;
+    use culprit_core::evidence::test_support::readable_secondary_evidence;
     use culprit_core::{
         ObservationBody,
         facts::{EngineFact, PostgresFact},
         telemetry::TelemetryRecord,
     };
-    use culprit_evidence::analytical::test_support::{ReadableSecondaryCase, readable_secondary_evidence};
 
     let (_, mut records) = readable_secondary_evidence(ReadableSecondaryCase::PostgresRelation);
     let TelemetryRecord::Operational(mut observation) = records.remove(0) else { panic!("native sample") };

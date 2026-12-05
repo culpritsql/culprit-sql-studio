@@ -1,9 +1,14 @@
 //! The actual recovery, encoding, immutable-index, publication and typed-reader path over a local warehouse stand-in.
 use async_trait::async_trait;
 use culprit_collector::analytical::encoding::BatchEncoder;
+use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::test_support::Blobs;
+use culprit_core::evidence::test_support::Fault;
+use culprit_core::evidence::test_support::JsonProjection as Schema;
+use culprit_core::evidence::test_support::Recovery;
 use culprit_core::{Result, telemetry::*};
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
-use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
@@ -12,12 +17,8 @@ use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::analytical::test_support::Blobs;
-use culprit_evidence::analytical::test_support::Fault;
-use culprit_evidence::analytical::test_support::JsonProjection as Schema;
-use culprit_evidence::analytical::test_support::Recovery;
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use serde_json::{Map, Value};
 use std::{
@@ -41,12 +42,12 @@ impl AnalyticalReadStore for Store {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.catalog.get(stream)?.logical_values(row)
     }
-    async fn audit_membership(&self, _: &CommittedRange, _: usize) -> Result<usize> {
+    async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         Ok(3)
     }
     async fn rows(
         &self,
-        _: &CommittedRange,
+        _: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -55,7 +56,7 @@ impl AnalyticalReadStore for Store {
         let rows = self.rows.lock().unwrap()[batch].iter().skip(after).take(until - after).cloned().collect::<Vec<_>>();
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
-    async fn publication_rows(&self, _: &CommittedRange, _: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, _: &dyn RangeProof, _: usize) -> Result<AnalyticalReadPage> {
         let rows = self.publication.lock().unwrap().clone().into_iter().collect::<Vec<_>>();
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }

@@ -4,6 +4,7 @@ use super::sink::*;
 use crate::collection_files::ObservationFiles;
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
+use culprit_core::evidence::CommittedRange;
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::evidence::*;

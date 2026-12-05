@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
 use culprit_core::local_capture_analysis::MssqlSnapshotReport;
 use culprit_core::telemetry::MssqlDataset;
@@ -6,7 +7,7 @@ use culprit_model::locate_error;
 pub(super) mod agent_steps;
 
 pub fn request_memory(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     owner: ResolvedEngine,
 ) -> Result<Explanation> {
@@ -65,7 +66,7 @@ pub fn request_memory(
     Ok(explanation)
 }
 
-pub fn compilation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+pub fn compilation(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
     let read = native_rows(original)?;
     let point = match &original.records()[position].row().record {
         TelemetryRecord::Operational(point) => point,
@@ -91,7 +92,11 @@ pub fn compilation(original: &dyn OriginalProjection, position: usize) -> Result
     Ok(explanation)
 }
 
-pub(super) fn page(original: &dyn OriginalProjection, position: usize, owner: ResolvedEngine) -> Result<Explanation> {
+pub(super) fn page(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+    owner: ResolvedEngine,
+) -> Result<Explanation> {
     let read = native_rows(original)?;
     let point = match &original.records()[position].row().record {
         TelemetryRecord::Operational(point) => point,
@@ -119,7 +124,11 @@ pub(super) fn page(original: &dyn OriginalProjection, position: usize, owner: Re
     Ok(explanation)
 }
 
-pub fn writers(original: &dyn OriginalProjection, position: usize, owner: ResolvedEngine) -> Result<Explanation> {
+pub fn writers(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+    owner: ResolvedEngine,
+) -> Result<Explanation> {
     let SourceObservation::Snapshot {
         header: None,
         scope:
@@ -189,7 +198,7 @@ pub fn writers(original: &dyn OriginalProjection, position: usize, owner: Resolv
     Ok(explanation)
 }
 
-pub fn holders(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
     let SourceObservation::Snapshot {
         header: None,
         scope:
@@ -295,7 +304,10 @@ fn mapped_target_detail(target: &MappedPageTarget) -> String {
     }
 }
 
-pub(super) fn memory_failure_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+pub(super) fn memory_failure_observation(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+) -> Result<Explanation> {
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
     )) = &match &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record {
@@ -317,7 +329,7 @@ pub(super) fn memory_failure_observation(original: &dyn OriginalProjection, posi
 }
 
 pub(super) fn task_space_observation(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     owner: ResolvedEngine,
 ) -> Result<Explanation> {
@@ -353,7 +365,10 @@ pub(super) fn cleanup_point(record: &TelemetryRecord) -> Option<&culprit_core::O
     }
 }
 
-pub(super) fn cleanup_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+pub(super) fn cleanup_observation(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+) -> Result<Explanation> {
     let point = original
         .records()
         .get(position)
@@ -397,7 +412,7 @@ pub(super) fn cleanup_observation(original: &dyn OriginalProjection, position: u
 }
 
 pub(super) fn task_space_report(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     owner: ResolvedEngine,
 ) -> Result<Box<TaskSpaceReport>> {
     let read = native_rows(original)?;
@@ -410,7 +425,7 @@ pub(super) fn task_space_report(
 }
 
 pub(super) fn task_space_request(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     entry: &TaskSpaceExplanation,
 ) -> Result<Option<DerivedIncidentQuery>> {
@@ -449,7 +464,7 @@ pub(super) fn failure_context(
 pub(super) fn focused_report(
     fact: &culprit_core::facts::MssqlFact,
     report: &DiagnosticReport,
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     owner: ResolvedEngine,
 ) -> Result<Explanation> {
@@ -473,7 +488,7 @@ pub(super) fn focused_report(
 }
 pub(super) fn dataset_observation(
     dataset: MssqlDataset,
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     owner: ResolvedEngine,
 ) -> Result<Explanation> {
@@ -485,7 +500,7 @@ pub(super) fn dataset_observation(
 
 struct DatasetObserver {
     accepts: fn(&culprit_core::facts::MssqlFact) -> bool,
-    explain: fn(&dyn OriginalProjection, usize, ResolvedEngine) -> Result<Explanation>,
+    explain: fn(&dyn OriginalProjection<NativeProjection>, usize, ResolvedEngine) -> Result<Explanation>,
 }
 
 pub(super) fn accepts_dataset_observation(dataset: SnapshotDataset, fact: Option<&EngineFact>) -> bool {
@@ -514,7 +529,7 @@ pub(in crate::checks_synthesis) fn contributes_original_page(
     reference: &DiagnosticEvidenceRef,
     source: &CollectionDescription,
     row: &ExportedRecord,
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
 ) -> Result<Option<bool>> {
     let scope = &episode.scope;
     if let DiagnosticSignal::PageTaskWait { page, key, statement_identity, task, .. } = &episode.signal
@@ -571,7 +586,7 @@ fn page_observation(row: &ExportedRecord) -> Option<&PageWaitObservation> {
 #[cfg(test)]
 mod dataset_tests {
     use super::*;
-    use culprit_evidence::analytical::test_support;
+    use culprit_core::evidence::test_support;
 
     #[test]
     fn a_native_dataset_requires_its_own_observation_before_interpretation() {

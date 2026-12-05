@@ -1,5 +1,6 @@
 //! Project existing native causal roles. A relationship proves neither exclusive cause nor acquiring SQL.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 mod metadata_queue;
 mod mssql;
@@ -12,7 +13,7 @@ pub(super) struct Actors {
     pub candidates: Vec<DerivedIncidentQuery>,
 }
 
-pub(super) fn blocking(original: &dyn OriginalProjection, report: &BlockingReport) -> Result<Actors> {
+pub(super) fn blocking(original: &dyn OriginalProjection<NativeProjection>, report: &BlockingReport) -> Result<Actors> {
     let Some((_, result)) = original.source().observation.focused_blocking_result() else {
         return Err(locate_error!(invalid()));
     };
@@ -83,7 +84,7 @@ pub(super) fn blocking(original: &dyn OriginalProjection, report: &BlockingRepor
 }
 
 pub(super) fn reservation(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     entry: &MemoryParticipantExplanation,
     request: &ActivityObservation,
@@ -105,7 +106,7 @@ pub(super) fn reservation(
 }
 
 fn actor(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     identity: DerivedQueryIdentity,
     kind: DerivedCausalRoleKind,

@@ -1,15 +1,7 @@
 use super::*;
 use ScalarType::*;
 
-const RESOURCES: &[Field] = &[
-    Field::required("SampleAt", "/record/data/at", Timestamp),
-    Field::required("DataIoAccounting", "/record/data/data_io_accounting", String),
-    Field::optional("ReplicaId", "/record/data/replica_id", String),
-    Field::optional("ReplicaRole", "/record/data/replica_role", JsonContainer),
-    Field::optional("ManagedInstanceInterval", "/record/data/mssql_managed_instance", JsonContainer),
-    // Scope and capacity basis remain independent. Context cannot establish the subject's own pressure.
-    Field::required("Metrics", "/_projection/resource_metrics", JsonContainer),
-];
+const RESOURCE_FIELDS: &str = include_str!("resource-fields.json");
 const WAITS: &[Field] = &[
     Field::required("NativeSource", "/record/data/source", String),
     Field::required("WaitType", "/record/data/wait_type", String),
@@ -40,7 +32,9 @@ const SETTINGS: &[Field] = &[
     Field::required("DefaultSource", "/record/data/default_source", String),
 ];
 pub fn resources(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritResourceSamplesV1", common.iter().chain(RESOURCES).copied())
+    let fields = serde_json::from_str::<Vec<Field>>(RESOURCE_FIELDS)
+        .map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
+    LogicalSchema::new("CulpritResourceSamplesV1", common.iter().copied().chain(fields))
 }
 pub fn wait_counters(common: &[Field]) -> Result<LogicalSchema> {
     LogicalSchema::new("CulpritWaitCountersV1", common.iter().chain(WAITS).copied())

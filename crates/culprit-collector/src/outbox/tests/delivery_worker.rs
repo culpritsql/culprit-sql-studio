@@ -8,6 +8,7 @@ use crate::delivery::sink::*;
 use crate::delivery::worker::DeliveryJournals;
 use crate::delivery::worker::DeliveryWorker;
 use async_trait::async_trait;
+use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::*;

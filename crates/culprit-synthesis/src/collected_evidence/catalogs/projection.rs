@@ -1,8 +1,14 @@
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{DerivedContextIssue as Issue, EngineId, locate_error};
 
 impl CatalogContext {
-    pub(super) fn project(&mut self, input: u16, original: &dyn OriginalProjection, engine: EngineId) -> Result<()> {
+    pub(super) fn project(
+        &mut self,
+        input: u16,
+        original: &dyn OriginalProjection<NativeProjection>,
+        engine: EngineId,
+    ) -> Result<()> {
         let native = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
         if !complete(original) {
             self.issue(Issue::PartialCatalog);

@@ -1,3 +1,4 @@
+use culprit_core::evidence::NativeProjection;
 mod execution_profiles;
 mod output_grant;
 mod query_compilation;
@@ -8,7 +9,7 @@ use super::super::mssql::{task_space_report, task_space_request};
 use super::*;
 use culprit_model::locate_error;
 pub(super) fn append(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     value: &MssqlAnswer,
     roster: Option<&Roster>,
     followup: &mut Explanation,
@@ -24,7 +25,7 @@ pub(super) fn append(
 }
 
 fn temporary(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &TemporaryResourceAnswer,
     roster: Option<&Roster>,
     explanation: &mut Explanation,

@@ -10,7 +10,7 @@ import urllib.request
 from telemetry_fixture import ROOT, command, test_binary, run_test
 
 IMAGE = "mcr.microsoft.com/azuredataexplorer/kustainer-linux@sha256:983a27314b6dfa91a950bdf8fb4c6c2b8ce0d61fecf7decbcf370b3fdbfaa3a7"
-TEST = "emulator::functional_contract_and_canonical_sets"
+TEST = "adapter_conformance::adx::emulator::functional_contract_and_canonical_sets"
 OWNER_LABEL = "dev.culprit.kusto"
 
 
@@ -39,7 +39,7 @@ def main():
         raise RuntimeError("Kusto correctness requires an x86 Linux runner; ARM is not supported")
     template = ROOT / "crates/telemetry/culprit-store-adx/src/kql/friendly.kql"
     template_digest = hashlib.sha256(template.read_bytes()).hexdigest()
-    binary = test_binary("culprit-store-adx")
+    binary = test_binary("culprit-workspace", integration="all", features=("adapter-conformance",))
     container = command(["docker", "run", "--detach", "--rm", "--platform", "linux/amd64",
                          "--label", OWNER_LABEL, "--memory", "4g", "--cpus", "2",
                          "--publish", "127.0.0.1::8080", "--env", "ACCEPT_EULA=Y", IMAGE],

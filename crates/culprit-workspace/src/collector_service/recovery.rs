@@ -7,12 +7,13 @@ use culprit_collector::delivery::{
     recovery::RecoveryStore,
 };
 use culprit_collector::outbox::Outbox;
+use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::{
     BuiltinCaptureFiles,
     protocol::{DiagnosticCapturePolicy, DiagnosticRestore},
 };
 use culprit_core::{Result, telemetry::DeliveryProblem};
-use culprit_evidence::delivery::{evidence::RangeManifest, heads::DiagnosticHead};
+use culprit_evidence::delivery::heads::DiagnosticHead;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]

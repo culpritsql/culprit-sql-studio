@@ -2,15 +2,19 @@
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::engine_ids;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
+use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::BlockingCase;
+use culprit_core::evidence::test_support::CleanupCase;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_evidence::{
-    analytical::{
-        evidence::{EvidenceFamily, EvidenceReadBudget, EvidenceReader},
-        indexes::ProjectionIndexes,
-        test_support::{self, BlockingCase, CleanupCase, ReadOnlyFixture},
-    },
-    delivery::{object_store::ObjectRecoveryReader, recovery::reopen},
-};
+use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_evidence::analytical::evidence::EvidenceReader;
+use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_evidence::delivery::recovery::reopen;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
@@ -357,11 +361,7 @@ impl DeadlockCaptureBuffer {
                 let ord = ordinals.entry(row.record.stream().file_name()).or_insert(0);
                 let current = *ord;
                 *ord += 1;
-                culprit_evidence::original_projection::OriginalProjectionRecord::new(
-                    row,
-                    current,
-                    row.payload_sha256().unwrap(),
-                )
+                culprit_core::evidence::OriginalProjectionRecord::new(row, current, row.payload_sha256().unwrap())
             })
             .collect();
         RetainedDeadlockProjection { buffer: self, rows }
@@ -370,17 +370,17 @@ impl DeadlockCaptureBuffer {
 
 struct RetainedDeadlockProjection<'a> {
     buffer: &'a DeadlockCaptureBuffer,
-    rows: Vec<culprit_evidence::original_projection::OriginalProjectionRecord<'a>>,
+    rows: Vec<culprit_core::evidence::OriginalProjectionRecord<'a>>,
 }
 
-impl OriginalProjection for RetainedDeadlockProjection<'_> {
+impl OriginalProjection<NativeProjection> for RetainedDeadlockProjection<'_> {
     fn source(&self) -> &CollectionDescription {
         &self.buffer.source
     }
     fn original(&self) -> &DiagnosticCaptureRef {
         &self.buffer.original
     }
-    fn records(&self) -> &[culprit_evidence::original_projection::OriginalProjectionRecord<'_>] {
+    fn records(&self) -> &[culprit_core::evidence::OriginalProjectionRecord<'_>] {
         &self.rows
     }
     fn reference_coverage(&self) -> &ReferenceCoverage {
@@ -548,7 +548,10 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     };
     let incident_gold = policy()
         .analyze_originals(
-            &[&diag_projection as &dyn OriginalProjection, &shared_basis as &dyn OriginalProjection],
+            &[
+                &diag_projection as &dyn OriginalProjection<NativeProjection>,
+                &shared_basis as &dyn OriginalProjection<NativeProjection>,
+            ],
             RECORDED_AT,
             &shared_display,
             vec![],
@@ -584,8 +587,9 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     );
     let db_buf = DeadlockCaptureBuffer::new(db_source, "db-deadlock-capture-1", vec![sample_deadlock_record()]);
     let db_basis = db_buf.projection();
-    let finding_gold =
-        policy().analyze_originals(&[&db_basis as &dyn OriginalProjection], RECORDED_AT, &display(), vec![]).unwrap();
+    let finding_gold = policy()
+        .analyze_originals(&[&db_basis as &dyn OriginalProjection<NativeProjection>], RECORDED_AT, &display(), vec![])
+        .unwrap();
     finding_gold.validate().unwrap();
     let deadlock_finding =
         finding_gold.findings.iter().find(|row| row.finding.check == "deadlocks").expect("deadlocks finding");
@@ -705,7 +709,12 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
     let backup_buf = DeadlockCaptureBuffer::new(backup_source, "azure-stale-backup-1", vec![backup_row]);
     let backup_proj = backup_buf.projection();
     let backup_gold = policy()
-        .analyze_originals(&[&backup_proj as &dyn OriginalProjection], "2026-03-25T12:02:00Z", &display(), vec![])
+        .analyze_originals(
+            &[&backup_proj as &dyn OriginalProjection<NativeProjection>],
+            "2026-03-25T12:02:00Z",
+            &display(),
+            vec![],
+        )
         .unwrap();
     backup_gold.validate().unwrap();
     let stale_finding = backup_gold
@@ -755,7 +764,12 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
     let hs_buf = DeadlockCaptureBuffer::new(hs_source, "azure-hyperscale-backup-1", vec![]);
     let hs_proj = hs_buf.projection();
     let hs_gold = policy()
-        .analyze_originals(&[&hs_proj as &dyn OriginalProjection], "2026-03-25T12:02:00Z", &display(), vec![])
+        .analyze_originals(
+            &[&hs_proj as &dyn OriginalProjection<NativeProjection>],
+            "2026-03-25T12:02:00Z",
+            &display(),
+            vec![],
+        )
         .unwrap();
     hs_gold.validate().unwrap();
     assert!(!hs_gold.findings.iter().any(|row| row.finding.check == "backup-retention-short"));

@@ -1,5 +1,8 @@
 //! Whole captures and exact selected rows retain their DISTINCT proof owners. Only immutable receipts add rows.
 use super::*;
+use culprit_core::evidence::{
+    EvidenceCapture, EvidenceCaptureMetadata, SelectedEvidenceRecords, VerifiedEvidenceRecord,
+};
 
 type RecordKey = (String, String, u32);
 fn key(reference: &DiagnosticEvidenceRef) -> Result<RecordKey> {

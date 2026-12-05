@@ -1,8 +1,9 @@
 //! The same queue interpreter projects ticket candidates; it cannot manufacture a native pending edge.
 use super::super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_model::locate_error;
 pub fn append(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     answer: &MetadataLockContextAnswer,
     roster: Option<&Roster>,
     explanation: &mut Explanation,

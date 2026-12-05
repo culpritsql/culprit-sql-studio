@@ -3,10 +3,8 @@ use super::sink::AnalyticalStore;
 use crate::delivery::sink::DeliveryAttempt;
 use crate::delivery::sink::Publication;
 use crate::delivery::sink::VerifiedRange;
-use culprit_evidence::analytical::{
-    ProjectionCatalog, projection, publication::input, read_store::MAX_READ_RESPONSE_BYTES,
-};
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_core::evidence::{CommittedRange, NativePublication, NativePublicationDomain, publication_input};
+use culprit_evidence::analytical::{ProjectionCatalog, projection, read_store::MAX_READ_RESPONSE_BYTES};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -15,10 +13,18 @@ use std::sync::Arc;
 pub struct ControlPublisher {
     catalog: Arc<dyn ProjectionCatalog>,
     store: Arc<dyn AnalyticalStore>,
+    publication: Arc<NativePublicationDomain>,
 }
 impl ControlPublisher {
     pub fn new(catalog: Arc<dyn ProjectionCatalog>, store: Arc<dyn AnalyticalStore>) -> Self {
-        Self { catalog, store }
+        Self::new_in(catalog, store, Arc::new(NativePublication))
+    }
+    pub fn new_in(
+        catalog: Arc<dyn ProjectionCatalog>,
+        store: Arc<dyn AnalyticalStore>,
+        publication: Arc<NativePublicationDomain>,
+    ) -> Self {
+        Self { catalog, store, publication }
     }
     pub async fn publish(&self, verified: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
         let range = verified.committed();
@@ -72,7 +78,7 @@ impl ControlPublisher {
         Ok(())
     }
     pub fn input(&self, range: &CommittedRange) -> Result<Value> {
-        input(self.catalog.as_ref(), range)
+        publication_input(self.catalog.as_ref(), range, self.publication.as_ref())
     }
 }
 /// The expected completion row is the same for publishing and read-only evidence validation.

@@ -1,6 +1,7 @@
 //! Exact original rows enter the same pure interpretation; no native reader or extra recovery work.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedColumnstoreRowgroupAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn columnstore_rowgroups(capture: &EvidenceCapture) -> Result<CollectedColumnstoreRowgroupAnalysis> {

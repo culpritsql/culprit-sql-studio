@@ -1,6 +1,7 @@
 //! Original retained table rows enter the same catalog explanation as a scan, without a current database join.
 use super::super::*;
 use crate::remap_integrity;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::{TableFullTextReport, collected_resource_analysis::CollectedTableFullTextAnalysis, locate_error};
 
 pub fn table_full_text(capture: &EvidenceCapture) -> Result<CollectedTableFullTextAnalysis> {

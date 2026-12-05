@@ -10,7 +10,7 @@ publish.workspace = true
 doctest = false
 
 [features]
-test-support = ["culprit-evidence/test-support"]
+test-support = ["culprit-core/test-support"]
 
 [dependencies]
 culprit-admission.workspace = true
@@ -34,5 +34,6 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util"] }
 
 [dev-dependencies]
+culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

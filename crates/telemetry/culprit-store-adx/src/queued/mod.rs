@@ -1,8 +1,6 @@
 //! Established Kusto queued ingestion through service-issued storage resources; no Event Hub is provisioned.
 mod resources;
 mod storage;
-#[cfg(test)]
-mod tests;
 
 use crate::{
     authentication::{TokenProvider, kusto_origin},
@@ -92,4 +90,48 @@ fn ingestion_endpoint(query: &AdxConfig, explicit: Option<&str>) -> Result<Strin
         return Err(DeliveryProblem::InvalidContract.error());
     }
     Ok(format!("https://ingest-{host}"))
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(feature = "conformance-tests")]
+impl QueuedDispatcher {
+    /// Bind the native worker to the owned loopback fixture after parsing the synthetic service resources.
+    #[doc(hidden)]
+    pub fn fixture(
+        origin: &str,
+        locations: &[u8],
+        identity: &[u8],
+        credential: Arc<dyn TokenProvider>,
+    ) -> Result<Self> {
+        if origin
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|port| port.parse::<u16>().ok())
+            .is_none_or(|port| port == 0)
+        {
+            return Err(DeliveryProblem::InvalidContract.error());
+        }
+        let mut resources = Resources::parse(locations, identity)?;
+        for resource in resources.containers.iter_mut().chain(&mut resources.queues) {
+            resource.origin = origin.into();
+        }
+        Ok(Self {
+            database: "db".into(),
+            service: http::Service::fixture(origin.into(), credential),
+            resources: Mutex::new(Some(Arc::new(resources))),
+            next_resource: AtomicUsize::new(0),
+            deliveries: Arc::new(Semaphore::new(MAX_PARALLEL_DELIVERIES)),
+        })
+    }
+
+    #[doc(hidden)]
+    pub async fn fixture_cache_usable(&self) -> bool {
+        self.resources.lock().await.as_ref().is_some_and(|resources| resources.usable())
+    }
+
+    #[doc(hidden)]
+    pub fn fixture_pending_deliveries(&self) -> usize {
+        MAX_PARALLEL_DELIVERIES - self.deliveries.available_permits()
+    }
 }

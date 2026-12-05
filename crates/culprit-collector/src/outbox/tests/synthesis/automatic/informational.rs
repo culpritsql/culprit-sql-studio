@@ -1,6 +1,7 @@
 //! Informational rows remain authenticated capture-wide inputs without acquiring invented semantic IDs.
 use super::*;
-use culprit_evidence::analytical::test_support::{derived_diagnosis_output, informational_query_evidence};
+use culprit_core::evidence::test_support::derived_diagnosis_output;
+use culprit_core::evidence::test_support::informational_query_evidence;
 
 async fn informational_capture(outbox: &mut Outbox) -> CollectionManifest {
     let (_, records) = informational_query_evidence();

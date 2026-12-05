@@ -1,5 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::{ParallelOperatorCase as Case, parallel_operator_fixture};
+use culprit_core::evidence::test_support::ParallelOperatorCase as Case;
+use culprit_core::evidence::test_support::parallel_operator_fixture;
 #[test]
 fn checked_io_task_and_exact_operator_work_select_conditional_read_guidance_without_active_node_or_skew_claim() {
     let fixture = parallel_operator_fixture(Case::IoRead);

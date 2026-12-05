@@ -1,9 +1,9 @@
 use super::*;
+use culprit_core::evidence::test_support::MemoryFeedbackCase;
+use culprit_core::evidence::test_support::memory_feedback_evidence;
 use culprit_core::plan_facts::{
     PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackIssue as Issue, PlanMemoryGrantFeedbackState as State,
 };
-use culprit_evidence::analytical::test_support::MemoryFeedbackCase;
-use culprit_evidence::analytical::test_support::memory_feedback_evidence;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 

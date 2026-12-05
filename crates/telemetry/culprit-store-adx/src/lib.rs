@@ -28,14 +28,15 @@ pub mod write;
 #[cfg(feature = "write")]
 pub use write::WRITE;
 
-#[cfg(all(test, feature = "write"))]
-mod emulator;
-#[cfg(test)]
-mod test_support;
-
 #[cfg(test)]
 #[path = "../../../../tests/support/http.rs"]
 mod http_fixture;
 
-#[cfg(all(test, feature = "write"))]
-mod encoding_tests;
+#[cfg(feature = "conformance-tests")]
+#[doc(hidden)]
+pub fn fixture_eligible(
+    schema: &schema::Schema,
+    selection: culprit_evidence::analytical::semantics::EligibilityScope,
+) -> String {
+    eligibility::eligible(schema, selection)
+}

@@ -10,10 +10,12 @@ mod capture_files;
 mod custody;
 mod delivery;
 mod diagnostic_restore;
+mod file_feed;
 mod incident_read;
 mod outbox;
 mod page_prerequisite;
 mod published_resources;
+mod range_domain;
 mod request;
 mod session;
 mod stream;
@@ -23,7 +25,9 @@ mod warehouse_fleet;
 mod warehouse_window;
 
 pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
-pub use archive_metrics::{CollectedEvidenceMetrics, EvidenceGap, EvidenceGapReason};
+pub use archive_metrics::{
+    CollectedEvidenceMetrics, DecodedProjection, EvidenceGap, EvidenceGapReason, MAX_DERIVED_OUTPUT_BYTES,
+};
 pub use archive_outbox::{ArchiveCandidate, ArchiveOutbox, ArchivePage};
 pub use archive_selector::{IncidentDatabaseSelector, IncidentTarget};
 pub use budget::CollectionBudget;
@@ -35,17 +39,21 @@ pub use capture_files::{CaptureArtifact, CaptureFileAdmission, CaptureFileDomain
 pub use custody::*;
 pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
 pub use diagnostic_restore::{DiagnosticCapturePolicy, DiagnosticRestore};
+pub use file_feed::{FileFeedPosition, FileFeedRange};
 pub use incident_read::*;
 pub use outbox::*;
 pub use page_prerequisite::{PageInvestigation, PagePrerequisite};
 pub use published_resources::*;
+pub use range_domain::{RangeDomain, StreamAdvance};
 pub use request::{
     CollectionRequest, CollectionRequestFields, Dataset, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, Selection,
     SelectionFields,
 };
 pub use session::{SettledSession, SourceShutdown, confirm_shutdown};
 pub use stream::{TelemetrySemantics, TelemetryStream};
-pub use subject::{CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
+pub use subject::{
+    CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition, scoped_id,
+};
 pub use warehouse_artifact::*;
 pub use warehouse_fleet::*;
 pub use warehouse_window::*;

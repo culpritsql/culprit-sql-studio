@@ -1,8 +1,8 @@
 use super::*;
-use culprit_evidence::analytical::{
-    evidence::{EvidenceCapture, EvidenceFamily},
-    test_support::{clickhouse_archive_capture, clickhouse_failure_with_family},
-};
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::test_support::clickhouse_archive_capture;
+use culprit_core::evidence::test_support::clickhouse_failure_with_family;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
 
 #[tokio::test]
 async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row() {

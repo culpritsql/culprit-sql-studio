@@ -1,0 +1,290 @@
+//! A portable synthetic capture for the physical adapters' conformance tests.
+use crate::{
+    analytical::{
+        ProjectionCatalog,
+        evidence::{DefinitionRequest, EvidenceDomain},
+        publication::{PublicationContent, PublicationRow},
+    },
+    delivery::{
+        contract::Contract,
+        evidence::{BatchManifest, RowReceipt, range_id_for},
+        range::{RangeDomain, RangeManifest},
+        recovery::{PayloadObject, RecoveryRead, RecoveryReader},
+    },
+};
+use async_trait::async_trait;
+use culprit_model::time::SourceContinuity;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, Engine, EngineId, Result, error_detail::DeliveryProblem, plan::digest,
+};
+use culprit_protocol::{
+    CaptureExport, CapturedRange, DecodedProjection, DefinitionContentKind, DiagnosticEvidenceRef,
+    EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION, ReferenceCoverage,
+    RetainedRecord, StreamAdvance, TelemetryRange, TelemetryStream, batch_id,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::io::Cursor;
+
+const START: &str = "2024-01-01T10:00:00Z";
+const END: &str = "2024-01-01T10:00:01Z";
+const STREAM: TelemetryStream = TelemetryStream::ResourceSamples;
+
+#[derive(Clone, Debug)]
+pub struct FixtureDomain;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct FixtureSource {
+    pub owner: EngineId,
+    pub scope_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct FixtureRow {
+    stream: TelemetryStream,
+    data: FixtureSample,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+struct FixtureSample {
+    at: String,
+    data_io_accounting: String,
+}
+
+fn invalid() -> culprit_model::Error {
+    DeliveryProblem::Integrity.error()
+}
+
+impl CaptureExport for FixtureRow {
+    type Source = FixtureSource;
+
+    fn export(source: &FixtureSource, capture: &CaptureIdentity, record: Self) -> Result<ExportedRecord<Self>> {
+        record.validate_retained(source)?;
+        Ok(ExportedRecord {
+            format_version: EXPORT_FORMAT_VERSION,
+            representation_version: REPRESENTATION_VERSION,
+            capture: capture.clone(),
+            batch_id: batch_id(&capture.observation_id, STREAM)?,
+            record_id: Some(digest(&serde_json::to_vec(&(&source.scope_id, &record)).map_err(|_| invalid())?)),
+            record,
+        })
+    }
+
+    fn export_in(
+        source: &FixtureSource,
+        capture: &CaptureIdentity,
+        record: Self,
+        owner: Engine,
+    ) -> Result<ExportedRecord<Self>> {
+        if owner.id() != &source.owner {
+            return Err(invalid());
+        }
+        Self::export(source, capture, record)
+    }
+
+    fn evidence_reference(
+        source: &FixtureSource,
+        manifest_sha256: &str,
+        row: &ExportedRecord<Self>,
+        row_ordinal: u32,
+    ) -> Result<DiagnosticEvidenceRef> {
+        if Self::export(source, &row.capture, row.record.clone())? != *row {
+            return Err(invalid());
+        }
+        let reference = DiagnosticEvidenceRef {
+            capture: row.capture.clone(),
+            manifest_sha256: manifest_sha256.into(),
+            source_scope_id: source.scope_id.clone(),
+            stream: STREAM,
+            native_key: row.record.native_identity(),
+            batch_id: row.batch_id.clone(),
+            record_id: row.record_id.clone().ok_or_else(invalid)?,
+            payload_sha256: row.payload_sha256()?,
+            representation_version: row.representation_version,
+            row_ordinal,
+        };
+        reference.is_valid().then_some(reference).ok_or_else(invalid)
+    }
+
+    fn validate_canonical(reference: &DiagnosticEvidenceRef, source: &FixtureSource, record: &Self) -> Result<()> {
+        let row = Self::export(source, &reference.capture, record.clone())?;
+        let expected = Self::evidence_reference(source, &reference.manifest_sha256, &row, reference.row_ordinal)?;
+        (expected == *reference).then_some(()).ok_or_else(invalid)
+    }
+}
+
+impl RetainedRecord for FixtureRow {
+    fn source_owner(source: &FixtureSource) -> EngineId {
+        source.owner.clone()
+    }
+    fn stream(&self) -> TelemetryStream {
+        self.stream
+    }
+    fn native_identity(&self) -> NativeRecordIdentity {
+        NativeRecordIdentity::ResourceSample { at: self.data.at.clone(), replica_id: None }
+    }
+    fn is_valid(&self) -> bool {
+        self.stream == STREAM && self.data.at == END && self.data.data_io_accounting == "unknown"
+    }
+    fn measurement_references_resolved(&self) -> Option<bool> {
+        None
+    }
+    fn validate_retained(&self, source: &FixtureSource) -> Result<()> {
+        (self.is_valid() && FixtureDomain::source_is_complete(source)).then_some(()).ok_or_else(invalid)
+    }
+}
+
+impl RangeDomain for FixtureDomain {
+    type Source = FixtureSource;
+    type Investigation = ();
+    type ReadMetrics = ();
+
+    fn streams(_: &FixtureSource) -> &[TelemetryStream] {
+        &[STREAM]
+    }
+    fn source_is_complete(source: &FixtureSource) -> bool {
+        culprit_model::valid_digest(&source.scope_id)
+    }
+    fn captured_range(source: &FixtureSource) -> Result<CapturedRange> {
+        Self::source_is_complete(source)
+            .then(|| CapturedRange { scope_id: source.scope_id.clone(), range: TelemetryRange::Current })
+            .ok_or_else(invalid)
+    }
+    fn validate_investigation(_: &FixtureSource, _: &()) -> Result<()> {
+        Err(invalid())
+    }
+    fn read_work_is_settled(_: &()) -> bool {
+        false
+    }
+    fn file_feed_advance(_: &FixtureSource) -> Result<Option<StreamAdvance>> {
+        Ok(None)
+    }
+}
+
+impl EvidenceDomain for FixtureDomain {
+    type Row = FixtureRow;
+    type DefinitionBinding = ();
+    type MetricsSummary = ();
+
+    fn definition_requests(_: &FixtureSource, _: &FixtureRow) -> Result<Vec<DefinitionRequest<()>>> {
+        Ok(vec![])
+    }
+    fn definition_matches(_: &(), _: DefinitionContentKind, _: &FixtureSource, _: &FixtureRow) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn capture_context(manifest: &RangeManifest<Self>, manifest_digest: &str) -> Result<Value> {
+        Ok(json!({
+            "contract_id": manifest.contract.id()?, "manifest_sha256": manifest_digest,
+            "schema_digest": manifest.contract.schema_digest(), "range_id": manifest.range_id,
+            "range_kind": "current", "resource_id": manifest.source.scope_id, "resource_kind": "database",
+            "source_id": manifest.source.scope_id, "logical_source_id": manifest.source.scope_id,
+            "source_name": "fixture", "engine": manifest.source.owner, "continuity": "unverified",
+            "references_complete": true, "collected_from": manifest.collected_from, "collected_until": manifest.collected_until,
+        }))
+    }
+
+    fn prepare_row(input: &mut Value, _: PublicationRow<'_, FixtureSource, ExportedRecord<FixtureRow>>) -> Result<()> {
+        input["_projection"] = json!({"payloads": [], "resource_metrics": []});
+        Ok(())
+    }
+
+    fn publication_content(manifest: &RangeManifest<Self>) -> Result<PublicationContent<'_, ()>> {
+        let _ = Self::captured_range(&manifest.source)?;
+        Ok(PublicationContent {
+            source: "fixture",
+            continuity: &SourceContinuity::Unverified,
+            observation: json!({"kind": "snapshot", "data": {"observed_from": START, "observed_until": END}}),
+            read_metrics: None,
+        })
+    }
+
+    fn decode(
+        source: &FixtureSource,
+        stream: TelemetryStream,
+        fields: &Map<String, Value>,
+    ) -> Result<DecodedProjection<FixtureRow>> {
+        let at = fields.get("SampleAt").and_then(Value::as_str).ok_or_else(invalid)?.into();
+        let data_io_accounting = fields.get("DataIoAccounting").and_then(Value::as_str).ok_or_else(invalid)?.into();
+        let row = FixtureRow { stream, data: FixtureSample { at, data_io_accounting } };
+        row.validate_retained(source)?;
+        Ok(DecodedProjection::Record(Box::new(row)))
+    }
+}
+
+pub struct FixtureRecovery {
+    pub manifest: RangeManifest<FixtureDomain>,
+    pub row: ExportedRecord<FixtureRow>,
+    bytes: Vec<u8>,
+}
+impl FixtureRecovery {
+    pub fn new(destination: &str, catalog: &dyn ProjectionCatalog) -> Result<Self> {
+        let contract = Contract::new("fixture".into(), "fixture".into(), destination.into(), catalog.digest().into())?;
+        let source =
+            FixtureSource { owner: EngineId::from_static("fixture-owner"), scope_id: digest(b"fixture source") };
+        let capture = CaptureIdentity {
+            observation_id: "fixture".into(),
+            revision: Some(CaptureRevision {
+                outbox_id: "fixture".into(),
+                sequence: "1".into(),
+                owner_epoch: "1".into(),
+            }),
+        };
+        let row = FixtureRow::export(
+            &source,
+            &capture,
+            FixtureRow { stream: STREAM, data: FixtureSample { at: END.into(), data_io_accounting: "unknown".into() } },
+        )?;
+        let mut bytes = serde_json::to_vec(&row).map_err(|_| invalid())?;
+        bytes.push(b'\n');
+        let sha256 = digest(&bytes);
+        let batch = BatchManifest {
+            batch_id: row.batch_id.clone(),
+            stream: STREAM,
+            object: format!("payloads/{sha256}.ndjson"),
+            sha256,
+            bytes: bytes.len() as u64,
+            rows: vec![RowReceipt::from_export(&row, 1)?],
+            delivery_required: true,
+        };
+        let manifest = RangeManifest {
+            range_id: range_id_for(&contract, &capture)?,
+            capture_manifest_sha256: digest(b"original"),
+            contract,
+            capture,
+            source,
+            investigation: None,
+            reference_coverage: ReferenceCoverage { complete: true, integrity_complete: true, ..Default::default() },
+            collected_from: START.into(),
+            collected_until: END.into(),
+            source_queries: 1,
+            read_metrics: None,
+            batches: vec![batch],
+            advances: vec![],
+        };
+        manifest.validate()?;
+        Ok(Self { manifest, row, bytes })
+    }
+}
+
+#[async_trait]
+impl RecoveryRead<FixtureDomain> for FixtureRecovery {
+    fn id(&self) -> &str {
+        "fixture-store"
+    }
+    async fn load(&self, range_id: &str) -> Result<RangeManifest<FixtureDomain>> {
+        (range_id == self.manifest.range_id).then(|| self.manifest.clone()).ok_or_else(invalid)
+    }
+    async fn capture_manifest(&self, capture: &CaptureIdentity) -> Result<RangeManifest<FixtureDomain>> {
+        (capture == &self.manifest.capture).then(|| self.manifest.clone()).ok_or_else(invalid)
+    }
+    async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {
+        if batch != &PayloadObject::from(&self.manifest.batches[0]) {
+            return Err(invalid());
+        }
+        Ok(Box::pin(Cursor::new(self.bytes.clone())))
+    }
+}

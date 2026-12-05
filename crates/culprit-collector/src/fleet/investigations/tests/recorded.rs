@@ -6,8 +6,8 @@ use crate::{
     diagnostics::{DiagnosticPolicies, drain_pending},
     fleet::scheduler::Outcome,
 };
+use culprit_core::evidence::test_support::clickhouse_incident_capture;
 use culprit_core::telemetry::*;
-use culprit_evidence::analytical::test_support::clickhouse_incident_capture;
 use culprit_read::cancellation::CollectionCancellation;
 
 async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {

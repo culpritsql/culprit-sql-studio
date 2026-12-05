@@ -4,7 +4,7 @@ use super::projection::ScalarType;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -19,7 +19,7 @@ pub mod samples;
 pub const MAX_COLUMNS: usize = 128;
 pub const MAX_WIRE_RECORD_BYTES: usize = 1024 * 1024;
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Field {
     pub name: &'static str,
     pub pointer: &'static str,

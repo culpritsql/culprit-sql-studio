@@ -1,6 +1,8 @@
 //! Bounded investigation of a specifically selected committed capture. Native manifests and immutable projection
 //! indexes establish trust; a warehouse row never becomes an arbitrary Snapshot or a claim of current state.
 mod decode;
+mod domain;
+pub use domain::{DefinitionRequest, EvidenceDomain};
 mod definition_links;
 pub use definition_links::EvidenceDefinitionLink;
 mod fleet;
@@ -23,5 +25,9 @@ pub use resources::{
 };
 pub use types::*;
 
-#[cfg(test)]
-mod tests;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use decode::record as decode_fixture_record;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use hydration::restore as restore_fixture_payloads;

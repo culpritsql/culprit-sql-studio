@@ -1,6 +1,7 @@
 //! Tracked session allocation evidence belongs to its shared instance, never a current event's database label.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedMemoryParticipantsAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MysqlDataset;
 use culprit_model::locate_error;
 

@@ -1,16 +1,14 @@
 //! Destination context is derived from the committed native manifest; source artifacts and logical IDs stay intact.
+use super::evidence::EvidenceDomain;
 use super::projection::ScalarType::*;
-use super::publication::{LegacyPublication, PublicationDomain, PublicationRow};
+use super::publication::{PublicationDomain, PublicationRow};
 use super::schema::Field;
-use culprit_model::locate_error;
-#[cfg(test)]
-mod tests;
-use crate::delivery::evidence::{BatchManifest, RangeManifest};
 use crate::delivery::recovery::CommittedRange;
-use culprit_core::telemetry::{CollectionDescription, ExportedRecord};
+use crate::delivery::{evidence::BatchManifest, range::RangeManifest};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::TelemetryRange;
+use culprit_model::locate_error;
+use culprit_protocol::ExportedRecord;
 use serde_json::{Value, json};
 
 pub const COMMON: &[Field] = &[
@@ -53,20 +51,20 @@ pub const COMMON: &[Field] = &[
     Field::required("DefinitionPayloads", "/_projection/payloads", JsonContainer),
 ];
 
-pub struct Envelope<'a> {
-    manifest: &'a RangeManifest,
+pub struct Envelope<'a, D: EvidenceDomain> {
+    manifest: &'a RangeManifest<D>,
     batch: &'a BatchManifest,
     context: Value,
 }
-impl<'a> Envelope<'a> {
-    pub fn new(manifest: &'a RangeManifest, batch_id: &str) -> Result<Self> {
+impl<'a, D: EvidenceDomain> Envelope<'a, D> {
+    pub fn new(manifest: &'a RangeManifest<D>, batch_id: &str) -> Result<Self> {
         manifest.validate()?;
         Self::with_digest(manifest, batch_id, &manifest.digest()?)
     }
-    pub fn committed(range: &'a CommittedRange, batch_id: &str) -> Result<Self> {
+    pub fn committed(range: &'a CommittedRange<D>, batch_id: &str) -> Result<Self> {
         Self::with_digest(range.manifest(), batch_id, range.manifest_digest())
     }
-    fn with_digest(manifest: &'a RangeManifest, batch_id: &str, manifest_digest: &str) -> Result<Self> {
+    fn with_digest(manifest: &'a RangeManifest<D>, batch_id: &str, manifest_digest: &str) -> Result<Self> {
         let batch = manifest
             .batches
             .iter()
@@ -78,18 +76,28 @@ impl<'a> Envelope<'a> {
                 "evidence.projection_envelope.stream"
             ));
         }
-        let mut context = capture_context(manifest, manifest_digest)?;
+        let mut context = D::capture_context(manifest, manifest_digest)?;
         context["payload_object"] = json!(batch.object);
         Ok(Self { manifest, batch, context })
     }
-    pub fn input(&self, ordinal: usize, row: &ExportedRecord) -> Result<Value> {
-        self.input_in(ordinal, row, &LegacyPublication)
+    pub fn input(&self, ordinal: usize, row: &ExportedRecord<D::Row>) -> Result<Value> {
+        self.prepare(ordinal, row, D::prepare_row)
     }
+
     pub fn input_in(
         &self,
         ordinal: usize,
-        row: &ExportedRecord,
-        publication: &dyn PublicationDomain<CollectionDescription, ExportedRecord>,
+        row: &ExportedRecord<D::Row>,
+        publication: &dyn PublicationDomain<D::Source, ExportedRecord<D::Row>>,
+    ) -> Result<Value> {
+        self.prepare(ordinal, row, |input, row| publication.prepare_row(input, row))
+    }
+
+    fn prepare(
+        &self,
+        ordinal: usize,
+        row: &ExportedRecord<D::Row>,
+        prepare: impl FnOnce(&mut Value, PublicationRow<'_, D::Source, ExportedRecord<D::Row>>) -> Result<()>,
     ) -> Result<Value> {
         let receipt = self.batch.validate_row(&self.manifest.source, &self.manifest.capture, ordinal, row)?;
         let mut context = self.context.clone();
@@ -98,83 +106,9 @@ impl<'a> Envelope<'a> {
         let mut value = serde_json::to_value(row)
             .map_err(|_| locate_error!(invalid(), "evidence.projection_envelope.export_serialize"))?;
         value["_culprit"] = context;
-        publication.prepare_row(&mut value, PublicationRow { source: &self.manifest.source, row })?;
+        prepare(&mut value, PublicationRow { source: &self.manifest.source, row })?;
         Ok(value)
     }
-}
-pub fn capture_context(manifest: &RangeManifest, manifest_digest: &str) -> Result<Value> {
-    let source = &manifest.source;
-    let captured = source.captured_range()?;
-    let resource_kind = match &source.target {
-        culprit_core::telemetry::CollectionTarget::Database(_) => json!("database"),
-        culprit_core::telemetry::CollectionTarget::ConfiguredConnection(_) => json!("configured-connection"),
-        culprit_core::telemetry::CollectionTarget::Shared(resource) => json!(resource.kind),
-    };
-    let mut context = json!({
-        "contract_id": manifest.contract.id()?, "manifest_sha256": manifest_digest,
-        "schema_digest": manifest.contract.schema_digest(),
-        "resource_id": source.target.telemetry_id()?, "resource_kind": resource_kind, "source_id": captured.scope_id,
-        "database_selector": source.target.database().map(culprit_core::IncidentDatabaseSelector::from_route).transpose()?,
-        "logical_source_id": source.logical_source_id()?,
-        "source_name": source.source, "engine": source.target.engine(), "range_id": manifest.range_id,
-        "continuity": source.continuity,
-        "references_complete": manifest.reference_coverage.complete,
-        "collected_from": manifest.collected_from, "collected_until": manifest.collected_until
-    });
-    if let Some(investigation) = &manifest.investigation {
-        context["investigation"] = super::investigations::lineage(investigation)?;
-    }
-    match captured.range {
-        TelemetryRange::NativeInterval { interval } => {
-            context["range_kind"] = json!("native-interval");
-            context["interval_id"] = json!(interval.native_id);
-            context["interval_from"] = json!(interval.from);
-            context["interval_until"] = json!(interval.until);
-        }
-        TelemetryRange::TimeWindow { from, until } => {
-            context["range_kind"] = json!("time-window");
-            context["interval_from"] = json!(from);
-            context["interval_until"] = json!(until);
-        }
-        TelemetryRange::Current => context["range_kind"] = json!("current"),
-        TelemetryRange::Focused { key } => {
-            context["range_kind"] = json!("focused");
-            context["focus_key"] = json!(key);
-        }
-    }
-    use culprit_core::telemetry::SourceObservationEnvelope as Env;
-    match source.observation.envelope() {
-        Env::SampleHistory(header) => context["observed_at"] = json!(header.observed_at()),
-        Env::EventHistory(history) => context["observed_at"] = json!(history.observed_at),
-        Env::Activity(snapshot) => {
-            context["observed_at"] = json!(snapshot.at);
-            context["observed_from"] = json!(snapshot.observed_from);
-            context["observed_until"] = json!(snapshot.observed_until);
-        }
-        Env::StateSnapshot(snapshot) => {
-            context["dataset"] = Value::String(snapshot.dataset.qualified_name()?);
-            context["observed_from"] = json!(snapshot.observed_from);
-            context["observed_until"] = json!(snapshot.observed_until);
-        }
-        Env::CollectorConnection(description) => {
-            let culprit_core::telemetry::CollectionTarget::ConfiguredConnection(connection) = &source.target else {
-                return Err(locate_error!(invalid(), "evidence.capture_context.configured_connection"));
-            };
-            context["configured_connection"] = json!(connection);
-            context["collector_connection"] = json!(description);
-        }
-        Env::DerivedDiagnosis(description) => {
-            context["derived"] = json!(description);
-            context["observed_from"] = json!(description.observed_from);
-            context["observed_until"] = json!(description.observed_until);
-        }
-        Env::Diagnostics(description) => {
-            context["diagnostic"] = super::investigations::diagnostic_context(description)?
-        }
-        Env::QueryHistory(_) => (),
-        Env::PagedSnapshot(_) => return Err(locate_error!(invalid(), "evidence.capture_context.paged_snapshot")),
-    }
-    Ok(context)
 }
 /// Dataset is a scalar warehouse dimension. The capture retains its typed, engine-tagged representation.
 fn invalid() -> culprit_model::Error {

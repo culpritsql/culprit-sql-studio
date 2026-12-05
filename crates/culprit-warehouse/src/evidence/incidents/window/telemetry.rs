@@ -1,6 +1,7 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
 //! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
 
 use culprit_core::{
     Deadlock, MeasurementScope, ResetMarker, ResourceSample, WindowActivityPoint, WindowJobsPoint,
@@ -395,11 +396,11 @@ fn project_schema(catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, r
 mod tests {
     use super::*;
     use crate::evidence::{EvidenceRequest, EvidenceService};
-    use culprit_evidence::analytical::{
-        evidence::{EvidenceReadBudget, EvidenceReader, RecoveryPayloadBudget},
-        indexes::ProjectionIndexes,
-        test_support,
-    };
+    use culprit_core::evidence::test_support;
+    use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+    use culprit_evidence::analytical::evidence::EvidenceReader;
+    use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+    use culprit_evidence::analytical::indexes::ProjectionIndexes;
     use culprit_read::cancellation::CollectionCancellation;
     use std::sync::Arc;
 

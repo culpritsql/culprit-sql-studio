@@ -4,11 +4,10 @@ use culprit_collector::delivery::{
     file_store::{FileOwnership, FileRecoveryStore},
     recovery::stage_and_commit,
 };
+use culprit_core::evidence::RecoveryRecords;
 use culprit_core::limits::{OperationGuard, OperationHandle};
-use culprit_evidence::{
-    analytical::catalog::LogicalCatalog,
-    delivery::{contract::Contract, recovery::RecoveryRecords},
-};
+use culprit_evidence::analytical::catalog::LogicalCatalog;
+use culprit_evidence::delivery::contract::Contract;
 
 const MAX_ARCHIVE_CAPTURES: usize = 32;
 const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;

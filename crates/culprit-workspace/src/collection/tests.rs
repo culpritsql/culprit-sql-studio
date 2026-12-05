@@ -1,10 +1,10 @@
 use super::*;
 use culprit_admission::SourceGate;
+use culprit_core::evidence::test_support::activity_evidence_cases;
+use culprit_core::evidence::test_support::activity_observation;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ErrorCode, ErrorDetail, ObservedWaitResource, WaitResourceKind, telemetry::*};
-use culprit_evidence::analytical::test_support::activity_evidence_cases;
-use culprit_evidence::analytical::test_support::activity_observation;
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},

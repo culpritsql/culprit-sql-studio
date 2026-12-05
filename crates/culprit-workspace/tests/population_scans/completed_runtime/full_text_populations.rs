@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::FullTextPopulationCase;
-use culprit_evidence::analytical::test_support::full_text_population_evidence;
+use culprit_core::evidence::test_support::FullTextPopulationCase;
+use culprit_core::evidence::test_support::full_text_population_evidence;
 use culprit_workspace::{
     LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis, OutboxCaptureReader,
 };

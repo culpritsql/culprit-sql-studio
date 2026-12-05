@@ -1,11 +1,11 @@
 use super::fixture::Fixture;
+use culprit_core::evidence::test_support::assert_operational_capture;
+use culprit_core::evidence::test_support::replica_activity_evidence_cases;
+use culprit_core::evidence::test_support::replica_workload_evidence_cases;
+use culprit_core::evidence::test_support::replicated_history_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillStatementBinding, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_evidence::analytical::test_support::assert_operational_capture;
-use culprit_evidence::analytical::test_support::replica_activity_evidence_cases;
-use culprit_evidence::analytical::test_support::replica_workload_evidence_cases;
-use culprit_evidence::analytical::test_support::replicated_history_evidence_cases;
 use culprit_workspace::collected_resources;
 
 fn family(records: &[TelemetryRecord]) -> EvidenceFamily {

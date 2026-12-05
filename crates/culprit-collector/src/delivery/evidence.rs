@@ -16,7 +16,7 @@ use std::{
     sync::Arc,
 };
 /// Created only from a ready outbox capture which has passed the journal's artifact audit.
-pub struct PreparedRange<D: RangeDomain = NativeRange> {
+pub struct PreparedRange<D: RangeDomain = culprit_core::evidence::NativeRange> {
     pub(crate) manifest: Arc<TypedRangeManifest<D>>,
     pub(crate) directory: PathBuf,
 }

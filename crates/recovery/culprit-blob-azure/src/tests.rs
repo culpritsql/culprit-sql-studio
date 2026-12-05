@@ -4,49 +4,8 @@ use culprit_evidence::delivery::object_store::bridge::DOWNLOAD_CHUNK_BYTES;
 use std::io::{Read, Write};
 use tokio::{io::AsyncReadExt, sync::mpsc};
 
-pub(super) fn shared_key(
-    account: &str,
-    key: &[u8],
-    method: &str,
-    path: &str,
-    bytes: u64,
-    condition: Option<&WriteCondition<'_>>,
-    date: &str,
-) -> Secret {
-    let mut fields = vec![
-        method.to_owned(),
-        String::new(),
-        String::new(),
-        if bytes == 0 { String::new() } else { bytes.to_string() },
-        String::new(),
-        if method == "PUT" { "application/octet-stream".into() } else { String::new() },
-        String::new(),
-        String::new(),
-        String::new(),
-        String::new(),
-        String::new(),
-        String::new(),
-    ];
-    match condition {
-        Some(WriteCondition::Matches(etag)) => fields[8] = (*etag).to_owned(),
-        Some(WriteCondition::Absent) => fields[9] = "*".into(),
-        None => (),
-    }
-    let blob_type = if method == "PUT" { "x-ms-blob-type:BlockBlob\n" } else { "" };
-    let canonical =
-        format!("{}\n{blob_type}x-ms-date:{date}\nx-ms-version:{STORAGE_VERSION}\n/{account}{path}", fields.join("\n"));
-    let signature = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key), canonical.as_bytes());
-    Secret::new(format!("SharedKey {account}:{}", BASE64_STANDARD.encode(signature.as_ref())))
-}
-fn local_transport(port: u16, prefix: &str) -> AzureBlobTransport {
-    AzureBlobTransport {
-        endpoint: Arc::new(Endpoint { origin: format!("http://127.0.0.1:{port}"), path_prefix: prefix.into() }),
-        authorization: Authorization::Emulator { account: "culprittest".into(), key: Secret::new(vec![42; 32]) },
-        requests: Arc::new(Semaphore::new(MAX_PARALLEL_REQUESTS)),
-    }
-}
-fn typed(error: culprit_core::Error) -> DeliveryProblem {
-    let Some(culprit_core::ErrorDetail::Delivery(problem)) = error.detail else { panic!("typed delivery failure") };
+fn typed(error: culprit_model::Error) -> DeliveryProblem {
+    let Some(culprit_model::ErrorDetail::Delivery(problem)) = error.detail else { panic!("typed delivery failure") };
     problem
 }
 fn server(response: Vec<u8>) -> (u16, std::thread::JoinHandle<String>) {
@@ -90,7 +49,7 @@ fn production_endpoint_cannot_redirect_credentials_to_an_arbitrary_host_or_path(
 async fn download_streams_exact_bytes_and_pins_the_recovery_namespace() {
     let (port, task) =
         server(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"one\"\r\nConnection: close\r\n\r\nhello".to_vec());
-    let transport = local_transport(port, "/culprittest/recovery/pipeline");
+    let transport = fixture_transport(port, "/culprittest/recovery/pipeline");
     let mut object = transport.get("payloads/test.ndjson").await.unwrap().unwrap();
     assert_eq!(object.bytes, 5);
     assert_eq!(object.etag, "\"one\"");
@@ -105,11 +64,11 @@ async fn download_streams_exact_bytes_and_pins_the_recovery_namespace() {
 #[tokio::test]
 async fn missing_truncated_partial_redirected_and_oversized_downloads_are_distinct() {
     let (port, task) = server(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
-    assert!(local_transport(port, "/test").get("missing").await.unwrap().is_none());
+    assert!(fixture_transport(port, "/test").get("missing").await.unwrap().is_none());
     task.join().unwrap();
     let (port, task) =
         server(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nETag: \"one\"\r\nConnection: close\r\n\r\nshort".to_vec());
-    let mut value = local_transport(port, "/test").get("short").await.unwrap().unwrap();
+    let mut value = fixture_transport(port, "/test").get("short").await.unwrap().unwrap();
     assert!(value.body.read_to_end(&mut vec![]).await.is_err());
     task.join().unwrap();
     for response in [
@@ -121,7 +80,7 @@ async fn missing_truncated_partial_redirected_and_oversized_downloads_are_distin
             .to_owned(),
     ] {
         let (port, task) = server(response.into_bytes());
-        assert!(local_transport(port, "/test").get("bad").await.is_err());
+        assert!(fixture_transport(port, "/test").get("bad").await.is_err());
         task.join().unwrap();
     }
 }
@@ -179,14 +138,14 @@ async fn conditional_writes_do_not_turn_ambiguous_failures_into_acknowledgements
     ] {
         let (port, task) =
             server(format!("HTTP/1.1 {status} Test\r\nx-ms-error-code: ConditionNotMet\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes());
-        let reply = local_transport(port, "/test").put("recovery.json", b"{}".to_vec(), condition).await.unwrap();
+        let reply = fixture_transport(port, "/test").put("recovery.json", b"{}".to_vec(), condition).await.unwrap();
         assert_eq!(matches!(reply, ObjectWrite::Written), status == 201);
         assert!(task.join().unwrap().to_ascii_lowercase().contains(expected_header));
     }
     let (port, task) =
         server(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecret".to_vec());
     let error =
-        local_transport(port, "/test").put("recovery.json", vec![], WriteCondition::Absent).await.err().unwrap();
+        fixture_transport(port, "/test").put("recovery.json", vec![], WriteCondition::Absent).await.err().unwrap();
     assert_eq!(typed(error.clone()), DeliveryProblem::Transport);
     assert!(!format!("{error:?}").contains("secret"));
     task.join().unwrap();
@@ -195,36 +154,15 @@ async fn conditional_writes_do_not_turn_ambiguous_failures_into_acknowledgements
             "HTTP/1.1 409 Conflict\r\nx-ms-error-code: {code}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         );
         let (port, task) = server(response.into_bytes());
-        let result = local_transport(port, "/test").put("payload", vec![], WriteCondition::Absent).await;
+        let result = fixture_transport(port, "/test").put("payload", vec![], WriteCondition::Absent).await;
         assert_eq!(matches!(result, Ok(ObjectWrite::ConditionNotMet)), conflict);
         task.join().unwrap();
     }
 }
 
 #[tokio::test]
-#[ignore = "requires the owned loopback Azurite fixture; CULPRIT_TEST_AZURITE_PORT"]
-async fn azurite_conditional_checkpoint_and_streamed_payload_roundtrip() {
-    let port = std::env::var("CULPRIT_TEST_AZURITE_PORT").expect("owned fixture port").parse::<u16>().unwrap();
-    let transport = Arc::new(local_transport(port, "/culprittest/recovery/roundtrip"));
-    culprit_collector::delivery::object_store::test_support::verify_recovery_contract(transport).await;
-}
-
-#[tokio::test]
 async fn read_and_write_rejections_keep_http_class_without_response_data() {
-    use culprit_core::error::{FailureClass, HttpFailure};
-    use culprit_core::telemetry::{CollectionSubject, FleetInventory, FleetTarget};
-
-    let inventory = FleetInventory {
-        targets: vec![FleetTarget {
-            id: "shop".into(),
-            subject: CollectionSubject::Database,
-            connection: "shop".into(),
-            shard: "alpha".into(),
-            admission_group: "shop".into(),
-            schedules: vec![],
-        }],
-    };
-    let health = culprit_collector::health::CollectorHealth::for_assignments(&inventory, "alpha").unwrap();
+    use culprit_model::error::{FailureClass, HttpFailure};
 
     for (status, failure) in [
         (401, HttpFailure::Authentication),
@@ -237,26 +175,17 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
                 format!("HTTP/1.1 {status} Rejected\r\nRetry-After: 23\r\nContent-Length: 12\r\nConnection: close\r\n\r\nprivate-body")
                     .into_bytes(),
             );
-            let transport = local_transport(port, "/test");
+            let transport = fixture_transport(port, "/test");
             let error = if write {
                 transport.put("state.json", vec![], WriteCondition::Absent).await.err().unwrap()
             } else {
                 transport.get("state.json").await.err().unwrap()
             };
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Transport)));
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport)));
             assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
             let rendered = format!("{error:?}");
             assert!(!rendered.contains("private-body") && !rendered.contains("127.0.0.1"));
-            health.delivery(&Err(error)).unwrap();
             worker.join().unwrap();
         }
     }
-    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
-    for class in ["http.authentication", "http.throttled", "http.server"] {
-        assert!(metrics.lines().any(|line| {
-            line.starts_with("culprit_collector_failure_diagnostics_total{operation=\"delivery\"")
-                && line.contains(&format!("class=\"{class}\""))
-        }));
-    }
-    assert!(!metrics.contains("private-body") && !metrics.contains("retry_after_seconds"));
 }

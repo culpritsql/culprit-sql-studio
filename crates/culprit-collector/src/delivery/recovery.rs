@@ -1,8 +1,11 @@
 //! Recovery scheduling and publication obligations, separate from shared read and mutation capabilities.
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
+use culprit_core::evidence::NativeRange;
+pub use culprit_core::evidence::{CommittedRange, NativeRecoveryRead, RangeManifest, RecoveryPage};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::range::{RangeDomain, RangeManifest as TypedRangeManifest};
+use culprit_evidence::delivery::recovery::CommittedRange as TypedCommittedRange;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -12,7 +15,7 @@ use serde::de::DeserializeOwned;
 #[cfg(test)]
 mod tests;
 #[async_trait]
-pub trait RecoveryStore: RecoveryWrite {
+pub trait RecoveryStore: RecoveryWrite<NativeRange> {
     async fn checkpoint_head(&self) -> Result<Option<String>>;
     /// A complete committed capture of this exact native range. Never inferred from a latest-N scan.
     async fn captured_range(
@@ -51,12 +54,12 @@ pub trait RecoveryStore: RecoveryWrite {
         self.diagnostic_original_groups(&keys).await?.into_one(key)
     }
 }
-pub async fn stage_and_commit(
-    store: &dyn RecoveryStore,
+pub async fn stage_and_commit<D: RangeDomain>(
+    store: &dyn RecoveryWrite<D>,
     fence: &Fence,
     expected_head: Option<&str>,
-    prepared: &PreparedRange,
-) -> Result<CommittedRange> {
+    prepared: &PreparedRange<D>,
+) -> Result<TypedCommittedRange<D>> {
     let manifest = prepared.manifest();
     manifest.validate()?;
     if store.id() != fence.store_id() {

@@ -32,7 +32,7 @@ pub(crate) struct Service {
     requests: Arc<Semaphore>,
 }
 impl Service {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "conformance-tests"))]
     pub(crate) fn fixture(origin: String, credential: Arc<dyn TokenProvider>) -> Self {
         Self {
             origin,

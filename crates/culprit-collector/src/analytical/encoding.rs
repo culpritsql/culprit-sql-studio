@@ -1,15 +1,13 @@
 //! One bounded temporary batch at a time. Only complete native EOF verification creates an upload capability.
 use crate::failure::{io_failure, io_failure_at, ownership_failure};
-use culprit_evidence::analytical::{
-    ProjectionCatalog,
-    envelope::Envelope,
-    indexes::{ExpectedRow, IndexKey},
-    projection,
-};
+use culprit_core::evidence::Envelope;
+use culprit_core::evidence::RecoveryRecords;
+use culprit_core::evidence::{CommittedRange, NativePublication, NativePublicationDomain, NativeRecoveryRead};
+use culprit_evidence::analytical::ProjectionCatalog;
+use culprit_evidence::analytical::indexes::ExpectedRow;
+use culprit_evidence::analytical::indexes::IndexKey;
+use culprit_evidence::analytical::projection;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
-use culprit_evidence::delivery::recovery::CommittedRange;
-use culprit_evidence::delivery::recovery::RecoveryRead;
-use culprit_evidence::delivery::recovery::RecoveryRecords;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -85,16 +83,26 @@ impl SpoolOwner {
 }
 pub struct BatchEncoder {
     catalog: Arc<dyn ProjectionCatalog>,
-    recovery: Arc<dyn RecoveryRead>,
+    recovery: Arc<NativeRecoveryRead>,
+    publication: Arc<NativePublicationDomain>,
     spool: Arc<SpoolOwner>,
     batches: Arc<Semaphore>,
 }
 impl BatchEncoder {
     /// Use a dedicated scratch directory on a bounded volume, separate from the source outbox.
-    pub fn new(catalog: Arc<dyn ProjectionCatalog>, recovery: Arc<dyn RecoveryRead>, scratch: &Path) -> Result<Self> {
+    pub fn new(catalog: Arc<dyn ProjectionCatalog>, recovery: Arc<NativeRecoveryRead>, scratch: &Path) -> Result<Self> {
+        Self::new_in(catalog, recovery, scratch, Arc::new(NativePublication))
+    }
+    pub fn new_in(
+        catalog: Arc<dyn ProjectionCatalog>,
+        recovery: Arc<NativeRecoveryRead>,
+        scratch: &Path,
+        publication: Arc<NativePublicationDomain>,
+    ) -> Result<Self> {
         Ok(Self {
             catalog,
             recovery,
+            publication,
             spool: Arc::new(SpoolOwner::open(scratch)?),
             batches: Arc::new(Semaphore::new(1)),
         })
@@ -134,7 +142,7 @@ impl BatchEncoder {
         let mut bytes = 0u64;
         let mut hash = Sha256::new();
         while let Some(row) = rows.next().await? {
-            let input = envelope.input_in(digests.len() + 1, &row, self.catalog.publication_domain())?;
+            let input = envelope.input_in(digests.len() + 1, &row, self.publication.as_ref())?;
             let values = schema.project(&input)?;
             let wire = schema.encode(&values)?;
             bytes = bytes

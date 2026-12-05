@@ -9,8 +9,8 @@ mod table_memory;
 mod tempdb_metadata_memory;
 use super::*;
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
+use culprit_core::evidence::test_support::page_server_read_evidence_cases;
 use culprit_core::{ErrorDetail, limits::OperationGuard, query_store_statement_report::QueryStoreStatementBinding};
-use culprit_evidence::analytical::test_support::page_server_read_evidence_cases;
 mod snapshots;
 
 fn fixture_route(id: &str) -> LocalCaptureRoute<'_> {

@@ -1,4 +1,6 @@
 //! Real canonical warehouse originals enter the same pure analyzer with the Collector feature disabled.
+use culprit_core::evidence::EvidenceCapture;
+use culprit_evidence::delivery::recovery::RangeProof;
 mod agent_steps;
 mod digest_regression;
 mod page_latches;
@@ -9,22 +11,21 @@ mod tempdb_resources;
 mod timescale_policies;
 use super::test_support::CaptureFinding;
 use super::*;
-use culprit_evidence::{
-    analytical::{
-        ProjectionCatalog,
-        evidence::{EvidenceFamily, EvidenceReadBudget, EvidenceReader, RecoveryPayloadBudget},
-        indexes::ProjectionIndexes,
-        read_store::{AnalyticalReadPage, AnalyticalReadStore},
-        test_support::{self, ReadOnlyFixture},
-    },
-    delivery::{
-        object_store::{
-            ObjectRecoveryReader,
-            transport::{ObjectRead, ObjectReadTransport},
-        },
-        recovery::{CommittedRange, reopen},
-    },
-};
+use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
+use culprit_evidence::analytical::ProjectionCatalog;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_evidence::analytical::evidence::EvidenceReader;
+use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_evidence::analytical::read_store::AnalyticalReadPage;
+use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::delivery::object_store::transport::ObjectRead;
+use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_evidence::delivery::recovery::reopen;
 use serde_json::{Map, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -72,17 +73,17 @@ impl AnalyticalReadStore for ReadStore {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.inner.logical_values(stream, row)
     }
-    async fn audit_membership(&self, range: &CommittedRange, bytes: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, bytes: usize) -> Result<usize> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         self.inner.audit_membership(range, bytes).await
     }
-    async fn publication_rows(&self, range: &CommittedRange, bytes: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, bytes: usize) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         self.inner.publication_rows(range, bytes).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,

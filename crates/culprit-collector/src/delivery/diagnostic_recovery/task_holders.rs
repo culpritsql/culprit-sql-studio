@@ -1,10 +1,11 @@
 //! Cold verification reloads the exact paired original captures, never a current baseline or native reader.
 use super::*;
+use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::locate_error;
 
 pub(super) async fn authenticate_episode(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     contract: &culprit_evidence::delivery::contract::Contract,
     episode: &DiagnosticEpisode,
 ) -> Result<()> {
@@ -29,7 +30,7 @@ pub(super) async fn authenticate_episode(
 }
 
 pub(super) async fn authenticate_focus(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     contract: &culprit_evidence::delivery::contract::Contract,
     focus: &PageTaskHolderFocus,
 ) -> Result<()> {
@@ -44,7 +45,7 @@ pub(super) async fn authenticate_focus(
 }
 
 async fn originals(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     contract: &culprit_evidence::delivery::contract::Contract,
     parent: &DiagnosticEvidenceRef,
     page: &DiagnosticEvidenceRef,

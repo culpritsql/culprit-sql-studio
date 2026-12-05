@@ -1,10 +1,10 @@
 use super::fixture::Fixture;
 use culprit_checks::tempdb_metadata_memory::{TempdbMetadataMemoryEvidence, explain};
+use culprit_core::evidence::test_support::TempdbMetadataMemoryCase;
+use culprit_core::evidence::test_support::assert_operational_capture;
+use culprit_core::evidence::test_support::tempdb_metadata_memory_evidence;
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_evidence::analytical::test_support::TempdbMetadataMemoryCase;
-use culprit_evidence::analytical::test_support::assert_operational_capture;
-use culprit_evidence::analytical::test_support::tempdb_metadata_memory_evidence;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]

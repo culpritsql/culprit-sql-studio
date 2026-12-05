@@ -38,7 +38,7 @@ impl Backend {
             status: Mutex::new(CollectionStatus::Complete),
             state_sources: Mutex::new(None),
             reference_coverage: Mutex::new(
-                culprit_evidence::collection_references::ObservationReferences::default().coverage(true, None),
+                culprit_core::telemetry::ObservationReferences::default().coverage(true, None),
             ),
             description_override: Mutex::new(None),
         }

@@ -1,6 +1,7 @@
 //! The selected original Indexes source is interpreted without native reads or a current-catalog name join.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedIndexedViewsAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 pub fn indexed_views(capture: &EvidenceCapture) -> Result<CollectedIndexedViewsAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Indexes)?;
     let rows = input.rows()?;

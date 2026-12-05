@@ -66,7 +66,7 @@ mod tests {
     use super::*;
 
     fn query(id: usize, cause: bool) -> DerivedIncidentQuery {
-        let (_, output) = culprit_evidence::analytical::test_support::derived_diagnosis_output(false, false);
+        let (_, output) = culprit_core::evidence::test_support::derived_diagnosis_output(false, false);
         let mut query = output.incidents[0].affected_queries[0].clone();
         query.identity = Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session {
             id: format!("observed-actor-{id}"),

@@ -1,7 +1,8 @@
 use super::*;
-use culprit_evidence::analytical::test_support::{
-    RecentClientCase, SessionCensusCase, recent_client_evidence, session_census_evidence,
-};
+use culprit_core::evidence::test_support::RecentClientCase;
+use culprit_core::evidence::test_support::SessionCensusCase;
+use culprit_core::evidence::test_support::recent_client_evidence;
+use culprit_core::evidence::test_support::session_census_evidence;
 
 fn read(case: RecentClientCase) -> ActivityCensusRead {
     original(recent_client_evidence(case))

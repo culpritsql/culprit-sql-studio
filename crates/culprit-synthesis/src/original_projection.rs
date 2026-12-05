@@ -1,10 +1,11 @@
 //! Convert selected, authenticated originals into inputs for native operational analysis.
+use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, TelemetryRecord};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 
 /// Reconstruct selected operational observations for native analysis.
-pub fn operational_read(original: &dyn OriginalProjection) -> Result<CapturedOperationalRead> {
+pub fn operational_read(original: &dyn OriginalProjection<NativeProjection>) -> Result<CapturedOperationalRead> {
     let records = original.records();
     let mut positions = Vec::new();
     let mut observations = Vec::new();

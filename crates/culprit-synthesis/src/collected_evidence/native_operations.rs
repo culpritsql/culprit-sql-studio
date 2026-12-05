@@ -1,10 +1,12 @@
 //! Native projections of a sealed operational capture for snapshot analysis, finding references and archive windows.
 use culprit_check_kit::Contributions;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     DerivedQuery, Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, SnapshotDraft as Snapshot, WindowTelemetry,
     telemetry::*,
 };
-use culprit_evidence::{analytical::evidence::EvidenceCapture, original_projection::OriginalProjection};
+use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{Engine, EngineId, Result, SourceId};
 use culprit_protocol::TelemetryStream;
 mod clickhouse;
@@ -23,7 +25,11 @@ pub trait OperationalProjection: Send + Sync {
     }
     fn populate(&self, read: &CapturedOperationalRead, snapshot: &mut Snapshot) -> Result<()>;
     fn includes(&self, row: &TelemetryRecord, finding: &Finding) -> bool;
-    fn representative(&self, original: &dyn OriginalProjection, finding: &Finding) -> Result<Option<DerivedQuery>>;
+    fn representative(
+        &self,
+        original: &dyn OriginalProjection<NativeProjection>,
+        finding: &Finding,
+    ) -> Result<Option<DerivedQuery>>;
     fn append_window(
         &self,
         capture: &EvidenceCapture,

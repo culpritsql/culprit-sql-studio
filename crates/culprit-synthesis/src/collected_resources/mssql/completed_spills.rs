@@ -2,6 +2,7 @@
 use super::super::*;
 use culprit_checks::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_core::collected_resource_analysis::CollectedCompletedSpillAnalysis;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::locate_error;
 

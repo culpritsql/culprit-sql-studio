@@ -1,8 +1,8 @@
 //! Scripted native lifecycle only; owned provider fixtures separately establish live compatibility.
 use super::*;
 use crate::outbox::{CapturePublication, Outbox};
+use culprit_core::evidence::test_support;
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
-use culprit_evidence::analytical::test_support;
 use culprit_read::ReadBatch;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::VecDeque, path::PathBuf, sync::Mutex};

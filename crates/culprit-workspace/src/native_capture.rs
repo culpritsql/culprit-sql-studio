@@ -84,51 +84,19 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
 #[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
 mod publication {
     use super::*;
-    use culprit_core::telemetry::{DeliveryProblem, ExportedRecord, TelemetryStream};
-    use culprit_evidence::analytical::{
-        ProjectionCatalog, RowProjection,
-        publication::{PublicationDomain, PublicationRow, PublicationSource},
-    };
+    use culprit_core::evidence::{NativePublication, NativePublicationDomain};
+    use culprit_core::telemetry::{DeliveryProblem, ExportedRecord};
+    use culprit_evidence::analytical::publication::{PublicationDomain, PublicationRow, PublicationSource};
     use serde_json::Value;
 
-    pub(crate) fn publication_catalog(
-        catalog: Arc<dyn ProjectionCatalog>,
-        roster: Arc<Roster>,
-    ) -> Arc<dyn ProjectionCatalog> {
-        Arc::new(DeclaredCatalog { catalog, captures: DeclaredCaptures::new(roster) })
+    pub(crate) fn publication_domain(roster: Arc<Roster>) -> Arc<NativePublicationDomain> {
+        Arc::new(DeclaredCaptures::new(roster))
     }
 
-    struct DeclaredCatalog {
-        catalog: Arc<dyn ProjectionCatalog>,
-        captures: DeclaredCaptures,
-    }
-
-    impl ProjectionCatalog for DeclaredCatalog {
-        fn digest(&self) -> &str {
-            self.catalog.digest()
-        }
-
-        fn schema(&self, stream: TelemetryStream) -> Result<&dyn RowProjection> {
-            self.catalog.schema(stream)
-        }
-
-        fn streams(&self) -> Vec<(TelemetryStream, &dyn RowProjection)> {
-            self.catalog.streams()
-        }
-
-        fn publication(&self) -> &dyn RowProjection {
-            self.catalog.publication()
-        }
-
-        fn publication_domain(&self) -> &dyn PublicationDomain<CollectionDescription, ExportedRecord> {
-            self
-        }
-    }
-
-    impl PublicationDomain<CollectionDescription, ExportedRecord> for DeclaredCatalog {
+    impl PublicationDomain<CollectionDescription, ExportedRecord> for DeclaredCaptures {
         fn observation(&self, source: PublicationSource<'_, CollectionDescription>) -> Result<Value> {
-            self.captures.check_description(source.source()).map_err(integrity)?;
-            self.catalog.publication_domain().observation(source)
+            self.check_description(source.source()).map_err(integrity)?;
+            NativePublication.observation(source)
         }
 
         fn prepare_row(
@@ -136,8 +104,8 @@ mod publication {
             input: &mut Value,
             row: PublicationRow<'_, CollectionDescription, ExportedRecord>,
         ) -> Result<()> {
-            self.captures.check_record(row.source(), &row.row().record).map_err(integrity)?;
-            self.catalog.publication_domain().prepare_row(input, row)
+            self.check_record(row.source(), &row.row().record).map_err(integrity)?;
+            NativePublication.prepare_row(input, row)
         }
     }
 
@@ -147,14 +115,14 @@ mod publication {
 }
 
 #[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
-pub(crate) use publication::publication_catalog;
+pub(crate) use publication::publication_domain;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_evidence::analytical::test_support::{
-        SuspectPageHistoryCase, clickhouse_failure, suspect_page_history_evidence,
-    };
+    use culprit_core::evidence::test_support::SuspectPageHistoryCase;
+    use culprit_core::evidence::test_support::clickhouse_failure;
+    use culprit_core::evidence::test_support::suspect_page_history_evidence;
 
     #[test]
     fn host_admission_checks_declared_rows_against_their_source() {

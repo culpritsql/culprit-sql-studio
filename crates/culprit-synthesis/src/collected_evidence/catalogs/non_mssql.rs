@@ -1,5 +1,6 @@
 //! Retained catalog dataset projection for PostgreSQL, YugabyteDB, and MySQL inside `CatalogContext`.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     CatalogObjectRef, ColumnInfo, ConstraintKind, DerivedContextIssue as Issue, ForeignKey, IndexStat, LocalizedText,
     StatisticsInfo, TableStat, TableStorage,
@@ -42,7 +43,7 @@ impl CatalogContext {
         &mut self,
         ds: SnapshotDataset,
         index: u16,
-        original: &dyn OriginalProjection,
+        original: &dyn OriginalProjection<NativeProjection>,
     ) -> Result<()> {
         let mut ok = true;
         match ds {
@@ -224,7 +225,7 @@ impl CatalogContext {
         &mut self,
         ds: SnapshotDataset,
         index: u16,
-        original: &dyn OriginalProjection,
+        original: &dyn OriginalProjection<NativeProjection>,
     ) -> Result<()> {
         let mut ok = true;
         match ds {
@@ -437,7 +438,7 @@ impl CatalogContext {
         &mut self,
         ds: SnapshotDataset,
         index: u16,
-        original: &dyn OriginalProjection,
+        original: &dyn OriginalProjection<NativeProjection>,
     ) -> Result<()> {
         let database =
             original.source().target.database().map(|db| db.database.as_str()).unwrap_or_default().to_owned();
@@ -755,7 +756,7 @@ impl CatalogContext {
         &mut self,
         ds: SnapshotDataset,
         index: u16,
-        original: &dyn OriginalProjection,
+        original: &dyn OriginalProjection<NativeProjection>,
         allow_inheritance_child: bool,
     ) -> bool {
         let mut ok = true;

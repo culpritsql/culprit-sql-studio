@@ -1,0 +1,38 @@
+[
+  {
+    "name": "SampleAt",
+    "pointer": "/record/data/at",
+    "kind": "Timestamp",
+    "nullable": false
+  },
+  {
+    "name": "DataIoAccounting",
+    "pointer": "/record/data/data_io_accounting",
+    "kind": "String",
+    "nullable": false
+  },
+  {
+    "name": "ReplicaId",
+    "pointer": "/record/data/replica_id",
+    "kind": "String",
+    "nullable": true
+  },
+  {
+    "name": "ReplicaRole",
+    "pointer": "/record/data/replica_role",
+    "kind": "JsonContainer",
+    "nullable": true
+  },
+  {
+    "name": "ManagedInstanceInterval",
+    "pointer": "/record/data/mssql_managed_instance",
+    "kind": "JsonContainer",
+    "nullable": true
+  },
+  {
+    "name": "Metrics",
+    "pointer": "/_projection/resource_metrics",
+    "kind": "JsonContainer",
+    "nullable": false
+  }
+]

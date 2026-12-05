@@ -41,6 +41,9 @@ pub use culprit_protocol::{
 };
 pub(crate) use storage::{storage_name, storage_time};
 
+#[doc(hidden)]
+pub mod publication;
+
 mod primitives;
 pub use primitives::*;
 
@@ -64,6 +67,10 @@ pub use captured_reference::{
 };
 pub use captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 mod catalog;
+mod collection_activity;
+mod collection_references;
+pub use collection_activity::ActivityRecords;
+pub use collection_references::ObservationReferences;
 mod clickhouse;
 mod counter_history;
 mod counters;
@@ -93,15 +100,16 @@ mod monitoring;
 mod mssql;
 mod mysql;
 pub use clickhouse::*;
+pub use culprit_protocol::{FileFeedPosition, FileFeedRange};
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
 pub(in crate::telemetry) use mssql::worker_starvation;
 pub use mssql::*;
 pub use mysql::*;
-mod file_feed;
-pub use file_feed::{FileFeedPosition, FileFeedRange};
 mod native_failures;
 mod native_identity;
+mod native_range;
+pub use native_range::NativeRange;
 mod native_read_context;
 mod observation;
 mod observation_read_context;

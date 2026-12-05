@@ -8,14 +8,14 @@ use crate::delivery::sink::DeliveryAttempt;
 use crate::delivery::sink::VerificationBudget;
 use crate::delivery::sink::verify;
 use crate::delivery::{recovery::RecoveryStore, sink::TelemetrySink};
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::JsonProjection;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
-use culprit_evidence::analytical::test_support;
-use culprit_evidence::analytical::test_support::JsonProjection;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{

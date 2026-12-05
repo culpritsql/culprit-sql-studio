@@ -7,6 +7,7 @@ use crate::delivery::{
     contract::Contract,
     evidence::{StreamAdvance, range_id_for},
     range::{RangeDomain, RangeManifest},
+    recovery::{CommittedRange, RangeProof},
 };
 use async_trait::async_trait;
 use culprit_model::{CaptureIdentity, CaptureRevision, Result, plan::digest};
@@ -105,6 +106,13 @@ async fn typed_recovery_authenticates_the_manifest_bytes_before_decoding() {
     assert_eq!(reopened, range);
     assert_eq!(serde_json::to_vec(&reopened).unwrap(), wire);
     assert_eq!(digest(&wire), index.manifest_digest);
+    let committed =
+        CommittedRange::acknowledged(Arc::new(reopened), index.store_id.clone(), index.manifest_digest.clone());
+    let proof: &dyn RangeProof = &committed;
+    assert_eq!(proof.contract(), &range.contract);
+    assert_eq!(proof.range_id(), range.range_id);
+    assert_eq!(proof.manifest_digest(), index.manifest_digest);
+    assert!(proof.batches().is_empty());
 
     let invalid_json = b"{".to_vec();
     let error = reader(&index, invalid_json.clone()).manifest(&index).await.unwrap_err();

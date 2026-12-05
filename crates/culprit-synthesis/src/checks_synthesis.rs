@@ -1,10 +1,11 @@
 //! One pure host adapter reuses the existing diagnosis pipeline and original-evidence interpreters.
 //! Native acquisition, durable scheduling, authentication and publication stay with their existing owners.
 use crate::retained_access::RetainedAccess;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{locate_error, telemetry::*, *};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 
-use culprit_evidence::analytical::evidence::EvidenceCapture;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::sync::Arc;
 mod catalog_findings;
@@ -71,7 +72,8 @@ impl ChecksSynthesizer {
             .chain(context.iter().copied())
             .map(EvidenceCapture::verified_original)
             .collect::<Result<Vec<_>>>()?;
-        let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
+        let borrowed =
+            originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
         self.analyze_originals_in(&borrowed, recorded_at, display, vec![], roster)
     }
     pub fn analyzer(&self) -> ComponentVersion {
@@ -92,7 +94,7 @@ impl ChecksSynthesizer {
     }
     pub fn analyze_originals_in(
         &self,
-        originals: &[&dyn OriginalProjection],
+        originals: &[&dyn OriginalProjection<NativeProjection>],
         recorded_at: &str,
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
@@ -105,7 +107,7 @@ impl ChecksSynthesizer {
 
     fn project_originals(
         &self,
-        originals: &[&dyn OriginalProjection],
+        originals: &[&dyn OriginalProjection<NativeProjection>],
         recorded_at: &str,
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
@@ -235,7 +237,7 @@ impl ChecksSynthesizer {
     }
 }
 fn description(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     recorded_at: &str,
     analyzer: ComponentVersion,
     rules_version: &str,
