@@ -15,7 +15,7 @@ mod resource_io;
 mod source_overhead;
 mod statement_work;
 use async_trait::async_trait;
-use culprit_collector::analytical::encoding::BatchEncoder;
+use culprit_collector_host::analytical::encoding::BatchEncoder;
 use culprit_core::evidence::test_support;
 use culprit_core::evidence::test_support::Blobs;
 use culprit_core::evidence::test_support::Fault;
@@ -635,7 +635,7 @@ mod query_store_statements;
 mod resource_discovery;
 
 struct ClickHouseMockReplies(Arc<Queries>);
-impl culprit_collector::analytical::test_support::store_conformance::StoreMockReplies for ClickHouseMockReplies {
+impl culprit_collector_host::analytical::test_support::store_conformance::StoreMockReplies for ClickHouseMockReplies {
     fn push(&self, publication: Vec<Value>, pages: Vec<Vec<Vec<Value>>>) {
         let mut replies = self.0.replies.lock().unwrap();
         replies.push_back(vec![publication]);
@@ -645,7 +645,7 @@ impl culprit_collector::analytical::test_support::store_conformance::StoreMockRe
 }
 
 struct StoreHarness;
-impl culprit_collector::analytical::test_support::store_conformance::StoreEvidenceHarness for StoreHarness {
+impl culprit_collector_host::analytical::test_support::store_conformance::StoreEvidenceHarness for StoreHarness {
     const DESTINATION: &'static str = "clickhouse:test";
     const CAPTURE_BUDGET_BYTES: u64 = 140_000;
 
@@ -679,7 +679,7 @@ impl culprit_collector::analytical::test_support::store_conformance::StoreEviden
 
     fn new_reader(
         indexes: Arc<culprit_evidence::analytical::indexes::ProjectionIndexes>,
-    ) -> (Box<dyn culprit_collector::analytical::test_support::store_conformance::StoreMockReplies>, EvidenceReader)
+    ) -> (Box<dyn culprit_collector_host::analytical::test_support::store_conformance::StoreMockReplies>, EvidenceReader)
     {
         let query = Arc::new(Queries::default());
         let reader = culprit_store_clickhouse::evidence::new(query.clone(), indexes).unwrap();
@@ -687,4 +687,4 @@ impl culprit_collector::analytical::test_support::store_conformance::StoreEviden
     }
 }
 
-culprit_collector::analytical_store_conformance_tests!(culprit_store_clickhouse::evidence::tests::StoreHarness);
+culprit_collector_host::analytical_store_conformance_tests!(culprit_store_clickhouse::evidence::tests::StoreHarness);

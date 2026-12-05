@@ -12,7 +12,7 @@ from pathlib import Path
 import tomllib
 import unittest
 
-FORBIDDEN = frozenset({"culprit-collector", "culprit-mssql-provider", "culprit-postgres-provider", "culprit-yugabyte-provider", "culprit-mysql-provider", "culprit-sqlite-provider", "culprit-clickhouse-provider", "culprit-pgwire", "culprit-auth-aws", "culprit-auth-azure", "rusqlite", "tempfile"})
+FORBIDDEN = frozenset({"culprit-collector", "culprit-collector-host", "culprit-mssql-provider", "culprit-postgres-provider", "culprit-yugabyte-provider", "culprit-mysql-provider", "culprit-sqlite-provider", "culprit-clickhouse-provider", "culprit-pgwire", "culprit-auth-aws", "culprit-auth-azure", "rusqlite", "tempfile"})
 ADAPTERS = ("culprit-store-adx", "culprit-store-clickhouse", "culprit-blob-azure", "culprit-blob-s3")
 WRITER_FEATURES = (
     (("store-adx", "recovery-azure"), "culprit-store-adx", "culprit-blob-azure"),

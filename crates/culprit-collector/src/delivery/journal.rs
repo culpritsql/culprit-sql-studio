@@ -66,7 +66,7 @@ fn decode<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct State {
+pub struct State {
     pub phase: DeliveryPhase,
     pub attempt: Option<DeliveryAttempt>,
     pub retry_at_ms: i64,
@@ -101,7 +101,7 @@ impl Default for State {
         }
     }
 }
-pub(crate) struct PendingRange<D: RangeDomain> {
+pub struct PendingRange<D: RangeDomain> {
     pub manifest: Arc<RangeManifest<D>>,
     pub manifest_digest: String,
     pub manifest_bytes: usize,
@@ -666,7 +666,7 @@ impl DeliveryJournal {
             })
             .await
     }
-    pub(crate) async fn load<D: RangeDomain>(&self, id: &str) -> Result<PendingRange<D>> {
+    pub async fn load<D: RangeDomain>(&self, id: &str) -> Result<PendingRange<D>> {
         self.state
             .run(|| {
                 let id = id.to_owned();
@@ -682,7 +682,7 @@ impl DeliveryJournal {
             })
             .await
     }
-    pub(crate) async fn compact_retired(&self, limit: u32) -> Result<()> {
+    pub async fn compact_retired(&self, limit: u32) -> Result<()> {
         if limit == 0 || limit > 128 {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
@@ -703,7 +703,7 @@ impl DeliveryJournal {
             })
             .await
     }
-    pub(crate) async fn save<D: RangeDomain>(&self, entry: &mut PendingRange<D>) -> Result<()> {
+    pub async fn save<D: RangeDomain>(&self, entry: &mut PendingRange<D>) -> Result<()> {
         entry.version = self
             .state
             .run(|| {
@@ -754,22 +754,19 @@ fn configure(connection: &Connection) -> Result<()> {
 
 #[cfg(test)]
 mod health_tests {
+    use super::fixture::prepared;
     use super::*;
-    use culprit_core::evidence::NativeRange;
+    use culprit_evidence::analytical::test_support::FixtureDomain;
     #[tokio::test]
     async fn historical_hydration_leaves_capacity_for_current_observations_and_preserves_exact_identity() {
-        use crate::delivery::{file_store::FileRecoveryStore, recovery::stage_and_commit};
         let root = tempfile::tempdir().unwrap();
-        let contract = crate::delivery::tests::contract();
-        let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
-        let owner = store.acquire().await.unwrap();
-        let mut head = None;
+        let contract = super::fixture::contract();
         let mut committed = vec![];
         for sequence in 1..=3 {
-            let prepared = crate::delivery::tests::prepared(root.path(), sequence);
-            let range = stage_and_commit(&store, owner.fence(), head.as_deref(), &prepared).await.unwrap();
-            head = Some(range.manifest().range_id.clone());
-            committed.push(range);
+            let fixture = super::fixture::recovery(sequence);
+            committed.push(
+                culprit_evidence::delivery::recovery::reopen(&fixture, &fixture.manifest.range_id).await.unwrap(),
+            );
         }
         let mut journal = Journal::create(&root.path().join("journal"), contract).unwrap();
         journal.restore(&committed[0], HydrationPriority::Historical).unwrap();
@@ -782,14 +779,14 @@ mod health_tests {
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
         journal.restore(&committed[2], HydrationPriority::Current).unwrap();
         assert_eq!(
-            journal.load::<NativeRange>(&committed[2].manifest().range_id).unwrap().manifest_digest,
+            journal.load::<FixtureDomain>(&committed[2].manifest().range_id).unwrap().manifest_digest,
             committed[2].manifest_digest()
         );
-        assert!(journal.load::<NativeRange>(&committed[1].manifest().range_id).is_err());
+        assert!(journal.load::<FixtureDomain>(&committed[1].manifest().range_id).is_err());
         journal.connection.execute("UPDATE delivery_manifests SET bytes=length(CAST(manifest AS BLOB))", []).unwrap();
         journal.restore(&committed[1], HydrationPriority::Historical).unwrap();
         assert_eq!(
-            journal.load::<NativeRange>(&committed[1].manifest().range_id).unwrap().state.phase,
+            journal.load::<FixtureDomain>(&committed[1].manifest().range_id).unwrap().state.phase,
             DeliveryPhase::Committed
         );
     }
@@ -797,18 +794,18 @@ mod health_tests {
     #[test]
     fn backlog_distinguishes_quarantine_and_retirement_without_scanning_large_manifests() {
         let root = tempfile::tempdir().unwrap();
-        let mut journal = Journal::create(&root.path().join("journal"), crate::delivery::tests::contract()).unwrap();
+        let mut journal = Journal::create(&root.path().join("journal"), contract()).unwrap();
         let mut captures = vec![];
         for sequence in 1..=3 {
-            let capture = crate::delivery::tests::prepared(root.path(), sequence);
+            let capture = prepared(root.path(), sequence);
             journal.register(&capture).unwrap();
             captures.push(capture);
         }
         assert_eq!(journal.backlog().unwrap().pending, 3);
-        let mut entry = journal.load::<NativeRange>(&captures[0].manifest().range_id).unwrap();
+        let mut entry = journal.load::<FixtureDomain>(&captures[0].manifest().range_id).unwrap();
         entry.state.phase = DeliveryPhase::Retired;
         journal.save(entry.id(), &entry.state, entry.version).unwrap();
-        let mut entry = journal.load::<NativeRange>(&captures[1].manifest().range_id).unwrap();
+        let mut entry = journal.load::<FixtureDomain>(&captures[1].manifest().range_id).unwrap();
         entry.state.phase = DeliveryPhase::Quarantined;
         journal.save(entry.id(), &entry.state, entry.version).unwrap();
         let backlog = journal.backlog().unwrap();
@@ -842,13 +839,10 @@ mod health_tests {
 
 #[cfg(test)]
 mod quarantine_tests {
+    use super::fixture::{contract, prepared};
     use super::*;
-    use crate::delivery::{
-        driver::DeliveryPolicy,
-        operation,
-        tests::{contract, prepared},
-    };
-    use culprit_core::evidence::NativeRange;
+    use crate::delivery::{driver::DeliveryPolicy, operation};
+    use culprit_evidence::analytical::test_support::FixtureDomain;
 
     #[test]
     fn old_delivery_format_is_refused_before_configuration_and_left_in_place() {
@@ -902,7 +896,7 @@ mod quarantine_tests {
         assert!(detail.contains("private-delivery-path-canary"));
         let line = error.diagnostic().unwrap().locator().unwrap().to_owned();
         assert!(line.contains(':'));
-        let entry = journal.load::<NativeRange>(id).await.unwrap();
+        let entry = journal.load::<FixtureDomain>(id).await.unwrap();
         let reported =
             operation::finish(&journal, id, entry, Ok(Err(error)), 0, DeliveryPolicy::default()).await.unwrap_err();
         assert_eq!(
@@ -922,7 +916,7 @@ mod quarantine_tests {
         assert!(!saved.contains(&cause.to_string()));
         connection.execute("UPDATE deliveries SET state=json_set(state,'$.quarantine_rule',?1)", [&line]).unwrap();
         assert!(journal.status(id).await.unwrap().quarantine_rule.is_none());
-        assert!(journal.load::<NativeRange>(id).await.unwrap().state.quarantine_rule.is_none());
+        assert!(journal.load::<FixtureDomain>(id).await.unwrap().state.quarantine_rule.is_none());
         let backlog = journal.health_reader().backlog().await.unwrap();
         assert_eq!(backlog.quarantine_rules.unknown, 1);
         assert!(backlog.quarantine_rules.by_rule.is_empty());
@@ -931,7 +925,7 @@ mod quarantine_tests {
     #[tokio::test]
     async fn forged_delivery_rules_bound_startup_status_and_current_counts() {
         use crate::service::{DeliveryJournalRole, ServiceReporter, report_saved_quarantines};
-        use culprit_core::telemetry::FleetCollectionEvent;
+        use culprit_protocol::FleetCollectionEvent;
 
         struct Reporter {
             reported: std::sync::atomic::AtomicBool,
@@ -995,5 +989,27 @@ mod quarantine_tests {
         let reporter = Reporter { reported: std::sync::atomic::AtomicBool::new(false) };
         report_saved_quarantines(&journal, DeliveryJournalRole::Delivery, &reporter).await.unwrap();
         assert!(reporter.reported.load(std::sync::atomic::Ordering::Relaxed));
+    }
+}
+
+#[cfg(test)]
+mod fixture {
+    use super::*;
+    use culprit_evidence::analytical::{
+        catalog::PhysicalCatalog,
+        test_support::{FixtureDomain, FixtureRecovery, JsonProjection},
+    };
+
+    pub(super) fn recovery(sequence: u32) -> FixtureRecovery {
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        FixtureRecovery::with_sequence("file:warehouse", &catalog, sequence).unwrap()
+    }
+
+    pub(super) fn contract() -> Contract {
+        recovery(1).manifest.contract
+    }
+
+    pub(super) fn prepared(directory: &Path, sequence: u32) -> PreparedRange<FixtureDomain> {
+        PreparedRange { manifest: std::sync::Arc::new(recovery(sequence).manifest), directory: directory.into() }
     }
 }

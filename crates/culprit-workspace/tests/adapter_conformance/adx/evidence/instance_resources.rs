@@ -11,7 +11,7 @@ async fn collected_original(
     (source, rows): (CollectionDescription, Vec<TelemetryRecord>),
 ) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
-    let recovery = culprit_collector::analytical::test_support::collected_resource_recovery(
+    let recovery = culprit_collector_host::analytical::test_support::collected_resource_recovery(
         "adx:test",
         catalog.digest(),
         source.clone(),

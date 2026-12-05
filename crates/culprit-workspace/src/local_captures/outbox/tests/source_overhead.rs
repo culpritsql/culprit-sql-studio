@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector::analytical::test_support::SourceAcquisitionCase;
+use culprit_collector_host::analytical::test_support::SourceAcquisitionCase;
 use culprit_core::evidence::test_support::assert_native_source_overhead_summary;
 use culprit_core::{HistoricalSourceOverhead, SourceAcquisitionSeal};
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalSourceOverhead>> {
@@ -96,7 +96,7 @@ async fn allocation_without_manifest_is_typed_unavailable_not_a_borrowed_clock_o
         .reserve_saved(
             "local-evidence",
             &request,
-            culprit_collector::analytical::test_support::fixture_capture_route("local-evidence"),
+            culprit_collector_host::analytical::test_support::fixture_capture_route("local-evidence"),
         )
         .await
         .unwrap();

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector::{
+use culprit_collector_host::{
     delivery::{
         driver::DeliveryPolicy,
         file_sink::FileTelemetrySink,
@@ -50,6 +50,7 @@ impl Archive {
         let owner = store.acquire().await?;
         let fence = owner.fence().clone();
         let mut outbox = Outbox::create_remote(
+            culprit_collector_host::capture::test_capture_admission(),
             &root.join("outbox"),
             OutboxLimits { max_captures: OUTBOX_CAPTURE_LIMIT, ..Default::default() },
             store.id(),
@@ -146,7 +147,7 @@ impl Archive {
 
 async fn observe_retirement(
     outbox: &Outbox,
-    store: &dyn RecoveryStore,
+    store: &dyn RecoveryStore<culprit_core::evidence::NativeRange>,
     cancellation: &CollectionCancellation,
 ) -> Result<String> {
     loop {

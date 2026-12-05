@@ -229,7 +229,7 @@ async fn weak_statistic_reference_never_hides_a_later_conflicting_modification_w
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn sealed_local_schema_originals_publish_one_source_free_diagnosis_through_the_real_writer() {
-    use culprit_collector::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
+    use culprit_collector_host::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
     use culprit_core::limits::OperationGuard;
     let query = query().await;
     let original = query.verified_original().unwrap();

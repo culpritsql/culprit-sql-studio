@@ -10,13 +10,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";
-pub(crate) const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";
-pub(crate) const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";
-pub(crate) const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";
+pub const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";
+pub const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";
+pub const FILE_SINK_JOURNAL_FILENAME: &str = "warehouse.sqlite3";
+pub const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";
+pub const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";
 
 /// Hold a shared owner lock for an idle inspection. When an owner is active, use SQLite's normal WAL reader.
-pub(crate) fn inspection_lock(path: &Path) -> Option<File> {
+pub fn inspection_lock(path: &Path) -> Option<File> {
     if std::fs::symlink_metadata(sidecar(path, "-wal")).is_ok() {
         return None;
     }
@@ -25,7 +26,7 @@ pub(crate) fn inspection_lock(path: &Path) -> Option<File> {
     Some(owner)
 }
 
-pub(crate) fn read_only(path: &Path, owner_excluded: bool, storage: fn() -> Error) -> Result<Connection> {
+pub fn read_only(path: &Path, owner_excluded: bool, storage: fn() -> Error) -> Result<Connection> {
     durable_fs::regular_file(path).map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?;
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
     if owner_excluded && !has_journal(path, "-wal", storage)? && !has_journal(path, "-journal", storage)? {
@@ -65,14 +66,14 @@ fn has_journal(path: &Path, suffix: &str, storage: fn() -> Error) -> Result<bool
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
     use std::path::PathBuf;
 
     const CRASH_PATH: &str = "CULPRIT_TEST_ABANDONED_JOURNAL";
     const CRASH_FORMAT: &str = "CULPRIT_TEST_ABANDONED_FORMAT";
 
-    pub(crate) fn sidecars(path: &Path) -> [Option<Vec<u8>>; 4] {
+    pub fn sidecars(path: &Path) -> [Option<Vec<u8>>; 4] {
         ["", "-wal", "-shm", "-journal"].map(|suffix| match std::fs::read(sidecar(path, suffix)) {
             Ok(bytes) => Some(bytes),
             Err(io) if io.kind() == std::io::ErrorKind::NotFound => None,
@@ -80,7 +81,7 @@ pub(crate) mod tests {
         })
     }
 
-    pub(crate) fn leave_abandoned_wal(path: &Path, version: u32) {
+    pub fn leave_abandoned_wal(path: &Path, version: u32) {
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "journal_open::tests::abandoned_journal_child"])
             .env(CRASH_PATH, path)
@@ -106,7 +107,7 @@ pub(crate) mod tests {
         std::process::exit(73);
     }
 
-    pub(crate) fn assert_wal_preserved(before: &[Option<Vec<u8>>; 4], after: &[Option<Vec<u8>>; 4]) {
+    pub fn assert_wal_preserved(before: &[Option<Vec<u8>>; 4], after: &[Option<Vec<u8>>; 4]) {
         assert!(before[0].is_some());
         assert!(before[1].as_ref().is_some_and(|wal| !wal.is_empty()));
         assert!(before[2].is_some() && after[2].is_some(), "SQLite can rebuild the shared-memory index");

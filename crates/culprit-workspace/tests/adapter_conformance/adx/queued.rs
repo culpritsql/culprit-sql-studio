@@ -1,7 +1,7 @@
 use super::test_support::{Blobs, Queries, Recovery, Reply, returned};
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use culprit_collector::{
+use culprit_collector_host::{
     analytical::encoding::BatchEncoder,
     delivery::sink::{DeliveryAttempt, TelemetrySink, VerificationBudget, dispatch_range, verify},
 };
@@ -108,7 +108,7 @@ async fn queued_batches_and_publication_share_exact_readback_and_never_trust_que
     let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let queries = Arc::new(Queries::default());
-    let sink = culprit_collector::analytical::sink::AnalyticalSink::new(
+    let sink = culprit_collector_host::analytical::sink::AnalyticalSink::new(
         range.manifest().contract.clone(),
         recovery,
         std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(Arc::new(

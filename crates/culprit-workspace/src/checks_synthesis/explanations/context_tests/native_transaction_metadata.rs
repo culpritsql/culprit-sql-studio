@@ -14,7 +14,7 @@
 //!    `PostgresSlruChange::Observed` on `multixact_offset` / `multixact_member` with `view.transaction_metadata.multixact.{mechanism,action}`
 //!    and zero culprits, then resolves cleanly after actor retirement (`records == 0`).
 use super::*;
-use culprit_collector::{
+use culprit_collector_host::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
 };
@@ -33,8 +33,12 @@ use serde_json::json;
 
 struct Factory(PostgresProvider);
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

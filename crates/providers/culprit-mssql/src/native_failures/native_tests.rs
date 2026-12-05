@@ -5,7 +5,7 @@ use crate::{
     test_support::{config, save_cost_receipt},
 };
 use culprit_admission::SourceGate;
-use culprit_collector::capture::{self, SourceFactory};
+use culprit_collector_host::capture::{self, SourceFactory};
 use culprit_core::TelemetryProvider;
 use culprit_core::{
     Environment, Provider, SnapshotOptions,
@@ -28,7 +28,15 @@ struct ProviderFactory {
 }
 
 #[async_trait::async_trait]
-impl SourceFactory for ProviderFactory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ProviderFactory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.provider.telemetry_source(request)
     }

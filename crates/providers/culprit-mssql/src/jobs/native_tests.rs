@@ -10,10 +10,10 @@ use crate::{
     },
 };
 use culprit_admission::SourceGate;
-use culprit_collector::capture;
-use culprit_collector::capture::SourceFactory;
-use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::capture;
+use culprit_collector_host::capture::SourceFactory;
+use culprit_collector_host::outbox::CompletedCaptureBudget;
+use culprit_collector_host::outbox::Outbox;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -141,7 +141,15 @@ struct Factory {
     port: u16,
 }
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         source(self.pool.clone(), request, "127.0.0.1".into(), self.port)
     }
@@ -169,7 +177,11 @@ async fn capture_original(
         budget: collection_budget(&caller),
     };
     let temporary = tempfile::tempdir().map_err(|_| invalid_data())?;
-    let mut outbox = Outbox::create(&temporary.path().join("outbox"), OutboxLimits::default())?;
+    let mut outbox = Outbox::create(
+        culprit_collector_host::capture::test_capture_admission(),
+        &temporary.path().join("outbox"),
+        OutboxLimits::default(),
+    )?;
     let mut lease = outbox.reserve("owned-agent-fixture", &request).await?;
     let identity = lease.identity().clone();
     let output = lease.directory().to_owned();

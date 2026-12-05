@@ -7,7 +7,7 @@ use crate::{
     store::StoredConnection,
 };
 use culprit_cloud::discovery::InventoryTargets;
-use culprit_collector::fleet::onboarding::{
+use culprit_collector_host::fleet::onboarding::{
     OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory_in,
     validate_onboarding_options,
 };

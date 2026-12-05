@@ -80,7 +80,7 @@ async fn shared_replication_growth_requires_comparable_originals_and_replays_bot
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn scheduled_replication_growth_uses_the_indexed_earlier_capture_without_source_reads() {
-    use culprit_collector::{
+    use culprit_collector_host::{
         analytical::test_support::LocalCaptureFixture,
         outbox::CompletedCaptureBudget,
         synthesis::{AutomaticSynthesis, SynthesisTurn},

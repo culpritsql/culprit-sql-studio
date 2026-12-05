@@ -1,11 +1,11 @@
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector::capture;
-use culprit_collector::capture::SourceFactory;
-use culprit_collector::delivery::evidence::PreparedRange;
-use culprit_collector::delivery::file_store::FileRecoveryStore;
-use culprit_collector::delivery::recovery::*;
-use culprit_collector::outbox::DiagnosticUpdate;
+use culprit_collector_host::capture;
+use culprit_collector_host::capture::SourceFactory;
+use culprit_collector_host::delivery::evidence::PreparedRange;
+use culprit_collector_host::delivery::file_store::FileRecoveryStore;
+use culprit_collector_host::delivery::recovery::*;
+use culprit_collector_host::outbox::DiagnosticUpdate;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
@@ -42,8 +42,12 @@ impl ObservationReader for NativeFrame {
     }
 }
 #[async_trait::async_trait]
-impl SourceFactory for NativeFrame {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for NativeFrame {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 
@@ -271,7 +275,7 @@ impl RecoveryStore<NativeRange> for ScriptedStore {
         panic!("no native lookup")
     }
 
-    async fn retire(&self, _: &Fence, _: &culprit_collector::delivery::sink::PublishedRange) -> Result<()> {
+    async fn retire(&self, _: &Fence, _: &culprit_collector_host::delivery::sink::PublishedRange) -> Result<()> {
         panic!("no retirement")
     }
 }

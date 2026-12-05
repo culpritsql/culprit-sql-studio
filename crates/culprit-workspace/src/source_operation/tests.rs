@@ -571,8 +571,8 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
         .unwrap();
     let mut occupied = workspace.source_gate.acquire().await.unwrap();
     occupied.begin().unwrap();
-    let admitted = culprit_collector::fleet::FleetSourceAdmission {
-        window: culprit_collector::capture::CollectionAdmissionWindow::new(
+    let admitted = culprit_collector_host::fleet::FleetSourceAdmission {
+        window: culprit_collector_host::capture::CollectionAdmissionWindow::new(
             tokio::time::Instant::now(),
             &Default::default(),
         )
@@ -609,8 +609,8 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
         .await
         .unwrap();
     drop(journal);
-    let fresh = culprit_collector::fleet::FleetSourceAdmission {
-        window: culprit_collector::capture::CollectionAdmissionWindow::new(
+    let fresh = culprit_collector_host::fleet::FleetSourceAdmission {
+        window: culprit_collector_host::capture::CollectionAdmissionWindow::new(
             tokio::time::Instant::now(),
             &Default::default(),
         )

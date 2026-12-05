@@ -15,8 +15,6 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAX_PAGES: u32 = 4096;
 const MAX_PHYSICAL_ROWS: u32 = (MAX_RANGE_RECORDS * 4) as u32;
 const MAX_CURSOR_HISTORY_BYTES: usize = 1024 * 1024;
-#[cfg(test)]
-mod tests;
 
 #[derive(Clone)]
 pub struct VerifiedRange<D: RangeDomain> {
@@ -33,7 +31,7 @@ impl<D: RangeDomain> VerifiedRange<D> {
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct VerificationProgress {
+pub struct VerificationProgress {
     manifest: String,
     budget: VerificationBudget,
     cursor: Option<String>,
@@ -43,12 +41,12 @@ pub(crate) struct VerificationProgress {
     pages: u32,
     physical_rows: u32,
 }
-pub(crate) enum PageVerification<D: RangeDomain> {
+pub enum PageVerification<D: RangeDomain> {
     Pending,
     Complete(VerifiedRange<D>),
 }
 impl VerificationBudget {
-    pub(crate) fn validate(self) -> Result<()> {
+    pub fn validate(self) -> Result<()> {
         if self.page_rows == 0
             || self.page_rows > 10_000
             || self.max_pages == 0
@@ -62,7 +60,7 @@ impl VerificationBudget {
     }
 }
 impl VerificationProgress {
-    pub(crate) fn new<D: RangeDomain>(range: &CommittedRange<D>, budget: VerificationBudget) -> Result<Self> {
+    pub fn new<D: RangeDomain>(range: &CommittedRange<D>, budget: VerificationBudget) -> Result<Self> {
         budget.validate()?;
         let rows = range.manifest().expected_receipts().count();
         if rows > budget.max_physical_rows as usize {
@@ -79,10 +77,10 @@ impl VerificationProgress {
             physical_rows: 0,
         })
     }
-    pub(crate) fn uses(&self, budget: VerificationBudget) -> bool {
+    pub fn uses(&self, budget: VerificationBudget) -> bool {
         self.budget == budget
     }
-    pub(crate) async fn step<D: RangeDomain>(
+    pub async fn step<D: RangeDomain>(
         &mut self,
         sink: &dyn TelemetrySink<D>,
         range: &CommittedRange<D>,

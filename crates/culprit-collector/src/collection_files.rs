@@ -1,7 +1,6 @@
 //! Local observation artifacts. A manifest is incomplete until source verification and file sealing finish.
 use crate::failure::{io_failure, io_failure_at};
 use crate::record_file::{self, NoRecordObservation, RecordFileContext, RecordFileErrors, RecordVerification};
-pub(crate) use crate::record_verification::NativeObservationFiles as ObservationFiles;
 use crate::{capture::CaptureStop, durable_fs};
 use chrono::Utc;
 use culprit_model::CaptureIdentity;
@@ -34,12 +33,12 @@ struct EncodedPage<Row> {
     records: Vec<Row>,
 }
 
-pub(crate) const MAX_MANIFEST_BYTES: usize = 128 * 1024;
+pub const MAX_MANIFEST_BYTES: usize = 128 * 1024;
 
-pub(crate) struct CaptureFiles<D: CaptureFileDomain, References> {
+pub struct CaptureFiles<D: CaptureFileDomain, References> {
     directory: PathBuf,
-    pub(crate) manifest: CaptureFileManifest<D>,
-    local_saved_binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
+    pub manifest: CaptureFileManifest<D>,
+    local_saved_binding: Option<crate::capture_binding::SavedBindingSeal>,
     outputs: Vec<OutputFile>,
     source_rechecked: bool,
     owner: Option<culprit_model::ResolvedEngine>,
@@ -52,13 +51,13 @@ where
     D: CaptureFileDomain,
     References: CaptureReferences<D::Row>,
 {
-    pub(crate) fn create_in(
+    pub fn create_in(
         admission: Arc<dyn CaptureFileAdmission<D::Description, D::Row>>,
         directory: &Path,
         request: D::Request,
         capture: CaptureIdentity,
         investigation: Option<D::Investigation>,
-        local_saved_binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
+        local_saved_binding: Option<crate::capture_binding::SavedBindingSeal>,
     ) -> Result<Self> {
         if investigation.as_ref().is_some_and(|lineage| !D::validate_investigation(&request, lineage)) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
@@ -124,7 +123,19 @@ where
             .map_err(|io| io_failure_at(locate_error!(file_error()), &io, directory))?;
         Ok(writer)
     }
-    pub(crate) fn describe(&mut self, description: D::Description) -> Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn test_admitted_owner(&self) -> Option<culprit_model::ResolvedEngine> {
+        self.owner
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn test_source_rechecked(&self) -> bool {
+        self.source_rechecked
+    }
+
+    pub fn describe(&mut self, description: D::Description) -> Result<()> {
         let owner = self.check_description(&description).map_err(|mismatch| {
             Error::new(culprit_model::ErrorCode::QueryFailed, t!("collection.invalid_source"))
                 .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
@@ -155,7 +166,7 @@ where
         Ok(owner)
     }
 
-    pub(crate) fn write_stream(&mut self, index: usize, records: &[D::Row]) -> Result<()> {
+    pub fn write_stream(&mut self, index: usize, records: &[D::Row]) -> Result<()> {
         let mut offset = 0;
         while offset < records.len() {
             self.begin_page(index).map_err(CaptureStop::into_error)?;
@@ -177,7 +188,7 @@ where
         self.seal(index)
     }
 
-    pub(crate) fn begin_page(&mut self, index: usize) -> Result<(), CaptureStop> {
+    pub fn begin_page(&mut self, index: usize) -> Result<(), CaptureStop> {
         let budget = D::budget(&self.manifest.request);
         if D::is_snapshot(&self.manifest.request)
             && self.manifest.files.iter().map(|file| u64::from(file.rows)).sum::<u64>()
@@ -197,7 +208,7 @@ where
         self.manifest.files[index].pages += 1;
         Ok(())
     }
-    pub(crate) fn write_page(&mut self, index: usize, records: &[D::Row]) -> Result<Option<CaptureStop>> {
+    pub fn write_page(&mut self, index: usize, records: &[D::Row]) -> Result<Option<CaptureStop>> {
         let page = match self.encode_page(index, records) {
             Ok(page) => page,
             Err(reason) => return Ok(Some(reason)),
@@ -291,7 +302,7 @@ where
         file.bytes += bytes.len() as u32;
         Ok(())
     }
-    pub(crate) fn seal(&mut self, index: usize) -> Result<()> {
+    pub fn seal(&mut self, index: usize) -> Result<()> {
         let output = &mut self.outputs[index];
         if let Some(mut handle) = output.handle.take() {
             handle.flush().map_err(|io| io_failure(locate_error!(file_error()), &io))?;
@@ -310,17 +321,17 @@ where
         output.diagnostic = None;
         self.persist()
     }
-    pub(crate) fn stop(&mut self, index: usize, reason: CollectionStop, diagnostic: Option<&ErrorDiagnostic>) {
+    pub fn stop(&mut self, index: usize, reason: CollectionStop, diagnostic: Option<&ErrorDiagnostic>) {
         self.manifest.files[index].status = CollectionStatus::Incomplete(reason);
         self.outputs[index].diagnostic = diagnostic.cloned();
     }
 
-    pub(crate) fn fail_stream(&mut self, index: usize, error: &Error) {
+    pub fn fail_stream(&mut self, index: usize, error: &Error) {
         self.stop(index, CollectionStop::from_error(error), error.diagnostic());
         self.manifest.files[index].error_code = Some(error.code);
     }
 
-    pub(crate) fn confirm_source(&mut self, completion: D::Completion) -> Result<()> {
+    pub fn confirm_source(&mut self, completion: D::Completion) -> Result<()> {
         let initial = self
             .manifest
             .description
@@ -350,17 +361,17 @@ where
         }
         Ok(())
     }
-    pub(crate) fn invalidate(&mut self, reason: CollectionStop, diagnostic: Option<&ErrorDiagnostic>) {
+    pub fn invalidate(&mut self, reason: CollectionStop, diagnostic: Option<&ErrorDiagnostic>) {
         for (file, output) in self.manifest.files.iter_mut().zip(&mut self.outputs) {
             file.status = CollectionStatus::Incomplete(reason);
             output.diagnostic = diagnostic.cloned();
         }
     }
-    pub(crate) fn finish(self, queries: u32) -> Result<CaptureFileManifest<D>> {
+    pub fn finish(self, queries: u32) -> Result<CaptureFileManifest<D>> {
         self.finish_diagnosed(queries).map(|result| result.manifest)
     }
 
-    pub(crate) fn finish_diagnosed(mut self, queries: u32) -> Result<CaptureArtifact<CaptureFileManifest<D>>> {
+    pub fn finish_diagnosed(mut self, queries: u32) -> Result<CaptureArtifact<CaptureFileManifest<D>>> {
         if self.manifest.read_metrics.as_ref().is_some_and(|metrics| !D::valid_read_metrics(metrics)) {
             self.manifest.read_metrics = None;
             let error = locate_error!(CollectionStop::InvalidPage.error(), "capture.finalize.read_metrics_valid");
@@ -414,7 +425,7 @@ where
         self.persist()?;
         Ok(CaptureArtifact { manifest: self.manifest, diagnostic: diagnostic.map(Box::new) })
     }
-    fn verify_source_records(&self) -> Result<()> {
+    pub fn verify_source_records(&self) -> Result<()> {
         let bytes = self.manifest.files.iter().map(|file| u64::from(file.bytes)).sum::<u64>();
         if bytes > u64::from(D::budget(&self.manifest.request).total_bytes) {
             return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.finalize.artifact_bytes_bounded"));
@@ -453,7 +464,7 @@ where
         self.publish_manifest(&self.manifest_bytes()?)
     }
     fn manifest_bytes(&self) -> Result<Vec<u8>> {
-        let manifest = crate::outbox::saved_binding::ManifestWithBinding {
+        let manifest = crate::capture_binding::ManifestWithBinding {
             manifest: &self.manifest,
             local_saved_binding: self.local_saved_binding.as_ref(),
         };
@@ -468,490 +479,4 @@ where
 fn file_error() -> Error {
     Error::internal(t!("collection.file_error"))
         .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::StorageFailed))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_core::engine_ids;
-    use culprit_core::telemetry::{CollectionDescription, CollectionRequest};
-    use culprit_protocol::CollectionBudget;
-
-    fn request() -> CollectionRequest {
-        CollectionRequest {
-            subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: culprit_core::telemetry::CollectionSelection::QueryHistory {
-                from: "2020-01-01T06:00:00Z".into(),
-                until: "2020-01-01T07:00:00Z".into(),
-            },
-            budget: CollectionBudget::default(),
-        }
-    }
-
-    #[test]
-    fn a_valid_header_cannot_fall_back_to_a_builtin_outside_the_supplied_roster() {
-        use culprit_core::telemetry::*;
-
-        let (source, _) = culprit_core::evidence::test_support::runtime_distribution_evidence_cases().remove(2);
-        let request = CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
-            budget: CollectionBudget::default(),
-        };
-        source.matches_request(&request).unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("capture");
-        let capture = CaptureIdentity { observation_id: "excluded-runtime-fixture".into(), revision: None };
-        let roster = culprit_model::Roster::new([], &[]).unwrap();
-        let mut files =
-            ObservationFiles::create_bound(Arc::new(roster), &directory, request, capture, None, None).unwrap();
-        let manifest = fs::read(directory.join("manifest.json")).unwrap();
-        let error = files.describe(source).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
-        assert_eq!(fs::read(directory.join("manifest.json")).unwrap(), manifest);
-        assert!(files.owner.is_none());
-    }
-
-    #[test]
-    fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
-        use culprit_core::telemetry::*;
-
-        let (owned, rows) = culprit_core::evidence::test_support::runtime_distribution_evidence_cases().remove(2);
-        assert!(rows.is_empty());
-        let mut foreign = owned.clone();
-        let CollectionTarget::Database(database) = &mut foreign.target else { unreachable!() };
-        database.engine = engine_ids::POSTGRES;
-        let request = CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
-            budget: CollectionBudget::default(),
-        };
-        let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("capture");
-        let capture = CaptureIdentity { observation_id: "empty-runtime-fixture".into(), revision: None };
-        let mut files = ObservationFiles::create(&directory, request, capture, None).unwrap();
-        let manifest_path = directory.join("manifest.json");
-        let original_manifest = fs::read(&manifest_path).unwrap();
-        let error = files.describe(foreign).expect_err("an empty capture still has an owner-bearing header");
-        assert_eq!(error.code, culprit_model::ErrorCode::QueryFailed);
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("capture.description.owner_matches_target"));
-        assert_eq!(fs::read(manifest_path).unwrap(), original_manifest);
-        assert!(files.manifest.description.is_none());
-
-        files.describe(owned).unwrap();
-        files.write_stream(0, &rows).unwrap();
-        files.confirm_source(SourceCompletion::Verified).unwrap();
-        assert_eq!(files.finish_diagnosed(0).unwrap().manifest.status, CollectionStatus::Complete);
-    }
-
-    #[test]
-    fn foreign_rows_are_refused_during_append_and_record_reopen() {
-        use culprit_core::evidence::test_support::node_statement_work_evidence_cases;
-        use culprit_core::evidence::test_support::runtime_distribution_evidence_cases;
-        use culprit_core::telemetry::*;
-
-        let (source, rows) = runtime_distribution_evidence_cases().remove(0);
-        let (_, mut other) = node_statement_work_evidence_cases().remove(0);
-        let foreign = other.remove(0);
-        assert_eq!(foreign.stream(), rows[0].stream());
-        let request = CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
-            budget: CollectionBudget::default(),
-        };
-        let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("capture");
-        let capture = CaptureIdentity { observation_id: "mixed-row-fixture".into(), revision: None };
-        let mut files = ObservationFiles::create(&directory, request, capture, None).unwrap();
-        files.describe(source.clone()).unwrap();
-
-        let stop = files.write_page(0, std::slice::from_ref(&foreign)).unwrap().unwrap();
-        assert_eq!(stop.reason, CollectionStop::InvalidPage);
-        let rule = Some("telemetry.export.owner_matches_capture");
-        assert_eq!(stop.diagnostic().unwrap().locator(), rule);
-        assert_eq!(files.manifest.files[0].rows, 0);
-
-        files.write_stream(0, &rows).unwrap();
-        files.verify_source_records().unwrap();
-        let path = directory.join(&files.manifest.files[0].file);
-        let original = fs::read_to_string(&path).unwrap();
-        let mut first: ExportedRecord = serde_json::from_str(original.lines().next().unwrap()).unwrap();
-        first.record = foreign;
-        let error = DiagnosticEvidenceRef::from_export(&source, &digest(b"fixture-manifest"), &first, 0).unwrap_err();
-        assert_eq!(error.diagnostic().unwrap().locator(), rule);
-        let mut replacement = serde_json::to_string(&first).unwrap();
-        replacement.push_str(&original[original.find('\n').unwrap()..]);
-        fs::write(&path, replacement.as_bytes()).unwrap();
-        files.manifest.files[0].bytes = u32::try_from(replacement.len()).unwrap();
-        files.manifest.files[0].sha256 = Some(digest(replacement.as_bytes()));
-        let error = files.verify_source_records().unwrap_err();
-        assert_eq!(error.diagnostic().unwrap().locator(), rule);
-    }
-
-    #[test]
-    fn the_first_incomplete_stream_supplies_the_capture_rule_even_when_reasons_match() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("capture");
-        let capture = CaptureIdentity { observation_id: "fixture".into(), revision: None };
-        let mut files = ObservationFiles::create(&path, request(), capture, None).unwrap();
-        let first = locate_error!(CollectionStop::InvalidPage.error(), "capture.test.first_stream");
-        let later = locate_error!(CollectionStop::InvalidPage.error(), "capture.test.later_stream");
-        for (index, error) in [first, later].iter().enumerate() {
-            files.stop(index, CollectionStop::InvalidPage, error.diagnostic());
-        }
-        let result = files.finish_diagnosed(0).unwrap();
-        assert_eq!(result.manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
-        assert_eq!(result.diagnostic.unwrap().locator(), Some("capture.test.first_stream"));
-    }
-
-    #[test]
-    fn export_creation_keeps_the_io_class_without_exposing_the_path() {
-        use culprit_model::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
-
-        let temporary = tempfile::tempdir().unwrap();
-        let directory = temporary.path().join("private-path-canary").join("observation");
-        let capture = CaptureIdentity { observation_id: "missing-parent".into(), revision: None };
-
-        let error = ObservationFiles::create(&directory, request(), capture, None).err().unwrap();
-
-        assert_eq!(error.code, culprit_model::ErrorCode::Internal);
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::StorageFailed);
-        assert_eq!(error.message, t!("collection.file_error"));
-        assert_eq!(error.hint, None);
-        let diagnostic = error.diagnostic().unwrap();
-        let cause = fs::create_dir(&directory).unwrap_err();
-        assert_eq!(
-            diagnostic.class,
-            Some(FailureClass::Io { kind: IoFailure::NotFound, code: cause.raw_os_error().map(StorageCode::Os) })
-        );
-        let local = local_operation_error_detail(&error).unwrap();
-        assert!(local.contains(&cause.to_string()));
-        assert!(local.contains(directory.to_str().unwrap()));
-        let owner = module_path!().strip_suffix("::tests").unwrap();
-        let line = diagnostic.locator().unwrap().strip_prefix(owner).unwrap().strip_prefix(':').unwrap();
-        assert!(line.parse::<u32>().unwrap() > 0);
-    }
-
-    #[test]
-    fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tampering() {
-        use culprit_core::telemetry::*;
-        for change in ["clock", "member", "source", "bytes", "hash", "count"] {
-            let temporary = tempfile::tempdir().unwrap();
-            let directory = temporary.path().join("observation");
-            let (completed, records) =
-                culprit_core::evidence::test_support::node_statement_work_evidence_cases().remove(0);
-            let snapshot = completed.observation.snapshot().unwrap().clone();
-            let mut provisional = completed.clone();
-            provisional.observation = SourceObservation::paged(PagedSnapshotDescription {
-                dataset: snapshot.dataset,
-                observed_from: snapshot.observed_from.clone(),
-                sources: snapshot.sources.iter().map(|scope| scope.source.clone()).collect(),
-            });
-            let request = CollectionRequest {
-                subject: CollectionSubject::Database,
-                selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
-                budget: CollectionBudget::default(),
-            };
-            let capture = CaptureIdentity { observation_id: "closed-row-proof".into(), revision: None };
-            let mut files = ObservationFiles::create(&directory, request, capture.clone(), None).unwrap();
-            files.describe(provisional).unwrap();
-            files.begin_page(0).unwrap();
-            assert!(files.write_page(0, &records).unwrap().is_none());
-            files.seal(0).unwrap();
-            files.confirm_source(SourceCompletion::plain_snapshot(snapshot)).unwrap();
-            let path = directory.join(&files.manifest.files[0].file);
-            match change {
-                "bytes" => files.manifest.files[0].bytes += 1,
-                "hash" => files.manifest.files[0].sha256 = Some("0".repeat(64)),
-                "count" => files.manifest.files[0].rows += 1,
-                _ => {
-                    let text = std::fs::read_to_string(&path).unwrap();
-                    let mut rows = text
-                        .lines()
-                        .map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap())
-                        .collect::<Vec<_>>();
-                    let TelemetryRecord::Operational(row) = &mut rows[0].record else { panic!() };
-                    let culprit_core::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
-                    match change {
-                        "clock" => point.observed_at = "2020-01-01T12:00:02Z".into(),
-                        "member" => {
-                            point.member = culprit_core::engines::ysql_node_member("11111111111111111111111111111111")
-                        }
-                        "source" => row.source.0.push_str("-tampered"),
-                        _ => unreachable!(),
-                    }
-                    assert!(rows[0].record.is_valid());
-                    assert!(ExportedRecord::new(&completed, &capture, rows[0].record.clone()).is_err(), "{change}");
-                    let mut bytes = Vec::new();
-                    for row in rows {
-                        serde_json::to_writer(&mut bytes, &row).unwrap();
-                        bytes.push(b'\n');
-                    }
-                    std::fs::write(&path, &bytes).unwrap();
-                    // Isolate semantic final-header validation: matching file bytes/hash cannot authorize
-                    // a point outside its native clock/member/source, even after its initial staging succeeded.
-                    files.manifest.files[0].bytes = bytes.len().try_into().unwrap();
-                    files.manifest.files[0].sha256 = Some(digest(&bytes));
-                }
-            }
-            let manifest = files.finish(3).unwrap();
-            assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage), "{change}");
-            assert!(!manifest.references.integrity_complete, "{change}");
-            assert!(path.is_file(), "failed final proof preserves original retained artifacts");
-        }
-    }
-    #[test]
-    fn paged_snapshots_stream_before_counts_exist_and_commit_only_with_matching_final_coverage() {
-        use culprit_core::telemetry::*;
-        for (reported, limit) in [(1, 2), (2, 2), (2, 1)] {
-            let temporary = tempfile::TempDir::new().unwrap();
-            let request = CollectionRequest {
-                subject: culprit_core::telemetry::CollectionSubject::Database,
-                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
-                budget: CollectionBudget { max_snapshot_rows: limit, ..Default::default() },
-            };
-            let mut files = ObservationFiles::create(
-                &temporary.path().join("observation"),
-                request,
-                CaptureIdentity { observation_id: durable_fs::random_id().unwrap(), revision: None },
-                None,
-            )
-            .unwrap();
-            files
-                .describe(CollectionDescription {
-                    partition: culprit_core::telemetry::SourcePartition::Target,
-                    target: culprit_model::DatabaseIdentity::server(
-                        engine_ids::MSSQL,
-                        "sample",
-                        "fixture.invalid",
-                        1433,
-                        None,
-                    )
-                    .into(),
-                    source: "paged-fixture".into(),
-                    continuity: SourceContinuity::Unverified,
-                    observation: SourceObservation::paged(PagedSnapshotDescription {
-                        dataset: SnapshotDataset::Operational,
-                        observed_from: "2020-01-01T00:00:00Z".into(),
-                        sources: vec!["fixture".into()],
-                    }),
-                })
-                .unwrap();
-            let record = |key: &str| {
-                TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    "fixture",
-                    key,
-                    culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
-                        key,
-                        7,
-                        CounterUnit::Count,
-                        culprit_model::MeasurementScope::Database,
-                        "native",
-                        "count",
-                    )),
-                ))
-            };
-            files.begin_page(0).unwrap();
-            assert!(files.write_page(0, &[record("one")]).unwrap().is_none());
-            if limit == 1 {
-                assert_eq!(files.begin_page(0).unwrap_err().reason, CollectionStop::RowLimit);
-                assert_eq!(files.write_page(0, &[record("two")]).unwrap().unwrap().reason, CollectionStop::RowLimit);
-            }
-            assert_eq!(files.manifest.files[0].rows, 1);
-            files.seal(0).unwrap();
-            assert!(!files.source_rechecked);
-            let completion = SourceCompletion::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Operational,
-                observed_from: "2020-01-01T00:00:00Z".into(),
-                observed_until: "2020-01-01T00:00:01Z".into(),
-                records: reported,
-                sources: vec![StateSourceCoverage::collected("fixture".into(), reported)],
-            });
-            if reported == 1 {
-                files.confirm_source(completion).unwrap();
-                let manifest = files.finish(0).unwrap();
-                assert_eq!(manifest.status, CollectionStatus::Complete);
-                assert!(manifest.references.complete);
-                assert!(matches!(
-                    manifest.description.unwrap().observation,
-                    SourceObservation::Snapshot { header: None, scope: None, .. }
-                ));
-            } else if limit == 2 {
-                files.confirm_source(completion).unwrap();
-                assert_eq!(
-                    files.finish(0).unwrap().status,
-                    CollectionStatus::Incomplete(CollectionStop::SourceChanged)
-                );
-            } else {
-                assert!(files.confirm_source(completion).is_err(), "final counts cannot exceed admitted row budget");
-                let manifest = files.finish(0).unwrap();
-                assert_ne!(manifest.status, CollectionStatus::Complete);
-            }
-        }
-    }
-    #[test]
-    fn object_definition_stream_counts_and_seals_typed_versions_without_becoming_an_operational_sample() {
-        use culprit_core::telemetry::*;
-        let foreign_key: MssqlForeignKey = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/telemetry-foreign-key.json"
-        )))
-        .unwrap();
-        let column: MssqlColumnDefinition = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/telemetry-column.json"
-        )))
-        .unwrap();
-        for (dataset, source, fact, unavailable) in [
-            (
-                SnapshotDataset::ForeignKeys,
-                "foreign_keys",
-                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(foreign_key)),
-                )),
-                0,
-            ),
-            (
-                SnapshotDataset::Columns,
-                "columns",
-                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlColumn(Box::new(column)),
-                )),
-                1,
-            ),
-        ] {
-            let temporary = tempfile::TempDir::new().unwrap();
-            let capture = CaptureIdentity { observation_id: durable_fs::random_id().unwrap(), revision: None };
-            let request = CollectionRequest {
-                subject: culprit_core::telemetry::CollectionSubject::Database,
-                selection: CollectionSelection::plain_snapshot(dataset),
-                budget: Default::default(),
-            };
-            let directory = temporary.path().join("observation");
-            let mut files = ObservationFiles::create(&directory, request, capture, None).unwrap();
-            files
-                .describe(CollectionDescription {
-                    partition: culprit_core::telemetry::SourcePartition::Target,
-                    target: culprit_model::DatabaseIdentity::server(
-                        engine_ids::MSSQL,
-                        "db",
-                        "fixture.invalid",
-                        1433,
-                        None,
-                    )
-                    .into(),
-                    source: format!("{source}-state"),
-                    continuity: SourceContinuity::Unverified,
-                    observation: SourceObservation::paged(PagedSnapshotDescription {
-                        dataset,
-                        observed_from: "2026-11-10T08:00:00Z".into(),
-                        sources: vec![source.into()],
-                    }),
-                })
-                .unwrap();
-            let record = TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(source.into(), fact).unwrap());
-            files.begin_page(0).unwrap();
-            assert!(files.write_page(0, &[record]).unwrap().is_none());
-            files.seal(0).unwrap();
-            files
-                .confirm_source(SourceCompletion::plain_snapshot(StateSnapshotDescription {
-                    dataset,
-                    observed_from: "2026-11-10T08:00:00Z".into(),
-                    observed_until: "2026-11-10T08:00:01Z".into(),
-                    records: 1,
-                    sources: vec![StateSourceCoverage::collected(source.into(), 1)],
-                }))
-                .unwrap();
-            let manifest = files.finish(0).unwrap();
-            assert_eq!(manifest.status, CollectionStatus::Complete);
-            assert!(manifest.references.complete);
-            assert_eq!(manifest.references.unavailable_payloads, unavailable);
-            assert_eq!(manifest.files[0].stream, TelemetryStream::ObjectDefinitions);
-            assert_eq!(manifest.files[0].rows, 1);
-            assert!(directory.join("objects.ndjson").is_file());
-            let row: ExportedRecord =
-                serde_json::from_str(&std::fs::read_to_string(directory.join("objects.ndjson")).unwrap()).unwrap();
-            assert_eq!(row.record.stream(), TelemetryStream::ObjectDefinitions);
-            assert!(row.record.is_valid());
-        }
-    }
-    #[test]
-    fn failed_final_manifest_commit_leaves_the_previous_manifest_incomplete() {
-        let temporary = tempfile::TempDir::new().unwrap();
-        let directory = temporary.path().join("observation");
-        let mut files = ObservationFiles::create(
-            &directory,
-            request(),
-            CaptureIdentity { observation_id: durable_fs::random_id().unwrap(), revision: None },
-            None,
-        )
-        .unwrap();
-        for index in 0..files.manifest.files.len() {
-            files.seal(index).unwrap();
-        }
-        files
-            .describe(CollectionDescription {
-                partition: culprit_core::telemetry::SourcePartition::Target,
-                target: culprit_model::DatabaseIdentity::server(
-                    engine_ids::MSSQL,
-                    "sample",
-                    "fixture.invalid",
-                    1433,
-                    None,
-                )
-                .into(),
-                source: "query-store".into(),
-                observation: culprit_core::telemetry::SourceObservation::QueryHistory(
-                    culprit_core::telemetry::QueryHistoryDescription {
-                        acquisition_owner: None,
-                        population_binding: culprit_core::telemetry::QueryHistoryPopulationBinding::Unknown,
-                        population_catalog: None,
-                        waits: None,
-                        interval: culprit_model::TelemetryInterval {
-                            native_id: "1".into(),
-                            from: request().bounds().unwrap().0.to_rfc3339(),
-                            until: request().bounds().unwrap().1.to_rfc3339(),
-                        },
-                        dimensions: [("replica_group_id".into(), vec!["1".into()])].into(),
-                        native_properties: [
-                            ("capture_mode".into(), "AUTO".into()),
-                            ("waits_capture_enabled".into(), (true).to_string()),
-                        ]
-                        .into(),
-                    },
-                ),
-                continuity: culprit_model::SourceContinuity::Unverified,
-            })
-            .unwrap();
-        files.confirm_source(culprit_core::telemetry::SourceCompletion::Verified).unwrap();
-        fs::write(directory.join(".manifest.json.new"), b"injected commit failure").unwrap();
-        assert!(files.finish(0).is_err());
-        let manifest: serde_json::Value =
-            serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
-        assert_eq!(manifest["status"]["state"], "incomplete");
-    }
-    #[test]
-    fn sealed_files_alone_cannot_promote_source_completeness() {
-        let temporary = tempfile::TempDir::new().unwrap();
-        let directory = temporary.path().join("observation");
-        let mut files = ObservationFiles::create(
-            &directory,
-            request(),
-            CaptureIdentity { observation_id: durable_fs::random_id().unwrap(), revision: None },
-            None,
-        )
-        .unwrap();
-        for index in 0..files.manifest.files.len() {
-            files.seal(index).unwrap();
-        }
-        let manifest = files.finish(0).unwrap();
-        assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::SourceChanged));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
-            assert_eq!(fs::metadata(directory.join("manifest.json")).unwrap().permissions().mode() & 0o777, 0o600);
-        }
-    }
 }

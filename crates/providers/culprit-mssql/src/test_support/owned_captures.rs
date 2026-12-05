@@ -1,6 +1,6 @@
 //! Provider-only adapter over the one shared native-fixture canonical capture owner.
 use crate::conn::Pool;
-use culprit_collector::{analytical::test_support::native_capture, capture::SourceFactory};
+use culprit_collector_host::{analytical::test_support::native_capture, capture::SourceFactory};
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
@@ -13,7 +13,15 @@ struct Factory {
     capture: CaptureIdentity,
 }
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let source = crate::telemetry::source(self.pool.clone(), request, "127.0.0.1".into(), self.port)?;
         Ok(if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans) {
@@ -56,7 +64,7 @@ impl OwnedCaptures {
         &mut self,
         selection: CollectionSelection,
         cancellation: &CollectionCancellation,
-        factory: &dyn SourceFactory,
+        factory: &dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>,
     ) -> Result<Captured> {
         self.capture_owned(selection, CollectionSubject::Database, cancellation, Some(factory)).await
     }
@@ -65,7 +73,7 @@ impl OwnedCaptures {
         selection: CollectionSelection,
         subject: CollectionSubject,
         cancellation: &CollectionCancellation,
-        factory: &dyn SourceFactory,
+        factory: &dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>,
     ) -> Result<Captured> {
         self.capture_owned(selection, subject, cancellation, Some(factory)).await
     }
@@ -74,7 +82,7 @@ impl OwnedCaptures {
         selection: CollectionSelection,
         subject: CollectionSubject,
         cancellation: &CollectionCancellation,
-        factory: Option<&dyn SourceFactory>,
+        factory: Option<&dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>>,
     ) -> Result<Captured> {
         Box::pin(async {
             let provisional = CollectionRequest { subject, selection, budget: CollectionBudget::default() };
@@ -99,11 +107,19 @@ impl OwnedCaptures {
     }
 }
 struct SelectedFactory<'a> {
-    selected: Option<&'a dyn SourceFactory>,
+    selected: Option<&'a dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>>,
     default: Factory,
 }
 #[async_trait::async_trait]
-impl SourceFactory for SelectedFactory<'_> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for SelectedFactory<'_> {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         match self.selected {
             Some(factory) => factory.open(request).await,

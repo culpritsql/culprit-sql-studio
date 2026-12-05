@@ -1,0 +1,40 @@
+[package]
+name = "culprit-collector-host"
+description = "Workspace bindings for native collection and durable recovery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+test-support = ["culprit-collector/test-support", "culprit-core/test-support"]
+
+[dependencies]
+culprit-admission.workspace = true
+culprit-auth.workspace = true
+culprit-collector.workspace = true
+culprit-core.workspace = true
+culprit-evidence.workspace = true
+culprit-model.workspace = true
+culprit-protocol.workspace = true
+culprit-read.workspace = true
+culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false, features = ["native-profile"] }
+async-trait.workspace = true
+chrono.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+culprit-collector = { workspace = true, features = ["test-support"] }
+culprit-core = { workspace = true, features = ["test-support"] }
+culprit-evidence = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }

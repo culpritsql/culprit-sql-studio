@@ -1,9 +1,9 @@
 //! The sole destination selection point. Secret references are resolved only when a sink is opened.
 use super::config::TargetConfig;
 use culprit_auth::CredentialResolver;
-use culprit_collector::analytical::sink::AnalyticalSink;
-use culprit_collector::delivery::driver::DeliveryPolicy;
-use culprit_collector::delivery::recovery::RecoveryStore;
+use culprit_collector_host::analytical::sink::AnalyticalSink;
+use culprit_collector_host::delivery::driver::DeliveryPolicy;
+use culprit_collector_host::delivery::recovery::RecoveryStore;
 use culprit_core::Result;
 use culprit_core::evidence::NativePublicationDomain;
 use culprit_core::evidence::NativeRange;

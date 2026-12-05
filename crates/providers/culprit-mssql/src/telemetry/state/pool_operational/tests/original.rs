@@ -1,7 +1,7 @@
 //! The real canonical writer/reopen path, over the same scripted NativeRead. This is not native cost qualification.
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector::{
+use culprit_collector_host::{
     capture::{self, SourceFactory},
     outbox::{CompletedCaptureBudget, Outbox},
 };
@@ -9,7 +9,15 @@ use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Mutex;
 struct Factory(Mutex<Option<StateSource<FakeRead>>>);
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let source = self.0.lock().map_err(|_| invalid_data())?.take().ok_or_else(invalid_data)?;
         if source.request != *request {
@@ -127,7 +135,12 @@ async fn capture_source(source: StateSource<FakeRead>) -> (tempfile::TempDir, Ou
     let request = source.request.clone();
     let factory = Factory(Mutex::new(Some(source)));
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(
+        culprit_collector_host::capture::test_capture_admission(),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let cancellation = CollectionCancellation::default();
     let mut lease = outbox.reserve("pool-anchor", &request).await.unwrap();
     let identity = lease.identity().clone();

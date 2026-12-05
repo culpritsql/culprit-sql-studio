@@ -297,7 +297,7 @@ fn cli_error_documents_add_only_the_rule_to_a_located_error() {
 #[test]
 fn service_text_and_json_show_the_storage_code_without_private_detail() {
     let path = std::env::current_exe().unwrap().join("private-service-directory-canary");
-    let error = culprit_collector::outbox::Outbox::create(
+    let error = culprit_collector_host::outbox::Outbox::create(
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         &path,
         Default::default(),

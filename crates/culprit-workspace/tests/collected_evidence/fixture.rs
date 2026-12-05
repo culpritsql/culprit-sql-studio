@@ -1,6 +1,6 @@
 //! The actual recovery, encoding, immutable-index, publication and typed-reader path over a local warehouse stand-in.
 use async_trait::async_trait;
-use culprit_collector::analytical::encoding::BatchEncoder;
+use culprit_collector_host::analytical::encoding::BatchEncoder;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::test_support::Blobs;

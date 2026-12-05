@@ -7,7 +7,7 @@ use super::{
     CollectorConfig, Workspace,
     config::{CollectionKey, collection_key},
 };
-use culprit_collector::{
+use culprit_collector_host::{
     fleet::{FleetCaptureOutcome, FleetSourceAdmission},
     outbox::Outbox,
 };
@@ -185,7 +185,7 @@ impl Assignments {
     pub async fn restore(
         &self,
         outbox: &mut Outbox,
-        recovery: &culprit_collector::delivery::object_store::ObjectRecoveryStore,
+        recovery: &culprit_collector_host::delivery::object_store::ObjectRecoveryStore,
         cancellation: &CollectionCancellation,
     ) -> Result<()> {
         for feed in self.feeds.values() {
@@ -251,7 +251,7 @@ impl BoundFeed {
         admission: &FleetSourceAdmission,
         source_work: &mut SourceWorkState,
         authority: Option<crate::connection::CaptureRoutePublication>,
-    ) -> Result<culprit_collector::capture::CaptureResult> {
+    ) -> Result<culprit_collector_host::capture::CaptureResult> {
         admission.window.check_start()?;
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
@@ -260,7 +260,8 @@ impl BoundFeed {
             return Err(CollectionStop::SourceChanged.error());
         }
         let previous = outbox.file_feed_position(&self.id).await?;
-        let route = culprit_collector::outbox::CaptureRoute { id: &self.connection_id, generation: &self.generation };
+        let route =
+            culprit_collector_host::outbox::CaptureRoute { id: &self.connection_id, generation: &self.generation };
         let lease = outbox.reserve_saved(connection, request, route).await?;
         let limits = limits(&request.budget);
         let window = admission.window;

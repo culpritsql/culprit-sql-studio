@@ -1,12 +1,15 @@
 fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
-    crate::LocalCaptureRoute { id, generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
+    crate::LocalCaptureRoute {
+        id,
+        generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+    }
 }
 use super::*;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
 };
-use culprit_collector::analytical::test_support::LocalCaptureFixture;
-use culprit_collector::outbox::CompletedCaptureBudget;
+use culprit_collector_host::analytical::test_support::LocalCaptureFixture;
+use culprit_collector_host::outbox::CompletedCaptureBudget;
 use culprit_core::engine_ids;
 use culprit_core::evidence::test_support::query_wait_fragment_evidence;
 use culprit_core::{ResolvedSnapshot, Roster, SourceState, limits::OperationGuard, telemetry::*};

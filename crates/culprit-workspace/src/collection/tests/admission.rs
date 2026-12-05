@@ -1,7 +1,7 @@
 use super::*;
 use crate::{NewConnection, ProviderRegistration};
 use culprit_auth::{AuthenticationInput, DatabaseAuthentication, DatabaseCredential};
-use culprit_collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
+use culprit_collector_host::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
 use culprit_core::Secret;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
@@ -384,7 +384,7 @@ async fn a_mutated_saved_route_or_expired_start_fails_before_ssh_authentication_
     let error = workspace.connection_service().provider_admitted("pilot", &original).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     let expired = admitted(&workspace);
-    tokio::time::advance(culprit_collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
+    tokio::time::advance(culprit_collector_host::capture::SOURCE_ADMISSION_START_WINDOW).await;
     let error = workspace.connection_service().provider_admitted("pilot", &expired).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
@@ -458,7 +458,7 @@ async fn authentication_that_outlives_the_reserved_start_never_reaches_the_lazy_
     let provider = connections.provider_admitted("pilot", &admission);
     tokio::pin!(provider);
     tokio::select! { biased; _ = &mut provider => panic!("authentication must still own its gated future"), _ = state.entered.notified() => {} }
-    tokio::time::advance(culprit_collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
+    tokio::time::advance(culprit_collector_host::capture::SOURCE_ADMISSION_START_WINDOW).await;
     let error = provider.await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(state.authentication.load(Ordering::SeqCst), 1);
@@ -525,7 +525,7 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
         tokio::select! { biased; _ = &mut capture => panic!("capture must reach the controlled authentication boundary"), _ = state.entered.notified() => {} }
         // Filesystem setup has completed. Pause only now, so real blocking I/O cannot advance this test's clock to the start deadline.
         tokio::time::pause();
-        tokio::time::advance(culprit_collector::capture::SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1))
+        tokio::time::advance(culprit_collector_host::capture::SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1))
             .await;
         let outcome = capture.await;
         assert_eq!(

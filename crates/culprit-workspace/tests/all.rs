@@ -8,6 +8,8 @@ use culprit_workspace::plan_io;
 
 mod observed;
 
+mod collector_diagnostics_native;
+
 #[cfg(feature = "adapter-conformance")]
 mod adapter_conformance;
 #[cfg(feature = "collector")]
@@ -18,6 +20,8 @@ mod collection;
 mod collector_fleet_onboarding;
 #[cfg(feature = "collector")]
 mod collector_outbox_capture;
+#[cfg(feature = "collector")]
+mod collector_outbox_file_custody;
 #[cfg(feature = "collector")]
 mod collector_outbox_manifest;
 #[cfg(feature = "adapter-conformance")]

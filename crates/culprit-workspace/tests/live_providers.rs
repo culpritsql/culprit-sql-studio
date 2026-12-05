@@ -548,7 +548,7 @@ async fn sqlite_telemetry_survives_outbox_restart_and_analytical_projection() {
 
 #[cfg(feature = "collector")]
 async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::evidence::Envelope;
     use culprit_core::{AuthKind, telemetry::*};
     use culprit_evidence::analytical::catalog::LogicalCatalog;
@@ -618,7 +618,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         drop(outbox);
         outbox = Outbox::open(workspace.shared_roster(), &path).unwrap();
         if matches!(selection, CollectionSelection::Activity { focus: None }) {
-            use culprit_collector::diagnostics::{DiagnosticPolicies, drain_pending};
+            use culprit_collector_host::diagnostics::{DiagnosticPolicies, drain_pending};
             assert_eq!(manifest.files.len(), 1);
             assert_eq!(manifest.files[0].stream, TelemetryStream::ActivityObservations);
             let policies =

@@ -21,10 +21,22 @@ pub struct PreparedRange<D: RangeDomain> {
     pub(crate) directory: PathBuf,
 }
 impl<D: RangeDomain> PreparedRange<D> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn for_fixture(manifest: TypedRangeManifest<D>, directory: PathBuf) -> Self {
+        Self { manifest: Arc::new(manifest), directory }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn fixture_directory(&self) -> &Path {
+        &self.directory
+    }
+
     pub fn manifest(&self) -> &TypedRangeManifest<D> {
         &self.manifest
     }
-    pub(crate) fn from_validated<F>(
+    pub fn from_validated<F>(
         directory: &Path,
         manifest: &CaptureFileManifest<F>,
         contract: Contract,
@@ -50,7 +62,7 @@ impl<D: RangeDomain> PreparedRange<D> {
             .take(128 * 1024 + 1)
             .read_to_end(&mut native_manifest_bytes)
             .map_err(|io| io_failure(locate_error!(DeliveryProblem::Storage.error()), &io))?;
-        let recorded = serde_json::from_slice::<crate::outbox::saved_binding::ManifestRead<CaptureFileManifest<F>>>(
+        let recorded = serde_json::from_slice::<crate::capture_binding::ManifestRead<CaptureFileManifest<F>>>(
             &native_manifest_bytes,
         )
         .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
@@ -139,7 +151,7 @@ impl<D: RangeDomain> PreparedRange<D> {
         value.validate()?;
         Ok(Self { manifest: Arc::new(value), directory: directory.into() })
     }
-    pub(crate) fn batch_path(&self, batch: &BatchManifest) -> PathBuf {
+    pub fn batch_path(&self, batch: &BatchManifest) -> PathBuf {
         self.directory.join(batch.stream.file_name())
     }
 }

@@ -96,7 +96,7 @@ impl CaptureRoutePublication {
 }
 
 #[cfg(feature = "collector")]
-impl culprit_collector::outbox::CapturePublication for CaptureRoutePublication {
+impl culprit_collector_host::outbox::CapturePublication for CaptureRoutePublication {
     fn publish<T>(self, capture: impl FnOnce() -> Result<T>) -> Result<T> {
         let _current = self.routes.lock_current(&self.route)?;
         capture()

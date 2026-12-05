@@ -1,7 +1,7 @@
 //! Eventual production admission and existing collector/manifest owner; no fake verifier or native workload.
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector::{
+use culprit_collector_host::{
     capture::{self, SourceFactory},
     outbox::Outbox,
 };
@@ -14,7 +14,15 @@ struct Factory {
     admission: SourceProfileAdmission,
 }
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.provider.telemetry_source_for_safety(request, &self.admission)
     }
@@ -72,7 +80,12 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
     let request = request();
     let factory = Factory { provider: owned().await, admission: admission(&request, Arc::new(AtomicBool::new(true))) };
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(
+        culprit_collector_host::capture::test_capture_admission(),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let mut lease = outbox.reserve("owned-global-settings", &request).await.unwrap();
     let capture = lease.identity().clone();
     let output = lease.directory().to_owned();

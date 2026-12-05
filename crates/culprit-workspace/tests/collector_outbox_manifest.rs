@@ -1,4 +1,4 @@
-use culprit_collector::{
+use culprit_collector_host::{
     analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase, fixture_capture_route},
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup, InspectedCaptureManifest, Outbox},
 };

@@ -1,7 +1,7 @@
 //! Scripted native lifecycle only; owned provider fixtures separately establish live compatibility.
 use culprit_admission::SourceGate;
-use culprit_collector::capture::{CaptureAdmission, SourceFactory, collect};
-use culprit_collector::outbox::{CapturePublication, Outbox};
+use culprit_collector_host::capture::{CaptureAdmission, SourceFactory, collect};
+use culprit_collector_host::outbox::{CapturePublication, Outbox};
 use culprit_core::evidence::test_support;
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::telemetry::protocol::ArchiveOutbox;
@@ -42,15 +42,15 @@ impl Reader {
         self.script.calls.lock().unwrap().push(name);
     }
 }
-fn fixture_admission() -> Arc<dyn CaptureAdmission> {
+fn fixture_admission() -> Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
     Arc::new(culprit_portable_roster::builtin_roster())
 }
 
 struct ScriptFactory(Arc<Script>);
 
 #[async_trait::async_trait]
-impl SourceFactory for ScriptFactory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn CaptureAdmission> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ScriptFactory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
         fixture_admission()
     }
 

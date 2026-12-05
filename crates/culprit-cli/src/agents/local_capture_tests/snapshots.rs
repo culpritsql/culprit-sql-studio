@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector::analytical::test_support::local_snapshot_evidence_cases;
+use culprit_collector_host::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_core::evidence::test_support::DatabasePropertiesCase;
 use culprit_core::evidence::test_support::PerformanceCounterCase;
 use culprit_core::evidence::test_support::compilation_definition_evidence_cases;

@@ -10,16 +10,13 @@ publish.workspace = true
 doctest = false
 
 [features]
-test-support = ["culprit-core/test-support"]
+test-support = []
 
 [dependencies]
 culprit-admission.workspace = true
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-read.workspace = true
-# Authenticated capture envelopes and native evidence are still assembled by Core.
-culprit-core.workspace = true
 culprit-model.workspace = true
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
 async-trait.workspace = true
@@ -34,6 +31,5 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util"] }
 
 [dev-dependencies]
-culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

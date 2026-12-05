@@ -1,6 +1,6 @@
 //! Standard policy resolves the selected native declarations into the existing fleet, without source work.
 use super::*;
-use culprit_collector::fleet::{FleetBackend, FleetCaptureOutcome, FleetSourceAdmission, minimum_collection_slot};
+use culprit_collector_host::fleet::{FleetBackend, FleetCaptureOutcome, FleetSourceAdmission, minimum_collection_slot};
 use std::collections::{BTreeMap, BTreeSet};
 
 const STANDARD_PERIOD_SECONDS: u32 = 300;

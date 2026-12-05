@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
+use culprit_collector_host::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 use culprit_core::{HistoricalSourceOverhead, RecordedSourceAcquisition, limits::OperationGuard};
 use culprit_workspace::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,

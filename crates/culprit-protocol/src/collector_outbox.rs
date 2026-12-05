@@ -1,5 +1,7 @@
 //! Source-owned prerequisite references used to inherit a local capture binding.
-use crate::{CaptureFileDomain, CollectionReadFields, ReferenceCoverage, RetainedRecord, TelemetryStream};
+use crate::{
+    CaptureFileDomain, CollectionReadFields, ReferenceCoverage, RetainedRecord, SourceShutdown, TelemetryStream,
+};
 use async_trait::async_trait;
 use culprit_model::{CaptureIdentity, Result};
 
@@ -21,16 +23,21 @@ pub trait CaptureReferences<Row: RetainedRecord>: RecordReferences<Row> + Defaul
 /// The row writer retains the source's native types and chooses only its declared source streams.
 pub trait CaptureReadDomain:
     CaptureFileDomain<
-        Request: Send + 'static,
+        Request: Clone + Send + Sync + 'static,
         Investigation: Send + 'static,
         Description: Send + 'static,
         Row: Send + 'static,
         ReadMetrics: Send + 'static,
         Completion: Send + 'static,
-    > + 'static
+    > + Sized
+    + 'static
 {
+    type Session: CaptureSource<Self> + ?Sized;
+    type Intent: Sync;
     type References: CaptureReferences<Self::Row> + Send + 'static;
 
+    fn investigation(intent: &Self::Intent, request: &Self::Request) -> Result<Self::Investigation>;
+    fn has_unconfirmed_work(metrics: &Self::ReadMetrics) -> bool;
     fn source_streams(request: &Self::Request) -> &'static [TelemetryStream];
     fn completion_verified(completion: &Self::Completion) -> bool;
 }
@@ -45,4 +52,7 @@ pub trait CaptureSource<D: CaptureReadDomain>: Send {
         cursor: Option<&str>,
     ) -> Result<CollectionReadFields<D::Row, String>>;
     async fn finish(&mut self) -> Result<D::Completion>;
+    async fn close(&mut self) -> SourceShutdown;
+    fn read_metrics(&self) -> Option<D::ReadMetrics>;
+    fn query_count(&self) -> u32;
 }

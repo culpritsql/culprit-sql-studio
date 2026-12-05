@@ -1,6 +1,6 @@
 use super::*;
-use culprit_collector::analytical::test_support::LocalCaptureFixture;
-use culprit_collector::outbox::CompletedCaptureBudget;
+use culprit_collector_host::analytical::test_support::LocalCaptureFixture;
+use culprit_collector_host::outbox::CompletedCaptureBudget;
 use culprit_core::evidence::test_support::PoolSettingsCase;
 use culprit_core::evidence::test_support::pool_settings_evidence;
 use culprit_core::limits::OperationGuard;
@@ -22,7 +22,7 @@ async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
         .analyze(LocalCaptureRequest {
             route: Some(culprit_workspace::LocalCaptureRoute {
                 id: "local-evidence",
-                generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+                generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
             }),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,

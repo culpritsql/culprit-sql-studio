@@ -2,7 +2,7 @@
 use super::native_support::{archive, history, synthesis};
 use super::*;
 use crate::{NewConnection, secrets::Memory};
-use culprit_collector::{fleet::FleetJournal, outbox::DiagnosticInput};
+use culprit_collector_host::{fleet::FleetJournal, outbox::DiagnosticInput};
 use culprit_core::{AuthKind, Environment};
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use std::{path::Path, sync::Arc, time::Duration};
@@ -135,7 +135,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
         }
     }
     assert!(
-        started.elapsed() >= Duration::from_secs(culprit_collector::fleet::MIN_RESOURCE_GAP_SECONDS.into()),
+        started.elapsed() >= Duration::from_secs(culprit_collector_host::fleet::MIN_RESOURCE_GAP_SECONDS.into()),
         "real resource cooldown cannot be advanced by fixture control time"
     );
     let original_capture = events[0].capture.clone().unwrap();

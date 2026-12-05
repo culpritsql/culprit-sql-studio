@@ -1,7 +1,7 @@
 //! Real finite client backpressure -> existing focused reader -> canonical originals -> shared Gold.
 //! This does not qualify cost, establish a network cause or identify the lock-acquiring SQL.
 use super::*;
-use culprit_collector::{
+use culprit_collector_host::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
     outbox::CompletedCaptureBudget,
@@ -24,8 +24,12 @@ use std::{future::Future, mem::size_of};
 const HISTORY_SEQUENCE: u64 = 997_000;
 struct Factory(PostgresProvider);
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

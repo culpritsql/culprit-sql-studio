@@ -222,14 +222,18 @@ pub struct FixtureRecovery {
 }
 impl FixtureRecovery {
     pub fn new(destination: &str, catalog: &dyn ProjectionCatalog) -> Result<Self> {
+        Self::with_sequence(destination, catalog, 1)
+    }
+
+    pub fn with_sequence(destination: &str, catalog: &dyn ProjectionCatalog, sequence: u32) -> Result<Self> {
         let contract = Contract::new("fixture".into(), "fixture".into(), destination.into(), catalog.digest().into())?;
         let source =
             FixtureSource { owner: EngineId::from_static("fixture-owner"), scope_id: digest(b"fixture source") };
         let capture = CaptureIdentity {
-            observation_id: "fixture".into(),
+            observation_id: if sequence == 1 { "fixture".into() } else { format!("fixture-{sequence}") },
             revision: Some(CaptureRevision {
                 outbox_id: "fixture".into(),
-                sequence: "1".into(),
+                sequence: sequence.to_string(),
                 owner_epoch: "1".into(),
             }),
         };

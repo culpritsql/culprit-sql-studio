@@ -1163,7 +1163,7 @@ impl Connections<'_> {
     pub(crate) async fn provider_admitted(
         &self,
         name: &str,
-        admission: &culprit_collector::fleet::FleetSourceAdmission,
+        admission: &culprit_collector_host::fleet::FleetSourceAdmission,
     ) -> Result<std::sync::Arc<dyn Provider>> {
         self.provider_admitted_in(name, admission, &culprit_portable_roster::builtin_roster()).await
     }
@@ -1172,7 +1172,7 @@ impl Connections<'_> {
     pub(crate) async fn provider_admitted_in(
         &self,
         name: &str,
-        admission: &culprit_collector::fleet::FleetSourceAdmission,
+        admission: &culprit_collector_host::fleet::FleetSourceAdmission,
         roster: &Roster,
     ) -> Result<std::sync::Arc<dyn Provider>> {
         admission.window.check_start()?;
@@ -1198,7 +1198,7 @@ impl Connections<'_> {
     pub(crate) async fn provider_admitted_on(
         &self,
         route: &SavedRoute,
-        admission: &culprit_collector::fleet::FleetSourceAdmission,
+        admission: &culprit_collector_host::fleet::FleetSourceAdmission,
         roster: &Roster,
     ) -> Result<std::sync::Arc<dyn Provider>> {
         admission.window.check_start()?;

@@ -1,6 +1,6 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::{Result, telemetry::*};
 use std::path::PathBuf;
 #[cfg(test)]

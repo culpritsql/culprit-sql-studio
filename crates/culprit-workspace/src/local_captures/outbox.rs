@@ -5,7 +5,7 @@ use culprit_checks::{
     page_server_reads::PageServerReadEvidence,
     query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord},
 };
-use culprit_collector::outbox::{
+use culprit_collector_host::outbox::{
     CaptureLookup, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup, CompletedQueryHistory,
     CompletedSnapshot, Outbox, OutboxDelivery, ScopedCaptureLookup,
 };
@@ -259,9 +259,9 @@ impl OutboxCaptureReader {
             }
             selection @ (LocalCaptureReadPlan::QueryRuntime | LocalCaptureReadPlan::QueryWaits) => {
                 let selection = if matches!(selection, LocalCaptureReadPlan::QueryRuntime) {
-                    culprit_collector::outbox::QueryHistoryReadKind::Runtime
+                    culprit_collector_host::outbox::QueryHistoryReadKind::Runtime
                 } else {
-                    culprit_collector::outbox::QueryHistoryReadKind::Waits
+                    culprit_collector_host::outbox::QueryHistoryReadKind::Waits
                 };
                 delivery
                     .with_completed_query_history(lookup, selection, self.budget, operation, permit, move |capture| {
@@ -372,7 +372,7 @@ impl OutboxCaptureReader {
         }
         .await;
         result.map_err(|error| {
-            if capture_scope_denied(&error) || culprit_collector::outbox::is_capture_binding_mismatch(&error) {
+            if capture_scope_denied(&error) || culprit_collector_host::outbox::is_capture_binding_mismatch(&error) {
                 denied_capture_scope(request.connection)
             } else {
                 error

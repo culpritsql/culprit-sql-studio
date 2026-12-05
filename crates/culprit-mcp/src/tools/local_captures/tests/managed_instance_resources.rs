@@ -1,6 +1,6 @@
 use super::*;
-use culprit_collector::analytical::test_support::LocalCaptureFixture;
-use culprit_collector::outbox::CompletedCaptureBudget;
+use culprit_collector_host::analytical::test_support::LocalCaptureFixture;
+use culprit_collector_host::outbox::CompletedCaptureBudget;
 use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
 use culprit_core::evidence::test_support::managed_instance_resource_case;
 use culprit_workspace::OutboxCaptureReader;
@@ -11,7 +11,7 @@ async fn selected_local_history_uses_canonical_values_and_preserves_all_three_cl
         let mut host = Host::new();
         let admitted = host.server.ws.agent_read("local-evidence").unwrap();
         let saved = admitted.local_capture_route();
-        let route = culprit_collector::outbox::CaptureRoute { id: saved.id, generation: saved.generation };
+        let route = culprit_collector_host::outbox::CaptureRoute { id: saved.id, generation: saved.generation };
         let fixture = LocalCaptureFixture::with_shutdown_on(
             source,
             rows,

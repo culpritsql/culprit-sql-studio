@@ -1,11 +1,11 @@
 //! Recovery selection is independent of warehouse selection. Native providers own configuration and authentication.
 use crate::recovery_config::RecoveryConfig;
 use culprit_auth::CredentialResolver;
-use culprit_collector::delivery::{
+use culprit_collector_host::delivery::{
     diagnostic_recovery::{load_diagnostic_checkpoint, load_diagnostic_input},
     recovery::RecoveryStore,
 };
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::{

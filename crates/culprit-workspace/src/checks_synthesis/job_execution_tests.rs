@@ -177,7 +177,7 @@ async fn denied_zero_and_partial_native_scope_keep_a_job_assessment_and_original
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn utc_and_unplaced_job_originals_seal_gold_with_zero_native_work_through_the_existing_writer() {
-    use culprit_collector::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
+    use culprit_collector_host::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
     use culprit_core::limits::OperationGuard;
     for case in [Case::TimescaleFailed, Case::AgentSummaryAndRetries] {
         let (source, rows) = test_support::job_execution_evidence(case);

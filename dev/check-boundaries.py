@@ -68,7 +68,8 @@ NOTIFICATIONS = {
     "culprit-notify-webhook",
     "culprit-notify-github",
 }
-FLEET = STORES | RECOVERY | {"culprit-collector"}
+COLLECTION_HOSTS = {"culprit-collector", "culprit-collector-host"}
+FLEET = STORES | RECOVERY | COLLECTION_HOSTS
 LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
 WASM_TARGET = "wasm32-unknown-unknown"
 WASM_STACK_BYTES = 32 * 1024 * 1024
@@ -160,10 +161,10 @@ def verify_read_features(package, features=None, *, target=None, graph=None):
 
 def default_rules():
     lower_than_synthesis = {"culprit-workspace", "culprit-warehouse", "culprit-synthesis"}
-    archive_host_forbidden = {"culprit-workspace", "culprit-collector", "culprit-querylog", "keyring", "dirs", "toml"}
+    archive_host_forbidden = COLLECTION_HOSTS | {"culprit-workspace", "culprit-querylog", "keyring", "dirs", "toml"}
     rules = {
         "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
-        "culprit-app": {"culprit-collector"} | NOTIFICATIONS,
+        "culprit-app": COLLECTION_HOSTS | NOTIFICATIONS,
         "culprit-archive-web": archive_host_forbidden | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
         "culprit-warehouse": archive_host_forbidden | {"process-wrap"} | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
         "culprit-pgwire": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
@@ -184,7 +185,7 @@ def default_rules():
                   for package in ["culprit-read", "culprit-core"]})
     rules["culprit-checks"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
     rules["culprit-auth"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
-    rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
+    rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis | {"culprit-collector-host"}
     rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth"} | lower_than_synthesis
     notify_forbidden = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
@@ -196,7 +197,7 @@ def default_rules():
 
 
 def engine_compositions():
-    read_only = {"culprit-collector"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | NOTIFICATIONS
+    read_only = COLLECTION_HOSTS | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | NOTIFICATIONS
     return [
         ("store-clickhouse,recovery-s3", {"culprit-store-adx", "culprit-blob-azure"} | NOTIFICATIONS),
         ("store-adx,recovery-azure", {"culprit-store-clickhouse", "culprit-blob-s3"} | NOTIFICATIONS),
@@ -206,7 +207,7 @@ def engine_compositions():
 
 
 def read_adapter_rules():
-    forbidden = {"culprit-collector", "culprit-workspace"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
+    forbidden = COLLECTION_HOSTS | {"culprit-workspace"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
     return {package: forbidden | ((STORES | RECOVERY) - {package}) for package in STORES | RECOVERY}
 
 
@@ -1294,6 +1295,7 @@ def collector_journal_spans(relative, code):
             ("CAPTURE_JOURNAL_FILENAME", "journal.sqlite3"),
             ("DELIVERY_JOURNAL_FILENAME", "delivery.sqlite3"),
             ("RECOVERY_JOURNAL_FILENAME", "recovery.sqlite3"),
+            ("FILE_SINK_JOURNAL_FILENAME", "warehouse.sqlite3"),
             ("SCHEDULE_JOURNAL_FILENAME", "schedule.sqlite3"),
         ):
             spans.extend(

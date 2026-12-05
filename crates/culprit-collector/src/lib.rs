@@ -1,24 +1,26 @@
 //! Source-independent telemetry capture and durable delivery. Credential selection belongs to the embedding runtime; capture receives authenticated sources.
 mod admission;
-mod blocking_state;
+#[doc(hidden)]
+pub mod blocking_state;
 pub mod capture;
-mod collection_files;
-mod failure;
-mod journal_open;
-mod quarantine;
+pub mod capture_binding;
+#[doc(hidden)]
+pub mod collection_files;
+#[doc(hidden)]
+pub mod failure;
+#[doc(hidden)]
+pub mod journal_open;
+#[doc(hidden)]
+pub mod quarantine;
 use culprit_admission::durable_fs;
-pub mod outbox;
-mod record_file;
-mod record_verification;
+#[doc(hidden)]
+pub mod record_file;
 
 pub mod delivery;
 pub mod diagnostics;
-pub mod fleet;
 pub mod health;
 pub mod service;
-pub mod synthesis;
+pub mod synthesis_health;
 
 pub mod analytical;
 pub mod lifecycle;
-
-pub mod verified_original;

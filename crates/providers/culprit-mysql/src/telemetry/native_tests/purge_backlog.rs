@@ -30,8 +30,12 @@ async fn a_pinned_read_view_grows_undo_history_past_the_configured_purge_lag_tar
         budget: CollectionBudget::default(),
     };
     let dir = tempfile::tempdir().unwrap();
-    let mut outbox =
-        culprit_collector::outbox::Outbox::create(&dir.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = culprit_collector_host::outbox::Outbox::create(
+        culprit_collector_host::capture::test_capture_admission(),
+        &dir.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     reader.query_drop("/* culprit */ START TRANSACTION WITH CONSISTENT SNAPSHOT").await.unwrap();
     let before = capture::acquire(&mut outbox, fixture(), request.clone(), "purge-history").await;
     for _ in 0..80 {

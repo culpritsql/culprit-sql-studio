@@ -1,28 +1,33 @@
 use super::*;
-use culprit_core::telemetry::*;
-pub(crate) fn health() -> CollectorHealth {
-    CollectorHealth::new(
-        &FleetInventory {
-            targets: vec![FleetTarget {
-                id: "private-connection-canary".into(),
-                subject: culprit_core::telemetry::CollectionSubject::Database,
-                connection: "private-connection-canary".into(),
-                shard: "alpha".into(),
-                admission_group: "pool".into(),
-                schedules: vec![FleetSchedule {
-                    id: "private-schedule-canary".into(),
-                    every_seconds: 60,
-                    jitter_seconds: 0,
-                    collection: ScheduledCollection::Activity { policy: ActivityPolicy::default() },
-                    budget: CollectionBudget::default(),
-                }],
-            }],
-        },
-        "alpha",
-    )
-    .unwrap()
+use culprit_protocol::{
+    FleetHealthSchedule, OutboxLimits, OutboxStatus,
+    collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
+};
+
+struct Inventory;
+impl FleetHealthInventory for Inventory {
+    fn visit_health_schedules(
+        &self,
+        shard: &str,
+        _: bool,
+        visit: &mut dyn FnMut(FleetHealthSchedule<'_>) -> Result<()>,
+    ) -> Result<()> {
+        assert_eq!(shard, "alpha");
+        visit(FleetHealthSchedule {
+            target: "private-connection-canary",
+            connection: "private-connection-canary",
+            schedule: "private-schedule-canary",
+            every_seconds: 60,
+            jitter_seconds: 0,
+            timeout_ms: culprit_protocol::CollectionBudget::default().total_timeout_ms,
+        })
+    }
 }
-pub(super) fn status(debts: u32) -> OutboxStatus {
+
+pub fn health() -> CollectorHealth {
+    CollectorHealth::new(&Inventory, "alpha").unwrap()
+}
+pub fn status(debts: u32) -> OutboxStatus {
     OutboxStatus {
         outbox_id: "fixture".into(),
         limits: OutboxLimits::default(),
@@ -339,23 +344,7 @@ fn standard_enrollment_health_keeps_the_existing_successful_schedule_and_gap_cou
         gaps: vec![],
         omitted_gaps: 0,
     };
-    let inventory = FleetInventory {
-        targets: vec![FleetTarget {
-            id: "private-connection-canary".into(),
-            connection: "private-connection-canary".into(),
-            subject: CollectionSubject::Database,
-            shard: "alpha".into(),
-            admission_group: "pool".into(),
-            schedules: vec![FleetSchedule {
-                id: "private-schedule-canary".into(),
-                every_seconds: 60,
-                jitter_seconds: 0,
-                collection: ScheduledCollection::Activity { policy: ActivityPolicy::default() },
-                budget: Default::default(),
-            }],
-        }],
-    };
-    health.enrollment(Some(&inventory), "alpha", &summary).unwrap();
+    health.enrollment(Some(&Inventory), "alpha", &summary).unwrap();
     health.initialized().unwrap();
     health.outbox(&status(0)).unwrap();
     health.collection(&event(CollectionStatus::Complete)).unwrap();

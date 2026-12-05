@@ -1,6 +1,6 @@
 use super::test_support::{Blobs, Queries, Recovery, Reply};
 use async_trait::async_trait;
-use culprit_collector::delivery::sink::*;
+use culprit_collector_host::delivery::sink::*;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::NativeRange;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;

@@ -21,8 +21,8 @@ pub(crate) fn event_grid_sink(
     blobs: std::sync::Arc<Blobs>,
     query: std::sync::Arc<dyn QueryTransport>,
     scratch: &std::path::Path,
-) -> Result<culprit_collector::analytical::sink::AnalyticalSink<culprit_core::evidence::NativeRange>> {
-    culprit_collector::analytical::sink::AnalyticalSink::new(
+) -> Result<culprit_collector_host::analytical::sink::AnalyticalSink<culprit_core::evidence::NativeRange>> {
+    culprit_collector_host::analytical::sink::AnalyticalSink::new(
         contract,
         recovery,
         std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(blobs.clone())),
