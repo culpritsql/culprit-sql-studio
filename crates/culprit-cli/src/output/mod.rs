@@ -19,7 +19,7 @@ use culprit_core::{
     format, t,
 };
 use culprit_model::{disclosure::SqlDisclosure, presentation::section::markdown_text_block};
-use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate, section_presentation::ReportSections};
+use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate, presentation::sections::ReportSections};
 use serde_json::{Value, json};
 
 use culprit_core::analysis::QueryOrder;
@@ -601,10 +601,6 @@ impl Out {
         println!("{}", self.paint(DIM, &t!("cli.scan.saved", path = path.display().to_string())));
     }
 
-    pub fn analyzed(&self, report: &Report) {
-        self.findings(report, Severity::Low);
-    }
-
     pub fn lint_sql(&self, report: &Report, batches: &[(Option<String>, String, Vec<Finding>)]) {
         if self.format == Format::Sarif {
             let refs: Vec<(Option<&str>, Option<&str>, &[Finding])> =
@@ -650,19 +646,13 @@ impl Out {
         }
     }
 
-    pub fn findings(&self, report: &Report, min: Severity) {
-        let roster = culprit_portable_roster::builtin_roster();
-        let published =
-            culprit_workspace::resolve_report(report, &roster).and_then(|report| disclosure::report(&report));
-        let report = match published {
-            Ok(report) => report,
-            Err(error) => return self.error(&error),
-        };
-        self.findings_published(&report, min);
+    pub fn findings(&self, report: &culprit_core::ResolvedReport<'_>, min: Severity) -> culprit_core::Result<()> {
+        self.findings_published(&disclosure::report(report)?, min);
+        Ok(())
     }
 
     fn findings_published(&self, report: &Report, min: Severity) {
-        let list: Vec<&Finding> = report.findings.iter().filter(|f| f.severity >= min).collect();
+        let list: Vec<_> = culprit_workspace::presentation::findings::select(report, None, min).collect();
         if self.format == Format::Json {
             let filtered;
             let report = if list.len() == report.findings.len() {
@@ -677,7 +667,7 @@ impl Out {
             return self.json(&sarif::findings_sarif(&list, None, None));
         }
         if self.format == Format::Md {
-            return print!("{}", markdown_report(report));
+            return print!("{}", markdown_report_with(report, &list));
         }
         println!("{}", self.paint(BOLD, &report.summary.headline));
         println!();
@@ -743,7 +733,12 @@ impl Out {
     pub fn show_in(&self, admitted: &culprit_core::ResolvedReport<'_>, finding: &Finding) -> culprit_core::Result<()> {
         let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
         let report = admitted.wire();
-        let finding = disclosure::finding(finding, policy);
+        let mut finding = finding.clone();
+        culprit_workspace::presentation::findings::project(
+            &mut finding,
+            policy,
+            culprit_workspace::presentation::findings::FixSql::ReportGrammar,
+        );
         let brief = format!(
             "{} · {}
 {}",
@@ -1008,6 +1003,10 @@ pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_
 }
 
 pub(super) fn markdown_report(report: &Report) -> String {
+    markdown_report_with(report, &report.findings.iter().collect::<Vec<_>>())
+}
+
+fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
     let s = &report.snapshot;
     let mut out = format!(
         "# {}\n\n{}\n\n**{}**\n\n",
@@ -1020,7 +1019,7 @@ pub(super) fn markdown_report(report: &Report) -> String {
         ),
         report.summary.headline
     );
-    let (active, stopped): (Vec<&Finding>, Vec<&Finding>) = report.findings.iter().partition(|f| f.is_actionable());
+    let (active, stopped): (Vec<&Finding>, Vec<&Finding>) = findings.iter().copied().partition(|f| f.is_actionable());
     let table = |out: &mut String, list: &[&Finding], from: usize| {
         out.push_str(&format!(
             "| # | {} | {} | {} | {} |\n|---|---|---|---|---|\n",

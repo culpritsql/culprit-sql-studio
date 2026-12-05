@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    match culprit_workspace::waits_presentation::performance_counters(report) {
+    match culprit_workspace::presentation::waits::performance_counters(report) {
         Ok(Some(views)) => response["performance_counters"] = Value::Array(views.iter().map(value).collect()),
         Ok(None) => {}
         Err(reason) => response["performance_counters_unavailable"] = json!(reason),

@@ -1,12 +1,12 @@
 //! A compact projection of the canonical shared view, never a second cache reader or native-owner join.
 use culprit_core::{CompletedSpillEntry, CompletedSpillReference, Report, Result, SourceOutcome, telemetry::*};
-use culprit_workspace::waits_presentation::{self, CompletedSpillsUnavailable};
+use culprit_workspace::presentation::waits::{self, CompletedSpillsUnavailable};
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    let view = match waits_presentation::completed_spills(report) {
+    let view = match waits::completed_spills(report) {
         Ok(Some(view)) => view,
         Ok(None) => return,
         Err(gap) => {
@@ -15,7 +15,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
         }
     };
     let Ok(entries) = view.entries.iter().take(ENTRY_LIMIT).map(point).collect::<Result<Vec<_>>>() else {
-        if let Some(gap) = waits_presentation::completed_spills_unavailable(report) {
+        if let Some(gap) = waits::completed_spills_unavailable(report) {
             unavailable(response, gap);
         }
         return;

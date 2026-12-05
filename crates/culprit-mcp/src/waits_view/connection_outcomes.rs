@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 8;
 
 pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
-    match culprit_workspace::waits_presentation::connection_outcomes(report) {
+    match culprit_workspace::presentation::waits::connection_outcomes(report) {
         Ok(None) => {}
         Err(reason) => response["connection_outcomes_unavailable"] = json!(reason),
         Ok(Some(explained)) => {

@@ -3,7 +3,7 @@ use culprit_core::{Report, WaitCounterReport};
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    match culprit_workspace::waits_presentation::wait_counters(report) {
+    match culprit_workspace::presentation::waits::wait_counters(report) {
         Ok(Some(view)) => response["wait_counters"] = value(view),
         Ok(None) => {}
         Err(reason) => response["wait_counters_unavailable"] = json!(reason),

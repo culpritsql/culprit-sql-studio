@@ -2,6 +2,7 @@
 
 use culprit_core::{Finding, Report, ResolvedReport, Result};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_workspace::presentation::findings::{self, FixSql};
 
 pub(super) fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     let policy = SqlDisclosure::redacted(source.snapshot().engine().grammar());
@@ -23,7 +24,7 @@ pub(super) fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         index.filter = index.filter.as_deref().map(|sql| policy.sql(sql).into_owned());
     }
     for finding in &mut report.findings {
-        project_finding(finding, policy);
+        findings::project(finding, policy, FixSql::ReportGrammar);
     }
     for section in report.sections.iter_mut().flatten() {
         section.header.withhold_database_identity();
@@ -45,35 +46,6 @@ pub(super) fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         }
     }
     Ok(report)
-}
-
-pub(super) fn finding(source: &Finding, policy: SqlDisclosure) -> Finding {
-    let mut projected = source.clone();
-    project_finding(&mut projected, policy);
-    projected
-}
-
-fn project_finding(finding: &mut Finding, policy: SqlDisclosure) {
-    finding.title = policy.opaque(&finding.title).into();
-    finding.summary = policy.opaque(&finding.summary).into();
-    finding.impact.label = policy.opaque(&finding.impact.label).into();
-    finding.facts.statement = None;
-    finding.facts.statement_grant = None;
-    for metric in &mut finding.metrics {
-        metric.label = policy.opaque(&metric.label).into();
-        metric.text = metric.text.as_deref().map(|text| policy.opaque(text).into());
-    }
-    for query in &mut finding.queries {
-        query.note = query.note.as_deref().map(|text| policy.opaque(text).into());
-    }
-    if let Some(fix) = &mut finding.fix {
-        fix.summary = policy.opaque(&fix.summary).into();
-        fix.sql = fix.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-        fix.cost = fix.cost.as_deref().map(|text| policy.opaque(text).into());
-    }
-    for text in finding.base.verify.iter_mut().chain(&mut finding.base.caveats) {
-        *text = policy.opaque(text).into();
-    }
 }
 
 pub(super) fn drift(source: &culprit_core::Drift) -> Result<culprit_core::Drift> {

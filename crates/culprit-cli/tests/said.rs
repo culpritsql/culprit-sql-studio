@@ -477,6 +477,13 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
         culprit_core::source_id::SUSPECT_PAGES,
         culprit_core::message!("view.suspect_pages.invalid"),
     );
+    if let Some(pressure) = &mut snapshot.pressure {
+        pressure.native.connection_outcomes = None;
+    }
+    snapshot.record_unavailable_evidence(
+        culprit_core::source_id::SESSIONS,
+        culprit_core::message!("view.connection_outcomes.invalid"),
+    );
     let (source, records) = mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed);
     let observations = records
         .into_iter()
@@ -501,6 +508,10 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     let mcp: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
     assert_ne!(reply.is_error, Some(true), "{mcp}");
 
+    assert_eq!(cli["connection_outcomes_unavailable"], culprit_core::t!("view.connection_outcomes.invalid"));
+    assert_eq!(mcp["connection_outcomes_unavailable"], cli["connection_outcomes_unavailable"]);
+    assert!(cli.get("connection_outcomes").is_none());
+    assert!(mcp.get("connection_outcomes").is_none());
     assert_eq!(mcp["sections"], cli["sections"]);
     let history =
         cli["sections"].as_array().unwrap().iter().find(|section| section["header"]["id"] == "suspect_pages").unwrap();

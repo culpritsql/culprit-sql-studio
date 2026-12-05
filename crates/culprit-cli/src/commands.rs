@@ -62,7 +62,7 @@ pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8
 pub(super) fn findings(ws: &Workspace, args: FindingsArgs, out: &Out) -> Result<u8> {
     let report = load(ws, &args.connection, args.report.as_ref())?;
     let min: Severity = args.min_severity.map(Into::into).unwrap_or(Severity::Low);
-    out.findings(&report, min);
+    out.findings(&culprit_workspace::resolve_report(&report, ws.roster())?, min)?;
     Ok(0)
 }
 
@@ -174,7 +174,7 @@ pub(super) fn analyze(ws: &Workspace, file: PathBuf, connection: Option<String>,
     if let Some(name) = connection {
         report.snapshot.connection = name;
     }
-    out.analyzed(&report);
+    out.findings(&culprit_workspace::resolve_report(&report, ws.roster())?, Severity::Low)?;
     Ok(0)
 }
 

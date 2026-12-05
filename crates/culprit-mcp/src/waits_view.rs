@@ -6,8 +6,8 @@ use culprit_core::Report;
 use culprit_core::{FileIo, Signal, SnapshotDraft, WaitSample, WaitsReport, format};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_workspace::{
-    section_presentation::ReportSections,
-    waits_presentation::{self, WaitDetail},
+    presentation::sections::ReportSections,
+    presentation::waits::{self, WaitDetail},
 };
 use serde_json::{Value, json};
 
@@ -248,7 +248,7 @@ pub fn report_in(
     if let Some(activity) = activity {
         response["activity"] = activity;
     }
-    for detail in waits_presentation::details(admitted) {
+    for detail in waits::details(admitted) {
         let key = detail.key();
         match detail {
             WaitDetail::Compilation(compilation) => {

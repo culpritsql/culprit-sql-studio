@@ -75,8 +75,7 @@ pub fn findings(
     limit: usize,
     policy: SqlDisclosure,
 ) -> Value {
-    let matching: Vec<&Finding> =
-        report.findings.iter().filter(|f| category.is_none_or(|c| f.category == c) && f.severity >= min).collect();
+    let matching: Vec<&Finding> = culprit_workspace::presentation::findings::select(report, category, min).collect();
     let shown: Vec<Value> = matching
         .iter()
         .take(limit)
