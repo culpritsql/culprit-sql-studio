@@ -9,7 +9,6 @@ use crate::operations::INNODB_METRICS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum InnodbWait {
@@ -79,7 +78,6 @@ impl InnodbWaitEpoch {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct InnodbWaitReading {
@@ -90,7 +88,6 @@ pub struct InnodbWaitReading {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct InnodbWaitInterval {

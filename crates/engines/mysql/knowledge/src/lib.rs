@@ -4,6 +4,9 @@
 pub use culprit_mysql_portable::ID;
 use culprit_protocol::CollectionStop;
 
+#[cfg(test)]
+mod bindings;
+
 pub mod activity;
 pub mod catalog;
 pub mod checks;

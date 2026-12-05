@@ -135,7 +135,6 @@ LocalResourceReadScope.ts LockWait.ts LogRateGovernanceReason.ts LoggedFailure.t
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceCommand.ts MaintenanceDirection.ts
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MaintenanceProgressSnapshot.ts MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
-ManagedInstanceResourceField.ts ManagedInstanceResourceInterval.ts ManagedInstanceResourceReport.ts
 MappedPageTarget.ts MariadbGaleraMetadata.ts MariadbGaleraPoint.ts MeasurementValue.ts MemoryClerkEntry.ts
 MemoryClerkField.ts MemoryClerkReport.ts MemoryFailureJsonDocument.ts MemoryFailureJsonQualification.ts
 MemoryFailureSnapshot.ts MemoryGrantAdmission.ts MemoryLimit.ts MemoryParticipantExplanation.ts
@@ -151,7 +150,7 @@ MssqlAgentSession.ts MssqlAgentStep.ts MssqlAgentVisibility.ts MssqlAnswer.ts Ms
 MssqlAzureSqlBackup.ts MssqlBackupFlags.ts MssqlBackupHistoryObservation.ts MssqlBackupHistoryProfile.ts
 MssqlBackupHistoryScope.ts MssqlBackupLsns.ts MssqlBackupRecord.ts MssqlBackupSoftware.ts MssqlBackupType.ts
 MssqlBlockingSessionPoint.ts MssqlCacheEntryMemory.ts MssqlCachedDefinition.ts MssqlCachedPayload.ts
-MssqlCaptureAnalysis.ts MssqlCatalogAvailability.ts MssqlCatalogObject.ts MssqlCdcData.ts MssqlCdcError.ts
+MssqlCaptureAnalysis.ts MssqlCatalogObject.ts MssqlCdcData.ts MssqlCdcError.ts
 MssqlCdcObservation.ts MssqlCdcPermission.ts MssqlCdcScanSession.ts MssqlCdcStatus.ts
 MssqlChangeFeedAvailability.ts MssqlChangeFeedData.ts MssqlChangeFeedError.ts MssqlChangeFeedObservation.ts
 MssqlChangeFeedScanSession.ts MssqlCheckConstraint.ts MssqlCleanupHorizon.ts MssqlCleanupTransaction.ts
@@ -170,8 +169,7 @@ MssqlIndexConfiguration.ts MssqlIndexCounter.ts MssqlIndexExt.ts MssqlIndexIdent
 MssqlIndexParentKind.ts MssqlIndexSnapshot.ts MssqlIndexUsage.ts MssqlIndexUsageCounters.ts
 MssqlIndexedViewCatalog.ts MssqlInstanceMemoryPoint.ts MssqlInstanceResourceObservation.ts
 MssqlInstanceSchedulerPoint.ts MssqlIoWaitPoint.ts MssqlLockTransaction.ts
-MssqlManagedInstanceResourceHistory.ts MssqlManagedInstanceResourceLayout.ts
-MssqlManagedInstanceResourceSample.ts MssqlMissingIndexSnapshot.ts MssqlModuleParameters.ts MssqlMsdbBackup.ts
+MssqlMissingIndexSnapshot.ts MssqlModuleParameters.ts MssqlMsdbBackup.ts
 MssqlNumaNodeKind.ts MssqlObjectLockAvailability.ts MssqlObjectLockBlocker.ts MssqlObjectLockMode.ts
 MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts MssqlOperatorThreadCounters.ts
 MssqlOperatorThreadProfile.ts MssqlOutOfMemoryObservation.ts MssqlPageTaskHolder.ts MssqlPageTaskHolderPoint.ts

@@ -131,8 +131,8 @@ WRITERS = {
     "yugabyte": ("culprit-yugabyte-portable", ("export_bindings_",)),
     "clickhouse": ("culprit-clickhouse-portable", ("export_bindings_",)),
     "postgres": ("culprit-postgres-portable", ("export_bindings_",)),
-    "mssql-knowledge": ("culprit-mssql", ("export_bindings_mssqlhyperscalereplica", "export_bindings_mssqlreplicationscope")),
-    "mysql-knowledge": ("culprit-mysql-knowledge", ("export_bindings_innodb",)),
+    "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations",)),
+    "mysql-knowledge": ("culprit-mysql-knowledge", ("bindings::export_engine_declarations",)),
     "sqlite-knowledge": ("culprit-sqlite-knowledge", ("export_bindings_",)),
     "core": ("culprit-core", ("export_bindings_", "export_source_catalog", "export_clickhouse_observation_sources")),
     "core-replies": ("culprit-core", ("export_composed_reply_types",)),
@@ -144,12 +144,12 @@ OWNER_ENV = {
     "model": "CULPRIT_MODEL_EXPORT_DIR",
     "protocol": "CULPRIT_PROTOCOL_EXPORT_DIR",
     "roster": "CULPRIT_ROSTER_EXPORT_DIR",
+    "mssql-knowledge": "CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR",
+    "mysql-knowledge": "CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR",
 }
 RECURSIVE_REFERENCES = {
     "core": {"core-replies", "model", "plans", "protocol", "roster", "sqlite-knowledge", "mssql-knowledge", "mysql-knowledge", *NATIVE_PLAN},
-    "mysql-knowledge": {"model", "protocol"},
     "sqlite-knowledge": {"model"},
-    "mssql-knowledge": {"model", "protocol"},
     **{owner: {"model", "roster"} for owner in NATIVE_PLAN},
 }
 
@@ -163,7 +163,11 @@ def binding_owners():
         raise ValueError(f"{manifest}: repeated file")
     return {
         "core": frozenset(names),
-        "mssql-knowledge": frozenset({"MssqlHyperscaleReplica.ts", "MssqlReplicationScope.ts"}),
+        "mssql-knowledge": frozenset(name + ".ts" for name in """
+            ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
+            MssqlCatalogAvailability MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
+            MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
+        """.split()),
         "mysql-knowledge": frozenset({"InnodbPurgeBacklog.ts", "InnodbPurgeReading.ts", "InnodbWait.ts", "InnodbWaitInterval.ts", "InnodbWaitReading.ts"}),
         "sqlite-knowledge": frozenset({"SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,
