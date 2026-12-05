@@ -42,6 +42,10 @@ pub enum MssqlDataset {
     CachedDefinitions,
 }
 impl MssqlDataset {
+    pub fn admits_incident_original(self) -> bool {
+        matches!(self, Self::MemoryFailures | Self::TaskSpace)
+    }
+
     pub fn streams(self) -> &'static [TelemetryStream] {
         match self {
             Self::WaitCounters => &[TelemetryStream::WaitCounterSamples],

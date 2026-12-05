@@ -68,7 +68,7 @@ pub(super) fn narrowed_later_fix(
                 table = table,
                 kept = kept,
                 returned = returned,
-                condition = super::super::plan_warnings::truncate(condition, 140)
+                condition = culprit_model::format::text_excerpt(condition, 140)
             );
             or_rewrite_fix(snapshot, engine, plan, condition, opening)
         }
@@ -77,7 +77,7 @@ pub(super) fn narrowed_later_fix(
             table = table,
             kept = kept,
             returned = returned,
-            condition = super::super::plan_warnings::truncate(condition, 140)
+            condition = culprit_model::format::text_excerpt(condition, 140)
         )),
         Narrowing::Unseen => {
             advice(t!("check.heavy_query.rewrite.narrowed_unseen", table = table, kept = kept, returned = returned))
@@ -191,7 +191,7 @@ pub(crate) fn late_filter_rewrite_in(
                 let opening = t!(
                     "check.heavy_query.rewrite.before_or",
                     table = table,
-                    condition = super::super::plan_warnings::truncate(condition, 140)
+                    condition = culprit_model::format::text_excerpt(condition, 140)
                 );
                 or_rewrite_fix(snapshot, engine, plan, condition, opening)
             }

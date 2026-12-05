@@ -5,7 +5,7 @@ use culprit_check_kit::{
     plan_warnings::{NativeWarning, NativeWarnings, WarningAuthority},
 };
 use culprit_model::{
-    Fix, MetricKey, Unit,
+    Fix, MetricKey,
     catalog::{StatisticsInfo, TableStat},
     finding::Confidence,
     format, key,
@@ -262,7 +262,7 @@ fn conversion_summary(c: &Conversion) -> String {
             Some(expression) => t!(
                 "check.plan_warnings.summary.convert_expression",
                 column = column,
-                expression = truncate(expression, 140)
+                expression = format::text_excerpt(expression, 140)
             ),
             None => t!("check.plan_warnings.summary.convert", column = column),
         },
@@ -271,9 +271,9 @@ fn conversion_summary(c: &Conversion) -> String {
     let unicode = c.target.as_deref().is_some_and(|t| t.to_ascii_lowercase().starts_with("nvarchar"));
     summary.extend(match &c.parameters {
         Some(p) if p.to_ascii_lowercase().contains("nvarchar") => {
-            Some(t!("check.plan_warnings.summary.parameters_unicode", parameters = truncate(p, 120)))
+            Some(t!("check.plan_warnings.summary.parameters_unicode", parameters = format::text_excerpt(p, 120)))
         }
-        Some(p) => Some(t!("check.plan_warnings.summary.parameters", parameters = truncate(p, 120))),
+        Some(p) => Some(t!("check.plan_warnings.summary.parameters", parameters = format::text_excerpt(p, 120))),
         None if unicode => Some(t!("check.plan_warnings.summary.unicode")),
         None => None,
     });
@@ -364,11 +364,4 @@ fn statistics_now_said(taken_at: &str, now: &StatisticsNow) -> String {
         (None, None) => None,
     });
     clauses.join(" ")
-}
-
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_owned();
-    }
-    s.chars().take(max).collect::<String>() + "…"
 }

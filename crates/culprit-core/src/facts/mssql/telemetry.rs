@@ -935,7 +935,10 @@ impl MssqlFact {
             Self::MssqlCdc(point) => point.fits_source(source),
             Self::MssqlChangeFeed(point) => point.fits_source(source),
             Self::MssqlBackupHistory(point) => backup_history_point_fits_source(point, source),
-            Self::ConfiguredLogRateLimits(point) => point.fits_source(source),
+            Self::ConfiguredLogRateLimits(point) => {
+                source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
+                    && source.snapshot_read_context().is_ok_and(|context| point.matches_context(&context))
+            }
             Self::HyperscaleLogComponent(point) => crate::telemetry::component_fits_source(point, source),
             Self::DatabaseProperties(point) => point.fits_source(source),
             Self::MssqlDatabaseFile(point) => point.fits_source(source),

@@ -11,9 +11,7 @@ mod answers;
 pub use answers::PostgresAnswer;
 
 mod prerequisite;
-pub(super) use answers::complete_question;
 pub use prerequisite::PostgresPrerequisite;
-pub(super) use prerequisite::{nominate, nominate_followup};
 
 /// Connects the native question to the checked diagnostic originals and stage transitions.
 pub(super) trait PostgresQuestionReceipts {
