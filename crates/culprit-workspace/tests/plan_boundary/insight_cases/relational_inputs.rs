@@ -122,7 +122,15 @@ fn native_temporary_and_function_inputs_never_receive_persistent_object_statisti
 
 #[test]
 fn a_native_function_is_not_a_dropped_table_when_the_call_stops_running() {
-    let tables = [CatalogTable { schema: "dbo".into(), name: "orders".into(), indexes: vec![] }];
+    let tables = [CatalogTable {
+        schema: "dbo".into(),
+        name: "orders".into(),
+        indexes: vec![culprit_core::PlanIndexColumns {
+            name: "ix_orders_id".into(),
+            columns: vec!["id".into()],
+            hash_columns: None,
+        }],
+    }];
     let input = RelationalInput { kind: Kind::TableValuedFunction, provenance: Provenance::NativePlan };
     let mut plan = input_plan(Some(input), 100.0, 10_000.0);
     crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.object = Some("dbo.input_rows".into()));

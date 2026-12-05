@@ -266,9 +266,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     query.text = format!("SELECT * FROM orders WHERE token = '{CANARY}' AND enabled = TRUE");
     query.parameters = Some(CANARY.into());
     let query_id = query.id.clone();
-    let finding = &mut report.findings[0];
-    finding.title = format!("Finding quotes {CANARY}");
-    let finding_id = finding.id.clone();
+    let finding_id = report.findings[0].id.clone();
     let table = {
         let column = &mut report.snapshot.columns[0];
         column.default = Some(format!("'{CANARY}'"));
@@ -308,11 +306,13 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                         })
                         .collect::<Vec<_>>()
                 };
-                assert!(full.to_string().contains(CANARY));
                 assert_eq!(facts(&limited), facts(&full));
+                assert!(full["findings"].as_array().unwrap().iter().any(|finding| finding["title"] != "…"));
+                assert!(limited["findings"].as_array().unwrap().iter().all(|finding| finding["title"] == "…"));
             }
             "finding" => {
-                assert!(full.to_string().contains(CANARY));
+                assert_ne!(full["title"], "…");
+                assert_eq!(limited["title"], "…");
                 for key in ["id", "severity", "confidence", "category", "query_ids"] {
                     assert_eq!(limited[key], full[key]);
                 }

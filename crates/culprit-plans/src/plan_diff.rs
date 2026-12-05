@@ -186,7 +186,9 @@ fn hypothetical_index_verification<F: NativePlanFacts>(
     let mut used_virtual_indexes = Vec::new();
     if !virtual_indexes.is_empty() {
         for vi in &virtual_indexes {
-            let chosen = hyp_indexes.iter().any(|idx| same_index_name(idx, vi));
+            let qualified = culprit_model::sql::identifier_parts(vi);
+            let name = qualified.as_ref().and_then(|parts| parts.last()).map_or(vi.as_str(), String::as_str);
+            let chosen = hyp_indexes.iter().any(|idx| same_index_name(idx, name));
             if chosen && !used_virtual_indexes.iter().any(|u: &String| same_index_name(u, vi)) {
                 used_virtual_indexes.push(vi.clone());
             }

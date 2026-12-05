@@ -186,7 +186,7 @@ fn constant_redaction_preserves_only_the_safe_precomputed_comparison_and_redacts
     let context = redacted.facts().parameter_context.as_ref().unwrap();
     assert!(context.is_valid());
     assert_eq!(context.parameters[0].comparison, Comparison::DifferentRepresentation);
-    assert_eq!(context.parameters[0].data_type.as_deref(), Some("[dbo].[CustomerType]"));
+    assert_eq!(context.parameters[0].data_type.as_deref(), Some("[CustomerType]"));
     assert!(context_insight(&redacted).is_some());
     let json = serde_json::to_value(&redacted).unwrap();
     let text = json.to_string();

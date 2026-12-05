@@ -182,18 +182,26 @@ pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 ) -> std::result::Result<PlanWire<F>, PlanReadError> {
     check_input_size(text)?;
     let cleaned = clean(text);
-    let probe = prepare(text, &cleaned, original_input)?;
+    let probe = prepare(text, &cleaned, original_input).or_else(|error| {
+        // The general JSON probe can hit its recursion limit before it recognizes a saved envelope.
+        // Confirm its current wire shape with the bounded reader before reporting its import limit.
+        let document = cleaned.trim();
+        if document.starts_with('{') && WireShape::structure(document.as_bytes(), WireDepth::Saved, false).is_ok() {
+            WireShape::structure(document.as_bytes(), WireDepth::Import, false)?;
+        }
+        Err(error)
+    })?;
     if probe.text.is_empty() {
         return Err(Error::invalid(t!("engine.plans.empty")).into());
     }
-    let mut plan = match selected(&probe, source, scope)? {
+    let (mut plan, imported_native) = match selected(&probe, source, scope)? {
         Some(Selected::Saved(wire)) => {
             scope.check_expected(wire.engine_id(), source.expected())?;
             let owner = scope.registration(wire.engine_id())?;
             observe(PlanReadStep::Codec, owner.policy);
             let mut plan = wire.decode_in::<F>(&scope, source.expected())?;
             renumber_saved_plan(&mut plan)?;
-            plan
+            (plan, false)
         }
         Some(Selected::Native(owner, registration)) => {
             scope.check_expected(owner.id, source.expected())?;
@@ -208,7 +216,7 @@ pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
                 return Err(unreadable(registration, culprit_model::plan::too_deep()).into());
             }
             parsed.plan.raw = Some(probe.block.into());
-            PlanWire::from_parts(parsed.plan, parsed.native)?
+            (PlanWire::from_parts(parsed.plan, parsed.native)?, true)
         }
         None => {
             let unsupported_format =
@@ -217,7 +225,19 @@ pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
         }
     };
     finalize(&mut plan, scope, &mut observe)?;
-    if !can_reopen_in(&plan, scope)? {
+    scope.admit_value(&plan)?;
+    let bytes = match plan.encode_wire() {
+        Err(full) if imported_native && plan.raw.is_some() => {
+            // Text within the import limit can exceed the wire limit once embedded as a JSON string.
+            plan.edit_portable(|plan| {
+                plan.raw = None;
+                Ok(())
+            })?;
+            plan.encode_wire().map_err(|_| full)?
+        }
+        encoded => encoded?,
+    };
+    if !reopens_in(&plan, scope, &bytes) {
         return Err(Error::invalid(t!("engine.plans.number_too_large")).into());
     }
     Ok(plan)
@@ -310,7 +330,15 @@ pub fn can_reopen_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 ) -> Result<bool> {
     scope.admit_value(plan)?;
     let bytes = plan.encode_wire()?;
-    Ok(PlanWire::<F>::decode_wire(&bytes, &scope, Some(plan.engine_id())).is_ok())
+    Ok(reopens_in(plan, scope, &bytes))
+}
+
+fn reopens_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    plan: &PlanWire<F>,
+    scope: PlanScope<'_, F, E>,
+    bytes: &[u8],
+) -> bool {
+    PlanWire::<F>::decode_wire(bytes, &scope, Some(plan.engine_id())).is_ok()
 }
 
 pub fn compare_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
