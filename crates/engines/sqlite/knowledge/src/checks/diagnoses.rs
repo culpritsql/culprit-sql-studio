@@ -36,7 +36,7 @@ static LOG_ERRORS: LazyLock<CheckDecl> = LazyLock::new(|| {
 
 fn declaration(id: &str, category: Category, slot: DashboardSignalSlot) -> CheckDecl {
     let mut check = CheckDecl::new(CheckId::parse(id).expect("registered check id"), category);
-    check.applicability = Applicability::Engines(&[crate::ID]);
+    check.applicability = Applicability::Engines(super::APPLICABLE_ENGINES);
     check.dashboard_slot = Some(slot);
     check
 }
