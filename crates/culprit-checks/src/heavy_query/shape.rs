@@ -59,7 +59,7 @@ fn locking_clause(squeezed: &str) -> Option<&'static str> {
 }
 
 /// Whether squeezed text calls `function` (written with its opening parenthesis), as a whole name.
-fn calls(squeezed: &str, function: &str) -> bool {
+pub(super) fn calls(squeezed: &str, function: &str) -> bool {
     squeezed.match_indices(function).any(|(at, _)| {
         squeezed[..at].chars().next_back().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
     })

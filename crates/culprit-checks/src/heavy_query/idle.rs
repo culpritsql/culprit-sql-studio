@@ -411,7 +411,7 @@ pub fn idle_time<P, C, V, W: ExaminedWait, T>(
         let top = q
             .waits
             .iter()
-            .filter(|w| wait_class(w) != Some(WaitClass::Cpu))
+            .filter(|w| wait_class(*w) != Some(WaitClass::Cpu))
             .filter_map(|w| {
                 let ms = w
                     .duration_ms()
