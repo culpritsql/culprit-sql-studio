@@ -12,6 +12,7 @@ use std::sync::{
 pub(crate) const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
 pub(crate) const FORK: &str = "30000000-0000-0000-0000-000000000003";
 pub(crate) const PHYSICAL: &str = "40000000-0000-0000-0000-000000000004";
+const FILE: &str = "50000000-0000-0000-0000-000000000005";
 pub(crate) fn platform(edition: i64, at: &str) -> Rec {
     replace(&platform_row(), &[("edition", Val::Int(edition)), ("observed_at", Val::Text(at.into()))])
 }
@@ -21,6 +22,7 @@ pub(crate) fn local(edition: i64, at: &str) -> Rec {
         &[
             ("database_guid", Val::Text(DATABASE.into())),
             ("recovery_fork_guid", Val::Text(FORK.into())),
+            ("database_file_guid", Val::Text(FILE.into())),
             ("observed_at", Val::Text(at.into())),
         ],
     )

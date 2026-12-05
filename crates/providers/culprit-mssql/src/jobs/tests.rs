@@ -57,7 +57,7 @@ async fn scan_and_snapshot_share_one_bounded_native_reader_with_independent_inst
 async fn azure_sql_never_dispatches_msdb_and_express_retains_a_truthful_not_applicable_profile() {
     let azure =
         replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)]);
-    let logical = crate::query_store::window_sql::tests::azure_row();
+    let logical = crate::backup_history::tests::azure_authority();
     let mut io =
         FakeRead::new(vec![Ok(vec![azure.clone()]), Ok(vec![logical.clone()]), Ok(vec![logical]), Ok(vec![azure])]);
     let read = capture(

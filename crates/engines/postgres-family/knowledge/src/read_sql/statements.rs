@@ -27,6 +27,9 @@ fn invalid() -> culprit_model::Error {
 pub fn identity(row: &impl NativeRow) -> Result<StatementIdentity> {
     let required = |field| row.value(field).flatten().filter(|value| !value.is_empty()).ok_or_else(invalid);
     let oid = |field| required(field)?.parse::<u32>().map_err(|_| invalid());
+    let query_id_text = required("queryid")?;
+    let query_id =
+        query_id_text.parse::<i64>().ok().filter(|value| value.to_string() == query_id_text).ok_or_else(invalid)?;
     let top_level = row
         .value("toplevel")
         .map(|value| match value {
@@ -35,12 +38,7 @@ pub fn identity(row: &impl NativeRow) -> Result<StatementIdentity> {
             _ => Err(invalid()),
         })
         .transpose()?;
-    Ok(StatementIdentity {
-        database_oid: oid("dbid")?,
-        user_oid: oid("userid")?,
-        query_id: required("queryid")?.parse().map_err(|_| invalid())?,
-        top_level,
-    })
+    Ok(StatementIdentity { database_oid: oid("dbid")?, user_oid: oid("userid")?, query_id, top_level })
 }
 
 pub fn definition(row: &impl NativeRow, identity: StatementIdentity, alias: &str) -> Result<StatementDefinition> {
