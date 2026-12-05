@@ -22,37 +22,8 @@ fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MeasurementValue {
-    /// Decimal wire encoding preserves integers above JavaScript's exact range.
-    Integer(String),
-    /// Some engines expose cumulative execution time as a fractional native number.
-    Real(f64),
-}
-impl MeasurementValue {
-    pub fn integer(&self) -> Option<u64> {
-        match self {
-            Self::Integer(value) => value.parse().ok(),
-            Self::Real(_) => None,
-        }
-    }
+pub use culprit_model::native_counters::MeasurementValue;
 
-    pub fn exact_real(&self) -> Option<f64> {
-        match self {
-            Self::Integer(value) => {
-                value.parse::<u64>().ok().filter(|value| *value <= (1u64 << 53)).map(|value| value as f64)
-            }
-            Self::Real(value) => (value.is_finite() && *value >= 0.0).then_some(*value),
-        }
-    }
-
-    pub(super) fn is_valid(&self) -> bool {
-        match self {
-            Self::Integer(value) => valid_counter(value),
-            Self::Real(value) => value.is_finite() && *value >= 0.0,
-        }
-    }
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(tag = "kind", content = "name", rename_all = "kebab-case")]
 #[ts(export)]

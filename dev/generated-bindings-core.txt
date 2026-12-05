@@ -68,8 +68,8 @@ ConnectionOutcomeAvailability.ts ConnectionOutcomeEntry.ts ConnectionOutcomeMetr
 ConnectionOutcomeMetricKind.ts ConnectionOutcomeObservation.ts
 ConnectionOutcomeReference.ts ConnectionOutcomeReport.ts ConnectionOutcomeSnapshot.ts ConnectionReview.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ConnectionSpec.ts ContentionBaseline.ts CountBaseline.ts
-CounterNature.ts CounterRatioEntry.ts CounterRatioGap.ts CounterRatioIssue.ts CounterRatioKind.ts
-CounterRatioReport.ts CounterRatioSupport.ts CurrentExecutionPrerequisite.ts
+CounterRatioEntry.ts
+CounterRatioReport.ts CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileEvidence.ts CurrentExecutionProfileReport.ts
 CurrentRequestWorkEntry.ts CurrentRequestWorkProfile.ts CurrentRequestWorkReport.ts
 CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts
@@ -125,7 +125,7 @@ LocalResourceReadScope.ts LockWait.ts LogRateGovernanceReason.ts LoggedFailure.t
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirection.ts
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MaintenanceProgressSnapshot.ts MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
-MappedPageTarget.ts MeasurementValue.ts MemoryClerkEntry.ts
+MappedPageTarget.ts MemoryClerkEntry.ts
 MemoryClerkField.ts MemoryClerkReport.ts
 MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
 MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts
@@ -153,14 +153,12 @@ MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts Ms
 MssqlOperatorThreadProfile.ts MssqlPageTaskHolder.ts MssqlPageTaskHolderPoint.ts
 MssqlPageTaskIdentity.ts MssqlPageTaskWait.ts MssqlPageWriteAccess.ts MssqlPageWritePlanProof.ts
 MssqlParallelExchangeWait.ts MssqlParameterContextProof.ts
-MssqlPoolCurrentAuthority.ts
-MssqlPoolCurrentPoint.ts MssqlPoolNativeAuthority.ts MssqlPoolNativeLimitation.ts MssqlPoolNativeMember.ts
-MssqlPoolNativeScope.ts MssqlPoolOperationalRead.ts MssqlPoolSettingsMembership.ts MssqlPoolSettingsPoint.ts
+MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts MssqlQueryCompilation.ts
 MssqlReadableResourceHistory.ts MssqlReadableResourceLimitation.ts MssqlReadableSecondaryRecoveryPoint.ts
 MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts MssqlRelationalInputBinding.ts MssqlRelationalInputProof.ts
-MssqlReplicaDatabaseProgress.ts MssqlResourceGovernorCounterContext.ts
-MssqlResourceGovernorCounterKind.ts MssqlResourceReplicaRole.ts MssqlRetainedPlanDefinition.ts
+MssqlReplicaDatabaseProgress.ts
+MssqlResourceReplicaRole.ts MssqlRetainedPlanDefinition.ts
 MssqlSelectedWorkerPoint.ts MssqlSessionContext.ts MssqlSessionReadInterval.ts MssqlSessionReadPoint.ts
 MssqlSessionReadWork.ts MssqlSessionTimeTokens.ts
 MssqlStoredTempdbDataLimits.ts
@@ -172,8 +170,8 @@ MysqlFact.ts
 MysqlPrerequisite.ts
 MysqlQuestion.ts
 NamedRule.ts NativeBlockingOwnerContext.ts
-NativeCatalogCounters.ts NativeCatalogDefinition.ts NativeCounterRatio.ts NativeCounterSample.ts
-NativeCounterSet.ts NativeDefinitionReference.ts NativeLockEvidence.ts NativeLogAnalysis.ts
+NativeCatalogCounters.ts NativeCatalogDefinition.ts
+NativeDefinitionReference.ts NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts NativeMeasurementKey.ts
 NativeReadOwnerBinding.ts NativeReadSettlement.ts NativeReadWorkIssue.ts NativeReadWorkState.ts
 NativeRecordIdentity.ts NativeRelationLockEdge.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
@@ -202,7 +200,7 @@ PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterObservation.ts
 PageWaitWriterRequest.ts PageWriteOperation.ts PageWriterRelation.ts PageWriterTargetState.ts
 PagedCaptureHeader.ts PagedSnapshotDescription.ts ParallelOperatorContext.ts ParallelOperatorContextGap.ts
 ParallelOperatorObservation.ts ParallelWorkerCounts.ts PartitionConfigurationEntry.ts
-PerformanceCounterAvailability.ts PerformanceCounterEntry.ts PerformanceCounterFamily.ts
+PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
 PerformanceCounterPopulation.ts PerformanceCounterReport.ts PipelineProvenance.ts PlanBaseline.ts
 PlanCacheUse.ts PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanSwitch.ts PlanVariant.ts
 PoolSettingField.ts PoolSettingsReport.ts PopulationSnapshots.ts PostgresAnswer.ts

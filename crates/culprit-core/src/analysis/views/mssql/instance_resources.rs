@@ -36,7 +36,7 @@ pub fn explain_source(
     let mut report = if let Some(authority) = pool {
         let snapshot =
             source.observation.snapshot().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        if observations.iter().any(|row| !authority.accepts_operational(snapshot, row)) {
+        if observations.iter().any(|row| !pool_accepts_operational(authority, snapshot, row)) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut report = unavailable();

@@ -3,7 +3,6 @@
 use super::*;
 use crate::retained_synthesis::collected_evidence::catalogs;
 mod execution_profile;
-mod performance_counters;
 use culprit_mssql_portable as portable;
 pub use culprit_mssql_portable::ID;
 pub(super) use portable::PRIMARY_PRODUCT;
@@ -360,7 +359,7 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn performance_counters(&self) -> Option<&'static crate::telemetry::PerformanceCounterProfile> {
-        Some(&performance_counters::PROFILE)
+        Some(&culprit_mssql::resources::performance::PROFILE)
     }
 
     fn client_result_output_wait_type(&self) -> Option<&'static str> {

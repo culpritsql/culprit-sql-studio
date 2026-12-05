@@ -1,5 +1,7 @@
 //! One native performance-counter read supplies exact inputs, pressure and connection-churn projections.
-use crate::read::{NativeRead, ReadError, invalid_data, optional_text, signed_integer, text};
+#[cfg(test)]
+use crate::read::optional_text;
+use crate::read::{NativeRead, ReadError, invalid_data, text};
 use culprit_core::{
     MeasurementScope, ResetMarker, Result,
     telemetry::{
@@ -12,7 +14,7 @@ mod database;
 pub(crate) use database::tests as test_support;
 mod ratios;
 mod resource_governor;
-mod row;
+use culprit_mssql_knowledge::resources::performance::{PROFILE, row};
 mod selectors;
 pub(crate) use database::read_current;
 pub(crate) use ratios::PerformanceRead;
@@ -36,7 +38,7 @@ impl Population<'_> {
             Self::Shared => specs().iter().find(|spec| spec.matches(object, name, instance)),
             Self::InstanceInvestigation => {
                 specs().iter().find(|spec| spec.matches(object, name, instance)).or_else(|| {
-                    let profile = culprit_core::native_spec(crate::native_owner()).performance_counters()?;
+                    let profile = &PROFILE;
                     profile
                         .common_field(object, name, instance)
                         .or_else(|| profile.detailed_field(object, name, instance))
@@ -46,7 +48,7 @@ impl Population<'_> {
                 if instance != Some(owner.activity.database.database.as_str()) {
                     return None;
                 }
-                culprit_core::native_spec(crate::native_owner()).performance_counters()?.database_field(object, name)
+                &PROFILE.database_field(object, name)
             }
         }
     }
@@ -59,10 +61,7 @@ impl Population<'_> {
 }
 
 fn specs() -> &'static [PerformanceCounterSpec] {
-    culprit_core::native_spec(crate::native_owner())
-        .performance_counters()
-        .map(|profile| profile.fields)
-        .unwrap_or_default()
+    PROFILE.fields
 }
 fn sql() -> String {
     query(false)

@@ -306,8 +306,8 @@ impl MssqlCaptureFact for MssqlFact {
                 suspect_pages_header_is_valid(snapshot) && validate_database_performance_identity(native_database)
             }
             Self::MssqlAgentJobsScope { metadata } => metadata.matches_snapshot(snapshot),
-            Self::MssqlPoolCurrentScope { authority } => authority.matches_snapshot(snapshot),
-            Self::MssqlPoolSettingsScope { membership } => membership.matches_snapshot(snapshot),
+            Self::MssqlPoolCurrentScope { authority } => pool_authority_matches_snapshot(authority, snapshot),
+            Self::MssqlPoolSettingsScope { membership } => pool_settings_match_snapshot(membership, snapshot),
             Self::MssqlReplicationScope { scope, .. } => {
                 snapshot.is_valid()
                     && snapshot.dataset == SnapshotDataset::Replication
@@ -817,7 +817,7 @@ impl MssqlCaptureFact for MssqlFact {
             )),
             Self::MssqlPoolCurrentScope { authority } => {
                 if authority.native.is_some() {
-                    Ok(Some(authority.accepts_operational(snapshot, row)))
+                    Ok(Some(pool_accepts_operational(authority, snapshot, row)))
                 } else {
                     Ok(Some(false))
                 }

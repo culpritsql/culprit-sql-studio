@@ -1,5 +1,6 @@
 //! The finite SQL Server performance-counter contract is shared by selection, decode and explanation.
-use crate::{key, telemetry::*};
+use super::*;
+use culprit_model::catalog_key as key;
 mod common;
 mod detailed;
 mod resource_governor;
@@ -14,7 +15,7 @@ const CACHE_INSTANCES: &[&str] = &[
 ];
 const TOTAL: &[&str] = &["_Total"];
 
-pub(super) static PROFILE: PerformanceCounterProfile = PerformanceCounterProfile {
+pub static PROFILE: PerformanceCounterProfile = PerformanceCounterProfile {
     native_object: "sys.dm_os_performance_counters",
     selection: PERFORMANCE_COUNTER_PROFILE,
     database_field_ids: &["log_bytes_flushed", "log_flushes", "log_flush_wait"],

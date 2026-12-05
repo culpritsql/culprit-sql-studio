@@ -29,6 +29,7 @@ pub mod index_state;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;
+pub mod native_counters;
 pub mod period;
 pub mod plan;
 pub mod plan_leaves;

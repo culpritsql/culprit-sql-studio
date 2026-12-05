@@ -46,6 +46,7 @@ NATIVE_PLAN = {
     "postgres": frozenset({"PostgresFailureKind.ts"}),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
+    MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
     CounterUnit
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
     CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec
@@ -207,6 +208,8 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
+            MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
+            PerformanceCounterFamily MssqlResourceGovernorCounterContext MssqlResourceGovernorCounterKind
             MssqlDatabaseFile StorageFileSizeBasis
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable

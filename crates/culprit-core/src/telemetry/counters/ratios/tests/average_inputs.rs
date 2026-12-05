@@ -21,7 +21,16 @@ fn point() -> NativeCounterSet {
 fn an_average_numerator_is_not_a_subset_and_a_complete_original_point_never_becomes_a_mean_or_percent() {
     let mut point = point();
     assert!(point.is_valid());
-    assert_eq!(CounterNature::from_windows_type(1_073_874_176), CounterNature::AverageNumerator);
+    assert_eq!(
+        culprit_mssql::resources::performance::PROFILE
+            .detailed_fields
+            .iter()
+            .find(|field| field.nature == CounterNature::AverageNumerator)
+            .unwrap()
+            .meaning(1_073_874_176)
+            .0,
+        CounterNature::AverageNumerator
+    );
     assert_eq!(point.ratios[0].issues(&point), [CounterRatioIssue::IntervalRequired]);
     assert!(point.ratios[0].percent(&point).is_none());
     assert_eq!(point.counters[0].value.integer(), Some(4500));

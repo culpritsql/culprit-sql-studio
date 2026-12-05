@@ -54,8 +54,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     MssqlReadableResourceHistory,
     MssqlAgentJobsMetadata,
     CacheEntryMemoryFocus,
-    MssqlPoolCurrentAuthority,
-    MssqlPoolSettingsMembership,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,

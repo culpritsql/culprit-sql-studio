@@ -62,7 +62,7 @@ pub(super) fn observation(
     }
     let Identity::ResourcePoolSettings(owner) = identity else { return Err(crate::read::invalid_data()) };
     let membership = owner.settings_membership(point);
-    if !membership.matches_target(&identity.target()) || !membership.matches_snapshot(&snapshot) {
+    if !membership.matches_target(&identity.target()) || !pool_settings_match_snapshot(&membership, &snapshot) {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(SourceObservation::engine_snapshot(

@@ -108,8 +108,8 @@ pub const FILE_CAPACITY: Source = Source {
     delivers: &[],
 };
 pub const TEMP_CAPACITY: Source = Source {
-    name: source_id::TEMP_CAPACITY,
-    reads: culprit_core::key!("provider.mssql.source.temp_capacity"),
+    name: read_sources::resources::TEMP_CAPACITY.id,
+    reads: read_sources::resources::TEMP_CAPACITY.reads,
     delivers: &[],
 };
 pub const SEQUENCE_CAPACITY: Source = Source {
@@ -215,8 +215,8 @@ pub const TEMPDB_METADATA_MEMORY: Source = Source {
     delivers: &[],
 };
 pub const MEMORY_CLERKS: Source = Source {
-    name: crate::memory_clerks::SOURCE_NAME,
-    reads: culprit_core::key!("provider.mssql.source.memory_clerks"),
+    name: read_sources::resources::MEMORY_CLERKS.id,
+    reads: read_sources::resources::MEMORY_CLERKS.reads,
     delivers: &[],
 };
 pub const MEMORY_FAILURES: Source = Source {
@@ -242,8 +242,8 @@ pub const MEMORY_NODES: Source = Source {
 };
 
 pub const SCHEDULERS: Source = Source {
-    name: source_id::SCHEDULERS,
-    reads: culprit_core::key!("provider.mssql.source.schedulers"),
+    name: read_sources::resources::SCHEDULERS.id,
+    reads: read_sources::resources::SCHEDULERS.reads,
     delivers: &[],
 };
 /// Heaps' forwarded fetches, for the index advisor.
@@ -442,8 +442,8 @@ pub const CHECK_CONSTRAINTS: Source = Source {
 };
 /// sys.dm_io_virtual_file_stats: read and write latency per file.
 pub const FILE_LATENCY: Source = Source {
-    name: source_id::FILE_LATENCY,
-    reads: culprit_core::key!("provider.mssql.source.file_latency"),
+    name: read_sources::resources::FILE_LATENCY.id,
+    reads: read_sources::resources::FILE_LATENCY.reads,
     delivers: &[],
 };
 /// Logins and connection resets, for connection churn.

@@ -1,0 +1,160 @@
+//! Current SQL Server pool-native authority, clock and observed population.
+use culprit_model::{
+    NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
+    time::{ObservationBounds, canonical_time},
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+mod observation;
+pub mod settings;
+pub use observation::*;
+
+pub const MSSQL_POOL_CURRENT_SOURCE: &str = "azure-pool-wait-counter-state";
+
+/// These native points bracket one current read; engine startup/reset and historical row ownership stay unknown.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct MssqlPoolCurrentPoint {
+    pub pool: SharedResourceIdentity,
+    pub member: NativeIdentity,
+    /// Pool-local DMV database_id; never a sys.database_service_objectives catalog ID.
+    pub database_id: u32,
+    pub database_name: String,
+    pub engine_edition: u32,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub native_tier: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub server_performance_state: Option<bool>,
+    pub database_writable: bool,
+    pub observed_at: String,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MssqlPoolScopeQualification {
+    Qualified,
+    UnqualifiedTier,
+    VisibilityUnavailable,
+}
+impl MssqlPoolCurrentPoint {
+    pub fn is_valid(&self) -> bool {
+        self.database_writable && self.is_valid_for_operational()
+    }
+    /// The independent operational profile accepts either actual known role. Wait/history policies remain primary-only.
+    pub fn is_valid_for_operational(&self) -> bool {
+        self.engine_edition == 5
+            && self.pool.is_valid()
+            && self.pool.engine == crate::ID
+            && self.pool.kind == SharedResourceKind::Pool
+            && self.pool.namespace.id == self.member.id
+            && self.pool.namespace.qualifiers.len() == 1
+            && self.pool.namespace.qualifiers.get("kind").map(String::as_str) == Some("azure-sql-logical-server")
+            && self.pool.native.qualifiers.is_empty()
+            && self.member.is_valid()
+            && self.member.qualifiers.len() == 2
+            && ["logical_database_guid", "physical_database_guid"]
+                .into_iter()
+                .all(|name| self.member.qualifiers.get(name).is_some_and(|guid| crate::authority::native_guid(guid)))
+            && self.database_id > 0
+            && self.database_id <= i32::MAX as u32
+            && !self.database_name.trim().is_empty()
+            && self.database_name.encode_utf16().count() <= 128
+            && !self.database_name.chars().any(char::is_control)
+            && self
+                .native_tier
+                .as_ref()
+                .is_none_or(|tier| !tier.trim().is_empty() && tier.len() <= 128 && !tier.chars().any(char::is_control))
+            && self.observed_at.len() <= 64
+            && canonical_time(&self.observed_at).is_ok()
+    }
+    /// Native protocol labels, never translated wording or an EngineEdition-only scope guess.
+    pub fn scope_qualification(&self) -> MssqlPoolScopeQualification {
+        if !matches!(
+            self.native_tier.as_deref(),
+            Some("General Purpose" | "Business Critical" | "Basic" | "Standard" | "Premium")
+        ) {
+            return MssqlPoolScopeQualification::UnqualifiedTier;
+        }
+        if self.server_performance_state != Some(true) {
+            return MssqlPoolScopeQualification::VisibilityUnavailable;
+        }
+        MssqlPoolScopeQualification::Qualified
+    }
+    pub fn same_membership(&self, other: &Self) -> bool {
+        self.is_valid() && other.is_valid() && self.same_operational_membership(other)
+    }
+    pub fn same_operational_membership(&self, other: &Self) -> bool {
+        self.is_valid_for_operational()
+            && other.is_valid_for_operational()
+            && self.pool == other.pool
+            && self.member == other.member
+            && self.database_id == other.database_id
+            && self.database_name == other.database_name
+            && self.engine_edition == other.engine_edition
+            && self.native_tier == other.native_tier
+            && self.server_performance_state == other.server_performance_state
+            && self.database_writable == other.database_writable
+    }
+}
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct MssqlPoolCurrentAuthority {
+    pub before: MssqlPoolCurrentPoint,
+    pub after: MssqlPoolCurrentPoint,
+    /// Present only for the explicit current operational pool profile. Wait-only reads do not acquire it.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub native: Option<Box<MssqlPoolNativeAuthority>>,
+}
+impl MssqlPoolCurrentAuthority {
+    pub fn is_valid(&self) -> bool {
+        (if self.native.is_some() {
+            self.before.same_operational_membership(&self.after)
+        } else {
+            self.before.same_membership(&self.after)
+        }) && ObservationBounds::new(&self.before.observed_at, &self.after.observed_at).is_some()
+            && (self.native.is_some() || self.before.database_writable)
+            && self.native.as_deref().is_none_or(|native| native.is_valid_for(&self.before))
+    }
+    pub fn accepts_sources(&self, sources: &[StateSourceCoverage]) -> bool {
+        if let Some(native) = &self.native {
+            return native.accepts_sources(sources);
+        }
+        sources.len() == 1
+            && sources[0].is_valid()
+            && sources[0].source == crate::read_sources::activity::WAITS.id
+            && (self.before.scope_qualification() == MssqlPoolScopeQualification::Qualified
+                || sources[0].records == 0
+                    && sources[0].state == culprit_model::SourceState::Unavailable
+                    && !sources[0].complete_scope)
+    }
+
+    pub fn matches_read(&self, sources: &[StateSourceCoverage], records: u32, from: &str, until: &str) -> bool {
+        if !self.is_valid()
+            || !self.accepts_sources(sources)
+            || ObservationBounds::new(&self.before.observed_at, from).is_none()
+            || canonical_time(&self.after.observed_at).ok() != canonical_time(until).ok()
+        {
+            return false;
+        }
+        self.native.is_some()
+            || self.before.scope_qualification() == MssqlPoolScopeQualification::Qualified
+            || records == 0
+                && sources[0].records == 0
+                && sources[0].state == culprit_model::SourceState::Unavailable
+                && !sources[0].complete_scope
+    }
+
+    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
+        self.is_valid()
+            && context.is_valid()
+            && context.partition == SourcePartition::Target
+            && context.target == CollectionTarget::Shared(self.before.pool.clone())
+            && context.database_writable == Some(self.before.database_writable)
+            && ObservationBounds::new(&self.before.observed_at, &context.observed_from).is_some()
+            && canonical_time(&self.after.observed_at).ok() == canonical_time(&context.observed_until).ok()
+    }
+}

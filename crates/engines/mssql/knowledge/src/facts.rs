@@ -6,6 +6,7 @@
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
 use crate::resources::files::MssqlDatabaseFile;
 use crate::resources::instance::MssqlInstanceResourceObservation;
+use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership};
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use crate::workload_advice::{
     QueryStoreScope,
@@ -102,8 +103,6 @@ pub enum MssqlFact<
     MssqlReadableResourceHistory,
     MssqlAgentJobsMetadata,
     CacheEntryMemoryFocus,
-    MssqlPoolCurrentAuthority,
-    MssqlPoolSettingsMembership,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
@@ -333,8 +332,6 @@ impl<
     MssqlReadableResourceHistory,
     MssqlAgentJobsMetadata,
     CacheEntryMemoryFocus,
-    MssqlPoolCurrentAuthority,
-    MssqlPoolSettingsMembership,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
@@ -386,8 +383,6 @@ impl<
         MssqlReadableResourceHistory,
         MssqlAgentJobsMetadata,
         CacheEntryMemoryFocus,
-        MssqlPoolCurrentAuthority,
-        MssqlPoolSettingsMembership,
         ActivityWaitFocusResult,
         PageTaskHolderFocus,
         PageWaitWriterFocus,

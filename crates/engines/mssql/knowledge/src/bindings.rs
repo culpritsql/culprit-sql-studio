@@ -33,6 +33,17 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::resources::pool::MssqlPoolCurrentAuthority::export(&config).unwrap();
+    crate::resources::pool::MssqlPoolCurrentPoint::export(&config).unwrap();
+    crate::resources::pool::MssqlPoolNativeMember::export(&config).unwrap();
+    crate::resources::pool::MssqlPoolNativeLimitation::export(&config).unwrap();
+    crate::resources::pool::MssqlPoolNativeScope::export(&config).unwrap();
+    crate::resources::pool::MssqlPoolNativeAuthority::export(&config).unwrap();
+    crate::resources::pool::settings::MssqlPoolSettingsMembership::export(&config).unwrap();
+    crate::resources::pool::settings::MssqlPoolSettingsPoint::export(&config).unwrap();
+    crate::resources::performance::PerformanceCounterFamily::export(&config).unwrap();
+    crate::resources::performance::MssqlResourceGovernorCounterContext::export(&config).unwrap();
+    crate::resources::performance::MssqlResourceGovernorCounterKind::export(&config).unwrap();
     crate::resources::files::MssqlDatabaseFile::export(&config).unwrap();
     crate::resources::files::StorageFileSizeBasis::export(&config).unwrap();
     crate::workload_advice::originals::NativeTuningRecommendation::export(&config).unwrap();
@@ -54,8 +65,6 @@ fn export_engine_declarations() {
     crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
     crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
     crate::facts::MssqlFact::<
-        (),
-        (),
         (),
         (),
         (),

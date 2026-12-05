@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const SOURCE_NAME: &str = culprit_core::source_id::MEMORY_CLERKS;
 pub(crate) const MIN_SQL_SERVER_MAJOR: u16 = 11;
-const NATIVE_OBJECT: &str = "sys.dm_os_memory_clerks";
+use culprit_mssql_knowledge::resources::MSSQL_MEMORY_CLERK_OBJECT as NATIVE_OBJECT;
 const MAX_CLERK_GROUPS: usize = 4096;
 const TYPE_COLUMN: &str = "type";
 const NAME_COLUMN: &str = "name";

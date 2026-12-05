@@ -117,6 +117,18 @@ pub mod activity {
 }
 
 pub mod resources {
+    pub const MEMORY_CLERKS: super::SourceDeclaration =
+        source!("memory clerks", culprit_model::catalog_key!("provider.mssql.source.memory_clerks"));
+
+    pub const SCHEDULERS: super::SourceDeclaration =
+        source!("schedulers", culprit_model::catalog_key!("provider.mssql.source.schedulers"));
+
+    pub const FILE_LATENCY: super::SourceDeclaration =
+        source!("file latency", culprit_model::catalog_key!("provider.mssql.source.file_latency"));
+
+    pub const TEMP_CAPACITY: super::SourceDeclaration =
+        source!("temp_capacity", culprit_model::catalog_key!("provider.mssql.source.temp_capacity"));
+
     pub const CHANGE_FEED_ERRORS: super::SourceDeclaration =
         source!("change feed processing errors", culprit_model::catalog_key!("view.change_feed.source.errors"));
 

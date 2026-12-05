@@ -33,7 +33,7 @@ pub(super) fn explain_source(
         if !row.is_valid() || row.source != coverage.source {
             return Err(locate_error!(invalid()));
         }
-        if pool.is_some_and(|authority| !authority.accepts_operational(snapshot, row)) {
+        if pool.is_some_and(|authority| !pool_accepts_operational(authority, snapshot, row)) {
             return Err(locate_error!(invalid()));
         }
         let crate::ObservationBody::CounterSet(sample) = &row.body else {

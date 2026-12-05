@@ -11,7 +11,7 @@ use culprit_mssql_knowledge::resources::COUNTER_COLUMNS;
 use std::collections::BTreeMap;
 
 fn query(limit: usize) -> Result<String> {
-    let profile = culprit_core::native_spec(crate::native_owner()).performance_counters().ok_or_else(invalid_data)?;
+    let profile = &PROFILE;
     let counters =
         profile.database_fields().map(|field| format!("N'{}'", field.native_name)).collect::<Vec<_>>().join(",");
     Ok(format!(
@@ -53,11 +53,7 @@ pub(crate) async fn read_current<R: NativeRead>(
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let maximum = culprit_core::native_spec(crate::native_owner())
-        .performance_counters()
-        .ok_or_else(invalid_data)?
-        .database_field_ids
-        .len();
+    let maximum = PROFILE.database_field_ids.len();
     let limit = limit.min(maximum);
     let rows = reader
         .query(&query(limit + 1)?, vec![Parameter::Integer(i64::from(owner.database_id))], limit + 1)
@@ -149,10 +145,7 @@ pub(super) fn captured(rows: &[Rec], counters: Vec<NativeCounterSample>, owner: 
             ("catalog_name_matches".into(), "1".into()),
         ]),
     };
-    culprit_core::native_spec(crate::native_owner())
-        .performance_counters()
-        .ok_or_else(invalid_data)?
-        .validate(&sample)?;
+    PROFILE.validate(&sample)?;
     Ok(PerformanceRead {
         sample,
         native_rows: rows.len(),

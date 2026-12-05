@@ -1,6 +1,6 @@
 //! Closed native scheduler descriptor and borrowed point; shared native-field admission owns representation.
 use super::*;
-pub const MSSQL_SCHEDULER_OBJECT: &str = "sys.dm_os_schedulers";
+pub use culprit_mssql::resources::MSSQL_SCHEDULER_OBJECT;
 pub const MAX_MSSQL_SCHEDULERS: usize = 4096;
 const fn spinlock(name: &'static str, unit: CounterUnit, nature: CounterNature) -> MssqlNativeField {
     MssqlNativeField {

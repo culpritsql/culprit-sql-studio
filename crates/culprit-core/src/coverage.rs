@@ -88,11 +88,11 @@ pub mod source_id {
     pub const BACKUP_HISTORY: &str = culprit_mssql::read_sources::resources::BACKUP_HISTORY.id;
     pub const CONFIGURED_LOG_RATES: &str = culprit_mssql::read_sources::resources::CONFIGURED_LOG_RATES.id;
     pub const HYPERSCALE_LOG_COMPONENTS: &str = culprit_mssql::read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id;
-    pub const MEMORY_CLERKS: &str = "memory clerks";
+    pub const MEMORY_CLERKS: &str = culprit_mssql::read_sources::resources::MEMORY_CLERKS.id;
     pub const TEMPDB_METADATA_MEMORY: &str = "tempdb metadata memory";
     pub const MEMORY_FAILURES: &str = culprit_mssql::read_sources::resources::MEMORY_FAILURES.id;
     pub const NATIVE_FAILURES: &str = "native failures";
-    pub const SCHEDULERS: &str = "schedulers";
+    pub const SCHEDULERS: &str = culprit_mssql::read_sources::resources::SCHEDULERS.id;
     pub const SHARED_MEMORY_ALLOCATIONS: &str = "shared memory allocations";
     pub const SHARED_RESOURCE_DETAILS: &str = culprit_model::Source::SHARED_RESOURCE_DETAILS.name;
     pub const CURRENT_REQUEST_MEMORY: &str = culprit_model::Source::CURRENT_REQUEST_MEMORY.name;
@@ -123,7 +123,7 @@ pub mod source_id {
     pub const FORCED_PLANS: &str = "forced plans";
     pub const QUERY_HINTS: &str = "query hints";
     pub const GRANTS: &str = "memory grants per query";
-    pub const FILE_LATENCY: &str = "file latency";
+    pub const FILE_LATENCY: &str = culprit_mssql::read_sources::resources::FILE_LATENCY.id;
     pub const SESSIONS: &str = "sessions";
     pub const CONNECTIONS: &str = "connections";
     pub const LOGINS: &str = "logins";
@@ -134,7 +134,7 @@ pub mod source_id {
 
     pub const LOG_CAPACITY: &str = "log_capacity";
     pub const FILE_CAPACITY: &str = "file_capacity";
-    pub const TEMP_CAPACITY: &str = "temp_capacity";
+    pub const TEMP_CAPACITY: &str = culprit_mssql::read_sources::resources::TEMP_CAPACITY.id;
     pub const SUSPECT_PAGES: &str = "suspect_pages";
     pub const SEQUENCE_CAPACITY: &str = "sequence_capacity";
     pub const MULTIXACTS: &str = "multixacts";
