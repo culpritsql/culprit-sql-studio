@@ -316,7 +316,7 @@ fn check_verdicts_require_their_native_amount_and_attribution() {
 
     let query = checks::LockQuery {
         id: "q".into(),
-        handle: message!("view.mysql_events.unknown"),
+        handle: culprit_check_kit::statement_handle::Handle::Query,
         total_time_ms: 1_000.0,
         lock_time_ms: 900.0,
         eligible: true,

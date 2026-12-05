@@ -126,7 +126,8 @@ impl NativeEngineSpec for Mysql {
         source: crate::ResolvedSnapshot<'a>,
         base: &'a crate::SnapshotBase,
     ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        Ok(vec![Box::new(crate::analysis::checks::mysql::cluster_health::bind(source, base))])
+        use crate::analysis::checks::mysql::{cluster_health, row_lock_waits};
+        Ok(vec![Box::new(cluster_health::bind(source, base)), Box::new(row_lock_waits::bind(source, base))])
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {

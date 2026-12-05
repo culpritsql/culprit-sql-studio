@@ -672,9 +672,10 @@ fn flag(v: Option<bool>) -> &'static str {
     }
 }
 
+#[derive(Clone)]
 pub struct LockQuery {
     pub id: String,
-    pub handle: Message,
+    pub handle: culprit_check_kit::statement_handle::Handle,
     pub total_time_ms: f64,
     pub lock_time_ms: f64,
     /// From the admitted SQL grammar/isolation decision and the source's native lock-time semantics.
@@ -691,24 +692,24 @@ pub struct LockInput<'s> {
     pub queries: &'s [LockQuery],
 }
 
-pub struct RowLockWaits<'s> {
+pub struct RowLockWaits {
     count: f64,
     total_ms: f64,
     avg_ms: f64,
     per_hour_ms: f64,
     share: Option<f64>,
-    top: Option<(&'s LockQuery, f64)>,
-    named: Option<&'s LockQuery>,
+    top: Option<LockQuery>,
+    owns_top: bool,
     severity: Severity,
 }
 
-impl RowLockWaits<'_> {
+impl RowLockWaits {
     pub fn verdict(&self) -> Severity {
         self.severity
     }
 }
 
-pub fn decide_row_lock_waits<'a>(input: &LockInput<'a>) -> Option<RowLockWaits<'a>> {
+pub fn decide_row_lock_waits(input: &LockInput<'_>) -> Option<RowLockWaits> {
     let hours = counter_hours(input.counter_hours)?;
     let waits = input.waits.filter(|v| v.is_finite() && *v >= 0.0)?;
     let total_ms = input.total_ms.filter(|v| v.is_finite() && *v >= 0.0)?;
@@ -734,28 +735,142 @@ pub fn decide_row_lock_waits<'a>(input: &LockInput<'a>) -> Option<RowLockWaits<'
     } else {
         Severity::Low
     };
-    Some(RowLockWaits { count, total_ms, avg_ms, per_hour_ms, share, top, named, severity })
+    Some(RowLockWaits {
+        count,
+        total_ms,
+        avg_ms,
+        per_hour_ms,
+        share,
+        top: top.map(|(query, _)| query.clone()),
+        owns_top: named.is_some(),
+        severity,
+    })
 }
 
-pub struct LockWording<'a> {
-    pub server_key: &'a str,
-    pub database: &'a str,
-    pub engine_name: &'a str,
-    pub uptime: &'a Message,
-    pub uptime_opening: &'a Message,
+pub struct RowLockWaitsDiagnosis {
+    declaration: CheckDecl,
+    readings: Contributed<BTreeMap<usize, f64>>,
+    handle: fn(&culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle,
 }
 
-pub fn word_row_lock_waits(wording: &LockWording<'_>, r: RowLockWaits<'_>) -> Result<Finding> {
-    let mut f = finding(
-        "row-lock-waits",
-        wording.server_key,
-        Category::Queries,
-        subject(SubjectKind::Database, wording.database),
-    )?;
+impl RowLockWaitsDiagnosis {
+    pub fn bind(
+        readings: Contributed<BTreeMap<usize, f64>>,
+        handle: fn(&culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle,
+    ) -> Self {
+        use culprit_model::resources::signal_id;
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("row-lock-waits").expect("declared check ID"), Category::Queries);
+        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+        declaration.requires = &[Requirement::Observed(|scan| {
+            scan.base().fields().pressure.as_ref().is_some_and(|p| p.signal(signal_id::ROW_LOCK_AVG).is_some())
+        })];
+        Self { declaration, readings, handle }
+    }
+}
+
+impl Diagnosis for RowLockWaitsDiagnosis {
+    type Case<'s> = RowLockFinding;
+
+    fn declaration(&self) -> &CheckDecl {
+        &self.declaration
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        use culprit_model::resources::signal_id;
+        let readings = scan.contribution(&self.readings)?;
+        let fields = scan.base().fields();
+        let Some(pressure) = &fields.pressure else { return Ok(Vec::new()) };
+        let waits = pressure.signal(signal_id::ROW_LOCK_WAITS);
+        let workload = fields.workload.as_ref();
+        let queries = readings
+            .iter()
+            .map(|(position, lock_time_ms)| {
+                let query = workload
+                    .and_then(|w| w.queries.get(*position))
+                    .ok_or(culprit_model::EngineRefusal::InvalidSource)?;
+                Ok(LockQuery {
+                    id: query.id.clone(),
+                    handle: (self.handle)(query),
+                    total_time_ms: query.total_time_ms,
+                    lock_time_ms: *lock_time_ms,
+                    eligible: true,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let Some(waits) = decide_row_lock_waits(&LockInput {
+            counter_hours: pressure.uptime_hours,
+            waits: waits.map(|s| s.value),
+            waits_are_per_hour: waits.is_some_and(|s| s.unit == culprit_model::resources::SignalUnit::PerHour),
+            total_ms: pressure.signal(signal_id::ROW_LOCK_TIME).map(|s| s.value),
+            avg_ms: pressure.signal(signal_id::ROW_LOCK_AVG).map(|s| s.value),
+            workload_hours: workload.and_then(culprit_model::workload::Workload::measurement_hours),
+            workload_ms: workload.map(|w| w.total_time_ms),
+            queries: &queries,
+        }) else {
+            return Ok(Vec::new());
+        };
+        let refs = waits
+            .top
+            .as_ref()
+            .filter(|_| waits.owns_top)
+            .map(|q| QueryRef { id: q.id.clone(), plan_node: None, note: None })
+            .into_iter()
+            .collect();
+        let number = culprit_check_kit::workload_finding::number;
+        let profile = scan.engine().spec();
+        let product = profile.product(&scan.server().product).map_or_else(|| profile.label(), |p| p.label);
+        Ok(vec![Decision {
+            subject_key: "server".into(),
+            subject: subject(SubjectKind::Database, &scan.server().database),
+            evidence: Evidence {
+                metrics: vec![
+                    number(catalog_key!("check.row_lock_waits.metric.waits"), waits.count, Unit::Count),
+                    number(catalog_key!("check.row_lock_waits.metric.time"), waits.total_ms, Unit::Ms),
+                    number(catalog_key!("check.row_lock_waits.metric.average"), waits.avg_ms, Unit::Ms),
+                ],
+                queries: refs,
+                ..Default::default()
+            },
+            facts: Default::default(),
+            rate_basis: Default::default(),
+            tense: Tense::Current,
+            case: RowLockFinding { waits, product, uptime_hours: pressure.uptime_hours },
+        }])
+    }
+
+    fn verdict(&self, case: &RowLockFinding) -> Verdict {
+        Verdict {
+            severity: case.waits.verdict(),
+            confidence: Confidence::Medium,
+            category: Category::Queries,
+            actionability: Default::default(),
+        }
+    }
+
+    fn word(&self, _: &Wording<'_>, case: &RowLockFinding) -> Words {
+        row_lock_words(&case.waits, case.product, case.uptime_hours)
+    }
+}
+
+culprit_check_kit::diagnose!(RowLockWaitsDiagnosis);
+
+pub struct RowLockFinding {
+    waits: RowLockWaits,
+    product: &'static str,
+    uptime_hours: Option<f64>,
+}
+
+fn row_lock_words(r: &RowLockWaits, engine: &str, uptime_hours: Option<f64>) -> Words {
     let total = total_wait(r.total_ms);
     let average = format::duration(r.avg_ms);
-    f.title = t!("check.row_lock_waits.title", total = &total, since = wording.uptime.render(), average = &average);
-    let since = wording.uptime_opening.render();
+    let title = t!(
+        "check.row_lock_waits.title",
+        total = &total,
+        since = uptime(engine, uptime_hours, false),
+        average = &average
+    );
+    let since = uptime(engine, uptime_hours, true);
     let (count, per_hour) = (format::count(r.count), format::duration(r.per_hour_ms));
     let mut summary = vec![match r.share {
         Some(s) => t!(
@@ -776,35 +891,64 @@ pub fn word_row_lock_waits(wording: &LockWording<'_>, r: RowLockWaits<'_>) -> Re
             per_hour = per_hour
         ),
     }];
-    if let Some((q, ms)) = r.top {
+    if let Some(q) = &r.top {
         summary.push(t!(
             "check.row_lock_waits.summary.longest",
-            query = q.handle.render(),
-            time = format::duration(ms)
+            query = q.handle.words(),
+            time = format::duration(q.lock_time_ms)
         ));
     }
     summary.push(t!("check.row_lock_waits.summary.causes"));
-    f.summary = summary.join(" ");
-    if let Some(q) = r.named {
-        f.queries = vec![QueryRef { id: q.id.clone(), plan_node: None, note: None }];
+    Words {
+        title,
+        summary: summary.join(" "),
+        impact_label: t!("check.row_lock_waits.impact", per_hour = format::duration(r.per_hour_ms)),
+        metric_labels: vec![
+            t!("check.row_lock_waits.metric.waits"),
+            t!("check.row_lock_waits.metric.time"),
+            t!("check.row_lock_waits.metric.average"),
+        ],
+        caveats: vec![t!("check.row_lock_waits.caveat.server_wide", engine = engine)],
+        fix: Some(Fix { summary: t!("check.row_lock_waits.fix"), sql: None, cost: None }),
+        verify: vec![t!(
+            "check.row_lock_waits.verify",
+            waits = t!("core.dashboard.tile.waits"),
+            now = t!("core.dashboard.tile.now")
+        )],
+        ..Words::default()
     }
-    f.severity = r.severity;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.row_lock_waits.impact", per_hour = format::duration(r.per_hour_ms)));
-    f.confidence = Confidence::Medium;
-    f.metrics = vec![
-        Metric::said(catalog_key!("check.row_lock_waits.metric.waits"), r.count, Unit::Count),
-        Metric::said(catalog_key!("check.row_lock_waits.metric.time"), r.total_ms, Unit::Ms),
-        Metric::said(catalog_key!("check.row_lock_waits.metric.average"), r.avg_ms, Unit::Ms),
-    ];
-    f.caveats.push(t!("check.row_lock_waits.caveat.server_wide", engine = wording.engine_name));
-    f.fix = Some(Fix { summary: t!("check.row_lock_waits.fix"), sql: None, cost: None });
-    f.verify = vec![t!(
-        "check.row_lock_waits.verify",
-        waits = t!("core.dashboard.tile.waits"),
-        now = t!("core.dashboard.tile.now")
-    )];
-    Ok(f)
+}
+
+fn uptime(r: &RowLockWaits<'_>, opening: bool) -> String {
+    let engine = engine;
+    match (r.uptime_hours, opening) {
+        (Some(h), opening) if h >= 47.0 => {
+            let n = (h / 24.0).round();
+            if opening {
+                t!("common.since_started.days_opening", engine = engine, n = n, days = format!("{n}"))
+            } else {
+                t!("common.since_started.days", engine = engine, n = n, days = format!("{n}"))
+            }
+        }
+        (Some(h), opening) if h >= 1.5 => {
+            let n = h.round();
+            if opening {
+                t!("common.since_started.hours_opening", engine = engine, n = n, hours = format!("{n}"))
+            } else {
+                t!("common.since_started.hours", engine = engine, n = n, hours = format!("{n}"))
+            }
+        }
+        (Some(h), opening) => {
+            let n = (h * 60.0).round().max(1.0);
+            if opening {
+                t!("common.since_started.minutes_opening", engine = engine, n = n, minutes = format!("{n}"))
+            } else {
+                t!("common.since_started.minutes", engine = engine, n = n, minutes = format!("{n}"))
+            }
+        }
+        (None, false) => t!("common.since_started.unknown", engine = engine),
+        (None, true) => t!("common.since_started.unknown_opening", engine = engine),
+    }
 }
 
 fn total_wait(ms: f64) -> String {
