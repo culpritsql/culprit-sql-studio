@@ -1,7 +1,7 @@
 //! Numeric gates and coverage rules shared by portable findings.
 
 use culprit_model::{
-    SourceState,
+    Severity, SourceState,
     coverage::source_outcome,
     workload::{PER_DAY_MIN_HOURS, QueryStat, RATE_MIN_HOURS},
 };
@@ -117,3 +117,45 @@ pub fn selective_enough_for_index(kept_share: Option<f64>) -> bool {
 }
 
 pub use culprit_model::finding::FixActionKind;
+
+pub fn severity_for_share(share: f64) -> Severity {
+    if share >= 0.15 {
+        return Severity::High;
+    }
+    if share >= 0.03 {
+        return Severity::Medium;
+    }
+    Severity::Low
+}
+
+/// Database time a day a finding needs behind it for Medium, and for High: a share of a quiet database's time is still a
+/// small number.
+pub const MEDIUM_MS_A_DAY: f64 = 60_000.0;
+pub const HIGH_MS_A_DAY: f64 = 600_000.0;
+
+pub fn severity_for_amount(a_day_ms: f64) -> Severity {
+    if a_day_ms >= HIGH_MS_A_DAY {
+        Severity::High
+    } else if a_day_ms >= MEDIUM_MS_A_DAY {
+        Severity::Medium
+    } else {
+        Severity::Low
+    }
+}
+pub fn severity_for_workload_time<P, C, V, W, T>(
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
+    a_day: Option<f64>,
+    time_ms: f64,
+    share: f64,
+) -> Severity {
+    let by_amount = match workload {
+        Some(w) if w.window_unknown() => Severity::Medium,
+        Some(_) => severity_for_amount(a_day.unwrap_or(time_ms)),
+        None => Severity::Low,
+    };
+    let share = match workload.and_then(|w| Some((w, w.untracked_time_ms?))) {
+        Some((w, untracked)) if w.total_time_ms + untracked > 0.0 => share.min(time_ms / (w.total_time_ms + untracked)),
+        _ => share,
+    };
+    severity_for_share(share).min(by_amount)
+}

@@ -8,6 +8,7 @@ pub mod invalid_index;
 pub mod maintenance_command;
 pub mod replica_view;
 pub mod session;
+pub mod statement_family;
 pub mod statements;
 
 use culprit_model::{DatabaseIdentity, Source};

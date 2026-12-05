@@ -141,20 +141,7 @@ pub fn score_for_share(share: f64) -> f64 {
     culprit_check_kit::share_score(share).min(100.0)
 }
 
-pub fn severity_for_share(share: f64) -> Severity {
-    if share >= 0.15 {
-        return Severity::High;
-    }
-    if share >= 0.03 {
-        return Severity::Medium;
-    }
-    Severity::Low
-}
-
-/// Database time a day a finding needs behind it for Medium, and for High: a share of a quiet database's time is still a
-/// small number.
-pub const MEDIUM_MS_A_DAY: f64 = 60_000.0;
-pub const HIGH_MS_A_DAY: f64 = 600_000.0;
+pub use culprit_check_kit::evidence::{HIGH_MS_A_DAY, MEDIUM_MS_A_DAY, severity_for_amount, severity_for_share};
 
 /// Severity for a finding from the database time behind it (`time_ms` in the workload's window, `share` of all
 /// of it): the share says how much of the workload it is, the amount whether that's worth anyone's time. The amount is
@@ -174,16 +161,7 @@ pub fn severity_for_time_of(snapshot: &Snapshot, queries: &[&QueryStat], time_ms
 }
 
 fn severity_on_amount(snapshot: &Snapshot, a_day: Option<f64>, time_ms: f64, share: f64) -> Severity {
-    let by_amount = match snapshot.workload.as_ref() {
-        Some(w) if w.window_unknown() => Severity::Medium,
-        Some(_) => severity_for_amount(a_day.unwrap_or(time_ms)),
-        None => Severity::Low,
-    };
-    let share = match snapshot.workload.as_ref().and_then(|w| Some((w, w.untracked_time_ms?))) {
-        Some((w, untracked)) if w.total_time_ms + untracked > 0.0 => share.min(time_ms / (w.total_time_ms + untracked)),
-        _ => share,
-    };
-    severity_for_share(share).min(by_amount)
+    culprit_check_kit::evidence::severity_for_workload_time(snapshot.workload.as_ref(), a_day, time_ms, share)
 }
 
 /// [`severity_for_time_of`] for a share of all the workload's database time spent by `queries`.
@@ -244,16 +222,6 @@ pub fn burst_hours(snapshot: &Snapshot, q: &QueryStat, hours: f64) -> f64 {
 pub fn severity_for_recent_time(hours: f64, time_ms: f64, share: f64) -> Severity {
     let a_day = if hours >= crate::RATE_MIN_HOURS { time_ms * 24.0 / hours } else { time_ms };
     severity_for_share(share).min(severity_for_amount(a_day))
-}
-
-fn severity_for_amount(a_day_ms: f64) -> Severity {
-    if a_day_ms >= HIGH_MS_A_DAY {
-        Severity::High
-    } else if a_day_ms >= MEDIUM_MS_A_DAY {
-        Severity::Medium
-    } else {
-        Severity::Low
-    }
 }
 
 pub fn base_score(severity: Severity) -> f64 {

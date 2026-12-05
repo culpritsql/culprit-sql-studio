@@ -14,6 +14,7 @@ pub mod last_actual_plans;
 pub mod native_failures;
 pub mod operational_sections;
 pub mod page_wait_blocking;
+pub mod plan_cache;
 pub mod platform;
 pub mod publication_references;
 pub mod query_store;
@@ -26,6 +27,7 @@ pub mod row;
 pub mod secondary_recovery;
 pub mod sql_time;
 pub mod stale_statistics;
+pub mod statement_family;
 pub mod suspect_pages;
 pub mod worker_queue;
 

@@ -210,7 +210,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(over_indexed),
         Box::new(index_health::bind(source, scan.base())?),
         Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans, inputs.base())),
-        Box::new(checks::tuning::query_family::prepare_query_families(snapshot, access, plans, inputs.base())),
+        Box::new(checks::tuning::query_family::bind(source, inputs.base())),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
     result.extend(crate::native_spec(source.engine()).optimizer_checks(source, scan.base())?);
