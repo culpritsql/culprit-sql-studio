@@ -4,9 +4,11 @@ use crate::delivery::{
     file_sink::FileTelemetrySink,
     file_store::FileRecoveryStore,
     journal::DeliveryJournal,
-    recovery::stage_and_commit,
+    recovery::{RecoveryStore, stage_and_commit},
     tests::{contract, prepared, problem},
 };
+use culprit_evidence::delivery::recovery::RecoveryOrder;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::DeliveryPhase;
 use std::sync::Arc;
 

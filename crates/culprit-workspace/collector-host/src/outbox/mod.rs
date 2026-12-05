@@ -43,7 +43,7 @@ pub use qualifications::{
 mod runtime;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
 pub(crate) mod saved_binding;
-pub use saved_binding::is_capture_binding_mismatch;
+pub use culprit_collector::capture_binding::is_capture_binding_mismatch;
 
 /// Bounded startup details and current rule totals for the whole Outbox.
 #[derive(Default)]
@@ -61,7 +61,7 @@ use crate::durable_fs;
 use crate::failure::{io_failure, io_failure_at, journal_failure};
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::{Error, Result};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -822,18 +822,7 @@ fn validate_limits(limits: &OutboxLimits) -> Result<()> {
     Ok(())
 }
 fn problem(kind: OutboxProblem) -> Error {
-    let message = match kind {
-        OutboxProblem::Locked => culprit_model::t!("outbox.locked"),
-        OutboxProblem::Capacity => culprit_model::t!("outbox.capacity"),
-        OutboxProblem::RecoveryRequired => culprit_model::t!("outbox.recovery_required"),
-        OutboxProblem::SourceUnconfirmed => culprit_model::t!("outbox.source_unconfirmed"),
-        OutboxProblem::Integrity => culprit_model::t!("outbox.integrity"),
-        OutboxProblem::UnsupportedFormat => culprit_model::t!("outbox.unsupported_format"),
-        OutboxProblem::MissingCapture => culprit_model::t!("outbox.missing_capture"),
-        OutboxProblem::Storage => culprit_model::t!("outbox.storage"),
-        OutboxProblem::InvalidLimits => culprit_model::t!("outbox.invalid_limits"),
-    };
-    locate_error!(Error::new(ErrorCode::QueryFailed, message)).with_detail(culprit_model::ErrorDetail::Outbox(kind))
+    locate_error!(kind.error())
 }
 fn storage() -> Error {
     problem(OutboxProblem::Storage)

@@ -4,7 +4,6 @@ use crate::delivery::evidence::PreparedRange;
 use crate::failure::{io_failure, io_failure_at, journal_failure};
 use crate::{blocking_state::BlockingState, durable_fs, quarantine};
 use culprit_evidence::delivery::contract::*;
-use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::range::{RangeDomain, RangeManifest};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
@@ -26,7 +25,8 @@ const MAX_PENDING: u32 = 100_000;
 const JOURNAL_PAGES: u32 = 131_072;
 const MAX_UPDATE_PAGE: usize = 128;
 // Keep room for mutable proof progress and bounded WAL work while target hydration is backpressured.
-pub(super) const MAX_IMMUTABLE_BYTES: u64 = JOURNAL_PAGES as u64 * 4096 / 2;
+#[doc(hidden)]
+pub const MAX_IMMUTABLE_BYTES: u64 = JOURNAL_PAGES as u64 * 4096 / 2;
 const CURRENT_METADATA_RESERVE: u64 = 2 * MAX_MANIFEST_BYTES as u64;
 const CURRENT_RANGE_RESERVE: u32 = 128;
 
@@ -754,13 +754,13 @@ fn configure(connection: &Connection) -> Result<()> {
 
 #[cfg(test)]
 mod health_tests {
-    use super::fixture::prepared;
+    use super::fixture::{contract, prepared};
     use super::*;
     use culprit_evidence::analytical::test_support::FixtureDomain;
     #[tokio::test]
     async fn historical_hydration_leaves_capacity_for_current_observations_and_preserves_exact_identity() {
         let root = tempfile::tempdir().unwrap();
-        let contract = super::fixture::contract();
+        let contract = contract();
         let mut committed = vec![];
         for sequence in 1..=3 {
             let fixture = super::fixture::recovery(sequence);

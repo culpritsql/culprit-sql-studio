@@ -238,7 +238,8 @@ fn observe_owner_capture(files: &mut Files, capture: &CaptureIdentity) {
 fn original_database_head(page: DiagnosticHeadPage, target: &CollectionTarget) -> DiagnosticHead {
     assert!(page.next_cursor.is_none());
     assert_eq!(page.heads.len(), 2, "database and shared-resource controllers retain independent heads");
-    let mut matches = page.heads.into_iter().filter(|head| &head.target == target);
+    let target = culprit_protocol::CollectionTarget::Database(target.database().unwrap().clone());
+    let mut matches = page.heads.into_iter().filter(|head| head.target == target);
     let head = matches.next().expect("one exact original database checkpoint");
     assert!(matches.next().is_none());
     head

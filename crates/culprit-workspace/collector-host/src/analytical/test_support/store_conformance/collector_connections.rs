@@ -1,5 +1,6 @@
 //! Collector control rows use the ordinary exact publication/membership/EOF reader, never a database-health shortcut.
 use super::*;
+use culprit_core::evidence::NativeCaptureRows;
 use test_support::{CollectorConnectionCase, collector_connection_evidence};
 
 pub async fn configured_connection_history_keeps_original_failure_unknown_and_settlement_through_normal_readback<

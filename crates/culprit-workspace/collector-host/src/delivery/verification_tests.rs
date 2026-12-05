@@ -12,7 +12,8 @@ use crate::delivery::tests::problem;
 use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::NativeRange;
-use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::{contract::Contract, receipts::ReceiptPage};
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::DeliveryPhase;
 use std::{
     sync::{
@@ -112,7 +113,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
             }
             let pending = journal.load::<NativeRange>(&id).await.unwrap();
             if pending.state.phase == DeliveryPhase::AwaitingData
-                && pending.state.verification.as_ref().and_then(|progress| progress.cursor.as_deref()) == Some("5")
+                && pending.state.verification.as_ref().and_then(|progress| progress.cursor()) == Some("5")
             {
                 break;
             }
@@ -120,7 +121,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
     }
     let pending = journal.load::<NativeRange>(&id).await.unwrap();
     assert_eq!(pending.state.phase, DeliveryPhase::AwaitingData);
-    assert_eq!(pending.state.verification.as_ref().unwrap().cursor.as_deref(), Some("5"));
+    assert_eq!(pending.state.verification.as_ref().unwrap().cursor(), Some("5"));
     // Setup explicitly permits ambiguous request timeouts on a loaded host. Those may retry dispatch before
     // verification starts; resume and page timeouts must never add another submission after this checkpoint.
     let setup_dispatches = sink.dispatches.load(Ordering::SeqCst);
@@ -190,7 +191,7 @@ async fn a_late_invalid_page_cannot_finish_a_proof_or_persist_partial_page_progr
     for _ in 0..19 {
         assert!(matches!(progress.step(&sink, &range).await.unwrap(), PageVerification::Pending));
     }
-    assert_eq!(progress.seen_rows, 1); // Membership is already present, but the remaining pages still matter.
+    assert_eq!(progress.seen_rows(), 1); // Membership is already present, but the remaining pages still matter.
     let before = serde_json::to_value(&progress).unwrap();
     assert_eq!(problem(progress.step(&sink, &range).await.err().unwrap()), DeliveryProblem::Integrity);
     assert_eq!(serde_json::to_value(&progress).unwrap(), before);

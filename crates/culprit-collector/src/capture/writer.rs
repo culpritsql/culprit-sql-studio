@@ -11,8 +11,10 @@ use culprit_protocol::{
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
 
+type CaptureWriter<D> = CaptureFiles<D, <D as CaptureReadDomain>::References>;
+
 pub struct ObservationWriter<D: CaptureReadDomain> {
-    files: Arc<Mutex<Option<CaptureFiles<D, D::References>>>>,
+    files: Arc<Mutex<Option<CaptureWriter<D>>>>,
 }
 impl<D: CaptureReadDomain> Clone for ObservationWriter<D> {
     fn clone(&self) -> Self {
@@ -37,7 +39,7 @@ impl<D: CaptureReadDomain> ObservationWriter<D> {
     }
     pub async fn apply<T: Send + 'static>(
         &self,
-        operation: impl FnOnce(&mut CaptureFiles<D, D::References>) -> Result<T> + Send + 'static,
+        operation: impl FnOnce(&mut CaptureWriter<D>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         // Take ownership before dispatch. Cancelling the caller cannot reorder a pending write after finalization.
         let mut files = self.files.clone().lock_owned().await;

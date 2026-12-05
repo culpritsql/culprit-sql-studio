@@ -95,7 +95,7 @@ async fn remote_receipt_skips_an_old_native_interval_after_local_payload_and_rec
     let owner = store.acquire().await.unwrap();
     let prepared = prepared_interval(root.path(), &backend, contract);
     stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
-    std::fs::remove_dir_all(prepared.fixture_directory()).unwrap();
+    std::fs::remove_dir_all(prepared.directory()).unwrap();
     let mut outbox = outbox(&root.path().join("new-outbox")).await;
     let mut storage = CaptureStorage { outbox: &mut outbox, recovery: Some(&store) };
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();

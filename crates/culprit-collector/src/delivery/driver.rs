@@ -221,7 +221,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         entry: &mut PendingRange<D>,
         range: &CommittedRange<D>,
         now: i64,
-    ) -> Result<Option<VerifiedRange>> {
+    ) -> Result<Option<VerifiedRange<D>>> {
         if entry.state.verification.as_ref().is_none_or(|progress| !progress.uses(self.policy.verification)) {
             entry.state.verification = Some(VerificationProgress::new(range, self.policy.verification)?);
         }

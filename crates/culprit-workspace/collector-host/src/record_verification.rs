@@ -5,8 +5,8 @@ pub(crate) use crate::record_file::{ObservedFile, RecordFileErrors, read_error};
 use culprit_collector::collection_files::CaptureFiles;
 use culprit_core::telemetry::ObservationReferences;
 use culprit_core::telemetry::{
-    BuiltinCaptureFiles, CollectionDescription, CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage,
-    ExportedRecord, TelemetryRecord,
+    BuiltinCaptureFiles, CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage, ExportedRecord,
+    TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, Error, Result};
 use culprit_protocol::CollectedFile;

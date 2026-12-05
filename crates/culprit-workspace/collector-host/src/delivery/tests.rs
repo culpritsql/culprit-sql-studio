@@ -133,7 +133,7 @@ async fn payload_commit_checkpoint_reopen_and_replay_keep_original_membership() 
     assert_eq!(committed.manifest_digest(), again.manifest_digest());
     assert_eq!(store.checkpoint("db/resource-history").await.unwrap(), Some("1".into()));
     let batch = &committed.manifest().batches[0];
-    let mut records = RecoveryRecords::open(&store, batch).await.unwrap();
+    let mut records = culprit_core::evidence::RecoveryRecords::open(&store, batch).await.unwrap();
     let mut restored = Vec::new();
     while let Some(row) = records.next().await.unwrap() {
         restored.push(row);

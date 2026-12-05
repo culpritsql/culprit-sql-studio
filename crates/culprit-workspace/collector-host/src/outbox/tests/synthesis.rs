@@ -1,8 +1,8 @@
 use super::*;
 use crate::synthesis::{SynthesisInput, SynthesisRequest, Synthesizer};
 use culprit_core::AnalysisOrigin;
-use culprit_model::ComponentVersion;
 use culprit_model::limits::OperationGuard;
+use culprit_model::{CheckId, ComponentVersion, FindingId};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -71,9 +71,10 @@ impl Synthesizer for ControlledAnalysis {
         if self.invalid_reference {
             reference.payload_sha256 = digest(b"not-the-authenticated-row");
         }
-        let finding = culprit_core::Finding {
-            id: "controlled:retained".into(),
-            check: "controlled".into(),
+        let check = CheckId::parse("controlled")?;
+        let finding = culprit_model::finding::Finding {
+            id: FindingId::new(&check, "retained")?,
+            check,
             category: culprit_core::Category::Queries,
             severity: culprit_core::Severity::Low,
             actionability: culprit_core::Actionability::Information,
@@ -106,7 +107,7 @@ impl Synthesizer for ControlledAnalysis {
                     .map(IncidentDatabaseSelector::from_route)
                     .transpose()?,
                 display: input.display().clone(),
-                finding,
+                finding: finding.into(),
                 inputs: vec![reference],
                 query: None,
                 cause: None,
@@ -350,10 +351,10 @@ impl Synthesizer for OversizedAnalysis {
         output.findings = (0..256)
             .map(|index| {
                 let mut row = row.clone();
-                row.finding.id = format!("controlled:{index}");
-                row
+                row.finding.id = FindingId::new(&row.finding.check, &index.to_string())?;
+                Ok(row)
             })
-            .collect();
+            .collect::<Result<_>>()?;
         output.description.counts.findings = 256;
         output.validate()?;
         Ok(output)

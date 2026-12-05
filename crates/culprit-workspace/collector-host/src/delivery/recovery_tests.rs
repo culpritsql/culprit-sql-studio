@@ -1,8 +1,8 @@
-use super::recovery::*;
 use culprit_core::evidence::test_support;
 use culprit_core::evidence::test_support::Fault;
 use culprit_core::evidence::test_support::Recovery;
 use culprit_core::telemetry::*;
+use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::ErrorDetail;
 use std::sync::atomic::Ordering;
 

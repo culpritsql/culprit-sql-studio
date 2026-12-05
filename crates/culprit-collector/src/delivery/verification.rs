@@ -60,6 +60,18 @@ impl VerificationBudget {
     }
 }
 impl VerificationProgress {
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cursor(&self) -> Option<&str> {
+        self.cursor.as_deref()
+    }
+
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seen_rows(&self) -> u32 {
+        self.seen_rows
+    }
+
     pub fn new<D: RangeDomain>(range: &CommittedRange<D>, budget: VerificationBudget) -> Result<Self> {
         budget.validate()?;
         let rows = range.manifest().expected_receipts().count();

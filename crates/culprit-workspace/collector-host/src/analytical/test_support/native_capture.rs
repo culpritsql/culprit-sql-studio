@@ -47,7 +47,7 @@ impl OwnedCaptures {
 
     /// The selected provider factory receives the real lease identity before its ordinary collector opens.
     /// Only the caller supplies native acquisition; this owner retains files, receipts and settlement once.
-    pub async fn capture<F: SourceFactory>(
+    pub async fn capture<F: SourceFactory<BuiltinCaptureFiles>>(
         &mut self,
         connection: &str,
         request: CollectionRequest,

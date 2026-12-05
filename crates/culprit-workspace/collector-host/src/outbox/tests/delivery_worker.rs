@@ -11,7 +11,6 @@ use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::receipts::ReceiptPage;
-use culprit_evidence::delivery::recovery::*;
 use culprit_model::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
 use std::sync::{
     Arc,

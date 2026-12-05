@@ -27,9 +27,7 @@ impl<D: RangeDomain> PreparedRange<D> {
         Self { manifest: Arc::new(manifest), directory }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn fixture_directory(&self) -> &Path {
+    pub fn directory(&self) -> &Path {
         &self.directory
     }
 
@@ -44,6 +42,7 @@ impl<D: RangeDomain> PreparedRange<D> {
     ) -> Result<Self>
     where
         F: CaptureFileDomain<Description = D::Source, Investigation = D::Investigation, ReadMetrics = D::ReadMetrics>,
+        D::Source: culprit_model::EngineOwners<culprit_model::EngineId>,
         F::Request: DeserializeOwned,
         F::Investigation: ManifestInvestigation<F::Request, F::Description>,
     {

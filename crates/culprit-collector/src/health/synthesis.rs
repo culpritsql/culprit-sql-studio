@@ -223,7 +223,7 @@ mod failure_tests {
         SynthesisFailure {
             primary: fixture_reference(),
             code: culprit_model::ErrorCode::Timeout,
-            failed_at: canonical_time(&chrono::Utc::now().to_rfc3339()).unwrap(),
+            failed_at: culprit_model::time::canonical_time(&chrono::Utc::now().to_rfc3339()).unwrap(),
         }
     }
     #[test]

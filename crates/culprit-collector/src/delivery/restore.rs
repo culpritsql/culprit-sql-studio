@@ -56,9 +56,9 @@ async fn restore_ranges<D: RangeDomain + PartialEq>(
 }
 
 /// Restore the full working set before source activation; successful empty checkpoints are installed too.
-pub async fn restore_diagnostics_page<'store, D: RangeDomain + PartialEq>(
-    target: &mut impl DiagnosticRestore<dyn RecoveryStore<D> + 'store, DiagnosticHead, RangeManifest<D>>,
-    store: &'store dyn RecoveryStore<D>,
+pub async fn restore_diagnostics_page<D: RangeDomain + PartialEq, S: RecoveryStore<D> + ?Sized>(
+    target: &mut impl DiagnosticRestore<S, DiagnosticHead, RangeManifest<D>>,
+    store: &S,
     cursor: Option<&str>,
     limit: u32,
 ) -> Result<DiagnosticHeadPage> {
@@ -76,9 +76,9 @@ pub async fn restore_diagnostics_page<'store, D: RangeDomain + PartialEq>(
 }
 /// Published native inputs remain here until their first diagnostic checkpoint is durably committed.
 /// The supplied logical label never authorizes or opens a source connection.
-pub async fn restore_diagnostic_inputs_page<'store, D: RangeDomain + PartialEq>(
-    target: &mut impl DiagnosticRestore<dyn RecoveryStore<D> + 'store, DiagnosticHead, RangeManifest<D>>,
-    store: &'store dyn RecoveryStore<D>,
+pub async fn restore_diagnostic_inputs_page<D: RangeDomain + PartialEq, S: RecoveryStore<D> + ?Sized>(
+    target: &mut impl DiagnosticRestore<S, DiagnosticHead, RangeManifest<D>>,
+    store: &S,
     cursor: Option<&str>,
     limit: u32,
 ) -> Result<RecoveryPage<D>> {

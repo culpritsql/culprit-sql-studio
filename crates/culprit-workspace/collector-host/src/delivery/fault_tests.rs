@@ -221,7 +221,7 @@ async fn process_death_across_delivery_boundaries_preserves_ids_and_cold_recover
             if root.path().join("crash-reached").exists() && !reached {
                 reached = true;
                 if point == "after-commit" {
-                    std::fs::remove_dir_all(prepared.fixture_directory()).unwrap();
+                    std::fs::remove_dir_all(prepared.directory()).unwrap();
                 }
             }
             let journal = DeliveryJournal::open(&root.path().join("delivery"), contract()).unwrap();

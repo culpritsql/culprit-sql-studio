@@ -14,7 +14,6 @@ use culprit_core::engine_ids;
 use culprit_core::evidence::{CommittedRange, RangeManifest, RecoveryPage};
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_evidence::delivery::{mutations::*, recovery::*};

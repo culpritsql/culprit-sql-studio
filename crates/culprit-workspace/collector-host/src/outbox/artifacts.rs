@@ -1,5 +1,5 @@
 //! Streaming proof of the exact files a journal commit or replay will reference.
-use super::saved_binding::{ManifestRead, SavedBindingSeal, sealed_manifest_value};
+use super::saved_binding::{ManifestRead, require_matches, sealed_manifest_value};
 use super::{MANIFEST_LIMIT, journal::Capture, problem, storage};
 use crate::capture::CaptureAdmission;
 use crate::failure::{io_failure, io_failure_at};
@@ -142,7 +142,7 @@ pub(super) fn read_authenticated_manifest(
     }
     let (sealed, manifest_bytes) =
         manifest_observed(directory, observer)?.ok_or_else(|| locate_error!(integrity(), "outbox.manifest.exists"))?;
-    saved_binding::require_matches(sealed.local_saved_binding.as_ref(), capture)?;
+    require_matches(sealed.local_saved_binding.as_ref(), capture)?;
     let manifest_digest = digest(&manifest_bytes);
     if let Some(expected) = expected_seal.filter(|_| sealed.local_saved_binding.is_some()) {
         super::journal::require_manifest_digest(Some(expected), &manifest_digest)?;

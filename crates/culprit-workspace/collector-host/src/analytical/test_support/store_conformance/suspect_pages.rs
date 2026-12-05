@@ -8,7 +8,7 @@ pub async fn original_retained_history_counts_and_unavailable_states_survive_the
     H: StoreEvidenceHarness,
 >() {
     for_each_verified_suspect_page_history::<H>(|_, original| {
-        let read = original.operational_read().unwrap();
+        let read = culprit_core::retained_synthesis::operational_read_from_original(original).unwrap();
         assert!(read.read_complete);
         assert_eq!(read.captured_references().unwrap().len(), original.records().len());
     })
@@ -17,7 +17,7 @@ pub async fn original_retained_history_counts_and_unavailable_states_survive_the
 
 /// A composition-root test can attach the declared read's meaning after this physical custody proof.
 pub async fn for_each_verified_suspect_page_history<H: StoreEvidenceHarness>(
-    mut verify: impl FnMut(SuspectPageHistoryCase, &VerifiedOriginal<'_>),
+    mut verify: impl FnMut(SuspectPageHistoryCase, &VerifiedOriginal<'_, culprit_core::telemetry::NativeRange>),
 ) {
     for case in SuspectPageHistoryCase::ALL {
         let (source, rows) = test_support::suspect_page_history_evidence(case);

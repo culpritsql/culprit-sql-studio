@@ -89,7 +89,7 @@ impl Files {
                 manifest.advances.clone(),
             )?,
         };
-        if expected.directory != self.directory(&capture.identity.observation_id)
+        if expected.directory() != self.directory(&capture.identity.observation_id)
             || expected.manifest() != manifest
             || manifest.digest()? != committed.manifest_digest()
         {
@@ -142,7 +142,9 @@ impl Files {
             fs::remove_dir(&directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, &directory))?;
         }
         let captures = self.root.join("captures");
-        durable_fs::sync_directory(&captures).map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))
+        durable_fs::sync_directory(&captures)
+            .map(|_| ())
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))
     }
     pub(super) fn remove_capture(&mut self, id: &str) -> Result<()> {
         self.remove_capture_files(id)?;

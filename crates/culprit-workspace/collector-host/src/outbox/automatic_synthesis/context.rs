@@ -1,6 +1,5 @@
 //! Exact native ancestry and bounded catalog hints share the original EOF verifier and cumulative read allowance.
 use super::*;
-use crate::failure::journal_failure;
 use culprit_core::DiagnosticAncestryTarget;
 use culprit_model::locate_error;
 use culprit_model::{ResolvedEngine, Roster};

@@ -190,10 +190,12 @@ fn plan_inventory_with(
     let mut used_connections = BTreeSet::new();
     let mut used_targets = BTreeSet::new();
     let mut seen_endpoints = BTreeSet::new();
-    let mut shard_buckets: BTreeMap<
-        String,
-        (BTreeMap<String, OnboardedConnection>, Vec<FleetTarget<DatasetFields<()>, CollectionSubject>>),
-    > = BTreeMap::new();
+    #[derive(Default)]
+    struct ShardAssignment {
+        connections: BTreeMap<String, OnboardedConnection>,
+        targets: Vec<FleetTarget<DatasetFields<()>, CollectionSubject>>,
+    }
+    let mut assignments = BTreeMap::<String, ShardAssignment>::new();
     let mut total_targets = 0u32;
 
     for candidate in sorted {
@@ -256,9 +258,9 @@ fn plan_inventory_with(
             schedules,
         };
 
-        let entry = shard_buckets.entry(shard).or_default();
-        entry.0.insert(conn_name, connection);
-        entry.1.push(target);
+        let assignment = assignments.entry(shard).or_default();
+        assignment.connections.insert(conn_name, connection);
+        assignment.targets.push(target);
         total_targets += 1;
     }
 
@@ -272,8 +274,8 @@ fn plan_inventory_with(
         MonitoringPolicy::Standard { budget: CollectionBudget::default() }
     };
 
-    let mut shards = Vec::with_capacity(shard_buckets.len());
-    for (shard_name, (connections, targets)) in shard_buckets {
+    let mut shards = Vec::with_capacity(assignments.len());
+    for (shard_name, ShardAssignment { connections, targets }) in assignments {
         let inventory = FleetInventory { targets };
         monitoring.validate(&inventory, &shard_name)?;
         shards.push(PlannedShard { shard: shard_name, monitoring: monitoring.clone(), connections, inventory });

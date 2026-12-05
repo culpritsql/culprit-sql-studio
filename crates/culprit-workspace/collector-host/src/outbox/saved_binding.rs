@@ -5,9 +5,7 @@ use culprit_protocol::{DiagnosticCaptureRef, OutboxCaptureState, collector_outbo
 use super::{completed_capture::CaptureBinding, journal::Capture, problem};
 use culprit_model::error_detail::OutboxProblem;
 
-pub(crate) use culprit_collector::capture_binding::{
-    ManifestRead, SavedBindingSeal, is_capture_binding_mismatch, sealed_manifest_value,
-};
+pub(crate) use culprit_collector::capture_binding::{ManifestRead, SavedBindingSeal, sealed_manifest_value};
 
 #[cfg(test)]
 pub(super) use culprit_collector::capture_binding::ManifestWithBinding;

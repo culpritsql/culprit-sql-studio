@@ -1,6 +1,8 @@
 use super::*;
+use culprit_protocol::FleetHealthSchedule;
+#[cfg(test)]
 use culprit_protocol::{
-    FleetHealthSchedule, OutboxLimits, OutboxStatus,
+    OutboxHealthSample, OutboxLimits,
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
 };
 
@@ -27,22 +29,33 @@ impl FleetHealthInventory for Inventory {
 pub fn health() -> CollectorHealth {
     CollectorHealth::new(&Inventory, "alpha").unwrap()
 }
-pub fn status(debts: u32) -> OutboxStatus {
-    OutboxStatus {
-        outbox_id: "fixture".into(),
-        limits: OutboxLimits::default(),
-        captures: 0,
-        quarantine_rules: Default::default(),
-        ready: 0,
-        source_debts: debts,
-        unconfirmed_sources: debts,
-        unfinished: 0,
-        connection_controls_pending: 0,
-        charged_bytes: 0,
-        entries: vec![],
-        next_cursor: None,
+#[cfg(test)]
+pub(super) struct Status {
+    source_debts: u32,
+    unconfirmed_sources: u32,
+    quarantine_rules: QuarantineCounts,
+}
+
+#[cfg(test)]
+impl OutboxHealthStatus for Status {
+    fn health_sample(&self) -> OutboxHealthSample<'_> {
+        OutboxHealthSample {
+            charged_bytes: 0,
+            max_bytes: OutboxLimits::default().max_bytes,
+            captures: 0,
+            source_debts: self.source_debts,
+            unconfirmed_sources: self.unconfirmed_sources,
+            unfinished: 0,
+            quarantine_rules: &self.quarantine_rules,
+        }
     }
 }
+
+#[cfg(test)]
+pub(super) fn status(debts: u32) -> Status {
+    Status { source_debts: debts, unconfirmed_sources: debts, quarantine_rules: QuarantineCounts::default() }
+}
+#[cfg(test)]
 fn event(status: CollectionStatus) -> FleetCollectionEvent {
     FleetCollectionEvent {
         target: "private-connection-canary".into(),

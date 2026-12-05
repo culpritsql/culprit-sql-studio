@@ -65,7 +65,8 @@ fn has_journal(path: &Path, suffix: &str, storage: fn() -> Error) -> Result<bool
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 pub mod tests {
     use super::*;
     use std::path::PathBuf;
@@ -91,8 +92,13 @@ pub mod tests {
         assert_eq!(child.status.code(), Some(73), "{}", String::from_utf8_lossy(&child.stdout));
     }
 
+    #[cfg(test)]
     #[test]
     fn abandoned_journal_child() {
+        abandon_if_requested();
+    }
+
+    pub fn abandon_if_requested() {
         let Some(path) = std::env::var_os(CRASH_PATH) else { return };
         let version: u32 = std::env::var(CRASH_FORMAT).unwrap().parse().unwrap();
         let path = PathBuf::from(path);
