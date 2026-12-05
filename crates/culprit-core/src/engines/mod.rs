@@ -47,9 +47,9 @@ pub use inputs::{EngineAccess, PlanView, ResolvedConnection};
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub use mssql::QueryStoreReadMode;
 pub use mssql::integrity_check_age_days as mssql_integrity_check_age_days;
-pub use mysql::{
-    activity_statement_identity as mysql_activity_statement_identity, wait_category as mysql_wait_category,
-};
+pub use mysql::wait_category as mysql_wait_category;
+// Host fixture composition uses the owner’s production statement identity.
+pub use culprit_mysql_knowledge::activity::activity_statement_identity as mysql_activity_statement_identity;
 pub(crate) use native::native_spec_for_id;
 pub use native::recorded_capability_label;
 pub(crate) use native::retained_settings_product_id;

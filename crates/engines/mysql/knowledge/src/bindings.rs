@@ -29,6 +29,9 @@ fn export_engine_declarations() {
     crate::metadata_locks::MysqlMetadataLockResource::export(&config).unwrap();
     crate::metadata_locks::MysqlMetadataLockTicket::export(&config).unwrap();
     crate::metadata_locks::MysqlMetadataTransactionEvent::export(&config).unwrap();
+    crate::session_context::MysqlSessionContext::export(&config).unwrap();
+    crate::admission_history::MysqlStatusReading::export(&config).unwrap();
+    crate::admission_history::MysqlConnectionRefusalInterval::export(&config).unwrap();
     MysqlGroupMember::export(&config).unwrap();
     MysqlGroupReplicationMetadata::export(&config).unwrap();
     MysqlGroupReplicationPoint::export(&config).unwrap();

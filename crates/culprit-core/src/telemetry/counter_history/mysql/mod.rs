@@ -10,7 +10,8 @@ pub(in crate::telemetry) use mysql_digest::MYSQL_DIGEST_CAPTURE;
 pub(in crate::telemetry::counter_history) use mysql_digest::is_capture as is_mysql_digest_capture;
 pub use mysql_digest::{MYSQL_DIGEST_SOURCE, MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression};
 
-use mysql_admission::MysqlAdmissionFrame;
+use culprit_mysql_knowledge::admission_history::MysqlAdmissionFrame;
+pub(super) use mysql_admission::matches_after as matches_admission_after;
 
 #[derive(Clone, Debug)]
 pub struct MysqlOperationalFrame {
@@ -29,7 +30,7 @@ impl MysqlOperationalFrame {
             source: source.clone(),
             innodb: innodb::from_verified(source, rows)?,
             purge: innodb_purge::in_capture(source, rows)?.map(Box::new),
-            admission: MysqlAdmissionFrame::read(source, rows)?.map(Box::new),
+            admission: mysql_admission::read_admission_frame(source, rows)?.map(Box::new),
         })
     }
 

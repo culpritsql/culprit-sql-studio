@@ -36,7 +36,8 @@ fn mysql_point() -> MysqlCurrentRequestWorkObservation {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
     let session = NativeActivityIdentity { id: "42".into(), generation: "73".into() };
     let request = NativeActivityIdentity { id: "91".into(), generation: "0".into() };
-    let statement_identity = crate::engines::mysql_activity_statement_identity(&session, &request).unwrap();
+    let statement_identity =
+        culprit_mysql_knowledge::activity::activity_statement_identity(&session, &request).unwrap();
     MysqlCurrentRequestWorkObservation {
         observed_at: "2020-01-01T12:00:00.5Z".into(),
         actor: ActivityKey { session, request: Some(request), transaction: None },

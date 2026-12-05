@@ -314,8 +314,10 @@ fn original(case: Case, sql: &str) -> (CollectionDescription, ActivityObservatio
         request: Some(NativeActivityIdentity { id: "3".into(), generation: "0".into() }),
         transaction: None,
     };
-    row.statement_identity =
-        crate::engines::mysql_activity_statement_identity(&row.key.session, row.key.request.as_ref().unwrap());
+    row.statement_identity = culprit_mysql_knowledge::activity::activity_statement_identity(
+        &row.key.session,
+        row.key.request.as_ref().unwrap(),
+    );
     row.state = "executing".into();
     row.command = Some("Query".into());
     row.wait = None;

@@ -24,7 +24,7 @@ impl ActivityRequestFocus {
         self.is_blocking_focus() && self.target.engine()==crate::engine_ids::MYSQL
             && self.source=="mysql-current-activity"
             && self.original.key.request.as_ref().is_some_and(|request|
-                crate::engines::mysql_activity_statement_identity(&self.original.key.session,request).as_ref()==Some(&self.statement_identity))
+                culprit_mysql_knowledge::activity::activity_statement_identity(&self.original.key.session,request).as_ref()==Some(&self.statement_identity))
             // Native foreground state, not SQL words or an elapsed-time inference.
             && self.original.wait.as_ref().and_then(|wait|wait.native_type.as_deref())
                 .is_some_and(|native|native.eq_ignore_ascii_case("Waiting for table metadata lock"))

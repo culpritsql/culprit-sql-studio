@@ -8,6 +8,7 @@ use culprit_protocol::CollectionStop;
 mod bindings;
 
 pub mod activity;
+pub mod admission_history;
 pub mod catalog;
 pub mod checks;
 pub mod connection_limit_words;
@@ -23,6 +24,7 @@ pub mod reads;
 pub mod replica_view;
 pub mod replication;
 pub mod request_work;
+pub mod session_context;
 pub mod session_memory;
 pub mod workload;
 

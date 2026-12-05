@@ -434,7 +434,7 @@ fn validate_selector(focus: &ActivityRequestFocus) -> Result<()> {
             .request
             .as_ref()
             .and_then(|request| {
-                culprit_core::engines::mysql_activity_statement_identity(&focus.original.key.session, request)
+                culprit_mysql_knowledge::activity::activity_statement_identity(&focus.original.key.session, request)
             })
             .as_ref()
             != Some(&focus.statement_identity)

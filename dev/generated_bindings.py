@@ -48,7 +48,7 @@ NATIVE_PLAN = {
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
     CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec
-    SessionAction SessionIdFormat IndexState MaintenanceKind PartitionTail ConstraintValidation
+    SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix MeasurementScope WaitScope SignalScope FileKind
     CollectorNote SourceOutcome SourceState StateSourceCoverage ActivityKey ActivityScopeBasis BaselinePurpose BaselineReference CounterReading
@@ -215,6 +215,7 @@ def binding_owners():
         "mysql-knowledge": frozenset(name + ".ts" for name in """
             MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
             MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
+            MysqlSessionContext MysqlStatusReading MysqlConnectionRefusalInterval
             MetadataLockContextDescription MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
             MysqlErrorLogObservation MysqlErrorLogSnapshot SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot

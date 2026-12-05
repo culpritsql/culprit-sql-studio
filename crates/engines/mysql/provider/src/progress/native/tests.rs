@@ -33,7 +33,7 @@ async fn current_statement_counters_use_the_shared_native_actor_projection_and_p
     assert!(point.observation.work.sort_merge_passes.is_none());
     assert_eq!(
         point.observation.statement_identity,
-        culprit_core::engines::mysql_activity_statement_identity(
+        culprit_mysql_knowledge::activity::activity_statement_identity(
             &point.observation.actor.session,
             point.observation.actor.request.as_ref().unwrap()
         )

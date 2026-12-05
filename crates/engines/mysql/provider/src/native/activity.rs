@@ -171,7 +171,7 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
     let session = NativeActivityIdentity { id: session_id.to_string(), generation: thread_id.to_string() };
     let statement_identity = request
         .as_ref()
-        .and_then(|request| culprit_core::engines::mysql_activity_statement_identity(&session, request));
+        .and_then(|request| culprit_mysql_knowledge::activity::activity_statement_identity(&session, request));
     let state = row.native_text("state")?.filter(|value| !value.is_empty()).unwrap_or_else(|| command.clone());
     let lock_wait = waiting_on_lock(Some(&state), false);
     let wait_elapsed = if lock_wait.is_some() {
@@ -179,10 +179,9 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
     } else {
         None
     };
-    let request_db = row.native_text("request_db")?;
-    let default_database = row.native_text("db")?;
-    let thread_type = row.native_text("thread_type")?;
-    let thread_name = row.native_text("thread_name")?;
+    let native_context = MysqlSessionContext::from_native(row, request.is_some())?;
+    let request_db = native_context.request_schema.clone();
+    let default_database = native_context.default_database.clone();
     let observation = ActivityObservation {
         session_context: Some(Box::new(ActivitySessionContext {
             lifecycle: MysqlSessionContext::lifecycle(idle, request.is_some()),
@@ -190,12 +189,7 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
             last_request_end_age_ms: None,
             client_library: None,
             client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Mysql(MysqlSessionContext {
-                default_database: default_database.clone(),
-                request_schema: request.as_ref().and(request_db.clone()),
-                thread_type,
-                thread_name,
-            }))),
+            native: Some(Box::new(SessionNativeContext::Mysql(native_context))),
         })),
         waiting_on_lock: request.as_ref().and(lock_wait),
         blocking_status: ActivityBlockingStatus::Unknown,

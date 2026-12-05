@@ -93,6 +93,7 @@ fn templates() -> String {
         include_str!("progress.rs"),
         include_str!("progress/native.rs"),
         include_str!("../../knowledge/src/activity.rs"),
+        include_str!("../../knowledge/src/session_context.rs"),
         include_str!("../../knowledge/src/request_work.rs"),
     ];
     let mut bytes = Vec::new();

@@ -249,11 +249,9 @@ fn actor(id: u32, idle: bool) -> ActivityObservation {
         request: (!idle).then(|| NativeActivityIdentity { id: "3".into(), generation: "10000".into() }),
         transaction: None,
     };
-    actor.statement_identity = actor
-        .key
-        .request
-        .as_ref()
-        .and_then(|request| crate::engines::mysql_activity_statement_identity(&actor.key.session, request));
+    actor.statement_identity = actor.key.request.as_ref().and_then(|request| {
+        culprit_mysql_knowledge::activity::activity_statement_identity(&actor.key.session, request)
+    });
     actor.idle = idle;
     actor.scope = if idle { ActivityScopeBasis::SessionDatabase } else { ActivityScopeBasis::RequestDatabase };
     actor.database = Some("db".into());

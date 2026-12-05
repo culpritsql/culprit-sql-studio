@@ -2854,7 +2854,8 @@ def verify_mysql_native_ownership(root, rust):
     core = root / "crates/culprit-core/src"
     declarations = re.compile(
         r"\b(?:struct|enum)\s+(?:MysqlCurrentRequestWorkObservation|MetadataLockContextDescription|"
-        r"MysqlMetadataLock(?:Availability|Origin|Point|Resource|Ticket)|MysqlMetadataTransactionEvent)\b"
+        r"MysqlMetadataLock(?:Availability|Origin|Point|Resource|Ticket)|MysqlMetadataTransactionEvent|"
+        r"MysqlSessionContext|MysqlStatusReading|MysqlConnectionRefusalInterval)\b"
     )
     if (core / "lib.rs").is_file():
         for path, code in rust.under(core):
