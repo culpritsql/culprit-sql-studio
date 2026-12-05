@@ -3,6 +3,7 @@
 
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::{Check, Finding, SnapshotDraft as Snapshot};
+pub(crate) use culprit_check_kit::maintenance::cleanup_holders_phrase;
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
 pub(crate) use culprit_model::{Capability, Fix, Severity, Unit, format, t};
 
@@ -17,33 +18,20 @@ pub use crate::analysis::checks::postgres::xid_age::*;
 pub use stale_stats::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[&dyn Check] = &[
-    &crate::engines::COLUMNAR_HEALTH_CHECK,
-    &StaleStatsCheck,
-    &HeapTableCheck,
-    &DeadRowsCheck,
-    &XidAgeCheck,
-    &crate::analysis::checks::postgres::multixact_age::MultixactAgeCheck,
-];
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
+    use super::BuiltinCheck::{Kit, Legacy};
+    [
+        Kit(&crate::engines::COLUMNAR_HEALTH_CHECK),
+        Legacy(&StaleStatsCheck),
+        Legacy(&HeapTableCheck),
+        Legacy(&DeadRowsCheck),
+        Kit(&XidAgeCheck),
+        Kit(&crate::analysis::checks::postgres::multixact_age::MultixactAgeCheck),
+    ]
+};
 
 pub(crate) fn short_date(iso: &str) -> String {
     iso.get(..10).unwrap_or(iso).to_string()
-}
-
-/// What holds cleanup back, and how far behind when known: "session 4242, 5.0M transactions behind".
-pub(crate) fn cleanup_holder_phrase(h: &crate::OpenTransaction) -> String {
-    use crate::CleanupHolder::{PreparedTransaction, ReplicationSlot, Session};
-    let name = &h.session;
-    match (h.holder, h.xid_age.filter(|a| *a > 0.0).map(format::count)) {
-        (PreparedTransaction, None) => t!("common.cleanup_holder.prepared", name = name),
-        (PreparedTransaction, Some(behind)) => {
-            t!("common.cleanup_holder.prepared_behind", name = name, behind = behind)
-        }
-        (ReplicationSlot, None) => t!("common.cleanup_holder.slot", name = name),
-        (ReplicationSlot, Some(behind)) => t!("common.cleanup_holder.slot_behind", name = name, behind = behind),
-        (Session, None) => t!("common.cleanup_holder.session", name = name),
-        (Session, Some(behind)) => t!("common.cleanup_holder.session_behind", name = name, behind = behind),
-    }
 }
 
 /// Native data horizons only. A larger catalog horizon cannot hide a smaller application-data hold.
@@ -65,10 +53,6 @@ pub(crate) fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<crate::OpenTransa
         })
         .unwrap_or_default()
 }
-pub(crate) fn cleanup_holders_phrase(holders: &[crate::OpenTransaction]) -> String {
-    format::list(&holders.iter().map(cleanup_holder_phrase).collect::<Vec<_>>())
-}
-
 /// Dead rows past this many times a table's autovacuum trigger mean autovacuum is behind on it, not about to run.
 pub(crate) const DEAD_MARGIN: f64 = 2.0;
 

@@ -14,6 +14,7 @@ pub mod request_work;
 pub mod secondary_recovery;
 pub mod stale_statistics;
 pub mod timescale;
+pub mod xid_age;
 
 use culprit_model::Source;
 use culprit_protocol::{CollectionTarget, EngineTypes};

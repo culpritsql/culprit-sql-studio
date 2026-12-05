@@ -44,14 +44,26 @@ fn every_maintenance_check_describes_itself() {
     let said: Vec<String> = CHECKS
         .iter()
         .map(|c| {
-            let info = {
-                let roster = culprit_portable_roster::builtin_roster();
-                c.info_in(crate::CheckEngines::Admitted(&roster))
+            let roster = culprit_portable_roster::builtin_roster();
+            let engines = crate::CheckEngines::Admitted(&roster);
+            let info = match c {
+                crate::analysis::checks::BuiltinCheck::Legacy(check) => check.info_in(engines),
+                crate::analysis::checks::BuiltinCheck::Kit(check) => check.info_in(engines),
             };
             format!("{}: {}: {}", info.id, info.title, info.description)
         })
         .collect();
     pin(vec![("infos", said.join("\n"))], INFOS);
+}
+
+fn said_slot(id: &str, snapshot: &Snapshot) -> String {
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let engines = crate::CheckEngines::Admitted(&roster);
+    let check = crate::analysis::all().into_iter().find(|check| check.info_in(engines).id == id).unwrap();
+    let findings = check.run_in(snapshot, access, engines.plans()).unwrap();
+    assert!(!findings.is_empty(), "{id} found nothing");
+    findings.iter().map(crate::analysis::checks::pressure::words::words).collect::<Vec<_>>().join("\n--\n")
 }
 
 #[test]
@@ -69,7 +81,7 @@ fn multixact_age_words() {
                 })
                 .collect(),
         );
-        said(&crate::analysis::checks::postgres::multixact_age::MultixactAgeCheck, &s)
+        said_slot("multixact-age", &s)
     };
     pin(
         vec![
@@ -109,13 +121,64 @@ fn xid_age_words() {
     };
     pin(
         vec![
-            ("behind", said(&XidAgeCheck, &aged(1_300_000_000.0, Some("200000000"), Some(session(5_000_000.0))))),
-            ("no-tables", said(&XidAgeCheck, &no_tables)),
-            ("prepared", said(&XidAgeCheck, &aged(1_600_000_000.0, Some("1500000000"), Some(prepared)))),
-            ("slot", said(&XidAgeCheck, &aged(1_300_000_000.0, Some("1500000000"), Some(slot)))),
+            ("behind", said_slot("xid-age", &aged(1_300_000_000.0, Some("200000000"), Some(session(5_000_000.0))))),
+            ("no-tables", said_slot("xid-age", &no_tables)),
+            ("prepared", said_slot("xid-age", &aged(1_600_000_000.0, Some("1500000000"), Some(prepared)))),
+            ("slot", said_slot("xid-age", &aged(1_300_000_000.0, Some("1500000000"), Some(slot)))),
         ],
         XID_AGE,
     );
+}
+
+#[test]
+fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+
+    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    set(&mut snapshot, "datfrozenxid_age", "1300000000");
+    crate::facts::postgres::set_multixacts(
+        &mut snapshot,
+        vec![FreezeAge {
+            subject: "table public.orders".into(),
+            age: 1_300_000_000.0,
+            freeze_max_age: Some(400_000_000.0),
+        }],
+    );
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let slots = culprit_check_kit::Contributions::default();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let live = |snapshot| pipeline.run_with_contributions(snapshot, &roster, owner, &slots).unwrap();
+    let replay = |snapshot| {
+        culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &slots },
+            |input| pipeline.build(input),
+        )
+        .unwrap()
+    };
+    let findings = |report: &crate::Report| {
+        report
+            .findings
+            .iter()
+            .filter(|finding| matches!(finding.check.as_str(), "xid-age" | "multixact-age"))
+            .map(|finding| serde_json::to_value(finding).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let observed = findings(&live(snapshot.clone()));
+    assert_eq!(observed.len(), 2);
+    assert_eq!(observed, findings(&replay(snapshot.clone())));
+
+    snapshot.sources.retain(|source| source.source != crate::source_id::MULTIXACTS);
+    snapshot.sources.push(crate::SourceOutcome {
+        source: crate::source_id::MULTIXACTS.into(),
+        state: crate::SourceState::Unavailable,
+        reason: None,
+    });
+    let denied = replay(snapshot);
+    assert_eq!(findings(&denied).len(), 1);
+    let status = denied.assessments.iter().find(|assessment| assessment.check == "multixact-age").unwrap().status;
+    assert_eq!(status, crate::CheckStatus::Unavailable);
 }
 
 #[test]

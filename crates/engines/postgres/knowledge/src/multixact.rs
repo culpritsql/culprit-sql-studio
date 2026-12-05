@@ -1,13 +1,23 @@
 //! Age of the oldest recorded MultiXact and the risk of refusing row-locking writes.
 
-use culprit_check_kit::{Verdict, Words};
+use culprit_check_kit::{
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Verdict, Wording,
+    Words, evidence::Requirement,
+};
+use culprit_model::{
+    CheckId, MetricKey, Result, Unit,
+    finding::{DashboardSignalSlot, Subject, SubjectKind},
+};
+
+static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_postgres_portable::ID];
 use culprit_model::{
     Fix, Severity,
     finding::{Actionability, Category, Confidence},
     format, t,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct AgeReading<'s> {
     pub subject: &'s str,
     pub age: f64,
@@ -63,3 +73,60 @@ pub fn words(case: &MultixactAge<'_>) -> Words {
         ..Words::default()
     }
 }
+
+pub struct MultixactAgeDiagnosis<'a> {
+    ages: Contributed<Vec<AgeReading<'a>>>,
+    declaration: CheckDecl,
+}
+
+impl<'a> MultixactAgeDiagnosis<'a> {
+    pub fn bind(id: CheckId, ages: Contributed<Vec<AgeReading<'a>>>) -> Self {
+        let mut declaration = CheckDecl::new(id, Category::Maintenance);
+        declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
+        declaration.requires = &[Requirement::Source("multixacts")];
+        declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
+        Self { ages, declaration }
+    }
+}
+
+impl<'a> Diagnosis for MultixactAgeDiagnosis<'a> {
+    type Case<'s> = MultixactAge<'a>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &self.declaration
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let Some(case) = assess(scan.contribution(&self.ages)?.iter().copied()) else {
+            return Ok(Vec::new());
+        };
+        let database = &scan.server().database;
+        let age = case.oldest;
+        let metric = |key, value| MetricEvidence { key: Some(MetricKey::parse(key).expect("metric key")), value };
+        Ok(vec![Decision {
+            case,
+            subject_key: database.clone(),
+            subject: Subject { kind: SubjectKind::Database, name: database.clone() },
+            evidence: culprit_check_kit::Evidence {
+                metrics: vec![
+                    metric("check.multixact_age.metric.age", MetricValue::Number { value: age.age, unit: Unit::Count }),
+                    metric("check.multixact_age.metric.oldest", MetricValue::Text(age.subject.into())),
+                ],
+                ..Default::default()
+            },
+            facts: Default::default(),
+            rate_basis: Default::default(),
+            tense: culprit_check_kit::Tense::Current,
+        }])
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case)
+    }
+}
+
+culprit_check_kit::diagnose!(MultixactAgeDiagnosis<'_>);
