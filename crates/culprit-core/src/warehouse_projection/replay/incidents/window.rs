@@ -170,9 +170,22 @@ impl<'a> SelectedWindow<'a> {
     }
 
     async fn read(mut self, service: &EvidenceService) -> Result<WarehouseWindowReport> {
+        let captures = self.assembly.captures.values().cloned().collect::<Vec<_>>();
+        let operational = if self.request.view == WarehouseWindowView::CompatibleWorkload {
+            let captures = captures.clone();
+            // Qualification can inspect native populations, but may neither consult a roster nor publish.
+            self.assembly
+                .session
+                .analyze(move |fence| {
+                    let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
+                    telemetry::qualify_operational_windows(&captures, &|| fence.check())
+                })
+                .await?
+        } else {
+            telemetry::OperationalWindows::new()
+        };
         self.assembly.admit_retained()?;
         service.roster.admit_value(&self.published)?;
-        let captures = self.assembly.captures.values().cloned().collect::<Vec<_>>();
         let (workload, telemetry) = match self.request.view {
             WarehouseWindowView::CompatibleWorkload => {
                 let window = self.request.window.clone();
@@ -191,7 +204,10 @@ impl<'a> SelectedWindow<'a> {
                             &roster,
                             &|| fence.check(),
                         )?;
-                        let telemetry = telemetry::project(&captures, &roster, projection.as_ref(), &|| fence.check())?;
+                        let telemetry =
+                            telemetry::project(&captures, operational, &roster, projection.as_ref(), &|| {
+                                fence.check()
+                            })?;
                         Ok((analysis, telemetry))
                     })
                     .await?;

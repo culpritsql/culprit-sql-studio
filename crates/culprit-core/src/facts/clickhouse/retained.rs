@@ -1,10 +1,10 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::*;
 use crate::{
-    Capability, DerivedQuery, Finding, Result, WindowClickHouseCapture, WindowTelemetry,
+    Capability, DerivedQuery, Finding, Result, WindowClickHouseCapture,
     evidence::{EvidenceCapture, NativeProjection},
     locate_error,
-    retained_synthesis::collected_evidence::native_operations::OperationalProjection,
+    retained_synthesis::collected_evidence::native_operations::{OperationalProjection, QualifiedWindowProjection},
 };
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{Roster, error_detail::DeliveryProblem};
@@ -58,20 +58,18 @@ impl OperationalProjection for Projection {
         Ok(None)
     }
 
-    fn append_window(
+    fn qualify_window(
         &self,
         capture: &EvidenceCapture,
         original: DiagnosticCaptureRef,
-        window: &mut WindowTelemetry,
-        roster: &Roster,
-    ) -> Result<()> {
+    ) -> Result<Option<QualifiedWindowProjection>> {
         let source = capture.source();
         let header = source.observation.snapshot().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        let observations = captured_observations(
+        let read_complete = capture.is_read_complete();
+        let observations = qualify_captured_observations(
             source,
             capture.records().iter().map(|record| &record.row().record),
-            capture.is_read_complete(),
-            roster,
+            read_complete,
         )
         .map_err(|error| {
             if CollectionStop::from_error(&error) == CollectionStop::InvalidPage {
@@ -80,14 +78,18 @@ impl OperationalProjection for Projection {
                 error
             }
         })?;
-        window.clickhouse.push(WindowClickHouseCapture {
-            original,
-            observed_from: header.observed_from.clone(),
-            observed_until: header.observed_until.clone(),
-            sources: header.sources.clone(),
-            read_complete: capture.is_read_complete(),
-            observations,
-        });
-        Ok(())
+        let observed_from = header.observed_from.clone();
+        let observed_until = header.observed_until.clone();
+        let sources = header.sources.clone();
+        Ok(Some(Box::new(move |window| {
+            window.clickhouse.push(WindowClickHouseCapture {
+                original,
+                observed_from,
+                observed_until,
+                sources,
+                read_complete,
+                observations,
+            });
+        })))
     }
 }

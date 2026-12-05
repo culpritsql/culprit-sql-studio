@@ -12,7 +12,7 @@ mod job_history;
 use super::incidents::resolve;
 use super::*;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport, locate_error};
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{OriginalOwners, OriginalProjection};
 use postgres::timescale;
 #[derive(Default)]
 pub struct Explanation {
@@ -75,6 +75,8 @@ fn append_paragraph(existing: &mut Option<String>, additional: Option<String>) {
 }
 pub mod commit_pipeline;
 pub(super) mod source_answers;
+#[cfg(test)]
+mod tests;
 
 pub struct IncidentExplanations<'a> {
     originals: &'a [&'a dyn OriginalProjection<NativeProjection>],
@@ -94,13 +96,11 @@ impl<'a> IncidentExplanations<'a> {
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
         self.validate_selection(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
+        let mut owners = OriginalOwners::default();
         for original in self.originals {
-            culprit_evidence::original_projection::admit_records_in(
-                original.source(),
-                original.records().iter().map(|row| row.row()),
-                roster,
-            )?;
+            owners.include(original.source(), original.records().iter().map(|row| row.row()))?;
         }
+        owners.admit(roster)?;
         self.for_episode_impl(episode, roster)
     }
 
