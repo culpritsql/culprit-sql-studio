@@ -123,34 +123,25 @@ pub(crate) enum BuiltinCheck {
     Kit(&'static dyn KitCheck),
 }
 
-enum CheckArea {
-    Legacy(&'static [&'static dyn Check]),
-    Mixed(&'static [BuiltinCheck]),
-}
-
 /// Every area's checks, in the order they run.
 pub(crate) fn builtins() -> Vec<BuiltinCheck> {
-    use CheckArea::{Legacy, Mixed};
-    let mut checks = Vec::new();
-    for area in [
-        Mixed(indexes::CHECKS),
-        Mixed(index_health::CHECKS),
-        Mixed(tuning::CHECKS),
-        Mixed(queries::CHECKS),
-        Mixed(maintenance::CHECKS),
-        Mixed(config::CHECKS),
-        Mixed(posture::CHECKS),
-        Mixed(deadlocks::CHECKS),
-        Mixed(pressure::CHECKS),
-        Legacy(signals::CHECKS),
-        Mixed(mssql::actual::CHECKS),
-    ] {
-        match area {
-            Legacy(area) => checks.extend(area.iter().copied().map(BuiltinCheck::Legacy)),
-            Mixed(area) => checks.extend_from_slice(area),
-        }
-    }
-    checks
+    [
+        indexes::CHECKS,
+        index_health::CHECKS,
+        tuning::CHECKS,
+        queries::CHECKS,
+        maintenance::CHECKS,
+        config::CHECKS,
+        posture::CHECKS,
+        deadlocks::CHECKS,
+        pressure::CHECKS,
+        signals::CHECKS,
+        mssql::actual::CHECKS,
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
+    .collect()
 }
 
 /// Reuse the shipped ordering for portable diagnoses. Plug-ins with new IDs follow the built-ins.

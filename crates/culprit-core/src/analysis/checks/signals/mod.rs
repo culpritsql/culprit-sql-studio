@@ -47,31 +47,34 @@ pub use slow_storage::*;
 pub use untrusted_constraint::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[&dyn Check] = &[
-    &crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck,
-    &crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck,
-    &sequence_capacity::SequenceCapacityCheck,
-    &operational_errors::OperationalErrorsCheck,
-    &crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck,
-    &crate::engines::sqlite::WAL_CHECK,
-    &FailingQueryCheck,
-    &PlanningTimeCheck,
-    &JitOverheadCheck,
-    &LogVolumeCheck,
-    &LockTimeCheck,
-    &BigResultCheck,
-    &HotRowsCheck,
-    &LockEscalationsCheck,
-    &LastPageInsertCheck,
-    &UntrustedConstraintCheck,
-    &MissingHistogramCheck,
-    &HotUpdatesCheck,
-    &TableBloatCheck,
-    &LargeRowsCheck,
-    &SlowStorageCheck,
-    &ConnectionChurnCheck,
-    &ReplicaLagCheck,
-];
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
+    use super::BuiltinCheck::{Kit, Legacy};
+    [
+        Legacy(&crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck),
+        Legacy(&crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck),
+        Legacy(&sequence_capacity::SequenceCapacityCheck),
+        Legacy(&operational_errors::OperationalErrorsCheck),
+        Legacy(&crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck),
+        Kit(&crate::engines::sqlite::WAL_CHECK),
+        Legacy(&FailingQueryCheck),
+        Legacy(&PlanningTimeCheck),
+        Legacy(&JitOverheadCheck),
+        Legacy(&LogVolumeCheck),
+        Legacy(&LockTimeCheck),
+        Legacy(&BigResultCheck),
+        Legacy(&HotRowsCheck),
+        Legacy(&LockEscalationsCheck),
+        Legacy(&LastPageInsertCheck),
+        Legacy(&UntrustedConstraintCheck),
+        Legacy(&MissingHistogramCheck),
+        Legacy(&HotUpdatesCheck),
+        Legacy(&TableBloatCheck),
+        Legacy(&LargeRowsCheck),
+        Legacy(&SlowStorageCheck),
+        Legacy(&ConnectionChurnCheck),
+        Legacy(&ReplicaLagCheck),
+    ]
+};
 
 pub(crate) fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
