@@ -15,7 +15,7 @@ use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
     EngineRefusal, FindingId, Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBase, SnapshotBaseFields, Unit,
-    UtcInstant, WorkloadKind, format, key, t,
+    WorkloadKind, format, key, t,
 };
 use culprit_mssql_portable::PROFILE;
 
@@ -494,15 +494,17 @@ fn force_plan_words(
 ) -> Words {
     let ForcePlan { r, query_id, plan_id, query, .. } = p;
     let gain = r.estimated_gain.filter(|gain| gain.is_finite());
-    let mut f = Words::default();
     // SQL Server's gain compares the two plans' average CPU per run, not their duration.
-    f.title = t!(
-        "check.tuning_advice.force.title",
-        plan = *plan_id,
-        statement = statement(evidence, *query, query_id),
-        gained = if gain.is_some() { "yes" } else { "no" },
-        gain = gain.map(format::percent).unwrap_or_default()
-    );
+    let mut f = Words {
+        title: t!(
+            "check.tuning_advice.force.title",
+            plan = *plan_id,
+            statement = statement(evidence, *query, query_id),
+            gained = if gain.is_some() { "yes" } else { "no" },
+            gain = gain.map(format::percent).unwrap_or_default()
+        ),
+        ..Words::default()
+    };
     f.summary = [
         t!(
             "check.tuning_advice.force.summary",

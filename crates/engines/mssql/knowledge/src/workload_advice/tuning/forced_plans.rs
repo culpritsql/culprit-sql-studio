@@ -184,13 +184,15 @@ pub(super) fn forced_scan_words(
     let ForcedScan { plan: p, query: q, how, scan, newer, .. } = forced;
     let table_name = format!("{}.{}", scan.schema, scan.table);
     let index = &scan.index.name;
-    let mut f = Words::default();
-    f.title = t!(
-        "check.tuning_advice.forced_scan.title",
-        statement = evidence.handle(q).words(),
-        table = &scan.table,
-        index = index
-    );
+    let mut f = Words {
+        title: t!(
+            "check.tuning_advice.forced_scan.title",
+            statement = evidence.handle(q).words(),
+            table = &scan.table,
+            index = index
+        ),
+        ..Words::default()
+    };
     let (how, forced_on) = how.said(taken_at);
     let mut summary = vec![t!(
         "check.tuning_advice.forced_scan.summary",
