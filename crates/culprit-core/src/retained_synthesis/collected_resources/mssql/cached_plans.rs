@@ -156,10 +156,15 @@ fn explain_definition(
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
             payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
             if payload_available(&native.estimated_plan.payload, CachedPlanPayload::EstimatedPlan, &mut entry) {
-                engine.require_parser("showplan-xml")?;
-                attach_mssql(&mut entry, || {
-                    culprit_core::analysis::mssql_plan_capture::parse_cached_definition(native, source)
-                })?;
+                #[cfg(any(test, feature = "native-plan-codecs"))]
+                {
+                    engine.require_parser("showplan-xml")?;
+                    attach_mssql(&mut entry, || {
+                        culprit_core::analysis::mssql_plan_capture::parse_cached_definition(native, source)
+                    })?;
+                }
+                #[cfg(not(any(test, feature = "native-plan-codecs")))]
+                return Err(culprit_model::EngineRefusal::ParserNotInstalled { id: source.target.engine() }.into());
             }
         }
         (
@@ -171,10 +176,15 @@ fn explain_definition(
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
             payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
             if payload_available(&native.batch_plan.payload, CachedPlanPayload::RetainedPlan, &mut entry) {
-                engine.require_parser("showplan-xml")?;
-                attach_mssql(&mut entry, || {
-                    culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, source)
-                })?;
+                #[cfg(any(test, feature = "native-plan-codecs"))]
+                {
+                    engine.require_parser("showplan-xml")?;
+                    attach_mssql(&mut entry, || {
+                        culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, source)
+                    })?;
+                }
+                #[cfg(not(any(test, feature = "native-plan-codecs")))]
+                return Err(culprit_model::EngineRefusal::ParserNotInstalled { id: source.target.engine() }.into());
             }
         }
         (
@@ -239,6 +249,7 @@ fn payload_available(payload: &DefinitionPayload, field: CachedPlanPayload, entr
     }
 }
 
+#[cfg(any(test, feature = "native-plan-codecs"))]
 fn attach_mssql(entry: &mut CachedPlanEntry, parse: impl FnOnce() -> Result<Plan>) -> Result<()> {
     match parse() {
         Ok(plan) => entry.plan = Some(plan),

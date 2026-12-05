@@ -396,7 +396,7 @@ pub(crate) fn scan_identity(row: &Row) -> Result<NativeQueryIdentity> {
 }
 
 fn entry_identity(row: &Row, database_oid: &str, started_at: &str) -> Result<NativeQueryIdentity> {
-    qualified_identity(row, database_oid, started_at, &culprit_pgwire::statements::identity(row)?)
+    qualified_identity(row, database_oid, started_at, &culprit_postgres_knowledge::family::statements::identity(row)?)
 }
 
 fn qualified_identity(
@@ -501,9 +501,9 @@ pub(crate) fn definition(
     max_sql_bytes: usize,
     grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<QueryDefinition> {
-    let statement = culprit_pgwire::statements::identity(row)?;
+    let statement = culprit_postgres_knowledge::family::statements::identity(row)?;
     let identity = qualified_identity(row, &meta.database_oid, &meta.started_at, &statement)?;
-    let native = culprit_pgwire::statements::definition(row, statement, "query")?;
+    let native = culprit_postgres_knowledge::family::statements::definition(row, statement, "query")?;
     let source_text_bytes = native.text_bytes.map(String::from);
     let raw = native.text;
     let ((origin, monitoring_template_id), sql) = match raw.as_deref() {

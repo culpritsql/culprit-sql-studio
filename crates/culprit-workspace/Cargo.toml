@@ -23,7 +23,7 @@ yugabyte = ["dep:culprit-yugabyte-provider"]
 mysql = ["dep:culprit-mysql-provider"]
 sqlite = ["dep:culprit-sqlite-provider"]
 clickhouse = ["dep:culprit-clickhouse-provider"]
-collector = ["dep:culprit-collector", "evidence", "dep:winapi-util"]
+collector = ["dep:culprit-collector-host", "evidence", "dep:winapi-util"]
 evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse"]
 warehouse-adx = ["evidence", "dep:culprit-store-adx"]
 warehouse-clickhouse = ["evidence", "dep:culprit-store-clickhouse"]
@@ -73,8 +73,8 @@ culprit-auth.workspace = true
 culprit-auth-aws = { workspace = true, optional = true }
 culprit-auth-azure = { workspace = true, optional = true }
 async-trait.workspace = true
-culprit-core.workspace = true
-culprit-collector = { workspace = true, optional = true }
+culprit-core = { workspace = true, features = ["native-plan-codecs"] }
+culprit-collector-host = { workspace = true, optional = true }
 culprit-evidence.workspace = true
 culprit-synthesis = { workspace = true, optional = true }
 culprit-warehouse = { workspace = true, optional = true }
@@ -125,7 +125,8 @@ culprit-mysql-portable = { path = "../engines/mysql/portable", default-features 
 culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-features = false, features = ["plan-codecs"] }
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
-culprit-collector = { workspace = true, features = ["test-support"] }
+culprit-synthesis = { workspace = true, features = ["test-support"] }
+culprit-collector-host = { workspace = true, features = ["test-support"] }
 culprit-checks.workspace = true
 proptest.workspace = true
 rusqlite.workspace = true

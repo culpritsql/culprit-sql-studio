@@ -2,7 +2,8 @@
 use super::*;
 use culprit_core::{MeasurementScope, telemetry::*};
 
-pub use culprit_pgwire::settings::{decode_native, parameter, query};
+pub use culprit_pgwire::settings::parameter;
+pub use culprit_postgres_knowledge::family::settings::query;
 
 mod scan;
 pub(crate) use scan::{CollectedSettings, scan};
@@ -63,7 +64,12 @@ pub(crate) fn capture_parameter() -> culprit_pgwire::ArrayParameter {
 }
 
 pub(crate) fn decode(row: &Row) -> Result<SettingObservation> {
-    decode_native(row, capture_names(), MeasurementScope::Server)
+    culprit_pgwire::settings::decode_native(
+        row,
+        capture_names(),
+        MeasurementScope::Server,
+        culprit_postgres_knowledge::family::settings::scope,
+    )
 }
 
 #[cfg(test)]

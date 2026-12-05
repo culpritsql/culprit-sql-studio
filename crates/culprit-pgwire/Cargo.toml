@@ -14,9 +14,9 @@ native-test-support = []
 
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false }
-culprit-postgres-family-portable = { path = "../engines/postgres-family/portable", default-features = false, features = ["read-sql"] }
 culprit-core.workspace = true
 culprit-read.workspace = true
+culprit-protocol.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true
 rustls.workspace = true

@@ -5,6 +5,7 @@ use culprit_core::{dialect::GrammarProfile, telemetry::*};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use culprit_pgwire::activity::*;
+pub use culprit_postgres_knowledge::family::activity::{metadata_query, query_for_version, target_query};
 
 mod blocking;
 pub(crate) use blocking::recovery_lock_projection;

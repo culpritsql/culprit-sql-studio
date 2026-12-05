@@ -1,6 +1,6 @@
 use crate::adapter_conformance::adx::test_support::{Blobs, Fault, Queries, Recovery, Reply, returned};
 use async_trait::async_trait;
-use culprit_collector::analytical::encoding::BatchEncoder;
+use culprit_collector_host::analytical::encoding::BatchEncoder;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::test_support;
 use culprit_core::telemetry::*;
@@ -58,7 +58,13 @@ impl Fixture {
         let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
         let indexes = Arc::new(ProjectionIndexWriter::new(Arc::new(Blobs::default())));
         let scratch = tempfile::tempdir().unwrap();
-        let encoder = BatchEncoder::new(catalog.clone(), recovery.clone(), scratch.path()).unwrap();
+        let encoder = BatchEncoder::new(
+            catalog.clone(),
+            recovery.clone(),
+            scratch.path(),
+            std::sync::Arc::new(culprit_core::evidence::NativePublication),
+        )
+        .unwrap();
         let mut rows = vec![];
         for batch in range.manifest().batches.iter().filter(|batch| batch.delivery_required) {
             let encoded = encoder.encode(&range, &batch.batch_id).await.unwrap();
@@ -503,7 +509,7 @@ mod query_store_statements;
 mod resource_discovery;
 
 struct AdxMockReplies(Arc<Queries>);
-impl culprit_collector::analytical::test_support::store_conformance::StoreMockReplies for AdxMockReplies {
+impl culprit_collector_host::analytical::test_support::store_conformance::StoreMockReplies for AdxMockReplies {
     fn push(&self, publication: Vec<Value>, pages: Vec<Vec<Vec<Value>>>) {
         let mut replies = self.0.replies.lock().unwrap();
         replies.push_back(Reply::Rows(vec![publication]));
@@ -513,7 +519,7 @@ impl culprit_collector::analytical::test_support::store_conformance::StoreMockRe
 }
 
 struct StoreHarness;
-impl culprit_collector::analytical::test_support::store_conformance::StoreEvidenceHarness for StoreHarness {
+impl culprit_collector_host::analytical::test_support::store_conformance::StoreEvidenceHarness for StoreHarness {
     const DESTINATION: &'static str = "adx:test";
     const CAPTURE_BUDGET_BYTES: u64 = 50_000;
 
@@ -546,7 +552,7 @@ impl culprit_collector::analytical::test_support::store_conformance::StoreEviden
 
     fn new_reader(
         indexes: Arc<ProjectionIndexes>,
-    ) -> (Box<dyn culprit_collector::analytical::test_support::store_conformance::StoreMockReplies>, EvidenceReader)
+    ) -> (Box<dyn culprit_collector_host::analytical::test_support::store_conformance::StoreMockReplies>, EvidenceReader)
     {
         let query = Arc::new(Queries::default());
         let reader = culprit_store_adx::evidence::new(query.clone(), indexes).unwrap();
@@ -554,4 +560,4 @@ impl culprit_collector::analytical::test_support::store_conformance::StoreEviden
     }
 }
 
-culprit_collector::analytical_store_conformance_tests!(culprit_store_adx::evidence::tests::StoreHarness);
+culprit_collector_host::analytical_store_conformance_tests!(culprit_store_adx::evidence::tests::StoreHarness);

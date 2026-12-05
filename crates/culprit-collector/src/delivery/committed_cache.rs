@@ -1,33 +1,38 @@
 //! Bounded process-local capabilities. Every cache miss reopens the authoritative recovery store.
-use super::recovery::RecoveryStore;
-use culprit_core::evidence::CommittedRange;
+use culprit_evidence::delivery::recovery::{CommittedRange, RecoveryRead};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::RangeDomain;
 use std::collections::BTreeMap;
 
 const MAX_ENTRIES: usize = 64;
 const MAX_ENCODED_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Default)]
-pub struct CommittedRangeCache {
-    entries: BTreeMap<(String, String), Entry>,
+pub struct CommittedRangeCache<D: RangeDomain> {
+    entries: BTreeMap<(String, String), Entry<D>>,
     encoded_bytes: usize,
     clock: u64,
 }
-struct Entry {
-    range: CommittedRange,
+struct Entry<D: RangeDomain> {
+    range: CommittedRange<D>,
     encoded_bytes: usize,
     used: u64,
 }
-impl CommittedRangeCache {
-    pub(crate) async fn get(
+impl<D: RangeDomain> Default for CommittedRangeCache<D> {
+    fn default() -> Self {
+        Self { entries: BTreeMap::new(), encoded_bytes: 0, clock: 0 }
+    }
+}
+
+impl<D: RangeDomain> CommittedRangeCache<D> {
+    pub async fn get(
         &mut self,
-        store: &dyn RecoveryStore,
+        store: &dyn RecoveryRead<D>,
         id: &str,
         expected_digest: &str,
         encoded_bytes: usize,
-    ) -> Result<CommittedRange> {
+    ) -> Result<CommittedRange<D>> {
         let key = (store.id().to_owned(), id.to_owned());
         self.clock = self.clock.saturating_add(1);
         if let Some(entry) = self.entries.get_mut(&key) {

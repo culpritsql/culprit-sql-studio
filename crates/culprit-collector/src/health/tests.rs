@@ -1,42 +1,61 @@
 use super::*;
-pub(crate) fn health() -> CollectorHealth {
-    CollectorHealth::new(
-        &FleetInventory {
-            targets: vec![FleetTarget {
-                id: "private-connection-canary".into(),
-                subject: culprit_core::telemetry::CollectionSubject::Database,
-                connection: "private-connection-canary".into(),
-                shard: "alpha".into(),
-                admission_group: "pool".into(),
-                schedules: vec![FleetSchedule {
-                    id: "private-schedule-canary".into(),
-                    every_seconds: 60,
-                    jitter_seconds: 0,
-                    collection: ScheduledCollection::Activity { policy: ActivityPolicy::default() },
-                    budget: CollectionBudget::default(),
-                }],
-            }],
-        },
-        "alpha",
-    )
-    .unwrap()
-}
-pub(super) fn status(debts: u32) -> OutboxStatus {
-    OutboxStatus {
-        outbox_id: "fixture".into(),
-        limits: OutboxLimits::default(),
-        captures: 0,
-        quarantine_rules: Default::default(),
-        ready: 0,
-        source_debts: debts,
-        unconfirmed_sources: debts,
-        unfinished: 0,
-        connection_controls_pending: 0,
-        charged_bytes: 0,
-        entries: vec![],
-        next_cursor: None,
+use culprit_protocol::FleetHealthSchedule;
+#[cfg(test)]
+use culprit_protocol::{
+    OutboxHealthSample, OutboxLimits,
+    collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
+};
+
+struct Inventory;
+impl FleetHealthInventory for Inventory {
+    fn visit_health_schedules(
+        &self,
+        shard: &str,
+        _: bool,
+        visit: &mut dyn FnMut(FleetHealthSchedule<'_>) -> Result<()>,
+    ) -> Result<()> {
+        assert_eq!(shard, "alpha");
+        visit(FleetHealthSchedule {
+            target: "private-connection-canary",
+            connection: "private-connection-canary",
+            schedule: "private-schedule-canary",
+            every_seconds: 60,
+            jitter_seconds: 0,
+            timeout_ms: culprit_protocol::CollectionBudget::default().total_timeout_ms,
+        })
     }
 }
+
+pub fn health() -> CollectorHealth {
+    CollectorHealth::new(&Inventory, "alpha").unwrap()
+}
+#[cfg(test)]
+pub(super) struct Status {
+    source_debts: u32,
+    unconfirmed_sources: u32,
+    quarantine_rules: QuarantineCounts,
+}
+
+#[cfg(test)]
+impl OutboxHealthStatus for Status {
+    fn health_sample(&self) -> OutboxHealthSample<'_> {
+        OutboxHealthSample {
+            charged_bytes: 0,
+            max_bytes: OutboxLimits::default().max_bytes,
+            captures: 0,
+            source_debts: self.source_debts,
+            unconfirmed_sources: self.unconfirmed_sources,
+            unfinished: 0,
+            quarantine_rules: &self.quarantine_rules,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn status(debts: u32) -> Status {
+    Status { source_debts: debts, unconfirmed_sources: debts, quarantine_rules: QuarantineCounts::default() }
+}
+#[cfg(test)]
 fn event(status: CollectionStatus) -> FleetCollectionEvent {
     FleetCollectionEvent {
         target: "private-connection-canary".into(),
@@ -110,58 +129,6 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
     assert!(!metrics.contains("private-connection-canary"));
 }
 
-#[test]
-fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
-    let schedule = FleetSchedule {
-        id: "health".into(),
-        every_seconds: 60,
-        jitter_seconds: 0,
-        collection: ScheduledCollection::Snapshot { dataset: culprit_core::telemetry::SnapshotDataset::Operational },
-        budget: CollectionBudget::default(),
-    };
-    let database = FleetTarget {
-        id: "database-owner".into(),
-        connection: "member".into(),
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        shard: "alpha".into(),
-        admission_group: "pool".into(),
-        schedules: vec![schedule],
-    };
-    let mut pool = database.clone();
-    pool.id = "pool-owner".into();
-    pool.subject = culprit_core::telemetry::CollectionSubject::Shared {
-        resource: culprit_model::SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
-            kind: culprit_model::SharedResourceKind::Pool,
-            namespace: culprit_model::NativeIdentity::new("fixture-server"),
-            native: culprit_model::NativeIdentity::new("fixture-pool"),
-        },
-    };
-    let health = CollectorHealth::new(&FleetInventory { targets: vec![database, pool] }, "alpha").unwrap();
-    let mut event = FleetCollectionEvent {
-        target: "pool-owner".into(),
-        connection: "unrelated-route".into(),
-        schedule: "health".into(),
-        work: FleetWork::Capture,
-        status: CollectionStatus::Complete,
-        native_coverage: None,
-        capture: None,
-        error_code: None,
-        diagnostic: None,
-        gap: None,
-    };
-    health.collection(&event).unwrap();
-    health.with(|state| assert!(state.schedules.values().all(|schedule| schedule.attempts == 0))).unwrap();
-    event.connection = "member".into();
-    health.collection(&event).unwrap();
-    health
-        .with(|state| {
-            assert_eq!(state.schedules.len(), 2);
-            assert_eq!(state.schedules[&("database-owner".into(), "health".into())].attempts, 0);
-            assert_eq!(state.schedules[&("pool-owner".into(), "health".into())].complete, 1);
-        })
-        .unwrap();
-}
 #[test]
 fn missing_attempts_unknown_completion_and_overdue_expected_work_do_not_claim_successful_collection() {
     let health = health();
@@ -381,50 +348,6 @@ fn missing_native_evidence_on_a_later_capture_is_unknown_instead_of_reusing_old_
 }
 
 #[test]
-fn withheld_standard_sources_are_machine_visible_without_blocking_pod_readiness() {
-    let target = FleetTarget {
-        id: "configured-target".into(),
-        connection: "private-native-route-canary".into(),
-        subject: CollectionSubject::Database,
-        shard: "alpha".into(),
-        admission_group: "native-group".into(),
-        schedules: vec![],
-    };
-    let inventory = FleetInventory { targets: vec![target] };
-    assert!(CollectorHealth::new(&inventory, "alpha").is_err());
-    let health = CollectorHealth::for_assignments(&inventory, "alpha").unwrap();
-    let summary = MonitoringEnrollmentSummary {
-        assigned_targets: 1,
-        explicit_schedules: 0,
-        automatic: vec![],
-        gaps: vec![MonitoringGap {
-            target: "configured-target".into(),
-            recipe_id: Some("native.baseline".into()),
-            reason: MonitoringGapReason::Unqualified,
-        }],
-        omitted_gaps: 0,
-    };
-    health.enrollment(None, "alpha", &summary).unwrap();
-    health.outbox(&status(0)).unwrap();
-    health.initialized().unwrap();
-    let reply = health.reply().unwrap();
-    assert!(reply.ready, "informational standard enrollment gaps must not block Kubernetes pod readiness");
-    let lines = String::from_utf8(reply.metrics)
-        .unwrap()
-        .lines()
-        .filter(|line| line.starts_with("culprit_collector_monitoring_gaps "))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    assert_eq!(lines, vec!["culprit_collector_monitoring_gaps 1"]);
-    assert!(
-        health.enrollment(None, "alpha", &summary).is_err(),
-        "startup enrollment cannot reset live attempts or readiness"
-    );
-    health.source_disabled().unwrap();
-    assert!(health.ready().unwrap(), "delivery-only readiness remains independent of missing native profiles");
-}
-
-#[test]
 fn standard_enrollment_health_keeps_the_existing_successful_schedule_and_gap_counts_separate() {
     let health = health();
     let summary = MonitoringEnrollmentSummary {
@@ -434,23 +357,7 @@ fn standard_enrollment_health_keeps_the_existing_successful_schedule_and_gap_cou
         gaps: vec![],
         omitted_gaps: 0,
     };
-    let inventory = FleetInventory {
-        targets: vec![FleetTarget {
-            id: "private-connection-canary".into(),
-            connection: "private-connection-canary".into(),
-            subject: CollectionSubject::Database,
-            shard: "alpha".into(),
-            admission_group: "pool".into(),
-            schedules: vec![FleetSchedule {
-                id: "private-schedule-canary".into(),
-                every_seconds: 60,
-                jitter_seconds: 0,
-                collection: ScheduledCollection::Activity { policy: ActivityPolicy::default() },
-                budget: Default::default(),
-            }],
-        }],
-    };
-    health.enrollment(Some(&inventory), "alpha", &summary).unwrap();
+    health.enrollment(Some(&Inventory), "alpha", &summary).unwrap();
     health.initialized().unwrap();
     health.outbox(&status(0)).unwrap();
     health.collection(&event(CollectionStatus::Complete)).unwrap();

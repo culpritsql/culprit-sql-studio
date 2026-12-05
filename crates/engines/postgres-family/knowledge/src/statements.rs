@@ -2,7 +2,7 @@
 
 use culprit_model::{Counter, dialect::GrammarProfile};
 
-pub use culprit_postgres_family_portable::read_sql::statements::{StatementDefinition, StatementIdentity};
+pub use crate::read_sql::statements::{StatementDefinition, StatementIdentity, definition, identity};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]

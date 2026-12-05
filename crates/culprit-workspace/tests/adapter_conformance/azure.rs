@@ -21,7 +21,7 @@ fn server(response: Vec<u8>) -> (u16, std::thread::JoinHandle<String>) {
 async fn azurite_conditional_checkpoint_and_streamed_payload_roundtrip() {
     let port = std::env::var("CULPRIT_TEST_AZURITE_PORT").expect("owned fixture port").parse::<u16>().unwrap();
     let transport = Arc::new(fixture_transport(port, "/culprittest/recovery/roundtrip"));
-    culprit_collector::delivery::object_store::test_support::verify_recovery_contract(transport).await;
+    crate::collector_outbox_recovery::verify_recovery_contract(transport).await;
 }
 
 #[tokio::test]
@@ -39,7 +39,7 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
             schedules: vec![],
         }],
     };
-    let health = culprit_collector::health::CollectorHealth::for_assignments(&inventory, "alpha").unwrap();
+    let health = culprit_collector_host::health::CollectorHealth::for_assignments(&inventory, "alpha").unwrap();
 
     for (status, failure) in [
         (401, HttpFailure::Authentication),
@@ -69,7 +69,7 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     for class in ["http.authentication", "http.throttled", "http.server"] {
         assert!(metrics.lines().any(|line| {
-            line.starts_with("culprit_collector_failure_diagnostics_total{operation=\"delivery\"")
+            line.starts_with("culprit_collector_host_failure_diagnostics_total{operation=\"delivery\"")
                 && line.contains(&format!("class=\"{class}\""))
         }));
     }

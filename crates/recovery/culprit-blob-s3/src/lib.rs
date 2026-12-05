@@ -15,13 +15,13 @@ pub use config::S3Config;
 use culprit_auth::AccessKeyCredential;
 use culprit_auth::AccessKeyProvider;
 #[cfg(feature = "write")]
-use culprit_collector::delivery::object_store::provider::RecoveryProvider;
-#[cfg(feature = "write")]
-use culprit_collector::delivery::object_store::provider::RecoveryTarget;
-#[cfg(feature = "write")]
 use culprit_evidence::delivery::contract::MAX_MANIFEST_BYTES;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
 use culprit_evidence::delivery::object_store::bridge;
+#[cfg(feature = "write")]
+use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
+#[cfg(feature = "write")]
+use culprit_evidence::delivery::object_store::provider::RecoveryTarget;
 use culprit_evidence::delivery::object_store::transport::*;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_model::{

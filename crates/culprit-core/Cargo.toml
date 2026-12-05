@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 default = ["locales"]
 locales = ["culprit-model/locales"]
+native-plan-codecs = ["culprit-portable-roster/plan-codecs"]
 test-support = ["culprit-model/test-support", "culprit-evidence/test-support"]
 
 [dependencies]
@@ -26,7 +27,7 @@ culprit-evidence.workspace = true
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
 culprit-sqlite-knowledge.workspace = true
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-read.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
@@ -43,6 +44,7 @@ tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]
 culprit-evidence = { workspace = true, features = ["test-support"] }
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 futures-util.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }

@@ -1,6 +1,6 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::{Result, telemetry::*};
 use std::path::PathBuf;
 #[cfg(test)]
@@ -90,7 +90,7 @@ pub(crate) async fn run(command: OutboxCommand, out: &Out, roster: std::sync::Ar
             (encode(&manifest)?, t!("outbox.cli.verified", observation = observation))
         }
         OutboxCommand::Replay { directory, observation, output } => {
-            let replay = Outbox::replay(&directory, &observation, &output).await?;
+            let replay = Outbox::replay(roster, &directory, &observation, &output).await?;
             (encode(&replay)?, t!("outbox.cli.replayed", directory = output.display().to_string()))
         }
         OutboxCommand::Discard { directory, observation } => {

@@ -257,7 +257,7 @@ async fn owner_context<R: QueryRead>(
         options.version >= 140_000,
         ",pg_catalog.array_to_json(a.blocking_waiters)::text AS blocking_waiters",
         "SELECT a.*,c.blocking_waiters FROM pg_catalog.pg_stat_activity a JOIN owner_context c ON c.owner_pid=a.pid WHERE a.pid<>pg_catalog.pg_backend_pid()",
-        u32::try_from(owners.len() + 1).map_err(|_| invalid())?,
+        owners.len() + 1,
         &ctes,
     );
     let observed = observe_limited(reader, &sql, options.database_oid, owners.len()).await?;

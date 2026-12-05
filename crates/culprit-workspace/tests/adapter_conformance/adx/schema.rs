@@ -29,11 +29,9 @@ fn one_schema_drives_column_types_mapping_and_exact_value_verification() {
     changed = returned.clone();
     changed[1] = json!(true);
     assert_ne!(schema.returned_digest(&changed).unwrap(), expected);
-    #[cfg(feature = "write")]
     assert!(schema.create_table().contains("Count:decimal, HasLabel:bool, Label:string, Facts:string"));
     assert!(schema.verification_projection().contains("Count=tostring(Count)"));
     assert!(schema.verification_projection().contains("Facts=tostring(Facts)"));
-    #[cfg(feature = "write")]
     assert!(schema.create_mapping().unwrap().contains("$.HasLabel"));
     let wire = schema.encode(&values).unwrap();
     assert_eq!(wire.last(), Some(&b'\n'));
@@ -83,7 +81,6 @@ fn structured_json_is_stored_as_text_without_promoting_native_strings_or_losing_
         projection::digest(&expected).unwrap(),
         "ingestion must not silently rewrite a nested native string"
     );
-    #[cfg(feature = "write")]
     assert!(schema.create_table().contains("Facts:string"));
 }
 

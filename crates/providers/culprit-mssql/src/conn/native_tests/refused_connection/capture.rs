@@ -1,6 +1,6 @@
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector::{
+use culprit_collector_host::{
     capture::{SourceFactory, collect},
     outbox::Outbox,
 };
@@ -15,9 +15,13 @@ struct Factory {
     port: u16,
 }
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
-        crate::test_support::capture_admission()
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {

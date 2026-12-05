@@ -2,8 +2,10 @@
 use crate::durable_fs;
 use crate::failure::{io_failure, io_failure_at};
 use culprit_model::{CaptureIdentity, Error, Result, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::collector_outbox::RecordReferences;
 use culprit_protocol::{
-    CollectedFile, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION, RetainedRecord,
+    CaptureExport, CollectedFile, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION,
+    RetainedRecord,
 };
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -14,27 +16,48 @@ use std::path::Path;
 
 /// The two owners preserve their established error domains; row-validation policy is shared here once.
 #[derive(Clone, Copy)]
-pub(crate) struct RecordFileErrors {
+pub struct RecordFileErrors {
     pub integrity: fn() -> Error,
     pub storage: fn() -> Error,
 }
 
-pub(crate) trait ByteObserver {
+pub fn require_source<T>(source: Option<&T>, errors: RecordFileErrors) -> Result<&T> {
+    source.ok_or_else(|| locate_error!((errors.integrity)(), "outbox.record_file.source_exists"))
+}
+
+pub trait ByteObserver {
     fn check(&self) -> Result<()>;
     fn allowance(&self, requested: usize) -> Result<usize>;
     fn charged(&mut self, bytes: usize) -> Result<()>;
 }
 
-pub(crate) trait RecordObserver<Row>: ByteObserver {
+pub trait RecordObserver<Row>: ByteObserver {
     fn row(&mut self, row: &ExportedRecord<Row>, ordinal: u32) -> Result<()>;
 }
 
-pub(crate) trait RecordReferences<Row> {
-    fn accepts(&self, row: &Row) -> bool;
-    fn record(&mut self, row: &Row);
+pub struct NoRecordObservation;
+
+impl ByteObserver for NoRecordObservation {
+    fn check(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn allowance(&self, requested: usize) -> Result<usize> {
+        Ok(requested)
+    }
+
+    fn charged(&mut self, _: usize) -> Result<()> {
+        Ok(())
+    }
 }
 
-pub(crate) struct RecordVerification<Row, References> {
+impl<Row> RecordObserver<Row> for NoRecordObservation {
+    fn row(&mut self, _: &ExportedRecord<Row>, _: u32) -> Result<()> {
+        Ok(())
+    }
+}
+
+pub struct RecordVerification<Row, References> {
     owner: culprit_model::ResolvedEngine,
     references: References,
     row: std::marker::PhantomData<fn() -> Row>,
@@ -73,16 +96,17 @@ impl<Row: RetainedRecord, References: RecordReferences<Row> + Default> RecordVer
     }
 }
 
-pub(crate) struct RecordFileContext<'a, Source> {
-    pub source: &'a Source,
+pub struct RecordFileContext<'a, Row: CaptureExport> {
+    pub source: &'a Row::Source,
     pub capture: &'a CaptureIdentity,
     pub max_line_bytes: u32,
+    pub validate_record: &'a dyn Fn(&Row) -> Result<()>,
 }
 
-pub(crate) fn verify_file<Row, References, Observer>(
+pub fn verify_file<Row, References, Observer>(
     directory: &Path,
     file: &CollectedFile,
-    context: RecordFileContext<'_, Row::Source>,
+    context: RecordFileContext<'_, Row>,
     destination: Option<&Path>,
     verification: &mut RecordVerification<Row, References>,
     observer: &mut Observer,
@@ -162,6 +186,7 @@ where
         if expected != row || expected.payload_sha256()? != row.payload_sha256()? {
             return Err(locate_error!((errors.integrity)(), "outbox.record_file.row.matches_reconstruction"));
         }
+        (context.validate_record)(&row.record).map_err(|cause| (errors.integrity)().with_diagnostic_from(&cause))?;
         verification.record(&row, errors)?;
         input.get_mut().observer.row(&row, count - 1)?;
         digest.update(&line);
@@ -179,7 +204,7 @@ where
     }
     Ok(())
 }
-pub(crate) struct ObservedFile<'a, O: ByteObserver + ?Sized> {
+pub struct ObservedFile<'a, O: ByteObserver + ?Sized> {
     input: File,
     length: u64,
     remaining: u64,
@@ -225,6 +250,6 @@ impl<O: ByteObserver + ?Sized> Read for ObservedFile<'_, O> {
     }
 }
 
-pub(crate) fn read_error(error: &io::Error, storage_error: impl FnOnce() -> Error) -> Error {
+pub fn read_error(error: &io::Error, storage_error: impl FnOnce() -> Error) -> Error {
     error.get_ref().and_then(|error| error.downcast_ref::<Error>()).cloned().unwrap_or_else(storage_error)
 }

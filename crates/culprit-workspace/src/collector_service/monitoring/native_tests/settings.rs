@@ -46,7 +46,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
     schedules.sort_unstable();
     assert_eq!(schedules, BASELINES);
     assert!(
-        started.elapsed() >= Duration::from_secs(culprit_collector::fleet::MIN_RESOURCE_GAP_SECONDS.into()),
+        started.elapsed() >= Duration::from_secs(culprit_collector_host::fleet::MIN_RESOURCE_GAP_SECONDS.into()),
         "the normal baselines pay their shared-resource cooldown"
     );
     let selected = events.iter().find(|event| event.schedule == "postgres.settings").unwrap().capture.as_ref().unwrap();

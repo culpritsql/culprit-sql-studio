@@ -79,7 +79,7 @@ the evidence required for an attachment.
 | [`culprit-portable-roster`](../crates/culprit-portable-roster), [`crates/engines`](../crates/engines) | Shipped portable registrations and owner crates. PostgreSQL and YugabyteDB share a family crate for shared portable policy. |
 | [`culprit-plans`](../crates/culprit-plans), [`culprit-wasm`](../crates/culprit-wasm) | Registered plan, deadlock and event readers, generic plan analysis and explicit-clock exports. WASM exposes the plan operations to the browser. |
 | [`culprit-protocol`](../crates/culprit-protocol), [`culprit-read`](../crates/culprit-read), [`culprit-pgwire`](../crates/culprit-pgwire) | Typed capture contracts, bounded delivery and settlement, and shared PostgreSQL wire transport. |
-| [`culprit-admission`](../crates/culprit-admission), [`culprit-auth`](../crates/authentication/culprit-auth) | Typed admission at saved and live boundaries, and credential contracts injected by a host. |
+| [`culprit-admission`](../crates/culprit-admission), [`culprit-auth`](../crates/authentication/culprit-auth) | Typed admission at saved and live boundaries, and authentication services provided by a host. |
 | [`culprit-core`](../crates/culprit-core) | Native union, owner registry, native scan and replay composition, and concrete report assembly. |
 | [`Database providers`](../crates/providers), [`culprit-querylog`](../crates/culprit-querylog) | Source sessions and read-only acquisition. Query Log reads existing application logs and groups statements over the logs' own period. |
 | [`culprit-check-kit`](../crates/culprit-check-kit), [`culprit-checks`](../crates/culprit-checks), [`culprit-synthesis`](../crates/culprit-synthesis) | Check and section contracts, portable scan analysis, and reconstruction of checked report parts from retained evidence. |
@@ -419,7 +419,8 @@ not a universal list of files. Native intervals, timestamp windows and current a
 metrics carry stable keys, scope, units, aggregation, native period and limit basis instead of engine-specific display
 fields. A sample is not a cumulative counter or an event; a future adapter needs the corresponding evidence contract.
 
-Authentication has independent interfaces in `crates/authentication/culprit-auth`. Azure workload/managed identity
+Resolved credential interfaces live in `culprit-protocol` and are re-exported by `culprit-auth`.
+The latter owns secret-store, command-execution and interactive sign-in contracts. Azure workload/managed identity
 and Microsoft Entra device-code/CLI authentication live in `culprit-auth-azure`; AWS CLI and IAM database tokens live
 in `culprit-auth-aws`. Both token providers implement one typed request containing engine, host, port, username and
 optional region, and return the token with any resolved principal. Connection consumers do not parse cloud tokens or

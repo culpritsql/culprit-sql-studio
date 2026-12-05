@@ -1,8 +1,8 @@
 use super::test_support::CaptureFinding;
 use super::*;
-use culprit_collector::analytical::test_support::LocalCaptureFixture;
-use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_collector::synthesis::SynthesisRequest;
+use culprit_collector_host::analytical::test_support::LocalCaptureFixture;
+use culprit_collector_host::outbox::CompletedCaptureBudget;
+use culprit_collector_host::synthesis::SynthesisRequest;
 use culprit_core::SnapshotDraft;
 #[cfg(test)]
 use culprit_core::engine_ids;

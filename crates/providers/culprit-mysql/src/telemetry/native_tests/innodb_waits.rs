@@ -83,8 +83,8 @@ async fn two_scheduled_metric_reads_explain_a_real_innodb_lock_timeout() {
         budget: CollectionBudget::default(),
     };
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = culprit_collector::outbox::Outbox::create(
-        std::sync::Arc::new(crate::native_roster()),
+    let mut outbox = culprit_collector_host::outbox::Outbox::create(
+        culprit_collector_host::capture::test_capture_admission(),
         &directory.path().join("outbox"),
         OutboxLimits::default(),
     )

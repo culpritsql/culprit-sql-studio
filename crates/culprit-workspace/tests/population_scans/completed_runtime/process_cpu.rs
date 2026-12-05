@@ -187,7 +187,7 @@ async fn exact_repeated_originals_remain_idempotent_without_an_invented_two_poin
 
 #[tokio::test]
 async fn expired_original_worker_queue_does_not_open_the_native_scan_factory() {
-    use culprit_collector::outbox::CompletedCaptureLookup;
+    use culprit_collector_host::outbox::CompletedCaptureLookup;
     use culprit_core::limits::OperationGuard;
     use std::time::Duration;
     let [(source, rows), _] = process_cpu_interval_evidence(ProcessCpuIntervalCase::Exact);

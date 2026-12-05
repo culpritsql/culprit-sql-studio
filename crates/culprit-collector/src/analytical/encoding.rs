@@ -1,16 +1,19 @@
 //! One bounded temporary batch at a time. Only complete native EOF verification creates an upload capability.
 use crate::failure::{io_failure, io_failure_at, ownership_failure};
-use culprit_core::evidence::Envelope;
-use culprit_core::evidence::RecoveryRecords;
-use culprit_core::evidence::{CommittedRange, NativePublication, NativePublicationDomain, NativeRecoveryRead};
 use culprit_evidence::analytical::ProjectionCatalog;
+use culprit_evidence::analytical::envelope::Envelope;
+use culprit_evidence::analytical::evidence::EvidenceDomain;
 use culprit_evidence::analytical::indexes::ExpectedRow;
 use culprit_evidence::analytical::indexes::IndexKey;
 use culprit_evidence::analytical::projection;
+use culprit_evidence::analytical::publication::PublicationDomain;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
+use culprit_evidence::delivery::range::RangeDomain;
+use culprit_evidence::delivery::recovery::{CommittedRange, RecoveryRead, TypedRecoveryRecords};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::ExportedRecord;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -81,23 +84,24 @@ impl SpoolOwner {
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &self.directory))
     }
 }
-pub struct BatchEncoder {
+/// The host supplies the same source and row projection for every batch.
+pub type BatchPublication<D> =
+    dyn PublicationDomain<<D as RangeDomain>::Source, ExportedRecord<<D as EvidenceDomain>::Row>>;
+
+pub struct BatchEncoder<D: EvidenceDomain> {
     catalog: Arc<dyn ProjectionCatalog>,
-    recovery: Arc<NativeRecoveryRead>,
-    publication: Arc<NativePublicationDomain>,
+    recovery: Arc<dyn RecoveryRead<D>>,
+    publication: Arc<BatchPublication<D>>,
     spool: Arc<SpoolOwner>,
     batches: Arc<Semaphore>,
 }
-impl BatchEncoder {
+impl<D: EvidenceDomain> BatchEncoder<D> {
     /// Use a dedicated scratch directory on a bounded volume, separate from the source outbox.
-    pub fn new(catalog: Arc<dyn ProjectionCatalog>, recovery: Arc<NativeRecoveryRead>, scratch: &Path) -> Result<Self> {
-        Self::new_in(catalog, recovery, scratch, Arc::new(NativePublication))
-    }
-    pub fn new_in(
+    pub fn new(
         catalog: Arc<dyn ProjectionCatalog>,
-        recovery: Arc<NativeRecoveryRead>,
+        recovery: Arc<dyn RecoveryRead<D>>,
         scratch: &Path,
-        publication: Arc<NativePublicationDomain>,
+        publication: Arc<BatchPublication<D>>,
     ) -> Result<Self> {
         Ok(Self {
             catalog,
@@ -107,7 +111,7 @@ impl BatchEncoder {
             batches: Arc::new(Semaphore::new(1)),
         })
     }
-    pub async fn encode(&self, range: &CommittedRange, batch_id: &str) -> Result<EncodedBatch> {
+    pub async fn encode(&self, range: &CommittedRange<D>, batch_id: &str) -> Result<EncodedBatch> {
         if range.store_id() != self.recovery.id() {
             return Err(locate_error!(
                 DeliveryProblem::DestinationChanged.error(),
@@ -137,7 +141,7 @@ impl BatchEncoder {
         let envelope = Envelope::committed(range, batch_id)?;
         let (file, path) = self.spool.create_batch()?.into_parts();
         let mut file = tokio::fs::File::from_std(file);
-        let mut rows = RecoveryRecords::open(self.recovery.as_ref(), batch).await?;
+        let mut rows = TypedRecoveryRecords::<ExportedRecord<D::Row>>::open(self.recovery.as_ref(), batch).await?;
         let mut digests = Vec::with_capacity(batch.rows.len());
         let mut bytes = 0u64;
         let mut hash = Sha256::new();
@@ -188,6 +192,23 @@ pub struct EncodedBatch {
 impl EncodedBatch {
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+impl culprit_evidence::analytical::write_store::BatchUpload for EncodedBatch {
+    fn path(&self) -> &Path {
+        self.path()
+    }
+    fn table(&self) -> &str {
+        &self.table
+    }
+    fn batch_id(&self) -> &str {
+        &self.batch_id
+    }
+    fn bytes(&self) -> u64 {
+        self.bytes
+    }
+    fn sha256(&self) -> &str {
+        &self.sha256
     }
 }
 fn invalid() -> culprit_model::Error {

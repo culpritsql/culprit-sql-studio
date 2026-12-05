@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 async fn collected(source: CollectionDescription, records: Vec<TelemetryRecord>, family: EvidenceFamily) -> Fixture {
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
-    let recovery = culprit_collector::analytical::test_support::collected_resource_recovery(
+    let recovery = culprit_collector_host::analytical::test_support::collected_resource_recovery(
         "clickhouse:test",
         catalog.digest(),
         source,

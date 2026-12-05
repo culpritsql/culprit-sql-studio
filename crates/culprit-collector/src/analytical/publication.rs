@@ -1,32 +1,34 @@
 //! Deterministic completion and full content verification, including successful-empty captures.
-use super::sink::AnalyticalStore;
+use super::{encoding::BatchPublication, sink::AnalyticalStore};
 use crate::delivery::sink::DeliveryAttempt;
 use crate::delivery::sink::Publication;
 use crate::delivery::sink::VerifiedRange;
-use culprit_core::evidence::{CommittedRange, NativePublication, NativePublicationDomain, publication_input};
+use culprit_evidence::analytical::evidence::EvidenceDomain;
 use culprit_evidence::analytical::{ProjectionCatalog, projection, read_store::MAX_READ_RESPONSE_BYTES};
+use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use serde_json::Value;
 use std::sync::Arc;
-pub struct ControlPublisher {
+pub type PublicationInput<D> = fn(&dyn ProjectionCatalog, &CommittedRange<D>, &BatchPublication<D>) -> Result<Value>;
+
+pub struct ControlPublisher<D: EvidenceDomain> {
     catalog: Arc<dyn ProjectionCatalog>,
     store: Arc<dyn AnalyticalStore>,
-    publication: Arc<NativePublicationDomain>,
+    publication: Arc<BatchPublication<D>>,
+    input: PublicationInput<D>,
 }
-impl ControlPublisher {
-    pub fn new(catalog: Arc<dyn ProjectionCatalog>, store: Arc<dyn AnalyticalStore>) -> Self {
-        Self::new_in(catalog, store, Arc::new(NativePublication))
-    }
-    pub fn new_in(
+impl<D: EvidenceDomain> ControlPublisher<D> {
+    pub fn new(
         catalog: Arc<dyn ProjectionCatalog>,
         store: Arc<dyn AnalyticalStore>,
-        publication: Arc<NativePublicationDomain>,
+        publication: Arc<BatchPublication<D>>,
+        input: PublicationInput<D>,
     ) -> Self {
-        Self { catalog, store, publication }
+        Self { catalog, store, publication, input }
     }
-    pub async fn publish(&self, verified: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
+    pub async fn publish(&self, verified: &VerifiedRange<D>, attempt: &DeliveryAttempt) -> Result<Publication> {
         let range = verified.committed();
         self.validate(range)?;
         if verified.receipts_digest() != range.manifest().receipts_digest()? {
@@ -42,7 +44,7 @@ impl ControlPublisher {
         self.store.publish(range, attempt, id, bytes).await?;
         Ok(Publication { range_id: range.manifest().range_id.clone(), manifest_digest: range.manifest_digest().into() })
     }
-    pub async fn visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
+    pub async fn visible(&self, publication: &Publication, range: &CommittedRange<D>) -> Result<bool> {
         self.validate(range)?;
         if publication.range_id != range.manifest().range_id || publication.manifest_digest != range.manifest_digest() {
             return Err(locate_error!(invalid(), "delivery.control.visibility.publication_matches_range"));
@@ -61,7 +63,7 @@ impl ControlPublisher {
         }
         Ok(true)
     }
-    fn validate(&self, range: &CommittedRange) -> Result<()> {
+    fn validate(&self, range: &CommittedRange<D>) -> Result<()> {
         let contract = &range.manifest().contract;
         if contract.destination() != self.store.destination() {
             return Err(locate_error!(
@@ -77,8 +79,8 @@ impl ControlPublisher {
         }
         Ok(())
     }
-    pub fn input(&self, range: &CommittedRange) -> Result<Value> {
-        publication_input(self.catalog.as_ref(), range, self.publication.as_ref())
+    pub fn input(&self, range: &CommittedRange<D>) -> Result<Value> {
+        (self.input)(self.catalog.as_ref(), range, self.publication.as_ref())
     }
 }
 /// The expected completion row is the same for publishing and read-only evidence validation.

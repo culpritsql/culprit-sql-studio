@@ -1,13 +1,13 @@
 //! Composition root for opt-in adapters. Runtime registration uses the same contract as the built-ins.
 use super::*;
-use culprit_collector::delivery::object_store::provider::RecoveryProvider;
+use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
 
 pub struct CollectorRuntime {
     roster: Arc<culprit_core::Roster>,
     pub(super) recovery: recovery::RecoveryRegistry,
     pub(super) providers: Vec<(culprit_core::EngineId, crate::ProviderRegistration)>,
     pub(super) credentials: Option<Arc<dyn culprit_auth::CredentialResolver>>,
-    synthesizer: Option<Arc<dyn culprit_collector::synthesis::Synthesizer>>,
+    synthesizer: Option<Arc<dyn culprit_collector_host::synthesis::Synthesizer>>,
 }
 impl CollectorRuntime {
     pub fn new(roster: Arc<culprit_core::Roster>) -> Self {
@@ -58,14 +58,14 @@ impl CollectorRuntime {
         self
     }
     /// Replace only pure retained-evidence analysis. Native collection and credential ownership stay unchanged.
-    pub fn with_synthesizer(mut self, synthesizer: Arc<dyn culprit_collector::synthesis::Synthesizer>) -> Self {
+    pub fn with_synthesizer(mut self, synthesizer: Arc<dyn culprit_collector_host::synthesis::Synthesizer>) -> Self {
         self.synthesizer = Some(synthesizer);
         self
     }
     pub(super) fn synthesizer(
         &self,
         workspace: &Workspace,
-    ) -> Result<Arc<dyn culprit_collector::synthesis::Synthesizer>> {
+    ) -> Result<Arc<dyn culprit_collector_host::synthesis::Synthesizer>> {
         if let Some(synthesizer) = &self.synthesizer {
             return Ok(synthesizer.clone());
         }
@@ -78,9 +78,9 @@ impl CollectorRuntime {
     pub(super) fn automatic_synthesis(
         &self,
         workspace: &Workspace,
-        budget: culprit_collector::outbox::CompletedCaptureBudget,
-    ) -> Result<culprit_collector::synthesis::AutomaticSynthesis> {
-        culprit_collector::synthesis::AutomaticSynthesis::new_in(
+        budget: culprit_collector_host::outbox::CompletedCaptureBudget,
+    ) -> Result<culprit_collector_host::synthesis::AutomaticSynthesis> {
+        culprit_collector_host::synthesis::AutomaticSynthesis::new_in(
             self.synthesizer(workspace)?,
             budget,
             workspace.roster.clone(),

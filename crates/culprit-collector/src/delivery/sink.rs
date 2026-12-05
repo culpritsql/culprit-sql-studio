@@ -1,40 +1,16 @@
 //! Transport acknowledgement is a hint; publication requires exact distinct row membership and valid projections.
 pub use super::verification::{VerifiedRange, verify};
 use async_trait::async_trait;
-use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::*;
+use culprit_evidence::delivery::range::RangeDomain;
 use culprit_evidence::delivery::receipts::ReceiptPage;
+use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct DeliveryAttempt {
-    pub id: String,
-    pub ordinal: u32,
-}
-impl DeliveryAttempt {
-    pub fn validate(&self) -> Result<()> {
-        if self.ordinal == 0 || self.id.len() != 32 || !self.id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.attempt.identity_shape"));
-        }
-        Ok(())
-    }
-    pub fn new(ordinal: u32) -> Result<Self> {
-        if ordinal == 0 {
-            return Err(locate_error!(DeliveryProblem::NotReady.error()));
-        }
-        Ok(Self { id: crate::durable_fs::random_id()?, ordinal })
-    }
-}
-#[derive(Clone, Debug)]
-pub enum Submission {
-    Accepted,
-    Unknown,
-    Rejected,
-}
+pub use culprit_evidence::analytical::write_store::{DeliveryAttempt, Submission};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Publication {
     pub range_id: String,
@@ -42,21 +18,30 @@ pub struct Publication {
 }
 /// A destination has read back the exact committed completion record. This is a recovery capability,
 /// not a guarantee about future retention or mutations at the destination.
+#[derive(Clone)]
 pub struct PublishedRange {
-    range: CommittedRange,
+    store_id: String,
+    receipt: Publication,
 }
 impl PublishedRange {
-    pub fn committed(&self) -> &CommittedRange {
-        &self.range
+    pub fn store_id(&self) -> &str {
+        &self.store_id
+    }
+
+    pub fn receipt(&self) -> &Publication {
+        &self.receipt
     }
 }
-pub async fn read_publication(sink: &dyn TelemetrySink, range: &CommittedRange) -> Result<PublishedRange> {
+pub async fn read_publication<D: RangeDomain>(
+    sink: &dyn TelemetrySink<D>,
+    range: &CommittedRange<D>,
+) -> Result<PublishedRange> {
     let publication =
         Publication { range_id: range.manifest().range_id.clone(), manifest_digest: range.manifest_digest().into() };
     if !sink.publication_visible(&publication, range).await? {
         return Err(locate_error!(DeliveryProblem::NotReady.error()));
     }
-    Ok(PublishedRange { range: range.clone() })
+    Ok(PublishedRange { store_id: range.store_id().to_owned(), receipt: publication })
 }
 #[derive(Clone, Debug)]
 pub enum DeliveryUpdate {
@@ -70,18 +55,23 @@ pub struct DeliveryUpdates {
     pub expired: bool,
 }
 #[async_trait]
-pub trait TelemetrySink: Send + Sync {
+pub trait TelemetrySink<D: RangeDomain>: Send + Sync {
     async fn validate_contract(&self, contract: &Contract) -> Result<()>;
-    async fn dispatch(&self, range: &CommittedRange, attempt: &DeliveryAttempt, batch_id: &str) -> Result<Submission>;
-    async fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage>;
-    async fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication>;
-    async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool>;
+    async fn dispatch(
+        &self,
+        range: &CommittedRange<D>,
+        attempt: &DeliveryAttempt,
+        batch_id: &str,
+    ) -> Result<Submission>;
+    async fn receipts(&self, range: &CommittedRange<D>, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage>;
+    async fn publish(&self, range: &VerifiedRange<D>, attempt: &DeliveryAttempt) -> Result<Publication>;
+    async fn publication_visible(&self, publication: &Publication, range: &CommittedRange<D>) -> Result<bool>;
     async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates>;
 }
 /// Explicit whole-range convenience. Background workers checkpoint each batch between bounded operations.
-pub async fn dispatch_range(
-    sink: &dyn TelemetrySink,
-    range: &CommittedRange,
+pub async fn dispatch_range<D: RangeDomain>(
+    sink: &dyn TelemetrySink<D>,
+    range: &CommittedRange<D>,
     attempt: &DeliveryAttempt,
 ) -> Result<Submission> {
     let mut unknown = false;

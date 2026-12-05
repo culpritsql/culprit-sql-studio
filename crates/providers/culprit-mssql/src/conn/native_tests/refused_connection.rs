@@ -31,7 +31,7 @@ fn refused_connection_concrete_case_future_is_bounded_before_any_native_or_files
 
 #[test]
 fn refused_connection_concrete_capture_and_archive_futures_keep_their_actual_storage_bounded() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     type CaptureArguments = (&'static mut Outbox, &'static Path, Arc<Pool>, u16, &'static CollectionCancellation);
     type ArchiveArguments =
         (&'static mut archive::Archive, &'static capture::OriginalAttempt, &'static CollectionCancellation);

@@ -1,17 +1,20 @@
 //! Recovery scheduling and publication obligations, separate from shared read and mutation capabilities.
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
-use culprit_core::evidence::NativeRange;
-pub use culprit_core::evidence::{CommittedRange, NativeRecoveryRead, RangeManifest, RecoveryPage};
-use culprit_evidence::delivery::heads::DiagnosticHeadPage;
+use culprit_evidence::delivery::heads::{DiagnosticHeadPage, capture_reference};
+use culprit_evidence::delivery::range::RangeDomain;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+pub use culprit_evidence::delivery::{
+    range::RangeManifest,
+    recovery::{CommittedRange, RecoveryPage},
+};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-#[cfg(test)]
-mod tests;
+use culprit_protocol::{DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream};
+use serde::de::DeserializeOwned;
 #[async_trait]
-pub trait RecoveryStore: RecoveryWrite<NativeRange> {
+pub trait RecoveryStore<D: RangeDomain>: RecoveryWrite<D> {
     async fn checkpoint_head(&self) -> Result<Option<String>>;
     /// A complete committed capture of this exact native range. Never inferred from a latest-N scan.
     async fn captured_range(
@@ -19,15 +22,15 @@ pub trait RecoveryStore: RecoveryWrite<NativeRange> {
         range: &culprit_protocol::CapturedRange,
     ) -> Result<Option<culprit_model::CaptureIdentity>>;
 
-    async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage>;
+    async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<D>>;
     /// Cold recovery enumerates unpublished work, rather than replaying the entire retained history.
-    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<RecoveryPage>;
+    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<RecoveryPage<D>>;
     /// Native inputs still lacking their initial diagnostic checkpoint, including already-published captures.
-    async fn pending_diagnostic_inputs(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage>;
+    async fn pending_diagnostic_inputs(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<D>>;
     /// Exact current obligation membership for an authenticated native capture. Sequence maxima prove no absence.
     async fn diagnostic_input_pending(
         &self,
-        input: &culprit_core::telemetry::DiagnosticCaptureRef,
+        input: &culprit_protocol::DiagnosticCaptureRef,
         controller_version: u32,
     ) -> Result<bool>;
     async fn retire(&self, fence: &Fence, publication: &super::sink::PublishedRange) -> Result<()>;
@@ -50,12 +53,12 @@ pub trait RecoveryStore: RecoveryWrite<NativeRange> {
         self.diagnostic_original_groups(&keys).await?.into_one(key)
     }
 }
-pub async fn stage_and_commit(
-    store: &dyn RecoveryStore,
+pub async fn stage_and_commit<D: RangeDomain>(
+    store: &dyn RecoveryWrite<D>,
     fence: &Fence,
     expected_head: Option<&str>,
-    prepared: &PreparedRange,
-) -> Result<CommittedRange> {
+    prepared: &PreparedRange<D>,
+) -> Result<CommittedRange<D>> {
     let manifest = prepared.manifest();
     manifest.validate()?;
     if store.id() != fence.store_id() {
@@ -66,4 +69,92 @@ pub async fn stage_and_commit(
         staged.push(stage_batch(store, batch, &prepared.batch_path(batch)).await?);
     }
     commit_staged(store, fence, expected_head, prepared.manifest.clone(), &staged).await
+}
+
+pub struct PositionBudget {
+    pub bytes: u64,
+    pub rows: usize,
+}
+
+/// Authenticate every selected stream through EOF, including rows the host does not retain.
+pub async fn read_positions<D, Row>(
+    store: &dyn RecoveryRead<D>,
+    manifest: &RangeManifest<D>,
+    only: Option<TelemetryStream>,
+    budget: PositionBudget,
+    retain: impl Fn(&Row) -> bool,
+    mut observe: impl FnMut(&Row),
+) -> Result<Vec<(u32, ExportedRecord<Row>)>>
+where
+    D: RangeDomain,
+    Row: RetainedRecord<Source = D::Source> + DeserializeOwned,
+{
+    let batches =
+        manifest.batches.iter().filter(|batch| only.is_none_or(|stream| stream == batch.stream)).collect::<Vec<_>>();
+    if batches.iter().map(|batch| batch.bytes).sum::<u64>() > budget.bytes
+        || batches.iter().map(|batch| batch.rows.len()).sum::<usize>() > budget.rows
+    {
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
+    }
+    let mut output = vec![];
+    for batch in batches {
+        let mut records = TypedRecoveryRecords::<ExportedRecord<Row>>::open(store, batch).await?;
+        let mut ordinal = 0;
+        while let Some(row) = records.next().await? {
+            batch.validate_row(&manifest.source, &manifest.capture, ordinal + 1, &row)?;
+            observe(&row.record);
+            if retain(&row.record) {
+                output.push((
+                    u32::try_from(ordinal).map_err(|_| {
+                        locate_error!(
+                            DeliveryProblem::Integrity.error(),
+                            "delivery.diagnostic_recovery.positions.ordinal_fits"
+                        )
+                    })?,
+                    row,
+                ));
+            }
+            ordinal += 1;
+        }
+        if ordinal != batch.rows.len() {
+            return Err(locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "delivery.diagnostic_recovery.positions.row_count_matches"
+            ));
+        }
+    }
+    Ok(output)
+}
+
+/// Checks the original committed manifest attestation and exact row position without opening raw payloads.
+pub fn verify_reference<D: RangeDomain>(manifest: &RangeManifest<D>, reference: &DiagnosticEvidenceRef) -> Result<()> {
+    manifest.validate()?;
+    if !reference.is_valid() || capture_reference(manifest)? != reference.capture_ref() {
+        return Err(locate_error!(
+            DeliveryProblem::Integrity.error(),
+            "delivery.diagnostic_recovery.reference.valid_for_capture"
+        ));
+    }
+    let batch = manifest
+        .batches
+        .iter()
+        .find(|batch| batch.stream == reference.stream && batch.batch_id == reference.batch_id)
+        .ok_or_else(|| {
+            locate_error!(DeliveryProblem::Integrity.error(), "delivery.diagnostic_recovery.reference.batch_present")
+        })?;
+    let receipt = batch.rows.get(reference.row_ordinal as usize).ok_or_else(|| {
+        locate_error!(DeliveryProblem::Integrity.error(), "delivery.diagnostic_recovery.reference.row_ordinal_present")
+    })?;
+    if receipt.record_id.as_ref() != Some(&reference.record_id)
+        || receipt.key.row_ordinal.checked_sub(1) != Some(reference.row_ordinal)
+        || receipt.payload_digest != reference.payload_sha256
+        || receipt.key.representation_version != reference.representation_version
+        || receipt.native_key != reference.native_key
+    {
+        return Err(locate_error!(
+            DeliveryProblem::Integrity.error(),
+            "delivery.diagnostic_recovery.reference.receipt_matches"
+        ));
+    }
+    Ok(())
 }

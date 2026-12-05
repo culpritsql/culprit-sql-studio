@@ -1,3 +1,4 @@
+mod health;
 use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::{
@@ -747,7 +748,7 @@ async fn dropping_resource_discovery_preserves_admission_debt_and_blocks_a_repla
 
 #[tokio::test]
 async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off_collection() {
-    use culprit_collector::{
+    use culprit_collector_host::{
         capture::CollectionAdmissionWindow,
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
@@ -795,7 +796,7 @@ async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off
 
 #[tokio::test]
 async fn fleet_refuses_implicit_cli_sign_in_before_resolving_a_provider() {
-    use culprit_collector::fleet::FleetBackend;
+    use culprit_collector_host::fleet::FleetBackend;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
@@ -1146,7 +1147,7 @@ async fn pressure_during_source_verification_withholds_completion_and_closes_own
 
 #[tokio::test]
 async fn journaled_collection_commits_local_bytes_before_exposing_a_ready_capture() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::{OutboxCaptureState, OutboxLimits};
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
@@ -1161,14 +1162,24 @@ async fn journaled_collection_commits_local_bytes_before_exposing_a_ready_captur
     assert_eq!(status.ready, 1);
     assert_eq!(status.entries[0].state, OutboxCaptureState::Ready);
     let calls = state.calls.load(Ordering::SeqCst);
-    let replay = Outbox::replay(&root, &result.capture.observation_id, &dir.0.path().join("replay")).await.unwrap();
+    let excluded = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
+    let source = result.description.as_ref().unwrap().target.engine();
+    let refusal = excluded.require(&source).unwrap_err();
+    let denied = dir.0.path().join("denied");
+    let error = Outbox::replay(excluded, &root, &result.capture.observation_id, &denied).await.unwrap_err();
+    assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(refusal).unwrap());
+    assert!(std::fs::read_dir(denied).unwrap().next().is_none());
+    let replay =
+        Outbox::replay(ws.shared_roster(), &root, &result.capture.observation_id, &dir.0.path().join("replay"))
+            .await
+            .unwrap();
     assert_eq!(replay.capture, result.capture);
     assert_eq!(state.calls.load(Ordering::SeqCst), calls);
 }
 
 #[tokio::test]
 async fn outbox_capacity_blocks_before_a_provider_or_native_read_is_created() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::OutboxLimits;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
@@ -1187,7 +1198,7 @@ async fn outbox_capacity_blocks_before_a_provider_or_native_read_is_created() {
 
 #[tokio::test]
 async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_restart() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::OutboxLimits;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Unconfirmed);
@@ -1228,7 +1239,7 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
 
 #[tokio::test]
 async fn dropping_journaled_native_work_requires_quiescence_after_restart() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::OutboxLimits;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Blocked);
@@ -1305,7 +1316,7 @@ fn resource_request() -> CollectionRequest {
 }
 #[tokio::test]
 async fn a_runtime_provider_can_capture_and_replay_resource_history_without_query_store_files() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::OutboxLimits;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ResourceHistory);
@@ -1324,7 +1335,14 @@ async fn a_runtime_provider_can_capture_and_replay_resource_history_without_quer
     assert!(state.closed.load(Ordering::SeqCst));
     let calls = state.calls.load(Ordering::SeqCst);
     let output = dir.0.path().join("replayed");
-    Outbox::replay(&root, &manifest.capture.observation_id, &output).await.unwrap();
+    Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &root,
+        &manifest.capture.observation_id,
+        &output,
+    )
+    .await
+    .unwrap();
     assert_eq!(state.calls.load(Ordering::SeqCst), calls);
     assert!(output.join("resources.ndjson").exists());
     assert!(!output.join("runtime.ndjson").exists());
@@ -1335,7 +1353,7 @@ async fn a_runtime_provider_can_capture_and_replay_resource_history_without_quer
 }
 #[tokio::test]
 async fn expired_or_inconsistent_resource_history_never_advances_the_outbox_head() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::OutboxLimits;
     for (scenario, reason) in [
         (Scenario::ExpiredResourceHistory, CollectionStop::RetentionGap),
@@ -1493,9 +1511,9 @@ fn activity_request() -> CollectionRequest {
     }
 }
 async fn analyze_activity_checkpoint(
-    outbox: &mut culprit_collector::outbox::Outbox,
+    outbox: &mut culprit_collector_host::outbox::Outbox,
 ) -> culprit_core::telemetry::DiagnosticCheckpoint {
-    use culprit_collector::diagnostics::{DiagnosticPolicies, drain_pending};
+    use culprit_collector_host::diagnostics::{DiagnosticPolicies, drain_pending};
     use culprit_core::telemetry::*;
     let policies =
         DiagnosticPolicies::for_activity("pilot", CollectionSubject::Database, ActivityPolicy::default()).unwrap();
@@ -1508,7 +1526,7 @@ async fn analyze_activity_checkpoint(
 }
 #[tokio::test]
 async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_restarting_the_episode() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityQualifiedSequence);
@@ -1591,7 +1609,14 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
         "recovery does not erase historical analysis debt"
     );
     let replay = dir.0.path().join("activity-replay");
-    Outbox::replay(&root, &next.capture.observation_id, &replay).await.unwrap();
+    Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &root,
+        &next.capture.observation_id,
+        &replay,
+    )
+    .await
+    .unwrap();
     for file in &next.files {
         let text = std::fs::read_to_string(replay.join(&file.file)).unwrap();
         assert!(!text.contains("activity-canary-secret"));
@@ -1599,7 +1624,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
 }
 #[tokio::test]
 async fn missing_original_native_identity_retires_only_after_resolution_and_keeps_an_unresolved_history() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivitySequence));
@@ -1654,7 +1679,14 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
         .collect::<Vec<_>>();
     assert_eq!(history.len(), 1, "the exact absence input has one immutable diagnostic result");
     let replay = dir.0.path().join("resolved-history");
-    Outbox::replay(&root, &history[0].capture.observation_id, &replay).await.unwrap();
+    Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &root,
+        &history[0].capture.observation_id,
+        &replay,
+    )
+    .await
+    .unwrap();
     let text = std::fs::read_to_string(replay.join(TelemetryStream::OperationalSamples.file_name())).unwrap();
     let revisions = text
         .lines()
@@ -1678,7 +1710,7 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
 }
 #[tokio::test]
 async fn conflicting_native_session_generations_cannot_seal_a_baseline_or_derive_an_episode() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityConflictingRows);
@@ -1699,7 +1731,7 @@ async fn conflicting_native_session_generations_cannot_seal_a_baseline_or_derive
 }
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_polls_as_unknown() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivitySequence);
@@ -1725,7 +1757,7 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
 
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityUnconfirmed);
@@ -1754,7 +1786,7 @@ async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed(
 }
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_cancels_while_idle_without_another_source_read() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivitySequence);
@@ -1779,7 +1811,7 @@ async fn activity_monitor_cancels_while_idle_without_another_source_read() {
 }
 #[tokio::test]
 async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and_qualified_coverage() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
@@ -1801,7 +1833,7 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
 
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricating_recovery() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
@@ -1828,7 +1860,7 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
 
 #[tokio::test]
 async fn activity_monitor_retains_a_native_lock_point_without_turning_request_age_into_blocking_duration() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityLockPoint));
@@ -1957,7 +1989,7 @@ fn operational_request() -> CollectionRequest {
 }
 #[tokio::test]
 async fn current_operational_facts_commit_and_replay_without_inventing_unknown_space_usage() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::OperationalState));
     let mut outbox =
@@ -1969,10 +2001,14 @@ async fn current_operational_facts_commit_and_replay_without_inventing_unknown_s
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.files.len(), 1);
     assert_eq!(manifest.files[0].file, "operations.ndjson");
-    let replay =
-        Outbox::replay(&dir.0.path().join("outbox"), &manifest.capture.observation_id, &dir.0.path().join("replay"))
-            .await
-            .unwrap();
+    let replay = Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &dir.0.path().join("outbox"),
+        &manifest.capture.observation_id,
+        &dir.0.path().join("replay"),
+    )
+    .await
+    .unwrap();
     assert_eq!(replay.batches, 1);
     let content = std::fs::read_to_string(dir.0.path().join("replay/operations.ndjson")).unwrap();
     let value: Value = serde_json::from_str(content.trim()).unwrap();
@@ -1992,7 +2028,7 @@ async fn matching_total_rows_cannot_hide_incorrect_per_source_operational_covera
 
 #[tokio::test]
 async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_record_identities() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     for (scenario, expected) in [
         (Scenario::PagedOperational, CollectionStatus::Complete),
         (Scenario::PagedWrongCounts, CollectionStatus::Incomplete(CollectionStop::SourceChanged)),
@@ -2017,7 +2053,14 @@ async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_
                 culprit_core::telemetry::SourceObservation::Snapshot { header: None, scope: None, .. }
             ));
             let replay = dir.0.path().join("replay");
-            Outbox::replay(&box_dir, &manifest.capture.observation_id, &replay).await.unwrap();
+            Outbox::replay(
+                std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+                &box_dir,
+                &manifest.capture.observation_id,
+                &replay,
+            )
+            .await
+            .unwrap();
             let original = box_dir.join("captures").join(&manifest.capture.observation_id);
             assert_eq!(
                 std::fs::read(original.join("operations.ndjson")).unwrap(),
@@ -2086,7 +2129,7 @@ async fn native_query_counters_without_plans_or_replica_dimensions_complete() {
 }
 #[tokio::test]
 async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay() {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::telemetry::{CollectionSelection, SnapshotDataset};
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::CumulativeStatements));
@@ -2106,7 +2149,14 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
     drop(outbox);
     let reopened = Outbox::open(workspace.shared_roster(), &path).unwrap();
     assert_eq!(reopened.status(10, None).await.unwrap().ready, 1);
-    Outbox::replay(&path, &manifest.capture.observation_id, &dir.0.path().join("replay")).await.unwrap();
+    Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &path,
+        &manifest.capture.observation_id,
+        &dir.0.path().join("replay"),
+    )
+    .await
+    .unwrap();
     let rows = std::fs::read_to_string(dir.0.path().join("replay/operations.ndjson")).unwrap();
     let record: culprit_core::telemetry::ExportedRecord = serde_json::from_str(rows.trim()).unwrap();
     let culprit_core::telemetry::TelemetryRecord::Operational(row) = record.record else { panic!("operational") };
@@ -2118,7 +2168,7 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
 
 #[tokio::test]
 async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_debt_quiet() {
-    use culprit_collector::{
+    use culprit_collector_host::{
         capture::CollectionAdmissionWindow,
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
@@ -2217,7 +2267,7 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
 
 #[tokio::test]
 async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence_when_capture_fails() {
-    use culprit_collector::{
+    use culprit_collector_host::{
         capture::CollectionAdmissionWindow,
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,

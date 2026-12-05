@@ -110,7 +110,7 @@ fn io_context(file: &FileIo) -> String {
     }
 }
 
-fn storage_item(report: &Report, file: &FileIo, profile: &Profile) -> Option<(f64, TileItem)> {
+fn storage_item(report: &Report, file: &FileIo, profile: &Profile, ordinal: usize) -> Option<(f64, TileItem)> {
     let (average, _, operation) = waited_latency(file)?;
     let snapshot = &report.snapshot;
     let name = file_name(file, profile);
@@ -124,7 +124,18 @@ fn storage_item(report: &Report, file: &FileIo, profile: &Profile) -> Option<(f6
         name
     };
     let reference = file.reference();
-    let mut item = TileItem::new(ItemKind::Signal, crate::signals::file_reference_key(&reference).ok()?, label);
+    let identity = crate::signals::file_reference_key(&reference).ok();
+    let status = identity.as_ref().and_then(|_| {
+        report
+            .findings
+            .iter()
+            .filter(|finding| finding.is_actionable() && finding.facts.storage_files.contains(&reference))
+            .map(|finding| severity_status(finding.severity))
+            .max()
+    });
+    // Detached observations still have timings. Their row ordinal is only a display key.
+    let id = identity.unwrap_or_else(|| format!("file-row-{ordinal}"));
+    let mut item = TileItem::new(ItemKind::Signal, id, label);
     let latency = format::storage_latency(average);
     item.value = Some(if accounting(file) == IoAccounting::StorageOperation {
         match operation {
@@ -139,15 +150,7 @@ fn storage_item(report: &Report, file: &FileIo, profile: &Profile) -> Option<(f6
             accounting = t!("core.io.accounting", accounting = accounting(file).key())
         )
     });
-    item.status = Some(
-        report
-            .findings
-            .iter()
-            .filter(|finding| finding.is_actionable() && finding.facts.storage_files.contains(&reference))
-            .map(|finding| severity_status(finding.severity))
-            .max()
-            .unwrap_or(TileStatus::Info),
-    );
+    item.status = Some(status.unwrap_or(TileStatus::Info));
     Some((average, item))
 }
 
@@ -219,7 +222,10 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
     // The slowest files, each by what it's waited on for.
     let mut rows: Vec<_> = files
         .iter()
-        .filter_map(|file| storage_item(report, file, profile).map(|(average, item)| (average, *file, item)))
+        .enumerate()
+        .filter_map(|(ordinal, file)| {
+            storage_item(report, file, profile, ordinal).map(|(average, item)| (average, *file, item))
+        })
         .collect();
     rows.sort_by(|a, b| b.0.total_cmp(&a.0));
     // Every row retains its own native scope, reset and operation accounting.

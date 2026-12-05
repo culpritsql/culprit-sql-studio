@@ -14,6 +14,5 @@ culprit-check-kit.workspace = true
 serde_json.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-protocol = { path = "../../../culprit-protocol" }
-culprit-postgres-family-portable = { path = "../portable", default-features = false, features = ["read-sql"] }
 serde.workspace = true
 ts-rs.workspace = true

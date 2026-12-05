@@ -1,6 +1,7 @@
 //! Reads and session contracts shared by the PostgreSQL wire family.
 
-pub use culprit_postgres_family_portable::read_sql::{activity, catalog, settings};
+mod read_sql;
+pub use read_sql::{activity, catalog, settings};
 pub mod maintenance_command;
 pub mod replica_view;
 pub mod session;

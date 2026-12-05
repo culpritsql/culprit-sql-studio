@@ -9,29 +9,7 @@ mod context;
 mod session_context;
 pub use session_context::*;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ActivityPolicy {
-    pub blocked_after_ms: u32,
-    pub running_after_ms: u32,
-}
-impl Default for ActivityPolicy {
-    fn default() -> Self {
-        Self { blocked_after_ms: 30_000, running_after_ms: 60_000 }
-    }
-}
-impl ActivityPolicy {
-    pub fn validate(&self) -> Result<()> {
-        if !(1_000..=604_800_000).contains(&self.blocked_after_ms)
-            || !(1_000..=604_800_000).contains(&self.running_after_ms)
-        {
-            return Err(Error::invalid(t!("collection.invalid_budget")));
-        }
-        Ok(())
-    }
-}
+pub use culprit_protocol::collector_fleet::ActivityPolicy;
 
 pub use culprit_model::{ActivityKey, NativeActivityIdentity};
 

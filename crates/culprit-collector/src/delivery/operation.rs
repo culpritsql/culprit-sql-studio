@@ -9,6 +9,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     locate_error,
 };
+use culprit_protocol::RangeDomain;
 use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use sha2::{Digest, Sha256};
 
@@ -36,10 +37,10 @@ pub(super) fn retry_delay_ms(id: &str, failures: u32, base_ms: u32, error: &Erro
     (minimum + jitter % (spread + 1)).max(server_delay) as i64
 }
 
-pub(super) async fn finish(
+pub async fn finish<D: RangeDomain>(
     journal: &DeliveryJournal,
     id: &str,
-    mut entry: PendingRange,
+    mut entry: PendingRange<D>,
     operation: std::result::Result<Result<()>, tokio::time::error::Elapsed>,
     now: i64,
     policy: DeliveryPolicy,
@@ -98,7 +99,12 @@ pub(super) async fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::delivery::tests::{contract, prepared};
+    use crate::delivery::evidence::PreparedRange;
+    use culprit_evidence::analytical::{
+        catalog::PhysicalCatalog,
+        test_support::{FixtureDomain, FixtureRecovery, JsonProjection},
+    };
+    use std::sync::Arc;
 
     #[test]
     fn retry_windows_are_jittered_bounded_and_honor_retry_after() {
@@ -117,9 +123,12 @@ mod tests {
     async fn transport_failures_exhaust_the_durable_retry_budget_after_reopen() {
         let root = tempfile::tempdir().unwrap();
         let delivery = root.path().join("delivery");
-        let prepared = prepared(root.path(), 1);
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        let recovery = FixtureRecovery::new("file:warehouse", &catalog).unwrap();
+        let contract = recovery.manifest.contract.clone();
+        let prepared = PreparedRange { manifest: Arc::new(recovery.manifest), directory: root.path().into() };
         let id = &prepared.manifest().range_id;
-        let journal = DeliveryJournal::create(&delivery, contract()).unwrap();
+        let journal = DeliveryJournal::create(&delivery, contract.clone()).unwrap();
         journal.register(&prepared).await.unwrap();
         let policy = DeliveryPolicy { max_attempts: 2, ..DeliveryPolicy::default() };
         let fail = || {
@@ -127,12 +136,12 @@ mod tests {
                 .error()
                 .with_class(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(50) }))))
         };
-        let entry = journal.load(id).await.unwrap();
+        let entry = journal.load::<FixtureDomain>(id).await.unwrap();
         assert!(finish(&journal, id, entry, fail(), 100, policy).await.is_err());
         assert_eq!(journal.status(id).await.unwrap().retry_at_ms, "50100");
         drop(journal);
-        let journal = DeliveryJournal::open(&delivery, contract()).unwrap();
-        let entry = journal.load(id).await.unwrap();
+        let journal = DeliveryJournal::open(&delivery, contract).unwrap();
+        let entry = journal.load::<FixtureDomain>(id).await.unwrap();
         let error = finish(&journal, id, entry, fail(), 50_100, policy).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
         let stopped = journal.status(id).await.unwrap();

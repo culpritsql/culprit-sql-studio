@@ -11,7 +11,6 @@
       "insight.note.yugabyte_actual": "274fb864f59c45dd5739d8f9e2ebc93e98e67466ad00d45b7f4bd304b8d45abd",
       "insight.note.yugabyte_estimated": "cd75964c8015805d5322a8b947b7ce5155087b9a54132f77f483601e52719b59",
       "provider.yugabyte.error.malformed_plan": "acb11a4f51a5397c06a489b0005aea7e9023a53d51d0dd56b8f79dc6fc6a8be7",
-      "provider.yugabyte.error.no_plan_text": "afcb423c9c0c304d4cf428fb937f9d0597be1d2606d6ce517d9461ff2fea1a7d",
       "provider.yugabyte.error.plan_too_big": "bd16b9b80eeffbcaf05ac4fe36affc4bbbcc4d9bcaf394b824438ce46af7b816",
       "provider.yugabyte.plan.redacted_constants": "39f406cf4eb84b7784a0d7aa8071d527db5a3b571b5802ec452c52b746deb5e4"
     }
@@ -26,7 +25,6 @@
   "insight.note.yugabyte_actual": "Las RPC de almacenamiento de DocDB y las filas recorridas son distintas de las páginas de búfer de PostgreSQL. Los tiempos de las RPC pueden solaparse y no son partes exclusivas del tiempo de ejecución.",
   "insight.note.yugabyte_estimated": "Sin EXPLAIN ANALYZE DIST, se desconocen las RPC reales de DocDB, las filas de almacenamiento recorridas y los tiempos de ejecución.",
   "provider.yugabyte.error.malformed_plan": "YSQL devolvió un JSON de plan mal formado",
-  "provider.yugabyte.error.no_plan_text": "YSQL no devolvió el texto del plan nativo",
   "provider.yugabyte.error.plan_too_big": "El plan nativo de YSQL supera el límite de captura de 8 MiB",
   "provider.yugabyte.plan.redacted_constants": "Este plan de YSQL conservado oculta las constantes; los valores originales no permiten establecer la selectividad del filtro."
 }

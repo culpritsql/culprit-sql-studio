@@ -1,14 +1,15 @@
 //! Background execution is an adapter over the existing workspace lifecycle, never a second provider stack.
 use crate::Workspace;
-use culprit_collector::fleet::FleetBackend;
-use culprit_collector::fleet::FleetCaptureOutcome;
-use culprit_collector::fleet::FleetSourceAdmission;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::fleet::FleetBackend;
+use culprit_collector_host::fleet::FleetCaptureOutcome;
+use culprit_collector_host::fleet::FleetSourceAdmission;
+use culprit_collector_host::outbox::Outbox;
+use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::{AuthKind, Error, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 
 #[async_trait::async_trait]
-impl FleetBackend for Workspace {
+impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
         self.connection_service().route_revision(connection).map(Some)
     }
@@ -65,7 +66,7 @@ impl FleetBackend for Workspace {
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         admission: FleetSourceAdmission,
-    ) -> FleetCaptureOutcome {
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let validation = admission.window.check_start().and_then(|()| self.validate_target(connection));
         if let Err(error) = validation {
             return FleetCaptureOutcome {

@@ -68,7 +68,8 @@ NOTIFICATIONS = {
     "culprit-notify-webhook",
     "culprit-notify-github",
 }
-FLEET = STORES | RECOVERY | {"culprit-collector"}
+COLLECTION_HOSTS = {"culprit-collector", "culprit-collector-host"}
+FLEET = STORES | RECOVERY | COLLECTION_HOSTS
 LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
 WASM_TARGET = "wasm32-unknown-unknown"
 WASM_STACK_BYTES = 32 * 1024 * 1024
@@ -105,6 +106,7 @@ FINAL_SERVICES = {"culprit-collector", "culprit-evidence", "culprit-checks", "cu
 FINAL_LOWER = {"culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
 FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER
 FINAL_SELECTIONS = ((None, None), ("", None), (ALL_FEATURES, None), (ALL_FEATURES, "all"))
+WAREHOUSE_TARGETS = ("aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu")
 WAREHOUSE_GUARD = ROOT / "dev/warehouse-read-boundary.py"
 
 
@@ -160,10 +162,10 @@ def verify_read_features(package, features=None, *, target=None, graph=None):
 
 def default_rules():
     lower_than_synthesis = {"culprit-workspace", "culprit-warehouse", "culprit-synthesis"}
-    archive_host_forbidden = {"culprit-workspace", "culprit-collector", "culprit-querylog", "keyring", "dirs", "toml"}
+    archive_host_forbidden = COLLECTION_HOSTS | {"culprit-workspace", "culprit-querylog", "keyring", "dirs", "toml"}
     rules = {
         "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
-        "culprit-app": {"culprit-collector"} | NOTIFICATIONS,
+        "culprit-app": COLLECTION_HOSTS | NOTIFICATIONS,
         "culprit-archive-web": archive_host_forbidden | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
         "culprit-warehouse": archive_host_forbidden | {"process-wrap"} | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
         "culprit-pgwire": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
@@ -188,7 +190,7 @@ def default_rules():
         | {f"culprit-{owner}-knowledge" for owner in (*ENGINE_DIRS, "postgres-family")}
     )
     rules["culprit-auth"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
-    rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
+    rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis | {"culprit-collector-host"}
     rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth"} | lower_than_synthesis
     notify_forbidden = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
@@ -200,7 +202,7 @@ def default_rules():
 
 
 def engine_compositions():
-    read_only = {"culprit-collector"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | NOTIFICATIONS
+    read_only = COLLECTION_HOSTS | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | NOTIFICATIONS
     return [
         ("store-clickhouse,recovery-s3", {"culprit-store-adx", "culprit-blob-azure"} | NOTIFICATIONS),
         ("store-adx,recovery-azure", {"culprit-store-clickhouse", "culprit-blob-s3"} | NOTIFICATIONS),
@@ -210,7 +212,7 @@ def engine_compositions():
 
 
 def read_adapter_rules():
-    forbidden = {"culprit-collector", "culprit-workspace"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
+    forbidden = COLLECTION_HOSTS | {"culprit-workspace"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
     return {package: forbidden | ((STORES | RECOVERY) - {package}) for package in STORES | RECOVERY}
 
 
@@ -295,7 +297,7 @@ def verify_final_graphs(root=ROOT):
     knowledge_rules = list(final_knowledge_rules(root))
     workspace_guard = runpy.run_path(str(root / "dev/warehouse-read-boundary.py"))
     workspace = workspace_guard["Workspace"](root)
-    verify_final_manifest_graphs(workspace, FINAL_ROOTS, knowledge_rules)
+    verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
     for package in sorted(FINAL_ROOTS):
         for features, target in FINAL_SELECTIONS:
             verify(package, features, {"culprit-core"}, target=target)
@@ -305,11 +307,15 @@ def verify_final_graphs(root=ROOT):
         verify(package, "", {"culprit-core"}, target="all")
         verify_read_features(package, "", target="all")
     verify_warehouse_compositions(workspace_guard)
-    rust = RustSources(root, strict=True)
-    for owner, package, allowed, consumers in knowledge_rules:
+    for _, package, allowed, consumers in knowledge_rules:
         for features, target in FINAL_SELECTIONS:
             verify(package, features, KNOWLEDGE_IO | {"culprit-core"}, target=target, allowed_workspace=allowed)
         verify_knowledge_consumers(package, consumers)
+    verify_final_source(root, RustSources(root, strict=True), knowledge_rules)
+
+
+def verify_final_source(root, rust, knowledge_rules):
+    for owner, _, _, _ in knowledge_rules:
         accepted = FAMILY_CLIENTS if owner == FAMILY_PATH.parent.name else {owner}
         directory = root / "crates/engines" / owner / "knowledge"
         if sites := list(foundation_engine_sites(root, directory, rust, owners=accepted)):
@@ -318,23 +324,30 @@ def verify_final_graphs(root=ROOT):
 
 
 def verify_warehouse_compositions(guard):
+    # Check shipped targets separately. Cargo's all-target graph can join mutually
+    # exclusive edges, such as a Unix keyring backend and its Windows socket adapter.
+    for target in WAREHOUSE_TARGETS:
+        verify_warehouse_target(guard, target)
+
+
+def verify_warehouse_target(guard, target):
     for selected in guard["READ_FEATURES"]:
         features = ",".join(selected)
-        graph = tree_output("culprit-workspace", features, "{p}|{f}", "all")
+        graph = tree_output("culprit-workspace", features, "{p}|{f}", target)
         packages = package_names(line.partition("|")[0] for line in graph)
         forbidden = guard["FORBIDDEN"] | ((STORES | RECOVERY) - guard["selected_adapters"](selected))
         if leaks := packages & forbidden:
-            raise RuntimeError(f"{features}: forbidden read dependencies: {', '.join(sorted(leaks))}")
-        verify_read_features("culprit-workspace", features, graph=graph)
+            raise RuntimeError(f"{features} [{target}]: forbidden read dependencies: {', '.join(sorted(leaks))}")
+        verify_read_features("culprit-workspace", features, target=target, graph=graph)
     for selected, store, recovery in guard["WRITER_FEATURES"]:
         features = ",".join(selected)
-        graph = tree_output("culprit-workspace", features, "{p}|{f}", "all")
+        graph = tree_output("culprit-workspace", features, "{p}|{f}", target)
         packages = package_names(line.partition("|")[0] for line in graph)
         enabled = adapter_features(graph)
         if "culprit-collector" not in packages or any("write" not in enabled.get(name, ()) for name in (store, recovery)):
-            raise RuntimeError(f"{features}: missing resolved collector or writer adapter features")
+            raise RuntimeError(f"{features} [{target}]: missing resolved collector or writer adapter features")
         if set(enabled) - {store, recovery}:
-            raise RuntimeError(f"{features}: unexpected resolved writer adapters")
+            raise RuntimeError(f"{features} [{target}]: unexpected resolved writer adapters")
 
 
 def verify_final_engine_sources(root, rust):
@@ -961,7 +974,7 @@ def verify_dataset_owners(root, rust=None):
 REFINE_VIEW_SWITCH_CEILING = 0
 CHECK_ID_CEILINGS = {
     # (.check comparisons, other check-ID and plan-rule operations)
-    "culprit-checks": (2, 24),
+    "culprit-checks": (0, 16),
     "culprit-synthesis": (0, 0),
     "culprit-workspace": (0, 0),
 }
@@ -1334,13 +1347,44 @@ def model_wire_capability_spans(path, code):
     return spans
 
 
+def collector_journal_spans(relative, code):
+    if not relative.is_relative_to(Path("crates/culprit-collector")):
+        return []
+    syntax = mask_tokens(code, literals=True)
+    paths = re.finditer(
+        r"\brusqlite\b(?=\s*::)"
+        r"(?:\s*::\s*(?:Error\s*::\s*SqliteFailure\b|"
+        r"OpenFlags\s*::\s*SQLITE_OPEN_(?:READ_ONLY|READ_WRITE|NO_MUTEX|URI)\b))?",
+        syntax,
+    )
+    spans = [item.span() for item in paths]
+    if relative == Path("crates/culprit-collector/src/journal_open.rs"):
+        for constant, filename in (
+            ("CAPTURE_JOURNAL_FILENAME", "journal.sqlite3"),
+            ("DELIVERY_JOURNAL_FILENAME", "delivery.sqlite3"),
+            ("RECOVERY_JOURNAL_FILENAME", "recovery.sqlite3"),
+            ("FILE_SINK_JOURNAL_FILENAME", "warehouse.sqlite3"),
+            ("SCHEDULE_JOURNAL_FILENAME", "schedule.sqlite3"),
+        ):
+            spans.extend(
+                item.span(1)
+                for item in re.finditer(rf'\bconst {constant}: &str = ("{re.escape(filename)}");', code)
+            )
+    return spans
+
+
 def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
     # The production walk leaves comments, docs and test-only modules outside the boundary.
     allowed = owners if owners is not None else FAMILY_CLIENTS if owner == "postgres-family" else {owner}
     for path, body in rust.under(directory):
         relative = path.relative_to(root)
         code = without_doc_attributes(body)
-        wire_names = model_wire_capability_spans(relative, code)
+        # A local journal driver, its qualified discriminants and its fixed
+        # filenames never identify a target database.
+        wire_names = (
+            *model_wire_capability_spans(relative, code),
+            *collector_journal_spans(relative, code),
+        )
         for match in ENGINE_NAME.finditer(code):
             if match[0].lower() not in allowed and not any(start <= match.start() < end for start, end in wire_names):
                 yield location(relative, body, match.start(), match[0])
@@ -3357,6 +3401,10 @@ def verify_source_only():
     verify_retired_telemetry_feature()
     verify_lower_transport_manifests()
     verify_semantic_boundaries(strict=True)
+    guard = runpy.run_path(str(WAREHOUSE_GUARD))
+    knowledge_rules = list(final_knowledge_rules(ROOT))
+    verify_final_manifest_graphs(guard["Workspace"](ROOT), FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
+    verify_final_source(ROOT, RustSources(ROOT, strict=True), knowledge_rules)
     subprocess.run([sys.executable, "-B", WAREHOUSE_GUARD], cwd=ROOT, check=True)
 
 
@@ -3382,7 +3430,7 @@ def main(*, final=False):
     verify(
         "culprit-archive-web",
         "",
-        {"culprit-workspace", "culprit-collector", "culprit-querylog", "keyring", "process-wrap", "dirs", "toml"}
+        COLLECTION_HOSTS | {"culprit-workspace", "culprit-querylog", "keyring", "process-wrap", "dirs", "toml"}
         | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | DATABASE_DRIVERS,
     )
     verify_read_features("culprit-archive-web", "")
@@ -3400,7 +3448,7 @@ if __name__ == "__main__":
     mode.add_argument("--browser-catalog-keys", action="store_true", help="Print catalog manifest candidates from the last successful Wasm build")
     mode.add_argument("--plan-viewer-artifacts", action="store_true", help="Verify the built @culpritsql/plan-viewer React distribution")
     mode.add_argument("--source-only", action="store_true", help="Check source and reader manifests without invoking Cargo")
-    mode.add_argument("--final-architecture", action="store_true", help="Also require the final Stage 8 and 9 boundaries")
+    mode.add_argument("--final-architecture", action="store_true", help="Run the final architecture checks (the default)")
     options = parser.parse_args()
     if options.report:
         verify_ceilings(ROOT, report=True, rust=RustSources(ROOT, strict=True))
@@ -3418,4 +3466,4 @@ if __name__ == "__main__":
     elif options.source_only:
         verify_source_only()
     else:
-        main(final=options.final_architecture)
+        main(final=True)

@@ -22,7 +22,7 @@ auth-aws = ["culprit-warehouse/auth-aws", "dep:async-trait", "dep:process-wrap",
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
-culprit-core.workspace = true
+culprit-core = { workspace = true, features = ["native-plan-codecs"] }
 culprit-plans.workspace = true
 culprit-read.workspace = true
 culprit-evidence.workspace = true

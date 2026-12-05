@@ -548,7 +548,7 @@ async fn sqlite_telemetry_survives_outbox_restart_and_analytical_projection() {
 
 #[cfg(feature = "collector")]
 async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
-    use culprit_collector::outbox::Outbox;
+    use culprit_collector_host::outbox::Outbox;
     use culprit_core::evidence::Envelope;
     use culprit_core::{AuthKind, telemetry::*};
     use culprit_evidence::analytical::catalog::LogicalCatalog;
@@ -618,7 +618,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         drop(outbox);
         outbox = Outbox::open(workspace.shared_roster(), &path).unwrap();
         if matches!(selection, CollectionSelection::Activity { focus: None }) {
-            use culprit_collector::diagnostics::{DiagnosticPolicies, drain_pending};
+            use culprit_collector_host::diagnostics::{DiagnosticPolicies, drain_pending};
             assert_eq!(manifest.files.len(), 1);
             assert_eq!(manifest.files[0].stream, TelemetryStream::ActivityObservations);
             let policies =
@@ -634,7 +634,14 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
             assert!(checkpoint.episodes.iter().all(|episode| episode.first.capture == manifest.capture));
         }
         let replay_dir = root.path().join(format!("replay-{number}"));
-        let replay = Outbox::replay(&path, &manifest.capture.observation_id, &replay_dir).await.unwrap();
+        let replay = Outbox::replay(
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+            &path,
+            &manifest.capture.observation_id,
+            &replay_dir,
+        )
+        .await
+        .unwrap();
         assert_eq!(replay.capture, manifest.capture);
         let prepared =
             outbox.delivery().prepare(&manifest.capture.observation_id, contract.clone(), vec![]).await.unwrap();

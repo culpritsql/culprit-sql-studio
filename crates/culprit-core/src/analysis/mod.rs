@@ -260,6 +260,7 @@ mod tests {
 #[cfg(test)]
 mod plan_fixture;
 
+#[cfg(any(test, feature = "native-plan-codecs"))]
 #[path = "mssql/plan_capture/mod.rs"]
 pub mod mssql_plan_capture;
 pub mod plan_catalog;

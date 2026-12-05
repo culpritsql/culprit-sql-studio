@@ -1151,7 +1151,6 @@ keys = [
     "insight.note.yugabyte_actual",
     "insight.note.yugabyte_estimated",
     "provider.yugabyte.error.malformed_plan",
-    "provider.yugabyte.error.no_plan_text",
     "provider.yugabyte.error.plan_too_big",
     "provider.yugabyte.plan.redacted_constants",
 ]
@@ -1209,7 +1208,6 @@ keys = [
     "provider.yugabyte.error.retained_plan_unreadable_hint",
     "provider.yugabyte.error.run_not_read_only",
     "provider.yugabyte.error.stored_plan_too_big",
-    "provider.yugabyte.error.unknown_node",
     "provider.yugabyte.wait.unknown_event",
 ]
 

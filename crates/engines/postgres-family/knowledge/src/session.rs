@@ -5,7 +5,7 @@ use std::future::Future;
 use culprit_model::Result;
 use culprit_protocol::SettledSession;
 
-pub use culprit_postgres_family_portable::read_sql::{ExplainCapabilities, ExplainMode, GenericExplain, NativeRow};
+pub use crate::read_sql::{ExplainCapabilities, ExplainMode, GenericExplain, NativeRow};
 
 /// Supplies data separately from the native SQL template.
 pub enum Parameter<'a> {

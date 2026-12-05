@@ -2,7 +2,8 @@
 use super::metadata::Metadata;
 use super::*;
 use culprit_core::MeasurementScope;
-use culprit_pgwire::catalog;
+use culprit_pgwire::catalog::{self, KindExt};
+use culprit_yugabyte_knowledge::family::catalog::definitions as definition_sql;
 use std::collections::BTreeMap;
 
 pub(crate) const SETTINGS: &[&str] = &[
@@ -59,8 +60,8 @@ impl Kind {
     }
     pub(crate) fn query(self, meta: &Metadata, limit: usize) -> String {
         match self {
-            Self::Settings=>culprit_pgwire::settings::query(SETTINGS,limit),
-            Self::Catalog(kind)=>catalog::query(kind,meta.probe.compatibility,false,limit),
+            Self::Settings=>culprit_yugabyte_knowledge::family::settings::query(SETTINGS,limit),
+            Self::Catalog(kind)=>definition_sql(kind,meta.probe.compatibility,false,limit),
             Self::Tables=>format!("SELECT c.oid::text AS native_id,
                 n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
                 EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisprimary) AS has_pk,
@@ -103,8 +104,12 @@ impl Kind {
         grammar: &culprit_core::dialect::GrammarProfile,
     ) -> Result<TelemetryRecord> {
         if matches!(self, Self::Settings) {
-            let mut setting =
-                culprit_pgwire::settings::decode_native(row, SETTINGS.iter().copied(), MeasurementScope::Node)?;
+            let mut setting = culprit_pgwire::settings::decode_native(
+                row,
+                SETTINGS.iter().copied(),
+                MeasurementScope::Node,
+                culprit_yugabyte_knowledge::family::settings::scope,
+            )?;
             setting.namespace = format!("pg_catalog.pg_settings@{}", meta.node);
             return Ok(TelemetryRecord::Setting(setting));
         }
@@ -166,7 +171,7 @@ impl Kind {
         }
     }
 }
-use culprit_pgwire::catalog::USER_SCHEMA;
+use culprit_yugabyte_knowledge::family::catalog::USER_SCHEMA;
 
 fn relation_properties(kind: Kind, row: &Row) -> Result<BTreeMap<String, String>> {
     let c = crate::row::Columns(row);

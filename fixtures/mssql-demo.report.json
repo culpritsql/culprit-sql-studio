@@ -6219,7 +6219,7 @@
                   "area": "index",
                   "detail": "The optimizer noticed it had to read shop.order_items without a fitting index (1.5M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on order_items.",
                   "fix": "Create an index on order_id.",
-                  "fix_sql": null,
+                  "fix_sql": "CREATE NONCLUSTERED INDEX [IX_order_items_order_id]\n    ON [shop].[order_items] ([order_id])\n    WITH (ONLINE = ON);",
                   "fixed_weight": false,
                   "impact": 0.979,
                   "index_hint": {
@@ -7142,7 +7142,7 @@
                   "area": "index",
                   "detail": "The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.",
                   "fix": "Create an index on shipped_at, including total.",
-                  "fix_sql": null,
+                  "fix_sql": "CREATE NONCLUSTERED INDEX [IX_orders_shipped_at]\n    ON [shop].[orders] ([shipped_at])\n    INCLUDE ([total])\n    WITH (ONLINE = ON);",
                   "fixed_weight": false,
                   "impact": 0.974,
                   "index_hint": {
@@ -9942,7 +9942,7 @@
                   "area": "index",
                   "detail": "The optimizer noticed it had to read shop.order_items without a fitting index (1.5M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on order_items.",
                   "fix": "Create an index on order_id.",
-                  "fix_sql": null,
+                  "fix_sql": "CREATE NONCLUSTERED INDEX [IX_order_items_order_id]\n    ON [shop].[order_items] ([order_id])\n    WITH (ONLINE = ON);",
                   "fixed_weight": false,
                   "impact": 0.491,
                   "index_hint": {

@@ -1,7 +1,7 @@
 //! Insert policy is explicit and separate from the endpoint/database identity used by read-only clients.
 use crate::client::{ClickHouseClient, ClickHouseConfig, Credentials, InsertData, QueryTransport};
 use async_trait::async_trait;
-use culprit_collector::delivery::sink::Submission;
+use culprit_evidence::analytical::write_store::Submission;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;

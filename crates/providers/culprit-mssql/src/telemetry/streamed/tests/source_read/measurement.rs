@@ -1,8 +1,8 @@
 //! The measuring purpose uses the actual reader/capture owner. Scripted native values prove wiring, not cost.
 use super::*;
 use crate::read::session_work::{Observation, SessionWork};
-use culprit_collector::capture;
-use culprit_collector::capture::SourceFactory;
+use culprit_collector_host::capture;
+use culprit_collector_host::capture::SourceFactory;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{RecipeQualificationAssessment, RecipeQualificationGap};
 use culprit_read::cancellation::CollectionCancellation;
@@ -53,9 +53,13 @@ impl NativeStreamRead for RecordedStream {
 type MeasurementSource = StreamedSnapshot<QueryCompilation, RecordedStream>;
 struct OwnedSource<R: NativeStreamRead>(Mutex<Option<StreamedSnapshot<QueryCompilation, R>>>);
 #[async_trait::async_trait]
-impl<R: NativeStreamRead + 'static> SourceFactory for OwnedSource<R> {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
-        crate::test_support::capture_admission()
+impl<R: NativeStreamRead + 'static> SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for OwnedSource<R> {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {

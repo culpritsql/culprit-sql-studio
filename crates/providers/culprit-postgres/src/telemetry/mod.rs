@@ -20,6 +20,7 @@ use crate::read::{NativeRead, ReadSession};
 use crate::rows::Row;
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_pgwire::catalog::KindExt;
 use culprit_read::ReadBatch;
 pub(crate) use recipes::{declarations, open as source, profile_selectors, profile_source};
 use snapshot_io::SnapshotIo;
@@ -464,7 +465,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
         }
         if matches!(self.recipe, Recipe::Catalog(native::catalog::Kind::Statistics))
-            && !native::catalog::statistics_visible(&mut self.io).await?
+            && !native::catalog::statistics_visible(&mut self.io, &native::catalog::statistics_visibility()).await?
         {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
         }
@@ -576,7 +577,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
             None => true,
         };
         let complete_scope = if matches!(self.recipe, Recipe::Catalog(native::catalog::Kind::Statistics)) {
-            native::catalog::statistics_visible(&mut self.io).await?
+            native::catalog::statistics_visible(&mut self.io, &native::catalog::statistics_visibility()).await?
         } else {
             true
         };

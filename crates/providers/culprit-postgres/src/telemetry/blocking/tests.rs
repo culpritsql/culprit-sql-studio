@@ -396,9 +396,13 @@ fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_c
 
 struct Factory(std::sync::Mutex<Option<NativeReader>>);
 #[async_trait::async_trait]
-impl culprit_collector::capture::SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
-        std::sync::Arc::new(crate::native_roster())
+impl culprit_collector_host::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
@@ -409,7 +413,7 @@ impl culprit_collector::capture::SourceFactory for Factory {
 #[tokio::test]
 async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_a_failed_provisional_closure() {
     use culprit_admission::SourceGate;
-    use culprit_collector::capture::collect_once;
+    use culprit_collector_host::capture::collect_once;
     use culprit_read::cancellation::CollectionCancellation;
     let requested = request(qualified_focus().await);
     let directory = tempfile::tempdir().unwrap();

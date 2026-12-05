@@ -10,7 +10,6 @@
   "insight.note.yugabyte_actual": "DocDB storage RPCs and rows scanned are distinct from PostgreSQL buffer pages. RPC timings may overlap and are not exclusive shares of execution time.",
   "insight.note.yugabyte_estimated": "Without EXPLAIN ANALYZE DIST, actual DocDB RPCs, storage rows scanned and execution timings are unknown.",
   "provider.yugabyte.error.malformed_plan": "YSQL returned malformed plan JSON",
-  "provider.yugabyte.error.no_plan_text": "YSQL returned no native plan text",
   "provider.yugabyte.error.plan_too_big": "The native YSQL plan exceeds the 8 MiB capture budget",
   "provider.yugabyte.plan.redacted_constants": "This retained YSQL plan redacts constants; the original values cannot establish filter selectivity."
 }

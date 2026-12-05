@@ -18,12 +18,24 @@ mod analysis_evidence;
 mod check_analysis;
 mod observed;
 
+mod collector_diagnostics_native;
+
 #[cfg(feature = "adapter-conformance")]
 mod adapter_conformance;
 #[cfg(feature = "collector")]
 mod collected_evidence;
 #[cfg(feature = "collector")]
 mod collection;
+#[cfg(feature = "collector")]
+mod collector_fleet_onboarding;
+#[cfg(feature = "collector")]
+mod collector_outbox_capture;
+#[cfg(feature = "collector")]
+mod collector_outbox_file_custody;
+#[cfg(feature = "collector")]
+mod collector_outbox_manifest;
+#[cfg(feature = "adapter-conformance")]
+mod collector_outbox_recovery;
 mod connection_security;
 mod dashboard;
 mod demo_sidecars;

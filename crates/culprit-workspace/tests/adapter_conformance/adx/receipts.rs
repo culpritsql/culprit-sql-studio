@@ -1,7 +1,8 @@
 use super::test_support::{Blobs, Queries, Recovery, Reply};
 use async_trait::async_trait;
-use culprit_collector::delivery::sink::*;
+use culprit_collector_host::delivery::sink::*;
 use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::NativeRange;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::receipts::ReceiptReader;
 use culprit_evidence::delivery::receipts::ReceiptPage;
@@ -153,7 +154,7 @@ async fn count_matches_and_opaque_native_hashes_cannot_hide_wrong_typed_values_o
 }
 struct Sink(ReceiptReader);
 #[async_trait]
-impl TelemetrySink for Sink {
+impl TelemetrySink<NativeRange> for Sink {
     async fn validate_contract(&self, _: &culprit_evidence::delivery::contract::Contract) -> Result<()> {
         Ok(())
     }
@@ -163,7 +164,7 @@ impl TelemetrySink for Sink {
     async fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage> {
         self.0.receipts(range, cursor, page_rows).await
     }
-    async fn publish(&self, _: &VerifiedRange, _: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, _: &VerifiedRange<NativeRange>, _: &DeliveryAttempt) -> Result<Publication> {
         unreachable!()
     }
     async fn publication_visible(&self, _: &Publication, _: &CommittedRange) -> Result<bool> {

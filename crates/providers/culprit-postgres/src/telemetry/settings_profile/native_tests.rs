@@ -2,7 +2,7 @@
 use super::super::profile_native_tests::{Factory, admission, specification};
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector::{
+use culprit_collector_host::{
     capture::{self},
     outbox::Outbox,
 };
@@ -36,7 +36,7 @@ async fn owned_settings_profile_uses_six_actual_phases_and_seals_the_original_re
         Factory { provider: crate::PostgresProvider::new(&spec).unwrap(), admission: admission(&request, active) };
     let root = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(
-        std::sync::Arc::new(crate::native_roster()),
+        culprit_collector_host::capture::test_capture_admission(),
         &root.path().join("outbox"),
         OutboxLimits::default(),
     )

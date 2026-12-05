@@ -1,7 +1,7 @@
 //! A configured forcing episode is independent context, never proof that forcing was applied or caused work.
 use super::*;
 use crate::MssqlProvider;
-use culprit_collector::capture::SourceFactory;
+use culprit_collector_host::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Environment, Provider, QueryStoreScope, SourceOutcome, SourceState};
@@ -21,9 +21,13 @@ const FIXTURE_DISPATCH_CAP: u32 = 2 + 4 + 9 + 6 + 12 + 10 + 3 + 6 + 3 + 11;
 
 struct Factory(MssqlProvider);
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
-        crate::test_support::capture_admission()
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> culprit_core::Result<Box<dyn TelemetrySource>> {

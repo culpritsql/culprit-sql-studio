@@ -1,20 +1,11 @@
 //! Credentials are resolved by the embedding runtime; adapters never discover credentials or log token contents.
 use async_trait::async_trait;
+use culprit_model::Result;
 pub use culprit_model::{AuthKind, Secret};
-use culprit_model::{Engine, Result};
-
-#[async_trait]
-pub trait BearerTokenProvider: Send + Sync {
-    async fn bearer_token(&self, resource: &str) -> Result<Secret>;
-}
-
-pub struct DatabaseTokenRequest<'a> {
-    pub engine: Engine,
-    pub host: &'a str,
-    pub port: Option<u16>,
-    pub username: Option<&'a str>,
-    pub region: Option<&'a str>,
-}
+pub use culprit_protocol::{
+    AccessKeyCredential, AccessKeyProvider, BearerTokenProvider, CredentialResolver, DatabaseCredential,
+    DatabaseTokenProvider, DatabaseTokenRequest, PasswordCredential,
+};
 
 /// Adapter options projected from the selected route. Missing values use the adapter's own defaults.
 #[derive(Clone, Copy, Default)]
@@ -31,54 +22,13 @@ pub struct AuthenticationInput<'a> {
     pub options: AuthenticationOptions<'a>,
 }
 
-pub struct DatabaseCredential {
-    pub token: Secret,
-    pub username: Option<String>,
-}
-/// Native authentication owns its input requirements, principal metadata and host validation.
-#[async_trait]
-pub trait DatabaseTokenProvider: Send + Sync {
-    fn auth_kind(&self) -> AuthKind;
-    async fn database_token(&self, request: DatabaseTokenRequest<'_>) -> Result<DatabaseCredential>;
-}
-
-pub struct PasswordCredential {
-    pub username: String,
-    pub password: Secret,
-}
-
-/// Access-key credentials for request-signing protocols. Native adapters own the signing scheme and endpoint policy.
-/// Neither credentials nor their providers are serializable or printable.
-pub struct AccessKeyCredential {
-    pub key_id: Secret,
-    pub secret_key: Secret,
-    pub session_token: Option<Secret>,
-    pub expires_at: Option<std::time::SystemTime>,
-}
-impl AccessKeyCredential {
-    pub fn copy_with_credentials(&self) -> Self {
-        Self {
-            key_id: self.key_id.copy_secret(),
-            secret_key: self.secret_key.copy_secret(),
-            session_token: self.session_token.as_ref().map(Secret::copy_secret),
-            expires_at: self.expires_at,
-        }
-    }
-}
-
-#[async_trait]
-pub trait AccessKeyProvider: Send + Sync {
-    async fn access_keys(&self) -> Result<AccessKeyCredential>;
-}
-
-/// Named profiles are selected by the host. Validation never acquires a token or reads a password.
-pub trait CredentialResolver: Send + Sync {
-    fn bearer(&self, profile: &str) -> Result<std::sync::Arc<dyn BearerTokenProvider>>;
-    fn database(&self, profile: &str) -> Result<std::sync::Arc<dyn DatabaseTokenProvider>>;
-    fn validate_password(&self, profile: &str) -> Result<()>;
-    fn password(&self, profile: &str) -> Result<PasswordCredential>;
-    fn access_keys(&self, _profile: &str) -> Result<std::sync::Arc<dyn AccessKeyProvider>> {
-        Err(culprit_model::Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")))
+/// Make an explicit copy for an authentication adapter's credential cache.
+pub fn copy_access_key_credential(credential: &AccessKeyCredential) -> AccessKeyCredential {
+    AccessKeyCredential {
+        key_id: credential.key_id.copy_secret(),
+        secret_key: credential.secret_key.copy_secret(),
+        session_token: credential.session_token.as_ref().map(Secret::copy_secret),
+        expires_at: credential.expires_at,
     }
 }
 

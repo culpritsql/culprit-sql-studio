@@ -1,4 +1,5 @@
 //! Workspace authentication composes with the source-independent capture controller.
+use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::{RecipeExecutionAdmission, SourceProfileAdmission};
 mod overhead;
 mod qualification;
@@ -7,11 +8,11 @@ pub use overhead::inspect_source_overhead;
 mod tests;
 use crate::Workspace;
 use culprit_admission::SourceAdmission;
-use culprit_collector::capture;
-use culprit_collector::capture::SourceFactory;
-use culprit_collector::fleet::FleetCaptureOutcome;
-use culprit_collector::fleet::FleetSourceAdmission;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::capture;
+use culprit_collector_host::capture::SourceFactory;
+use culprit_collector_host::fleet::FleetCaptureOutcome;
+use culprit_collector_host::fleet::FleetSourceAdmission;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::{
     Result,
     telemetry::{
@@ -43,8 +44,10 @@ impl SourceSelection<'_> {
     }
 }
 #[async_trait::async_trait]
-impl SourceFactory for AuthenticatedSource<'_> {
-    fn capture_admission(&self) -> std::sync::Arc<dyn capture::CaptureAdmission> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for AuthenticatedSource<'_> {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<dyn capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
         self.workspace.capture_admission()
     }
 
@@ -280,7 +283,7 @@ impl Workspace {
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         admitted: &FleetSourceAdmission,
-    ) -> FleetCaptureOutcome {
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         if let Err(error) = admitted.window.check_start() {
             return FleetCaptureOutcome {
                 result: Err(error),
@@ -298,7 +301,7 @@ impl Workspace {
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         admitted: Option<&FleetSourceAdmission>,
-    ) -> FleetCaptureOutcome {
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         use culprit_core::telemetry::SourceWorkState;
         let mut source_work = SourceWorkState::NotStarted;
         let mut attempt = None;
@@ -350,8 +353,10 @@ impl Workspace {
             let observe_connection = admitted.is_some_and(|admission| admission.investigation.is_none())
                 && !request.collection().is_local_output()
                 && !request.selection.requires_authenticated_parent();
-            let binding =
-                culprit_collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
+            let binding = culprit_collector_host::outbox::CaptureRoute {
+                id: &route.stored.id,
+                generation: &route.stored.generation,
+            };
             let mut lease = if observe_connection {
                 outbox
                     .reserve_saved_connection(name, &request, binding, &route.revision, route.stored.engine.clone())

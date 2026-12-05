@@ -107,14 +107,14 @@ impl AccessKeyProvider for NativeAccessKeys {
                 if keys.expires_at.is_some_and(|expiry| (self.clock)().wall >= expiry) {
                     return Err(ConfigurationError::Environment.error());
                 }
-                return Ok(keys.copy_with_credentials());
+                return Ok(culprit_auth::copy_access_key_credential(keys));
             }
             Source::Remote(source) => source,
         };
         let mut cache = self.cache.clone().lock_owned().await;
         let now = (self.clock)();
         if let Some(keys) = cache.as_ref().filter(|keys| keys.usable_at(now)) {
-            return Ok(keys.credential.copy_with_credentials());
+            return Ok(culprit_auth::copy_access_key_credential(&keys.credential));
         }
         *cache = None;
 
@@ -137,7 +137,10 @@ impl AccessKeyProvider for NativeAccessKeys {
                 .and_then(|remaining| acquired.monotonic.checked_add(remaining))
                 .filter(|&deadline| acquired.monotonic < deadline)
             {
-                *cache = Some(CachedRemoteKeys { credential: keys.copy_with_credentials(), refresh_deadline });
+                *cache = Some(CachedRemoteKeys {
+                    credential: culprit_auth::copy_access_key_credential(&keys),
+                    refresh_deadline,
+                });
             }
             Ok(keys)
         })

@@ -3036,7 +3036,6 @@
   "ui.window_picker.title": "Workload window (W)",
   "ui.workload_unlock.add_query_log": "Add query log",
   "ui.workload_unlock.copy_statement": "Copy the statement",
-  "ui.workload_unlock.open_statement": "Open the statement in the editor",
   "ui.workload_unlock.query_log_reads_only": "Culprit reads the file only; nothing changes in the application.",
   "ui.workload_unlock.query_log_title": "Read the statements from your framework's log",
   "ui.workload_unlock.query_log_until": "Until then Culprit can only check tables, indexes and settings: no query list, no plans of what runs.",

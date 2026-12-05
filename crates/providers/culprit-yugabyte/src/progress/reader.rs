@@ -99,7 +99,7 @@ async fn actor(
 ) -> Result<Option<ActivityObservation>> {
     let frame = activity::observe_rows(
         reader,
-        &activity::target_query(false, pid, "'client backend'", ""),
+        &culprit_yugabyte_knowledge::family::activity::target_query(false, pid, "'client backend'", ""),
         &metadata.probe.oid.to_string(),
         budget,
     )

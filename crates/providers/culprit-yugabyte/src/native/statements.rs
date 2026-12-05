@@ -129,7 +129,7 @@ fn metrics(layout: &Layout, meta: &Metadata) -> Vec<Metric> {
     metrics
 }
 fn identity(row: &Row, meta: &Metadata) -> Result<NativeQueryIdentity> {
-    qualified_identity(&culprit_pgwire::statements::identity(row)?, meta)
+    qualified_identity(&culprit_yugabyte_knowledge::family::statements::identity(row)?, meta)
 }
 
 fn qualified_identity(
@@ -188,9 +188,9 @@ pub(crate) fn definition(
     sql_bytes: usize,
     grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<QueryDefinition> {
-    let statement = culprit_pgwire::statements::identity(row)?;
+    let statement = culprit_yugabyte_knowledge::family::statements::identity(row)?;
     let identity = qualified_identity(&statement, meta)?;
-    let native = culprit_pgwire::statements::definition(row, statement, "sql")?;
+    let native = culprit_yugabyte_knowledge::family::statements::definition(row, statement, "sql")?;
     let sql = native.text;
     let (origin, monitoring_template_id) = sql
         .as_deref()

@@ -1,6 +1,9 @@
 //! Native statistics readers shared by interactive projection and background capture.
 pub(crate) mod activity;
-pub(crate) use culprit_pgwire::catalog;
+pub(crate) mod catalog {
+    pub use culprit_pgwire::catalog::*;
+    pub use culprit_postgres_knowledge::family::catalog::{definitions as query, statistics_visibility};
+}
 pub(crate) mod cleanup;
 pub(crate) mod indexes;
 pub(crate) mod instance;

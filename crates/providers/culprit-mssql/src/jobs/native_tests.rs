@@ -10,10 +10,10 @@ use crate::{
     },
 };
 use culprit_admission::SourceGate;
-use culprit_collector::capture;
-use culprit_collector::capture::SourceFactory;
-use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::capture;
+use culprit_collector_host::capture::SourceFactory;
+use culprit_collector_host::outbox::CompletedCaptureBudget;
+use culprit_collector_host::outbox::Outbox;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -141,9 +141,13 @@ struct Factory {
     port: u16,
 }
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
-        crate::test_support::capture_admission()
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
@@ -174,7 +178,7 @@ async fn capture_original(
     };
     let temporary = tempfile::tempdir().map_err(|_| invalid_data())?;
     let mut outbox = Outbox::create(
-        crate::test_support::capture_admission(),
+        culprit_collector_host::capture::test_capture_admission(),
         &temporary.path().join("outbox"),
         OutboxLimits::default(),
     )?;

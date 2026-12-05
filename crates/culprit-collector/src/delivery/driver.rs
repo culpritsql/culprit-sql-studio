@@ -6,11 +6,12 @@ use super::recovery::RecoveryStore;
 use super::sink::*;
 use super::verification::PageVerification;
 use super::verification::VerificationProgress;
-use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::RangeDomain;
 use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use std::time::Duration;
 
@@ -56,19 +57,19 @@ impl DeliveryPolicy {
         Ok(())
     }
 }
-pub struct DeliveryDriver<'a> {
+pub struct DeliveryDriver<'a, D: RangeDomain + PartialEq> {
     journal: &'a mut DeliveryJournal,
-    store: &'a dyn RecoveryStore,
-    sink: &'a dyn TelemetrySink,
-    committed: &'a mut CommittedRangeCache,
+    store: &'a dyn RecoveryStore<D>,
+    sink: &'a dyn TelemetrySink<D>,
+    committed: &'a mut CommittedRangeCache<D>,
     policy: DeliveryPolicy,
 }
-impl<'a> DeliveryDriver<'a> {
+impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
     pub fn new(
         journal: &'a mut DeliveryJournal,
-        store: &'a dyn RecoveryStore,
-        sink: &'a dyn TelemetrySink,
-        committed: &'a mut CommittedRangeCache,
+        store: &'a dyn RecoveryStore<D>,
+        sink: &'a dyn TelemetrySink<D>,
+        committed: &'a mut CommittedRangeCache<D>,
         policy: DeliveryPolicy,
     ) -> Result<Self> {
         policy.validate()?;
@@ -76,7 +77,7 @@ impl<'a> DeliveryDriver<'a> {
     }
     pub async fn step(&mut self, id: &str, fence: &Fence, now_ms: i64) -> Result<DeliveryEntry> {
         self.journal.bind_store(self.store.id()).await?;
-        let mut entry = self.journal.load(id).await?;
+        let mut entry = self.journal.load::<D>(id).await?;
         if entry.state.retry_at_ms > now_ms && (!entry.state.reconcile || entry.state.problem.is_some()) {
             return Ok(entry.status());
         }
@@ -97,7 +98,7 @@ impl<'a> DeliveryDriver<'a> {
         .await
     }
 
-    async fn advance(&mut self, entry: &mut PendingRange, fence: &Fence, now: i64) -> Result<()> {
+    async fn advance(&mut self, entry: &mut PendingRange<D>, fence: &Fence, now: i64) -> Result<()> {
         let started = tokio::time::Instant::now();
         match entry.state.phase {
             DeliveryPhase::Captured => {
@@ -212,15 +213,15 @@ impl<'a> DeliveryDriver<'a> {
         }
         Ok(())
     }
-    async fn committed(&mut self, entry: &PendingRange) -> Result<CommittedRange> {
+    async fn committed(&mut self, entry: &PendingRange<D>) -> Result<CommittedRange<D>> {
         self.committed.get(self.store, entry.id(), &entry.manifest_digest, entry.manifest_bytes).await
     }
     async fn verify_page(
         &self,
-        entry: &mut PendingRange,
-        range: &CommittedRange,
+        entry: &mut PendingRange<D>,
+        range: &CommittedRange<D>,
         now: i64,
-    ) -> Result<Option<VerifiedRange>> {
+    ) -> Result<Option<VerifiedRange<D>>> {
         if entry.state.verification.as_ref().is_none_or(|progress| !progress.uses(self.policy.verification)) {
             entry.state.verification = Some(VerificationProgress::new(range, self.policy.verification)?);
         }
@@ -241,7 +242,7 @@ impl<'a> DeliveryDriver<'a> {
             }
         }
     }
-    async fn transition(&mut self, entry: &mut PendingRange, phase: DeliveryPhase, retry_at: i64) -> Result<()> {
+    async fn transition(&mut self, entry: &mut PendingRange<D>, phase: DeliveryPhase, retry_at: i64) -> Result<()> {
         entry.state.verification = None;
         entry.state.phase = phase;
         entry.state.retry_at_ms = retry_at;
@@ -252,12 +253,17 @@ impl<'a> DeliveryDriver<'a> {
         }
         self.journal.save(entry).await
     }
-    async fn begin_visibility_wait(&mut self, entry: &mut PendingRange, phase: DeliveryPhase, now: i64) -> Result<()> {
+    async fn begin_visibility_wait(
+        &mut self,
+        entry: &mut PendingRange<D>,
+        phase: DeliveryPhase,
+        now: i64,
+    ) -> Result<()> {
         let timeout = self.policy.visibility_timeout_ms.unwrap_or(self.policy.visibility_delay_ms);
         entry.state.visibility_deadline_ms = Some(now.saturating_add(i64::from(timeout)));
         self.transition(entry, phase, now.saturating_add(i64::from(self.policy.visibility_delay_ms))).await
     }
-    async fn retry_visibility(&mut self, entry: &mut PendingRange, resend: DeliveryPhase, now: i64) -> Result<()> {
+    async fn retry_visibility(&mut self, entry: &mut PendingRange<D>, resend: DeliveryPhase, now: i64) -> Result<()> {
         let deadline = entry
             .state
             .visibility_deadline_ms
@@ -269,7 +275,7 @@ impl<'a> DeliveryDriver<'a> {
         let phase = entry.state.phase;
         self.transition(entry, phase, next).await
     }
-    async fn attempt(&mut self, entry: &mut PendingRange, phase: DeliveryPhase, now: i64) -> Result<()> {
+    async fn attempt(&mut self, entry: &mut PendingRange<D>, phase: DeliveryPhase, now: i64) -> Result<()> {
         if phase == DeliveryPhase::DispatchPending {
             entry.state.dispatched_batches = 0;
         }

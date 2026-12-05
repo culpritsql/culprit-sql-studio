@@ -640,7 +640,8 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_desktop_can_read_archives_while_ingestion_and_mcp_dependencies_stay_separate(self):
         rules = BOUNDARIES.default_rules()
-        self.assertIn("culprit-collector", rules["culprit-app"])
+        for reader in ("culprit-app", "culprit-mcp", "culprit-archive-web", "culprit-warehouse"):
+            self.assertLessEqual({"culprit-collector", "culprit-collector-host"}, rules[reader])
         self.assertFalse((BOUNDARIES.STORES | BOUNDARIES.RECOVERY) & rules["culprit-app"])
         self.assertTrue(BOUNDARIES.FLEET <= rules["culprit-mcp"])
 
@@ -663,15 +664,15 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_existing_writer_selections_are_distinct_from_the_two_reader_compositions(self):
         selections = dict(BOUNDARIES.engine_compositions())
-        self.assertNotIn("culprit-collector", selections["store-adx,recovery-azure"])
-        self.assertNotIn("culprit-collector", selections["store-clickhouse,recovery-s3"])
+        self.assertFalse(BOUNDARIES.COLLECTION_HOSTS & selections["store-adx,recovery-azure"])
+        self.assertFalse(BOUNDARIES.COLLECTION_HOSTS & selections["store-clickhouse,recovery-s3"])
         for features in ["warehouse-adx,evidence-azure", "warehouse-clickhouse,evidence-s3"]:
-            self.assertIn("culprit-collector", selections[features])
+            self.assertLessEqual(BOUNDARIES.COLLECTION_HOSTS, selections[features])
             self.assertTrue(BOUNDARIES.SOURCES | BOUNDARIES.AUTHENTICATION <= selections[features])
 
     def test_collector_and_builtin_auth_leaks_in_reader_compositions_are_rejected(self):
         for features, forbidden in BOUNDARIES.engine_compositions()[2:]:
-            for leak in ["culprit-collector", "culprit-postgres-provider", "culprit-auth-aws", "culprit-auth-azure", "tempfile", "rusqlite"]:
+            for leak in BOUNDARIES.COLLECTION_HOSTS | {"culprit-postgres-provider", "culprit-auth-aws", "culprit-auth-azure", "tempfile", "rusqlite"}:
                 with self.subTest(features=features, leak=leak), patch.object(BOUNDARIES, "dependencies", return_value={leak}):
                     with self.assertRaisesRegex(RuntimeError, leak):
                         BOUNDARIES.verify("culprit-workspace", features, forbidden)
@@ -736,13 +737,21 @@ class DependencyBoundaryTests(unittest.TestCase):
         run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"],
                                     cwd=BOUNDARIES.ROOT, check=True)
 
-    def test_source_only_keeps_the_retired_feature_guard(self):
+    def test_source_only_runs_final_guards_without_resolved_dependency_checks(self):
         with patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
+                patch.object(BOUNDARIES, "verify_final_manifest_graphs") as manifests, \
+                patch.object(BOUNDARIES, "verify_final_source") as source, \
                 patch.object(BOUNDARIES.subprocess, "run") as run:
             BOUNDARIES.verify_source_only()
         retirement.assert_called_once_with()
         semantic.assert_called_once_with(strict=True)
+        manifests.assert_called_once()
+        _, packages, knowledge = manifests.call_args.args
+        self.assertEqual(packages, BOUNDARIES.FINAL_ROOTS | BOUNDARIES.STORES | BOUNDARIES.RECOVERY)
+        self.assertEqual(len(knowledge), 7)
+        source.assert_called_once()
+        self.assertEqual(source.call_args.args[2], knowledge)
         run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.WAREHOUSE_GUARD],
                                     cwd=BOUNDARIES.ROOT, check=True)
 
@@ -753,11 +762,11 @@ class DependencyBoundaryTests(unittest.TestCase):
             altered = overlay / manifest
             altered.parent.mkdir(parents=True)
             actual = (BOUNDARIES.ROOT / manifest).read_text()
-            altered.write_text(actual.replace('evidence = [', 'evidence = ["dep:culprit-collector", ', 1))
+            altered.write_text(actual.replace('evidence = [', 'evidence = ["dep:culprit-collector-host", ', 1))
             result = subprocess.run([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py",
                                      "--overlay", overlay], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertRegex(result.stderr, r"\('evidence',\): forbidden packages \[[^]]*'culprit-collector'")
+            self.assertRegex(result.stderr, r"\('evidence',\): forbidden packages \[[^]]*'culprit-collector-host'")
 
     def test_portable_target_queries_keep_normal_build_edges_and_one_package(self):
         reply = subprocess.CompletedProcess([], 0, stdout="culprit-wasm v0.5.6\nculprit-plans v0.5.6\n")
@@ -871,10 +880,45 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "Cargo.toml").write_text('[workspace.dependencies]\nculprit-core = "1"\n')
             return self.guard["Workspace"](root)
 
+    def test_collector_journal_driver_does_not_exempt_target_engine_names(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for package in ("culprit-collector", "culprit-evidence"):
+                crate = root / "crates" / package
+                (crate / "src").mkdir(parents=True)
+                (crate / "Cargo.toml").write_text(f'[package]\nname = "{package}"\n')
+                (crate / "src/lib.rs").write_text(
+                    'use rusqlite::Connection;\n'
+                    'const OWNER: &str = "sqlite";\n'
+                    'fn route() { let _ = Engine::Sqlite; }\n'
+                    'const TEXT: &str = "rusqlite::Connection";\n'
+                    'use my_rusqlite::Connection as Other;\n'
+                    'fn flags() { let _ = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY; }\n'
+                    'fn error() { let _ = rusqlite::Error::SqliteFailure; }\n'
+                    'fn own_flags() { let _ = LocalFlags::SQLITE_OPEN_READ_ONLY; }\n'
+                    'const UNRELATED_PATH: &str = "journal.sqlite3";\n'
+                )
+            (root / "crates/culprit-collector/src/journal_open.rs").write_text(
+                'pub(crate) const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";\n'
+                'pub(crate) const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";\n'
+                'pub(crate) const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";\n'
+                'pub(crate) const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";\n'
+                'const TARGET: &str = "sqlite";\n'
+            )
+            with (root / "crates/culprit-collector/src/lib.rs").open("a") as source:
+                source.write("mod journal_open;\n")
+            rust = BOUNDARIES.RustSources(root, strict=True)
+            collector = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-collector", rust))
+            evidence = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-evidence", rust))
+            self.assertEqual(sorted(site.rsplit("/", 1)[1] for site in collector),
+                             ["journal_open.rs:5 sqlite", "lib.rs:2 sqlite", "lib.rs:3 Sqlite",
+                              "lib.rs:4 sqlite", "lib.rs:5 sqlite", "lib.rs:8 SQLITE", "lib.rs:9 sqlite"])
+            self.assertEqual(len(evidence), len(collector) + 4)
+
     def test_final_roots_refuse_core_through_direct_transitive_and_optional_edges(self):
         knowledge = [(tag, f"culprit-{tag}", set(), set())
                      for tag in (*sorted(BOUNDARIES.ENGINE_DIRS), "postgres-family")]
-        for root in sorted(BOUNDARIES.FINAL_ROOTS | {entry[1] for entry in knowledge}):
+        for root in sorted(BOUNDARIES.FINAL_ROOTS | BOUNDARIES.STORES | BOUNDARIES.RECOVERY | {entry[1] for entry in knowledge}):
             for kind in ("direct", "transitive", "optional-build"):
                 with self.subTest(root=root, kind=kind):
                     workspace = self.fixture()
@@ -920,7 +964,8 @@ class FinalArchitectureTests(unittest.TestCase):
 
     def test_resolved_reader_and_writer_matrices_are_distinct(self):
         def graphs(package, features, fmt, target):
-            self.assertEqual((package, fmt, target), ("culprit-workspace", "{p}|{f}", "all"))
+            self.assertEqual((package, fmt), ("culprit-workspace", "{p}|{f}"))
+            self.assertIn(target, BOUNDARIES.WAREHOUSE_TARGETS)
             selection = tuple(features.split(","))
             for expected, store, recovery in self.guard["WRITER_FEATURES"]:
                 if expected == selection:
@@ -930,7 +975,8 @@ class FinalArchitectureTests(unittest.TestCase):
 
         with patch.object(BOUNDARIES, "tree_output", side_effect=graphs) as tree, redirect_stdout(StringIO()):
             BOUNDARIES.verify_warehouse_compositions(self.guard)
-            self.assertEqual(tree.call_count, 8)
+            for target in BOUNDARIES.WAREHOUSE_TARGETS:
+                self.assertEqual(sum(call.args[-1] == target for call in tree.call_args_list), 8)
         with patch.object(BOUNDARIES, "tree_output", return_value=["culprit-store-adx v1|write"]):
             with self.assertRaisesRegex(RuntimeError, "forbidden read dependencies"):
                 BOUNDARIES.verify_warehouse_compositions(self.guard)

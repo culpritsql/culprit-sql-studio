@@ -63,6 +63,11 @@ impl StorageCode {
         if namespace != NATIVE_STORAGE.namespace {
             return None;
         }
+        Self::classify_local_journal(number)
+    }
+
+    /// Classify a result emitted by the local journal that owns the published storage namespace.
+    pub fn classify_local_journal(number: i32) -> Option<(IoFailure, Self)> {
         NATIVE_STORAGE.classes.iter().find_map(|&(kind, codes)| {
             codes
                 .contains(&number)

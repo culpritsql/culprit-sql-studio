@@ -13,7 +13,7 @@ fn credentials() -> Credentials {
 }
 #[tokio::test]
 async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_completion() {
-    use culprit_collector::analytical::encoding::BatchEncoder;
+    use culprit_collector_host::analytical::encoding::BatchEncoder;
     use culprit_core::evidence::test_support::Recovery;
     use culprit_evidence::delivery::recovery::reopen;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -33,7 +33,13 @@ async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_complet
     let recovery = Arc::new(Recovery::new(client.destination(), catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let scratch = tempfile::tempdir().unwrap();
-    let encoder = BatchEncoder::new(catalog.clone(), recovery.clone(), scratch.path()).unwrap();
+    let encoder = BatchEncoder::new(
+        catalog.clone(),
+        recovery.clone(),
+        scratch.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+    )
+    .unwrap();
     let batch = Arc::new(encoder.encode(&range, &range.manifest().batches[0].batch_id).await.unwrap());
     let path = batch.path().to_owned();
     let retained = Arc::downgrade(&batch);
@@ -45,7 +51,13 @@ async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_complet
     assert!(insert.await.unwrap_err().is_cancelled());
     assert!(retained.upgrade().is_some() && path.exists());
     assert!(
-        BatchEncoder::new(catalog.clone(), recovery.clone(), scratch.path()).is_err(),
+        BatchEncoder::new(
+            catalog.clone(),
+            recovery.clone(),
+            scratch.path(),
+            std::sync::Arc::new(culprit_core::evidence::NativePublication)
+        )
+        .is_err(),
         "an unfinished upload still owns its scratch directory"
     );
     finish.send(()).unwrap();
@@ -58,5 +70,5 @@ async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_complet
     .await
     .unwrap();
     assert!(!path.exists());
-    culprit_collector::analytical::test_support::released_spool(catalog, recovery, scratch.path()).await;
+    culprit_collector_host::analytical::test_support::released_spool(catalog, recovery, scratch.path()).await;
 }

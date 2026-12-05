@@ -4,20 +4,21 @@ use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
 use super::recovery::RecoveryStore;
 use super::worker::fatal;
-use culprit_core::evidence::CommittedRange;
+use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::RangeDomain;
 
 const DISCOVERY_INTERVAL_MS: i64 = 60_000;
 const CURRENT_DISCOVERY_WINDOW: u32 = 32;
 
-pub(super) struct Hydration {
-    current: Lane,
-    historical: Lane,
+pub(super) struct Hydration<D: RangeDomain + PartialEq> {
+    current: Lane<D>,
+    historical: Lane<D>,
 }
-impl Default for Hydration {
+impl<D: RangeDomain + PartialEq> Default for Hydration<D> {
     fn default() -> Self {
         Self {
             current: Lane::new(RecoveryOrder::NewestFirst, HydrationPriority::Current, CURRENT_DISCOVERY_WINDOW),
@@ -25,11 +26,11 @@ impl Default for Hydration {
         }
     }
 }
-impl Hydration {
+impl<D: RangeDomain + PartialEq> Hydration<D> {
     pub async fn step(
         &mut self,
         journal: &DeliveryJournal,
-        store: &dyn RecoveryStore,
+        store: &dyn RecoveryStore<D>,
         policy: DeliveryPolicy,
         now: i64,
         committed: bool,
@@ -46,11 +47,11 @@ impl Hydration {
         current.and(historical)
     }
 }
-struct Candidate {
-    committed: CommittedRange,
+struct Candidate<D: RangeDomain + PartialEq> {
+    committed: CommittedRange<D>,
     next_cursor: Option<String>,
 }
-struct Lane {
+struct Lane<D: RangeDomain + PartialEq> {
     order: RecoveryOrder,
     priority: HydrationPriority,
     window: u32,
@@ -59,9 +60,9 @@ struct Lane {
     next_scan: i64,
     next_attempt: i64,
     restart_requested: bool,
-    candidate: Option<Candidate>,
+    candidate: Option<Candidate<D>>,
 }
-impl Lane {
+impl<D: RangeDomain + PartialEq> Lane<D> {
     fn new(order: RecoveryOrder, priority: HydrationPriority, window: u32) -> Self {
         Self {
             order,
@@ -78,7 +79,7 @@ impl Lane {
     async fn step(
         &mut self,
         journal: &DeliveryJournal,
-        store: &dyn RecoveryStore,
+        store: &dyn RecoveryStore<D>,
         policy: DeliveryPolicy,
         now: i64,
     ) -> Result<()> {

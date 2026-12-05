@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector::{
+use culprit_collector_host::{
     delivery::{
         driver::DeliveryPolicy,
         file_sink::FileTelemetrySink,
@@ -10,7 +10,7 @@ use culprit_collector::{
     },
     outbox::Outbox,
 };
-use culprit_core::evidence::RecoveryRecords;
+use culprit_core::evidence::{NativeRange, RecoveryRecords};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
@@ -22,7 +22,7 @@ const OBSERVATION_POLL: Duration = Duration::from_millis(10);
 pub(super) struct Archive {
     pub outbox: Outbox,
     store: Arc<FileRecoveryStore>,
-    sink: FileTelemetrySink,
+    sink: FileTelemetrySink<NativeRange>,
     ownership: FileOwnership,
     archive_journal: DeliveryJournal,
     analytical_journal: DeliveryJournal,
@@ -50,7 +50,7 @@ impl Archive {
         let owner = store.acquire().await?;
         let fence = owner.fence().clone();
         let mut outbox = Outbox::create_remote(
-            crate::test_support::capture_admission(),
+            culprit_collector_host::capture::test_capture_admission(),
             &root.join("outbox"),
             OutboxLimits { max_captures: OUTBOX_CAPTURE_LIMIT, ..Default::default() },
             store.id(),
@@ -147,7 +147,7 @@ impl Archive {
 
 async fn observe_retirement(
     outbox: &Outbox,
-    store: &dyn RecoveryStore,
+    store: &dyn RecoveryStore<NativeRange>,
     cancellation: &CollectionCancellation,
 ) -> Result<String> {
     loop {

@@ -11,11 +11,15 @@ pub(crate) enum CapturedScanEvidence {
     #[cfg(feature = "collector")]
     Multiple(Vec<Self>),
     SourceAcquisition(culprit_core::RecordedSourceAcquisition),
+    #[cfg(feature = "collector")]
     NumaNodes(Box<CapturedOperationalRead>),
     #[cfg(feature = "collector")]
     ProcessCpu(Box<CapturedOperationalRead>),
+    #[cfg(feature = "collector")]
     IndexConfiguration(Box<CapturedOperationalRead>),
+    #[cfg(feature = "collector")]
     IndexedViews(Box<CapturedOperationalRead>),
+    #[cfg(feature = "collector")]
     ChangeCapture {
         family: culprit_core::telemetry::MssqlChangeCaptureFamily,
         read: Box<CapturedOperationalRead>,
@@ -24,6 +28,7 @@ pub(crate) enum CapturedScanEvidence {
     RuntimeFragments(Box<culprit_core::telemetry::CapturedQueryHistoryRead>),
     #[cfg(all(test, feature = "collector"))]
     QueryWaitFragments(Box<culprit_core::telemetry::CapturedQueryHistoryRead>),
+    #[cfg(feature = "collector")]
     ManagedInstanceResources(Box<culprit_core::telemetry::CapturedManagedInstanceResourceRead>),
     #[cfg(feature = "collector")]
     CachedRuntime(Box<CachedRuntimeRead>),
@@ -32,6 +37,7 @@ pub(crate) enum CapturedScanEvidence {
     TableMemory(Box<CapturedOperationalRead>),
     GroupReplication(Box<CapturedOperationalRead>),
     Galera(Box<CapturedOperationalRead>),
+    #[cfg(feature = "collector")]
     PoolSettings(Box<culprit_core::telemetry::CapturedPoolSettingsRead>),
     FullTextPopulations(Box<CapturedOperationalRead>),
     DatabasePerformanceCounters(Box<CapturedOperationalRead>),
@@ -55,6 +61,7 @@ impl CapturedScanEvidence {
         culprit_core::analysis::instance_resources::explain_captured(&read)?;
         Ok(Self::ProcessCpu(read))
     }
+    #[cfg(feature = "collector")]
     pub(crate) fn numa_nodes(read: Box<CapturedOperationalRead>) -> Result<Self> {
         if !culprit_core::telemetry::numa_node_header_is_valid(&read.description) {
             return Err(DeliveryProblem::InvalidContract.error());
@@ -63,14 +70,17 @@ impl CapturedScanEvidence {
         Ok(Self::NumaNodes(read))
     }
 
+    #[cfg(feature = "collector")]
     pub(crate) fn indexed_views(read: Box<CapturedOperationalRead>) -> Result<Self> {
         culprit_core::analysis::indexed_views::explain_captured(&read)?;
         Ok(Self::IndexedViews(read))
     }
+    #[cfg(feature = "collector")]
     pub(crate) fn index_configuration(read: Box<CapturedOperationalRead>) -> Result<Self> {
         culprit_core::analysis::index_configuration::explain_captured(&read)?;
         Ok(Self::IndexConfiguration(read))
     }
+    #[cfg(feature = "collector")]
     pub(crate) fn change_capture(
         family: culprit_core::telemetry::MssqlChangeCaptureFamily,
         read: Box<CapturedOperationalRead>,
@@ -98,12 +108,14 @@ impl CapturedScanEvidence {
         Ok(Self::QueryWaitFragments(read))
     }
 
+    #[cfg(feature = "collector")]
     pub(crate) fn managed_instance_resources(
         read: Box<culprit_core::telemetry::CapturedManagedInstanceResourceRead>,
     ) -> Result<Self> {
         culprit_core::analysis::managed_instance_resources::explain_captured(&read)?;
         Ok(Self::ManagedInstanceResources(read))
     }
+    #[cfg(feature = "collector")]
     pub(crate) fn pool_settings(read: Box<culprit_core::telemetry::CapturedPoolSettingsRead>) -> Result<Self> {
         culprit_core::analysis::pool_settings::explain_captured(&read)?;
         Ok(Self::PoolSettings(read))
@@ -176,17 +188,21 @@ impl CapturedScanEvidence {
             Self::ProcessCpu(read) => {
                 culprit_core::facts::mssql::append_process_cpu_original(snapshot, read)?;
             }
+            #[cfg(feature = "collector")]
             Self::NumaNodes(read) => {
                 culprit_core::facts::mssql::append_numa_node(snapshot, read)?;
             }
+            #[cfg(feature = "collector")]
             Self::IndexedViews(read) => {
                 culprit_core::analysis::indexed_views::explain_captured(&read)?;
                 culprit_core::facts::mssql::append_indexed_view_original(snapshot, read)?;
             }
+            #[cfg(feature = "collector")]
             Self::IndexConfiguration(read) => {
                 culprit_core::analysis::index_configuration::explain_captured(&read)?;
                 culprit_core::facts::mssql::append_index_configuration(snapshot, read)?;
             }
+            #[cfg(feature = "collector")]
             Self::ChangeCapture { family, read } => {
                 culprit_core::facts::mssql::append_change_capture(snapshot, family, read)?;
             }
@@ -205,6 +221,7 @@ impl CapturedScanEvidence {
                 retain_history_original(&mut slot, read)?;
                 culprit_core::facts::mssql::set_query_wait_fragments(snapshot, slot);
             }
+            #[cfg(feature = "collector")]
             Self::ManagedInstanceResources(read) => {
                 culprit_core::analysis::managed_instance_resources::explain_captured(&read)?;
                 if culprit_core::facts::mssql::managed_instance_resources(snapshot).is_some_and(|original|!matches!(original,culprit_core::telemetry::RecordedManagedInstanceResourceRead::Captured {read:previous} if previous.as_ref()==read.as_ref())) {return Err(DeliveryProblem::Conflict.error())}
@@ -213,6 +230,7 @@ impl CapturedScanEvidence {
                     Some(Box::new(culprit_core::telemetry::RecordedManagedInstanceResourceRead::Captured { read })),
                 );
             }
+            #[cfg(feature = "collector")]
             Self::PoolSettings(read) => {
                 culprit_core::analysis::pool_settings::explain_captured(&read)?;
                 if culprit_core::facts::mssql::pool_settings(snapshot).is_some_and(|original| {

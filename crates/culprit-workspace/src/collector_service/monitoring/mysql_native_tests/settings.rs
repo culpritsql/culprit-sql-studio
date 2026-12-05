@@ -32,7 +32,7 @@ async fn prove(fixture: &mut BlockingFixture) {
     schedules.sort_unstable();
     assert_eq!(schedules, ["mysql.activity", "mysql.settings"]);
     assert!(
-        started.elapsed() >= Duration::from_secs(culprit_collector::fleet::MIN_RESOURCE_GAP_SECONDS.into()),
+        started.elapsed() >= Duration::from_secs(culprit_collector_host::fleet::MIN_RESOURCE_GAP_SECONDS.into()),
         "normal sibling baseline pays the unchanged resource cooldown"
     );
     let selected = events.iter().find(|event| event.schedule == "mysql.settings").unwrap().capture.as_ref().unwrap();

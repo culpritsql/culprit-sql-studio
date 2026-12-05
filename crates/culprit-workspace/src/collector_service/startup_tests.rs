@@ -1,11 +1,11 @@
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector::capture;
-use culprit_collector::capture::SourceFactory;
-use culprit_collector::delivery::evidence::PreparedRange;
-use culprit_collector::delivery::file_store::FileRecoveryStore;
-use culprit_collector::delivery::recovery::*;
-use culprit_collector::outbox::DiagnosticUpdate;
+use culprit_collector_host::capture;
+use culprit_collector_host::capture::SourceFactory;
+use culprit_collector_host::delivery::evidence::PreparedRange;
+use culprit_collector_host::delivery::file_store::FileRecoveryStore;
+use culprit_collector_host::delivery::recovery::*;
+use culprit_collector_host::outbox::DiagnosticUpdate;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
@@ -42,8 +42,12 @@ impl ObservationReader for NativeFrame {
     }
 }
 #[async_trait::async_trait]
-impl SourceFactory for NativeFrame {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for NativeFrame {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 
@@ -82,7 +86,7 @@ async fn archive(
     capture: &CaptureIdentity,
     contract: &Contract,
 ) -> CommittedRange {
-    let prepared: PreparedRange =
+    let prepared: PreparedRange<NativeRange> =
         outbox.delivery().prepare(&capture.observation_id, contract.clone(), vec![]).await.unwrap();
     let previous = store.checkpoint_head().await.unwrap();
     stage_and_commit(store, fence, previous.as_deref(), &prepared).await.unwrap()
@@ -236,7 +240,7 @@ impl ScriptedStore {
     }
 }
 #[async_trait::async_trait]
-impl RecoveryStore for ScriptedStore {
+impl RecoveryStore<NativeRange> for ScriptedStore {
     async fn diagnostic_original_groups(&self, _: &[String]) -> Result<OriginalHistoryLookup> {
         Err(DeliveryProblem::UnsupportedSchema.error())
     }
@@ -271,7 +275,7 @@ impl RecoveryStore for ScriptedStore {
         panic!("no native lookup")
     }
 
-    async fn retire(&self, _: &Fence, _: &culprit_collector::delivery::sink::PublishedRange) -> Result<()> {
+    async fn retire(&self, _: &Fence, _: &culprit_collector_host::delivery::sink::PublishedRange) -> Result<()> {
         panic!("no retirement")
     }
 }

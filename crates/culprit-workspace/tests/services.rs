@@ -26,7 +26,7 @@ fn home(tag: &str) -> PathBuf {
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_native_workspace_session_progress_and_cancel() {
     use culprit_core::{ConnectionSpec, SessionAction};
-    use culprit_postgres_provider::wire::{INTERACTIVE, query_one, tagged};
+    use culprit_postgres_provider::wire::{INTERACTIVE, query_one};
     let dir = home("native-session-routing");
     let port: u16 = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
@@ -54,10 +54,10 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let connector =
         culprit_yugabyte_provider::native_test_connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
             .unwrap();
-    let client = connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
-    client.batch_execute(&tagged("SET application_name='culprit_native_workspace_test'")).await.unwrap();
+    let client = connector.connect_settled(INTERACTIVE).await.unwrap();
+    client.batch_execute("SET application_name='culprit_native_workspace_test'").await.unwrap();
     let row = query_one(
-        &client,
+        client.client(),
         "SELECT pg_backend_pid()::text AS pid, yb_get_local_tserver_uuid()::text AS node,
         to_char(backend_start AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS started
         FROM pg_stat_activity WHERE pid=pg_backend_pid()",
@@ -77,7 +77,11 @@ async fn live_native_workspace_session_progress_and_cancel() {
         ..Default::default()
     })
     .unwrap();
-    let sleeping = tokio::spawn(async move { client.batch_execute(&tagged("SELECT pg_sleep(10)")).await });
+    let sleeping = tokio::spawn(async move {
+        let stopped = client.batch_execute("SELECT pg_sleep(10)").await;
+        client.finish(Ok(())).await.unwrap();
+        stopped
+    });
     let observed = async {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
         let progress = loop {

@@ -2,7 +2,7 @@
 
 use culprit_core::{EngineId, Error, Plan, PlanKind, ResolvedEngine, Result};
 
-pub use culprit_postgres_family_portable::read_sql::GenericExplain as GenericPlan;
+pub use culprit_protocol::GenericExplain as GenericPlan;
 
 pub type DecodePlan = fn(&str, PlanKind, &str, ResolvedEngine) -> Result<Plan>;
 

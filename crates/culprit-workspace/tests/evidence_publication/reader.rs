@@ -1,7 +1,7 @@
 use culprit_evidence::analytical::evidence::*;
 mod decode {
+    pub use culprit_core::telemetry::protocol::DecodedProjection as Decoded;
     pub use culprit_evidence::analytical::evidence::decode_fixture_record as record;
-    pub use culprit_protocol::DecodedProjection as Decoded;
 }
 
 use culprit_core::evidence::Envelope;

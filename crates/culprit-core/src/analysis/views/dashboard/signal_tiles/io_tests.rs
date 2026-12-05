@@ -45,6 +45,32 @@ fn report(files: Vec<FileIo>) -> Report {
 }
 
 #[test]
+fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
+    use crate::analysis::support::{finding, subject};
+    use culprit_model::finding::{Category, SubjectKind};
+
+    let detached = file("data", FileKind::Data);
+    let mut bound = detached.clone();
+    bound.name_token = Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
+    let mut report = report(vec![detached.clone(), detached.clone(), bound.clone()]);
+    let mut finding =
+        finding("slow-storage", "fixture", Category::Configuration, subject(SubjectKind::Database, "shop"));
+    finding.severity = Severity::High;
+    finding.facts.storage_files = vec![detached.reference(), bound.reference()];
+    report.findings.push(finding);
+
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let profile = roster.require(&crate::engine_ids::MSSQL).unwrap().spec();
+    let tile = storage(&report, profile);
+    let [first, second, bound] = tile.items.as_slice() else { panic!("expected three measured files") };
+    assert_ne!(first.id, second.id);
+    assert_eq!(first.value, bound.value);
+    assert_eq!(first.status, Some(TileStatus::Info));
+    assert_eq!(second.status, Some(TileStatus::Info));
+    assert_eq!(bound.status, Some(severity_status(Severity::High)));
+}
+
+#[test]
 fn coherent_physical_read_and_log_populations_keep_their_native_operation_labels() {
     let data = file("data", FileKind::Data);
     let mut log = file("log", FileKind::Log);

@@ -1,68 +1,47 @@
 //! One bounded observation. Source ownership, cancellation and file completion have one controller.
 use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
-mod writer;
-use crate::outbox::CaptureLease;
+mod observation;
+#[doc(hidden)]
+pub mod writer;
 use culprit_admission::SourceGate;
-use culprit_core::telemetry::{
-    CollectionDescription, CollectionManifest, CollectionRead, CollectionRequest, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationLineage, TelemetryRecord, TelemetrySource,
+use culprit_model::{CaptureIdentity, Result, error_detail::CollectionStop};
+use culprit_protocol::{
+    CaptureArtifact, CaptureFileAdmission, CaptureFileManifest, SourceShutdown,
+    collector_outbox::{CaptureReadDomain, CaptureSource},
 };
-use culprit_model::CaptureIdentity;
-use culprit_model::error_detail::CollectionStop;
-use culprit_model::{Error, Result, error::ErrorDiagnostic};
-#[cfg(test)]
-use culprit_protocol::CollectionBudget;
-use culprit_protocol::CollectionStatus;
-use culprit_protocol::{SourceShutdown, TelemetryStream};
-use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use writer::ObservationWriter;
 
-pub(crate) use crate::admission::{CaptureStop, SOURCE_SHUTDOWN_TIMEOUT};
+#[doc(hidden)]
+pub use crate::admission::{CaptureStop, SOURCE_SHUTDOWN_TIMEOUT};
 pub use crate::admission::{CollectionAdmissionWindow, SOURCE_ADMISSION_START_WINDOW};
 
-/// A sealed artifact and its live diagnostic. Only the manifest goes to disk.
-#[derive(Debug)]
-pub struct CaptureResult {
-    pub manifest: CollectionManifest,
-    pub diagnostic: Option<Box<ErrorDiagnostic>>,
-}
+pub type CaptureResult<D> = CaptureArtifact<CaptureFileManifest<D>>;
 
 /// Composition supplies the roster that can admit the source of a capture.
-pub trait CaptureAdmission: Send + Sync {
-    fn require(&self, id: &culprit_model::EngineId) -> Result<culprit_model::Engine>;
+pub trait CaptureAdmission<D: CaptureReadDomain>: CaptureFileAdmission<D::Description, D::Row> {}
+impl<D: CaptureReadDomain, T: CaptureFileAdmission<D::Description, D::Row> + ?Sized> CaptureAdmission<D> for T {}
 
-    fn check_description(&self, _source: &CollectionDescription) -> Result<()> {
-        Ok(())
-    }
-
-    fn check_record(&self, _source: &CollectionDescription, _record: &TelemetryRecord) -> Result<()> {
-        Ok(())
-    }
-}
-
-impl CaptureAdmission for culprit_model::Roster {
-    fn require(&self, id: &culprit_model::EngineId) -> Result<culprit_model::Engine> {
-        Self::require(self, id)
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn test_capture_admission() -> Arc<dyn CaptureAdmission> {
-    Arc::new(culprit_portable_roster::builtin_roster())
+/// A durable authority records native start and shutdown before publication.
+#[async_trait::async_trait]
+pub trait CaptureReservation: Send {
+    fn binding_seal(&self) -> Option<crate::capture_binding::SavedBindingSeal>;
+    async fn source_started(&mut self) -> Result<()>;
+    async fn source_closed(&mut self, shutdown: SourceShutdown) -> Result<()>;
 }
 
 #[async_trait::async_trait]
-pub trait SourceFactory: Send + Sync {
-    fn capture_admission(&self) -> Arc<dyn CaptureAdmission>;
+pub trait SourceFactory<D: CaptureReadDomain>: Send + Sync {
+    fn capture_admission(&self) -> Arc<dyn CaptureAdmission<D>>;
 
     /// Manual captures have no fleet reservation. An admitted factory retains its original absolute bounds.
     fn admission_window(&self) -> Option<CollectionAdmissionWindow> {
         None
     }
     /// Only the admitting controller supplies automatic provenance; a source cannot approve its own dispatch.
-    fn investigation_intent(&self) -> Option<&DiagnosticInvestigationIntent> {
+    fn investigation_intent(&self) -> Option<&D::Intent> {
         None
     }
     /// Recheck route authority after the durable start transition and before the first native read.
@@ -71,51 +50,48 @@ pub trait SourceFactory: Send + Sync {
     }
     /// Authenticate and configure a lazy source. Native database work belongs to describe/read/verify, where the
     /// controller owns admission and durable cancellation state; opening a factory must not issue database queries.
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>>;
+    async fn open(&self, request: &D::Request) -> Result<Box<D::Session>>;
 }
 
-pub async fn collect_once(
+pub async fn collect_once<D: CaptureReadDomain>(
     admission: &SourceGate,
-    factory: &dyn SourceFactory,
-    request: CollectionRequest,
+    factory: &dyn SourceFactory<D>,
+    request: D::Request,
     output: &Path,
     cancellation: &CollectionCancellation,
-) -> Result<CollectionManifest> {
+) -> Result<CaptureFileManifest<D>> {
     let capture = culprit_admission::observation_identity()?;
     collect(admission, factory, request, output, capture, cancellation, None).await
 }
 
-pub async fn collect(
+pub async fn collect<D: CaptureReadDomain>(
     admission: &SourceGate,
-    factory: &dyn SourceFactory,
-    request: CollectionRequest,
+    factory: &dyn SourceFactory<D>,
+    request: D::Request,
     output: &Path,
     capture: CaptureIdentity,
     cancellation: &CollectionCancellation,
-    lease: Option<&mut CaptureLease<'_>>,
-) -> Result<CollectionManifest> {
+    lease: Option<&mut dyn CaptureReservation>,
+) -> Result<CaptureFileManifest<D>> {
     collect_diagnosed(admission, factory, request, output, capture, cancellation, lease)
         .await
         .map(|result| result.manifest)
 }
 
-pub async fn collect_diagnosed(
+pub async fn collect_diagnosed<D: CaptureReadDomain>(
     admission: &SourceGate,
-    factory: &dyn SourceFactory,
-    request: CollectionRequest,
+    factory: &dyn SourceFactory<D>,
+    request: D::Request,
     output: &Path,
     capture: CaptureIdentity,
     cancellation: &CollectionCancellation,
-    lease: Option<&mut CaptureLease<'_>>,
-) -> Result<CaptureResult> {
-    request.validate()?;
-    let investigation = factory.investigation_intent().map(DiagnosticInvestigationLineage::from_intent).transpose()?;
-    if investigation.as_ref().is_some_and(|lineage| !lineage.matches_request(&request)) {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
-    }
+    lease: Option<&mut dyn CaptureReservation>,
+) -> Result<CaptureResult<D>> {
+    D::validate_request(&request)?;
+    let investigation = factory.investigation_intent().map(|intent| D::investigation(intent, &request)).transpose()?;
     let window = factory.admission_window();
-    let binding = lease.as_deref().and_then(CaptureLease::binding_seal);
-    let files = ObservationWriter::create(
+    let binding = lease.as_deref().and_then(|lease| lease.binding_seal());
+    let files = ObservationWriter::<D>::create(
         factory.capture_admission(),
         output.to_owned(),
         request.clone(),
@@ -127,16 +103,17 @@ pub async fn collect_diagnosed(
     collect_prepared(admission, factory, request, files, cancellation, lease, window).await
 }
 
-async fn collect_prepared(
+#[doc(hidden)]
+pub async fn collect_prepared<D: CaptureReadDomain>(
     admission: &SourceGate,
-    factory: &dyn SourceFactory,
-    request: CollectionRequest,
-    files: ObservationWriter,
+    factory: &dyn SourceFactory<D>,
+    request: D::Request,
+    files: ObservationWriter<D>,
     cancellation: &CollectionCancellation,
-    mut lease: Option<&mut CaptureLease<'_>>,
+    mut lease: Option<&mut dyn CaptureReservation>,
     window: Option<CollectionAdmissionWindow>,
-) -> Result<CaptureResult> {
-    let relative_deadline = Instant::now() + Duration::from_millis(request.budget.total_timeout_ms.into());
+) -> Result<CaptureResult<D>> {
+    let relative_deadline = Instant::now() + Duration::from_millis(D::budget(&request).total_timeout_ms.into());
     let deadline = window.map_or(relative_deadline, |window| relative_deadline.min(window.finish_before()));
     let opening_deadline = window.map_or(deadline, |window| deadline.min(window.start_before()));
     let permit = tokio::select! {
@@ -180,13 +157,13 @@ async fn collect_prepared(
             biased;
             _=cancellation.cancelled()=>Err(locate_error!(CollectionStop::Cancelled.error(), "capture.observe.cancelled")),
             _=tokio::time::sleep_until(deadline)=>Err(locate_error!(CollectionStop::TimedOut.error(), "capture.observe.deadline")),
-            result=observe(source.as_mut(),&files,&request)=>result,
+            result=observation::observe(source.as_mut(),&files,&request)=>result,
         },
     };
     let mut shutdown =
         tokio::time::timeout(SOURCE_SHUTDOWN_TIMEOUT, source.close()).await.unwrap_or(SourceShutdown::Unconfirmed);
     let metrics = source.read_metrics();
-    if metrics.as_ref().is_some_and(|metrics| metrics.has_unconfirmed_work()) {
+    if metrics.as_ref().is_some_and(D::has_unconfirmed_work) {
         shutdown = SourceShutdown::Unconfirmed;
     }
     admission.settle(shutdown)?;
@@ -216,117 +193,3 @@ async fn collect_prepared(
         }
     }
 }
-
-async fn observe(
-    source: &mut dyn TelemetrySource,
-    files: &ObservationWriter,
-    request: &CollectionRequest,
-) -> Result<Option<Error>> {
-    let description = source.describe().await?;
-    files.apply(move |files| files.describe(description)).await?;
-    let mut failure = None;
-    for (index, stream) in request.collection().source_streams().iter().copied().enumerate() {
-        match collect_stream(source, files, index, stream).await {
-            Ok(Some(stop)) => {
-                files
-                    .apply(move |files| {
-                        files.stop(index, stop.reason, stop.diagnostic());
-                        Ok(())
-                    })
-                    .await?
-            }
-            Ok(None) => files.apply(move |files| files.seal(index)).await?,
-            Err(error) if CollectionStop::from_error(&error) == CollectionStop::StorageFailed => return Err(error),
-            Err(error) => {
-                let recorded = error.clone();
-                files
-                    .apply(move |files| {
-                        files.fail_stream(index, &recorded);
-                        Ok(())
-                    })
-                    .await?;
-                failure.get_or_insert(error);
-            }
-        }
-    }
-    let complete = files
-        .apply(|files| {
-            Ok(files.manifest.request.collection().source_streams().iter().all(|stream| {
-                files
-                    .manifest
-                    .files
-                    .iter()
-                    .any(|file| file.stream == *stream && file.status == CollectionStatus::Complete)
-            }))
-        })
-        .await?;
-    if complete {
-        let completion = source.finish().await?;
-        if completion.is_verified() {
-            files
-                .apply(move |files| {
-                    files.confirm_source(completion)?;
-                    Ok(())
-                })
-                .await?;
-        } else {
-            files
-                .apply(|files| {
-                    let error =
-                        locate_error!(CollectionStop::SourceChanged.error(), "capture.source.completion_verified");
-                    files.invalidate(CollectionStop::SourceChanged, error.diagnostic());
-                    Ok(())
-                })
-                .await?;
-        }
-    }
-    Ok(failure)
-}
-
-async fn collect_stream(
-    source: &mut dyn TelemetrySource,
-    files: &ObservationWriter,
-    index: usize,
-    stream: TelemetryStream,
-) -> Result<Option<CaptureStop>> {
-    let mut cursor: Option<String> = None;
-    let mut visited = HashSet::new();
-    loop {
-        if let Err(reason) = files.apply(move |files| Ok(files.begin_page(index))).await? {
-            return Ok(Some(reason));
-        }
-        match source.read_page(stream, cursor.as_deref()).await? {
-            CollectionRead::Stopped(reason) => {
-                return Ok(Some(CaptureStop::with_reason(
-                    reason,
-                    locate_error!(reason.error(), "capture.stream.source_stopped"),
-                )));
-            }
-            CollectionRead::Page { records, next_cursor } => {
-                if let Some(reason) = files.apply(move |files| files.write_page(index, &records)).await? {
-                    return Ok(Some(reason));
-                }
-                let Some(next) = next_cursor else {
-                    return Ok(None);
-                };
-                let invalid = CollectionStop::InvalidPage;
-                let error = if next.is_empty() {
-                    Some(locate_error!(invalid.error(), "capture.stream.cursor_present"))
-                } else if next.len() > culprit_protocol::MAX_CURSOR_BYTES {
-                    Some(locate_error!(invalid.error(), "capture.stream.cursor_bounded"))
-                } else if !visited.insert(next.clone()) {
-                    Some(locate_error!(invalid.error(), "capture.stream.cursor_advances"))
-                } else {
-                    None
-                };
-                if let Some(error) = error {
-                    return Ok(Some(CaptureStop::with_reason(invalid, error)));
-                }
-                cursor = Some(next);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests;

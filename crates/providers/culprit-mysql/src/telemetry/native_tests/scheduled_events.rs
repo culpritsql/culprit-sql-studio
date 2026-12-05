@@ -8,7 +8,7 @@ use crate::{
     read::{OwnedRead, ReadSession, confirmed_result},
 };
 use culprit_admission::SourceGate;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::{Provider, Result, SourceState, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
@@ -33,7 +33,7 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     let directory = tempfile::tempdir().expect("private native original receipts");
     let mut outbox = required(
         Outbox::create(
-            std::sync::Arc::new(crate::native_roster()),
+            culprit_collector_host::capture::test_capture_admission(),
             &directory.path().join("outbox"),
             OutboxLimits::default(),
         ),

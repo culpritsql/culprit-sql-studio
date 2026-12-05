@@ -24,7 +24,6 @@ use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{ErrorDetail, Result};
-use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::sync::{

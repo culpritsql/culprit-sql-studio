@@ -6,22 +6,17 @@ use crate::{
     ingestion::{IngestionBatch, IngestionTransport},
 };
 use async_trait::async_trait;
-use culprit_collector::analytical::encoding::EncodedBatch;
-use culprit_collector::analytical::sink::AnalyticalSink;
-use culprit_collector::analytical::sink::AnalyticalStore;
-use culprit_collector::analytical::sink::{NativePublication, NativePublicationDomain, NativeRecoveryRead};
-use culprit_collector::delivery::sink::DeliveryAttempt;
-use culprit_collector::delivery::sink::Submission;
 use culprit_evidence::analytical::ProjectionCatalog;
-use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::object_store::transport::ObjectTransport;
+use culprit_evidence::analytical::write_store::AnalyticalStore;
+use culprit_evidence::analytical::write_store::BatchUpload;
+use culprit_evidence::analytical::write_store::DeliveryAttempt;
+use culprit_evidence::analytical::write_store::Submission;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::Result;
 use serde_json::Value;
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 pub struct AdxStore {
     read: AdxReadStore,
@@ -33,36 +28,6 @@ impl AdxStore {
         let read = AdxReadStore::new(query.clone())?;
         Ok(Self { control: AdxPublication::new(read.schema_catalog(), ingestion.clone()), ingestion, read })
     }
-}
-pub fn new(
-    contract: Contract,
-    recovery: Arc<NativeRecoveryRead>,
-    validation: Arc<dyn ObjectTransport>,
-    ingestion: Arc<dyn IngestionTransport>,
-    query: Arc<dyn QueryTransport>,
-    scratch: &Path,
-) -> Result<AnalyticalSink> {
-    new_in(contract, recovery, validation, ingestion, query, scratch, Arc::new(NativePublication))
-}
-
-pub(crate) fn new_in(
-    contract: Contract,
-    recovery: Arc<NativeRecoveryRead>,
-    validation: Arc<dyn ObjectTransport>,
-    ingestion: Arc<dyn IngestionTransport>,
-    query: Arc<dyn QueryTransport>,
-    scratch: &Path,
-    publication: Arc<NativePublicationDomain>,
-) -> Result<AnalyticalSink> {
-    let indexes = Arc::new(ProjectionIndexWriter::new(validation));
-    AnalyticalSink::new_in(
-        contract,
-        recovery,
-        indexes,
-        Arc::new(AdxStore::new(query, ingestion)?),
-        scratch,
-        publication,
-    )
 }
 #[async_trait]
 impl AnalyticalReadStore for AdxStore {
@@ -105,7 +70,7 @@ impl AnalyticalStore for AdxStore {
         &self,
         range: &dyn RangeProof,
         attempt: &DeliveryAttempt,
-        batch: Arc<EncodedBatch>,
+        batch: Arc<dyn BatchUpload>,
     ) -> Result<Submission> {
         self.ingestion.submit(Arc::new(IngestionBatch::encoded(range, attempt, batch)?)).await?;
         Ok(Submission::Accepted)

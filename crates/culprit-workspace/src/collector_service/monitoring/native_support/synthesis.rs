@@ -1,7 +1,7 @@
 //! Observe the installed default pure analyzer, then verify its actual queued output through the raw archive.
 use super::archive::{ArchivedCapture, NativeArchive};
 use super::*;
-use culprit_collector::synthesis::{AutomaticSynthesis, SynthesisInput, SynthesisTurn, Synthesizer};
+use culprit_collector_host::synthesis::{AutomaticSynthesis, SynthesisInput, SynthesisTurn, Synthesizer};
 use culprit_core::{ComponentVersion, serialization::json_size};
 use std::sync::Mutex;
 

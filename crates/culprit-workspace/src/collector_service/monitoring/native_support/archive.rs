@@ -1,6 +1,6 @@
 //! The native acceptance uses the ordinary local raw archive and its EOF verifier, never a test decoder.
 use super::*;
-use culprit_collector::delivery::{
+use culprit_collector_host::delivery::{
     file_store::{FileOwnership, FileRecoveryStore},
     recovery::stage_and_commit,
 };
@@ -204,7 +204,7 @@ pub(in crate::collector_service::monitoring) async fn retained(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_collector::analytical::test_support::LocalCaptureFixture;
+    use culprit_collector_host::analytical::test_support::LocalCaptureFixture;
 
     #[tokio::test]
     async fn local_archive_uses_canonical_eof_and_keeps_the_resolved_revision_outside_active_state() {

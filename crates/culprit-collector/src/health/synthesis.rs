@@ -1,6 +1,6 @@
 //! Analysis health stays distinct from source, archive and analytical transport health.
 use super::*;
-use crate::synthesis::{SynthesisBacklog, SynthesisDeferral, SynthesisFailureWatermark, SynthesisTurn};
+use crate::synthesis_health::{SynthesisBacklog, SynthesisDeferral, SynthesisFailureWatermark, SynthesisTurn};
 use culprit_model::locate_error;
 use std::io::Write;
 
@@ -133,7 +133,7 @@ impl SynthesisHealth {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::synthesis::SynthesisQueuedCapture;
+    use crate::synthesis_health::SynthesisQueuedCapture;
 
     fn initialized() -> CollectorHealth {
         let health = super::super::tests::health();
@@ -164,8 +164,7 @@ mod tests {
     #[test]
     fn pending_analysis_reports_its_queue_clock_without_exposing_original_capture_identifiers() {
         let health = initialized();
-        let (_, diagnosis) = culprit_core::evidence::test_support::derived_diagnosis_output(false, false);
-        let primary = diagnosis.description.inputs[0].capture.clone();
+        let primary = fixture_reference();
         health.synthesis_registered().unwrap();
         health
             .synthesis_backlog(&SynthesisBacklog {
@@ -207,7 +206,7 @@ mod tests {
 #[cfg(test)]
 mod failure_tests {
     use super::*;
-    use crate::synthesis::{SynthesisFailure, SynthesisFailureWatermark};
+    use crate::synthesis_health::{SynthesisFailure, SynthesisFailureWatermark};
 
     fn empty() -> SynthesisBacklog {
         SynthesisBacklog { pending: 0, failed: 0, oldest_pending: None, failure_watermark: Default::default() }
@@ -221,11 +220,10 @@ mod failure_tests {
         health
     }
     fn failure() -> SynthesisFailure {
-        let (_, diagnosis) = culprit_core::evidence::test_support::derived_diagnosis_output(false, false);
         SynthesisFailure {
-            primary: diagnosis.description.inputs[0].capture.clone(),
+            primary: fixture_reference(),
             code: culprit_model::ErrorCode::Timeout,
-            failed_at: canonical_time(&chrono::Utc::now().to_rfc3339()).unwrap(),
+            failed_at: culprit_model::time::canonical_time(&chrono::Utc::now().to_rfc3339()).unwrap(),
         }
     }
     #[test]
@@ -260,4 +258,14 @@ mod failure_tests {
         assert!(health.synthesis_backlog(&changed).is_err());
         assert!(!health.ready().unwrap());
     }
+}
+
+#[cfg(test)]
+fn fixture_reference() -> culprit_protocol::DiagnosticCaptureRef {
+    let catalog = culprit_evidence::analytical::catalog::PhysicalCatalog::<
+        culprit_evidence::analytical::test_support::JsonProjection,
+    >::new()
+    .unwrap();
+    let fixture = culprit_evidence::analytical::test_support::FixtureRecovery::new("file:warehouse", &catalog).unwrap();
+    culprit_evidence::delivery::heads::capture_reference(&fixture.manifest).unwrap()
 }

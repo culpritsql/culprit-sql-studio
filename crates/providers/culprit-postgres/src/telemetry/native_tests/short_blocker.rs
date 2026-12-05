@@ -2,7 +2,7 @@
 //! observation and its bounded native follow-up can establish the owner while the relationship still exists.
 use super::owned_fixture::{Captured, capture_reserved};
 use crate::native_test_support::{actor::Actor, owner, specification};
-use culprit_collector::{
+use culprit_collector_host::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::Outbox,
 };
@@ -169,7 +169,8 @@ async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_a
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("outbox");
     let mut outbox =
-        Outbox::create(std::sync::Arc::new(crate::native_roster()), &path, OutboxLimits::default()).unwrap();
+        Outbox::create(culprit_collector_host::capture::test_capture_admission(), &path, OutboxLimits::default())
+            .unwrap();
     let before = capture_reserved(&mut outbox, &spec, activity(), &cancellation).await;
     let baseline = observe(&before, None).checkpoint;
     holder.hold_gate(gate).await.unwrap();
@@ -196,7 +197,7 @@ async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_a
             .unwrap();
     assert_eq!(analyze_pending(&mut outbox, &policy, &cancellation, 3, None).await.unwrap(), 3);
     drop(outbox);
-    let mut restored = Outbox::open(std::sync::Arc::new(crate::native_roster()), &path).unwrap();
+    let mut restored = Outbox::open(culprit_collector_host::capture::test_capture_admission(), &path).unwrap();
     let checkpoints = restored.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 16).await.unwrap();
     let episode = checkpoints
         .checkpoints

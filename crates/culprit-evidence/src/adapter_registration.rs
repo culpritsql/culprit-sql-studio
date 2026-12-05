@@ -3,8 +3,8 @@
 use crate::analytical::query_helpers::{QueryHelperAssets, QueryHelperBinding};
 use crate::analytical::read_store::AnalyticalReadStore;
 use crate::delivery::object_store::transport::ObjectReadTransport;
-use culprit_auth::CredentialResolver;
 use culprit_model::{Result, StoreKind, error_detail::DeliveryProblem};
+use culprit_protocol::CredentialResolver;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::sync::Arc;

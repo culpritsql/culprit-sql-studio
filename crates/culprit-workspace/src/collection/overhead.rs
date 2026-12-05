@@ -1,5 +1,5 @@
 //! Local acquisition accounting needs neither source configuration nor native/warehouse access.
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::{Result, SourceOverheadEvidence, SourceOverheadReport, t};
 use std::path::Path;
 

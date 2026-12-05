@@ -8,6 +8,7 @@ pub mod changes;
 pub mod cloud;
 pub use culprit_model::Secret;
 pub use culprit_model::{CheckId, Counter, FindingId, MetricKey};
+pub mod collector_diagnostics;
 pub mod connection;
 pub mod connection_security;
 pub mod deadlock;
@@ -19,6 +20,8 @@ pub mod export;
 pub mod finding;
 pub mod fingerprint;
 pub use culprit_model::{LocalizedText, catalog_key, error, format, i18n, key, locate_error, message, t};
+pub mod collector_fleet;
+mod collector_outbox;
 pub mod index_filter;
 pub mod io_accounting;
 #[cfg(test)]

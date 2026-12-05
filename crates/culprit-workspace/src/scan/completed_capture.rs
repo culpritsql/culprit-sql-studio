@@ -4,7 +4,9 @@ mod mysql;
 
 use super::CapturedScanEvidence;
 use crate::{PopulationReports, Workspace};
-use culprit_collector::outbox::{CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery};
+use culprit_collector_host::outbox::{
+    CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery,
+};
 use culprit_core::{
     LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, Result, SnapshotOptions,
     telemetry::{CollectionStop, DiagnosticAttemptReceipt, SnapshotDataset},

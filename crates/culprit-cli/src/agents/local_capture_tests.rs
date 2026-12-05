@@ -14,8 +14,8 @@ mod table_memory;
 mod tempdb_metadata_memory;
 use super::*;
 use clap::Parser;
-use culprit_collector::analytical::test_support::LocalCaptureFixture;
-use culprit_collector::outbox::CompletedCaptureBudget;
+use culprit_collector_host::analytical::test_support::LocalCaptureFixture;
+use culprit_collector_host::outbox::CompletedCaptureBudget;
 use culprit_core::evidence::test_support::page_server_read_evidence_cases;
 use culprit_core::{AuthKind, SourceState, telemetry::*};
 use culprit_workspace::{LocalCaptureAnalysisKind, NewConnection, OutboxCaptureReader, ProviderRegistration};
@@ -93,7 +93,7 @@ fn restore_fixture_generation(workspace: &Workspace) {
     // while keeping the real declaration fingerprint and counter high-water mark.
     let path = workspace.paths().connections_file().with_extension("generations.json");
     let mut authority: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let generation = culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION;
+    let generation = culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION;
     let (nonce, counter) = generation.split_once('-').unwrap();
     authority["rows"]["local-evidence"]["nonce"] = json!(nonce);
     authority["rows"]["local-evidence"]["generation"] = json!(u64::from_str_radix(counter, 16).unwrap());

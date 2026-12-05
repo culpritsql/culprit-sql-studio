@@ -12,11 +12,8 @@ doctest = false
 [features]
 default = []
 plan-codecs = []
-read-sql = ["dep:serde", "dep:ts-rs"]
 native-profile = ["culprit-model/native-profile"]
 
 [dependencies]
 culprit-model = { path = "../../../culprit-model", default-features = false }
 serde_json.workspace = true
-serde = { workspace = true, optional = true }
-ts-rs = { workspace = true, optional = true }

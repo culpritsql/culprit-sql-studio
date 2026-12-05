@@ -1,5 +1,6 @@
 //! Exact committed-root/index/manifest reading; no provisioning, acquisition, PUT or scheduler capability.
 pub mod bridge;
+pub mod provider;
 #[doc(hidden)]
 pub mod state;
 pub mod transport;

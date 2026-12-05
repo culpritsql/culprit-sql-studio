@@ -1,6 +1,6 @@
 use crate::adapter_registration::{ReadOptions, ReadRegistration};
-use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
 use culprit_model::Result;
+use culprit_protocol::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::{

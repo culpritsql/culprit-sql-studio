@@ -9,7 +9,8 @@ use culprit_core::{
 use culprit_yugabyte_knowledge::family::catalog::{IndexRow, TableRow};
 use std::collections::BTreeMap;
 
-use culprit_pgwire::catalog::{self as native_catalog, USER_SCHEMA as USER_RELATIONS};
+use culprit_pgwire::catalog as native_catalog;
+use culprit_yugabyte_knowledge::family::catalog::{USER_SCHEMA as USER_RELATIONS, definitions as definition_sql};
 
 fn incomplete_catalog() -> culprit_core::Error {
     culprit_core::Error::invalid(culprit_core::t!("provider.yugabyte.error.incomplete_catalog"))
@@ -246,7 +247,7 @@ async fn readings(
     deparse: bool,
     grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<Vec<native_catalog::CatalogReading>> {
-    let sql = native_catalog::query(kind, probe.compatibility, deparse, CATALOG_ROW_LIMIT + 1);
+    let sql = definition_sql(kind, probe.compatibility, deparse, CATALOG_ROW_LIMIT + 1);
     decode_readings(kind, query(reader, &sql).await?, grammar)
 }
 
@@ -294,7 +295,7 @@ pub(crate) async fn constraints(
     grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<(Vec<ConstraintIssue>, bool)> {
     let kind = native_catalog::Kind::UnvalidatedConstraints;
-    let sql = native_catalog::query(kind, compatibility, false, CATALOG_ROW_LIMIT + 1);
+    let sql = definition_sql(kind, compatibility, false, CATALOG_ROW_LIMIT + 1);
     let (rows, truncated) = query_bounded(reader, &sql, CATALOG_ROW_LIMIT).await?;
     let constraints = decode_readings(kind, rows, grammar)?
         .into_iter()

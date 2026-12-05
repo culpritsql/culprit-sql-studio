@@ -1,7 +1,7 @@
 use super::*;
 use crate::NewConnection;
-use culprit_collector::analytical::test_support::QualificationFixture;
-use culprit_collector::analytical::test_support::QualificationFixtureCase;
+use culprit_collector_host::analytical::test_support::QualificationFixture;
+use culprit_collector_host::analytical::test_support::QualificationFixtureCase;
 use culprit_core::engine_ids;
 use culprit_core::{AuthKind, Error, ErrorCode, RecipeQualificationState};
 use std::{path::Path, sync::Arc};

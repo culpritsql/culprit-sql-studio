@@ -16,8 +16,8 @@ async fn operational_interval_explains_a_login_refused_at_the_server_connection_
     assert_eq!(hostname, format!("culprit-smoke-mysql-{nonce}"));
 
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = culprit_collector::outbox::Outbox::create(
-        std::sync::Arc::new(crate::native_roster()),
+    let mut outbox = culprit_collector_host::outbox::Outbox::create(
+        culprit_collector_host::capture::test_capture_admission(),
         &directory.path().join("outbox"),
         OutboxLimits::default(),
     )

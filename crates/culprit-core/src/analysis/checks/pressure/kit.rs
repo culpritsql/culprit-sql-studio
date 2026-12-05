@@ -98,6 +98,7 @@ pub(crate) fn legacy<C>(
         crate::analysis::support::finding(decl.id.as_str(), &decision.subject_key, verdict.category, decision.subject);
     let mut facts = decision.facts;
     facts.refine_role = decl.refine_role.or(facts.refine_role).or(result.facts.refine_role);
+    facts.signal_slot = decl.dashboard_slot.or(facts.signal_slot).or(result.facts.signal_slot);
     facts.explains_elapsed_time =
         decl.explains_elapsed_time.or(facts.explains_elapsed_time).or(result.facts.explains_elapsed_time);
     result.facts.base = facts;

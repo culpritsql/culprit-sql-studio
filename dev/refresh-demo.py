@@ -30,8 +30,12 @@ def write(path, value):
 
 def refresh(isolated):
     paths = sorted(FIXTURES.glob("*.report.json"))
-    # Read every input before replacing any report.
-    reports = [(path, cli(isolated, "analyze", path)) for path in paths]
+    # Replay the demo inputs locally. The CLI's JSON report is a disclosure projection.
+    analyses = json.loads(subprocess.check_output([
+        isolated, "cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "replay_demo_reports",
+        "--", *map(str, paths),
+    ], cwd=ROOT))
+    reports = list(zip(paths, analyses, strict=True))
     for path, report in reports:
         # Match the desktop projection: replay evidence belongs in saved scan artifacts, not the browser bundle.
         report.pop("evidence", None)

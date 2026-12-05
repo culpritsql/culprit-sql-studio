@@ -1,0 +1,85 @@
+//! The bounded statement definition and its native row identity.
+
+use culprit_model::{Counter, Result};
+use culprit_protocol::{CollectionStop, NativeRow};
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct StatementIdentity {
+    pub database_oid: u32,
+    pub user_oid: u32,
+    pub query_id: i64,
+    pub top_level: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct StatementDefinition {
+    pub identity: StatementIdentity,
+    pub text: Option<String>,
+    pub text_bytes: Option<Counter>,
+}
+
+fn invalid() -> culprit_model::Error {
+    CollectionStop::InvalidPage.error()
+}
+
+pub fn identity(row: &impl NativeRow) -> Result<StatementIdentity> {
+    let required = |field| row.value(field).flatten().filter(|value| !value.is_empty()).ok_or_else(invalid);
+    let oid = |field| required(field)?.parse::<u32>().map_err(|_| invalid());
+    let top_level = row
+        .value("toplevel")
+        .map(|value| match value {
+            Some("t" | "true" | "on" | "1") => Ok(true),
+            Some("f" | "false" | "off" | "0") => Ok(false),
+            _ => Err(invalid()),
+        })
+        .transpose()?;
+    Ok(StatementIdentity {
+        database_oid: oid("dbid")?,
+        user_oid: oid("userid")?,
+        query_id: required("queryid")?.parse().map_err(|_| invalid())?,
+        top_level,
+    })
+}
+
+pub fn definition(row: &impl NativeRow, identity: StatementIdentity, alias: &str) -> Result<StatementDefinition> {
+    let optional = |name| row.value(name).ok_or_else(invalid);
+    Ok(StatementDefinition {
+        identity,
+        text: optional(alias)?.map(str::to_owned),
+        text_bytes: optional("source_text_bytes")?.map(Counter::parse).transpose()?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Row<const N: usize>([(&'static str, Option<&'static str>); N]);
+
+    impl<const N: usize> NativeRow for Row<N> {
+        fn value(&self, column: &str) -> Option<Option<&str>> {
+            self.0.iter().find(|(name, _)| *name == column).map(|(_, value)| *value)
+        }
+    }
+
+    #[test]
+    fn statement_definition_refuses_missing_alias_and_preserves_known_null_and_exact_size() {
+        let row = Row([
+            ("dbid", Some("23")),
+            ("userid", Some("7")),
+            ("queryid", Some("-42")),
+            ("sql", None),
+            ("source_text_bytes", Some("9007199254740993")),
+        ]);
+        let identity = identity(&row).unwrap();
+        assert_eq!(identity.database_oid, 23);
+        assert_eq!(identity.user_oid, 7);
+        assert_eq!(identity.query_id, -42);
+        assert!(definition(&row, identity.clone(), "query").is_err());
+        let definition = definition(&row, identity, "sql").unwrap();
+        assert_eq!(definition.text, None);
+        assert_eq!(definition.text_bytes.unwrap().get(), 9_007_199_254_740_993);
+    }
+}

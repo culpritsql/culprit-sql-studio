@@ -2,9 +2,9 @@ use super::*;
 use crate::evidence::EvidenceRecoveryProvider;
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
-use culprit_collector::analytical::encoding::BatchEncoder;
-use culprit_collector::delivery::object_store::ObjectRecoveryStore;
-use culprit_collector::delivery::recovery::RecoveryStore;
+use culprit_collector_host::analytical::encoding::BatchEncoder;
+use culprit_collector_host::delivery::object_store::ObjectRecoveryStore;
+use culprit_collector_host::delivery::recovery::RecoveryStore;
 use culprit_core::PublishedResourcePosition;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::test_support::JsonProjection;
@@ -487,7 +487,13 @@ async fn archive_capture(
     archive.commit(&fence, expected.as_deref(), &manifest, &staged).await.unwrap();
     let range = reopen(archive.as_ref(), &manifest.range_id).await.unwrap();
     let indexes = culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects);
-    let encoder = BatchEncoder::new(catalog.clone(), archive, scratch.path()).unwrap();
+    let encoder = BatchEncoder::new(
+        catalog.clone(),
+        archive,
+        scratch.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+    )
+    .unwrap();
     let mut rows = BTreeMap::new();
     let mut largest_row_response_bytes = 0;
     for batch in manifest.batches.iter().filter(|batch| batch.delivery_required) {

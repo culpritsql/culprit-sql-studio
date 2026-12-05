@@ -10,20 +10,16 @@ use culprit_core::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy)]
-pub enum Kind {
-    Columns,
-    ForeignKeys,
-    Checks,
-    UnvalidatedChecks,
-    UnvalidatedConstraints,
-    Objects,
-    Triggers,
-    Partitions,
-    Statistics,
+pub use culprit_protocol::CatalogDefinitionKind as Kind;
+
+pub trait KindExt {
+    fn dataset(self) -> SnapshotDataset;
+    fn source(self) -> &'static str;
+    fn object_type(self) -> &'static str;
 }
-impl Kind {
-    pub fn dataset(self) -> SnapshotDataset {
+
+impl KindExt for Kind {
+    fn dataset(self) -> SnapshotDataset {
         match self {
             Self::Columns => SnapshotDataset::Columns,
             Self::ForeignKeys => SnapshotDataset::ForeignKeys,
@@ -34,7 +30,7 @@ impl Kind {
             Self::Statistics => SnapshotDataset::Statistics,
         }
     }
-    pub fn source(self) -> &'static str {
+    fn source(self) -> &'static str {
         match self {
             Self::Columns => "pg_attribute",
             Self::ForeignKeys | Self::Checks | Self::UnvalidatedChecks | Self::UnvalidatedConstraints => {
@@ -45,7 +41,7 @@ impl Kind {
             Self::Statistics => "pg_stats",
         }
     }
-    pub fn object_type(self) -> &'static str {
+    fn object_type(self) -> &'static str {
         match self {
             Self::Columns => "column",
             Self::ForeignKeys => "foreign-key",
@@ -62,24 +58,6 @@ pub struct CatalogReading {
     pub definition: NativeCatalogDefinition,
     row: Row,
 }
-pub use culprit_postgres_family_portable::read_sql::catalog::USER_SCHEMA;
-use culprit_postgres_family_portable::read_sql::catalog::{CatalogRow, DefinitionKind, definitions};
-
-pub fn query(kind: Kind, version: u32, deparse: bool, limit: usize) -> String {
-    let kind = match kind {
-        Kind::Columns => DefinitionKind::Columns,
-        Kind::ForeignKeys => DefinitionKind::ForeignKeys,
-        Kind::Checks => DefinitionKind::Checks,
-        Kind::UnvalidatedChecks => DefinitionKind::UnvalidatedChecks,
-        Kind::UnvalidatedConstraints => DefinitionKind::UnvalidatedConstraints,
-        Kind::Objects => DefinitionKind::Objects,
-        Kind::Triggers => DefinitionKind::Triggers,
-        Kind::Partitions => DefinitionKind::Partitions,
-        Kind::Statistics => DefinitionKind::Statistics,
-    };
-    definitions(kind, version, deparse, u32::try_from(limit).unwrap_or(u32::MAX))
-}
-
 pub fn decode(
     kind: Kind,
     row: Row,
@@ -98,19 +76,15 @@ pub fn decode(
             properties.insert(name, value);
         }
     }
-    let native = CatalogRow {
-        native_id: text(&row, "native_id")?,
-        properties,
-        definition: row.value("definition").ok_or_else(invalid)?.map(str::to_owned),
-        has_definition: flag(&row, "has_definition")?,
-    };
-    let mut identity = NativeIdentity::new(native.native_id);
+    let mut identity = NativeIdentity::new(text(&row, "native_id")?);
+    let definition = row.value("definition").ok_or_else(invalid)?;
+    let has_definition = flag(&row, "has_definition")?;
     if let Some(database_oid) = database_oid {
         identity = identity.qualified("database_oid", database_oid);
     }
-    let definition = match native.definition {
-        Some(sql) => Some(CatalogExpression::sql_for_grammar(&sql, grammar, max_sql_bytes)),
-        None if native.has_definition => Some(CatalogExpression {
+    let definition = match definition {
+        Some(sql) => Some(CatalogExpression::sql_for_grammar(sql, grammar, max_sql_bytes)),
+        None if has_definition => Some(CatalogExpression {
             native_sha256: None,
             payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         }),
@@ -119,7 +93,7 @@ pub fn decode(
     let definition = NativeCatalogDefinition {
         identity,
         object_type: kind.object_type().into(),
-        properties: native.properties,
+        properties,
         definition,
         predicate: None,
     };
@@ -139,9 +113,6 @@ pub fn constraint(reading: CatalogReading) -> Option<ConstraintIssue> {
     culprit_core::catalog_projection::pg_catalog_constraint_issue(&reading.definition, ConstraintKind::Check, true)
 }
 
-pub async fn statistics_visible<R: QueryRead>(reader: &mut R) -> Result<bool> {
-    let row=one(reader,&format!("SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA}
-        AND (NOT pg_catalog.has_table_privilege(c.oid,'SELECT') OR pg_catalog.row_security_active(c.oid))) AS visible")).await?;
-    flag(&row, "visible")
+pub async fn statistics_visible<R: QueryRead>(reader: &mut R, sql: &str) -> Result<bool> {
+    flag(&one(reader, sql).await?, "visible")
 }

@@ -346,7 +346,7 @@ class SignatureProbeTests(unittest.TestCase):
 
     def test_plans_external_signatures(self):
         with current_check_dependencies(
-            "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales", "telemetry"},
+            "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales"},
             additional=(
                 ("culprit_plans", "crates/culprit-plans/Cargo.toml"),
                 MODEL_ARTIFACT,

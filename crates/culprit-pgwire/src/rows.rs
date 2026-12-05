@@ -76,7 +76,7 @@ impl Row {
     }
 }
 
-impl culprit_postgres_family_portable::read_sql::NativeRow for Row {
+impl culprit_protocol::NativeRow for Row {
     fn value(&self, column: &str) -> Option<Option<&str>> {
         Row::value(self, column)
     }

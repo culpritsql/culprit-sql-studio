@@ -2,14 +2,23 @@
 
 mod admission;
 mod archive_metrics;
+mod archive_outbox;
 mod archive_selector;
 mod budget;
 mod capture;
+mod capture_files;
+pub mod collector_diagnostics;
+pub mod collector_outbox;
+mod credentials;
 mod custody;
 mod delivery;
+mod diagnostic_restore;
 mod file_feed;
+mod fleet_lifecycle;
 mod incident_read;
+mod native_read_sql;
 mod outbox;
+mod page_prerequisite;
 mod published_resources;
 mod range_domain;
 mod request;
@@ -25,21 +34,37 @@ mod warehouse_fleet;
 mod warehouse_projection;
 mod warehouse_window;
 
+pub mod collector_fleet;
+
 pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
 pub use archive_metrics::{
     CollectedEvidenceMetrics, DecodedProjection, EvidenceGap, EvidenceGapReason, MAX_DERIVED_OUTPUT_BYTES,
 };
+pub use archive_outbox::{ArchiveCandidate, ArchiveOutbox, ArchivePage};
 pub use archive_selector::{IncidentDatabaseSelector, IncidentTarget};
 pub use budget::CollectionBudget;
 pub use capture::{
     CapturedRead, CapturedReadFields, CollectionDescription, CollectionDescriptionFields, CollectionReadFields,
     EngineTypes, MAX_CURSOR_BYTES, ObservationFrame, Sample, SourceCompletionFields,
 };
+pub use capture_files::{CaptureArtifact, CaptureFileAdmission, CaptureFileDomain, CaptureFileManifest};
+pub use credentials::{
+    AccessKeyCredential, AccessKeyProvider, BearerTokenProvider, CredentialResolver, DatabaseCredential,
+    DatabaseTokenProvider, DatabaseTokenRequest, PasswordCredential,
+};
 pub use custody::*;
 pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
+pub use diagnostic_restore::{DiagnosticCapturePolicy, DiagnosticRestore};
 pub use file_feed::{FileFeedPosition, FileFeedRange};
+pub use fleet_lifecycle::{
+    FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetHealthInventory, FleetHealthSchedule,
+    FleetSummary, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
+    MonitoringScheduleSummary, OutboxHealthSample, OutboxHealthStatus,
+};
 pub use incident_read::*;
+pub use native_read_sql::{CatalogDefinitionKind, GenericExplain, NativeRow};
 pub use outbox::*;
+pub use page_prerequisite::{PageInvestigation, PagePrerequisite};
 pub use published_resources::*;
 pub use range_domain::{RangeDomain, StreamAdvance};
 pub use request::{

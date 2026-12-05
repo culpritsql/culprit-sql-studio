@@ -1,6 +1,6 @@
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use async_trait::async_trait;
-use culprit_collector::{
+use culprit_collector_host::{
     fleet::{FleetJournal, FleetRunner},
     health::CollectorHealth,
     outbox::Outbox,
@@ -137,5 +137,5 @@ async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
     }));
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     assert!(metrics.lines().any(|line| line ==
-        r#"culprit_collector_failure_diagnostics_total{operation="collection",locator="capture.stream.cursor_present",class=""} 1"#));
+        r#"culprit_collector_host_failure_diagnostics_total{operation="collection",locator="capture.stream.cursor_present",class=""} 1"#));
 }

@@ -1,6 +1,6 @@
 //! Explicit local originals enter the existing scan owner; ordinary scans never open an Outbox.
 use clap::Args;
-use culprit_collector::outbox::CompletedCaptureBudget;
+use culprit_collector_host::outbox::CompletedCaptureBudget;
 use culprit_core::{
     Report, Result,
     limits::OperationGuard,

@@ -1,7 +1,7 @@
 //! Actual canonical capture/receipt/EOF, over the shared scripted native owner.
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector::{
+use culprit_collector_host::{
     capture::{self, SourceFactory},
     outbox::Outbox,
 };
@@ -9,9 +9,13 @@ use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Mutex;
 struct Factory(Mutex<Option<ResourceSource<FakeRead>>>);
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
-        crate::test_support::capture_admission()
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
@@ -27,7 +31,7 @@ async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_p
     let roster = culprit_portable_roster::builtin_roster();
     let directory = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(
-        crate::test_support::capture_admission(),
+        culprit_collector_host::capture::test_capture_admission(),
         &directory.path().join("outbox"),
         OutboxLimits::default(),
     )

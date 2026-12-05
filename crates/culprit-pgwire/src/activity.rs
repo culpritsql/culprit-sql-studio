@@ -43,35 +43,6 @@ impl ActivityFrame {
     }
 }
 
-pub fn query_for_version(version: u32, limit: usize) -> String {
-    culprit_postgres_family_portable::read_sql::activity::query_for_version(version, row_limit(limit))
-}
-
-pub fn query_layout(query_id: bool, backend_types: &str, extra_columns: &str, limit: usize) -> String {
-    culprit_postgres_family_portable::read_sql::activity::query_layout(
-        query_id,
-        backend_types,
-        extra_columns,
-        row_limit(limit),
-    )
-}
-
-pub use culprit_postgres_family_portable::read_sql::activity::target_query;
-
-pub fn metadata_query(query_id: bool, extra_columns: &str, selection: &str, limit: usize, ctes: &str) -> String {
-    culprit_postgres_family_portable::read_sql::activity::metadata_query(
-        query_id,
-        extra_columns,
-        selection,
-        row_limit(limit),
-        ctes,
-    )
-}
-
-fn row_limit(limit: usize) -> u32 {
-    u32::try_from(limit).unwrap_or(u32::MAX)
-}
-
 pub fn optional_counter(row: &Row, name: &str) -> Result<Option<String>> {
     row.text(name).map(|raw| raw.parse::<u64>().map(|value| value.to_string()).map_err(|_| invalid())).transpose()
 }

@@ -12,7 +12,7 @@ from pathlib import Path
 import tomllib
 import unittest
 
-FORBIDDEN = frozenset({"culprit-collector", "culprit-mssql-provider", "culprit-postgres-provider", "culprit-yugabyte-provider", "culprit-mysql-provider", "culprit-sqlite-provider", "culprit-clickhouse-provider", "culprit-pgwire", "culprit-auth-aws", "culprit-auth-azure", "rusqlite", "tempfile"})
+FORBIDDEN = frozenset({"culprit-collector", "culprit-collector-host", "culprit-mssql-provider", "culprit-postgres-provider", "culprit-yugabyte-provider", "culprit-mysql-provider", "culprit-sqlite-provider", "culprit-clickhouse-provider", "culprit-pgwire", "culprit-auth-aws", "culprit-auth-azure", "rusqlite", "tempfile"})
 ADAPTERS = ("culprit-store-adx", "culprit-store-clickhouse", "culprit-blob-azure", "culprit-blob-s3")
 WRITER_FEATURES = (
     (("store-adx", "recovery-azure"), "culprit-store-adx", "culprit-blob-azure"),
@@ -153,14 +153,13 @@ class BoundaryControls(unittest.TestCase):
             self.assertIn("write", states[adapter])
             self.assertIn("write", states[recovery])
     def test_an_accidental_normal_collector_dependency_is_detected(self):
-        altered = copy.deepcopy(self.workspace)
-        altered.packages["culprit-evidence"]["dependencies"]["culprit-collector"] = {"workspace": True}
-        with self.assertRaises(AssertionError):
-            altered.assert_reader(("evidence",))
-        altered_synth = copy.deepcopy(self.workspace)
-        altered_synth.packages["culprit-synthesis"]["dependencies"]["culprit-collector"] = {"workspace": True}
-        with self.assertRaises(AssertionError):
-            altered_synth.assert_reader(("evidence",))
+        for reader in ("culprit-evidence", "culprit-synthesis"):
+            for collector in ("culprit-collector", "culprit-collector-host"):
+                with self.subTest(reader=reader, collector=collector):
+                    altered = copy.deepcopy(self.workspace)
+                    altered.packages[reader]["dependencies"][collector] = {"workspace": True}
+                    with self.assertRaisesRegex(AssertionError, collector):
+                        altered.assert_reader(("evidence",))
     def test_an_accidental_read_adapter_default_is_detected(self):
         altered = copy.deepcopy(self.workspace)
         altered.packages["culprit-workspace"]["dependencies"]["culprit-store-adx"]["default-features"] = True

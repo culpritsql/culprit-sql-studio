@@ -45,6 +45,7 @@ impl<'a> RetainedAccess<'a> {
         Some(roster)
     }
 
+    #[cfg(any(test, feature = "native-plan-codecs"))]
     pub(crate) fn require_parser(self, tag: &str) -> Result<()> {
         let Self::Admitted { roster, owner } = self;
         RetainedPlans::new(owner, culprit_core::analysis::plan_presentation::scope(roster)).require_codec(tag)

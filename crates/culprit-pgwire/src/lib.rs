@@ -12,7 +12,6 @@ pub mod read;
 pub mod results;
 pub mod rows;
 pub mod settings;
-pub mod statements;
 pub mod trust;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod wire_fixture;

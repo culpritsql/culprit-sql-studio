@@ -330,4 +330,14 @@ fn export_protocol_declarations() {
     WarehouseWindowReport::<(), (), (), (), (), ()>::export(&config).unwrap();
     WindowOriginal::<()>::export(&config).unwrap();
     WindowWorkload::<()>::export(&config).unwrap();
+    FleetCollectionEvent::export(&config).unwrap();
+    FleetGap::export(&config).unwrap();
+    FleetGapPage::export(&config).unwrap();
+    FleetGapReason::export(&config).unwrap();
+    FleetSummary::export(&config).unwrap();
+    FleetWork::export(&config).unwrap();
+    MonitoringEnrollmentSummary::export(&config).unwrap();
+    MonitoringGap::export(&config).unwrap();
+    MonitoringGapReason::export(&config).unwrap();
+    MonitoringScheduleSummary::export(&config).unwrap();
 }

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::{ErrorDetail, telemetry::*};
 use std::time::Duration;
 

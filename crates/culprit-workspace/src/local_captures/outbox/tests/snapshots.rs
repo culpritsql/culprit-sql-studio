@@ -1,6 +1,6 @@
 use super::*;
 mod change_feed;
-use culprit_collector::analytical::test_support::local_snapshot_evidence_cases;
+use culprit_collector_host::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_core::SourceState;
 use culprit_core::evidence::test_support::*;
 

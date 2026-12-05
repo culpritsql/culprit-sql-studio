@@ -1,29 +1,31 @@
 //! One native archival owner, independent of warehouse requests and warehouse metadata capacity.
 use super::archive_driver::ArchiveDriver;
 use super::driver::DeliveryPolicy;
+use super::evidence::PreparedRange;
 use super::journal::DeliveryJournal;
 use super::recovery::RecoveryStore;
 use super::worker::Report;
 use super::worker::fatal;
-use crate::outbox::OutboxDelivery;
-use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
-use culprit_model::Result;
+use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_protocol::RangeDomain;
+use culprit_protocol::{ArchiveOutbox, DeliveryEntry, DeliveryPhase, OutboxCaptureState};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 use tokio::sync::Notify;
-pub(super) struct ArchiveWorker<'a> {
-    pub outbox: OutboxDelivery,
+pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
+    pub outbox: Box<dyn ArchiveOutbox<Contract, PreparedRange<D>, CommittedRange<D>> + 'a>,
     pub journal: &'a mut DeliveryJournal,
-    pub store: &'a dyn RecoveryStore,
+    pub store: &'a dyn RecoveryStore<D>,
     pub fence: Fence,
     pub contract: Contract,
     pub policy: DeliveryPolicy,
     pub maintenance_cursor: Option<String>,
     pub committed: Arc<Notify>,
 }
-impl ArchiveWorker<'_> {
+impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
     pub async fn work_once(
         &mut self,
         now: i64,
@@ -39,7 +41,7 @@ impl ArchiveWorker<'_> {
             return self.advance(id, now, cancellation, report).await;
         }
         if let Some(id) = self.outbox.next_archive().await? {
-            let prepared = self.outbox.prepare(&id, self.contract.clone(), vec![]).await?;
+            let prepared = self.outbox.prepare_archive(&id, self.contract.clone()).await?;
             self.journal.register(&prepared).await?;
             return self.advance(&prepared.manifest().range_id, now, cancellation, report).await;
         }
@@ -83,16 +85,16 @@ impl ArchiveWorker<'_> {
         }
     }
     async fn quarantine_capture(&self, entry: &DeliveryEntry) -> Result<()> {
-        let range = self.journal.load(&entry.range_id).await?;
+        let range = self.journal.load::<D>(&entry.range_id).await?;
         self.outbox.quarantine_archive(&range.manifest.capture.observation_id, entry.quarantine_rule.clone()).await
     }
     async fn maintain(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
-        let page = self.outbox.status(32, self.maintenance_cursor.as_deref()).await?;
+        let page = self.outbox.archive_page(32, self.maintenance_cursor.as_deref()).await?;
         for capture in page.entries {
             if cancellation.is_cancelled() {
                 return Ok(());
             }
-            let id = &capture.capture.observation_id;
+            let id = &capture.observation_id;
             if capture.state != OutboxCaptureState::Ready || self.outbox.eviction_candidate(id).await? != Some(true) {
                 continue;
             }

@@ -5,22 +5,17 @@ use crate::{
     ingestion::IngestionTransport,
 };
 use async_trait::async_trait;
-use culprit_collector::analytical::encoding::EncodedBatch;
-use culprit_collector::analytical::sink::AnalyticalSink;
-use culprit_collector::analytical::sink::AnalyticalStore;
-use culprit_collector::analytical::sink::{NativePublication, NativePublicationDomain, NativeRecoveryRead};
-use culprit_collector::delivery::sink::DeliveryAttempt;
-use culprit_collector::delivery::sink::Submission;
 use culprit_evidence::analytical::ProjectionCatalog;
-use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::object_store::transport::ObjectTransport;
+use culprit_evidence::analytical::write_store::AnalyticalStore;
+use culprit_evidence::analytical::write_store::BatchUpload;
+use culprit_evidence::analytical::write_store::DeliveryAttempt;
+use culprit_evidence::analytical::write_store::Submission;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::Value;
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 pub struct ClickHouseStore {
     read: ClickHouseReadStore,
@@ -33,35 +28,6 @@ impl ClickHouseStore {
         }
         Ok(Self { read: ClickHouseReadStore::new(query)?, ingestion })
     }
-}
-pub fn new(
-    contract: Contract,
-    recovery: Arc<NativeRecoveryRead>,
-    validation: Arc<dyn ObjectTransport>,
-    ingestion: Arc<dyn IngestionTransport>,
-    query: Arc<dyn QueryTransport>,
-    scratch: &Path,
-) -> Result<AnalyticalSink> {
-    new_in(contract, recovery, validation, ingestion, query, scratch, Arc::new(NativePublication))
-}
-
-pub(crate) fn new_in(
-    contract: Contract,
-    recovery: Arc<NativeRecoveryRead>,
-    validation: Arc<dyn ObjectTransport>,
-    ingestion: Arc<dyn IngestionTransport>,
-    query: Arc<dyn QueryTransport>,
-    scratch: &Path,
-    publication: Arc<NativePublicationDomain>,
-) -> Result<AnalyticalSink> {
-    AnalyticalSink::new_in(
-        contract,
-        recovery,
-        Arc::new(ProjectionIndexWriter::new(validation)),
-        Arc::new(ClickHouseStore::new(query, ingestion)?),
-        scratch,
-        publication,
-    )
 }
 #[async_trait]
 impl AnalyticalReadStore for ClickHouseStore {
@@ -100,8 +66,13 @@ impl AnalyticalStore for ClickHouseStore {
     fn polling_mode(&self) -> &'static str {
         "clickhouse-readback-v1"
     }
-    async fn dispatch(&self, _: &dyn RangeProof, _: &DeliveryAttempt, batch: Arc<EncodedBatch>) -> Result<Submission> {
-        let table = batch.table.clone();
+    async fn dispatch(
+        &self,
+        _: &dyn RangeProof,
+        _: &DeliveryAttempt,
+        batch: Arc<dyn BatchUpload>,
+    ) -> Result<Submission> {
+        let table = batch.table().to_owned();
         self.ingestion.insert(&table, InsertData::Batch(batch)).await
     }
     async fn publish(&self, _: &dyn RangeProof, _: &DeliveryAttempt, _: &str, bytes: Vec<u8>) -> Result<()> {

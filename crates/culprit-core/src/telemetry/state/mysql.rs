@@ -35,3 +35,12 @@ impl MysqlDataset {
         }
     }
 }
+
+impl MysqlDataset {
+    pub(super) fn retained_point_family(self) -> Option<RetainedPointFamily> {
+        match self {
+            Self::GroupReplication | Self::Galera => Some(RetainedPointFamily::ReplicationGroup),
+            _ => None,
+        }
+    }
+}

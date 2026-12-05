@@ -12,6 +12,7 @@ pub mod read_store;
 pub mod receipts;
 pub mod schema;
 pub mod semantics;
+pub mod write_store;
 
 use culprit_model::Result;
 use culprit_protocol::TelemetryStream;

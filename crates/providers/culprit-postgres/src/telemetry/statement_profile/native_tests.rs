@@ -2,7 +2,7 @@
 use super::super::profile_native_tests::{Factory, admission, specification};
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector::{
+use culprit_collector_host::{
     capture::{self},
     outbox::Outbox,
 };
@@ -40,7 +40,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
     };
     let root = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(
-        std::sync::Arc::new(crate::native_roster()),
+        culprit_collector_host::capture::test_capture_admission(),
         &root.path().join("outbox"),
         OutboxLimits::default(),
     )

@@ -423,9 +423,9 @@ fn measurements(query: &QueryStat, shape: &Shape<'_>) -> Vec<(&'static str, Metr
                 ),
                 number(
                     if exact {
-                        "check.parameter_sensitive.metric.p99"
+                        crate::key!("check.parameter_sensitive.metric.p99")
                     } else {
-                        "check.parameter_sensitive.metric.p99_upper"
+                        crate::key!("check.parameter_sensitive.metric.p99_upper")
                     },
                     p99_ms,
                     Unit::Ms,

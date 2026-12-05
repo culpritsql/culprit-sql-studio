@@ -1,6 +1,6 @@
 //! The actual recovery, encoding, immutable-index, publication and typed-reader path over a local warehouse stand-in.
 use async_trait::async_trait;
-use culprit_collector::analytical::encoding::BatchEncoder;
+use culprit_collector_host::analytical::encoding::BatchEncoder;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::test_support::Blobs;
@@ -139,7 +139,13 @@ impl Fixture {
         let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await?;
         let indexes = Arc::new(ProjectionIndexWriter::new(Arc::new(Blobs::default())));
         let scratch = tempfile::tempdir().unwrap();
-        let encoder = BatchEncoder::new(catalog.clone(), recovery.clone(), scratch.path()).unwrap();
+        let encoder = BatchEncoder::new(
+            catalog.clone(),
+            recovery.clone(),
+            scratch.path(),
+            std::sync::Arc::new(culprit_core::evidence::NativePublication),
+        )
+        .unwrap();
         let mut rows = BTreeMap::new();
         for batch in range.manifest().batches.iter().filter(|batch| batch.delivery_required) {
             let encoded = encoder.encode(&range, &batch.batch_id).await.unwrap();

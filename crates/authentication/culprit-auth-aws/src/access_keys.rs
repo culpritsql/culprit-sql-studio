@@ -31,7 +31,7 @@ impl AccessKeyProvider for AwsCli {
         let mut cached = self.credentials.lock().await;
         let now = SystemTime::now();
         if let Some(keys) = cached.as_ref().filter(|keys| keys.refresh_at > now) {
-            return Ok(keys.credential.copy_with_credentials());
+            return Ok(culprit_auth::copy_access_key_credential(&keys.credential));
         }
         let bytes = Zeroizing::new(self.run(&["configure", "export-credentials", "--format", "process"]).await?);
         let exported: ExportedKeys = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
@@ -52,7 +52,7 @@ impl AccessKeyProvider for AwsCli {
             .expires_at
             .and_then(|expiry| expiry.checked_sub(EXPIRY_MARGIN))
             .map_or(now + CACHE_LIFETIME, |expiry| expiry.min(now + CACHE_LIFETIME));
-        *cached = Some(CachedKeys { credential: credential.copy_with_credentials(), refresh_at });
+        *cached = Some(CachedKeys { credential: culprit_auth::copy_access_key_credential(&credential), refresh_at });
         Ok(credential)
     }
 }

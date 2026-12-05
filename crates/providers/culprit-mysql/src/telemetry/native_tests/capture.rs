@@ -1,9 +1,9 @@
 //! Existing provider factory and sealed snapshot receipt reader shared by owned native controls.
 use super::replication::required;
 use super::*;
-use culprit_collector::capture;
-use culprit_collector::capture::SourceFactory;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::capture;
+use culprit_collector_host::capture::SourceFactory;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::TelemetryProvider;
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::Path;
@@ -11,9 +11,13 @@ use std::path::Path;
 pub(in crate::telemetry::native_tests) struct Factory(pub(in crate::telemetry::native_tests) crate::MysqlProvider);
 
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
-        std::sync::Arc::new(crate::native_roster())
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
@@ -34,7 +38,7 @@ pub(in crate::telemetry::native_tests) async fn original(
     let temporary = tempfile::tempdir().unwrap();
     let mut outbox = Box::new(
         Outbox::create(
-            std::sync::Arc::new(crate::native_roster()),
+            culprit_collector_host::capture::test_capture_admission(),
             &temporary.path().join("outbox"),
             OutboxLimits::default(),
         )

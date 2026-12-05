@@ -1,6 +1,6 @@
 //! Jobs-specific original capture composition over the production Outbox and existing native factory.
 use super::*;
-use culprit_collector::capture::collect;
+use culprit_collector_host::capture::collect;
 use std::{
     io::Read,
     path::{Path, PathBuf},

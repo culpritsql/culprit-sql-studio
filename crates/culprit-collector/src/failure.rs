@@ -4,11 +4,11 @@ use culprit_model::{
 };
 use std::path::Path;
 
-pub(crate) fn io_failure(error: Error, cause: &std::io::Error) -> Error {
+pub fn io_failure(error: Error, cause: &std::io::Error) -> Error {
     filesystem_failure(error, cause, None)
 }
 
-pub(crate) fn io_failure_at(error: Error, cause: &std::io::Error, path: impl AsRef<Path>) -> Error {
+pub fn io_failure_at(error: Error, cause: &std::io::Error, path: impl AsRef<Path>) -> Error {
     filesystem_failure(error, cause, Some(path.as_ref()))
 }
 
@@ -20,16 +20,16 @@ fn filesystem_failure(error: Error, cause: &std::io::Error, path: Option<&Path>)
         .attach_storage_detail(cause.to_string(), path)
 }
 
-pub(crate) fn ownership_failure(error: Error, cause: &crate::durable_fs::OwnershipError, path: &Path) -> Error {
+pub fn ownership_failure(error: Error, cause: &crate::durable_fs::OwnershipError, path: &Path) -> Error {
     match cause {
         crate::durable_fs::OwnershipError::Io(io) => io_failure_at(error, io, path),
         _ => error,
     }
 }
 
-pub(crate) fn sqlite_failure(error: Error, cause: &rusqlite::Error) -> Error {
+pub fn journal_failure(error: Error, cause: &rusqlite::Error) -> Error {
     let rusqlite::Error::SqliteFailure(result, message) = cause else { return error };
-    let Some((kind, code)) = StorageCode::classify_native("sqlite", result.extended_code) else { return error };
+    let Some((kind, code)) = StorageCode::classify_local_journal(result.extended_code) else { return error };
     error
         .with_class(FailureClass::Io { kind, code: Some(code) })
         .attach_storage_detail(message.clone().unwrap_or_else(|| result.to_string()), None)
@@ -71,7 +71,7 @@ mod tests {
             (ffi::SQLITE_CONSTRAINT_UNIQUE, None),
         ] {
             let cause = SqliteError::SqliteFailure(ffi::Error::new(code), Some("native canary".into()));
-            let error = sqlite_failure(locate_error!(DeliveryProblem::Storage.error()), &cause);
+            let error = journal_failure(locate_error!(DeliveryProblem::Storage.error()), &cause);
             let class = error.diagnostic().unwrap().class;
             assert_eq!(
                 class.map(|class| match class {
@@ -88,7 +88,7 @@ mod tests {
         }
 
         let cause = SqliteError::InvalidColumnType(0, "test_column".into(), Type::Text);
-        let error = sqlite_failure(locate_error!(DeliveryProblem::Storage.error()), &cause);
+        let error = journal_failure(locate_error!(DeliveryProblem::Storage.error()), &cause);
         assert_eq!(error.diagnostic().unwrap().class, None);
         assert!(local_operation_error_detail(&error).is_none());
     }
@@ -108,7 +108,7 @@ mod tests {
         for (cause, expected) in [(cannot_open, ffi::SQLITE_CANTOPEN), (busy, ffi::SQLITE_BUSY)] {
             let SqliteError::SqliteFailure(code, Some(sentence)) = &cause else { panic!("{cause:?}") };
             assert_eq!(code.extended_code, expected);
-            let error = sqlite_failure(locate_error!(DeliveryProblem::Storage.error()), &cause);
+            let error = journal_failure(locate_error!(DeliveryProblem::Storage.error()), &cause);
             let Some(FailureClass::Io { kind: IoFailure::Other, code: Some(code) }) = error.diagnostic().unwrap().class
             else {
                 panic!("missing storage diagnostic for result {expected}");

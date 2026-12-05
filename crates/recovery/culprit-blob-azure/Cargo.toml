@@ -11,7 +11,7 @@ doctest = false
 
 [features]
 default = ["write"]
-write = ["dep:culprit-collector"]
+write = []
 conformance-tests = ["write", "dep:base64", "dep:ring"]
 
 [dependencies]
@@ -20,7 +20,6 @@ ring = { workspace = true, optional = true }
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-model = { path = "../../culprit-model", default-features = false }
-culprit-collector = { workspace = true, optional = true }
 async-trait.workspace = true
 chrono.workspace = true
 serde.workspace = true

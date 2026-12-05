@@ -1,7 +1,7 @@
 //! The ordinary Operational capture and outbox controller must agree with a real standby cancellation.
 use super::owned_fixture::capture_reserved;
 use crate::native_test_support::ReadableSecondaryFixture;
-use culprit_collector::{
+use culprit_collector_host::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::Outbox,
 };
@@ -19,7 +19,8 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("outbox");
     let mut outbox =
-        Outbox::create(std::sync::Arc::new(crate::native_roster()), &path, OutboxLimits::default()).unwrap();
+        Outbox::create(culprit_collector_host::capture::test_capture_admission(), &path, OutboxLimits::default())
+            .unwrap();
     let policies =
         DiagnosticPolicies::for_activity("owned-native-parent", CollectionSubject::Database, ActivityPolicy::default())
             .unwrap();
@@ -44,7 +45,9 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
         let id = entry.capture.observation_id;
         let dest = directory.path().join(&id);
         let manifest = outbox.verify(&id).await.unwrap();
-        Outbox::replay(&path, &id, &dest).await.unwrap();
+        Outbox::replay(std::sync::Arc::new(culprit_portable_roster::builtin_roster()), &path, &id, &dest)
+            .await
+            .unwrap();
         for file in manifest.files {
             for line in std::fs::read_to_string(dest.join(&file.file)).unwrap().lines() {
                 let exported: ExportedRecord = serde_json::from_str(line).unwrap();

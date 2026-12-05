@@ -1090,7 +1090,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
 
 #[test]
 fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconfirmed_source_debt() {
-    use culprit_collector::health::CollectorHealth;
+    use culprit_collector_host::health::CollectorHealth;
     let inventory = FleetInventory {
         targets: vec![FleetTarget {
             id: "orders".into(),
@@ -1159,14 +1159,14 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
     assert!(healthy.ready);
     let metrics = String::from_utf8(healthy.metrics).unwrap();
     for independent_metric in [
-        "culprit_collector_schedule_last_completed_operation_age_seconds",
-        "culprit_collector_schedule_last_native_observation_age_seconds",
-        "culprit_collector_schedule_native_coverage",
-        "culprit_collector_archive_pending_ranges 1",
-        "culprit_collector_delivery_pending_ranges 2",
-        "culprit_collector_outbox_unconfirmed_sources 0",
-        "culprit_collector_source_fenced 0",
-        "culprit_collector_ready 1",
+        "culprit_collector_host_schedule_last_completed_operation_age_seconds",
+        "culprit_collector_host_schedule_last_native_observation_age_seconds",
+        "culprit_collector_host_schedule_native_coverage",
+        "culprit_collector_host_archive_pending_ranges 1",
+        "culprit_collector_host_delivery_pending_ranges 2",
+        "culprit_collector_host_outbox_unconfirmed_sources 0",
+        "culprit_collector_host_source_fenced 0",
+        "culprit_collector_host_ready 1",
     ] {
         assert!(metrics.contains(independent_metric), "missing metric {independent_metric} in:\n{metrics}");
     }
@@ -1193,7 +1193,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
     let fenced = health.reply().unwrap();
     assert!(!fenced.ready);
     let fenced_metrics = String::from_utf8(fenced.metrics).unwrap();
-    assert!(fenced_metrics.contains("culprit_collector_source_fenced 1"));
-    assert!(fenced_metrics.contains("culprit_collector_outbox_unconfirmed_sources 1"));
-    assert!(fenced_metrics.contains("culprit_collector_ready 0"));
+    assert!(fenced_metrics.contains("culprit_collector_host_source_fenced 1"));
+    assert!(fenced_metrics.contains("culprit_collector_host_outbox_unconfirmed_sources 1"));
+    assert!(fenced_metrics.contains("culprit_collector_host_ready 0"));
 }

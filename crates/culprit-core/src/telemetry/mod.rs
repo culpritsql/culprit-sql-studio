@@ -54,6 +54,8 @@ pub(crate) mod activity_frame;
 mod admission;
 mod blocking;
 mod cached_statements;
+mod capture_files;
+pub use capture_files::BuiltinCaptureFiles;
 mod captured_operational_read;
 mod captured_reference;
 mod captured_snapshot;
@@ -75,6 +77,7 @@ mod counters;
 mod current_request_work;
 mod definitions;
 mod delivery;
+pub mod diagnostic_custody;
 mod diagnostic_focus;
 mod diagnostic_observation;
 mod diagnostics;
@@ -376,29 +379,10 @@ impl CollectionRequest {
 }
 
 fn history_bounds(from: &str, until: &str) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    bounded_history_bounds(from, until, MAX_HISTORY_WINDOW_SECONDS, || {
+    culprit_protocol::collector_fleet::bounded_history_bounds(from, until, MAX_HISTORY_WINDOW_SECONDS, || {
         Error::invalid(t!("collection.invalid_interval"))
     })
 }
-fn bounded_history_bounds(
-    from: &str,
-    until: &str,
-    maximum_seconds: u32,
-    invalid: fn() -> Error,
-) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    let parse = |value: &str| {
-        if value.len() > 64 {
-            return Err(invalid());
-        }
-        DateTime::parse_from_rfc3339(value).map(|time| time.with_timezone(&Utc)).map_err(|_| invalid())
-    };
-    let (from, until) = (parse(from)?, parse(until)?);
-    if from >= until || until - from > chrono::Duration::seconds(i64::from(maximum_seconds)) {
-        return Err(invalid());
-    }
-    Ok((from, until))
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "stream", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
@@ -573,11 +557,7 @@ impl TelemetryRecord {
     }
 }
 
-#[derive(Clone, Debug)]
-pub enum CollectionRead {
-    Page { records: Vec<TelemetryRecord>, next_cursor: Option<String> },
-    Stopped(CollectionStop),
-}
+pub type CollectionRead = CollectionReadFields<TelemetryRecord, String>;
 
 fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDescription) -> Result<bool> {
     use crate::ObservationBody;

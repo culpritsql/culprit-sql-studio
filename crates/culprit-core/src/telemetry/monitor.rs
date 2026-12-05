@@ -1,7 +1,7 @@
 //! Local activity-monitor configuration and coverage output; scheduling is owned by the controller.
 use super::*;
 
-pub const MIN_ACTIVITY_POLL_SECONDS: u32 = 60;
+pub use culprit_protocol::collector_fleet::MIN_ACTIVITY_POLL_SECONDS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct ActivityMonitorOptions {

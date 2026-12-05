@@ -110,7 +110,8 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
         Box::pin(step(&mut runner, &fixture.cancellation, &mut events)).await;
         assert_eq!(events[1].schedule, "postgres.readable-secondary-recovery");
         assert!(
-            started.elapsed() >= Duration::from_secs(u64::from(culprit_collector::fleet::MIN_RESOURCE_GAP_SECONDS))
+            started.elapsed()
+                >= Duration::from_secs(u64::from(culprit_collector_host::fleet::MIN_RESOURCE_GAP_SECONDS))
         );
         // Observe the same live relation edge before the next cooldown can reach the server's conflict
         // cancellation boundary. This is the existing single oracle read, not a synthetic edge or retry.
@@ -188,7 +189,8 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
         Box::pin(step(&mut runner, &fixture.cancellation, &mut events)).await;
         assert_eq!(events[2].schedule, "postgres.settings", "stable Settings still runs after the admitted focus");
         assert!(
-            started.elapsed() >= Duration::from_secs(2 * u64::from(culprit_collector::fleet::MIN_RESOURCE_GAP_SECONDS))
+            started.elapsed()
+                >= Duration::from_secs(2 * u64::from(culprit_collector_host::fleet::MIN_RESOURCE_GAP_SECONDS))
         );
     }
 
@@ -310,7 +312,7 @@ fn write_receipt(receipt: RecoveryReceipt<'_>) {
         "source_point":receipt.point,"independent_native_relation_edge":receipt.oracle,
         "same_reset_native_changes_across_actual_points":receipt.changes,"qualification_endpoint_metrics":receipt.endpoint_metrics,"qualification_endpoint_queries_including_setup":receipt.endpoint_queries,
         "ended_identity_metrics":receipt.ended_metrics,"ended_identity_queries_including_setup":receipt.ended_queries,"stored_incident":receipt.incident,
-        "threshold_running_ms":60_000,"resource_cooldown_seconds":culprit_collector::fleet::MIN_RESOURCE_GAP_SECONDS,
+        "threshold_running_ms":60_000,"resource_cooldown_seconds":culprit_collector_host::fleet::MIN_RESOURCE_GAP_SECONDS,
         "source_query_ceiling_including_setup":9,"source_cpu":null,"source_cost_measured":false,
         "cross_point_delta_is_not_one_capture":true,"default300_second_recovery_not_exercised":true,
     })).unwrap();

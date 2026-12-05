@@ -1,0 +1,284 @@
+//! Streaming proof of the exact files a journal commit or replay will reference.
+use super::saved_binding::{ManifestRead, require_matches, sealed_manifest_value};
+use super::{MANIFEST_LIMIT, journal::Capture, problem, storage};
+use crate::capture::CaptureAdmission;
+use crate::failure::{io_failure, io_failure_at};
+use culprit_model::locate_error;
+mod read;
+use crate::durable_fs;
+use crate::record_verification::{
+    AdmittedRecords, NativeObserver, ObservedFile, RecordFileErrors, RecordVerification, read_error,
+};
+pub(super) use crate::record_verification::{NoObservation, VerificationObserver};
+use culprit_core::telemetry::*;
+use culprit_model::{Error, Result};
+pub(super) use read::{CanonicalRows, MAX_CANONICAL_ROWS};
+use std::{collections::HashSet, io::Read, path::Path};
+
+const RECORD_FILE_ERRORS: RecordFileErrors = RecordFileErrors { integrity, storage };
+
+#[cfg(test)]
+thread_local! {
+    static VALIDATION_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static ARTIFACT_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+pub(super) fn validation_count() -> usize {
+    VALIDATION_COUNT.with(std::cell::Cell::get)
+}
+
+pub(super) struct ValidatedCapture {
+    pub manifest: CollectionManifest,
+    pub manifest_bytes: Vec<u8>,
+    pub manifest_sha: String,
+    pub bytes: u64,
+    pub diagnostic_checkpoint: Option<DiagnosticCheckpoint>,
+    pub diagnostic_revisions: Vec<DiagnosticRevision>,
+}
+impl ValidatedCapture {
+    pub fn range(&self) -> Result<CapturedRange> {
+        let source = self.manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+        source.captured_range()
+    }
+}
+
+pub(super) fn manifest_observed(
+    directory: &Path,
+    observer: &mut dyn VerificationObserver,
+) -> Result<Option<(ManifestRead<CollectionManifest>, Vec<u8>)>> {
+    observer.check()?;
+    let path = directory.join("manifest.json");
+    let input = match durable_fs::regular_file(&path) {
+        Ok(input) => input,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(io) => return Err(io_failure_at(locate_error!(integrity(), "outbox.manifest.open"), &io, &path)),
+    };
+    let length =
+        input.metadata().map_err(|io| io_failure(locate_error!(storage(), "outbox.manifest.metadata"), &io))?.len();
+    if length > MANIFEST_LIMIT as u64 {
+        return Err(locate_error!(integrity(), "outbox.manifest.size_bounded"));
+    }
+    let mut observed = NativeObserver(observer);
+    let mut input = ObservedFile::new(input, length, &mut observed, RECORD_FILE_ERRORS);
+    let mut bytes = Vec::new();
+    input
+        .read_to_end(&mut bytes)
+        .map_err(|error| read_error(&error, || io_failure(locate_error!(storage(), "outbox.manifest.read"), &error)))?;
+    input.finish()?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| locate_error!(integrity(), "outbox.manifest.json_decodes"))?;
+    let manifest: ManifestRead<CollectionManifest> = serde_json::from_value(value.clone())
+        .map_err(|_| locate_error!(integrity(), "outbox.manifest.shape_decodes"))?;
+    if sealed_manifest_value(&manifest)? != value {
+        return Err(locate_error!(integrity(), "outbox.manifest.canonical"));
+    }
+    Ok(Some((manifest, bytes)))
+}
+
+#[derive(Debug)]
+pub(super) enum ValidationError {
+    Admission(Error),
+    Artifact(Error),
+}
+
+impl From<Error> for ValidationError {
+    fn from(error: Error) -> Self {
+        Self::Artifact(error)
+    }
+}
+
+impl From<ValidationError> for Error {
+    fn from(error: ValidationError) -> Self {
+        match error {
+            ValidationError::Admission(error) | ValidationError::Artifact(error) => error,
+        }
+    }
+}
+
+type ValidationResult = std::result::Result<ValidatedCapture, ValidationError>;
+
+pub(super) fn validate(
+    admission: &dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    directory: &Path,
+    capture: &Capture,
+    destination: Option<&Path>,
+) -> ValidationResult {
+    validate_observed(admission, directory, capture, destination, None, &mut NoObservation)
+}
+
+pub(super) fn validate_observed(
+    admission: &dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    directory: &Path,
+    capture: &Capture,
+    destination: Option<&Path>,
+    expected_seal: Option<&str>,
+    observer: &mut dyn VerificationObserver,
+) -> ValidationResult {
+    #[cfg(test)]
+    VALIDATION_COUNT.with(|count| count.set(count.get() + 1));
+    let manifest = read_authenticated_manifest(directory, capture, expected_seal, observer)?;
+    validate_authenticated_payload(admission, directory, capture, manifest, destination, observer)
+}
+
+pub(super) struct AuthenticatedManifest {
+    pub manifest: CollectionManifest,
+    pub bytes: Vec<u8>,
+    pub digest: String,
+}
+
+pub(super) fn read_authenticated_manifest(
+    directory: &Path,
+    capture: &Capture,
+    expected_seal: Option<&str>,
+    observer: &mut dyn VerificationObserver,
+) -> Result<AuthenticatedManifest> {
+    observer.check()?;
+    if !std::fs::symlink_metadata(directory)
+        .map_err(|io| io_failure_at(locate_error!(integrity(), "outbox.artifacts.directory_metadata"), &io, directory))?
+        .file_type()
+        .is_dir()
+    {
+        return Err(locate_error!(integrity(), "outbox.artifacts.directory_type"));
+    }
+    let (sealed, manifest_bytes) =
+        manifest_observed(directory, observer)?.ok_or_else(|| locate_error!(integrity(), "outbox.manifest.exists"))?;
+    require_matches(sealed.local_saved_binding.as_ref(), capture)?;
+    let manifest_digest = digest(&manifest_bytes);
+    if let Some(expected) = expected_seal.filter(|_| sealed.local_saved_binding.is_some()) {
+        super::journal::require_manifest_digest(Some(expected), &manifest_digest)?;
+    }
+    Ok(AuthenticatedManifest { manifest: sealed.manifest, bytes: manifest_bytes, digest: manifest_digest })
+}
+
+pub(super) fn validate_authenticated_payload(
+    admission: &dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    directory: &Path,
+    capture: &Capture,
+    authenticated: AuthenticatedManifest,
+    destination: Option<&Path>,
+    observer: &mut dyn VerificationObserver,
+) -> ValidationResult {
+    let AuthenticatedManifest { manifest, bytes: manifest_bytes, digest: manifest_sha } = authenticated;
+    observer.check()?;
+    let streams = capture.request.collection().streams();
+    let mut names: HashSet<String> = streams.iter().map(|stream| stream.file_name().into()).collect();
+    names.insert("manifest.json".into());
+    for entry in std::fs::read_dir(directory)
+        .map_err(|io| io_failure_at(locate_error!(storage(), "outbox.artifacts.directory_list"), &io, directory))?
+    {
+        let entry =
+            entry.map_err(|io| io_failure(locate_error!(storage(), "outbox.artifacts.directory_entry"), &io))?;
+        if !entry
+            .file_type()
+            .map_err(|io| {
+                io_failure_at(locate_error!(storage(), "outbox.artifacts.entry_type_read"), &io, entry.path())
+            })?
+            .is_file()
+            || !entry.file_name().to_str().is_some_and(|name| names.remove(name))
+        {
+            return Err(locate_error!(integrity(), "outbox.artifacts.entry_expected_file").into());
+        }
+    }
+    if !names.is_empty() {
+        return Err(locate_error!(integrity(), "outbox.artifacts.expected_files_present").into());
+    }
+    observer.manifest(&manifest)?;
+    if manifest.format_version != EXPORT_FORMAT_VERSION {
+        return Err(locate_error!(problem(OutboxProblem::UnsupportedFormat), "outbox.manifest.format").into());
+    }
+    if manifest.capture != capture.identity || manifest.request != capture.request {
+        return Err(locate_error!(integrity(), "outbox.manifest.capture_and_request_match").into());
+    }
+    if !matches!(manifest.status, CollectionStatus::Complete) {
+        return Err(locate_error!(integrity(), "outbox.manifest.capture_complete").into());
+    }
+    if !manifest.references.is_valid() || !manifest.references.integrity_complete {
+        return Err(locate_error!(integrity(), "outbox.manifest.reference_coverage_valid_and_complete").into());
+    }
+    if manifest.files.len() != streams.len() {
+        return Err(locate_error!(integrity(), "outbox.manifest.file_count_matches").into());
+    }
+    if manifest.finished_at.is_none() {
+        return Err(locate_error!(integrity(), "outbox.manifest.finished_at_present").into());
+    }
+    if capture.source_work != SourceWorkState::Quiescent {
+        return Err(locate_error!(integrity(), "outbox.manifest.source_quiescent").into());
+    }
+    manifest.request.validate().map_err(|_| locate_error!(integrity(), "outbox.manifest.request_valid"))?;
+    manifest
+        .investigation_intent()
+        .map_err(|_| locate_error!(integrity(), "outbox.manifest.investigation_intent_valid"))?;
+    if manifest.read_metrics.as_ref().is_some_and(|metrics| !metrics.is_valid()) {
+        return Err(locate_error!(integrity(), "outbox.manifest.read_metrics_valid").into());
+    }
+    let source =
+        manifest.description.as_ref().ok_or_else(|| locate_error!(integrity(), "outbox.manifest.source_exists"))?;
+    source.matches_request(&manifest.request).map_err(|mismatch| integrity().with_diagnostic_from(&mismatch))?;
+    let id = source.target.engine();
+    culprit_model::OwnerVisitor::walk(source, &mut |owner| owner == &id)
+        .map_err(|_| locate_error!(integrity(), "outbox.manifest.owner_matches_target"))?;
+    let owner = admission.require(&id).map_err(ValidationError::Admission)?;
+    if owner.id() != id {
+        return Err(ValidationError::Admission(locate_error!(integrity(), "outbox.manifest.admission_matches_owner")));
+    }
+    admission.check_description(source).map_err(|mismatch| integrity().with_diagnostic_from(&mismatch))?;
+    if !source.observation.covers_request() {
+        return Err(locate_error!(integrity(), "outbox.manifest.observation_covers_request").into());
+    }
+    if !source.observation.matches_file_counts(&manifest.files) {
+        return Err(locate_error!(integrity(), "outbox.manifest.source_counts_match").into());
+    }
+    if manifest.source_queries > manifest.request.budget.max_queries
+        || manifest.files.iter().map(|file| u64::from(file.pages)).sum::<u64>()
+            > u64::from(manifest.request.budget.max_pages)
+    {
+        return Err(locate_error!(integrity(), "outbox.manifest.source_budget").into());
+    }
+    let mut verification = RecordVerification::new(owner);
+    let mut bytes = 0;
+    for (file, stream) in manifest.files.iter().zip(streams.iter().copied()) {
+        if file.stream != stream
+            || file.semantics != stream.semantics()
+            || file.file != stream.file_name()
+            || file.batch_id != batch_id(&manifest.capture.observation_id, stream)?
+            || file.status != CollectionStatus::Complete
+            || file.error_code.is_some()
+            || u64::from(file.rows) > u64::from(file.pages) * u64::from(manifest.request.budget.page_rows)
+        {
+            return Err(locate_error!(integrity(), "outbox.artifacts.file_descriptor_matches").into());
+        }
+        bytes += u64::from(file.bytes);
+        if bytes > u64::from(manifest.request.budget.total_bytes) {
+            return Err(locate_error!(integrity(), "outbox.artifacts.total_bytes_bounded").into());
+        }
+        #[cfg(test)]
+        ARTIFACT_OPENS.with(|count| count.set(count.get() + 1));
+        crate::record_verification::verify_file(
+            directory,
+            file,
+            AdmittedRecords { manifest: &manifest, admission },
+            destination,
+            &mut verification,
+            observer,
+            RECORD_FILE_ERRORS,
+        )?;
+    }
+    let references = verification.into_references();
+    if references.coverage(true, Some(source)) != manifest.references {
+        return Err(locate_error!(integrity(), "outbox.manifest.references_match").into());
+    }
+    observer.check()?;
+    bytes += manifest_bytes.len() as u64;
+    Ok(ValidatedCapture {
+        manifest,
+        manifest_bytes,
+        manifest_sha,
+        bytes,
+        diagnostic_checkpoint: references.diagnostic_checkpoint(),
+        diagnostic_revisions: references.diagnostic_revisions,
+    })
+}
+
+fn integrity() -> culprit_model::Error {
+    problem(OutboxProblem::Integrity)
+}
