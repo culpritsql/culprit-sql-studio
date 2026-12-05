@@ -9,7 +9,11 @@ pub(crate) use layout::Layout;
 
 pub(crate) async fn layout<R: NativeRead>(reader: &mut R, major: u32) -> Result<Layout> {
     let rows = reader.query(&sql::layout(), vec![], layout::Field::ALL.len()).await.map_err(ReadError::into_error)?;
-    Layout::decode(&rows.iter().map(|row| &**row).collect::<Vec<_>>(), major)
+    decode_layout(&rows, major)
+}
+
+fn decode_layout(rows: &[crate::value::Rec], major: u32) -> Result<Layout> {
+    Layout::decode(rows.iter().map(std::ops::Deref::deref), major)
 }
 pub(crate) struct Read {
     pub observed_at: String,

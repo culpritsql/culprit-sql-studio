@@ -106,11 +106,12 @@ impl Layout {
             },
         }
     }
-    pub fn decode(rows: &[&NativeRow], major: u32) -> Result<Self> {
-        if rows.is_empty() || rows.len() > Field::ALL.len() {
+    pub fn decode<'a>(rows: impl ExactSizeIterator<Item = &'a NativeRow>, major: u32) -> Result<Self> {
+        if rows.len() > Field::ALL.len() {
             return Err(invalid_data());
         }
-        let first = &rows[0];
+        let mut rows = rows.peekable();
+        let first = rows.peek().copied().ok_or_else(invalid_data)?;
         let source_permission = optional_boolean(first, "server_state")?;
         let observer_permission =
             if major >= 16 { optional_boolean(first, "server_performance_state")? } else { source_permission };

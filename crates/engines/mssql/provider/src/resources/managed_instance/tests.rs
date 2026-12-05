@@ -142,7 +142,7 @@ fn owner() -> instance::Context {
         .unwrap()
 }
 fn available() -> Layout {
-    Layout::decode(&layout_rows(), 16).unwrap()
+    decode_layout(&layout_rows(), 16).unwrap()
 }
 #[tokio::test]
 async fn one_selected_window_query_preserves_native_interval_totals_and_exact_decimal_strings() {
@@ -172,7 +172,7 @@ async fn one_selected_window_query_preserves_native_interval_totals_and_exact_de
 async fn native_nulls_and_unsupported_columns_remain_independent_without_an_alternate_query() {
     let mut columns = layout_rows();
     columns.retain(|row| text(row, "native_column").unwrap() != "io_bytes_written");
-    let layout = Layout::decode(&columns, 16).unwrap();
+    let layout = decode_layout(&columns, 16).unwrap();
     assert!(layout.available());
     assert_eq!(layout.native.io_bytes_written, MssqlCatalogAvailability::Unsupported);
     let row = replace(
@@ -213,16 +213,16 @@ fn native_layout_permissions_visibility_and_sql_types_do_not_turn_missing_into_z
                 })
                 .collect(),
         };
-        let layout = Layout::decode(&rows, 16).unwrap();
+        let layout = decode_layout(&rows, 16).unwrap();
         assert!(!layout.available(), "{change}");
         assert_eq!(layout.native.interval, status, "{change}");
         assert_eq!(layout.unavailable_code(), code, "{change}");
     }
     let denied =
         layout_rows().iter().map(|row| replace(row, &[("server_performance_state", Val::Int(0))])).collect::<Vec<_>>();
-    assert!(!Layout::decode(&denied, 16).unwrap().available());
+    assert!(!decode_layout(&denied, 16).unwrap().available());
     assert!(
-        Layout::decode(&denied, 15).unwrap().available(),
+        decode_layout(&denied, 15).unwrap().available(),
         "the view requires server state, while the independent sys_info owner follows its versioned permission"
     );
 }
@@ -230,10 +230,10 @@ fn native_layout_permissions_visibility_and_sql_types_do_not_turn_missing_into_z
 fn contradictory_or_duplicate_layout_rows_are_not_an_available_native_contract() {
     let mut duplicate = layout_rows();
     duplicate.push(duplicate[0].clone());
-    assert!(Layout::decode(&duplicate, 16).is_err());
+    assert!(decode_layout(&duplicate, 16).is_err());
     let mut changed = layout_rows();
     changed[1] = replace(&changed[1], &[("native_object_id", Val::Int(100))]);
-    assert!(Layout::decode(&changed, 16).is_err());
+    assert!(decode_layout(&changed, 16).is_err());
 }
 #[tokio::test]
 async fn selected_prefix_validates_its_one_lookahead_before_retaining_a_partial_result() {
@@ -286,7 +286,7 @@ async fn empty_native_frame_preserves_a_current_observer_but_never_manufactures_
 async fn unsupported_cpu_column_does_not_hide_known_native_storage_or_interval_io() {
     let mut columns = layout_rows();
     columns.retain(|row| text(row, "native_column").unwrap() != "avg_cpu_percent");
-    let layout = Layout::decode(&columns, 16).unwrap();
+    let layout = decode_layout(&columns, 16).unwrap();
     assert!(layout.available());
     assert_eq!(layout.native.cpu, MssqlCatalogAvailability::Unsupported);
     let row = replace(&first(), &[("avg_cpu_percent", Val::Null)]);
