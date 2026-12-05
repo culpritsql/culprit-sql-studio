@@ -1,8 +1,18 @@
 //! ClickHouse describes logged executions and MergeTree parts. Conventional B-tree index advice does not apply.
 use super::*;
-use culprit_clickhouse_knowledge::reads;
+use crate::analysis::DeclaredScanCheck;
+use culprit_clickhouse_knowledge::{health, reads};
 
 pub(super) struct ClickHouse;
+
+pub(crate) static COLUMNAR_HEALTH_CHECK: DeclaredScanCheck = DeclaredScanCheck {
+    declaration: health::check::declaration,
+    title: health::title,
+    description: health::description,
+    sources: health::check::SOURCES,
+    observed: |snapshot| snapshot.clickhouse_observations().next().is_some(),
+    bind: |origin, snapshot| Box::new(health::check::bind(origin, snapshot.clickhouse_observations().collect())),
+};
 
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     columns: reads::EDITOR_COLUMNS_SQL,
@@ -17,6 +27,14 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for ClickHouse {
+    fn bind_scan_checks<'a>(
+        &self,
+        snapshot: &'a crate::SnapshotDraft,
+        scan: &culprit_check_kit::Scan<'_>,
+    ) -> Vec<Box<dyn culprit_check_kit::Check + 'a>> {
+        vec![COLUMNAR_HEALTH_CHECK.for_scan(snapshot, scan)]
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_clickhouse_portable::PROFILE)
     }
@@ -47,7 +65,23 @@ impl NativeEngineSpec for ClickHouse {
         report: &crate::Report,
         profile: &Profile,
     ) -> Option<(crate::Tile, crate::Tile)> {
-        Some(crate::analysis::views::dashboard::clickhouse::tiles(report, profile))
+        use crate::analysis::views::dashboard::{family_in, worst_finding};
+        use crate::{DashboardSignalSlot, TileKey};
+
+        let snapshot = &report.snapshot;
+        let finding = worst_finding(report, DashboardSignalSlot::ColumnarHealth)
+            .map(|finding| (finding.severity, finding.title.as_str()));
+        let (health, replication) = health::operational_dashboard(
+            snapshot.clickhouse_observations(),
+            &snapshot.sources,
+            finding,
+            family_in(&snapshot.server, profile),
+        );
+        Some((tile(TileKey::Health, health), tile(TileKey::Replication, replication)))
+    }
+
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+        Some(reads::TERMINAL_HISTORY_WORDING)
     }
 
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
@@ -61,4 +95,17 @@ impl NativeEngineSpec for ClickHouse {
     fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
         Some(crate::message!("provider.clickhouse.ddl"))
     }
+}
+
+fn tile(key: crate::TileKey, contribution: health::DashboardTile) -> crate::Tile {
+    use crate::TileStatus;
+    let status = match contribution.status {
+        health::DashboardStatus::Bad => TileStatus::Bad,
+        health::DashboardStatus::Watch => TileStatus::Watch,
+        health::DashboardStatus::Info => TileStatus::Info,
+        health::DashboardStatus::Unavailable => TileStatus::Unavailable,
+    };
+    let mut tile = crate::Tile::new(key, status, contribution.headline);
+    tile.detail = contribution.detail;
+    tile
 }

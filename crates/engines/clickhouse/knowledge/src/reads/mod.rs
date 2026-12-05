@@ -16,7 +16,7 @@ mod validation;
 pub use health::{CapturedRows, WorkerPoolRead};
 pub use live::{LiveProcess, LiveProcessesRead};
 pub use parameters::*;
-pub use query_log::{ComparedPeriods, FamilyPeriods};
+pub use query_log::{ComparedPeriods, FamilyPeriods, TERMINAL_HISTORY_WORDING};
 pub use recipes::*;
 pub use recorded::*;
 pub use rows::*;

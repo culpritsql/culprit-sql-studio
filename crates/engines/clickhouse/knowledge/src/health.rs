@@ -78,7 +78,19 @@ fn complete(state: SourceState) -> bool {
     matches!(state, SourceState::Empty | SourceState::Collected)
 }
 
-pub fn dashboard_health(
+pub fn operational_dashboard<'a>(
+    points: impl IntoIterator<Item = &'a ClickHouseObservation>,
+    sources: &[SourceOutcome],
+    worst_finding: Option<(Severity, &str)>,
+    family: &str,
+) -> (DashboardTile, DashboardTile) {
+    use culprit_model::coverage::source_outcome;
+    let health = dashboard_health(worst_finding, |name| source_outcome(sources, name).map(|outcome| outcome.state));
+    let replication = dashboard_replication(points, source_outcome(sources, source_id::CLICKHOUSE_REPLICAS), family);
+    (health, replication)
+}
+
+fn dashboard_health(
     worst_finding: Option<(Severity, &str)>,
     source_state: impl Fn(&str) -> Option<SourceState>,
 ) -> DashboardTile {
@@ -107,7 +119,7 @@ pub fn dashboard_health(
     }
 }
 
-pub fn dashboard_replication<'a>(
+fn dashboard_replication<'a>(
     points: impl IntoIterator<Item = &'a ClickHouseObservation>,
     outcome: Option<&SourceOutcome>,
     family: &str,

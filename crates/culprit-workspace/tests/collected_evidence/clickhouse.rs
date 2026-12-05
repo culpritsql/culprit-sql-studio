@@ -37,9 +37,14 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         &mut scan,
         records.iter().filter_map(TelemetryRecord::clickhouse_observation).cloned().collect(),
     );
-    let scan_report = culprit_core::analysis::Pipeline::builtin()
-        .run_admitted(scan, &roster, roster.require(&culprit_core::engine_ids::CLICKHOUSE).unwrap())
-        .unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::CLICKHOUSE).unwrap();
+    let portable = culprit_core::analysis::analyze_portable_snapshot(
+        culprit_core::ResolvedSnapshot::open(&scan, &roster, owner).unwrap(),
+        Default::default(),
+        &[],
+    )
+    .unwrap();
+    let scan_report = culprit_core::analysis::Pipeline::builtin().run_admitted(scan, &roster, owner).unwrap();
 
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -57,6 +62,11 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert!(retained.finding.fix.is_some());
     let live = scan_report.findings.iter().find(|row| row.id == retained.finding.id).unwrap();
     assert_eq!(live.summary, retained.finding.summary);
+    let portable = portable.iter().find(|row| row.id == retained.finding.id).unwrap();
+    assert_eq!(portable.summary, live.summary);
+    assert_eq!(portable.title, live.title);
+    assert_eq!(portable.impact.score, live.impact.score);
+    assert_eq!(portable.verify, retained.finding.verify);
     let query = retained.query.as_ref().expect("associated family from the same capture");
     assert_eq!(query.identity.query_id, "941122");
     assert!(

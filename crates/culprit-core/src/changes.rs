@@ -301,23 +301,19 @@ mod telemetry_changes {
         data: PeriodData,
         options: &CompareOptions,
     ) -> Changes {
-        compare_with(connection, engine.id(), engine.spec(), data, options)
-    }
-
-    fn compare_with(
-        connection: &str,
-        engine: EngineId,
-        profile: &crate::Profile,
-        data: PeriodData,
-        options: &CompareOptions,
-    ) -> Changes {
         let min = options.min_executions.max(1.0);
         let covered = data.baseline_coverage >= 0.5;
         let recent_total_ms = data.recent_total.total_ms;
+        let terminal = crate::native_spec(engine).terminal_history_wording().unwrap_or(
+            culprit_model::workload::TerminalHistoryWording {
+                coverage: catalog_key!("core.changes.coverage.native_intervals"),
+                incomplete: catalog_key!("core.changes.reason.native_intervals"),
+            },
+        );
         let mut judged: Vec<QueryChange> = data
             .queries
             .into_iter()
-            .filter_map(|q| judge(q, profile, data.source, covered, recent_total_ms, min, options))
+            .filter_map(|q| judge(q, engine.spec(), data.source, covered, recent_total_ms, options, terminal))
             .collect();
         judged.sort_by(|a, b| a.status.cmp(&b.status).then(b.impact_ms.total_cmp(&a.impact_ms)));
         let unchanged = judged.iter().filter(|q| q.status == ChangeStatus::Unchanged).count();
@@ -337,7 +333,7 @@ mod telemetry_changes {
             notes.push(match data.source {
                 TimelineSource::QueryStore => t!("core.changes.coverage.query_store", share = share),
                 TimelineSource::Scans => t!("core.changes.coverage.scans", share = share),
-                TimelineSource::TerminalQueryLog => t!("provider.clickhouse.compare", share = share),
+                TimelineSource::TerminalQueryLog => crate::i18n::t(terminal.coverage, &[("share", share.into())]),
                 TimelineSource::SlowLog => t!("core.changes.coverage.slow_log", share = share),
                 TimelineSource::NativeIntervals => t!("core.changes.coverage.native_intervals", share = share),
             });
@@ -349,7 +345,7 @@ mod telemetry_changes {
         };
         Changes {
             connection: connection.to_string(),
-            engine,
+            engine: engine.id(),
             source: data.source,
             population: data.population,
             baseline: data.baseline,
@@ -374,9 +370,10 @@ mod telemetry_changes {
         source: TimelineSource,
         covered: bool,
         recent_total_ms: Option<f64>,
-        min: f64,
         options: &CompareOptions,
+        terminal: culprit_model::workload::TerminalHistoryWording,
     ) -> Option<QueryChange> {
+        let min = options.min_executions.max(1.0);
         let incomplete = |period: &PeriodStats| {
             period.executions.is_none()
                 || period.executions.is_some_and(|runs| runs > 0.0)
@@ -408,7 +405,7 @@ mod telemetry_changes {
             ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| match source {
                 TimelineSource::QueryStore => t!("core.changes.reason.query_store"),
                 TimelineSource::Scans => t!("core.changes.reason.scans"),
-                TimelineSource::TerminalQueryLog => t!("provider.clickhouse.timeline"),
+                TimelineSource::TerminalQueryLog => crate::i18n::t(terminal.incomplete, &[]),
                 TimelineSource::SlowLog => t!("core.changes.reason.slow_log"),
                 TimelineSource::NativeIntervals => t!("core.changes.reason.native_intervals"),
             })),
@@ -878,6 +875,19 @@ mod telemetry_changes {
 
         fn query(id: &str, b: Option<PeriodStats>, r: Option<PeriodStats>) -> QueryPeriods {
             QueryPeriods { query_id: id.into(), text: "SELECT 1".into(), baseline: b, recent: r, ..Default::default() }
+        }
+
+        #[test]
+        fn terminal_history_uses_the_admitted_owners_coverage_and_gap_wording() {
+            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
+            let engine = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap();
+            let mut input = data(vec![query("orders", None, Some(stats(100.0, 3.0)))], 0.4);
+            input.source = TimelineSource::TerminalQueryLog;
+            let comparison = compare_in("shop", engine, input, &CompareOptions::default());
+            assert_eq!(comparison.queries[0].status, ChangeStatus::NotComparable);
+            let gap = t!("provider.clickhouse.timeline");
+            assert_eq!(comparison.queries[0].reason.as_deref(), Some(gap.as_str()));
+            assert_eq!(comparison.notes, [t!("provider.clickhouse.compare", share = format::percent(0.4))]);
         }
 
         #[test]

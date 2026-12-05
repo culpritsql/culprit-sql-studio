@@ -49,7 +49,6 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         "replica-lag" => Some(DashboardSignalSlot::ReplicaLag),
         "logged-errors" => Some(DashboardSignalSlot::LoggedErrors),
         "failing-query" => Some(DashboardSignalSlot::FailingQuery),
-        "clickhouse-health" => Some(DashboardSignalSlot::ColumnarHealth),
         "storage-capacity" | "sequence-capacity" | "multixact-age" | "operational-errors" | "cluster-health"
         | "sqlite-wal" => Some(DashboardSignalSlot::OperationalHealth),
         _ => None,
@@ -262,11 +261,7 @@ fn severity_for_amount(a_day_ms: f64) -> Severity {
 }
 
 pub fn base_score(severity: Severity) -> f64 {
-    match severity {
-        Severity::High => 45.0,
-        Severity::Medium => 22.0,
-        Severity::Low => 8.0,
-    }
+    culprit_check_kit::severity_score(severity)
 }
 
 pub struct QueryImpact {

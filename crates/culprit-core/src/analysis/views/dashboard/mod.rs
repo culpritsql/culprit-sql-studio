@@ -17,7 +17,6 @@ use crate::analysis::support::{
     app_queries_with_profile, query_handle, statement_handle, top_findings_share, window_phrase,
 };
 
-pub(crate) mod clickhouse;
 mod database_time;
 mod deadlocks;
 mod findings;

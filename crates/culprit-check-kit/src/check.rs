@@ -286,13 +286,17 @@ fn build_finding<Case>(
     })
 }
 
+pub fn severity_score(severity: Severity) -> f64 {
+    match severity {
+        Severity::High => 45.0,
+        Severity::Medium => 22.0,
+        Severity::Low => 8.0,
+    }
+}
+
 fn score(basis: ScoreBasis, severity: Severity) -> Result<f64> {
     let score = match basis {
-        ScoreBasis::Severity => match severity {
-            Severity::High => 45.0,
-            Severity::Medium => 22.0,
-            Severity::Low => 8.0,
-        },
+        ScoreBasis::Severity => severity_score(severity),
         ScoreBasis::DatabaseTimeShare(share) if share.is_finite() => share.clamp(0.0, 1.0).sqrt() * 100.0,
         ScoreBasis::Explicit(score) if score.is_finite() => score,
         _ => return Err(EngineRefusal::InvalidSource.into()),

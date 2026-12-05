@@ -18,7 +18,7 @@ pub use stale_stats::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[&dyn Check] = &[
-    &crate::analysis::checks::clickhouse::clickhouse_health::ClickHouseHealthCheck,
+    &crate::engines::COLUMNAR_HEALTH_CHECK,
     &StaleStatsCheck,
     &HeapTableCheck,
     &DeadRowsCheck,

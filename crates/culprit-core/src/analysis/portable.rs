@@ -121,7 +121,7 @@ fn analyze_with_native_signals(
     scan: &Scan<'_>,
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
-    use checks::{clickhouse, pressure, signals, yugabyte};
+    use checks::{pressure, signals, yugabyte};
     use pressure::kit::ScanEvidence;
 
     let snapshot = source.wire();
@@ -157,7 +157,7 @@ fn analyze_with_native_signals(
         .and_then(|pressure| pressure.native.retention.clone())
         .map(|value| ScanEvidence::new(origin.clone(), value));
     let threadpool = ScanEvidence::new(origin.clone(), pressure::worker_pressure::worker_queue(snapshot, access));
-    let clickhouse = ScanEvidence::new(origin.clone(), snapshot.clickhouse_observations().cloned().collect());
+    let native = crate::native_spec(engine).bind_scan_checks(snapshot, scan);
     let retries = ScanEvidence::new(
         origin.clone(),
         workload
@@ -182,10 +182,14 @@ fn analyze_with_native_signals(
         &signals::operational_errors::OperationalErrorsDiagnosis { counters: &counters },
         &pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() },
         &pressure::worker_pressure::WorkerPressureDiagnosis { threadpool: Some(&threadpool) },
-        &clickhouse::clickhouse_health::ClickHouseHealthDiagnosis { evidence: &clickhouse },
         &yugabyte::internal_retries::InternalRetriesDiagnosis { evidence: &retries },
     ];
-    let checks = signals.iter().chain(extra).copied().collect::<Vec<_>>();
+    let checks = signals
+        .iter()
+        .copied()
+        .chain(native.iter().map(|check| check.as_ref()))
+        .chain(extra.iter().copied())
+        .collect::<Vec<_>>();
     analyze_builtins(scan, source.roster(), &snapshot_evidence, &checks)
 }
 

@@ -182,11 +182,11 @@ fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
         (partial, DashboardStatus::Unavailable),
         (failure.coverage(source), DashboardStatus::Unavailable),
     ] {
-        assert_eq!(health::dashboard_replication(&[], Some(&outcome(coverage)), "ClickHouse").status, expected);
+        assert_eq!(health::operational_dashboard(&[], &[outcome(coverage)], None, "ClickHouse").1.status, expected);
     }
     let collected = outcome(Availability::Observed { records: 1, complete: true }.coverage(source));
     let zero = ClickHouseObservation::Replica(replica(0));
-    let tile = health::dashboard_replication(&[zero], Some(&collected), "ClickHouse");
+    let (_, tile) = health::operational_dashboard(&[zero], &[collected], None, "ClickHouse");
     assert_eq!(tile.status, DashboardStatus::Info);
     assert_eq!(
         tile.headline,
@@ -307,18 +307,24 @@ fn a_positive_fault_is_reported_despite_partial_coverage() {
     failed.is_readonly = 1;
     let points = [ClickHouseObservation::Replica(failed)];
     assert_eq!(points[0].incident(), Some(ClickHouseIncident::ReplicaReadOnly));
-    let mut cases = select_cases(None::<&culprit_model::workload::Workload>, points.iter().collect());
+    let mut cases = select_cases(None::<&culprit_model::workload::Workload>, &[&points[0]]);
     assert_eq!(cases.len(), 1);
-    let decision = decision(cases.pop().unwrap(), |_| 45.0);
+    let decision = decision(cases.pop().unwrap());
     let verdict = verdict(&decision.case);
     let words = words(&decision.case);
     assert_eq!(verdict.severity, culprit_model::Severity::High);
     assert_eq!(decision.subject.kind, culprit_model::finding::SubjectKind::Table);
     assert_eq!(decision.subject.name, "demo.events");
     assert_eq!(decision.evidence.impact.score, culprit_check_kit::ScoreBasis::Explicit(45.0));
-    assert_eq!(health::dashboard_health(Some((verdict.severity, &words.title)), |_| None).status, DashboardStatus::Bad);
-    assert_eq!(health::dashboard_replication(&points, None, "ClickHouse").status, DashboardStatus::Watch);
-    assert_eq!(health::dashboard_health(None, |_| Some(SourceState::Empty)).status, DashboardStatus::Info);
+    let (health, replication) =
+        health::operational_dashboard(&points, &[], Some((verdict.severity, &words.title)), "ClickHouse");
+    assert_eq!(health.status, DashboardStatus::Bad);
+    assert_eq!(replication.status, DashboardStatus::Watch);
+    let covered = crate::evidence::CLICKHOUSE_INCIDENT_SOURCES
+        .iter()
+        .map(|name| SourceOutcome { source: SourceId::parse(name).unwrap(), state: SourceState::Empty, reason: None })
+        .collect::<Vec<_>>();
+    assert_eq!(health::operational_dashboard(&[], &covered, None, "ClickHouse").0.status, DashboardStatus::Info);
 }
 
 #[test]

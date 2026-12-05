@@ -3,11 +3,11 @@
 use std::sync::{Arc, LazyLock};
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Evidence as CheckEvidence, ImpactEvidence, ScoreBasis, Verdict, Words,
-    evidence::Requirement,
+    Applicability, Check, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, Scan,
+    ScoreBasis, Verdict, Wording, Words, evidence::Requirement, severity_score,
 };
 use culprit_model::{
-    CheckId, EngineId, Fix, Severity,
+    CheckId, EngineId, Fix, Result, SectionProvenance, Severity,
     finding::{Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind},
     format, t,
     workload::Workload,
@@ -26,11 +26,44 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
+pub const SOURCES: &[&str] = crate::evidence::CLICKHOUSE_INCIDENT_SOURCES;
+
 pub fn declaration() -> &'static CheckDecl {
     &DECLARATION
 }
 
-pub struct Case {
+pub fn bind<'a>(origin: SectionProvenance, points: Vec<&'a ClickHouseObservation>) -> impl Check + 'a {
+    HealthDiagnosis { evidence: Contributed::new(origin, points) }
+}
+
+struct HealthDiagnosis<'a> {
+    evidence: Contributed<Vec<&'a ClickHouseObservation>>,
+}
+
+impl Diagnosis for HealthDiagnosis<'_> {
+    type Case<'s> = Case;
+
+    fn declaration(&self) -> &CheckDecl {
+        declaration()
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let points = scan.contribution(&self.evidence)?;
+        Ok(select_cases(scan.base().fields().workload.as_ref(), points).into_iter().map(decision).collect())
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case)
+    }
+}
+
+culprit_check_kit::diagnose!(HealthDiagnosis<'_>);
+
+pub(crate) struct Case {
     point: ClickHouseObservation,
     incident: ClickHouseIncident,
     key: String,
@@ -47,7 +80,7 @@ enum IncidentContext {
     Postponement(ClickHouseReplicationTask),
 }
 
-pub fn verdict(case: &Case) -> Verdict {
+pub(crate) fn verdict(case: &Case) -> Verdict {
     let severity = match case.incident {
         ClickHouseIncident::ReplicaReadOnly
         | ClickHouseIncident::ReplicaSessionExpired
@@ -62,9 +95,9 @@ pub fn verdict(case: &Case) -> Verdict {
     }
 }
 
-pub fn select_cases<P, C, V, W, T>(
+pub(crate) fn select_cases<P, C, V, W, T>(
     workload: Option<&Workload<P, C, V, W, T>>,
-    points: Vec<&ClickHouseObservation>,
+    points: &[&ClickHouseObservation],
 ) -> Vec<Case> {
     let resource_points = points
         .iter()
@@ -76,7 +109,7 @@ pub fn select_cases<P, C, V, W, T>(
         .collect::<Arc<[_]>>();
     super::group_incidents(points.iter().copied())
         .into_iter()
-        .map(|case| select_context(case, workload, &points, &resource_points))
+        .map(|case| select_context(case, workload, points, &resource_points))
         .collect()
 }
 fn select_context<P, C, V, W, T>(
@@ -146,9 +179,9 @@ impl IncidentContext {
     }
 }
 
-pub fn decision(case: Case, base_score: impl FnOnce(Severity) -> f64) -> Decision<Case> {
+pub(crate) fn decision(case: Case) -> Decision<Case> {
     // Compressed counts order repeated captures without letting one noisy source dominate severity.
-    let score = base_score(verdict(&case).severity)
+    let score = severity_score(verdict(&case).severity)
         + (case.observations as f64).log2().min(8.)
         + (case.failed_elapsed_ms as f64 / 1000.).ln_1p().min(8.);
     Decision {
@@ -166,7 +199,7 @@ pub fn decision(case: Case, base_score: impl FnOnce(Severity) -> f64) -> Decisio
     }
 }
 
-pub fn words(case: &Case) -> Words {
+pub(crate) fn words(case: &Case) -> Words {
     let native = super::original::words(&case.point, case.incident);
     let mut caveats: Vec<_> = case.context.iter().map(IncidentContext::summary).collect();
     if let Some(points) = &case.resource_points {

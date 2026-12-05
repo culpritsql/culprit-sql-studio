@@ -1044,6 +1044,13 @@ pub enum TimelineSource {
     NativeIntervals,
 }
 
+/// Native wording for a terminal-event history's coverage and missing comparison.
+#[derive(Clone, Copy)]
+pub struct TerminalHistoryWording {
+    pub coverage: crate::i18n::CatalogKey<'static>,
+    pub incomplete: crate::i18n::CatalogKey<'static>,
+}
+
 /// Database time and executions per bucket. Buckets are equal for Query Store and fall between scans otherwise.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, crate::EngineOwners)]
 #[engine_owners(api = crate)]
