@@ -12,7 +12,9 @@ pub(super) fn report_value(analysis: &LocalSnapshotAnalysis, report: &MssqlSnaps
         MssqlSnapshotReport::TempdbMetadataMemory(report) => tempdb_metadata_memory::value(analysis, report),
         MssqlSnapshotReport::InstanceResources(report) => instance_resources(report),
         MssqlSnapshotReport::DatabaseProperties(report) => database_properties(report),
-        MssqlSnapshotReport::SuspectPages(report) => crate::waits_view::suspect_pages::value(report),
+        MssqlSnapshotReport::SuspectPages(report) => {
+            json!(culprit_model::presentation::section::public_generic(report))
+        }
         MssqlSnapshotReport::TableFullText(report) => table_full_text::value(report),
         MssqlSnapshotReport::IndexedViews(report) => crate::waits_view::indexed_views::value(report),
         MssqlSnapshotReport::IndexConfiguration(report) => crate::waits_view::index_configuration::value(report),

@@ -19,7 +19,7 @@ import {
   archiveLookupPanels, archivePanels, extractNativeActivityHistory, extractNativeCleanupReads,
   extractNativeFailures, extractNativeJobs, extractNativeSessionMemory, fromNativeFailureFact,
   fromNativeJobsFact, hasNativeHealthEvidence, hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals,
-  engineUi, engineViews, looksLikePlan, jobSources, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
+  engineUi, engineViews, looksLikePlan, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
   matchNativeFailureRow, matchNativeJobEntry, NativeHealthPanels, NativeOperationalHealthCards,
   NativeOperationalHealthDetails, NativeOperationalHealthLeadCards, NativeQueryWork, NativeSchemaIndexRows,
   NativeSchemaTableHeaderPanels, renderNativeJobExecutionTime, resolveNativeJobsHeader, resolveNativeNodeHealthSummary,
@@ -57,7 +57,7 @@ test("shared registry readers skip an unregistered id and keep their empty resul
     cleanupReads: [() => extractNativeCleanupReads(snapshot), []],
     cleanupFact: [() => matchNativeCleanupFact(), null],
     jobs: [() => extractNativeJobs(snapshot), null],
-    jobsHeader: [() => resolveNativeJobsHeader(null, []), null],
+    jobsHeader: [() => resolveNativeJobsHeader(null), null],
     jobEntry: [() => matchNativeJobEntry(partial<JobEntry>({}), { kind: "engine", data: { engine } as EngineFact }), false],
     jobTime: [() => renderNativeJobExecutionTime({ kind: "utc", started_at: "2026-01-01T00:00:00Z", reported_until: null }), null],
     failures: [() => extractNativeFailures(snapshot), null],
@@ -74,18 +74,15 @@ test("shared registry readers skip an unregistered id and keep their empty resul
   }
 });
 
-test("registry lookup cannot alter published entries, product assets, panels or job sources", () => {
+test("registry lookup cannot alter published entries, product assets or panels", () => {
   const entry = engineUi("postgres")!;
   const logo = entry.logo;
   const product = entry.productLogos!.timescale;
-  const sources = [...entry.views.jobSources!];
   expect(Reflect.set(entry, "logo", "changed")).toBe(false);
   expect(Reflect.set(entry.productLogos!, "timescale", "changed")).toBe(false);
   expect(Reflect.set(entry.views, "extractJobs", undefined)).toBe(false);
-  expect(Reflect.set(entry.views.jobSources!, 0, "changed")).toBe(false);
   expect(engineUi("postgres")?.logo).toBe(logo);
   expect(engineUi("postgres")?.productLogos?.timescale).toBe(product);
-  expect(engineUi("postgres")?.views.jobSources).toEqual(sources);
 });
 
 test("an absent first registration leaves later jobs and resource rendering available", () => {
@@ -98,8 +95,8 @@ test("an absent first registration leaves later jobs and resource rendering avai
   ENGINES.unshift(engine);
   try {
     expect(extractNativeJobs(snapshot)?.fact).toEqual(evidence.fact);
-    expect(resolveNativeJobsHeader(null, [])).toBeNull();
-    expect(resolveNativeJobsHeader(evidence, [])?.source).toBe(JOBS_SOURCE);
+    expect(resolveNativeJobsHeader(null)).toBeNull();
+    expect(resolveNativeJobsHeader(evidence)?.source).toBe(JOBS_SOURCE);
     expect(renderToStaticMarkup(<NativeQueryWork query={query} target={null} />)).toContain(t("ui.clickhouse.resource_use"));
   } finally {
     ENGINES.shift();
@@ -126,16 +123,13 @@ test("query measures retain portable counters without registered native selector
   }
 });
 
-test("job sources retain their order even when the roster begins with an unregistered engine", async () => {
-  const expected = jobSources();
-  expect(expected.length).toBeGreaterThan(0);
+test("archive panels retain their order when the roster begins with an unregistered engine", async () => {
   const archiveOrder = archivePanels().map(([id]) => id);
   expect(archiveOrder.length).toBeGreaterThan(0);
   const isolatedModule = "./engine-registry.tsx?unregistered-roster";
   ENGINES.unshift(engine);
   try {
     const isolated: typeof import("./engine-registry") = await import(isolatedModule);
-    expect(isolated.jobSources()).toEqual(expected);
     expect(isolated.archivePanels().map(([id]) => id)).toEqual(archiveOrder);
     expect(engineUi(engine)).toBeUndefined();
     expect(engineUi("constructor" as Engine)).toBeUndefined();

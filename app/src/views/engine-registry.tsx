@@ -21,7 +21,6 @@ import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import type { Snapshot } from "../gen/Snapshot";
-import type { SourceOutcome } from "../gen/SourceOutcome";
 import type { SourceState } from "../gen/SourceState";
 import type { StatementGrantReference } from "../gen/StatementGrantReference";
 import type { TableStat } from "../gen/TableStat";
@@ -79,10 +78,9 @@ export type NativeEngineViews = {
   SchemaIndexRows?: ComponentType<{ report: Report; index: IndexStat; sourceState: SourceState | null }>;
   extractCleanupReads?: (snapshot: Pick<Snapshot, "observations">) => CleanupSnapshot[];
   matchCleanupFact?: (body?: ObservationBody) => { detail: ReactNode } | null;
-  jobSources?: readonly string[];
   extractJobs?: (snapshot: Pick<Snapshot, "observations">) => JobsViewEvidence | null;
   fromJobsFact?: (fact: EngineFact) => JobsViewEvidence | null;
-  resolveJobsHeader?: (evidence: JobsViewEvidence | null, sources: SourceOutcome[]) => JobsHeaderPresentation | null;
+  resolveJobsHeader?: (evidence: JobsViewEvidence) => JobsHeaderPresentation | null;
   matchJobEntry?: (entry: JobEntry, body: ObservationBody) => boolean;
   renderJobExecutionTime?: (time: JobExecutionTime) => ReactNode | null;
   extractNativeFailures?: (snapshot: Pick<Snapshot, "observations">) => NativeFailureViewEvidence | null;
@@ -127,7 +125,6 @@ const REGISTRY: Partial<Record<Engine, EngineUi>> = {
 };
 
 for (const registration of Object.values(REGISTRY)) {
-  Object.freeze(registration.views.jobSources);
   Object.freeze(registration.views);
   Object.freeze(registration.productLogos);
   Object.freeze(registration);
@@ -166,10 +163,6 @@ export function workloadReadNote(capability: Capability | null | undefined): str
     if (note !== undefined) return note;
   }
   return undefined;
-}
-
-export function jobSources(): readonly string[] {
-  return ENGINES.flatMap((engine) => engineViews(engine)?.jobSources ?? []);
 }
 
 export function healthLeadPanelFor(engine?: Engine): ComponentType<{ snapshot: Snapshot }> | undefined {
@@ -292,16 +285,12 @@ export function fromNativeJobsFact(fact: EngineFact): JobsViewEvidence | null {
   return engineViews(fact.engine)?.fromJobsFact?.(fact) ?? null;
 }
 
-export function resolveNativeJobsHeader(evidence: JobsViewEvidence | null, sources: SourceOutcome[]): JobsHeaderPresentation | null {
-  for (const engine of ENGINES) {
-    const resolved = engineViews(engine)?.resolveJobsHeader?.(evidence, sources);
-    if (resolved) return resolved;
-  }
-  return null;
+export function resolveNativeJobsHeader(evidence: JobsViewEvidence | null): JobsHeaderPresentation | null {
+  return evidence ? engineViews(evidence.fact.engine)?.resolveJobsHeader?.(evidence) ?? null : null;
 }
 
 export function matchNativeJobEntry(entry: JobEntry, body: ObservationBody): boolean {
-  return ENGINES.some((engine) => engineViews(engine)?.matchJobEntry?.(entry, body) === true);
+  return body.kind === "engine" && engineViews(body.data.engine)?.matchJobEntry?.(entry, body) === true;
 }
 
 export function renderNativeJobExecutionTime(time: JobExecutionTime): ReactNode | null {

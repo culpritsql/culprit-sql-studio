@@ -3,6 +3,8 @@ mod disclosure;
 pub(crate) mod observations;
 pub(crate) mod sarif;
 #[cfg(test)]
+mod section_tests;
+#[cfg(test)]
 mod tests;
 mod views;
 
@@ -16,7 +18,10 @@ use culprit_core::{
     error::{ErrorDiagnostic, FailureClass, HttpFailure},
     format, t,
 };
-use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{
+    disclosure::SqlDisclosure,
+    presentation::section::{Section, markdown_text_block},
+};
 use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate};
 use serde_json::{Value, json};
 
@@ -577,8 +582,8 @@ impl Out {
         }
         println!();
         self.findings_published(report, Severity::Low);
-        if let Some(history) = report.section(culprit_core::reports::suspect_pages::SECTION_ID) {
-            println!("\n{}", observations::suspect_pages(history));
+        for section in report_sections(report) {
+            println!("\n{}", section.text());
         }
         if let Some(history) = &report.managed_instance_resources {
             println!("\n{}", observations::managed_instance_resources(history));
@@ -1050,7 +1055,8 @@ pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_
         "pool_settings": report.pool_settings.as_deref().map(observations::compact_pool_settings),
         "managed_instance_resources":report.managed_instance_resources.as_deref().map(observations::compact_managed_instance_resources),
         "performance_counters": report.performance_counters,
-        "suspect_pages": report.section(culprit_core::reports::suspect_pages::SECTION_ID).map(observations::compact_suspect_pages),
+        "sections": report.sections.as_ref().map(|sections| sections.iter().map(culprit_model::presentation::section::public_generic).collect::<Vec<_>>()),
+        "job_section": report.job_section.as_deref().map(culprit_model::presentation::section::public_jobs),
         "notes": s.notes,
         "next": report.findings.iter().take(3).map(|f| format!("culprit show {} '{}'", s.connection, f.id)).collect::<Vec<_>>(),
     })
@@ -1140,19 +1146,15 @@ pub(super) fn markdown_report(report: &Report) -> String {
         let counters = observations::performance_counter_populations(&report.performance_counters);
         out.push_str(&markdown_text_block(&counters));
     }
-    if let Some(history) = report.section(culprit_core::reports::suspect_pages::SECTION_ID) {
-        out.push_str("\n\n");
-        out.push_str(&markdown_text_block(&observations::suspect_pages(history)));
+    for section in report_sections(report) {
+        out.push('\n');
+        out.push_str(&section.markdown());
     }
     out
 }
 
-/// A source label may contain Markdown fences; the enclosing fence must remain longer than every source run.
-fn markdown_text_block(text: &str) -> String {
-    const MINIMUM_FENCE_WIDTH: usize = 3;
-    let source_fence_width = text.split(|character| character != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(MINIMUM_FENCE_WIDTH.max(source_fence_width + 1));
-    format!("{fence}text\n{text}\n{fence}\n")
+fn report_sections(report: &Report) -> impl Iterator<Item = Section<'_>> {
+    report.sections.iter().flatten().map(Section::Generic).chain(report.job_section.as_deref().map(Section::Jobs))
 }
 
 /// The engine as people know it: a MySQL connection whose last scan met MariaDB is MariaDB.

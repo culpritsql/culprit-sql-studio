@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 pub(crate) mod executions;
 mod shared;
 
-pub(crate) use shared::{bind_contribution, retained_section};
+pub(crate) use shared::bind_contribution;
+pub use shared::{published_section, retained_section};
 
 pub(crate) trait NativeSchedule {
     fn descriptor(&self, read_complete: bool) -> executions::JobsReadDescriptor<'_>;

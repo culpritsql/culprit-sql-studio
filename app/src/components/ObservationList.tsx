@@ -12,15 +12,15 @@ type ObservationReport<Entry> = {
   summary: string;
   limitations: string[];
   entries: Entry[];
-} & ({ source_state: SourceOutcome["state"] | null; source_reason: string | null } | { sources: SourceOutcome[] });
+} & ({ source_state: SourceOutcome["state"] | null; source_reason: string | null } | { sources: ReadSource[] });
 
 /** Shared presentation owns read qualification and paging; each native format owns its evidence renderer. */
 export function ObservationList<Entry>({ source, time, report, scope, renderEntry, collapseEntries = false, entriesLabel, children }: {
-  source: string;
+  source?: string;
   time?: ReactNode;
   report: ObservationReport<Entry>;
-  scope: string;
-  renderEntry: (entry: Entry) => ReactNode;
+  scope?: string;
+  renderEntry: (entry: Entry, index: number) => ReactNode;
   collapseEntries?: boolean;
   entriesLabel?: string;
   children?: ReactNode;
@@ -29,10 +29,10 @@ export function ObservationList<Entry>({ source, time, report, scope, renderEntr
   const lastPage = Math.max(0, Math.ceil(report.entries.length / PAGE_SIZE) - 1);
   const currentPage = Math.min(page, lastPage);
   const first = currentPage * PAGE_SIZE;
-  const sources = "sources" in report ? report.sources : [{ source, state: report.source_state, reason: report.source_reason == null ? null : { text: report.source_reason } }];
+  const sources = "sources" in report ? report.sources : [{ source: source ?? report.title, state: report.source_state, reason: report.source_reason == null ? null : { text: report.source_reason } }];
   const observations = <>
     <div className="operational-grid observation-grid">
-      {report.entries.slice(first, first + PAGE_SIZE).map(renderEntry)}
+      {report.entries.slice(first, first + PAGE_SIZE).map((entry, index) => renderEntry(entry, first + index))}
     </div>
     {report.entries.length > PAGE_SIZE && <div className="actions">
       <button type="button" className="btn" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t("ui.termination_history.previous")}</button>
@@ -42,8 +42,8 @@ export function ObservationList<Entry>({ source, time, report, scope, renderEntr
   </>;
   return <section className="operational-health observation-list" aria-label={report.title}>
     <h3>{report.title}</h3>
-    <p>{report.summary}</p>
-    <p className="muted">{source} · {scope}</p>
+    {report.summary && <p>{report.summary}</p>}
+    {source && <p className="muted">{source}{scope && <> · {scope}</>}</p>}
     {time != null && <p className="muted">{time}</p>}
     <ObservationReadQualifications sources={sources} />
     {children}

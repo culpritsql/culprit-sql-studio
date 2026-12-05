@@ -57,8 +57,8 @@ pub fn build_section(
         drop(section.body.values.splice(
             0..0,
             [
-                text("observed_from", LocalizedText::raw(""), observed_from.to_string()),
-                text("observed_until", LocalizedText::raw(""), observed_until.to_string()),
+                text("observed_from", message!("ui.jobs.execution.observed_from"), observed_from.to_string()),
+                text("observed_until", message!("ui.jobs.execution.observed_until"), observed_until.to_string()),
             ],
         ));
     }

@@ -12,7 +12,8 @@ fn report() -> Report {
 fn human_scan_section_keys(signature: &str, end: &str) -> BTreeSet<&'static str> {
     let (_, renderer) = include_str!("mod.rs").split_once(signature).expect("scan renderer");
     let (body, _) = renderer.split_once(end).expect("end of renderer");
-    body.lines()
+    let mut keys: BTreeSet<_> = body
+        .lines()
         .map(|line| line.split("//").next().unwrap())
         .flat_map(|line| line.split("observations::").skip(1))
         .map(|call| {
@@ -27,7 +28,11 @@ fn human_scan_section_keys(signature: &str, end: &str) -> BTreeSet<&'static str>
                 key => key,
             }
         })
-        .collect()
+        .collect();
+    if body.contains("report_sections(report)") {
+        keys.extend(["sections", "job_section"]);
+    }
+    keys
 }
 
 fn assert_section_keys(renderer: &str, expected: &BTreeSet<&str>, actual: BTreeSet<&str>) {
@@ -56,7 +61,8 @@ fn all_scan_renderers_cover_the_same_observation_sections() {
         "query_wait_fragments",
         "runtime_fragments",
         "source_acquisitions",
-        "suspect_pages",
+        "sections",
+        "job_section",
         "table_memory",
     ]);
     let report = report();
@@ -169,6 +175,8 @@ fn public_section_headers_withhold_the_original_database_address_and_preserve_th
     let admitted = culprit_workspace::resolve_report(&scan, &roster).unwrap();
     let published = disclosure::report(&admitted).unwrap();
     let output = serde_json::to_value(report_json(&published, None)).unwrap();
+    let golden: Value = serde_json::from_str(include_str!("../../tests/said/sections.json")).unwrap();
+    assert_eq!(json!({ "sections": output["sections"], "job_section": output["job_section"] }), golden);
     let original = serde_json::to_value(&scan).unwrap();
     for path in ["/sections/0", "/job_section"] {
         let mut expected = original.pointer(path).unwrap().clone();
@@ -233,7 +241,7 @@ fn markdown_scan_preserves_historical_counts_and_limits_as_bounded_text_without_
         let mut scan = report();
         scan.findings.clear();
         let history = suspect_history(case);
-        let expected = observations::suspect_pages(&history);
+        let expected = Section::Generic(&history).text();
         scan.sections = Some(vec![history.clone()]);
         let output = markdown_report(&scan);
         assert!(output.contains(&expected));

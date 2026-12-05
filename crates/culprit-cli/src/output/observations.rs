@@ -67,10 +67,6 @@ pub(crate) use change_capture::compact as compact_change_capture;
 mod change_feed;
 pub(crate) use change_feed::change_feed;
 mod database_properties;
-mod suspect_pages;
-#[cfg(test)]
-pub(crate) use suspect_pages::compact as compact_suspect_pages;
-pub(crate) use suspect_pages::suspect_pages;
 mod hyperscale_log_components;
 mod memory_clerks;
 mod tempdb_metadata_memory;
@@ -426,23 +422,17 @@ pub(crate) fn maintenance(report: &culprit_core::MaintenanceReport) -> String {
     )
 }
 
-pub(crate) fn jobs(report: &culprit_core::JobsReport) -> String {
-    let mut text = native_work_summary(
-        Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Multiple(&report.sources),
-            limitations: &report.limitations,
-        },
-        report.entries.iter().map(|entry| {
-            let row = &entry.row;
-            let words = &row.entry;
-            let mut details = vec![words.explanation.to_string()];
-            details.extend(native_metrics(&row.metrics));
-            details.extend(words.investigation.iter().chain(&words.verification).map(ToString::to_string));
-            (words.title.text(), details)
-        }),
-    );
+pub(crate) fn archived_jobs(analysis: &culprit_core::collected_resource_analysis::CollectedJobsAnalysis) -> String {
+    archived_jobs_section(&analysis.section, &analysis.report)
+}
+
+fn archived_jobs_section(
+    section: &culprit_model::JobsSection<culprit_model::JobEntryRow>,
+    report: &culprit_core::JobsReport,
+) -> String {
+    use culprit_model::presentation::section::Section;
+
+    let mut text = Section::Jobs(section).text();
     text.push('\n');
     text.push_str(&t!(
         "view.mssql_agent_jobs.cli.bounds",
@@ -454,12 +444,8 @@ pub(crate) fn jobs(report: &culprit_core::JobsReport) -> String {
         "view.mssql_agent_jobs.cli.counts",
         native = format::digits(report.native_rows.to_string()),
         observed = format::digits(report.observed_rows.to_string()),
-        presented = format::digits(report.entries.len().min(super::BRIEF_FINDING_LIMIT).to_string())
+        presented = format::digits(section.rows.len().to_string())
     ));
-    for limitation in report.limitations.iter().skip(1) {
-        text.push('\n');
-        text.push_str(limitation);
-    }
     text
 }
 

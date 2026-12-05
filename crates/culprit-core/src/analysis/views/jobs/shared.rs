@@ -16,19 +16,7 @@ pub(crate) fn bind_contribution(
     report: Option<&JobsReport>,
     contributions: &mut Contributions,
 ) -> Result<()> {
-    let snapshot = source.wire();
-    let projected = if let Some(declaration) = crate::native_spec(source.engine()).jobs_declaration() {
-        let origin = SectionProvenance {
-            engine: source.engine().id(),
-            scan_id: Some(snapshot.id.clone()),
-            database: snapshot.identity.clone(),
-            taken_at: UtcInstant::parse(&snapshot.taken_at)?,
-        };
-        let outcomes = report.map_or(snapshot.sources.as_slice(), |report| report.sources.as_slice());
-        declaration.project(origin, outcomes, report.map(public_content))?
-    } else {
-        None
-    };
+    let projected = project_snapshot(source, report)?;
     // The acquired native read or recorded outcome is the authority for row, namespace and clock qualification.
     if contributions.jobs.as_ref().is_some_and(|supplied| Some(supplied) != projected.as_ref()) {
         return Err(EngineRefusal::InvalidSource.into());
@@ -40,8 +28,35 @@ pub(crate) fn bind_contribution(
     Ok(())
 }
 
+/// A saved waits report can be supplied by a caller. Publish only the rows re-established
+/// from its admitted original, through the same declaration as scan and retained analysis.
+pub fn published_section(source: ResolvedSnapshot<'_>) -> Result<Option<JobsSection<JobEntryRow>>> {
+    let report =
+        super::explain_snapshot(source.wire(), crate::EngineAccess::admitted(source.engine()), source.roster())?;
+    project_snapshot(source, report.as_ref())
+}
+
+fn project_snapshot(
+    source: ResolvedSnapshot<'_>,
+    report: Option<&JobsReport>,
+) -> Result<Option<JobsSection<JobEntryRow>>> {
+    let snapshot = source.wire();
+    if let Some(declaration) = crate::native_spec(source.engine()).jobs_declaration() {
+        let origin = SectionProvenance {
+            engine: source.engine().id(),
+            scan_id: Some(snapshot.id.clone()),
+            database: snapshot.identity.clone(),
+            taken_at: UtcInstant::parse(&snapshot.taken_at)?,
+        };
+        let outcomes = report.map_or(snapshot.sources.as_slice(), |report| report.sources.as_slice());
+        declaration.project(origin, outcomes, report.map(public_content))
+    } else {
+        Ok(None)
+    }
+}
+
 /// The authenticated archive has its own acquisition and never borrows a current scan's namespace or clock.
-pub(crate) fn retained_section(owner: Engine, report: &JobsReport) -> Result<JobsSection<JobEntryRow>> {
+pub fn retained_section(owner: Engine, report: &JobsReport) -> Result<JobsSection<JobEntryRow>> {
     let context = &report.context;
     let declaration = crate::native_spec(owner).jobs_declaration().ok_or(EngineRefusal::InvalidSource)?;
     let origin = SectionProvenance {
