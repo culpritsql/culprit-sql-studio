@@ -76,7 +76,7 @@ async fn suspect_page_states_return_the_admitted_original_through_adx() {
         );
         assert_eq!(replay.captured_references().unwrap().len(), points);
         assert!(replay.read_complete, "{case:?}");
-        let section = culprit_core::reports::suspect_pages::from_captured(&replay).unwrap();
+        let section = culprit_core::retained_synthesis::collected_resources::suspect_pages(&capture).unwrap().report;
         case.assert_public_section(&serde_json::to_value(section).unwrap(), true);
         assert_eq!(capture.metrics().proof_bytes, proofs);
         assert_eq!(capture.metrics().pages, points as u32);
@@ -143,6 +143,8 @@ fn assert_physical_contract(fixture: &Fixture, capture: &EvidenceCapture) {
         assert_eq!(row["Dataset"], "mssql.suspect-pages");
         assert_eq!(row["NativeSource"], "suspect_pages");
         assert_eq!(row["FactKind"], "mssql:suspect-page-history");
+        assert_eq!(row["FormatVersion"], json!(93));
+        assert_eq!(row["RepresentationVersion"], json!(5));
         assert_eq!(row["RowOrdinal"], json!(1));
         assert_eq!(row["NativePayloadDigest"], batch.rows[0].payload_digest);
         let TelemetryRecord::Operational(record) = &capture.records()[0].row().record else {
@@ -156,6 +158,36 @@ fn assert_physical_contract(fixture: &Fixture, capture: &EvidenceCapture) {
     } else {
         assert!(fixture.rows.is_empty(), "the native history is a singleton aggregate");
         assert_eq!(capture.metrics().response_bytes, response_bytes as u64);
+    }
+}
+
+#[tokio::test]
+async fn suspect_pages_with_an_unrecognized_preparation_header_refuses_before_adx_query() {
+    let fixture = active_fixture().await;
+    let (source, rows) = test_support::suspect_page_history_evidence(test_support::SuspectPageHistoryCase::Active);
+    let recovery = Recovery::capture("adx:test", &"1".repeat(64), source, rows, 50_000);
+    let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
+    let error = fixture.reader().read_capture(&range, FAMILY, one_row_budget(), None).await.unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+    assert_requests_consumed(&fixture, 0);
+    assert_eq!(recovery.object_reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn suspect_pages_prepared_row_refuses_an_unsupported_header_before_native_details() {
+    let fixture = active_fixture().await;
+    let [point] = fixture.rows.as_slice() else { panic!("one encoded point") };
+    let schema = fixture.catalog.get(OPERATIONS).unwrap();
+    let values = schema.logical_values(point).unwrap();
+    let [batch] = fixture.range.manifest().batches.as_slice() else { panic!("one operational batch") };
+    for (column, old) in [("FormatVersion", 92), ("RepresentationVersion", 4)] {
+        let mut obsolete = values.clone();
+        obsolete.insert(column.into(), json!(old));
+        obsolete.insert("Details".into(), json!({}));
+        let error = decode_fixture_record(&fixture.range, OPERATIONS, &obsolete, &batch.rows[0])
+            .err()
+            .expect("an unsupported header must refuse before interpreting details");
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
     }
 }
 
@@ -294,7 +326,8 @@ async fn missing_suspect_page_receipts_and_rows_never_establish_a_measured_zero(
             assert!(!operational.read_complete);
             assert!(operational.captured_references().unwrap().is_empty());
             assert_eq!(operational.source_coverage("suspect_pages").unwrap().records, 1);
-            let section = culprit_core::reports::suspect_pages::from_captured(&operational).unwrap();
+            let section =
+                culprit_core::retained_synthesis::collected_resources::suspect_pages(&capture).unwrap().report;
             test_support::SuspectPageHistoryCase::Active
                 .assert_public_section(&serde_json::to_value(section).unwrap(), false);
         }

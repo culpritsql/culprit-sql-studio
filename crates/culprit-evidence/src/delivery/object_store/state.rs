@@ -81,10 +81,10 @@ impl Root {
         })
     }
     pub fn validate(&self, contract: &Contract) -> Result<()> {
+        self.contract.validate()?;
         if &self.contract != contract {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error(), "evidence.committed_root.contract"));
         }
-        self.contract.validate()?;
         self.diagnostic_heads.validate()?;
         self.original_groups.validate()?;
         self.pending.validate()?;

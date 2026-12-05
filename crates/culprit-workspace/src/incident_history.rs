@@ -68,7 +68,7 @@ pub fn import_reader(reader: impl Read, operation: &OperationHandle) -> Result<I
             return Err(capacity());
         }
         // No serde or I/O error includes a private line, path, raw value or credential in the public error.
-        let row: ExportedRecord = serde_json::from_slice(&line).map_err(|_| invalid())?;
+        let row = ExportedRecord::decode_current(&line).map_err(|_| invalid())?;
         validate_imported(&row)?;
         records.push(row);
     }
@@ -85,9 +85,7 @@ pub fn import_reader(reader: impl Read, operation: &OperationHandle) -> Result<I
 }
 
 fn validate_imported(row: &ExportedRecord) -> Result<()> {
-    if row.format_version != EXPORT_FORMAT_VERSION
-        || row.representation_version != REPRESENTATION_VERSION
-        || !row.capture.is_valid()
+    if !row.capture.is_valid()
         || row.batch_id != batch_id(&row.capture.observation_id, TelemetryStream::OperationalSamples)?
         || !row.record_id.as_deref().is_some_and(valid_digest)
         || !row.record.is_valid()

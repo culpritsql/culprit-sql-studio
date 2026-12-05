@@ -16,7 +16,7 @@ use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use state::*;
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
@@ -84,10 +84,20 @@ impl<D: RangeDomain> TypedRecoveryReader<D> {
         if digest(&bytes) != index.manifest_digest {
             return Err(locate_error!(integrity(), "evidence.committed_manifest.digest"));
         }
+        #[derive(Deserialize)]
+        struct ManifestHeader {
+            contract: Contract,
+        }
+        let header: ManifestHeader = serde_json::from_slice(&bytes)
+            .map_err(|_| locate_error!(integrity(), "evidence.committed_manifest.header_json"))?;
+        header.contract.validate()?;
+        if header.contract != self.contract {
+            return Err(locate_error!(integrity(), "evidence.committed_manifest.contract"));
+        }
         let manifest: RangeManifest<D> = serde_json::from_slice(&bytes)
             .map_err(|_| locate_error!(integrity(), "evidence.committed_manifest.json"))?;
         manifest.validate()?;
-        if manifest.contract != self.contract || manifest.range_id != index.range_id {
+        if manifest.range_id != index.range_id {
             return Err(locate_error!(integrity(), "evidence.committed_manifest.binding"));
         }
         Ok(manifest)

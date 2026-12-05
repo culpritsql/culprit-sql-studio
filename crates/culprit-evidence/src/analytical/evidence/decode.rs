@@ -3,8 +3,10 @@ use crate::delivery::{evidence::RowReceipt, recovery::CommittedRange};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_protocol::TelemetryStream;
-use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, ExportedRecord};
+use culprit_protocol::{
+    DecodedProjection as Decoded, EXPORT_FORMAT_VERSION, EvidenceGapReason, ExportedRecord, REPRESENTATION_VERSION,
+    TelemetryStream,
+};
 use serde_json::{Map, Value};
 
 #[doc(hidden)]
@@ -22,6 +24,11 @@ pub fn record<D: EvidenceDomain>(
         || text(values, "NativePayloadDigest")? != expected.payload_digest
     {
         return Err(locate_error!(invalid()));
+    }
+    if values.get("FormatVersion").and_then(Value::as_u64) != Some(u64::from(EXPORT_FORMAT_VERSION))
+        || values.get("RepresentationVersion").and_then(Value::as_u64) != Some(u64::from(REPRESENTATION_VERSION))
+    {
+        return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.projected_record.versions"));
     }
     let record = match D::decode(&range.manifest().source, stream, values)? {
         Decoded::Record(record) => *record,

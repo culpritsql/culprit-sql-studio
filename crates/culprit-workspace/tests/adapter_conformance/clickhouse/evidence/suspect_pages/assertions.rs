@@ -15,7 +15,7 @@ use culprit_store_clickhouse::catalog::SchemaCatalog;
 pub(super) use test_support::SuspectPageHistoryCase as Case;
 pub(super) const STREAM: TelemetryStream = TelemetryStream::OperationalSamples;
 pub(super) const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
-const ACQUIRED_AT: &str = "2020-01-01T12:00:00.500000001Z";
+pub(super) const ACQUIRED_AT: &str = "2020-01-01T12:00:00.500000001Z";
 pub(super) const ACTIVE_RETAINED_ROWS: &str = "9007199254740993";
 
 pub(super) fn budget() -> EvidenceReadBudget {
@@ -24,15 +24,14 @@ pub(super) fn budget() -> EvidenceReadBudget {
 
 pub(super) fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, mut records) = test_support::suspect_page_history_evidence(case);
-    if let Some(TelemetryRecord::Operational(row)) = records.first_mut() {
+    if case == Case::Active {
+        let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else {
+            panic!("expected one retained history point");
+        };
         let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPagesSample(point))) = &mut row.body else {
             panic!("expected a retained history point");
         };
-        point.observed_at = culprit_model::UtcInstant::parse(ACQUIRED_AT).unwrap();
-        if case == Case::Active {
-            point.row.retained_rows = culprit_model::Counter::parse(ACTIVE_RETAINED_ROWS).unwrap();
-        }
-        row.key = point.key().unwrap();
+        point.row.retained_rows = culprit_model::Counter::parse(ACTIVE_RETAINED_ROWS).unwrap();
     }
     (source, records)
 }
