@@ -9,7 +9,12 @@ impl DiagnosticEpisode {
             .iter()
             .filter(|stage| stage.needs_admission() && self.owes_source_read(stage))
             .collect::<Vec<_>>();
-        mssql::order_execution_questions(&mut stages);
+        for from in 1..stages.len() {
+            let Some(sibling) = stages[from].focus.question.admit_before() else { continue };
+            if let Some(before) = stages[..from].iter().position(|stage| stage.focus.question == sibling) {
+                stages[before..=from].rotate_right(1);
+            }
+        }
         stages
     }
 }

@@ -123,6 +123,12 @@ impl SourceReadQuestion {
     pub fn requires_live_episode(self) -> bool {
         self.definition().needs_live_episode
     }
+    pub(super) fn admit_before(self) -> Option<Self> {
+        match self {
+            Self::Mssql(question) => question.admit_before().map(Self::Mssql),
+            _ => None,
+        }
+    }
     pub fn recorded_prompt(self) -> Option<String> {
         self.definition().prompt.map(|render| render())
     }

@@ -36,18 +36,3 @@ impl DiagnosticEpisode {
             .then_some(SourceReadContextReuse { question: profile.focus.question, reference: &answer.observation })
     }
 }
-
-pub(in crate::telemetry::source_read) fn order_execution_questions(stages: &mut Vec<&SourceReadStage>) {
-    let retained = stages
-        .iter()
-        .position(|stage| stage.focus.question == SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext));
-    let profile = stages
-        .iter()
-        .position(|stage| stage.focus.question == SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile));
-    if let (Some(retained), Some(profile)) = (retained, profile)
-        && profile > retained
-    {
-        let selected = stages.remove(profile);
-        stages.insert(retained, selected);
-    }
-}

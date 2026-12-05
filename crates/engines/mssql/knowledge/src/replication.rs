@@ -238,6 +238,17 @@ pub fn geo_conditions(state: Option<u8>) -> Vec<culprit_check_kit::replication::
     if state == Some(4) { vec![ReplicationCondition::MovementSuspended] } else { Vec::new() }
 }
 
+pub fn movement_suspended_title(replica: &str, reason: Option<&str>) -> String {
+    match reason {
+        Some(reason) => culprit_model::t!("incident.native.ag.reason", replica = replica, reason = reason),
+        None => culprit_model::t!("incident.native.ag.suspended", replica = replica),
+    }
+}
+
+pub fn movement_suspended_guidance() -> String {
+    culprit_model::t!("incident.native.ag.next")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

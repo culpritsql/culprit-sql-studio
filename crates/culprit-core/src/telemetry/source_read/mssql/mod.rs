@@ -54,7 +54,6 @@ mod prerequisite;
 pub use prerequisite::MssqlPrerequisite;
 
 mod preference;
-pub(super) use preference::order_execution_questions;
 
 pub(super) fn primary_source_question(signal: &DiagnosticSignal) -> Option<MssqlQuestion> {
     match signal {
