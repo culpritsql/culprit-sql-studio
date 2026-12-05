@@ -2858,7 +2858,6 @@
   "view.storage.yes": "Yes",
   "view.suspect_pages.active": "Entries still marked with an error",
   "view.suspect_pages.database": "Database selected for this read",
-  "view.suspect_pages.details": "Recorded history details",
   "view.suspect_pages.invalid": "The retained page-history evidence could not be validated.",
   "view.suspect_pages.last_active_time": "Latest native update for status 1–3 (offset unknown)",
   "view.suspect_pages.limit.capacity": "The table retains at most 1,000 rows across the instance; when full, it stops recording new rows.",

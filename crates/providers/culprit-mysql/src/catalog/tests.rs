@@ -204,6 +204,31 @@ async fn a_plain_catalog_needs_no_dictionary_round_trip() {
 }
 
 #[tokio::test]
+async fn a_unicode_schema_preserves_plain_statistics_with_or_without_partitioned_tables() {
+    let mut probe = crate::probe::fixture(Flavor::Mysql, true);
+    probe.database = "café".into();
+    for partitioned in [false, true] {
+        let mut rows = vec![leaf("orders", None, None, "orders")];
+        if partitioned {
+            rows.push(leaf("events", Some("East"), None, "events"));
+        }
+        let rows = rows
+            .into_iter()
+            .map(|row| row.with_fields(&[("stats_schema", Value::from(probe.database.as_str()))]))
+            .collect();
+        let mut read = Read::with(vec![Ok(rows)]);
+        let (schema, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+        assert_eq!(schema, probe.database);
+        assert_eq!(read.queries.len(), 1);
+        assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
+        assert_eq!(keys.unpartitioned_table("orders"), Some("orders"));
+        keys.record("orders", "PRIMARY", Some(3));
+        assert_eq!(keys.bytes("orders", "PRIMARY", 4096), Some(3 * 4096));
+        assert_eq!(keys.bytes("events", "PRIMARY", 4096), None);
+    }
+}
+
+#[tokio::test]
 async fn dictionary_uses_the_physical_namespace_but_statistics_use_the_decoded_schema() {
     let mut probe = crate::probe::fixture(Flavor::Mariadb, true);
     probe.database = "Case-Shop".into();

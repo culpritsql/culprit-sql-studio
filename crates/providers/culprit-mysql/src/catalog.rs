@@ -309,8 +309,9 @@ async fn innodb_keys(conn: &mut impl QueryRead, probe: &Probe) -> Result<Option<
         });
     }
     let Some(schema) = schema else { return Ok(None) };
-    let Some(path) = innodb_schema_path(&schema) else { return Ok(None) };
-    let dictionary = if leaves.iter().any(InnoDbLeaf::needs_dictionary) {
+    let dictionary = if leaves.iter().any(InnoDbLeaf::needs_dictionary)
+        && let Some(path) = innodb_schema_path(&schema)
+    {
         read_innodb_dictionary(conn, probe, &path).await.ok().filter(|dictionary| dictionary.covers(&leaves))
     } else {
         None
