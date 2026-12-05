@@ -72,6 +72,7 @@ pub mod native_logs;
 #[cfg(feature = "notify")]
 pub mod notify;
 mod operation;
+pub mod presentation;
 mod private_fs;
 mod process;
 mod program;
@@ -88,7 +89,6 @@ pub mod reports;
 pub mod saved;
 mod scan;
 pub mod secrets;
-pub mod section_presentation;
 mod share;
 mod source_operation;
 pub use culprit_protocol::{
@@ -99,7 +99,6 @@ mod ssh;
 pub mod store;
 pub mod trends;
 mod types;
-pub mod waits_presentation;
 
 use std::sync::Arc;
 

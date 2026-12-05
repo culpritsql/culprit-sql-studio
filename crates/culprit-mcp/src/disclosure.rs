@@ -23,29 +23,6 @@ pub(super) fn unproven_fix_sql(sql: Option<&str>, policy: SqlDisclosure) -> Opti
     sql.filter(|_| policy.allows_original())
 }
 
-fn finding(source: &Finding, policy: SqlDisclosure) -> Finding {
-    let mut finding = source.clone();
-    finding.title = policy.opaque(&finding.title).into();
-    finding.summary = policy.opaque(&finding.summary).into();
-    finding.impact.label = policy.opaque(&finding.impact.label).into();
-    for metric in &mut finding.metrics {
-        metric.label = policy.opaque(&metric.label).into();
-        mask_optional_text(&mut metric.text, policy);
-    }
-    for query in &mut finding.queries {
-        mask_optional_text(&mut query.note, policy);
-    }
-    if let Some(fix) = &mut finding.fix {
-        fix.summary = policy.opaque(&fix.summary).into();
-        fix.sql = unproven_fix_sql(fix.sql.as_deref(), policy).map(str::to_owned);
-        mask_optional_text(&mut fix.cost, policy);
-    }
-    for text in finding.base.verify.iter_mut().chain(&mut finding.base.caveats) {
-        *text = policy.opaque(text).into();
-    }
-    finding
-}
-
 fn mask_optional_text(text: &mut Option<String>, policy: SqlDisclosure) {
     if let Some(value) = text {
         *value = policy.opaque(value).into();
@@ -146,7 +123,9 @@ pub(super) fn finding_markdown(
         return culprit_workspace::export::finding_markdown_in(report, original, &options);
     }
 
-    let finding = finding(original, policy);
+    let mut finding = original.clone();
+    use culprit_workspace::presentation::findings::{self, FixSql};
+    findings::project(&mut finding, policy, FixSql::Unproven);
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", text(&finding.title));
     let severity = match finding.severity {

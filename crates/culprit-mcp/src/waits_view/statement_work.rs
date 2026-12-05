@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 
 pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
-    let read = match culprit_workspace::waits_presentation::statement_work(report) {
+    let read = match culprit_workspace::presentation::waits::statement_work(report) {
         Ok(Some(read)) => read,
         Ok(None) => return Ok(()),
         Err(reason) => {

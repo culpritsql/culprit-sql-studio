@@ -10,7 +10,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
     if let Some(originals) = &report.numa_nodes {
         response["numa_nodes"] = json!(originals.iter().map(value).collect::<Vec<_>>());
     }
-    match culprit_workspace::waits_presentation::instance_resources(report) {
+    match culprit_workspace::presentation::waits::instance_resources(report) {
         Ok(Some(view)) => response["instance_resources"] = value(view),
         Ok(None) => {}
         Err(reason) => response["instance_resources"] = json!({"available": false, "reason": reason}),

@@ -10,8 +10,8 @@ use culprit_core::{
 };
 use culprit_workspace::{
     Workspace,
-    section_presentation::ReportSections,
-    waits_presentation::{self, WaitDetail},
+    presentation::sections::ReportSections,
+    presentation::waits::{self as wait_sections, WaitDetail},
 };
 use serde_json::json;
 
@@ -99,7 +99,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
             if let Some(history) = culprit_core::facts::yugabyte::termination_history(snapshot) {
                 value["terminations"] = json!(history);
             }
-            for detail in waits_presentation::details(admitted) {
+            for detail in wait_sections::details(admitted) {
                 value[detail.key()] = match detail {
                     WaitDetail::Compilation(view) => json!(view),
                     WaitDetail::CompilerAdmission(view) => json!(view),
@@ -108,32 +108,32 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
                     WaitDetail::Cleanup(view) => json!(view),
                 };
             }
-            match waits_presentation::connection_outcomes(report) {
+            match wait_sections::connection_outcomes(report) {
                 Ok(Some(view)) => value["connection_outcomes"] = json!(view),
                 Ok(None) => {}
                 Err(reason) => value["connection_outcomes_unavailable"] = json!(reason),
             }
-            match waits_presentation::wait_counters(report) {
+            match wait_sections::wait_counters(report) {
                 Ok(Some(view)) => value["wait_counters"] = json!(view),
                 Ok(None) => {}
                 Err(reason) => value["wait_counters_unavailable"] = json!(reason),
             }
-            match waits_presentation::performance_counters(report) {
+            match wait_sections::performance_counters(report) {
                 Ok(Some(views)) => value["performance_counters"] = json!(views),
                 Ok(None) => {}
                 Err(reason) => value["performance_counters_unavailable"] = json!(reason),
             }
-            match waits_presentation::instance_resources(report) {
+            match wait_sections::instance_resources(report) {
                 Ok(Some(view)) => value["instance_resources"] = json!(view),
                 Ok(None) => {}
                 Err(reason) => value["instance_resources"] = json!({ "available": false, "reason": reason }),
             }
-            match waits_presentation::completed_spills(report) {
+            match wait_sections::completed_spills(report) {
                 Ok(Some(view)) => value["completed_spills"] = json!(view),
                 Ok(None) => {}
                 Err(gap) => value["completed_spills_unavailable"] = json!({ "reason": gap.reason }),
             }
-            match waits_presentation::statement_work(report) {
+            match wait_sections::statement_work(report) {
                 Ok(Some(read)) => value["statement_work"] = json!(read.view),
                 Ok(None) => {}
                 Err(reason) => value["statement_work_unavailable"] = json!(reason),
