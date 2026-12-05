@@ -15,6 +15,15 @@ fn size(table: &str, name: &str, pages: u64) -> Rec {
     Rec::from_values(vec![("t", table.into()), ("i", name.into()), ("pages", pages.into())])
 }
 
+fn leaf(table: &str, engine: &str, part: Option<&str>, subpart: Option<&str>) -> Rec {
+    Rec::from_values(vec![
+        ("name", table.into()),
+        ("engine", engine.into()),
+        ("part", part.into()),
+        ("subpart", subpart.into()),
+    ])
+}
+
 fn usage(table: &str, name: &str, reads: u64, writes: u64) -> Rec {
     Rec::from_values(vec![
         ("t", table.into()),
@@ -33,15 +42,26 @@ async fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions
             index("orders", "PRIMARY"),
             index("orders", "secondary"),
             index("ORDERS", "PRIMARY"),
+            index("events", "PRIMARY"),
+            index("events", "secondary"),
         ]),
-        Ok(vec![Rec::from_values(vec![("name", "Orders".into()), ("engine", "InnoDB".into())])]),
+        Ok(vec![
+            leaf("Orders", "InnoDB", None, None),
+            leaf("orders", "InnoDB", Some("east"), None),
+            leaf("orders", "InnoDB", Some("west"), None),
+            leaf("ORDERS", "InnoDB", None, None),
+            leaf("events", "InnoDB", Some("active"), Some("detail")),
+        ]),
         Ok(vec![Rec::from_values(vec![("page", 4096u64.into())])]),
         Ok(vec![
             size("Orders", "PRIMARY", 2),
             size("orders#P#east", "primary", 3),
             size("orders#P#west", "PRIMARY", 5),
-            size("orders", "secondary", 1),
-            size("orders", "secondary", 1),
+            size("orders#P#east", "secondary", 1), // west has no measurement.
+            size("ORDERS#p#undeclared", "PRIMARY", 7),
+            size("events#p#active#sp#detail", "PRIMARY", 0),
+            size("events#P#active#SP#detail", "secondary", 1),
+            size("events#P#active#SP#detail", "secondary", 1),
         ]),
         Ok(vec![
             usage("Orders", "primary", 12, 4),
@@ -52,15 +72,17 @@ async fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions
     ]);
     let (observed, note) = indexes(&mut read, "shop", &probe).await.unwrap();
     assert!(note.is_none());
-    assert_eq!(observed.len(), 4);
+    assert_eq!(observed.len(), 6);
     let metrics = |table, name| {
         let index = observed.iter().find(|index| index.table == table && index.name == name).unwrap();
         (index.size_bytes, index.reads, index.writes, index.is_clustered)
     };
     assert_eq!(metrics("Orders", "PRIMARY"), (Some(8192.0), Some(12.0), Some(4.0), true));
-    assert_eq!(metrics("orders", "PRIMARY"), (Some(32768.0), Some(0.0), Some(3.0), false));
+    assert_eq!(metrics("orders", "PRIMARY"), (Some(32768.0), Some(0.0), Some(3.0), true));
     assert_eq!(metrics("orders", "secondary"), (None, None, None, false));
-    assert_eq!(metrics("ORDERS", "PRIMARY"), (None, None, None, false));
+    assert_eq!(metrics("ORDERS", "PRIMARY"), (None, None, None, true));
+    assert_eq!(metrics("events", "PRIMARY"), (Some(0.0), None, None, true));
+    assert_eq!(metrics("events", "secondary"), (None, None, None, false));
     assert!(read.replies.is_empty());
 }
 
