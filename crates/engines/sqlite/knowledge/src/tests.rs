@@ -176,3 +176,14 @@ fn file_checks_grade_large_supported_measurements_and_dated_failures() {
     let unknown = checks::LogFailure { last_at: None, ..failure };
     assert_eq!(checks::decide_logged_error(&unknown, &at, 60, false).unwrap().verdict().0, Severity::Low);
 }
+#[test]
+fn replay_keeps_empty_wal_distinct_from_the_other_operational_gauges() {
+    let zero = culprit_model::Counter::new(0);
+    let wal = crate::selected::retained_wal("wal-file", "wal-file-bytes", "wal-file", "bytes", zero).unwrap();
+    assert_eq!(wal.wal_bytes, Some(0.0));
+    assert!(wal.before.is_none());
+    assert!(
+        crate::selected::retained_wal("page_count", "page_count", "sqlite-file-metadata", "page_count", zero).is_none()
+    );
+    assert!(crate::selected::retained_wal("wal-file", "wal-file-bytes", "wal-file", "count", zero).is_none());
+}

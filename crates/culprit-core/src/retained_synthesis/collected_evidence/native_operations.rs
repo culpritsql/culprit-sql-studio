@@ -64,8 +64,11 @@ pub(crate) struct CaptureRegistration {
     pub(crate) plain_records: bool,
 }
 
-static BUILTIN_READS: &[CaptureRegistration] =
-    &[crate::engines::CLICKHOUSE_OPERATIONAL_READ, crate::engines::sqlite::SQLITE_FILE_READ];
+static BUILTIN_READS: &[CaptureRegistration] = &[
+    crate::engines::CLICKHOUSE_OPERATIONAL_READ,
+    crate::engines::sqlite::SQLITE_WAL_READ,
+    crate::engines::sqlite::SQLITE_FILE_READ,
+];
 
 fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
     let dataset = source

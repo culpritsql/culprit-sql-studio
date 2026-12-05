@@ -19,6 +19,13 @@ pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
     plain_records: true,
 };
 
+pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
+    claims: selected::claims_operational,
+    projection: Some(&selected::WalProjection),
+    setting: None,
+    ..SQLITE_FILE_READ
+};
+
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     columns: culprit_sqlite_knowledge::catalog::EDITOR_COLUMNS,
     databases: culprit_sqlite_knowledge::catalog::EDITOR_DATABASES,

@@ -297,11 +297,23 @@ def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
             workspace.reject_dependencies(package, features, {"culprit-core"})
 
 
+def verify_sqlite_knowledge_manifests(workspace, knowledge_rules):
+    _, package, allowed, _ = next(rule for rule in knowledge_rules if rule[0] == "sqlite")
+    allowed = allowed | {package} | FOUNDATION_LAYERS[MODEL_PACKAGE]
+    for features in ((), ("default",), workspace.all_features(package)):
+        closure = workspace.closure(features, package=package)
+        forbidden = set(closure) & KNOWLEDGE_IO
+        forbidden |= {name for name in closure if name.startswith("culprit-") and name not in allowed}
+        if forbidden:
+            raise RuntimeError(f"{package} {features}: forbidden manifest dependencies {', '.join(sorted(forbidden))}")
+
+
 def verify_final_graphs(root=ROOT):
     knowledge_rules = list(final_knowledge_rules(root))
     workspace_guard = runpy.run_path(str(root / "dev/warehouse-read-boundary.py"))
     workspace = workspace_guard["Workspace"](root)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
+    verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(workspace_guard, workspace)
     for package in sorted(FINAL_ROOTS):
         for features, target in FINAL_SELECTIONS:
@@ -1019,7 +1031,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 112
+CORE_HELPER_CALL_CEILING = 111
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 2
 CLI_DIRECT_STORE_CEILING = 0
@@ -2674,7 +2686,10 @@ def verify_clickhouse_read_ownership(root, rust):
                     raise RuntimeError(location(path.relative_to(root), code, literal.start(),
                                                 "ClickHouse read SQL belongs to its Knowledge declaration"))
         clickhouse_safety_inputs.verify(root)
+    verify_registered_capture_host(root, rust, "ClickHouse", r"click_?house")
 
+
+def verify_registered_capture_host(root, rust, engine, spelling):
     route = root / "crates/culprit-workspace/src/native_capture.rs"
     if route.is_file():
         code = rust.read(route).code
@@ -2682,9 +2697,37 @@ def verify_clickhouse_read_ownership(root, rust):
         syntax = mask_tokens(code, literals=True)
         conditions = [(attr.start(), after_balanced(syntax, attr.end(), BRACKETS, "["))
                       for attr in ATTR.finditer(syntax) if re.match(r"\s*cfg\s*\(", syntax[attr.end():])]
-        if match := re.search(r"click_?house", blank_ranges(code, conditions), re.IGNORECASE):
+        if match := re.search(spelling, blank_ranges(code, conditions), re.IGNORECASE):
             raise RuntimeError(location(route.relative_to(root), code, match.start(),
-                                        "ClickHouse capture selection belongs to the registered read"))
+                                        f"{engine} capture selection belongs to the registered read"))
+
+
+SQLITE_READ = re.compile(
+    r"^(?:\s|/\*.*?\*/|--[^\n]*\n)*(?:SELECT|WITH|EXPLAIN|PRAGMA)\s",
+    re.IGNORECASE | re.DOTALL,
+)
+SQLITE_SESSION_SETUP = {"/* culprit */ PRAGMA query_only=1", "/* culprit */ PRAGMA trusted_schema=OFF"}
+
+
+def verify_sqlite_read_ownership(root, rust):
+    provider = root / "crates/providers/culprit-sqlite"
+    if (provider / "src/lib.rs").is_file():
+        for path, code in rust.under(provider):
+            relative = path.relative_to(root)
+            syntax = mask_tokens(code, literals=True)
+            if match := re.search(r"\bSnapshotDraft\b|\bSnapshotAcquisition\s*::\s*from_snapshot\b", syntax):
+                raise RuntimeError(location(relative, code, match.start(),
+                                            "SQLite scan must return its declared acquisition"))
+            for literal in RUST_TOKENS.finditer(code):
+                if not literal[0].startswith(('"', "r")):
+                    continue
+                value = rust_ascii_string(literal[0])
+                if value.endswith(".sql") or SQLITE_READ.search(value):
+                    if path == provider / "src/read.rs" and value in SQLITE_SESSION_SETUP:
+                        continue
+                    raise RuntimeError(location(relative, code, literal.start(),
+                                                "SQLite read SQL belongs to its Knowledge declaration"))
+    verify_registered_capture_host(root, rust, "SQLite", r"sqlite")
 
 
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
@@ -3175,6 +3218,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_dataset_owners(root, rust)
     verify_declared_source_descriptors(root, rust)
     verify_clickhouse_read_ownership(root, rust)
+    verify_sqlite_read_ownership(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)
@@ -3503,6 +3547,7 @@ def verify_source_only():
     knowledge_rules = list(final_knowledge_rules(ROOT))
     workspace = guard["Workspace"](ROOT)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
+    verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(guard, workspace)
     verify_final_source(ROOT, RustSources(ROOT, strict=True), knowledge_rules)
     subprocess.run([sys.executable, "-B", WAREHOUSE_GUARD], cwd=ROOT, check=True)

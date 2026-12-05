@@ -22,7 +22,12 @@ const LARGE_TABLE_ROWS: f64 = 10_000.0;
 const WAL_BYTES_AT_LEAST: f64 = 64.0 * 1024.0 * 1024.0;
 const WAL_GROWTH_AT_LEAST: f64 = 16.0 * 1024.0 * 1024.0;
 
-pub const CHECKS: &[&str] = &["config", "logged-errors", "sqlite-wal"];
+const WAL_CHECK: &str = "sqlite-wal";
+pub const CHECKS: &[&str] = &["config", "logged-errors", WAL_CHECK];
+
+pub fn supports_wal_finding(check: &CheckId) -> bool {
+    check.as_str() == WAL_CHECK
+}
 
 fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
     Subject { kind, name: name.into() }

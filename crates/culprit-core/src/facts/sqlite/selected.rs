@@ -143,6 +143,14 @@ pub(crate) fn claims(key: &MeaningKey) -> Result<bool> {
     Ok(true)
 }
 
+pub(crate) fn claims_operational(key: &MeaningKey) -> Result<bool> {
+    let read = reads::selected_read(FileDataset::Operational).ok_or_else(invalid)?;
+    if key.source.as_str() != read.source || key.dataset != SnapshotDataset::Operational.qualified_name()? {
+        return Ok(false);
+    }
+    claims(key)
+}
+
 fn dataset(source: &CollectionDescription) -> Result<FileDataset> {
     let (wire, names) = match &source.observation {
         SourceObservation::PagedSnapshot { snapshot, header: None, scope: None } if snapshot.is_valid() => {
@@ -219,4 +227,60 @@ pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRec
         _ => false,
     };
     accepted.then_some(()).ok_or_else(invalid)
+}
+
+pub(crate) struct WalProjection;
+
+impl crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection for WalProjection {
+    fn populate(
+        &self,
+        read: &crate::telemetry::CapturedOperationalRead,
+        snapshot: &mut crate::SnapshotDraft,
+        roster: &crate::Roster,
+    ) -> Result<()> {
+        roster.require(&read.description.target.engine())?;
+        check_description(&read.description)?;
+        if snapshot.identity.as_ref() != read.description.target.database() {
+            return Err(invalid());
+        }
+        let mut measurements = read.observations.iter().filter_map(wal_health);
+        let health = measurements.next();
+        if measurements.next().is_some() {
+            return Err(invalid());
+        }
+        let mut coverage = crate::Coverage::default();
+        if health.is_some() {
+            coverage.completed(&reads::WAL_SOURCE, 1);
+        }
+        crate::coverage::CoverageExt::append_to(coverage, snapshot);
+        super::set_file_health(snapshot, health);
+        Ok(())
+    }
+
+    fn includes(&self, record: &TelemetryRecord, finding: &crate::Finding) -> bool {
+        culprit_sqlite_knowledge::checks::supports_wal_finding(&finding.check)
+            && record.operational().and_then(wal_health).is_some()
+    }
+
+    fn representative(
+        &self,
+        _original: &dyn culprit_evidence::original_projection::OriginalProjection<crate::evidence::NativeProjection>,
+        _finding: &crate::Finding,
+    ) -> Result<Option<crate::DerivedQuery>> {
+        Ok(None)
+    }
+}
+
+fn wal_health(observation: &Observation) -> Option<super::SqliteFileHealth> {
+    let ObservationBody::CounterSet(point) = &observation.body else { return None };
+    point.counters.iter().find_map(|gauge| {
+        let MeasurementValue::Integer(value) = &gauge.value else { return None };
+        selected::retained_wal(
+            &point.identity.id,
+            &gauge.key,
+            &gauge.native_object,
+            &gauge.native_name,
+            value.parse::<u64>().ok().map(culprit_model::Counter::new)?,
+        )
+    })
 }

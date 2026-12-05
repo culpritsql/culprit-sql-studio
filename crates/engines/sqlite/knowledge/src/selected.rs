@@ -121,6 +121,19 @@ pub fn gauge_unit(dataset: FileDataset, identity: &str, name: &str, source: &str
     }
 }
 
+/// A missing row carries no evidence of an empty WAL.
+pub fn retained_wal(
+    identity: &str,
+    name: &str,
+    source: &str,
+    field: &str,
+    count: Counter,
+) -> Option<crate::file::SqliteFileHealth> {
+    (identity == "wal-file"
+        && gauge_unit(FileDataset::Operational, identity, name, source, field) == Some(GaugeUnit::Bytes))
+    .then_some(crate::file::SqliteFileHealth { wal_bytes: Some(count.get() as f64), before: None })
+}
+
 pub fn read(
     reader: &mut impl Session,
     database: &DatabaseIdentity,
