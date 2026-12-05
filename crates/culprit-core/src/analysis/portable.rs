@@ -18,12 +18,13 @@ fn analyze_builtins(
         snapshot: evidence,
         plans: CheckEngines::Admitted(roster).plans(),
     };
+    let deadlocks = checks::deadlocks::bind();
     let portable: &[&dyn Check] = &[
         &parameter,
         &big_result,
         &checks::queries::RegressionDiagnosis { snapshot: evidence },
         &checks::queries::TempSpillDiagnosis { snapshot: evidence },
-        &checks::deadlocks::DeadlocksDiagnosis,
+        &deadlocks,
         &checks::signals::replica_lag::ReplicaLagDiagnosis,
         &checks::signals::untrusted_constraint::UntrustedConstraintDiagnosis,
         &checks::pressure::network_wait::NetworkWaitDiagnosis { snapshot: evidence },

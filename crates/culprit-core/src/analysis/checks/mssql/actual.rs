@@ -1,26 +1,41 @@
 //! Register the owner's actual-plan configuration diagnosis in the saved-report pipeline.
 
-use crate::analysis::checks::maintenance::kit::{kit_entry, legacy_info};
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
-use crate::{Check, CheckPlans, EngineAccess, SnapshotDraft as Snapshot};
-use culprit_check_kit::Check as _;
-use culprit_model::{SnapshotBase, finding::CheckInfo, t};
+use crate::{Finding, ResolvedSnapshot};
+use culprit_check_kit::{Check as _, Scan};
+use culprit_model::{
+    CheckId,
+    finding::{Category, CheckInfo},
+    t,
+};
 
 pub(crate) use culprit_mssql::last_actual_plans::LastActualPlans as PortableLastActualPlans;
 
-pub(crate) const CHECKS: &[&dyn Check] = &[&LastActualPlansCheck];
+pub(crate) const CHECKS: &[crate::analysis::checks::BuiltinCheck] =
+    &[crate::analysis::checks::BuiltinCheck::Kit(&LastActualPlansCheck)];
 
 pub fn last_actual_plans_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    legacy_info(
-        PortableLastActualPlans.declaration(),
-        engines,
-        t!("check.last_actual_plans.info.title"),
-        t!("check.last_actual_plans.info.description"),
-    )
+    let declaration = PortableLastActualPlans.declaration();
+    CheckInfo {
+        id: CheckId::parse("last-actual-plans").expect("declared check ID"),
+        category: Category::Configuration,
+        engines: engines
+            .roster()
+            .engines()
+            .filter(|owner| declaration.applies(*owner))
+            .map(|owner| owner.id())
+            .collect(),
+        requires: vec![],
+        title: t!("check.last_actual_plans.info.title"),
+        description: t!("check.last_actual_plans.info.description"),
+    }
 }
 
-fn prepare(_: &Snapshot, _: EngineAccess, _: CheckPlans<'_>, _: &SnapshotBase) -> PortableLastActualPlans {
-    PortableLastActualPlans
-}
+check!(LastActualPlansCheck: last_actual_plans_info, kit = run, evidence = &[Evidence::Settings, Evidence::Query(QueryMeasure::Work)]);
 
-kit_entry!(LastActualPlansCheck: last_actual_plans_info, decide = prepare, evidence = &[Evidence::Settings, Evidence::Query(QueryMeasure::Work)]);
+fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+    Ok(culprit_checks::analyze(scan, source.roster(), &[&PortableLastActualPlans])?
+        .into_iter()
+        .map(Finding::from)
+        .collect())
+}

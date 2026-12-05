@@ -141,10 +141,10 @@ pub(crate) fn builtins() -> Vec<BuiltinCheck> {
         Legacy(maintenance::CHECKS),
         Mixed(config::CHECKS),
         Legacy(posture::CHECKS),
-        Legacy(deadlocks::CHECKS),
+        Mixed(deadlocks::CHECKS),
         Legacy(pressure::CHECKS),
         Legacy(signals::CHECKS),
-        Legacy(mssql::actual::CHECKS),
+        Mixed(mssql::actual::CHECKS),
     ] {
         match area {
             Legacy(area) => checks.extend(area.iter().copied().map(BuiltinCheck::Legacy)),
