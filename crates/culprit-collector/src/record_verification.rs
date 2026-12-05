@@ -1,7 +1,7 @@
 //! Adapt the native capture manifest and reference roster to the record-file verifier.
 use crate::capture::CaptureAdmission;
-use crate::collection_files::{CaptureFiles, CaptureReferences};
-use crate::record_file::{self, ByteObserver, RecordFileContext, RecordObserver, RecordReferences};
+use crate::collection_files::CaptureFiles;
+use crate::record_file::{self, ByteObserver, RecordFileContext, RecordObserver};
 pub(crate) use crate::record_file::{ObservedFile, RecordFileErrors, read_error};
 use culprit_core::telemetry::ObservationReferences;
 use culprit_core::telemetry::{
@@ -9,7 +9,7 @@ use culprit_core::telemetry::{
     ExportedRecord, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, Error, Result};
-use culprit_protocol::{CollectedFile, ReferenceCoverage};
+use culprit_protocol::CollectedFile;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -81,26 +81,6 @@ impl RecordObserver<TelemetryRecord> for NativeObserver<'_> {
 
 pub(crate) struct NoObservation;
 impl VerificationObserver for NoObservation {}
-
-impl RecordReferences<TelemetryRecord> for ObservationReferences {
-    fn accepts(&self, row: &TelemetryRecord) -> bool {
-        self.accepts_page(std::slice::from_ref(row))
-    }
-
-    fn record(&mut self, row: &TelemetryRecord) {
-        ObservationReferences::record(self, row);
-    }
-}
-
-impl CaptureReferences<TelemetryRecord> for ObservationReferences {
-    fn accepts_page(&self, rows: &[TelemetryRecord]) -> bool {
-        ObservationReferences::accepts_page(self, rows)
-    }
-
-    fn coverage(&self, complete: bool, source: Option<&CollectionDescription>) -> ReferenceCoverage {
-        ObservationReferences::coverage(self, complete, source)
-    }
-}
 
 pub(crate) type RecordVerification = record_file::RecordVerification<TelemetryRecord, ObservationReferences>;
 

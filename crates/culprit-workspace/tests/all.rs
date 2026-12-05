@@ -14,6 +14,8 @@ mod adapter_conformance;
 mod collected_evidence;
 #[cfg(feature = "collector")]
 mod collection;
+#[cfg(feature = "adapter-conformance")]
+mod collector_outbox_recovery;
 mod connection_security;
 mod dashboard;
 mod demo_sidecars;

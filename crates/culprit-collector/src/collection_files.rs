@@ -1,8 +1,6 @@
 //! Local observation artifacts. A manifest is incomplete until source verification and file sealing finish.
 use crate::failure::{io_failure, io_failure_at};
-use crate::record_file::{
-    self, NoRecordObservation, RecordFileContext, RecordFileErrors, RecordReferences, RecordVerification,
-};
+use crate::record_file::{self, NoRecordObservation, RecordFileContext, RecordFileErrors, RecordVerification};
 pub(crate) use crate::record_verification::NativeObservationFiles as ObservationFiles;
 use crate::{capture::CaptureStop, durable_fs};
 use chrono::Utc;
@@ -10,6 +8,7 @@ use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result, error::ErrorDiagnostic, t};
+use culprit_protocol::collector_outbox::CaptureReferences;
 use culprit_protocol::{
     CaptureArtifact, CaptureFileAdmission, CaptureFileDomain, CaptureFileManifest, CollectedFile, CollectionStatus,
     EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, ReferenceCoverage, RetainedRecord,
@@ -36,11 +35,6 @@ struct EncodedPage<Row> {
 }
 
 pub(crate) const MAX_MANIFEST_BYTES: usize = 128 * 1024;
-
-pub(crate) trait CaptureReferences<Row: RetainedRecord>: RecordReferences<Row> + Default {
-    fn accepts_page(&self, rows: &[Row]) -> bool;
-    fn coverage(&self, complete: bool, source: Option<&Row::Source>) -> ReferenceCoverage;
-}
 
 pub(crate) struct CaptureFiles<D: CaptureFileDomain, References> {
     directory: PathBuf,

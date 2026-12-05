@@ -27,7 +27,11 @@ impl SharedInvestigation {
         Self::from_files(root, files)
     }
 
-    fn with_recovery(root: tempfile::TempDir, store: &dyn RecoveryStore, fence: &Fence) -> Self {
+    fn with_recovery(
+        root: tempfile::TempDir,
+        store: &dyn RecoveryStore<culprit_core::evidence::NativeRange>,
+        fence: &Fence,
+    ) -> Self {
         let mut files = Files::create_remote(
             crate::capture::test_capture_admission(),
             &root.path().join("outbox"),

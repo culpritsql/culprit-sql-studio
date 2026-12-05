@@ -153,5 +153,3 @@ impl ObjectRecoveryStore {
         Ok(Self { reader, transport })
     }
 }
-#[cfg(feature = "test-support")]
-pub mod test_support;

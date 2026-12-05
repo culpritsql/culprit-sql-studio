@@ -1,16 +1,18 @@
 //! Persistent local analytical test destination. Network, cloud ingestion and cloud capacity need separate validation.
-use super::recovery::RecoveryStore;
 use super::sink::*;
 use crate::failure::{io_failure, io_failure_at, journal_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use async_trait::async_trait;
-use culprit_core::evidence::CommittedRange;
+use culprit_evidence::analytical::evidence::EvidenceDomain;
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::evidence::*;
+use culprit_evidence::delivery::range::RangeDomain;
 use culprit_evidence::delivery::receipts::ReceiptPage;
+use culprit_evidence::delivery::recovery::{CommittedRange, RecoveryRead, TypedRecoveryRecords};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::ExportedRecord;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::Arc};
 fn storage() -> culprit_model::Error {
@@ -20,13 +22,13 @@ fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
-pub struct FileTelemetrySink {
+pub struct FileTelemetrySink<D: EvidenceDomain> {
     contract: Contract,
-    recovery: Arc<dyn RecoveryStore>,
+    recovery: Arc<dyn RecoveryRead<D>>,
     warehouse: BlockingState<Warehouse>,
 }
-impl FileTelemetrySink {
-    pub fn create(root: &Path, contract: Contract, recovery: Arc<dyn RecoveryStore>) -> Result<Self> {
+impl<D: EvidenceDomain> FileTelemetrySink<D> {
+    pub fn create(root: &Path, contract: Contract, recovery: Arc<dyn RecoveryRead<D>>) -> Result<Self> {
         contract.validate()?;
         durable_fs::create_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
         let path = root.join("warehouse.sqlite3");
@@ -58,7 +60,7 @@ impl FileTelemetrySink {
             warehouse: BlockingState::new(Warehouse { journal }, || locate_error!(DeliveryProblem::Storage.error())),
         })
     }
-    pub fn open(root: &Path, contract: Contract, recovery: Arc<dyn RecoveryStore>) -> Result<Self> {
+    pub fn open(root: &Path, contract: Contract, recovery: Arc<dyn RecoveryRead<D>>) -> Result<Self> {
         contract.validate()?;
         let path = root.join("warehouse.sqlite3");
         durable_fs::regular_file(&path).map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?;
@@ -94,7 +96,7 @@ fn configure(journal: &Connection) -> Result<()> {
     Ok(())
 }
 #[async_trait]
-impl TelemetrySink for FileTelemetrySink {
+impl<D: EvidenceDomain> TelemetrySink<D> for FileTelemetrySink<D> {
     async fn validate_contract(&self, contract: &Contract) -> Result<()> {
         if contract != &self.contract {
             return Err(locate_error!(
@@ -104,7 +106,12 @@ impl TelemetrySink for FileTelemetrySink {
         }
         Ok(())
     }
-    async fn dispatch(&self, range: &CommittedRange, attempt: &DeliveryAttempt, batch_id: &str) -> Result<Submission> {
+    async fn dispatch(
+        &self,
+        range: &CommittedRange<D>,
+        attempt: &DeliveryAttempt,
+        batch_id: &str,
+    ) -> Result<Submission> {
         self.validate_contract(&range.manifest().contract).await?;
         if range.store_id() != self.recovery.id() {
             return Err(locate_error!(integrity(), "delivery.file_sink.dispatch.recovery_store_matches"));
@@ -120,7 +127,7 @@ impl TelemetrySink for FileTelemetrySink {
             .iter()
             .find(|batch| batch.batch_id == batch_id && batch.delivery_required)
             .ok_or_else(|| locate_error!(integrity(), "delivery.file_sink.dispatch.batch_exists"))?;
-        let mut records = culprit_core::evidence::RecoveryRecords::open(self.recovery.as_ref(), batch).await?;
+        let mut records = TypedRecoveryRecords::<ExportedRecord<D::Row>>::open(self.recovery.as_ref(), batch).await?;
         while let Some(row) = records.next().await? {
             let receipt =
                 batch.validate_row(&range.manifest().source, &range.manifest().capture, receipts.len() + 1, &row)?;
@@ -137,7 +144,7 @@ impl TelemetrySink for FileTelemetrySink {
         let batch_id = batch_id.to_owned();
         access.run(move |warehouse: &mut Warehouse| warehouse.dispatch(&range, &attempt, &batch_id, receipts)).await
     }
-    async fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage> {
+    async fn receipts(&self, range: &CommittedRange<D>, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage> {
         self.warehouse
             .run(|| {
                 let range = range.clone();
@@ -146,7 +153,7 @@ impl TelemetrySink for FileTelemetrySink {
             })
             .await
     }
-    async fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, range: &VerifiedRange<D>, attempt: &DeliveryAttempt) -> Result<Publication> {
         self.validate_contract(&range.committed().manifest().contract).await?;
         self.warehouse
             .run(|| {
@@ -156,7 +163,7 @@ impl TelemetrySink for FileTelemetrySink {
             })
             .await
     }
-    async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
+    async fn publication_visible(&self, publication: &Publication, range: &CommittedRange<D>) -> Result<bool> {
         self.warehouse
             .run(|| {
                 let publication = publication.clone();
@@ -184,9 +191,9 @@ impl Warehouse {
             .map_err(|sqlite| journal_failure(locate_error!(storage()), &sqlite))?;
         count.try_into().map_err(|_| locate_error!(integrity()))
     }
-    fn dispatch(
+    fn dispatch<D: RangeDomain>(
         &mut self,
-        range: &CommittedRange,
+        range: &CommittedRange<D>,
         attempt: &DeliveryAttempt,
         batch_id: &str,
         receipts: Vec<RowReceipt>,
@@ -225,7 +232,12 @@ impl Warehouse {
         tx.commit().map_err(|sqlite| journal_failure(locate_error!(storage()), &sqlite))?;
         Ok(Submission::Accepted)
     }
-    fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage> {
+    fn receipts<D: RangeDomain>(
+        &self,
+        range: &CommittedRange<D>,
+        cursor: Option<&str>,
+        page_rows: u32,
+    ) -> Result<ReceiptPage> {
         if page_rows == 0 || page_rows > 10_000 {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
@@ -264,7 +276,7 @@ impl Warehouse {
         }
         Ok(ReceiptPage { rows, next_cursor: next, complete: true })
     }
-    fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
+    fn publish<D: RangeDomain>(&self, range: &VerifiedRange<D>, attempt: &DeliveryAttempt) -> Result<Publication> {
         let committed = range.committed();
         if !bounded_id(&attempt.id) || attempt.ordinal == 0 {
             return Err(locate_error!(integrity(), "delivery.file_sink.publish.attempt_shape"));
@@ -288,7 +300,11 @@ impl Warehouse {
         }
         Ok(Publication { range_id: committed.manifest().range_id.clone(), manifest_digest: sha })
     }
-    fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
+    fn publication_visible<D: RangeDomain>(
+        &self,
+        publication: &Publication,
+        range: &CommittedRange<D>,
+    ) -> Result<bool> {
         if publication.range_id != range.manifest().range_id || publication.manifest_digest != range.manifest_digest() {
             return Err(locate_error!(integrity(), "delivery.file_sink.visibility.publication_matches_range"));
         }

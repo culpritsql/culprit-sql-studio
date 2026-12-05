@@ -20,10 +20,10 @@ use std::sync::{
 
 struct OfflineSink {
     available: AtomicBool,
-    inner: FileTelemetrySink,
+    inner: FileTelemetrySink<NativeRange>,
 }
 struct SlowReadback {
-    inner: FileTelemetrySink,
+    inner: FileTelemetrySink<NativeRange>,
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
     pending: AtomicUsize,
@@ -35,7 +35,7 @@ impl Drop for ReadbackInFlight<'_> {
     }
 }
 #[async_trait]
-impl TelemetrySink for SlowReadback {
+impl TelemetrySink<NativeRange> for SlowReadback {
     async fn validate_contract(&self, contract: &Contract) -> Result<()> {
         self.inner.validate_contract(contract).await
     }
@@ -49,7 +49,7 @@ impl TelemetrySink for SlowReadback {
         self.release.notified().await;
         self.inner.receipts(range, cursor, page_rows).await
     }
-    async fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, range: &VerifiedRange<NativeRange>, attempt: &DeliveryAttempt) -> Result<Publication> {
         self.inner.publish(range, attempt).await
     }
     async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
@@ -250,7 +250,7 @@ async fn a_stalled_analytical_readback_does_not_block_new_native_archive_commits
     assert!(still_blocked, "native archival must complete while the same destination readback is still pending");
 }
 #[async_trait]
-impl TelemetrySink for OfflineSink {
+impl TelemetrySink<NativeRange> for OfflineSink {
     async fn validate_contract(&self, contract: &Contract) -> Result<()> {
         if !self.available.load(Ordering::Acquire) {
             return Err(DeliveryProblem::Transport.error());
@@ -263,7 +263,7 @@ impl TelemetrySink for OfflineSink {
     async fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, rows: u32) -> Result<ReceiptPage> {
         self.inner.receipts(range, cursor, rows).await
     }
-    async fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, range: &VerifiedRange<NativeRange>, attempt: &DeliveryAttempt) -> Result<Publication> {
         self.inner.publish(range, attempt).await
     }
     async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {

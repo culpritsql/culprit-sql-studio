@@ -157,9 +157,16 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
     }
     let indexes = Arc::new(ProjectionIndexWriter::new(Arc::new(test_support::Blobs::default())));
     let warehouse = Arc::new(Warehouse::new(catalog));
-    let sink =
-        AnalyticalSink::new(contract, store.clone(), indexes.clone(), warehouse.clone(), &root.path().join("scratch"))
-            .unwrap();
+    let sink = AnalyticalSink::new(
+        contract,
+        store.clone(),
+        indexes.clone(),
+        warehouse.clone(),
+        &root.path().join("scratch"),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+        culprit_core::evidence::publication_input,
+    )
+    .unwrap();
     let attempt = DeliveryAttempt::new(1).unwrap();
     for batch in &original.batches {
         if batch.delivery_required {

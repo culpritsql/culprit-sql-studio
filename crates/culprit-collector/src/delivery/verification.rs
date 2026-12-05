@@ -1,9 +1,10 @@
 //! Durable, bounded verification pages. A private progress record is never an externally deserializable proof.
 use super::sink::TelemetrySink;
 use super::sink::VerificationBudget;
-use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::MAX_RANGE_RECORDS;
+use culprit_evidence::delivery::range::RangeDomain;
 use culprit_evidence::delivery::receipts::ReceiptPage;
+use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -18,12 +19,12 @@ const MAX_CURSOR_HISTORY_BYTES: usize = 1024 * 1024;
 mod tests;
 
 #[derive(Clone)]
-pub struct VerifiedRange {
-    range: CommittedRange,
+pub struct VerifiedRange<D: RangeDomain> {
+    range: CommittedRange<D>,
     receipts_digest: String,
 }
-impl VerifiedRange {
-    pub fn committed(&self) -> &CommittedRange {
+impl<D: RangeDomain> VerifiedRange<D> {
+    pub fn committed(&self) -> &CommittedRange<D> {
         &self.range
     }
     pub fn receipts_digest(&self) -> &str {
@@ -42,9 +43,9 @@ pub(crate) struct VerificationProgress {
     pages: u32,
     physical_rows: u32,
 }
-pub(crate) enum PageVerification {
+pub(crate) enum PageVerification<D: RangeDomain> {
     Pending,
-    Complete(VerifiedRange),
+    Complete(VerifiedRange<D>),
 }
 impl VerificationBudget {
     pub(crate) fn validate(self) -> Result<()> {
@@ -61,7 +62,7 @@ impl VerificationBudget {
     }
 }
 impl VerificationProgress {
-    pub(crate) fn new(range: &CommittedRange, budget: VerificationBudget) -> Result<Self> {
+    pub(crate) fn new<D: RangeDomain>(range: &CommittedRange<D>, budget: VerificationBudget) -> Result<Self> {
         budget.validate()?;
         let rows = range.manifest().expected_receipts().count();
         if rows > budget.max_physical_rows as usize {
@@ -81,7 +82,11 @@ impl VerificationProgress {
     pub(crate) fn uses(&self, budget: VerificationBudget) -> bool {
         self.budget == budget
     }
-    pub(crate) async fn step(&mut self, sink: &dyn TelemetrySink, range: &CommittedRange) -> Result<PageVerification> {
+    pub(crate) async fn step<D: RangeDomain>(
+        &mut self,
+        sink: &dyn TelemetrySink<D>,
+        range: &CommittedRange<D>,
+    ) -> Result<PageVerification<D>> {
         self.validate(range)?;
         if self.pages == self.budget.max_pages {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
@@ -98,7 +103,7 @@ impl VerificationProgress {
             }
         }
     }
-    fn validate(&self, range: &CommittedRange) -> Result<()> {
+    fn validate<D: RangeDomain>(&self, range: &CommittedRange<D>) -> Result<()> {
         let rows = range.manifest().expected_receipts().count();
         let seen = self.seen.iter().map(|byte| byte.count_ones()).sum::<u32>();
         if self.manifest != range.manifest_digest()
@@ -122,7 +127,11 @@ impl VerificationProgress {
         }
         Ok(())
     }
-    fn accept(&mut self, range: &CommittedRange, page: ReceiptPage) -> Result<Option<VerifiedRange>> {
+    fn accept<D: RangeDomain>(
+        &mut self,
+        range: &CommittedRange<D>,
+        page: ReceiptPage,
+    ) -> Result<Option<VerifiedRange<D>>> {
         if page.rows.len() > self.budget.page_rows as usize || !page.complete {
             return Err(locate_error!(invalid(), "delivery.receipt.page_complete_and_bounded"));
         }
@@ -173,11 +182,11 @@ impl VerificationProgress {
         }
     }
 }
-pub async fn verify(
-    sink: &dyn TelemetrySink,
-    range: &CommittedRange,
+pub async fn verify<D: RangeDomain>(
+    sink: &dyn TelemetrySink<D>,
+    range: &CommittedRange<D>,
     budget: VerificationBudget,
-) -> Result<VerifiedRange> {
+) -> Result<VerifiedRange<D>> {
     let mut progress = VerificationProgress::new(range, budget)?;
     loop {
         match progress.step(sink, range).await? {

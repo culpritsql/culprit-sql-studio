@@ -7,6 +7,7 @@ mod archive_selector;
 mod budget;
 mod capture;
 mod capture_files;
+pub mod collector_outbox;
 mod custody;
 mod delivery;
 mod diagnostic_restore;

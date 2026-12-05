@@ -3,10 +3,10 @@ use super::sink::*;
 use crate::delivery::evidence::PreparedRange;
 use crate::failure::{io_failure, io_failure_at, journal_failure};
 use crate::{blocking_state::BlockingState, durable_fs, quarantine};
-use culprit_core::evidence::CommittedRange;
-use culprit_core::evidence::RangeManifest;
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::evidence::*;
+use culprit_evidence::delivery::range::{RangeDomain, RangeManifest};
+use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error::NamedRule;
 use culprit_model::error_detail::DeliveryProblem;
@@ -101,19 +101,19 @@ impl Default for State {
         }
     }
 }
-pub(crate) struct PendingRange {
-    pub manifest: Arc<RangeManifest>,
+pub(crate) struct PendingRange<D: RangeDomain> {
+    pub manifest: Arc<RangeManifest<D>>,
     pub manifest_digest: String,
     pub manifest_bytes: usize,
     pub directory: PathBuf,
     pub state: State,
     pub version: i64,
 }
-impl PendingRange {
+impl<D: RangeDomain> PendingRange<D> {
     pub fn id(&self) -> &str {
         &self.manifest.range_id
     }
-    pub fn prepared(&self) -> PreparedRange {
+    pub fn prepared(&self) -> PreparedRange<D> {
         PreparedRange { manifest: self.manifest.clone(), directory: self.directory.clone() }
     }
     pub fn status(&self) -> DeliveryEntry {
@@ -192,7 +192,7 @@ impl Journal {
         }
         Ok(Self { contract, connection, _owner: owner })
     }
-    pub fn register(&mut self, range: &PreparedRange) -> Result<()> {
+    pub fn register<D: RangeDomain>(&mut self, range: &PreparedRange<D>) -> Result<()> {
         self.insert_range(range.manifest(), &range.directory, &State::default(), HydrationPriority::Current)
     }
     fn bind_store(&self, store_id: &str) -> Result<()> {
@@ -211,7 +211,7 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
-    fn restore(&mut self, range: &CommittedRange, priority: HydrationPriority) -> Result<()> {
+    fn restore<D: RangeDomain>(&mut self, range: &CommittedRange<D>, priority: HydrationPriority) -> Result<()> {
         if range.manifest().digest()? != range.manifest_digest() {
             return Err(locate_error!(integrity()));
         }
@@ -221,15 +221,15 @@ impl Journal {
         self.bind_store(range.store_id())?;
         let state = State { phase: DeliveryPhase::Committed, ..State::default() };
         self.insert_range(range.manifest(), Path::new(""), &state, priority)?;
-        let existing = self.load(&range.manifest().range_id)?;
+        let existing = self.load::<D>(&range.manifest().range_id)?;
         if existing.state.phase == DeliveryPhase::Captured {
             self.save(existing.id(), &state, existing.version)?;
         }
         Ok(())
     }
-    fn insert_range(
+    fn insert_range<D: RangeDomain>(
         &mut self,
-        manifest: &RangeManifest,
+        manifest: &RangeManifest<D>,
         directory: &Path,
         initial: &State,
         priority: HydrationPriority,
@@ -294,7 +294,7 @@ impl Journal {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
-    pub(crate) fn load(&self, id: &str) -> Result<PendingRange> {
+    pub(crate) fn load<D: RangeDomain>(&self, id: &str) -> Result<PendingRange<D>> {
         if !valid_digest(id) {
             return Err(locate_error!(integrity()));
         }
@@ -309,7 +309,7 @@ impl Journal {
         if json.len() > MAX_MANIFEST_BYTES || digest(json.as_bytes()) != sha {
             return Err(locate_error!(integrity()));
         }
-        let manifest: RangeManifest = decode(&json)?;
+        let manifest: RangeManifest<D> = decode(&json)?;
         manifest.validate()?;
         if manifest.contract != self.contract || manifest.range_id != id {
             return Err(locate_error!(integrity()));
@@ -622,7 +622,7 @@ impl DeliveryJournal {
         self.state.run(|| move |journal| journal.quarantine_page(after)).await
     }
 
-    pub async fn register(&self, range: &PreparedRange) -> Result<()> {
+    pub async fn register<D: RangeDomain>(&self, range: &PreparedRange<D>) -> Result<()> {
         self.state
             .run(|| {
                 let range = PreparedRange { manifest: range.manifest.clone(), directory: range.directory.clone() };
@@ -639,7 +639,7 @@ impl DeliveryJournal {
             .await
     }
     /// Restores delivery from a verified remote capability. Original local payload files are unnecessary.
-    pub async fn restore(&self, range: &CommittedRange, priority: HydrationPriority) -> Result<()> {
+    pub async fn restore<D: RangeDomain>(&self, range: &CommittedRange<D>, priority: HydrationPriority) -> Result<()> {
         self.state
             .run(|| {
                 let range = range.clone();
@@ -647,13 +647,13 @@ impl DeliveryJournal {
             })
             .await
     }
-    pub(super) async fn forget_archive(&self, range: &CommittedRange) -> Result<()> {
+    pub(super) async fn forget_archive<D: RangeDomain + PartialEq>(&self, range: &CommittedRange<D>) -> Result<()> {
         self.state
             .run(|| {
                 let range = range.clone();
                 move |journal| {
                     journal.bind_store(range.store_id())?;
-                    let entry = journal.load(&range.manifest().range_id)?;
+                    let entry = journal.load::<D>(&range.manifest().range_id)?;
                     if entry.state.phase != DeliveryPhase::Committed || entry.manifest.as_ref() != range.manifest() {
                         return Err(locate_error!(integrity()));
                     }
@@ -666,11 +666,11 @@ impl DeliveryJournal {
             })
             .await
     }
-    pub(crate) async fn load(&self, id: &str) -> Result<PendingRange> {
+    pub(crate) async fn load<D: RangeDomain>(&self, id: &str) -> Result<PendingRange<D>> {
         self.state
             .run(|| {
                 let id = id.to_owned();
-                move |journal| journal.load(&id)
+                move |journal| journal.load::<D>(&id)
             })
             .await
     }
@@ -703,7 +703,7 @@ impl DeliveryJournal {
             })
             .await
     }
-    pub(crate) async fn save(&self, entry: &mut PendingRange) -> Result<()> {
+    pub(crate) async fn save<D: RangeDomain>(&self, entry: &mut PendingRange<D>) -> Result<()> {
         entry.version = self
             .state
             .run(|| {
@@ -755,6 +755,7 @@ fn configure(connection: &Connection) -> Result<()> {
 #[cfg(test)]
 mod health_tests {
     use super::*;
+    use culprit_core::evidence::NativeRange;
     #[tokio::test]
     async fn historical_hydration_leaves_capacity_for_current_observations_and_preserves_exact_identity() {
         use crate::delivery::{file_store::FileRecoveryStore, recovery::stage_and_commit};
@@ -781,13 +782,16 @@ mod health_tests {
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
         journal.restore(&committed[2], HydrationPriority::Current).unwrap();
         assert_eq!(
-            journal.load(&committed[2].manifest().range_id).unwrap().manifest_digest,
+            journal.load::<NativeRange>(&committed[2].manifest().range_id).unwrap().manifest_digest,
             committed[2].manifest_digest()
         );
-        assert!(journal.load(&committed[1].manifest().range_id).is_err());
+        assert!(journal.load::<NativeRange>(&committed[1].manifest().range_id).is_err());
         journal.connection.execute("UPDATE delivery_manifests SET bytes=length(CAST(manifest AS BLOB))", []).unwrap();
         journal.restore(&committed[1], HydrationPriority::Historical).unwrap();
-        assert_eq!(journal.load(&committed[1].manifest().range_id).unwrap().state.phase, DeliveryPhase::Committed);
+        assert_eq!(
+            journal.load::<NativeRange>(&committed[1].manifest().range_id).unwrap().state.phase,
+            DeliveryPhase::Committed
+        );
     }
 
     #[test]
@@ -801,10 +805,10 @@ mod health_tests {
             captures.push(capture);
         }
         assert_eq!(journal.backlog().unwrap().pending, 3);
-        let mut entry = journal.load(&captures[0].manifest().range_id).unwrap();
+        let mut entry = journal.load::<NativeRange>(&captures[0].manifest().range_id).unwrap();
         entry.state.phase = DeliveryPhase::Retired;
         journal.save(entry.id(), &entry.state, entry.version).unwrap();
-        let mut entry = journal.load(&captures[1].manifest().range_id).unwrap();
+        let mut entry = journal.load::<NativeRange>(&captures[1].manifest().range_id).unwrap();
         entry.state.phase = DeliveryPhase::Quarantined;
         journal.save(entry.id(), &entry.state, entry.version).unwrap();
         let backlog = journal.backlog().unwrap();
@@ -844,6 +848,7 @@ mod quarantine_tests {
         operation,
         tests::{contract, prepared},
     };
+    use culprit_core::evidence::NativeRange;
 
     #[test]
     fn old_delivery_format_is_refused_before_configuration_and_left_in_place() {
@@ -897,7 +902,7 @@ mod quarantine_tests {
         assert!(detail.contains("private-delivery-path-canary"));
         let line = error.diagnostic().unwrap().locator().unwrap().to_owned();
         assert!(line.contains(':'));
-        let entry = journal.load(id).await.unwrap();
+        let entry = journal.load::<NativeRange>(id).await.unwrap();
         let reported =
             operation::finish(&journal, id, entry, Ok(Err(error)), 0, DeliveryPolicy::default()).await.unwrap_err();
         assert_eq!(
@@ -917,7 +922,7 @@ mod quarantine_tests {
         assert!(!saved.contains(&cause.to_string()));
         connection.execute("UPDATE deliveries SET state=json_set(state,'$.quarantine_rule',?1)", [&line]).unwrap();
         assert!(journal.status(id).await.unwrap().quarantine_rule.is_none());
-        assert!(journal.load(id).await.unwrap().state.quarantine_rule.is_none());
+        assert!(journal.load::<NativeRange>(id).await.unwrap().state.quarantine_rule.is_none());
         let backlog = journal.health_reader().backlog().await.unwrap();
         assert_eq!(backlog.quarantine_rules.unknown, 1);
         assert!(backlog.quarantine_rules.by_rule.is_empty());

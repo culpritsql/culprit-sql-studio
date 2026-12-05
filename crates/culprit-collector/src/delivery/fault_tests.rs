@@ -33,7 +33,7 @@ struct CrashStore {
     root: PathBuf,
 }
 #[async_trait]
-impl RecoveryStore for CrashStore {
+impl RecoveryStore<NativeRange> for CrashStore {
     async fn diagnostic_original_groups(
         &self,
         keys: &[String],
@@ -124,11 +124,11 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Crash
 }
 
 struct CrashSink {
-    inner: FileTelemetrySink,
+    inner: FileTelemetrySink<NativeRange>,
     root: PathBuf,
 }
 #[async_trait]
-impl TelemetrySink for CrashSink {
+impl TelemetrySink<NativeRange> for CrashSink {
     async fn validate_contract(&self, contract: &culprit_evidence::delivery::contract::Contract) -> Result<()> {
         self.inner.validate_contract(contract).await
     }
@@ -141,7 +141,7 @@ impl TelemetrySink for CrashSink {
     async fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, rows: u32) -> Result<ReceiptPage> {
         self.inner.receipts(range, cursor, rows).await
     }
-    async fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, range: &VerifiedRange<NativeRange>, attempt: &DeliveryAttempt) -> Result<Publication> {
         crash(&self.root, "before-publication");
         let result = self.inner.publish(range, attempt).await?;
         crash(&self.root, "after-publication");
@@ -265,7 +265,7 @@ async fn notification_cursor_and_expiry_reconciliation_are_atomic_and_bounded() 
     };
     assert_eq!(problem(journal.apply_updates(bad).await.err().unwrap()), DeliveryProblem::Integrity);
     assert!(journal.poll_cursor().await.unwrap().is_none());
-    assert!(!journal.load(&first.manifest().range_id).await.unwrap().state.reconcile);
+    assert!(!journal.load::<NativeRange>(&first.manifest().range_id).await.unwrap().state.reconcile);
     journal
         .apply_updates(DeliveryUpdates { updates: vec![], next_cursor: "fresh".into(), expired: true })
         .await
@@ -274,15 +274,15 @@ async fn notification_cursor_and_expiry_reconciliation_are_atomic_and_bounded() 
     drop(journal);
     let journal = DeliveryJournal::open(&root.path().join("delivery"), contract()).unwrap();
     assert_eq!(journal.poll_cursor().await.unwrap().as_deref(), Some("fresh"));
-    assert!(journal.load(&first.manifest().range_id).await.unwrap().state.reconcile);
-    assert!(!journal.load(&second.manifest().range_id).await.unwrap().state.reconcile);
+    assert!(journal.load::<NativeRange>(&first.manifest().range_id).await.unwrap().state.reconcile);
+    assert!(!journal.load::<NativeRange>(&second.manifest().range_id).await.unwrap().state.reconcile);
     assert_eq!(journal.reconcile_expired(1).await.unwrap(), 1);
-    assert!(journal.load(&second.manifest().range_id).await.unwrap().state.reconcile);
+    assert!(journal.load::<NativeRange>(&second.manifest().range_id).await.unwrap().state.reconcile);
     assert_eq!(journal.reconcile_expired(1).await.unwrap(), 0);
 }
 
 struct DelayedSink<'a> {
-    inner: &'a FileTelemetrySink,
+    inner: &'a FileTelemetrySink<NativeRange>,
     skip_dispatch: std::sync::atomic::AtomicBool,
     stall_receipt: std::sync::atomic::AtomicBool,
     attempts: std::sync::Mutex<Vec<String>>,
@@ -290,7 +290,7 @@ struct DelayedSink<'a> {
     publications: std::sync::Mutex<Vec<String>>,
 }
 #[async_trait]
-impl TelemetrySink for DelayedSink<'_> {
+impl TelemetrySink<NativeRange> for DelayedSink<'_> {
     async fn validate_contract(&self, contract: &culprit_evidence::delivery::contract::Contract) -> Result<()> {
         self.inner.validate_contract(contract).await
     }
@@ -307,7 +307,7 @@ impl TelemetrySink for DelayedSink<'_> {
         }
         self.inner.receipts(range, cursor, rows).await
     }
-    async fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, range: &VerifiedRange<NativeRange>, attempt: &DeliveryAttempt) -> Result<Publication> {
         self.publications.lock().unwrap().push(attempt.id.clone());
         self.inner.publish(range, attempt).await
     }
@@ -453,13 +453,13 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
                 }
             }
         }
-        let waiting = journal.load(&id).await.unwrap();
+        let waiting = journal.load::<NativeRange>(&id).await.unwrap();
         assert_eq!(waiting.state.phase, DeliveryPhase::AwaitingData);
         let deadline = waiting.state.visibility_deadline_ms.unwrap();
         let attempt = waiting.state.attempt.clone().unwrap();
         drop(journal);
         let mut journal = DeliveryJournal::open(&path, contract()).unwrap();
-        assert_eq!(journal.load(&id).await.unwrap().state.visibility_deadline_ms, Some(deadline));
+        assert_eq!(journal.load::<NativeRange>(&id).await.unwrap().state.visibility_deadline_ms, Some(deadline));
         {
             let mut driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut cache, policy).unwrap();
             for tick in [deadline - 4000, deadline - 2000] {
@@ -491,7 +491,7 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
                 }
             }
         }
-        let waiting = journal.load(&id).await.unwrap();
+        let waiting = journal.load::<NativeRange>(&id).await.unwrap();
         assert_eq!(waiting.state.phase, DeliveryPhase::AwaitingPublication);
         let deadline = waiting.state.visibility_deadline_ms.unwrap();
         drop(journal);
@@ -523,7 +523,7 @@ fn quarantine_crash_child() {
     let id = std::env::var("CULPRIT_QUARANTINE_RANGE").unwrap();
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let journal = DeliveryJournal::open(&path, contract()).unwrap();
-        let entry = journal.load(&id).await.unwrap();
+        let entry = journal.load::<NativeRange>(&id).await.unwrap();
         let error = culprit_model::locate_error!(DeliveryProblem::Integrity.error(), "delivery.test.receipt_matches");
         let failure = super::operation::finish(&journal, &id, entry, Ok(Err(error)), 0, DeliveryPolicy::default())
             .await

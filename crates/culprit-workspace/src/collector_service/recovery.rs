@@ -6,6 +6,7 @@ use culprit_collector::delivery::{
     recovery::RecoveryStore,
 };
 use culprit_collector::outbox::Outbox;
+use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::{
     BuiltinCaptureFiles,
@@ -43,18 +44,26 @@ impl RecoveryRegistry {
 pub(super) struct WorkspaceDiagnosticRestore<'a>(pub &'a mut Outbox);
 
 #[async_trait::async_trait]
-impl<'store> DiagnosticRestore<dyn RecoveryStore + 'store, DiagnosticHead, RangeManifest>
+impl<'store> DiagnosticRestore<dyn RecoveryStore<NativeRange> + 'store, DiagnosticHead, RangeManifest>
     for WorkspaceDiagnosticRestore<'_>
 {
     fn recovery_store_id(&self) -> Option<&str> {
         self.0.recovery_store_id()
     }
 
-    async fn restore_head(&mut self, store: &(dyn RecoveryStore + 'store), head: &DiagnosticHead) -> Result<()> {
+    async fn restore_head(
+        &mut self,
+        store: &(dyn RecoveryStore<NativeRange> + 'store),
+        head: &DiagnosticHead,
+    ) -> Result<()> {
         self.0.restore_diagnostics(load_diagnostic_checkpoint(store, head).await?).await
     }
 
-    async fn restore_original(&mut self, store: &(dyn RecoveryStore + 'store), manifest: &RangeManifest) -> Result<()> {
+    async fn restore_original(
+        &mut self,
+        store: &(dyn RecoveryStore<NativeRange> + 'store),
+        manifest: &RangeManifest,
+    ) -> Result<()> {
         if BuiltinCaptureFiles::eligible_manifest(
             &manifest.source,
             manifest.investigation.as_ref(),

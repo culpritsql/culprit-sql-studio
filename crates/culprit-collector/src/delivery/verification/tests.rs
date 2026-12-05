@@ -11,6 +11,7 @@ use crate::delivery::tests::prepared;
 use crate::delivery::tests::problem;
 use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_protocol::DeliveryPhase;
 use std::{
@@ -22,14 +23,14 @@ use std::{
 };
 
 struct PagedSink<'a> {
-    inner: &'a FileTelemetrySink,
+    inner: &'a FileTelemetrySink<NativeRange>,
     calls: Mutex<Vec<usize>>,
     stall_once: AtomicBool,
     dispatches: AtomicUsize,
     corrupt_final: bool,
 }
 #[async_trait]
-impl TelemetrySink for PagedSink<'_> {
+impl TelemetrySink<NativeRange> for PagedSink<'_> {
     async fn validate_contract(&self, contract: &Contract) -> Result<()> {
         self.inner.validate_contract(contract).await
     }
@@ -55,7 +56,7 @@ impl TelemetrySink for PagedSink<'_> {
             complete: true,
         })
     }
-    async fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, range: &VerifiedRange<NativeRange>, attempt: &DeliveryAttempt) -> Result<Publication> {
         self.inner.publish(range, attempt).await
     }
     async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
@@ -109,7 +110,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
                 // A loaded host can also exceed this deliberately short deadline during setup or an early page.
                 assert_eq!(problem(error), DeliveryProblem::Transport);
             }
-            let pending = journal.load(&id).await.unwrap();
+            let pending = journal.load::<NativeRange>(&id).await.unwrap();
             if pending.state.phase == DeliveryPhase::AwaitingData
                 && pending.state.verification.as_ref().and_then(|progress| progress.cursor.as_deref()) == Some("5")
             {
@@ -117,7 +118,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
             }
         }
     }
-    let pending = journal.load(&id).await.unwrap();
+    let pending = journal.load::<NativeRange>(&id).await.unwrap();
     assert_eq!(pending.state.phase, DeliveryPhase::AwaitingData);
     assert_eq!(pending.state.verification.as_ref().unwrap().cursor.as_deref(), Some("5"));
     // Setup explicitly permits ambiguous request timeouts on a loaded host. Those may retry dispatch before
@@ -145,7 +146,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
                     timeouts += 1;
                     // A journal write can durably advance the phase before the outer deadline expires.
                     // Observe that transition before the next step starts a separate publication proof.
-                    journal.load(&id).await.unwrap().state.phase
+                    journal.load::<NativeRange>(&id).await.unwrap().state.phase
                 }
                 Ok(state) => state.phase,
             };
@@ -165,7 +166,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
     assert!(first_pass && retired);
     assert!(timeouts >= 1, "the stalled page must time out; an overloaded test host may also miss other deadlines");
     assert_eq!(sink.dispatches.load(Ordering::SeqCst), setup_dispatches);
-    assert!(journal.load(&id).await.unwrap().state.verification.is_none());
+    assert!(journal.load::<NativeRange>(&id).await.unwrap().state.verification.is_none());
 }
 
 #[tokio::test]

@@ -18,10 +18,3 @@ impl Files {
         Ok(true)
     }
 }
-
-pub(super) fn task_activity(selection: &CollectionSelection) -> Option<&DiagnosticCaptureRef> {
-    match selection.page_prerequisite()? {
-        PagePrerequisite::Tasks { activity, .. } => Some(activity),
-        _ => None,
-    }
-}

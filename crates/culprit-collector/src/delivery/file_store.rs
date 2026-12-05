@@ -570,7 +570,7 @@ impl FileRecoveryStore {
     }
 }
 #[async_trait]
-impl RecoveryStore for FileRecoveryStore {
+impl RecoveryStore<NativeRange> for FileRecoveryStore {
     async fn diagnostic_original_groups(
         &self,
         keys: &[String],
@@ -710,8 +710,8 @@ impl RecoveryStore for FileRecoveryStore {
             .await
     }
     async fn retire(&self, fence: &Fence, publication: &super::sink::PublishedRange) -> Result<()> {
-        let range = publication.committed();
-        if range.store_id() != self.id {
+        let receipt = publication.receipt();
+        if publication.store_id() != self.id {
             return Err(locate_error!(
                 DeliveryProblem::DestinationChanged.error(),
                 "delivery.file_store.retire.store_matches"
@@ -720,7 +720,7 @@ impl RecoveryStore for FileRecoveryStore {
         self.files
             .run(|| {
                 let fence = fence.clone();
-                let range = range.clone();
+                let receipt = receipt.clone();
                 move |files| {
                     let tx = files
                         .journal
@@ -740,9 +740,9 @@ impl RecoveryStore for FileRecoveryStore {
                         return Err(locate_error!(DeliveryProblem::Fenced.error()));
                     }
                     let sha: String = tx
-                        .query_row("SELECT sha FROM ranges WHERE id=?1", [&range.manifest().range_id], |r| r.get(0))
+                        .query_row("SELECT sha FROM ranges WHERE id=?1", [&receipt.range_id], |r| r.get(0))
                         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                    if sha != range.manifest_digest() {
+                    if sha != receipt.manifest_digest {
                         return Err(locate_error!(integrity(), "delivery.file_store.retire.manifest_digest_matches"));
                     }
                     let mut pending: culprit_evidence::delivery::pending::PendingRanges =
@@ -750,7 +750,7 @@ impl RecoveryStore for FileRecoveryStore {
                             locate_error!(integrity(), "delivery.file_store.retire.pending_ranges_decode")
                         })?;
                     pending.validate()?;
-                    pending.retire(&range.manifest().range_id);
+                    pending.retire(&receipt.range_id);
                     tx.execute(
                         "UPDATE identity SET pending=?1",
                         [serde_json::to_string(&pending).map_err(|_| locate_error!(storage()))?],

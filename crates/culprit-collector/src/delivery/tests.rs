@@ -15,10 +15,10 @@ use std::sync::Mutex;
 pub(super) fn contract() -> Contract {
     Contract::new("pipeline".into(), "shard-0".into(), "file:warehouse".into(), digest(b"schema")).unwrap()
 }
-pub(super) fn prepared(root: &std::path::Path, sequence: u64) -> PreparedRange {
+pub(super) fn prepared(root: &std::path::Path, sequence: u64) -> PreparedRange<NativeRange> {
     prepared_database(root, sequence, "db")
 }
-fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> PreparedRange {
+fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> PreparedRange<NativeRange> {
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
         selection: CollectionSelection::ResourceHistory {
@@ -203,7 +203,7 @@ struct ScriptedSink {
     pages: Mutex<std::collections::VecDeque<ReceiptPage>>,
 }
 #[async_trait]
-impl TelemetrySink for ScriptedSink {
+impl TelemetrySink<NativeRange> for ScriptedSink {
     async fn validate_contract(&self, _: &Contract) -> Result<()> {
         Ok(())
     }
@@ -213,7 +213,7 @@ impl TelemetrySink for ScriptedSink {
     async fn receipts(&self, _: &CommittedRange, _: Option<&str>, _: u32) -> Result<ReceiptPage> {
         Ok(self.pages.lock().unwrap().pop_front().expect("bounded verification"))
     }
-    async fn publish(&self, range: &VerifiedRange, _: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, range: &VerifiedRange<NativeRange>, _: &DeliveryAttempt) -> Result<Publication> {
         Ok(Publication {
             range_id: range.committed().manifest().range_id.clone(),
             manifest_digest: range.committed().manifest_digest().into(),
