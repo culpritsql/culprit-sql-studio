@@ -567,6 +567,12 @@ class DependencyBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"crates/engines/misplaced/provider/Cargo.toml"):
                 BOUNDARIES.source_packages(root)
             misplaced.unlink()
+            stranded = root / "crates/providers/culprit-new/src/catalog/tests.rs"
+            stranded.parent.mkdir(parents=True)
+            stranded.write_text("#[test] fn checks_source_identity() {}")
+            with self.assertRaisesRegex(RuntimeError, r"has no engine provider owner"):
+                BOUNDARIES.source_packages(root)
+            stranded.unlink()
             manifest.write_text('[package]\nname = "unrelated"\n')
             with self.assertRaisesRegex(RuntimeError, r"must declare package culprit-new-provider"):
                 BOUNDARIES.source_packages(root)

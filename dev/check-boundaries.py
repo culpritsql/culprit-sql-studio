@@ -28,6 +28,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def source_packages(root):
+    stranded = next((root / "crates/providers").rglob("*.rs"), None)
+    if stranded:
+        raise RuntimeError(f"{stranded.relative_to(root)} has no engine provider owner")
     providers = set()
     for manifest in (root / "crates").rglob("Cargo.toml"):
         name = tomllib.loads(manifest.read_text()).get("package", {}).get("name", "")
