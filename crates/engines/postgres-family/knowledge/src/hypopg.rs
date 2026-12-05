@@ -1,6 +1,5 @@
-//! The virtual-index experiment belongs to the provider that has admitted HypoPG.
-
-use culprit_model::{Error, ErrorCode, Result, message, plan::PortablePlan, t};
+//! HypoPG statements shared by the PostgreSQL family. Each connection supplies its admitted dialect.
+use culprit_model::{Dialect, Error, ErrorCode, Result, message, t};
 
 pub const NAMESPACE_SQL: &str = "SELECT n.nspname AS schema FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'hypopg'";
 
@@ -12,45 +11,29 @@ pub struct Experiment {
 }
 
 impl Experiment {
-    pub fn from_namespace(namespace: Option<&str>) -> Result<Self> {
+    pub fn from_namespace(namespace: Option<&str>, dialect: &dyn Dialect) -> Result<Self> {
         let Some(namespace) = namespace.filter(|name| !name.is_empty() && !name.chars().any(char::is_control)) else {
             return Err(Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.no_hypopg"))
                 .with_hint(t!("provider.postgres.error.no_hypopg_hint")));
         };
-        let schema = culprit_postgres_portable::PROFILE.dialect().quote(namespace);
+        let schema = dialect.quote(namespace);
         Ok(Self {
             reset_sql: format!("SELECT {schema}.hypopg_reset()"),
             create_sql: format!("SELECT * FROM {schema}.hypopg_create_index($1)"),
         })
     }
-
-    /// The caller performs single-statement and CREATE INDEX validation using the admitted grammar.
-    pub fn candidate_argument(&self, checked_create_index: &str) -> String {
-        strip_concurrently_keyword(checked_create_index)
-    }
-
-    /// A candidate that produced no virtual index cannot authorize a comparison.
-    pub fn require_created(&self, candidate: &str, returned_rows: usize) -> Result<()> {
-        if returned_rows == 0 {
-            return Err(Error::invalid(message!("provider.postgres.error.no_virtual_index", statement = candidate)));
-        }
-        Ok(())
-    }
-
-    /// Preserve the experiment's virtual-index metadata for the comparison presenter.
-    pub fn record_indexes(&self, plan: &mut PortablePlan, names: Vec<String>) -> Result<()> {
-        if plan.engine != culprit_postgres_portable::ID {
-            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
-        }
-        if !names.is_empty() {
-            plan.props.insert("VirtualIndexes".into(), names.join(", "));
-            plan.facts.virtual_indexes = names;
-        }
-        Ok(())
-    }
 }
 
-pub fn strip_concurrently_keyword(stmt: &str) -> String {
+/// A candidate that produced no virtual index cannot authorize a comparison.
+pub fn require_created(candidate: &str, returned_rows: usize) -> Result<()> {
+    if returned_rows == 0 {
+        return Err(Error::invalid(message!("provider.postgres.error.no_virtual_index", statement = candidate)));
+    }
+    Ok(())
+}
+
+/// The provider has already admitted a single CREATE INDEX statement.
+pub fn candidate_argument(stmt: &str) -> String {
     let mut cleaned = String::with_capacity(stmt.len());
     let mut chars = stmt.chars().peekable();
     let mut in_single = false;
@@ -111,18 +94,16 @@ pub fn strip_concurrently_keyword(stmt: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_virtual_index_uses_extension_sql_and_keeps_the_candidate_as_data() {
-        assert!(Experiment::from_namespace(None).is_err());
-        let experiment = Experiment::from_namespace(Some("system_user")).unwrap();
-        assert_eq!(experiment.reset_sql, "SELECT \"system_user\".hypopg_reset()");
-        assert_eq!(experiment.create_sql, "SELECT * FROM \"system_user\".hypopg_create_index($1)");
-        let candidate =
-            experiment.candidate_argument("CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders ON orders (id)");
-        assert_eq!(candidate, "CREATE INDEX idx_orders ON orders (id)");
-        assert!(experiment.require_created(&candidate, 0).is_err());
-    }
+#[test]
+fn the_extension_receives_create_index_without_unsupported_modifiers() {
+    assert_eq!(
+        candidate_argument("CREATE INDEX CONCURRENTLY idx_orders_user ON public.orders (user_id)"),
+        "CREATE INDEX idx_orders_user ON public.orders (user_id)"
+    );
+    assert_eq!(
+        candidate_argument(
+            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
+        ),
+        "CREATE UNIQUE INDEX idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
+    );
 }

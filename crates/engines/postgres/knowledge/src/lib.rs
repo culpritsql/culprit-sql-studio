@@ -3,7 +3,6 @@
 pub use family_knowledge as family;
 
 pub mod checks;
-pub mod hypopg;
 pub mod json_columns;
 pub mod maintenance;
 pub mod maintenance_progress;

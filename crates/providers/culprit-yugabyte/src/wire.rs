@@ -42,104 +42,22 @@ pub(crate) fn decode_plan(json: &str, kind: PlanKind, statement: &str, owner: Re
 }
 
 pub(crate) static VIRTUAL_INDEXES: VirtualIndexes = VirtualIndexes {
-    namespace_sql: "SELECT n.nspname AS schema FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'hypopg'",
+    namespace_sql: culprit_yugabyte_knowledge::family::hypopg::NAMESPACE_SQL,
     statements: |namespace| {
-        let namespace =
-            namespace.filter(|name| !name.is_empty() && !name.chars().any(char::is_control)).ok_or_else(|| {
-                Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.no_hypopg"))
-                    .with_hint(t!("provider.postgres.error.no_hypopg_hint"))
-            })?;
-        let schema = culprit_yugabyte_portable::PROFILE.dialect().quote(namespace);
-        Ok((format!("SELECT {schema}.hypopg_reset()"), format!("SELECT * FROM {schema}.hypopg_create_index($1)")))
+        let experiment = culprit_yugabyte_knowledge::family::hypopg::Experiment::from_namespace(
+            namespace,
+            culprit_yugabyte_portable::PROFILE.dialect(),
+        )?;
+        Ok((experiment.reset_sql, experiment.create_sql))
     },
     candidate: |statement, grammar| {
         if !culprit_core::sql::creates_index_for_grammar(statement, grammar) {
             return Err(Error::invalid(t!("provider.postgres.error.not_create_index")));
         }
-        Ok(strip_concurrently_keyword(statement))
+        Ok(culprit_yugabyte_knowledge::family::hypopg::candidate_argument(statement))
     },
-    created: |statement, rows| {
-        if rows == 0 {
-            return Err(Error::invalid(t!("provider.postgres.error.no_virtual_index", statement = statement)));
-        }
-        Ok(())
-    },
+    created: culprit_yugabyte_knowledge::family::hypopg::require_created,
 };
-
-fn strip_concurrently_keyword(stmt: &str) -> String {
-    let mut cleaned = String::with_capacity(stmt.len());
-    let mut chars = stmt.chars().peekable();
-    let mut in_single = false;
-    let mut in_double = false;
-    while let Some(c) = chars.next() {
-        if !in_single && !in_double {
-            if c == '-' && chars.peek() == Some(&'-') {
-                for ch in chars.by_ref() {
-                    if ch == '\n' {
-                        cleaned.push('\n');
-                        break;
-                    }
-                }
-                continue;
-            }
-            if c == '/' && chars.peek() == Some(&'*') {
-                chars.next();
-                while let Some(ch) = chars.next() {
-                    if ch == '*' && chars.peek() == Some(&'/') {
-                        chars.next();
-                        break;
-                    }
-                }
-                cleaned.push(' ');
-                continue;
-            }
-        }
-        if c == '\'' && !in_double {
-            in_single = !in_single;
-        } else if c == '"' && !in_single {
-            in_double = !in_double;
-        }
-        cleaned.push(c);
-    }
-    let words: Vec<&str> = cleaned.split_whitespace().collect();
-    if let Some(on_pos) = words.iter().position(|w| w.eq_ignore_ascii_case("ON")) {
-        let mut head = Vec::with_capacity(on_pos);
-        let mut i = 0;
-        while i < on_pos {
-            if words[i].eq_ignore_ascii_case("CONCURRENTLY") {
-                i += 1;
-                continue;
-            }
-            if words[i].eq_ignore_ascii_case("IF")
-                && words.get(i + 1).is_some_and(|w| w.eq_ignore_ascii_case("NOT"))
-                && words.get(i + 2).is_some_and(|w| w.eq_ignore_ascii_case("EXISTS"))
-            {
-                i += 3;
-                continue;
-            }
-            head.push(words[i]);
-            i += 1;
-        }
-        let on_byte = words[on_pos].as_ptr() as usize - cleaned.as_ptr() as usize;
-        return format!("{} {}", head.join(" "), &cleaned[on_byte..]);
-    }
-    words.into_iter().filter(|w| !w.eq_ignore_ascii_case("CONCURRENTLY")).collect::<Vec<_>>().join(" ")
-}
-
-#[cfg(test)]
-#[test]
-fn the_extension_receives_create_index_without_unsupported_modifiers() {
-    assert_eq!(
-        strip_concurrently_keyword("CREATE INDEX CONCURRENTLY idx_orders_user ON public.orders (user_id)"),
-        "CREATE INDEX idx_orders_user ON public.orders (user_id)"
-    );
-    assert_eq!(
-        strip_concurrently_keyword(
-            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
-        ),
-        "CREATE UNIQUE INDEX idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
-    );
-}
 
 #[cfg(test)]
 #[test]

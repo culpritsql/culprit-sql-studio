@@ -2,6 +2,7 @@
 
 mod read_sql;
 pub use read_sql::{activity, catalog, settings};
+pub mod hypopg;
 pub mod maintenance_command;
 pub mod replica_view;
 pub mod session;

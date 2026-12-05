@@ -129,24 +129,38 @@ pub(crate) fn decode_plan(json: &str, kind: PlanKind, statement: &str, owner: Re
 }
 
 pub(crate) static VIRTUAL_INDEXES: VirtualIndexes = VirtualIndexes {
-    namespace_sql: culprit_postgres_knowledge::hypopg::NAMESPACE_SQL,
+    namespace_sql: culprit_postgres_knowledge::family::hypopg::NAMESPACE_SQL,
     statements: |namespace| {
-        let experiment = culprit_postgres_knowledge::hypopg::Experiment::from_namespace(namespace)?;
+        let experiment = culprit_postgres_knowledge::family::hypopg::Experiment::from_namespace(
+            namespace,
+            culprit_postgres_portable::PROFILE.dialect(),
+        )?;
         Ok((experiment.reset_sql, experiment.create_sql))
     },
     candidate: |statement, grammar| {
         if !culprit_core::sql::creates_index_for_grammar(statement, grammar) {
             return Err(Error::invalid(t!("provider.postgres.error.not_create_index")));
         }
-        Ok(culprit_postgres_knowledge::hypopg::strip_concurrently_keyword(statement))
+        Ok(culprit_postgres_knowledge::family::hypopg::candidate_argument(statement))
     },
-    created: |statement, rows| {
-        if rows == 0 {
-            return Err(Error::invalid(t!("provider.postgres.error.no_virtual_index", statement = statement)));
-        }
-        Ok(())
-    },
+    created: culprit_postgres_knowledge::family::hypopg::require_created,
 };
+
+#[cfg(test)]
+#[test]
+fn the_registered_virtual_index_experiment_binds_candidates_in_the_selected_namespace() {
+    assert!((VIRTUAL_INDEXES.statements)(None).is_err());
+    let (reset, create) = (VIRTUAL_INDEXES.statements)(Some("system_user")).unwrap();
+    assert_eq!(reset, r#"SELECT "system_user".hypopg_reset()"#);
+    assert_eq!(create, r#"SELECT * FROM "system_user".hypopg_create_index($1)"#);
+    let candidate = (VIRTUAL_INDEXES.candidate)(
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders ON orders (id)",
+        culprit_postgres_portable::PROFILE.grammar(),
+    )
+    .unwrap();
+    assert_eq!(candidate, "CREATE INDEX idx_orders ON orders (id)");
+    assert!((VIRTUAL_INDEXES.created)(&candidate, 0).is_err());
+}
 
 #[cfg(test)]
 #[test]
