@@ -2,7 +2,6 @@ import { ChevronRight, Database } from "lucide-react";
 import { useState } from "react";
 import { ClickHouseQueryWork, CollectorSelection, ExecutionDetails } from "./ClickHouseExecutions";
 import { ClickHouseTimeline } from "./ClickHouseTimeline";
-import { clickhouseSections, remainingObservations } from "./ClickHouseSections";
 import "./clickhouse-health.css";
 import type { ClickHouseObservation } from "../../gen/ClickHouseObservation";
 import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
@@ -101,18 +100,15 @@ function SourceCoverage({ outcomes, rows, target }: {
   </details>;
 }
 
-export function ClickHouseHealth({ snapshot, report }: { snapshot: Snapshot; report?: object }) {
-  const sections = clickhouseSections(report ?? snapshot, snapshot.id);
+export function ClickHouseHealth({ snapshot }: { snapshot: Snapshot }) {
   const rows = clickhouseObservations(snapshot);
-  const compatibilityRows = remainingObservations(rows, sections);
-  const covered = new Set(sections.flatMap(section => section.header.sources.map(source => source.source)));
   const outcomes = (snapshot.sources ?? []).filter(outcome =>
-    !covered.has(outcome.source) && Object.values(sources).some(name => name === outcome.source),
+    Object.values(sources).some(name => name === outcome.source),
   );
   return <section className="operational-card ch-health">
     <h3>{t("provider.clickhouse.health_title")}</h3>
-    <ClickHouseTimeline rows={rows} sections={sections} />
-    {rows.length === 0 && sections.length === 0 && <p className="muted">{t("ui.clickhouse.empty_capture")}</p>}
-    <SourceCoverage outcomes={outcomes} rows={compatibilityRows} target={snapshot.identity ?? null} />
+    <ClickHouseTimeline rows={rows} />
+    {rows.length === 0 && <p className="muted">{t("ui.clickhouse.empty_capture")}</p>}
+    <SourceCoverage outcomes={outcomes} rows={rows} target={snapshot.identity ?? null} />
   </section>;
 }
