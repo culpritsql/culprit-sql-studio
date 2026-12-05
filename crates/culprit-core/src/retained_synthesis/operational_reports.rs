@@ -18,6 +18,15 @@ pub fn explain(
     explain_registered(kind, read, owner, None, &NativeMeaning::default())
 }
 
+pub fn explain_in(
+    kind: LocalCaptureAnalysisKind,
+    read: &CapturedOperationalRead,
+    owner: ResolvedEngine,
+    roster: &Roster,
+) -> Result<LocalSnapshotReport> {
+    explain_with_meaning(kind, read, owner, roster, &NativeMeaning::default())
+}
+
 pub fn explain_with_meaning(
     kind: LocalCaptureAnalysisKind,
     read: &CapturedOperationalRead,

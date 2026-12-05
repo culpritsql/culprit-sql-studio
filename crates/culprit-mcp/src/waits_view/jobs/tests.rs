@@ -144,7 +144,14 @@ fn report() -> Box<Report> {
         state: SourceState::Collected,
         reason: None,
     });
-    report.jobs = culprit_workspace::explain_jobs(&resolved(&report)).unwrap().map(Box::new);
+    let snapshot = resolved(&report);
+    report.jobs = culprit_core::analysis::jobs::explain_snapshot(
+        snapshot.wire(),
+        culprit_core::EngineAccess::admitted(snapshot.engine()),
+        snapshot.roster(),
+    )
+    .unwrap()
+    .map(Box::new);
     report
 }
 #[test]

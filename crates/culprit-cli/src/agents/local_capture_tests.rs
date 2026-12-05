@@ -41,6 +41,14 @@ fn local_originals_require_one_explicit_startup_directory_and_never_per_tool_sou
 }
 
 fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culprit_mcp::CulpritMcp {
+    server_and_workspace(fixture, native_calls, Arc::new(culprit_portable_roster::builtin_roster())).0
+}
+
+fn server_and_workspace(
+    fixture: &LocalCaptureFixture,
+    native_calls: Arc<AtomicUsize>,
+    roster: Arc<culprit_core::Roster>,
+) -> (culprit_mcp::CulpritMcp, Arc<Workspace>) {
     let engine =
         fixture.manifest.description.as_ref().map_or(culprit_core::engine_ids::MSSQL, |source| source.target.engine());
     let input = match engine.as_str() {
@@ -49,11 +57,7 @@ fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culp
         "mysql" => "mysql://reader@localhost/fixture",
         _ => panic!("the local capture fixture needs a saved {engine:?} connection"),
     };
-    let workspace = Workspace::open_in(
-        fixture.directory.parent().unwrap().join("workspace"),
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-    )
-    .with_provider(
+    let workspace = Workspace::open_in(fixture.directory.parent().unwrap().join("workspace"), roster).with_provider(
         engine.clone(),
         ProviderRegistration::new(
             Arc::new(move |_, _context| {
@@ -84,8 +88,10 @@ fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culp
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    culprit_mcp::CulpritMcp::new(Arc::new(workspace), culprit_mcp::Options::default())
-        .with_local_captures(Arc::new(reader))
+    let workspace = Arc::new(workspace);
+    let server = culprit_mcp::CulpritMcp::new(workspace.clone(), culprit_mcp::Options::default())
+        .with_local_captures(Arc::new(reader));
+    (server, workspace)
 }
 
 fn restore_fixture_generation(workspace: &Workspace) {

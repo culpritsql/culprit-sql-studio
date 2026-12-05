@@ -583,6 +583,8 @@ mod clients;
 
 mod artifacts;
 
+mod jobs;
+
 async fn open_clickhouse_window(
     source: CollectionDescription,
     rows: Vec<TelemetryRecord>,

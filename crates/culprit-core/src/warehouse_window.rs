@@ -244,7 +244,7 @@ pub struct WindowJobsPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
-    pub report: crate::JobsReport,
+    pub section: culprit_model::JobsSection<culprit_model::JobEntryRow>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, TS)]

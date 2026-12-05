@@ -96,7 +96,7 @@ impl CulpritMcp {
         };
         let value = super::response::bounded(value)?;
         check_operation(&operation)?;
-        Ok(value)
+        self.authorized_result(&source, &args.connection, Ok(value)).map_err(Into::into)
     }
 }
 

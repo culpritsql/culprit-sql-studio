@@ -1221,15 +1221,6 @@ pub fn explain_replication(
     culprit_core::analysis::replication::explain_bounded(snapshot, read_complete, max_entries)
 }
 
-/// Explain original job observations under the same scan namespace policy as the dashboard.
-pub fn explain_jobs(snapshot: &culprit_core::ResolvedSnapshot<'_>) -> Result<Option<culprit_core::JobsReport>> {
-    culprit_core::analysis::jobs::explain_snapshot(
-        snapshot.wire(),
-        culprit_core::EngineAccess::admitted(snapshot.engine()),
-        snapshot.roster(),
-    )
-}
-
 /// Explain retained cache entries under the same namespace policy as snapshot analysis, without native I/O.
 pub fn explain_completed_spills(
     snapshot: &culprit_core::SnapshotDraft,

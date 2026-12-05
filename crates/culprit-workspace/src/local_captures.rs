@@ -293,8 +293,5 @@ impl LocalRuntimeFragments {
     }
 }
 
-#[cfg(any(feature = "collector", all(test, feature = "evidence")))]
-pub(crate) use culprit_core::retained_synthesis::operational_reports::explain as explain_operational_report;
-
 mod mssql;
 pub use mssql::MssqlCapturedAnalysis;

@@ -6,6 +6,9 @@ use culprit_core::evidence::test_support::compilation_definition_evidence_cases;
 use culprit_core::evidence::test_support::database_properties_evidence;
 use culprit_core::evidence::test_support::performance_counter_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::{
+    AgentAccess, AuthorizedLocalCaptureRequest, LocalCaptureReader, LocalCaptureRequest, LocalCaptureTask,
+};
 
 #[tokio::test]
 async fn original_governor_context_reaches_bounded_mcp_without_native_labels_new_reads_or_reset_claims() {
@@ -386,12 +389,28 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
         assert_eq!(report["entries_presented"], native.records);
         assert_eq!(report["entries_omitted"], 0);
         assert_eq!(report["entries_limited"], false);
+        assert_eq!(report["coverage"]["status"], json!(coverage.state));
+        let measured = (coverage.state != SourceState::Unavailable).then_some(native.records);
+        assert_eq!(report["coverage"]["observed_rows"], json!(measured));
+        assert_eq!(report["coverage"]["provenance"]["taken_at"], native.observed_until);
+        assert!(report["coverage"]["provenance"]["database"].is_null());
+        assert_eq!(value["collected_from"], fixture.manifest.started_at);
         if let Some(last_started) = last_started {
             let entries = report["entries"].as_array().unwrap();
             assert_eq!(entries.len(), 1);
             let entry = &entries[0];
             assert_eq!(entry["kind"], "state");
             assert!(entry["job_id"].is_null());
+            let words = &entry["entry"];
+            assert_eq!(
+                words["investigation"][0]["text"],
+                culprit_core::i18n::scope("en", || culprit_core::t!("view.mysql_events.investigate"))
+            );
+            assert_eq!(
+                words["verification"][0]["text"],
+                culprit_core::i18n::scope("en", || culprit_core::t!("view.mysql_events.verify"))
+            );
+            assert!(entry.get("investigation").is_none() && entry.get("verify").is_none());
             let reference = entry["reference"].as_str().unwrap();
             assert_eq!(reference.len(), 64);
             assert!(reference.bytes().all(|byte| byte.is_ascii_hexdigit()));
@@ -527,6 +546,188 @@ async fn canonical_file_census_summary_reaches_bounded_local_mcp_with_no_native_
             assert!(!value.to_string().contains(private), "{private}");
         }
         assert!(value.to_string().len() < 64 * 1024);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn stats_jobs_local_original_and_waits_keep_service_state_without_native_private_metrics() {
+    use culprit_core::evidence::test_support::{MssqlAgentJobsCase, mssql_agent_jobs_evidence};
+
+    let (source, records) = mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed);
+    let rows = records
+        .iter()
+        .map(|record| {
+            let TelemetryRecord::Operational(row) = record else { panic!("Agent originals") };
+            row.clone()
+        })
+        .collect::<Vec<_>>();
+    let history_key = rows.iter().find(|row| row.source == MSSQL_AGENT_HISTORY_SOURCE).unwrap().key.clone();
+    let mut fixture = LocalCaptureFixture::snapshot(source.clone(), records).await;
+    drop(fixture.outbox.take());
+    let receipt = fixture.original_reference();
+    let expected_reference = digest(
+        format!(
+            "local-snapshot-entry:{}:{}:{}:{history_key}",
+            receipt.manifest_sha256, receipt.source_scope_id, receipt.capture.observation_id,
+        )
+        .as_bytes(),
+    );
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let native_calls = Arc::new(AtomicUsize::new(0));
+    let (server, workspace) = server_and_workspace(&fixture, native_calls.clone(), Arc::new(roster));
+    assert_eq!(workspace.agent_access("local-evidence").unwrap(), AgentAccess::Stats);
+
+    let (error, local) = analyze(&server, &receipt.capture.observation_id, LocalCaptureAnalysisKind::Jobs).await;
+    assert!(!error, "{local}");
+    let header = source.observation.snapshot().unwrap();
+    assert_eq!(local["original_read_bounds"], json!({ "from": header.observed_from, "until": header.observed_until }));
+    assert_eq!(local["collected_from"], fixture.manifest.started_at);
+    let jobs = &local["jobs"];
+    assert_eq!(jobs["coverage"]["provenance"]["taken_at"], header.observed_until);
+    let original_entries = jobs["entries"].as_array().unwrap();
+    let original_history = original_entries.iter().find(|entry| entry["reference"] == expected_reference).unwrap();
+    assert_eq!(original_history["kind"], "retained-step");
+    assert_eq!(original_history["state"], "failed");
+    assert!(original_history["occurred_at"].is_null());
+    assert_eq!(original_history["entry"]["verification"].as_array().unwrap().len(), 1);
+    assert_public_agent_metrics(original_entries);
+
+    let mut report: culprit_core::Report = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mssql-demo.report.json"
+    )))
+    .unwrap();
+    report.snapshot.identity = None;
+    report
+        .snapshot
+        .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap()));
+    culprit_workspace::reports::save_for_connection(&workspace, "local-evidence", &report).unwrap();
+    let args = json!({"connection": "local-evidence", "report_id": report.snapshot.id});
+    let reply = server.handle("jobs-review", "waits", args.as_object().unwrap().clone()).await;
+    let live: serde_json::Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+    assert_ne!(reply.is_error, Some(true), "{live}");
+    let section = &live["job_section"];
+    let live_rows = section["rows"].as_array().unwrap();
+    assert_public_agent_metrics(live_rows);
+    assert!(section["header"]["provenance"]["database"].is_null());
+    assert_eq!(section["header"]["provenance"]["taken_at"], header.observed_until);
+    assert!(live_rows.iter().any(|row| row["observation_key"] == history_key && row["occurred_at"].is_null()));
+    assert_eq!(native_calls.load(Ordering::SeqCst), 0);
+}
+
+fn assert_public_agent_metrics(rows: &[serde_json::Value]) {
+    let metrics = rows.iter().flat_map(|row| row["metrics"].as_array().unwrap().iter()).collect::<Vec<_>>();
+    assert!(
+        metrics
+            .iter()
+            .any(|metric| metric["key"] == "view.mssql_agent_jobs.field.service_status" && metric["text"] == "4")
+    );
+    assert!(
+        metrics
+            .iter()
+            .any(|metric| metric["key"] == "view.mssql_agent_jobs.field.duration" && metric["text"] == "250101")
+    );
+    assert!(metrics.iter().all(|metric| !matches!(
+        metric["key"].as_str(),
+        Some(
+            "view.mssql_agent_jobs.field.reported_server"
+                | "view.mssql_agent_jobs.field.history_id"
+                | "view.mssql_agent_jobs.field.agent_session"
+        )
+    )));
+    assert!(!json!(rows).to_string().contains("private-recorded-server"));
+}
+
+#[derive(Clone, Copy, Debug)]
+enum JobsAuthorityChange {
+    RevokedBeforeVerification,
+    RouteChangedBeforeVerification,
+    RevokedAfterVerification,
+}
+
+struct ChangingJobsAuthority {
+    change: JobsAuthorityChange,
+    workspace: Arc<Workspace>,
+    reader: OutboxCaptureReader,
+    verified_reads: Arc<AtomicUsize>,
+}
+
+impl LocalCaptureReader for ChangingJobsAuthority {
+    fn timeout(&self) -> std::time::Duration {
+        self.reader.timeout()
+    }
+
+    fn analyze<'a>(&'a self, request: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+        self.reader.analyze(request)
+    }
+
+    fn analyze_authorized<'a>(&'a self, request: AuthorizedLocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+        Box::pin(async move {
+            let revoke = || self.workspace.set_agent_access("local-evidence", AgentAccess::Off);
+            match self.change {
+                JobsAuthorityChange::RevokedBeforeVerification => {
+                    revoke()?;
+                }
+                JobsAuthorityChange::RouteChangedBeforeVerification => {
+                    self.workspace.set_environment("local-evidence", culprit_core::Environment::Production)?;
+                }
+                JobsAuthorityChange::RevokedAfterVerification => {}
+            }
+            let result = self.reader.analyze_authorized(request).await;
+            if matches!(self.change, JobsAuthorityChange::RevokedAfterVerification) {
+                assert!(result.is_ok(), "{:?}", result.as_ref().err());
+                self.verified_reads.fetch_add(1, Ordering::SeqCst);
+                revoke()?;
+            } else {
+                // This assertion observes the real reader before MCP can conceal an artifact error.
+                assert!(result.as_ref().is_err_and(culprit_workspace::capture_scope_denied));
+            }
+            result
+        })
+    }
+}
+
+#[tokio::test]
+async fn jobs_refuses_changed_saved_authority_before_the_body_and_rechecks_after_verification() {
+    use culprit_core::evidence::test_support::{MysqlEventsCase, mysql_events_evidence};
+
+    for change in [
+        JobsAuthorityChange::RevokedBeforeVerification,
+        JobsAuthorityChange::RouteChangedBeforeVerification,
+        JobsAuthorityChange::RevokedAfterVerification,
+    ] {
+        let (source, rows) = mysql_events_evidence(MysqlEventsCase::Enabled);
+        let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
+        drop(fixture.outbox.take());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap());
+        let (server, workspace) = server_and_workspace(&fixture, calls.clone(), roster.clone());
+        let id = &fixture.manifest.capture.observation_id;
+        assert!(!analyze(&server, id, LocalCaptureAnalysisKind::Jobs).await.0);
+        let after = matches!(change, JobsAuthorityChange::RevokedAfterVerification);
+        if !after {
+            let body =
+                fixture.manifest.files.iter().find(|file| file.stream == TelemetryStream::OperationalSamples).unwrap();
+            std::fs::remove_file(fixture.capture_directory.join(&body.file)).unwrap();
+            let (error, missing_body) = analyze(&server, id, LocalCaptureAnalysisKind::Jobs).await;
+            assert!(error, "{missing_body}");
+        }
+        let reader =
+            OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default(), roster)
+                .unwrap();
+        let verified_reads = Arc::new(AtomicUsize::new(0));
+        let raced = server.clone().with_local_captures(Arc::new(ChangingJobsAuthority {
+            change,
+            workspace: workspace.clone(),
+            reader,
+            verified_reads: verified_reads.clone(),
+        }));
+        let refused = analyze(&raced, id, LocalCaptureAnalysisKind::Jobs).await;
+        assert!(refused.0, "{change:?}: {}", refused.1);
+        assert_eq!(verified_reads.load(Ordering::SeqCst), usize::from(after), "{change:?}");
+        workspace.set_agent_access("local-evidence", AgentAccess::Off).unwrap();
+        assert_eq!(refused, analyze(&server, id, LocalCaptureAnalysisKind::Jobs).await, "{change:?}");
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 }
