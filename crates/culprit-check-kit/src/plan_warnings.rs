@@ -1,6 +1,10 @@
 //! Owner-supplied meaning for an admitted plan warning.
 
-use culprit_model::{EngineId, EngineOwners, OwnerVisitor, OwnerWalkResult, finding::Confidence, plan::PlanWarning};
+use culprit_model::{
+    EngineId, EngineOwners, OwnerVisitor, OwnerWalkResult,
+    finding::Confidence,
+    plan::{PlanInsight, PlanWarning},
+};
 use std::sync::Arc;
 
 use crate::{MetricEvidence, Wording, Words};
