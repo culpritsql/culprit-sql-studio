@@ -49,6 +49,13 @@ fn change_feed_native_fields_are_escaped_and_fixed_entry_field_and_text_budgets_
     assert!(!text.contains('\x1b'));
     assert!(!text.contains(&"x".repeat(141)));
     assert!(text.len() < 32768);
+    let mut scan: culprit_core::Report = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mssql-demo.report.json"
+    )))
+    .unwrap();
+    scan.change_capture.change_feed = Some(vec![r]);
+    assert!(crate::output::markdown_report(&scan).contains(&text));
 }
 
 #[test]

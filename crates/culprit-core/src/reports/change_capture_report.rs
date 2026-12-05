@@ -1,6 +1,10 @@
 //! Shared presentation shape; native CDC and change-feed facts and reports remain distinct.
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+mod presentation;
+pub use presentation::{ChangeCaptureBounds, ChangeCaptureHistory, PresentedChangeCaptureEntry};
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]

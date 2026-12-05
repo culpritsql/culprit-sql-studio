@@ -1035,8 +1035,8 @@ pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_
         "engine_limitations": profile.limitations(),
         "numa_nodes":report.numa_nodes.as_ref().map(|reports|reports.iter().map(observations::compact_numa_nodes).collect::<Vec<_>>()),
         "change_capture":{
-        "cdc":report.change_capture.cdc.as_ref().map(|reports|reports.iter().map(|report|observations::compact_change_capture((&report.title,&report.summary),report.source_state,report.read_complete,report.context.as_ref(),&report.limitations,&report.entries,&report.sources)).collect::<Vec<_>>()),
-        "change_feed":report.change_capture.change_feed.as_ref().map(|reports|reports.iter().map(|report|observations::compact_change_capture((&report.title,&report.summary),report.source_state,report.read_complete,report.context.as_ref(),&report.limitations,&report.entries,&report.sources)).collect::<Vec<_>>()),
+        "cdc":report.change_capture.cdc.as_ref().map(|reports|reports.iter().map(|report|observations::compact_change_capture(report.into())).collect::<Vec<_>>()),
+        "change_feed":report.change_capture.change_feed.as_ref().map(|reports|reports.iter().map(|report|observations::compact_change_capture(report.into())).collect::<Vec<_>>()),
         },
         "runtime_fragments": report.runtime_fragments.as_deref().map(observations::compact_runtime_fragments),
         "query_wait_fragments": report.query_wait_fragments.as_deref().map(observations::compact_query_wait_fragments),

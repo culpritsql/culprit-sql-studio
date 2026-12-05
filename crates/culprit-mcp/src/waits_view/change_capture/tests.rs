@@ -1,15 +1,28 @@
 use super::*;
+use culprit_core::evidence::test_support::{CdcCase, cdc_evidence};
+use culprit_core::telemetry::NativeReadContext;
+use culprit_core::{CdcReport, ChangeCaptureEntry, ChangeFeedReport, Report, SourceState};
+
+fn scan() -> Report {
+    serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json")))
+        .unwrap()
+}
+
 #[test]
 fn withdrawn_history_retains_unknown_scope_without_fabricated_bounds_or_references() {
-    let value = value(
-        ("History", "Unavailable"),
-        SourceState::Unavailable,
-        false,
-        None,
-        &["Original withheld".into()],
-        &[],
-        &[],
-    );
+    let mut scan = scan();
+    scan.change_capture.change_feed = Some(vec![ChangeFeedReport {
+        title: "History".into(),
+        summary: "Unavailable".into(),
+        source_state: SourceState::Unavailable,
+        read_complete: false,
+        context: None,
+        limitations: vec!["Original withheld".into()],
+        entries: vec![],
+        sources: vec![],
+    }]);
+    let response = crate::waits_view::render_fixture_report(&scan).unwrap();
+    let value = &response["change_capture"]["change_feed"][0];
     assert!(value["original_read_bounds"].is_null());
     assert_eq!(value["read_complete"], false);
     assert_eq!(value["source_state"], "unavailable");
@@ -30,26 +43,46 @@ fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation
         investigation: "Investigate".into(),
         verify: "Verify".into(),
     };
-    let value = value(
-        ("History", "Recorded"),
-        SourceState::Partial,
-        false,
-        None,
-        &[],
-        &vec![entry; 7],
-        &[culprit_core::telemetry::StateSourceCoverage::unavailable(
+    let (source, _) = cdc_evidence(CdcCase::ErrorAndProgress);
+    let mut scan = scan();
+    scan.change_capture.cdc = Some(vec![CdcReport {
+        title: "History".into(),
+        summary: "Recorded".into(),
+        source_state: SourceState::Partial,
+        read_complete: false,
+        enabled: None,
+        context: Some(NativeReadContext::from_snapshot(&source).unwrap()),
+        limitations: vec![],
+        entries: vec![entry; 7],
+        sources: vec![culprit_core::telemetry::StateSourceCoverage::unavailable(
             "Native errors".into(),
             culprit_core::ErrorCode::PermissionDenied,
             None,
         )],
-    );
+    }]);
+    let response = crate::waits_view::render_fixture_report(&scan).unwrap();
+    let value = &response["change_capture"]["cdc"][0];
     assert_eq!(value["sources"][0]["error_code"], json!(culprit_core::ErrorCode::PermissionDenied));
     assert_eq!(value["entries_available"], 7);
     assert_eq!(value["entries_presented"], 5);
     assert_eq!(value["entries_omitted"], 2);
-    assert_eq!(value["entries"][0]["fields"].as_array().unwrap().len(), 8);
-    assert!(value["entries"][0]["fields"][0]["value"].is_null());
-    assert!(!value.to_string().contains("private-original-reference"));
+    assert_eq!(value["original_read_bounds"], json!({"from": "2020-01-01T00:00:00Z", "until": "2020-01-01T00:00:01Z"}));
+    assert_eq!(
+        value["entries"][0],
+        json!({
+            "title": "Observed error",
+            "explanation": "Original context",
+            "kind": "error",
+            "observed_at": "2020-01-01T00:00:00Z",
+            "fields_available": 13,
+            "fields": vec![json!({"key": "native", "label": "Native value", "value": null}); 8],
+            "investigation": "Investigate",
+            "verify": "Verify",
+        })
+    );
+    let encoded = value.to_string();
+    assert!(!encoded.contains("private-original-reference"));
+    assert!(!encoded.contains("original.invalid"));
 }
 
 #[test]
