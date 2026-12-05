@@ -6,9 +6,9 @@ pub(crate) use crate::analysis::support::*;
 #[cfg(test)]
 pub(crate) use crate::waits::category_key;
 pub(crate) use crate::{EngineAccess, Finding, Pressure, SignalStatus, SignalUnit, SnapshotDraft as Snapshot};
-pub(crate) use culprit_model::finding::{Category, CheckInfo};
 #[cfg(test)]
-pub(crate) use culprit_model::{Fix, Unit, finding::Confidence};
+pub(crate) use culprit_model::finding::Confidence;
+pub(crate) use culprit_model::finding::{Category, CheckInfo};
 pub(crate) use culprit_model::{Severity, format, key, t};
 
 pub(crate) mod health;
@@ -56,6 +56,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
 };
 
 /// A minute of waiting an hour: below it, a share of waiting is a share of very little.
+#[cfg(test)]
 pub(crate) const MINUTE_MS: f64 = 60_000.0;
 
 pub(crate) fn pressure(snapshot: &Snapshot) -> Option<&Pressure> {
@@ -81,6 +82,3 @@ pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option
     };
     (hours.filter(|h| *h >= crate::RATE_MIN_HOURS), windowed)
 }
-
-#[cfg(test)]
-pub(crate) use culprit_check_kit::worker_queue::seen_once;

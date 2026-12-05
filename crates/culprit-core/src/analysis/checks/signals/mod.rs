@@ -77,11 +77,6 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     ]
 };
 
-pub(crate) fn engine_name(snapshot: &Snapshot, access: EngineAccess) -> &'static str {
-    let profile = access.profile();
-    profile.product(&snapshot.server.product).map_or_else(|| profile.label(), |product| product.label)
-}
-
 #[cfg(test)]
 pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
     EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap())

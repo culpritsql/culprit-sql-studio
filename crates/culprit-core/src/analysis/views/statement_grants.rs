@@ -12,8 +12,6 @@ mod classify;
 use classify::GrantCase;
 pub(crate) use classify::read_cases;
 
-const STATEMENT_TITLE_CHARACTERS: usize = 160;
-
 pub fn explain(snapshots: &[StatementGrantSnapshot], sources: &[SourceOutcome]) -> Result<StatementGrantReport> {
     explain_read(snapshots, sources, true)
 }

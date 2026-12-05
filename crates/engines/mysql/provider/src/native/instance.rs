@@ -1,5 +1,5 @@
 //! Native hosting identity shared by explicit instance readers. A route alias never establishes resource ownership.
-use super::{flag, integer, invalid, one, text};
+use super::{flag, integer, one, text};
 use crate::{connect::Flavor, read::QueryRead, rows::Rec};
 use culprit_core::{Result, telemetry::*};
 pub(crate) use culprit_mysql_knowledge::instance::resource;

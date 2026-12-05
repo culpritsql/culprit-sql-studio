@@ -96,11 +96,6 @@ impl<'a> Participant<'a> {
         };
         Some(AdmissionRelation { shortfall, available, required, requested })
     }
-    pub(crate) fn shares_admission_resource(&self, other: &Self, database: &str) -> bool {
-        self.qualified_request.is_some()
-            && other.qualified_request.is_some()
-            && self.observation.shares_admission_resource(other.observation, database)
-    }
 }
 
 pub(crate) fn has_shared_admission_scope(context: &NativeReadContext) -> bool {

@@ -86,7 +86,7 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
         else {
             panic!("native group point")
         };
-        assert!(point.fits_source(source));
+        assert!(culprit_core::telemetry::group_point_fits_source(point, source));
         assert_eq!(point.group_id(), expected_group);
         match point.as_ref() {
             MysqlGroupReplicationPoint::Member(member) => {

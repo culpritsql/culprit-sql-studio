@@ -90,25 +90,6 @@ pub(super) fn metric(key: &str, value: f64, unit: Unit) -> MetricEvidence {
     }
 }
 
-pub(super) fn text_metric(key: &str, value: impl Into<String>) -> MetricEvidence {
-    MetricEvidence {
-        key: Some(MetricKey::parse(key).expect("declared metric key")),
-        value: MetricValue::Text(value.into()),
-    }
-}
-
-pub(super) fn with_case<C>(d: Decision<()>, case: C) -> Decision<C> {
-    Decision {
-        case,
-        subject_key: d.subject_key,
-        subject: d.subject,
-        evidence: d.evidence,
-        facts: d.facts,
-        rate_basis: d.rate_basis,
-        tense: d.tense,
-    }
-}
-
 pub(super) fn metric_labels(metrics: &[MetricEvidence]) -> Vec<String> {
     metrics
         .iter()

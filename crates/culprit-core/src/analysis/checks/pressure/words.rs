@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::analysis::waits::snapshot_with;
-use crate::{Check, OpenTransaction, ResourceSample, Setting, Signal, WaitStat};
 use crate::{CleanupHolder, TransactionActivity};
+use crate::{OpenTransaction, ResourceSample, Setting, Signal, WaitStat};
 use culprit_model::SignalScope;
 
 /// Every word a finding shows, a part a line, with what it concludes beside: what these tests pin.
@@ -36,26 +36,6 @@ pub(crate) fn words(f: &Finding) -> String {
     out.extend(f.verify.iter().map(|v| format!("verify: {v}")));
     out.extend(f.caveats.iter().map(|c| format!("caveat: {c}")));
     out.join("\n")
-}
-
-/// Every finding `check` makes of `s`, said.
-pub(crate) fn said(check: &dyn Check, s: &Snapshot) -> String {
-    let findings = {
-        let snapshot: &crate::SnapshotDraft = s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        check.run_in(snapshot, crate::EngineAccess::admitted(owner), crate::CheckEngines::Admitted(&roster).plans())
-    };
-    assert!(
-        !findings.is_empty(),
-        "{} found nothing",
-        {
-            let roster = culprit_portable_roster::builtin_roster();
-            check.info_in(crate::CheckEngines::Admitted(&roster))
-        }
-        .id
-    );
-    findings.iter().map(words).collect::<Vec<_>>().join("\n--\n")
 }
 
 fn said_kit(findings: Vec<Finding>) -> String {

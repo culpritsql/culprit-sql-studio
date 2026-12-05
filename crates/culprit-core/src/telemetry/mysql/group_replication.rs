@@ -8,7 +8,7 @@ pub use culprit_mysql_knowledge::group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
 };
 
-pub(crate) fn group_point_fits_source(point: &MysqlGroupReplicationPoint, source: &CollectionDescription) -> bool {
+pub fn group_point_fits_source(point: &MysqlGroupReplicationPoint, source: &CollectionDescription) -> bool {
     let Ok(context) = group_replication_context(source) else { return false };
     let SourceObservation::Snapshot {
         scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { metadata })),

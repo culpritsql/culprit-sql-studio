@@ -1,7 +1,7 @@
 //! Bound input and assembly for checks with a retained Core entry.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense, Verdict, Words,
+    Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense, Words,
 };
 use culprit_model::{
     CheckId, DatabaseIdentity, EngineId, EngineRefusal, MetricKey, SectionProvenance, UtcInstant, parse_utc_instant,
@@ -9,6 +9,9 @@ use culprit_model::{
 
 use super::*;
 
+#[cfg(test)]
+use culprit_check_kit::Verdict;
+#[cfg(test)]
 use culprit_model::{Metric, finding::Impact};
 
 pub(crate) static MSSQL: &[EngineId] = &[crate::engine_ids::MSSQL];

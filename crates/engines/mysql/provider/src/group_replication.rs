@@ -62,9 +62,20 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
                 culprit_core::facts::MysqlFact::GroupReplicationScope { metadata: Box::new(context.metadata.clone()) },
             ),
         };
-        group_replication_context(&description)?;
-        if observed.rows.iter().any(|row| !matches!(&row.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlGroupReplication(point))) if point.fits_source(&description))) {
-            return Err(native::invalid());
+        let bounds = group_replication_context(&description)?;
+        for row in &observed.rows {
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+            )) = &row.body
+            else {
+                return Err(native::invalid());
+            };
+            if row.source != point.source()
+                || row.key != point.key()?
+                || !point.fits_capture(&context.metadata, &bounds.observed_from, &bounds.observed_until)
+            {
+                return Err(native::invalid());
+            }
         }
         self.context = Some(context);
         Ok(FrozenObservation {

@@ -6,7 +6,6 @@ use crate::read::QueryRead;
 use crate::{probe::Probe, rows::Row};
 use culprit_core::{Coverage, Workload};
 use culprit_postgres_knowledge::scan::{ScanCatalog, ScanOperations};
-use std::collections::BTreeMap;
 
 use culprit_model::Counter;
 use culprit_postgres_knowledge::timescale::{

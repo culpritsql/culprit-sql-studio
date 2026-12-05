@@ -512,7 +512,7 @@ mod tests {
         waits
             .iter()
             .filter(|w| w.category.is_some_and(|kind| kind.category() == category))
-            .filter_map(|w| w.measured_wait_ms())
+            .filter_map(|w| w.wait_ms.filter(|ms| ms.is_finite() && *ms >= 0.0))
             .sum()
     }
 
