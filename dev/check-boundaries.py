@@ -1978,6 +1978,7 @@ PROFILE_RECORDS = {
     (*PROFILE_MODULE, name) for name in (
         "Profile", "ConnectionProfile", "PlanProfile", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
         "ConnectValues", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
+        "ConnectionAuthentication", "TableDdlProfile", "NativeReadingPresentation",
     )
 } | {
     ("dialect", "grammar", name) for name in (
@@ -2651,8 +2652,8 @@ def cli_store_sites(root):
 
 
 # Include inline tests, integration fixtures under src, and include!-only files in the namespace contract.
-CORE_PUBLIC_GLOB_CEILING = 324
-CORE_PARENT_GLOB_CEILING = 1274
+CORE_PUBLIC_GLOB_CEILING = 322
+CORE_PARENT_GLOB_CEILING = 1246
 
 
 def core_namespace_ceilings(root):

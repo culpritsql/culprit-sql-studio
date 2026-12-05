@@ -243,12 +243,12 @@ static CATALOG: CatalogProfile = CatalogProfile {
     force_plan_sql: no_force_plan_sql,
     is_large_value_column_type: no_large_value_column_type,
     #[cfg(feature = "native-profile")]
-    index_ddl: Some(&culprit_model::profile::IndexDdlProfile {
+    table_ddl: Some(&culprit_model::profile::TableDdlProfile {
         table_ddl_generated_column_clauses,
         index_clustering_keywords: ["", ""],
     }),
     #[cfg(not(feature = "native-profile"))]
-    index_ddl: None,
+    table_ddl: None,
     fk_type_affinity: no_fk_type_affinity,
 };
 

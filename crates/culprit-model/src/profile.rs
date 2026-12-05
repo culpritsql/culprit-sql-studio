@@ -275,7 +275,7 @@ impl PlanCoverageWording {
     }
 }
 
-pub struct IndexDdlProfile {
+pub struct TableDdlProfile {
     pub table_ddl_generated_column_clauses: fn(&str, Option<&str>) -> Option<Vec<String>>,
     pub index_clustering_keywords: [&'static str; 2],
 }
@@ -295,7 +295,7 @@ pub struct CatalogProfile {
     pub metadata_only_type_widening: fn(&str, TypeParameters, &str, TypeParameters) -> bool,
     pub force_plan_sql: fn(&str, &str) -> Option<String>,
     pub is_large_value_column_type: fn(&str) -> bool,
-    pub index_ddl: Option<&'static IndexDdlProfile>,
+    pub table_ddl: Option<&'static TableDdlProfile>,
     pub fk_type_affinity: fn(&str) -> Option<&'static str>,
 }
 
@@ -855,12 +855,12 @@ impl Profile {
 
     #[cfg(feature = "native-profile")]
     pub fn table_ddl_generated_column_clauses(&self, nullability: &str, default: Option<&str>) -> Option<Vec<String>> {
-        (self.catalog.index_ddl?.table_ddl_generated_column_clauses)(nullability, default)
+        (self.catalog.table_ddl?.table_ddl_generated_column_clauses)(nullability, default)
     }
 
     #[cfg(feature = "native-profile")]
     pub fn table_ddl_index_clustering_keyword(&self, is_clustered: bool) -> Option<&'static str> {
-        Some(self.catalog.index_ddl?.index_clustering_keywords[usize::from(is_clustered)])
+        Some(self.catalog.table_ddl?.index_clustering_keywords[usize::from(is_clustered)])
     }
 
     pub fn fk_type_affinity(&self, lower_trimmed: &str) -> Option<&'static str> {
