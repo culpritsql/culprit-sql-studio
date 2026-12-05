@@ -544,7 +544,7 @@ impl PostgresFact {
 
     pub(crate) fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::CurrentRequestWork(point) => point.fits_source_scope(source),
+            Self::CurrentRequestWork(point) => postgres_copy_fits_source(point, source),
             _ => false,
         }
     }
@@ -557,7 +557,8 @@ impl PostgresFact {
     ) -> bool {
         match self {
             Self::CurrentRequestWork(point) => {
-                profile == CurrentRequestWorkProfile::PostgresCopy && point.matches_result(context, result)
+                profile == CurrentRequestWorkProfile::PostgresCopy
+                    && postgres_copy_matches_result(point, context, result)
             }
             _ => false,
         }

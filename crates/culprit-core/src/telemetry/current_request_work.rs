@@ -9,9 +9,14 @@ pub use mssql::*;
 pub use mysql::*;
 mod postgres;
 pub use native::CurrentRequestWorkProfile;
-pub use postgres::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, PostgresCopyWorkObservation};
+pub use postgres::postgres_copy_fits_source;
+pub(crate) use postgres::postgres_copy_matches_result;
+pub use postgres::{
+    PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, PostgresCopyWorkObservation, bind_postgres_copy,
+};
 
-pub const MAX_CURRENT_REQUEST_WORK_SQL_BYTES: usize = 16 * 1024;
+pub use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
+use culprit_protocol::request_work::{redact_request_statement, request_work_key, valid_request_work_fields};
 
 pub(super) fn valid_request_work_envelope(
     observed_at: &str,
@@ -22,34 +27,8 @@ pub(super) fn valid_request_work_envelope(
     statement: &DefinitionPayload,
     profile: CurrentRequestWorkProfile,
 ) -> bool {
-    observed_at.len() <= 64
-        && canonical_time(observed_at).is_ok()
-        && actor.is_valid()
-        && !database.is_empty()
-        && database.len() <= 1024
-        && !database.chars().any(char::is_control)
-        && matches!(scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
+    valid_request_work_fields(observed_at, actor, database, scope, statement)
         && profile.matches_identity(actor, scope, statement_identity)
-        && statement.is_valid()
-        && match statement {
-            DefinitionPayload::Available { text, .. } => text.len() <= MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
-            DefinitionPayload::Unavailable { .. } => true,
-        }
-}
-
-pub(super) fn request_work_key(
-    valid: bool,
-    actor: &ActivityKey,
-    statement_identity: &NativeIdentity,
-    database: &str,
-    scope: ActivityScopeBasis,
-) -> Result<String> {
-    if !valid {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    serde_json::to_vec(&(actor, statement_identity, database, scope))
-        .map(|value| digest(&value))
-        .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 pub(crate) fn request_work_fits_source(
@@ -80,12 +59,6 @@ pub(crate) fn request_work_matches_result(
         && context.target.engine() == engine
         && context.target.database().is_some_and(|db| db.database == database)
         && result.matches_point(context, actor, Some(statement_identity), observed_at)
-}
-
-pub(super) fn redact_request_statement(statement: &mut DefinitionPayload, grammar: &crate::dialect::GrammarProfile) {
-    if let DefinitionPayload::Available { text, .. } = statement {
-        *statement = DefinitionPayload::sql_with_grammar(text, grammar);
-    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

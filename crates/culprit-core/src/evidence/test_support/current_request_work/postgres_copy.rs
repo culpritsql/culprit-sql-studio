@@ -105,7 +105,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 tuples_skipped: None,
             }),
         };
-        vec![TelemetryRecord::Operational(point.into_observation("pg_stat_progress_copy").unwrap())]
+        vec![TelemetryRecord::Operational(bind_postgres_copy(point, "pg_stat_progress_copy").unwrap())]
     } else {
         vec![]
     };
