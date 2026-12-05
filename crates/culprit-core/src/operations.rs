@@ -190,8 +190,6 @@ pub enum OperationalCounterKind {
     ConnectionFailures,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub use culprit_model::measurement::CounterReading;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
