@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import mssql from "../../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json";
 import mysql from "../../../fixtures/report-sections/mysql-events.report.json";
 import coverage from "../../../fixtures/report-sections/mysql-events-coverage.json";
 
+const modelSource = readFileSync(new URL("../../../crates/culprit-core/src/model/mod.rs", import.meta.url), "utf8");
+const formatDefinition = /^pub const SNAPSHOT_FORMAT: u32 = (\d+);$/m.exec(modelSource);
+if (!formatDefinition) throw new Error("Missing authoritative SNAPSHOT_FORMAT");
+const snapshotFormat = Number(formatDefinition[1]);
+
 test("the retained suspect-pages section records zero active rows in a collected sample", () => {
-  expect(mssql.snapshot.format).toBe(67);
+  expect(mssql.snapshot.format).toBe(snapshotFormat);
   expect(mssql.sections).toHaveLength(1);
   const section = mssql.sections[0]!;
   expect(section.header).toMatchObject({
@@ -30,7 +36,7 @@ test("Agent and Event Scheduler rows retain their own source and observation key
   ];
   for (const { report, engine, source, key } of receipts) {
     const { snapshot, job_section: section } = report;
-    expect(snapshot.format).toBe(67);
+    expect(snapshot.format).toBe(snapshotFormat);
     expect(section.header).toMatchObject({
       id: "jobs", status: "collected", observed_rows: 1, sources: [{ source, state: "collected" }],
       provenance: { engine, database: snapshot.identity, scan_id: snapshot.id, taken_at: snapshot.taken_at },
