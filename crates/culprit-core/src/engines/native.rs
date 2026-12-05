@@ -274,7 +274,6 @@ pub fn recorded_capability_label(capability: crate::Capability) -> String {
         Capability::QueryStore | Capability::Showplan => Some(&culprit_mssql_portable::PROFILE),
         Capability::PgStatStatements => Some(&culprit_postgres_portable::PROFILE),
         Capability::PerformanceSchema => Some(&culprit_mysql_portable::PROFILE),
-        Capability::ClickHouseQueryLog => Some(&culprit_clickhouse_portable::PROFILE),
         _ => None,
     };
     capability.label_for_profile(profile)

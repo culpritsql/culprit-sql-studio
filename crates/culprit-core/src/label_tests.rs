@@ -58,6 +58,23 @@ fn capabilities_are_said_in_each_engines_words() {
 }
 
 #[test]
+fn terminal_database_history_and_application_logs_have_distinct_capabilities() {
+    use crate::WorkloadKind;
+    let owner = culprit_portable_roster::builtin_roster().require(&crate::engine_ids::CLICKHOUSE).unwrap();
+    let terminal = Capability::TerminalQueryLog;
+    let application = Capability::QueryLog;
+    assert_eq!(terminal.id(), "terminal-query-log");
+    assert_eq!(application.id(), "query-log");
+    assert!(terminal.is_workload_source() && application.is_workload_source());
+    assert_eq!(terminal.label_for_in(owner), "ClickHouse query log");
+    assert_eq!(application.label_for_in(owner), "Application query log");
+    assert_eq!(serde_json::to_value(WorkloadKind::TerminalQueryLog).unwrap(), "terminal-query-log");
+    assert_eq!(serde_json::to_value(WorkloadKind::QueryLog).unwrap(), "query-log");
+    assert!(serde_json::from_str::<Capability>(r#""click-house-query-log""#).is_err());
+    assert!(serde_json::from_str::<WorkloadKind>(r#""click-house-query-log""#).is_err());
+}
+
+#[test]
 fn what_a_finding_asks_tiles_and_plan_warnings_are_labelled() {
     for (a, label) in [
         (Actionability::NeedsAttention, "Needs attention"),

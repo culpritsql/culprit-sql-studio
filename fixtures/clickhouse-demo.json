@@ -1,5 +1,5 @@
 {
-  "format": 66,
+  "format": 67,
   "id": "20261127T232812.841310Z",
   "connection": "test",
   "environment": "development",
@@ -17,14 +17,14 @@
     "started_at": null,
     "read_only_session": true,
     "capabilities": [
-      "click-house-query-log",
+      "terminal-query-log",
       "table-stats"
     ],
     "missing": []
   },
   "workload": {
     "source": "system.query_log",
-    "kind": "click-house-query-log",
+    "kind": "terminal-query-log",
     "windowed": true,
     "log": null,
     "window_start": "2026-11-20T23:28:12.841310Z",

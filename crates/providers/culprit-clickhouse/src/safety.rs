@@ -38,6 +38,7 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             include_str!("../../../engines/clickhouse/knowledge/src/evidence/activity.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/evidence/execution_context.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/evidence/execution_pressure.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/evidence/fact.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/evidence/mod.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/evidence/pressure.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/evidence/validation.rs"),

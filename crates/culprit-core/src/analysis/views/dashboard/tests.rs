@@ -9,6 +9,28 @@ fn trend_spans_add_up_to_the_window() {
 use super::*;
 
 #[test]
+fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
+    let owner_id = crate::engine_ids::CLICKHOUSE;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner_id)).unwrap();
+    let owner = roster.require(&owner_id).unwrap();
+    let mut snapshot = crate::analysis::waits::snapshot_with(owner_id);
+    snapshot.workload = None;
+    snapshot.server.missing =
+        vec![crate::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
+    let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+    let tile = signal_tiles::statistics(&report, owner.spec(), None);
+    assert_eq!(tile.status, TileStatus::Bad);
+    assert_eq!(tile.items.len(), 1);
+    assert_eq!(tile.items[0].label, "ClickHouse query log");
+    assert_eq!(report.summary.no_workload_capability, Some(Capability::TerminalQueryLog));
+
+    report.snapshot.server.missing[0].capability = Capability::QueryLog;
+    let tile = signal_tiles::statistics(&report, owner.spec(), None);
+    assert_eq!(tile.status, TileStatus::Unavailable);
+    assert!(tile.items.is_empty());
+}
+
+#[test]
 fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
     use crate::{Deadlock, DeadlockPattern, DeadlockReport};
     use culprit_model::i18n;

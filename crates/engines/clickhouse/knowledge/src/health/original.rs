@@ -209,3 +209,44 @@ fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation)
     };
     Some(t!("provider.clickhouse.context_table", table = table, observation = record))
 }
+
+/// The two retained operational source keys are reserved for this owner's own records.
+pub fn owns_operational_meaning(key: &culprit_protocol::MeaningKey) -> culprit_model::Result<bool> {
+    if !crate::evidence::is_clickhouse_operational_source(key.source.as_str())
+        || key.stream != culprit_protocol::TelemetryStream::OperationalSamples
+        || key.dataset != "operational"
+    {
+        return Ok(false);
+    }
+    if key.owner != culprit_clickhouse_portable::ID {
+        return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod meaning_key_tests {
+    use super::owns_operational_meaning;
+    use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
+    use culprit_model::{EngineId, ErrorDetail, SourceId, error_detail::DeliveryProblem};
+    use culprit_protocol::{MeaningKey, TelemetryStream};
+
+    #[test]
+    fn archived_operational_meaning_reserves_both_exact_source_keys_for_their_owner() {
+        for source in [CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_NODE_SOURCE] {
+            let mut key = MeaningKey {
+                owner: culprit_clickhouse_portable::ID,
+                stream: TelemetryStream::OperationalSamples,
+                dataset: "operational".into(),
+                source: SourceId::parse(source).unwrap(),
+            };
+            assert!(owns_operational_meaning(&key).unwrap());
+            key.owner = EngineId::from_static("foreign-owner");
+            let error = owns_operational_meaning(&key).unwrap_err();
+            assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            key.owner = culprit_clickhouse_portable::ID;
+            key.dataset = "current-request-work".into();
+            assert!(!owns_operational_meaning(&key).unwrap());
+        }
+    }
+}

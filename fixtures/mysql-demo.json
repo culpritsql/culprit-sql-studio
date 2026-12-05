@@ -36,7 +36,7 @@
       "reason": null
     }
   ],
-  "format": 66,
+  "format": 67,
   "id": "20261011T120900.394Z",
   "connection": "mysql-demo",
   "environment": "local",

@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod execution_pressure;
 pub use execution_pressure::*;
+mod fact;
+pub use fact::ClickhouseFact;
 mod acquisition;
 pub use acquisition::ClickHouseAcquisition;
 mod execution_context;

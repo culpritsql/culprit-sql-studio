@@ -56,6 +56,11 @@ pub trait OperationalProjection: Send + Sync {
     }
 }
 
+struct OperationalRegistration {
+    claims: fn(&MeaningKey) -> Result<bool>,
+    projection: &'static dyn OperationalProjection,
+}
+
 fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
     let Some(snapshot) = source.observation.snapshot() else { return Ok(None) };
     Ok(Some(MeaningKey {
@@ -68,7 +73,12 @@ fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
 
 pub(crate) fn declared_meaning(source: &CollectionDescription) -> Result<Option<&'static dyn OperationalProjection>> {
     let Some(key) = meaning_key(source)? else { return Ok(None) };
-    clickhouse::declared(&key)
+    builtin_projection(&key)
+}
+
+fn builtin_projection(key: &MeaningKey) -> Result<Option<&'static dyn OperationalProjection>> {
+    let OperationalRegistration { claims, projection } = clickhouse::MEANING;
+    Ok(claims(key)?.then_some(projection))
 }
 
 /// The host can register additional operational meanings. Built-ins own their exact keys.
@@ -92,7 +102,7 @@ impl NativeMeaning {
     }
 
     fn for_key(&self, key: &MeaningKey) -> Result<Option<&dyn OperationalProjection>> {
-        if let Some(projection) = clickhouse::declared(key)? {
+        if let Some(projection) = builtin_projection(key)? {
             return Ok(Some(projection));
         }
         Ok(self.entries.iter().find(|(registered, _)| registered == key).map(|(_, meaning)| meaning.as_ref()))

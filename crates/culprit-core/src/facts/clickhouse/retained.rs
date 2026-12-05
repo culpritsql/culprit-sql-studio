@@ -1,7 +1,7 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::*;
 use crate::{
-    Capability, DerivedQuery, Finding, IncidentHistoryEvidence, Result, WindowClickHouseCapture,
+    DerivedQuery, Finding, IncidentHistoryEvidence, Result, WindowClickHouseCapture,
     evidence::{EvidenceCapture, NativeProjection},
     locate_error,
     retained_synthesis::{
@@ -11,6 +11,7 @@ use crate::{
     t,
 };
 use culprit_clickhouse_knowledge::health::original as meaning;
+use culprit_clickhouse_knowledge::reads::{DeclaredRead, WorkloadLog};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{Roster, error_detail::DeliveryProblem};
 
@@ -23,7 +24,7 @@ impl OperationalProjection for Projection {
             super::split_workload(ClickHouseObservation::project_captured_workload(&observations)?)?;
         snapshot.set_portable_workload(workload, native)?;
         if snapshot.workload.is_some() {
-            snapshot.server.capabilities.push(Capability::ClickHouseQueryLog);
+            snapshot.server.capabilities.extend(WorkloadLog::READ.source.delivers.iter().copied());
         }
         crate::facts::clickhouse::set_observations(snapshot, observations);
         Ok(())

@@ -8,7 +8,6 @@ use crate::dialect::GrammarProfile;
 use crate::finding::Finding;
 use crate::model::SnapshotDraft as Snapshot;
 
-pub(crate) mod clickhouse;
 mod connection_outcomes;
 mod finding_names;
 mod instance_resources;
@@ -917,7 +916,7 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     assert_eq!(
         crate::telemetry::digest(serde_json::to_string(&redact_snapshot_in(&admitted).unwrap()).unwrap().as_bytes()),
-        "b6743b14f7f3654530ca72792349d3c67f901275316b553d7b2b24ec9ac3d5da"
+        "21e7da66b82340a246f2c94548a2dcd7713d01d85ebe4712d13d973dbd606d25"
     );
 }
 
@@ -929,7 +928,7 @@ fn admitted_postgres_snapshot_redaction_matches_saved_output() {
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     assert_eq!(
         crate::telemetry::digest(&serde_json::to_vec(&redact_snapshot_in(&admitted).unwrap()).unwrap()),
-        "f5342a62c5bcc55d10820e95eb478f362ebd9c83d27cf2637dea7cab5faa0070"
+        "9a40cfb6f4c4ced51c4beee1a890e1c20dd5c6bbd22d429edb85152f0b660c92"
     );
 }
 

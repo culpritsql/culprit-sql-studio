@@ -219,26 +219,34 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
     original.statement_identity = clickhouse_running_statement(&original.key);
     original.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     let focus = focus_from_original(source.clone(), original);
-    let work = RequestResourceCounters {
-        elapsed_us: "30000000".into(),
-        read_bytes: "9007199254740993".into(),
-        read_rows: "32".into(),
-        written_rows: "0".into(),
-        written_bytes: "0".into(),
-        memory_bytes: Some("0".into()),
-        cpu_us: None,
+    use culprit_clickhouse_knowledge::evidence::{
+        ClickhouseFact, CurrentRequestWork, RequestCounters, RequestWorkScope,
     };
-    let point = ClickHouseCurrentRequestWorkObservation {
+    let point = CurrentRequestWork {
         actor: focus.original.key.clone(),
-        scope: focus.original.scope,
+        scope: RequestWorkScope::SessionDatabase,
         database: "db".into(),
         statement_identity: focus.statement_identity.clone(),
         statement: focus.original.statement.clone(),
         observed_at: FROM.into(),
-        work: Box::new(work),
+        work: RequestCounters {
+            elapsed_us: culprit_model::Counter::new(30_000_000),
+            read_bytes: culprit_model::Counter::new(9_007_199_254_740_993),
+            read_rows: culprit_model::Counter::new(32),
+            written_rows: culprit_model::Counter::new(0),
+            written_bytes: culprit_model::Counter::new(0),
+            memory_bytes: Some(culprit_model::Counter::new(0)),
+            cpu_us: None,
+        },
         interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
     };
-    let rows = vec![TelemetryRecord::Operational(point.into_observation(source.source.clone()).unwrap())];
+    let rows = vec![TelemetryRecord::Operational(
+        crate::facts::clickhouse::capture_observation(
+            source.source.as_str(),
+            ClickhouseFact::CurrentRequestWork(Box::new(point)),
+        )
+        .unwrap(),
+    )];
     source.observation = SourceObservation::current_request_work(
         CurrentRequestWorkProfile::ClickHouseProcess,
         StateSnapshotDescription {
@@ -384,9 +392,9 @@ pub fn assert_current_request_work_capture(
         };
         match fact {
             crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::CurrentRequestWork(point)) => {
-                assert!(point.fits_source_scope(source));
+                assert!(clickhouse_request_work_fits_source(point, source));
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
-                assert!(point.work.is_valid());
+                assert_eq!(point.work.read_bytes.get(), 9_007_199_254_740_993);
             }
             crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(point)) => {
                 assert!(point.fits_source_scope(source));

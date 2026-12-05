@@ -1857,21 +1857,53 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-model: 2 engine name .*src/engines/mssql.rs:1 Mssql"):
             BOUNDARIES.verify_ceilings(self.root)
 
-    def test_model_keeps_the_named_wire_capability_without_an_engine_switch(self):
+    def test_model_refuses_to_restore_an_engine_named_capability(self):
         prefix = "crates/culprit-model/src/"
         self.write(prefix + "lib.rs", "mod capability;")
         source = self.write(prefix + "capability.rs", """
             pub enum Capability {
-                ClickHouseQueryLog,
+                TerminalQueryLog,
+                QueryLog,
             }
             impl Capability {
-                fn workload(self) -> bool { matches!(self, Self::ClickHouseQueryLog) }
+                fn workload(self) -> bool { matches!(self, Self::TerminalQueryLog | Self::QueryLog) }
             }
         """)
         BOUNDARIES.verify_ceilings(self.root)
-        source.write_text(source.read_text() + 'fn choose_owner() { EngineId::from_static("clickhouse"); }')
-        with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-model: 1 engine name .*capability.rs:\d+ clickhouse"):
+        source.write_text(source.read_text().replace("TerminalQueryLog", "ClickHouseQueryLog"))
+        with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-model: 2 engine name .*capability.rs:\d+ ClickHouse"):
             BOUNDARIES.verify_ceilings(self.root)
+
+    def test_fact_facade_requires_the_enum_from_its_own_knowledge_package(self):
+        facade = self.write(
+            "crates/culprit-core/src/facts/clickhouse.rs",
+            "pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;",
+        )
+        knowledge = "crates/engines/clickhouse/knowledge/"
+        self.write(knowledge + "Cargo.toml", '[package]\nname = "culprit-clickhouse-knowledge"')
+        self.write(knowledge + "src/lib.rs", "pub mod evidence;")
+        self.write(knowledge + "src/evidence.rs", "mod fact; pub use fact::ClickhouseFact;")
+        typed_fact = self.write(knowledge + "src/evidence/fact.rs", "pub enum ClickhouseFact { Sample }")
+
+        def verify():
+            BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
+
+        verify()
+        for invalid in (
+            "pub use other_knowledge::evidence::ClickhouseFact;",
+            facade.read_text() + "\npub enum ClickhouseFact {}",
+        ):
+            with self.subTest(invalid=invalid):
+                facade.write_text(invalid)
+                with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+                    verify()
+        facade.write_text("pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;")
+        typed_fact.write_text("pub type ClickhouseFact = String;")
+        with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+            verify()
+        typed_fact.write_text("#[serde(untagged)]\npub enum ClickhouseFact { Sample }")
+        with self.assertRaisesRegex(RuntimeError, r"serde\(untagged\) forbidden"):
+            verify()
 
     def test_foundation_protocol_refuses_an_engine_variant(self):
         self.write("crates/culprit-protocol/src/lib.rs", "enum Read { Clickhouse }")

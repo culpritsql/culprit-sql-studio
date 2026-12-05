@@ -14,6 +14,7 @@ mod synthesis;
 pub mod yugabyte;
 
 pub use clickhouse::ClickhouseFact;
+use clickhouse::{CaptureEnvelope, RequestWorkReport};
 pub use mssql::MssqlFact;
 pub use mysql::MysqlFact;
 pub use postgres::PostgresFact;
@@ -91,7 +92,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.definition_key(),
             Self::Mysql(fact) => fact.definition_key(),
             Self::Yugabyte(fact) => fact.definition_key(),
-            Self::Clickhouse(fact) => fact.definition_key(),
+            Self::Clickhouse(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Sqlite(fact) => fact.definition_key(),
         }
     }
@@ -102,7 +103,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_valid_definition(),
             Self::Mysql(fact) => fact.is_valid_definition(),
             Self::Yugabyte(fact) => fact.is_valid_definition(),
-            Self::Clickhouse(fact) => fact.is_valid_definition(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_valid_definition(),
         }
     }
@@ -120,7 +121,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.redact_definition(profile),
             Self::Mysql(fact) => fact.redact_definition(profile),
             Self::Yugabyte(fact) => fact.redact_definition(profile),
-            Self::Clickhouse(fact) => fact.redact_definition(profile),
+            Self::Clickhouse(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Sqlite(fact) => fact.redact_definition(profile),
         }
     }
@@ -131,7 +132,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.captured_question(),
             Self::Mysql(fact) => fact.captured_question(),
             Self::Yugabyte(fact) => fact.captured_question(),
-            Self::Clickhouse(fact) => fact.captured_question(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.captured_question(),
         }
     }
@@ -142,7 +143,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.focused_analysis(),
             Self::Mysql(fact) => fact.focused_analysis(),
             Self::Sqlite(fact) => fact.focused_analysis(),
-            Self::Clickhouse(fact) => fact.focused_analysis(),
+            Self::Clickhouse(_) => None,
             Self::Yugabyte(fact) => fact.focused_analysis(),
         }
     }
@@ -258,7 +259,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Postgres),
             Self::Mysql(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Mysql),
             Self::Yugabyte(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Yugabyte),
-            Self::Clickhouse(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Clickhouse),
+            Self::Clickhouse(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Sqlite(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Sqlite),
         }
     }
@@ -269,7 +270,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_valid_jobs_read(),
             Self::Mysql(fact) => fact.is_valid_jobs_read(),
             Self::Yugabyte(fact) => fact.is_valid_jobs_read(),
-            Self::Clickhouse(fact) => fact.is_valid_jobs_read(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_valid_jobs_read(),
         }
     }
@@ -280,7 +281,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.jobs_context(),
             Self::Mysql(fact) => fact.jobs_context(),
             Self::Yugabyte(fact) => fact.jobs_context(),
-            Self::Clickhouse(fact) => fact.jobs_context(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.jobs_context(),
         }
     }
@@ -318,14 +319,9 @@ impl EngineFact {
                 observations,
             )
             .map(Self::Yugabyte),
-            ref owner if *owner == crate::engine_ids::CLICKHOUSE => clickhouse::native_failures_from_observations(
-                source,
-                observed_from,
-                observed_until,
-                resource,
-                observations,
-            )
-            .map(Self::Clickhouse),
+            ref owner if *owner == crate::engine_ids::CLICKHOUSE => {
+                Err(crate::telemetry::CollectionStop::InvalidPage.error())
+            }
             ref owner if *owner == crate::engine_ids::SQLITE => {
                 sqlite::native_failures_from_observations(source, observed_from, observed_until, resource, observations)
                     .map(Self::Sqlite)
@@ -340,7 +336,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_valid_native_failures_read(),
             Self::Mysql(fact) => fact.is_valid_native_failures_read(),
             Self::Yugabyte(fact) => fact.is_valid_native_failures_read(),
-            Self::Clickhouse(fact) => fact.is_valid_native_failures_read(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_valid_native_failures_read(),
         }
     }
@@ -351,7 +347,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.native_failures_count(),
             Self::Mysql(fact) => fact.native_failures_count(),
             Self::Yugabyte(fact) => fact.native_failures_count(),
-            Self::Clickhouse(fact) => fact.native_failures_count(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.native_failures_count(),
         }
     }
@@ -362,7 +358,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_operational_health(),
             Self::Mysql(fact) => fact.is_operational_health(),
             Self::Yugabyte(fact) => fact.is_operational_health(),
-            Self::Clickhouse(fact) => fact.is_operational_health(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_operational_health(),
         }
     }
@@ -373,7 +369,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_jobs_fact(),
             Self::Mysql(fact) => fact.is_jobs_fact(),
             Self::Yugabyte(fact) => fact.is_jobs_fact(),
-            Self::Clickhouse(fact) => fact.is_jobs_fact(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_jobs_fact(),
         }
     }
@@ -384,7 +380,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_native_failures_fact(),
             Self::Mysql(fact) => fact.is_native_failures_fact(),
             Self::Yugabyte(fact) => fact.is_native_failures_fact(),
-            Self::Clickhouse(fact) => fact.is_native_failures_fact(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_native_failures_fact(),
         }
     }
@@ -395,7 +391,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.maintenance_progress(),
             Self::Mysql(fact) => fact.maintenance_progress(),
             Self::Yugabyte(fact) => fact.maintenance_progress(),
-            Self::Clickhouse(fact) => fact.maintenance_progress(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.maintenance_progress(),
         }
     }
@@ -406,7 +402,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.maintenance_progress_mut(),
             Self::Mysql(fact) => fact.maintenance_progress_mut(),
             Self::Yugabyte(fact) => fact.maintenance_progress_mut(),
-            Self::Clickhouse(fact) => fact.maintenance_progress_mut(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.maintenance_progress_mut(),
         }
     }
@@ -417,7 +413,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.render_messages(),
             Self::Mysql(fact) => fact.render_messages(),
             Self::Yugabyte(fact) => fact.render_messages(),
-            Self::Clickhouse(fact) => fact.render_messages(),
+            Self::Clickhouse(_) => {}
             Self::Sqlite(fact) => fact.render_messages(),
         }
     }
@@ -428,7 +424,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.clear_recorded_text(),
             Self::Mysql(fact) => fact.clear_recorded_text(),
             Self::Yugabyte(fact) => fact.clear_recorded_text(),
-            Self::Clickhouse(fact) => fact.clear_recorded_text(),
+            Self::Clickhouse(_) => {}
             Self::Sqlite(fact) => fact.clear_recorded_text(),
         }
     }
@@ -439,7 +435,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.as_file_health(),
             Self::Mysql(fact) => fact.as_file_health(),
             Self::Yugabyte(fact) => fact.as_file_health(),
-            Self::Clickhouse(fact) => fact.as_file_health(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.as_file_health(),
         }
     }
@@ -450,7 +446,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.as_multixact(),
             Self::Mysql(fact) => fact.as_multixact(),
             Self::Yugabyte(fact) => fact.as_multixact(),
-            Self::Clickhouse(fact) => fact.as_multixact(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.as_multixact(),
         }
     }
@@ -461,7 +457,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.as_cluster_health(),
             Self::Mysql(fact) => fact.as_cluster_health(),
             Self::Yugabyte(fact) => fact.as_cluster_health(),
-            Self::Clickhouse(fact) => fact.as_cluster_health(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.as_cluster_health(),
         }
     }
@@ -472,7 +468,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.singleton_envelope(),
             Self::Mysql(fact) => fact.singleton_envelope(),
             Self::Yugabyte(fact) => fact.singleton_envelope(),
-            Self::Clickhouse(fact) => fact.singleton_envelope(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.singleton_envelope(),
         }
     }
@@ -483,7 +479,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_sample_history_scope(header),
             Self::Mysql(fact) => fact.is_sample_history_scope(header),
             Self::Yugabyte(fact) => fact.is_sample_history_scope(header),
-            Self::Clickhouse(fact) => fact.is_sample_history_scope(header),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_sample_history_scope(header),
         }
     }
@@ -494,7 +490,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_valid_sample_header(header),
             Self::Mysql(fact) => fact.is_valid_sample_header(header),
             Self::Yugabyte(fact) => fact.is_valid_sample_header(header),
-            Self::Clickhouse(fact) => fact.is_valid_sample_header(header),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_valid_sample_header(header),
         }
     }
@@ -505,7 +501,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.sample_covers_request(header),
             Self::Mysql(fact) => fact.sample_covers_request(header),
             Self::Yugabyte(fact) => fact.sample_covers_request(header),
-            Self::Clickhouse(fact) => fact.sample_covers_request(header),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.sample_covers_request(header),
         }
     }
@@ -520,7 +516,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_valid_sample_scope(source, header),
             Self::Mysql(fact) => fact.is_valid_sample_scope(source, header),
             Self::Yugabyte(fact) => fact.is_valid_sample_scope(source, header),
-            Self::Clickhouse(fact) => fact.is_valid_sample_scope(source, header),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_valid_sample_scope(source, header),
         }
     }
@@ -534,7 +530,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.sample_coverage_state(header),
             Self::Mysql(fact) => fact.sample_coverage_state(header),
             Self::Yugabyte(fact) => fact.sample_coverage_state(header),
-            Self::Clickhouse(fact) => fact.sample_coverage_state(header),
+            Self::Clickhouse(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Sqlite(fact) => fact.sample_coverage_state(header),
         }
     }
@@ -550,7 +546,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.accepts_resource_sample(source, header, row),
             Self::Mysql(fact) => fact.accepts_resource_sample(source, header, row),
             Self::Yugabyte(fact) => fact.accepts_resource_sample(source, header, row),
-            Self::Clickhouse(fact) => fact.accepts_resource_sample(source, header, row),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.accepts_resource_sample(source, header, row),
         }
     }
@@ -565,7 +561,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_valid_focused_blocking_scope(snapshot, result),
             Self::Mysql(fact) => fact.is_valid_focused_blocking_scope(snapshot, result),
             Self::Yugabyte(fact) => fact.is_valid_focused_blocking_scope(snapshot, result),
-            Self::Clickhouse(fact) => fact.is_valid_focused_blocking_scope(snapshot, result),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_valid_focused_blocking_scope(snapshot, result),
         }
     }
@@ -580,7 +576,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_valid_activity_source_read_header(snapshot, header),
             Self::Mysql(fact) => fact.is_valid_activity_source_read_header(snapshot, header),
             Self::Yugabyte(fact) => fact.is_valid_activity_source_read_header(snapshot, header),
-            Self::Clickhouse(fact) => fact.is_valid_activity_source_read_header(snapshot, header),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_valid_activity_source_read_header(snapshot, header),
         }
     }
@@ -596,7 +592,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_valid_activity_source_read_source(source, snapshot, header),
             Self::Mysql(fact) => fact.is_valid_activity_source_read_source(source, snapshot, header),
             Self::Yugabyte(fact) => fact.is_valid_activity_source_read_source(source, snapshot, header),
-            Self::Clickhouse(fact) => fact.is_valid_activity_source_read_source(source, snapshot, header),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_valid_activity_source_read_source(source, snapshot, header),
         }
     }
@@ -607,7 +603,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.accepts_activity_row(row),
             Self::Mysql(fact) => fact.accepts_activity_row(row),
             Self::Yugabyte(fact) => fact.accepts_activity_row(row),
-            Self::Clickhouse(fact) => fact.accepts_activity_row(row),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.accepts_activity_row(row),
         }
     }
@@ -632,7 +628,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.activity_blocking_result(),
             Self::Mysql(fact) => fact.activity_blocking_result(),
             Self::Yugabyte(fact) => fact.activity_blocking_result(),
-            Self::Clickhouse(fact) => fact.activity_blocking_result(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.activity_blocking_result(),
         }
     }
@@ -643,7 +639,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.scope_activity_focus(),
             Self::Mysql(fact) => fact.scope_activity_focus(),
             Self::Yugabyte(fact) => fact.scope_activity_focus(),
-            Self::Clickhouse(fact) => fact.scope_activity_focus(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.scope_activity_focus(),
         }
     }
@@ -654,7 +650,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.scope_diagnostic_focus(),
             Self::Mysql(fact) => fact.scope_diagnostic_focus(),
             Self::Yugabyte(fact) => fact.scope_diagnostic_focus(),
-            Self::Clickhouse(fact) => fact.scope_diagnostic_focus(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.scope_diagnostic_focus(),
         }
     }
@@ -687,7 +683,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.scope_database_writable(),
             Self::Mysql(fact) => fact.scope_database_writable(),
             Self::Yugabyte(fact) => fact.scope_database_writable(),
-            Self::Clickhouse(fact) => fact.scope_database_writable(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.scope_database_writable(),
         }
     }
@@ -698,7 +694,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.investigation_database_writable(is_shared_target),
             Self::Mysql(fact) => fact.investigation_database_writable(is_shared_target),
             Self::Yugabyte(fact) => fact.investigation_database_writable(is_shared_target),
-            Self::Clickhouse(fact) => fact.investigation_database_writable(is_shared_target),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.investigation_database_writable(is_shared_target),
         }
     }
@@ -769,7 +765,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.selection_activity_focus(),
             Self::Mysql(fact) => fact.selection_activity_focus(),
             Self::Yugabyte(fact) => fact.selection_activity_focus(),
-            Self::Clickhouse(fact) => fact.selection_activity_focus(),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.selection_activity_focus(),
         }
     }
@@ -780,7 +776,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.selection_requires_authenticated_parent(),
             Self::Mysql(fact) => fact.selection_requires_authenticated_parent(),
             Self::Yugabyte(fact) => fact.selection_requires_authenticated_parent(),
-            Self::Clickhouse(fact) => fact.selection_requires_authenticated_parent(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.selection_requires_authenticated_parent(),
         }
     }
@@ -794,7 +790,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.selection_diagnostic_focus(dataset),
             Self::Mysql(fact) => fact.selection_diagnostic_focus(dataset),
             Self::Yugabyte(fact) => fact.selection_diagnostic_focus(dataset),
-            Self::Clickhouse(fact) => fact.selection_diagnostic_focus(dataset),
+            Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => fact.selection_diagnostic_focus(dataset),
         }
     }
@@ -836,7 +832,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
             Self::Mysql(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
             Self::Yugabyte(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
-            Self::Clickhouse(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
+            Self::Clickhouse(_) => Ok(None),
             Self::Sqlite(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
         }
     }
@@ -851,7 +847,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.fits_focused_request_memory_source(source, result),
             Self::Mysql(fact) => fact.fits_focused_request_memory_source(source, result),
             Self::Yugabyte(fact) => fact.fits_focused_request_memory_source(source, result),
-            Self::Clickhouse(fact) => fact.fits_focused_request_memory_source(source, result),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.fits_focused_request_memory_source(source, result),
         }
     }
@@ -867,7 +863,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.fits_restricted_source_read(source, dataset, execution),
             Self::Mysql(fact) => fact.fits_restricted_source_read(source, dataset, execution),
             Self::Yugabyte(fact) => fact.fits_restricted_source_read(source, dataset, execution),
-            Self::Clickhouse(fact) => fact.fits_restricted_source_read(source, dataset, execution),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.fits_restricted_source_read(source, dataset, execution),
         }
     }
@@ -878,7 +874,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_change_capture_sample(),
             Self::Mysql(fact) => fact.is_change_capture_sample(),
             Self::Yugabyte(fact) => fact.is_change_capture_sample(),
-            Self::Clickhouse(fact) => fact.is_change_capture_sample(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_change_capture_sample(),
         }
     }
@@ -904,7 +900,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.fits_readable_secondary_recovery_request(request, source),
             Self::Mysql(fact) => fact.fits_readable_secondary_recovery_request(request, source),
             Self::Yugabyte(fact) => fact.fits_readable_secondary_recovery_request(request, source),
-            Self::Clickhouse(fact) => fact.fits_readable_secondary_recovery_request(request, source),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.fits_readable_secondary_recovery_request(request, source),
         }
     }
@@ -918,7 +914,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.matches_readable_secondary_recovery_answer(answer),
             Self::Mysql(fact) => fact.matches_readable_secondary_recovery_answer(answer),
             Self::Yugabyte(fact) => fact.matches_readable_secondary_recovery_answer(answer),
-            Self::Clickhouse(fact) => fact.matches_readable_secondary_recovery_answer(answer),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.matches_readable_secondary_recovery_answer(answer),
         }
     }
@@ -929,7 +925,10 @@ impl EngineFact {
             Self::Postgres(fact) => fact.withdraw_for_sharing(),
             Self::Mysql(fact) => fact.withdraw_for_sharing(),
             Self::Yugabyte(fact) => fact.withdraw_for_sharing(),
-            Self::Clickhouse(fact) => fact.withdraw_for_sharing(),
+            Self::Clickhouse(fact) => {
+                fact.redact_snapshot_observation(crate::redact::opaque);
+                crate::redact::FactShareDisposition::Keep
+            }
             Self::Sqlite(fact) => fact.withdraw_for_sharing(),
         }
     }
@@ -945,7 +944,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.redact_for_sharing(obs_source, sources),
             Self::Mysql(fact) => fact.redact_for_sharing(obs_source, sources),
             Self::Yugabyte(fact) => fact.redact_for_sharing(obs_source, sources),
-            Self::Clickhouse(fact) => fact.redact_for_sharing(obs_source, sources),
+            Self::Clickhouse(_) => crate::redact::FactShareDisposition::Keep,
             Self::Sqlite(fact) => fact.redact_for_sharing(obs_source, sources),
         }
     }
@@ -956,7 +955,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_withheld_replication_fact(),
             Self::Mysql(fact) => fact.is_withheld_replication_fact(),
             Self::Yugabyte(fact) => fact.is_withheld_replication_fact(),
-            Self::Clickhouse(fact) => fact.is_withheld_replication_fact(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_withheld_replication_fact(),
         }
     }
@@ -967,7 +966,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.redact_replication_for_sharing(),
             Self::Mysql(fact) => fact.redact_replication_for_sharing(),
             Self::Yugabyte(fact) => fact.redact_replication_for_sharing(),
-            Self::Clickhouse(fact) => fact.redact_replication_for_sharing(),
+            Self::Clickhouse(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Sqlite(fact) => fact.redact_replication_for_sharing(),
         }
     }
@@ -1019,7 +1018,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_maintenance_progress_sample(),
             Self::Mysql(fact) => fact.is_maintenance_progress_sample(),
             Self::Yugabyte(fact) => fact.is_maintenance_progress_sample(),
-            Self::Clickhouse(fact) => fact.is_maintenance_progress_sample(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_maintenance_progress_sample(),
         }
     }
@@ -1030,7 +1029,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.fits_maintenance_progress_source(source),
             Self::Mysql(fact) => fact.fits_maintenance_progress_source(source),
             Self::Yugabyte(fact) => fact.fits_maintenance_progress_source(source),
-            Self::Clickhouse(fact) => fact.fits_maintenance_progress_source(source),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.fits_maintenance_progress_source(source),
         }
     }
@@ -1045,7 +1044,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.matches_maintenance_progress_snapshot(context, result),
             Self::Mysql(fact) => fact.matches_maintenance_progress_snapshot(context, result),
             Self::Yugabyte(fact) => fact.matches_maintenance_progress_snapshot(context, result),
-            Self::Clickhouse(fact) => fact.matches_maintenance_progress_snapshot(context, result),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.matches_maintenance_progress_snapshot(context, result),
         }
     }
@@ -1056,7 +1055,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Mysql(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Yugabyte(fact) => fact.redact_maintenance_statement(redact_fn),
-            Self::Clickhouse(fact) => fact.redact_maintenance_statement(redact_fn),
+            Self::Clickhouse(_) => {}
             Self::Sqlite(fact) => fact.redact_maintenance_statement(redact_fn),
         }
     }
@@ -1067,7 +1066,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.tuning_key(),
             Self::Mysql(fact) => fact.tuning_key(),
             Self::Yugabyte(fact) => fact.tuning_key(),
-            Self::Clickhouse(fact) => fact.tuning_key(),
+            Self::Clickhouse(_) => String::new(),
             Self::Sqlite(fact) => fact.tuning_key(),
         }
     }
@@ -1078,7 +1077,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.tuning_attribution_is_complete(),
             Self::Mysql(fact) => fact.tuning_attribution_is_complete(),
             Self::Yugabyte(fact) => fact.tuning_attribution_is_complete(),
-            Self::Clickhouse(fact) => fact.tuning_attribution_is_complete(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.tuning_attribution_is_complete(),
         }
     }
@@ -1089,7 +1088,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_valid_tuning_fact(),
             Self::Mysql(fact) => fact.is_valid_tuning_fact(),
             Self::Yugabyte(fact) => fact.is_valid_tuning_fact(),
-            Self::Clickhouse(fact) => fact.is_valid_tuning_fact(),
+            Self::Clickhouse(_) => false,
             Self::Sqlite(fact) => fact.is_valid_tuning_fact(),
         }
     }
@@ -1100,7 +1099,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.redact_tuning(grammar),
             Self::Mysql(fact) => fact.redact_tuning(grammar),
             Self::Yugabyte(fact) => fact.redact_tuning(grammar),
-            Self::Clickhouse(fact) => fact.redact_tuning(grammar),
+            Self::Clickhouse(_) => {}
             Self::Sqlite(fact) => fact.redact_tuning(grammar),
         }
     }

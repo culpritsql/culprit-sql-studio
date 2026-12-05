@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{SnapshotDraft as Snapshot, TelemetryProvider, engine_ids};
+use culprit_core::{Capability, SnapshotDraft as Snapshot, TelemetryProvider, WorkloadKind, engine_ids};
 #[test]
 fn collector_declares_valid_database_recipes() {
     assert!(recipe_catalog_is_valid(&telemetry_recipes()));
@@ -33,6 +33,8 @@ async fn disposable_http_source() {
     assert!(catalog_only.tables.iter().any(|t| t.name == "events"), "{:?}", catalog_only.notes);
     assert!(catalog_only.workload.is_none(), "{:?}", catalog_only.workload.as_ref().map(|w| w.query_count));
     assert_eq!(catalog_only.source_outcome("workload").unwrap().state, culprit_core::SourceState::Unavailable);
+    assert!(catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::TerminalQueryLog));
+    assert!(!catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::QueryLog));
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
     let provider = ClickHouseProvider::new(&spec, Default::default()).unwrap();
     assert_eq!(provider.probe().await.unwrap().database, "orders");
@@ -42,6 +44,9 @@ async fn disposable_http_source() {
         .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
         .unwrap();
     verify_sampled_plans(&provider, &restricted, &snapshot).await;
+    assert!(snapshot.server.has(Capability::TerminalQueryLog));
+    assert!(!snapshot.server.has(Capability::QueryLog));
+    assert_eq!(snapshot.workload.as_ref().unwrap().kind(), Some(WorkloadKind::TerminalQueryLog));
     assert!(
         snapshot
             .workload

@@ -3,7 +3,7 @@ use culprit_clickhouse_knowledge::{
     evidence::{ClickHouseAcquisition, ClickHouseNodePressure},
     reads::{DeclaredRead, LogTimeline, Window, WorkloadLog, instant, scan_health_reads},
 };
-use culprit_core::{Capability, Coverage, Result, SnapshotOptions, message};
+use culprit_core::{Coverage, Result, SnapshotOptions, message};
 use culprit_model::{
     UtcInstant,
     resources::{PopulationIntent, ScanRequestSummary},
@@ -41,7 +41,9 @@ pub(crate) async fn acquire(
     if let Some(data) = &mut workload {
         coverage
             .read(&LogTimeline::READ.source, LogTimeline::attach(&client, &owner, &window, &mut data.workload).await);
-        coverage.delivered(Capability::ClickHouseQueryLog);
+        for &capability in workload_read.source.delivers {
+            coverage.delivered(capability);
+        }
     }
     coverage.note(workload_read.source.name, message!("provider.clickhouse.scope"));
     let mut points = Vec::new();

@@ -25,6 +25,7 @@ pub use validation::*;
 use crate::evidence::*;
 
 pub const IDENTITY_SQL: &str = include_str!("sql/identity.sql");
+pub const SERVER_VERSION_SQL: &str = "/* culprit */ SELECT version() AS version";
 pub const EDITOR_COLUMNS_SQL: &str = "/* culprit */ SELECT c.database, c.table, if(t.engine = 'View', 'VIEW', 'BASE TABLE'), c.name, c.type FROM system.columns AS c INNER JOIN system.tables AS t ON (t.database,t.name)=(c.database,c.table) WHERE c.database=currentDatabase() ORDER BY c.table,c.position";
 pub const EDITOR_DATABASES_SQL: &str = "/* culprit */ SELECT name FROM system.databases ORDER BY name";
 pub const PLAN_AVAILABILITY_SQL: &str = concat!(
@@ -32,6 +33,11 @@ pub const PLAN_AVAILABILITY_SQL: &str = concat!(
     include_str!("sql/identity.sql"),
     ") AS owner"
 );
+
+/// Render the estimate command for a statement already admitted by the host.
+pub fn explain_statement(statement: &str) -> String {
+    format!("EXPLAIN PLAN json=1, indexes=1 {statement}")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Required native scope. The session that supplies these rows must be able to read the selected
@@ -176,7 +182,7 @@ reads! {
     TableRow => TableRow, Database, Scan, 1024, Measurements, [include_str!("sql/tables.sql")];
     Columns: COLUMNS, catalog_key!("provider.clickhouse.source.columns"), [],
     ColumnRow => ColumnRow, Database, Scan, 8192, Measurements, [include_str!("sql/columns.sql")];
-    WorkloadLog: WORKLOAD, catalog_key!("provider.clickhouse.history"), [ClickHouseQueryLog],
+    WorkloadLog: WORKLOAD, catalog_key!("provider.clickhouse.history"), [TerminalQueryLog],
     FamilyRow => ClickHouseQueryFamily, Database, Scan, 500, Projection, [include_str!("sql/workload.sql")];
     LogTimeline: CLICKHOUSE_TIMELINE, catalog_key!("provider.clickhouse.source.timeline"), [],
     TimelineRow => TimelineRow, Database, Scan, 72 * 33, Measurements, [include_str!("sql/timeline.sql")];

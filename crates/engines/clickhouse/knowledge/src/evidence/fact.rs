@@ -1,0 +1,174 @@
+use culprit_model::{MeasurementScope, Result, error_detail::CollectionStop, plan::DefinitionPayload};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::{ClickHouseInvestigation, ClickHouseObservation, CurrentRequestWork, identity_key};
+use crate::reads::source_id::CLICKHOUSE_LIVE;
+
+/// The ClickHouse payload carried by the host's tagged evidence envelope.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = culprit_clickhouse_portable::ID)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+pub enum ClickhouseFact {
+    Observation(Box<ClickHouseObservation>),
+    CurrentRequestWork(Box<CurrentRequestWork>),
+    ClickHouseInvestigationScope { focus: Box<ClickHouseInvestigation> },
+}
+
+impl ClickhouseFact {
+    pub fn is_valid_sample(&self) -> bool {
+        match self {
+            Self::Observation(point) => point.is_valid(),
+            Self::CurrentRequestWork(point) => point.is_valid(),
+            Self::ClickHouseInvestigationScope { .. } => false,
+        }
+    }
+
+    pub fn matches_sample_key(&self, key: &str) -> bool {
+        self.sample_key().is_ok_and(|expected| key == expected)
+    }
+
+    fn sample_key(&self) -> Result<String> {
+        match self {
+            Self::Observation(point) => identity_key(&point.identity()),
+            Self::CurrentRequestWork(point) => point.key(),
+            Self::ClickHouseInvestigationScope { .. } => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
+
+    pub fn matches_sample_source(&self, source: &str) -> bool {
+        self.sample_source() == Some(source)
+    }
+
+    fn sample_source(&self) -> Option<&'static str> {
+        match self {
+            Self::Observation(point) => Some(point.source_name()),
+            Self::CurrentRequestWork(_) => Some(CLICKHOUSE_LIVE),
+            Self::ClickHouseInvestigationScope { .. } => None,
+        }
+    }
+
+    /// Validate the payload against the read that produced it and return its native row key.
+    pub fn capture_key(&self, source: &str) -> Result<String> {
+        if !self.matches_sample_source(source) || !self.is_valid_sample() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        self.sample_key()
+    }
+
+    pub fn redact_sample(&mut self) {
+        match self {
+            Self::Observation(point) => {
+                if let ClickHouseObservation::QueryFamily(row) = point.as_mut() {
+                    row.redact_statement();
+                }
+            }
+            Self::CurrentRequestWork(point) => point.redact_statement(),
+            Self::ClickHouseInvestigationScope { .. } => {}
+        }
+    }
+
+    pub fn redact_snapshot_observation(&mut self, opaque: fn(&str) -> String) {
+        if let Self::Observation(point) = self {
+            point.redact_for_sharing(opaque);
+        }
+    }
+
+    pub fn sample_definition(&self) -> Option<(&'static str, &DefinitionPayload)> {
+        match self {
+            Self::Observation(point) => {
+                let ClickHouseObservation::QueryFamily(row) = point.as_ref() else { return None };
+                Some(("/observation/sample", &row.sample))
+            }
+            Self::CurrentRequestWork(row) => Some(("/statement", &row.statement)),
+            Self::ClickHouseInvestigationScope { .. } => None,
+        }
+    }
+
+    pub fn default_sample_scope(&self) -> MeasurementScope {
+        match self {
+            Self::Observation(_) => MeasurementScope::Server,
+            Self::CurrentRequestWork(_) | Self::ClickHouseInvestigationScope { .. } => MeasurementScope::Database,
+        }
+    }
+
+    pub fn current_request_statement(&self) -> Option<&DefinitionPayload> {
+        if let Self::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evidence::{
+        ClickHouseProcessInterval, RequestCounters, RequestWorkScope, clickhouse_running_actor,
+        clickhouse_running_statement,
+    };
+    use culprit_model::{
+        Counter, EngineId,
+        engine_owners::{EngineOwners, OwnerVisitor, OwnerWalkError},
+        plan::PayloadUnavailable,
+    };
+
+    fn request_work() -> CurrentRequestWork {
+        let actor = clickhouse_running_actor("reader", "client-query", "75000000").unwrap();
+        CurrentRequestWork {
+            observed_at: "2026-01-02T03:04:05Z".into(),
+            statement_identity: clickhouse_running_statement(&actor).unwrap(),
+            actor,
+            database: "examples".into(),
+            scope: RequestWorkScope::SessionDatabase,
+            statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            work: RequestCounters {
+                elapsed_us: Counter::new(30_000_000),
+                read_rows: Counter::new(32),
+                read_bytes: Counter::new(9_007_199_254_740_993),
+                written_rows: Counter::new(0),
+                written_bytes: Counter::new(0),
+                memory_bytes: Some(Counter::new(0)),
+                cpu_us: None,
+            },
+            interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
+        }
+    }
+
+    #[test]
+    fn current_request_capture_keeps_exact_owner_source_and_wire_key() {
+        let point = request_work();
+        let legacy_key_bytes =
+            serde_json::to_vec(&(&point.actor, &point.statement_identity, &point.database, "session-database"))
+                .unwrap();
+        let expected_key = super::super::digest(&legacy_key_bytes);
+        let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
+        assert_eq!(<ClickhouseFact as EngineOwners<EngineId>>::FIXED_OWNER, Some(culprit_clickhouse_portable::ID));
+        assert_eq!(OwnerVisitor::walk(&fact, &mut |id| *id == culprit_clickhouse_portable::ID), Ok(()));
+        assert_eq!(OwnerVisitor::walk(&fact, &mut |_| false), Err(OwnerWalkError::Refused));
+        assert_eq!(fact.capture_key(CLICKHOUSE_LIVE).unwrap(), expected_key);
+        assert!(fact.capture_key("system.query_log").is_err());
+
+        let mut wire = serde_json::to_value(&fact).unwrap();
+        assert_eq!(wire["kind"], "current-request-work");
+        assert_eq!(wire["data"]["scope"], "session-database");
+        assert_eq!(wire["data"]["work"]["read_bytes"], "9007199254740993");
+        assert_eq!(wire["data"]["work"]["memory_bytes"], "0");
+        assert!(wire["data"]["work"]["cpu_us"].is_null());
+        let reopened: ClickhouseFact = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(reopened, fact);
+        assert_eq!(reopened.capture_key(CLICKHOUSE_LIVE).unwrap(), expected_key);
+        wire["data"]["work"]["read_bytes"] = serde_json::json!("09");
+        assert!(serde_json::from_value::<ClickhouseFact>(wire).is_err());
+    }
+
+    #[test]
+    fn current_request_capture_rejects_a_reused_request_outside_its_proven_lifetime() {
+        let mut point = request_work();
+        assert!(point.is_valid());
+        point.interval = ClickHouseProcessInterval { before_seconds: 120, after_seconds: 120 };
+        assert!(!point.is_valid());
+        let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
+        assert_eq!(
+            culprit_model::error_detail::CollectionStop::from_error(&fact.capture_key(CLICKHOUSE_LIVE).unwrap_err()),
+            CollectionStop::InvalidPage,
+        );
+    }
+}

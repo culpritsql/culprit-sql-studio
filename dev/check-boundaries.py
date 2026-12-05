@@ -1016,8 +1016,8 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 119
-SPEC_VARIANT_CEILING = 2
+CORE_HELPER_CALL_CEILING = 116
+SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 2
 CLI_DIRECT_STORE_CEILING = 0
 
@@ -1378,22 +1378,6 @@ def engine_owned(path):
     return any(part in ENGINE_DIRS for part in (*path.parts[:-1], path.stem))
 
 
-def model_wire_capability_spans(path, code):
-    # This saved capability's spelling is a wire contract. Model cannot choose an engine by that name.
-    if path.as_posix() != "crates/culprit-model/src/capability.rs":
-        return ()
-    syntax = mask_tokens(code, literals=True)
-    spans = []
-    for declaration in re.finditer(r"\b(enum|impl)\s+Capability\s*\{", module_surface(syntax)):
-        start = declaration.end()
-        end = after_balanced(syntax, start, BRACES, "{") - 1
-        pattern = (r"^\s*(ClickHouseQueryLog)\s*," if declaration[1] == "enum"
-                   else r"\b(?:Self|Capability)\s*::\s*(ClickHouseQueryLog)\b")
-        spans.extend((start + match.start(1), start + match.end(1))
-                     for match in re.finditer(pattern, syntax[start:end], re.M))
-    return spans
-
-
 def collector_journal_spans(relative, code):
     if not relative.is_relative_to(Path("crates/culprit-collector")):
         return []
@@ -1428,10 +1412,7 @@ def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
         code = without_doc_attributes(body)
         # A local journal driver, its qualified discriminants and its fixed
         # filenames never identify a target database.
-        wire_names = (
-            *model_wire_capability_spans(relative, code),
-            *collector_journal_spans(relative, code),
-        )
+        wire_names = collector_journal_spans(relative, code)
         for match in ENGINE_NAME.finditer(code):
             if match[0].lower() not in allowed and not any(start <= match.start() < end for start, end in wire_names):
                 yield location(relative, body, match.start(), match[0])
@@ -3113,6 +3094,37 @@ def verify_retired_engine_entries(root):
                                             "retired saved input; use admitted input"))
 
 
+def verify_engine_fact_catalogs(root, rust):
+    facts_dir = root / "crates/culprit-core/src/facts"
+    pub_enum = re.compile(r"^\s*pub\s+enum\s+([A-Za-z0-9_]+)", re.MULTILINE)
+    for engine in sorted(ENGINE_DIRS):
+        fact_file = facts_dir / f"{engine}.rs"
+        if not fact_file.is_file():
+            continue
+        fact = f"{engine.capitalize()}Fact"
+        facade = rust.read(fact_file).code
+        enums = pub_enum.findall(facade)
+        knowledge_import = rf"\bpub\s+use\s+culprit_{engine}_knowledge\s*::\s*evidence\s*::\s*{fact}\s*;"
+        imports = re.findall(knowledge_import, facade)
+        if enums == [fact] and not imports:
+            continue
+        if not enums and len(imports) == 1:
+            knowledge = root / "crates/engines" / engine / "knowledge"
+            modules = [module for path, _ in rust.under(knowledge / "src") for module in rust.modules[path]]
+            names = RustNames(modules, knowledge / "Cargo.toml")
+            identity = names.exports.get(("evidence",), {}).get(fact)
+            if identity and identity[:1] == ("evidence",) and names.items.get(identity) == "enum":
+                declaration = next(module for module in modules if module.name == identity[:-1])
+                if "serde(untagged)" in declaration.body:
+                    path = declaration.path.relative_to(root)
+                    raise RuntimeError(f"serde(untagged) forbidden in {path}; keep EngineFact catalogs explicitly tagged")
+                continue
+        raise RuntimeError(
+            f"{fact_file.relative_to(root)} must define exactly one pub enum ({fact}) "
+            f"or re-export exactly that enum from its knowledge owner; found: {enums}"
+        )
+
+
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
     verify_secret_holders(root, rust, report=print)
@@ -3293,17 +3305,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
             if match:
                 raise RuntimeError(f"{match.group(0)} is retired ({rel}:{lineno}); use Observation and <Engine>Fact")
 
-    facts_dir = root / "crates/culprit-core/src/facts"
-    if facts_dir.is_dir():
-        pub_enum_re = re.compile(r"^\s*pub\s+enum\s+([A-Za-z0-9_]+)", re.MULTILINE)
-        for engine in sorted(ENGINE_DIRS):
-            fact_file = facts_dir / f"{engine}.rs"
-            if fact_file.is_file():
-                enums = pub_enum_re.findall(rust.read(fact_file).raw)
-                if len(enums) != 1:
-                    raise RuntimeError(
-                        f"crates/culprit-core/src/facts/{engine}.rs must define exactly one pub enum (<Engine>Fact), found: {enums}"
-                    )
+    verify_engine_fact_catalogs(root, rust)
 
     for enum_rel, enum_name, allowed_variants in (
         ("crates/culprit-core/src/observation.rs", "ObservationBody", PORTABLE_OBSERVATION_BODIES),
@@ -3365,6 +3367,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         tagged_file = root / tagged_rel
         if tagged_file.is_file() and "serde(untagged)" in rust.read(tagged_file).raw:
             raise RuntimeError(f"serde(untagged) forbidden in {tagged_rel}; keep observation/telemetry catalogs explicitly tagged")
+    facts_dir = root / "crates/culprit-core/src/facts"
     if facts_dir.is_dir():
         for path in legacy_rust_files(facts_dir):
             if "serde(untagged)" in rust.read(path).raw:

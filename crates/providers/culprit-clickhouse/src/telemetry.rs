@@ -3,6 +3,7 @@ mod activity;
 mod followup;
 mod node;
 use crate::{ClickHouseProvider, client::Client, identity};
+use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 use culprit_clickhouse_knowledge::reads::{
     self, Availability, DeclaredRead, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies, Read, RecipeKind,
     Window, instant, scan_health_reads,
@@ -151,7 +152,7 @@ impl Captured {
         for point in rows {
             self.records.push(TelemetryRecord::Operational(culprit_core::facts::clickhouse::capture_observation(
                 read.source.name,
-                point,
+                ClickhouseFact::Observation(Box::new(point)),
             )?));
         }
         Ok(())
