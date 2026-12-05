@@ -564,3 +564,9 @@ pub const RECIPES: &[(MysqlDataset, &str, u32)] = &[
     (MysqlDataset::Statistics, "mysql.statistics", 1),
     (MysqlDataset::Sequences, "mysql.sequences", 1),
 ];
+
+/// Strict binary-driver fields keep an absent column distinct from native NULL.
+pub trait NativeEvidenceRow {
+    fn unsigned(&self, field: &str) -> Result<Option<u64>>;
+    fn native_text(&self, field: &str) -> Result<Option<String>>;
+}

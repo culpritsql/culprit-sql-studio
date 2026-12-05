@@ -113,7 +113,7 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![mysql_point().into_observation("mysql-current-request-work").unwrap()],
+        observations: vec![bind_mysql_request_work(mysql_point(), "mysql-current-request-work").unwrap()],
     }
 }
 
@@ -220,7 +220,7 @@ fn exact_request_counters_and_untimed_linked_stages_roundtrip_without_inventing_
     assert_eq!(event.timer_start_ps, None);
     assert_eq!(event.work_completed.as_deref(), Some("0"));
     assert_eq!(point.work.created_tmp_disk_tables.as_deref(), Some("0"));
-    assert!(mysql_row(&input).fits_source_scope(&source(&input)));
+    assert!(mysql_request_work_fits_source(mysql_row(&input), &source(&input)));
 }
 
 #[test]
@@ -323,7 +323,7 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
     let exported = ExportedRecord::new_in(
         &source(&input),
         &CaptureIdentity { observation_id: "current-work".into(), revision: None },
-        TelemetryRecord::Operational(point.clone().into_observation(input.source.clone()).unwrap()),
+        TelemetryRecord::Operational(bind_mysql_request_work(point.clone(), input.source.clone()).unwrap()),
         crate::test_support::engine(&roster, &source(&input).target.engine()),
     )
     .unwrap();

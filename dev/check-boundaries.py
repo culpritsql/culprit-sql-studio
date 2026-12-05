@@ -2850,6 +2850,23 @@ def verify_family_scan_ownership(root, rust):
                     raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                                 "PostgreSQL counter SQL belongs to its Knowledge declaration"))
 
+def verify_mysql_native_ownership(root, rust):
+    core = root / "crates/culprit-core/src"
+    declarations = re.compile(r"\b(?:struct|enum)\s+MysqlCurrentRequestWorkObservation\b")
+    if (core / "lib.rs").is_file():
+        for path, code in rust.under(core):
+            if match := declarations.search(mask_tokens(code, literals=True)):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "MySQL native fact declaration belongs to Knowledge"))
+    provider = root / "crates/engines/mysql/provider/src"
+    if (provider / "lib.rs").is_file():
+        for path, code in rust.under(provider):
+            if match := re.search(r"FROM performance_schema\.events_stages_current|"
+                                  r"OCTET_LENGTH\(e\.SQL_TEXT\) <= \?", code):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "MySQL request work SQL belongs to Knowledge"))
+
+
 def verify_family_fact_ownership(root, rust):
     core = root / "crates/culprit-core/src"
     declarations = re.compile(
@@ -3471,6 +3488,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_family_catalog_wire_binding(root, rust)
     verify_family_scan_ownership(root, rust)
     verify_family_fact_ownership(root, rust)
+    verify_mysql_native_ownership(root, rust)
     verify_family_read_ownership(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)

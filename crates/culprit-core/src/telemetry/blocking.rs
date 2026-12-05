@@ -2,9 +2,8 @@
 use super::*;
 use std::collections::BTreeSet;
 
-pub const MAX_BLOCKING_LOOKUPS: u32 = 64;
+pub use culprit_protocol::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 pub const MAX_BLOCKING_DEPTH: u32 = 8;
-pub const MAX_BLOCKING_PARTICIPANTS: u32 = MAX_BLOCKING_LOOKUPS + 1;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

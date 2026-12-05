@@ -32,13 +32,13 @@ impl CurrentRequestWorkProfile {
     }
 
     pub fn matches_identity(self, actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
-        let Some(request) = &actor.request else { return false };
+        if actor.request.is_none() {
+            return false;
+        }
         match self {
             Self::ClickHouseProcess => CURRENT_REQUEST_WORK.matches_identity(actor, scope, statement),
             Self::MysqlStatementEvent => {
-                matches!(scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
-                    && crate::engines::mysql_activity_statement_identity(&actor.session, request).as_ref()
-                        == Some(statement)
+                culprit_mysql_knowledge::request_work::matches_identity(actor, scope, statement)
             }
             Self::MssqlRequest => {
                 scope == ActivityScopeBasis::RequestDatabase

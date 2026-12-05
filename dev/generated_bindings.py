@@ -213,6 +213,8 @@ def binding_owners():
             MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
         """.split()),
         "mysql-knowledge": frozenset(name + ".ts" for name in """
+            MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
+            MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
             MysqlErrorLogObservation MysqlErrorLogSnapshot SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics

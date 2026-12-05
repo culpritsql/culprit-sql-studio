@@ -114,7 +114,7 @@ impl MysqlFact {
     pub(crate) fn redact_sample(&mut self) {
         match self {
             Self::MysqlErrorLog(obs) => obs.redact(),
-            Self::CurrentRequestWork(obs) => obs.redact(),
+            Self::CurrentRequestWork(obs) => obs.redact(crate::engines::native_policy::mysql().grammar()),
             _ => {}
         }
     }
@@ -502,7 +502,7 @@ impl MysqlFact {
 
     pub(crate) fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::CurrentRequestWork(point) => point.fits_source_scope(source),
+            Self::CurrentRequestWork(point) => mysql_request_work_fits_source(point, source),
             _ => false,
         }
     }
@@ -515,7 +515,8 @@ impl MysqlFact {
     ) -> bool {
         match self {
             Self::CurrentRequestWork(point) => {
-                profile == CurrentRequestWorkProfile::MysqlStatementEvent && point.matches_result(context, result)
+                profile == CurrentRequestWorkProfile::MysqlStatementEvent
+                    && mysql_request_work_matches_result(point, context, result)
             }
             _ => false,
         }

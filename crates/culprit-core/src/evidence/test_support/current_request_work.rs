@@ -125,7 +125,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 stage,
             }),
         };
-        vec![TelemetryRecord::Operational(point.into_observation(SOURCE).unwrap())]
+        vec![TelemetryRecord::Operational(bind_mysql_request_work(point, SOURCE).unwrap())]
     } else {
         vec![]
     };
@@ -193,7 +193,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
         else {
             unreachable!()
         };
-        assert!(point.fits_source_scope(&source));
+        assert!(mysql_request_work_fits_source(point, &source));
     }
     (source, rows)
 }
@@ -400,7 +400,7 @@ pub fn assert_current_request_work_capture(
                 assert_eq!(point.work.read_bytes.get(), 9_007_199_254_740_993);
             }
             crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(point)) => {
-                assert!(point.fits_source_scope(source));
+                assert!(mysql_request_work_fits_source(point, source));
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.work.rows_examined.as_deref(), Some("9007199254740993"));
                 assert_eq!(point.work.created_tmp_disk_tables.as_deref(), Some("0"));

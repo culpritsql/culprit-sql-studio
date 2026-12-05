@@ -46,7 +46,7 @@ async fn one_held_native_profile_retains_exact_current_request_temp_and_parent_l
     assert_eq!(event.nesting_event_id, point.work.statement_event_id);
     assert!(event.timer_start_ps.is_none(), "an untimed stage can retain native parentage/work");
     assert_eq!(event.work_completed.as_deref(), Some("9007199254740993"));
-    assert!(point.fits_source_scope(&description(&captured.snapshot)));
+    assert!(mysql_request_work_fits_source(point, &description(&captured.snapshot)));
     let DefinitionPayload::Available { text, .. } = &point.statement else { panic!() };
     assert!(!text.contains("9264"));
 }
@@ -263,7 +263,7 @@ async fn retained_frozen_pages_reuse_the_completed_source_and_never_inspect_a_pl
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
     let point = mysql_point(row);
-    assert!(point.fits_source_scope(&description));
+    assert!(mysql_request_work_fits_source(point, &description));
     assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Verified));
     assert_eq!(source.query_count(), count);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

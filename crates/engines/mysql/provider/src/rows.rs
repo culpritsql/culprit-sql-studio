@@ -126,6 +126,15 @@ impl Rec {
     }
 }
 
+impl culprit_mysql_knowledge::reads::NativeEvidenceRow for Rec {
+    fn unsigned(&self, field: &str) -> Result<Option<u64>> {
+        self.unsigned(field)
+    }
+    fn native_text(&self, field: &str) -> Result<Option<String>> {
+        self.native_text(field)
+    }
+}
+
 pub(crate) fn decoded_value_bytes(values: &[Value]) -> usize {
     values.iter().fold(0usize, |total, value| {
         total.saturating_add(match value {

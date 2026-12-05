@@ -88,6 +88,9 @@ fn templates() -> String {
         include_str!("deadlocks.rs"),
         include_str!("telemetry/events.rs"),
         include_str!("progress.rs"),
+        include_str!("progress/native.rs"),
+        include_str!("../../knowledge/src/activity.rs"),
+        include_str!("../../knowledge/src/request_work.rs"),
     ];
     let mut bytes = Vec::new();
     for part in parts {

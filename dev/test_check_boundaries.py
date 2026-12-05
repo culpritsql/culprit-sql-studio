@@ -3165,6 +3165,26 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
 
 
+    def test_mysql_request_cannot_restore_native_payload_or_sql_in_core_or_provider(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            core = root / "crates/culprit-core/src"
+            provider = root / "crates/engines/mysql/provider/src"
+            core.mkdir(parents=True)
+            provider.mkdir(parents=True)
+            host = core / "lib.rs"
+            driver = provider / "lib.rs"
+            host.write_text("pub use owner::MysqlCurrentRequestWorkObservation;")
+            driver.write_text("fn read() { owner::stage_query(); }")
+            BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+            host.write_text("pub struct MysqlCurrentRequestWorkObservation;")
+            with self.assertRaisesRegex(RuntimeError, "fact declaration belongs to Knowledge"):
+                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+            host.write_text("pub use owner::MysqlCurrentRequestWorkObservation;")
+            driver.write_text('const SQL: &str = "SELECT EVENT_ID FROM performance_schema.events_stages_current";')
+            with self.assertRaisesRegex(RuntimeError, "request work SQL belongs to Knowledge"):
+                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_native_family_fact_and_recovery_sql_cannot_return_to_the_host_or_driver(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -15,6 +15,8 @@ use crate::{invalid_page, valid_key};
 pub const READABLE_SECONDARY_RECOVERY_SOURCE: &str = "readable-secondary-recovery";
 pub const MAX_FOCUSED_LOCK_SNAPSHOT_ROWS: u32 = 512;
 pub const MAX_NATIVE_RELATION_LOCK_MODES: usize = 16;
+pub const MAX_BLOCKING_LOOKUPS: u32 = 64;
+pub const MAX_BLOCKING_PARTICIPANTS: u32 = MAX_BLOCKING_LOOKUPS + 1;
 pub const MAX_FOCUSED_REQUEST_OBSERVATIONS: usize = 1;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

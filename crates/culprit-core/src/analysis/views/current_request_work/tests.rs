@@ -99,7 +99,7 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![obs.into_observation("mysql-current-request-work").unwrap()],
+        observations: vec![bind_mysql_request_work(obs, "mysql-current-request-work").unwrap()],
     }
 }
 
