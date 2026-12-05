@@ -115,7 +115,7 @@ pub(crate) fn checked_rows<'a>(
     let mut rows = Vec::new();
     for row in observations {
         rows.push(Sample {
-            source: row.source.clone(),
+            source: SourceId::parse(row.source.as_str()).map_err(|_| invalid())?,
             key: row.key.clone(),
             // The original union binds health samples to the completed acquisition frame.
             // Their native clocks remain in the row.

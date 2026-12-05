@@ -118,7 +118,7 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         size_in_bytes: 100,
         error: 0,
     };
-    let fits = |row, source: &CollectionDescription| ClickHouseObservation::PartEvent(row).fits_source(source);
+    let fits = |row, source: &CollectionDescription| point_fits(&ClickHouseObservation::PartEvent(row), source);
     assert!(fits(event.clone(), &source));
     assert!(!fits(ClickHousePartEvent { table: "other".into(), ..event.clone() }, &source));
     assert!(!fits(ClickHousePartEvent { occurred_us: event.occurred_us + 1, ..event.clone() }, &source));
@@ -135,13 +135,13 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     };
     let captured = |p, source: &CollectionDescription| {
         let row = ClickHouseObservation::PartRetention(p);
-        row.is_valid() && row.fits_source(source)
+        row.is_valid() && point_fits(&row, source)
     };
     assert!(captured(part.clone(), &source));
     assert!(!captured(ClickHousePartRetention { table: "other".into(), ..part.clone() }, &source));
     assert!(!captured(ClickHousePartRetention { observed_us: captured_us + 1, ..part.clone() }, &source));
     assert!(!captured(ClickHousePartRetention { attempted_s: 0, ..part.clone() }, &source));
-    assert!(!ClickHouseObservation::Failure(failure).fits_source(&source));
+    assert!(!point_fits(&ClickHouseObservation::Failure(failure), &source));
     source.observation = SourceObservation::plain_snapshot(window);
     assert!(!fits(event, &source));
     assert!(!captured(part, &source));
@@ -268,7 +268,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
     header.sources.push(StateSourceCoverage::collected(CLICKHOUSE_WORKER_POOL_SOURCE.into(), 1));
     header.records += 1;
     for point in warnings.iter().chain([&pool]) {
-        assert!(point.is_valid() && point.fits_source(&source));
+        assert!(point.is_valid() && point_fits(point, &source));
         let record = TelemetryRecord::Operational(crate::Observation::sample(
             point.source_name(),
             point.identity().key().unwrap(),
@@ -282,7 +282,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
     }
     assert_eq!(DiagnosticScope::from_source(&source).unwrap().measurement_scope, crate::MeasurementScope::Node);
     source.partition = SourcePartition::Target;
-    assert!(warnings.iter().all(|point| !point.fits_source(&source)));
+    assert!(warnings.iter().all(|point| !point_fits(point, &source)));
 }
 
 #[test]

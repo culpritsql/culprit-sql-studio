@@ -12,9 +12,7 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{
-    Activity, ColumnRow, DeclaredRead, Identity, LiveProcessRow, Read, TableRow, Target, TimelineRow, invalid_response,
-};
+use super::{Activity, ColumnRow, DeclaredRead, LiveProcessRow, Read, TableRow, Target, TimelineRow};
 use crate::evidence::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
