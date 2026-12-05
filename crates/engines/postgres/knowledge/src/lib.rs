@@ -14,6 +14,7 @@ pub mod statements;
 pub mod checkpoint_pressure;
 pub mod checks;
 pub mod dead_rows;
+pub mod facts;
 pub mod json_columns;
 pub mod maintenance;
 pub mod maintenance_progress;

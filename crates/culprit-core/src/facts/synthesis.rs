@@ -1,5 +1,5 @@
 //! Dispatch retained reads through the concrete variant authenticated in the original.
-use super::EngineFact;
+use super::{EngineFact, postgres::PostgresRecords};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
 use crate::{

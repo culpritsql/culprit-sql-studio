@@ -1,6 +1,6 @@
 //! PostgreSQL recovery endpoints and the native witnesses they can establish.
 use culprit_model::{
-    MeasurementScope, NativeActivityIdentity, NativeIdentity, ObservationBounds,
+    MeasurementScope, NativeActivityIdentity, NativeIdentity, ObservationBounds, ResetMarker,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     time::canonical_time,
 };
@@ -30,7 +30,10 @@ pub struct ConflictCounter<'a> {
     pub native_name: &'a str,
     pub scope: MeasurementScope,
     pub cumulative_count: bool,
-    pub integer_value: bool,
+    pub integer_value: Option<&'a str>,
+    pub key: &'a str,
+    pub native_object: &'a str,
+    pub reset: &'a ResetMarker,
 }
 
 pub trait RecoveryReplay {
@@ -191,7 +194,7 @@ impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpo
                 PostgresRecoveryConflictKind::ALL.iter().any(|kind| counter.native_name == kind.native_name())
                     && counter.cumulative_count
                     && counter.scope == MeasurementScope::Database
-                    && counter.integer_value
+                    && counter.integer_value.is_some()
             })
             && replay.scope == MeasurementScope::Server
             && replay.identity.id == "pg_recovery"

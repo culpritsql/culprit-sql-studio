@@ -25,7 +25,13 @@ impl RecoveryConflicts for NativeCounterSet {
             native_name: &counter.native_name,
             scope: counter.scope,
             cumulative_count: counter.nature == CounterNature::Cumulative && counter.unit == CounterUnit::Count,
-            integer_value: matches!(counter.value, MeasurementValue::Integer(_)),
+            integer_value: match &counter.value {
+                MeasurementValue::Integer(value) => Some(value),
+                _ => None,
+            },
+            key: &counter.key,
+            native_object: &counter.native_object,
+            reset: &counter.reset,
         })
     }
 }

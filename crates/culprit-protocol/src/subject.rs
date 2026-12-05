@@ -12,6 +12,7 @@ use ts_rs::TS;
 
 use crate::{invalid_page, valid_key};
 
+pub const READABLE_SECONDARY_RECOVERY_SOURCE: &str = "readable-secondary-recovery";
 pub const MAX_FOCUSED_LOCK_SNAPSHOT_ROWS: u32 = 512;
 pub const MAX_NATIVE_RELATION_LOCK_MODES: usize = 16;
 pub const MAX_FOCUSED_REQUEST_OBSERVATIONS: usize = 1;
@@ -423,3 +424,12 @@ pub fn scoped_id(domain: &str, database: &DatabaseIdentity, source: &str, identi
 
 #[cfg(test)]
 mod tests;
+
+/// The role an original point can play when enriching a retained observation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RetainedPointFamily {
+    Commit,
+    ReplicationGroup,
+    TransactionMetadata,
+    Statement,
+}

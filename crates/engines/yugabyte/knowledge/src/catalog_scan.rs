@@ -399,3 +399,114 @@ fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<B
     }
     Ok(properties)
 }
+
+/// Project index keys from the captured relation OIDs and original partition inventory.
+pub fn project_archived_index(
+    properties: &BTreeMap<String, String>,
+    table_oid: &str,
+    filter: Option<String>,
+    columns: &BTreeMap<(String, u32), String>,
+) -> Option<IndexStat> {
+    use crate::family::catalog as family_catalog;
+    let index_name = properties.get("name").cloned().unwrap_or_default();
+    let raw_keys = properties.get("key_numbers").map_or("", String::as_str);
+    let key_nums: Vec<i32> = raw_keys.split_whitespace().filter_map(|s| s.parse::<i32>().ok()).collect();
+    let key_count = properties.get("key_count").and_then(|s| s.parse::<usize>().ok()).unwrap_or(key_nums.len());
+    let options: Vec<i32> = properties
+        .get("options")
+        .map_or("", String::as_str)
+        .split_whitespace()
+        .filter_map(|s| s.parse::<i32>().ok())
+        .collect();
+    let expr_md5 = properties.get("expression_md5").map(String::as_str);
+    let (key_cols, include_cols) = family_catalog::resolve_index_columns(
+        table_oid,
+        &index_name,
+        &key_nums,
+        key_count,
+        &options,
+        expr_md5,
+        columns,
+    )?;
+    let primary = properties.get("primary").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
+    let unique = properties.get("unique").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
+    let ready = properties.get("ready").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
+    let valid = properties.get("valid").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
+    let schema = properties.get("schema_name").cloned().unwrap_or_default();
+    let table = properties.get("table_name").cloned().unwrap_or_default();
+    let opclasses = family_catalog::archived_index_opclasses(properties, key_cols.len());
+    Some(IndexStat {
+        filter_facts: None,
+        schema,
+        table,
+        name: index_name,
+        kind: properties.get("access_method").cloned().unwrap_or_default(),
+        columns: key_cols,
+        include: include_cols,
+        filter,
+        is_unique: unique,
+        is_primary_key: primary,
+        is_clustered: primary,
+        is_disabled: !(valid && ready),
+        state: None,
+        maintained: Some(ready),
+        has_statistics: None,
+        size_bytes: None,
+        reads: None,
+        writes: None,
+        seeks: None,
+        scans: None,
+        lookups: None,
+        last_read: None,
+        definition: None,
+        created_at_latest: None,
+        partition_of: properties.get("partition_of").cloned(),
+        opclasses,
+        counters_since: None,
+    })
+}
+
+pub struct ArchivedTable {
+    pub table: TableStat,
+    pub recorded_primary_key: bool,
+}
+
+/// A retained catalog identifies the logical table. It cannot supply any counter absent from the capture.
+pub fn project_archived_table(props: &BTreeMap<String, String>, estimated_rows: Option<f64>) -> Option<ArchivedTable> {
+    let schema = props.get("schema_name").cloned().unwrap_or_default();
+    let name = props.get("name").cloned().filter(|name| !name.is_empty())?;
+    let has_pk = props.get("has_pk").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
+    let kind = Some(if props.get("kind").is_some_and(|k| k == "p") { "partitioned".into() } else { "docdb".into() });
+    let table = TableStat {
+        schema,
+        name,
+        kind,
+        definition: None,
+        rows: estimated_rows.filter(|v| v.is_finite() && *v >= 0.0),
+        total_bytes: None,
+        data_bytes: None,
+        index_bytes: None,
+        in_row_bytes: None,
+        lob_bytes: None,
+        overflow_bytes: None,
+        has_primary_key: has_pk,
+        is_heap: None,
+        seq_scans: None,
+        seq_rows_read: None,
+        index_scans: None,
+        inserts: None,
+        updates: None,
+        deletes: None,
+        dead_rows: None,
+        modifications_since_analyze: None,
+        last_vacuum: None,
+        last_analyze: None,
+        forwarded_records: None,
+        forwarded_fetches: None,
+        xid_age: None,
+        storage: None,
+        partition_of: props.get("partition_of").cloned(),
+        counters_since: None,
+    };
+    Some(ArchivedTable { table, recorded_primary_key: props.contains_key("has_pk") })
+}

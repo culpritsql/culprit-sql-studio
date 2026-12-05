@@ -450,3 +450,62 @@ mod tests {
         assert!(parent.contains("c.relispartition") && parent.contains("ih.inhrelid = c.oid"), "{parent}");
     }
 }
+
+/// Portable consumer evidence from the original index. Redacted or missing predicates are handled by the receipt owner.
+pub fn project_archived_index(
+    properties: &BTreeMap<String, String>,
+    table_oid: &str,
+    filter: Option<String>,
+    columns: &BTreeMap<(String, u32), String>,
+    counter: impl Fn(&str) -> Option<f64>,
+) -> Option<IndexStat> {
+    let prop = |name| properties.get(name).cloned().unwrap_or_default();
+    let index_name = prop("index_name");
+    let key_nums: Vec<i32> = prop("native_keys").split_whitespace().filter_map(|s| s.parse::<i32>().ok()).collect();
+    let key_count = prop("native_key_count").parse::<usize>().unwrap_or(key_nums.len());
+    let options: Vec<i32> = prop("native_options").split_whitespace().filter_map(|s| s.parse::<i32>().ok()).collect();
+    let expr_md5 = properties.get("expressions_md5").map(String::as_str);
+    let (key_cols, include_cols) = crate::family::catalog::resolve_index_columns(
+        table_oid,
+        &index_name,
+        &key_nums,
+        key_count,
+        &options,
+        expr_md5,
+        columns,
+    )?;
+    let valid = matches!(prop("native_valid").as_str(), "t" | "true");
+    let ready = matches!(prop("indisready").as_str(), "t" | "true");
+    let opclasses = crate::family::catalog::archived_index_opclasses(properties, key_cols.len());
+    let schema = prop("schema_name");
+    let table = prop("table_name");
+    Some(IndexStat {
+        filter_facts: None,
+        schema,
+        table,
+        name: index_name,
+        kind: prop("kind"),
+        columns: key_cols,
+        include: include_cols,
+        filter,
+        is_unique: matches!(prop("indisunique").as_str(), "t" | "true"),
+        is_primary_key: matches!(prop("indisprimary").as_str(), "t" | "true"),
+        is_clustered: false,
+        is_disabled: !(valid && ready),
+        state: None,
+        maintained: Some(ready),
+        has_statistics: None,
+        size_bytes: counter("estimated_bytes"),
+        reads: counter("idx_scan"),
+        writes: None,
+        seeks: None,
+        scans: counter("idx_scan"),
+        lookups: None,
+        last_read: None,
+        definition: None,
+        created_at_latest: None,
+        partition_of: properties.get("partition_of").cloned(),
+        opclasses,
+        counters_since: None,
+    })
+}

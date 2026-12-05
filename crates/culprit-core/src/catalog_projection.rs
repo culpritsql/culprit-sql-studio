@@ -2,7 +2,7 @@
 //! synthesis interpret the same schema, collation, operator-class, foreign-key, constraint, and sequence facts.
 
 use crate::operations::SequenceCapacity;
-use crate::telemetry::{MeasurementValue, NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSet};
+use crate::telemetry::{MeasurementValue, NativeCatalogCounters, NativeCounterSet};
 use crate::{ColumnInfo, ConstraintIssue};
 use std::collections::BTreeMap;
 
@@ -136,9 +136,4 @@ pub fn pg_sequence_capacity(reading: &NativeCatalogCounters) -> Option<SequenceC
         cycles: values.get("cycle").is_some_and(|value| value == "t" || value == "true"),
         allocated: true,
     })
-}
-
-/// Binds the receipt's saved catalog properties to the shared native index decoder.
-pub fn pg_archive_opclasses(def: &NativeCatalogDefinition, key_count: usize) -> Option<Vec<String>> {
-    culprit_postgres_family_knowledge::catalog::archived_index_opclasses(&def.properties, key_count)
 }

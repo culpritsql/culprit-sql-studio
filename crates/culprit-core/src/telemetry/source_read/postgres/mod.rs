@@ -1,20 +1,6 @@
 use super::*;
 pub use culprit_postgres_knowledge::source_question::PostgresQuestion;
 
-pub(super) const fn declaration(question: PostgresQuestion) -> super::question::QuestionDefinition {
-    use super::question::{QuestionDefinition, ReadAuthority};
-    match question {
-        PostgresQuestion::TransactionMetadata => QuestionDefinition {
-            order: 3,
-            authority: ReadAuthority::Local,
-            dataset: Some(SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)),
-            source: None,
-            needs_live_episode: true,
-            prompt: Some(|| PostgresQuestion::TransactionMetadata.prompt()),
-        },
-    }
-}
-
 mod transaction_metadata;
 mod transaction_metadata_continuation;
 
@@ -28,3 +14,70 @@ mod prerequisite;
 pub(super) use answers::complete_question;
 pub use prerequisite::PostgresPrerequisite;
 pub(super) use prerequisite::{nominate, nominate_followup};
+
+/// Connects the native question to the checked diagnostic originals and stage transitions.
+pub(super) trait PostgresQuestionReceipts {
+    fn complete(self, episode: &DiagnosticEpisode, originals: &SourceReadOriginals<'_>) -> Result<DiagnosticEpisode>;
+    fn nominate(self, episode: &DiagnosticEpisode) -> Option<SourceReadFocus>;
+    fn nominate_followup(
+        self,
+        episode: &DiagnosticEpisode,
+        source: &CollectionDescription,
+        reference: &DiagnosticEvidenceRef,
+        row: &ExportedRecord,
+    ) -> Result<Option<SourceReadFocus>>;
+}
+impl PostgresQuestionReceipts for PostgresQuestion {
+    fn complete(self, episode: &DiagnosticEpisode, originals: &SourceReadOriginals<'_>) -> Result<DiagnosticEpisode> {
+        match self {
+            Self::TransactionMetadata => episode.complete_transaction_metadata_read(
+                originals.intent,
+                originals.original_source,
+                originals.original,
+                originals.source,
+                originals.capture,
+                originals.rows,
+            ),
+        }
+    }
+
+    fn nominate(self, episode: &DiagnosticEpisode) -> Option<SourceReadFocus> {
+        match self {
+            Self::TransactionMetadata => {
+                let (
+                    DiagnosticSignal::TransactionMetadataWait { key, statement_identity: Some(statement), mechanism },
+                    None,
+                ) = (&episode.signal, &episode.report)
+                else {
+                    return None;
+                };
+                Some(SourceReadFocus {
+                    question: SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+                    prerequisite: SourceReadPrerequisite::Postgres(
+                        PostgresPrerequisite::ObservedTransactionMetadataWait {
+                            key: key.clone(),
+                            statement_identity: statement.clone(),
+                            mechanism: *mechanism,
+                        },
+                    ),
+                    target: episode.scope.target.clone(),
+                    basis: Box::new(episode.first.clone()),
+                })
+            }
+        }
+    }
+
+    fn nominate_followup(
+        self,
+        episode: &DiagnosticEpisode,
+        source: &CollectionDescription,
+        reference: &DiagnosticEvidenceRef,
+        row: &ExportedRecord,
+    ) -> Result<Option<SourceReadFocus>> {
+        match self {
+            Self::TransactionMetadata => {
+                SourceReadFocus::from_transaction_metadata_continuation(episode, source, reference, row)
+            }
+        }
+    }
+}

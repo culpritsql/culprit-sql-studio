@@ -69,7 +69,14 @@ impl SourceReadQuestion {
                 prompt: Some(|| crate::t!("view.secondary_recovery.question")),
             },
             Self::Mssql(question) => question.definition(),
-            Self::Postgres(question) => super::postgres::declaration(question),
+            Self::Postgres(question) => QuestionDefinition {
+                order: 3,
+                authority: ReadAuthority::Local,
+                dataset: Some(SnapshotDataset::Postgres(question.dataset())),
+                source: None,
+                needs_live_episode: true,
+                prompt: Some(question.prompt()),
+            },
             Self::Mysql(question) => question.definition(),
         }
     }

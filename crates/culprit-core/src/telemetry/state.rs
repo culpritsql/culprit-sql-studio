@@ -41,14 +41,7 @@ pub enum SnapshotDataset {
     Postgres(PostgresDataset),
 }
 
-/// The role an original point can play when enriching a retained observation.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RetainedPointFamily {
-    Commit,
-    ReplicationGroup,
-    TransactionMetadata,
-    Statement,
-}
+pub use culprit_protocol::RetainedPointFamily;
 
 impl SnapshotDataset {
     pub fn retained_point_family(self) -> Option<RetainedPointFamily> {

@@ -28,32 +28,6 @@ impl PostgresPrerequisite {
     }
 }
 
-pub(in crate::telemetry::source_read) fn nominate(
-    native_question: PostgresQuestion,
-    episode: &DiagnosticEpisode,
-) -> Option<SourceReadFocus> {
-    let (question, prerequisite) = match (&episode.signal, &episode.report) {
-        (DiagnosticSignal::TransactionMetadataWait { key, statement_identity: Some(statement), mechanism }, None) => (
-            SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
-            SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataWait {
-                key: key.clone(),
-                statement_identity: statement.clone(),
-                mechanism: *mechanism,
-            }),
-        ),
-        _ => return None,
-    };
-    if question != SourceReadQuestion::Postgres(native_question) {
-        return None;
-    }
-    Some(SourceReadFocus {
-        question,
-        prerequisite,
-        target: episode.scope.target.clone(),
-        basis: Box::new(episode.first.clone()),
-    })
-}
-
 impl PostgresPrerequisite {
     pub(in crate::telemetry::source_read) fn continuation(&self) -> Option<&TransactionMetadataContinuation> {
         match self {
@@ -130,20 +104,6 @@ impl PostgresPrerequisite {
                 None,
             ) => key == expected && statement == statement_identity && mechanism == expected_kind,
             _ => false,
-        }
-    }
-}
-
-pub(in crate::telemetry::source_read) fn nominate_followup(
-    question: PostgresQuestion,
-    episode: &DiagnosticEpisode,
-    source: &CollectionDescription,
-    reference: &DiagnosticEvidenceRef,
-    row: &ExportedRecord,
-) -> Result<Option<SourceReadFocus>> {
-    match question {
-        PostgresQuestion::TransactionMetadata => {
-            SourceReadFocus::from_transaction_metadata_continuation(episode, source, reference, row)
         }
     }
 }

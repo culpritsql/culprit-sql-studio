@@ -4,9 +4,8 @@ use std::collections::BTreeSet;
 mod postgres;
 pub use postgres::*;
 mod mssql;
+pub use culprit_postgres_knowledge::secondary_recovery::{RecoveryConflictChange, RecoveryConflictDeltaGap};
 pub use mssql::*;
-mod delta;
-pub use delta::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
