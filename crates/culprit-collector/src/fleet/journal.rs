@@ -2,10 +2,12 @@
 use super::{scheduler::state_failed, work::Checkpoint};
 use crate::failure::{io_failure, io_failure_at, journal_failure, ownership_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
-use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::plan::digest;
+use culprit_protocol::{FleetGap, FleetGapPage, FleetHealthInventory};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
 use std::path::Path;
 mod investigations;
 mod scheduler;
@@ -25,9 +27,13 @@ struct Files {
     _owner: durable_fs::ExclusiveFile,
 }
 impl FleetJournal {
-    pub async fn open(directory: &Path, inventory: &FleetInventory, shard: &str) -> Result<Self> {
-        inventory.validate(shard)?;
-        let assignment = digest(&serde_json::to_vec(&(shard, inventory)).map_err(|_| locate_error!(state_failed()))?);
+    pub async fn open(
+        directory: &Path,
+        inventory: &(impl FleetHealthInventory + Serialize),
+        shard: &str,
+    ) -> Result<Self> {
+        inventory.visit_health_schedules(shard, true, &mut |_| Ok(()))?;
+        let assignment = assignment_key(inventory, shard)?;
         let directory = directory.to_owned();
         let stored_assignment = assignment.clone();
         let files = tokio::task::spawn_blocking(move || Files::open(&directory, &stored_assignment))
@@ -35,8 +41,8 @@ impl FleetJournal {
             .map_err(|_| locate_error!(state_failed()))??;
         Ok(Self { files: BlockingState::new(files, state_failed), assignment })
     }
-    pub(super) fn validate_assignment(&self, inventory: &FleetInventory, shard: &str) -> Result<()> {
-        let wanted = digest(&serde_json::to_vec(&(shard, inventory)).map_err(|_| locate_error!(state_failed()))?);
+    pub(super) fn validate_assignment(&self, inventory: &impl Serialize, shard: &str) -> Result<()> {
+        let wanted = assignment_key(inventory, shard)?;
         if wanted != self.assignment {
             return Err(locate_error!(culprit_model::Error::invalid(culprit_model::t!("fleet.assignment_changed"))));
         }
@@ -77,6 +83,11 @@ impl FleetJournal {
         self.files.run(|| move |files| files.gaps(after, limit)).await
     }
 }
+
+fn assignment_key(inventory: &impl Serialize, shard: &str) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(&(shard, inventory)).map_err(|_| locate_error!(state_failed()))?))
+}
+
 impl Files {
     fn open(directory: &Path, assignment: &str) -> Result<Self> {
         match std::fs::symlink_metadata(directory) {

@@ -5,7 +5,7 @@ use culprit_model::MeasurementScope;
 fn paired_intents() -> (DiagnosticInvestigationIntent, DiagnosticInvestigationIntent) {
     let fixture = investigation_fixture();
     let member = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_model::EngineId::from_static("mssql"),
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("owned-native-namespace"),
         native: NativeIdentity::new("owned-native-member"),

@@ -14,6 +14,8 @@ mod adapter_conformance;
 mod collected_evidence;
 #[cfg(feature = "collector")]
 mod collection;
+#[cfg(feature = "collector")]
+mod collector_fleet_onboarding;
 mod connection_security;
 mod dashboard;
 mod demo_sidecars;

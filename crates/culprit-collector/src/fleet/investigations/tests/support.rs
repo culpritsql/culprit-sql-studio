@@ -727,7 +727,7 @@ impl Harness {
 
 fn shared_frame() -> Frame {
     let member = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_model::EngineId::from_static("mssql"),
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("fixture-native-instance-namespace"),
         native: NativeIdentity::new("fixture-native-instance"),

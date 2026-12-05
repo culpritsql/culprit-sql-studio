@@ -9,7 +9,6 @@ use crate::fleet::scheduler::Outcome;
 use crate::outbox::DiagnosticInputState;
 use crate::outbox::DiagnosticUpdate;
 use crate::outbox::Outbox;
-use culprit_core::engine_ids;
 use culprit_core::evidence::test_support::investigation_fixture;
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
@@ -20,10 +19,12 @@ fn activity() -> Frame {
     let original = investigation_fixture();
     let mut source = original.baseline_source;
     let mut record = original.baseline_record.record;
-    source.target = DatabaseIdentity::server(engine_ids::MYSQL, "app", "fixture.invalid", 3306, None).into();
+    source.target =
+        DatabaseIdentity::server(culprit_model::EngineId::from_static("mysql"), "app", "fixture.invalid", 3306, None)
+            .into();
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: engine_ids::MYSQL,
+            engine: culprit_model::EngineId::from_static("mysql"),
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("synthetic-native-system"),
             native: NativeIdentity::new("synthetic-native-member"),

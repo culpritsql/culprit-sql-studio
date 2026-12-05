@@ -6,7 +6,7 @@ fn a_pending_request_cannot_resume_under_a_different_subject() {
     let checkpoint = Checkpoint { pending: Some(pending), ..Default::default() };
     let subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_model::EngineId::from_static("mssql"),
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("logical-server"),
             native: NativeIdentity::new("pool"),

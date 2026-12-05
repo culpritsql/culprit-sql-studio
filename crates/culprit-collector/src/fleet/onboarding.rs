@@ -6,13 +6,11 @@
 //! `FleetInventory::validate_assignments` and `MonitoringPolicy::Standard` never split shared-host
 //! admission across independent collector processes.
 
-use culprit_core::{
-    AuthKind, Environment,
-    telemetry::{CollectionSubject, FleetInventory, FleetSchedule, FleetTarget, MonitoringPolicy, ScheduledCollection},
+use culprit_model::{AuthKind, EngineId, Environment, Error, Result, Roster, locate_error, t};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DatasetFields,
+    collector_fleet::{FleetInventory, FleetSchedule, FleetTarget, MonitoringPolicy, ScheduledCollection},
 };
-use culprit_model::locate_error;
-use culprit_model::{EngineId, Error, Result, Roster, t};
-use culprit_protocol::CollectionBudget;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,7 +74,7 @@ pub struct PlannedShard {
     pub shard: String,
     pub monitoring: MonitoringPolicy,
     pub connections: BTreeMap<String, OnboardedConnection>,
-    pub inventory: FleetInventory,
+    pub inventory: FleetInventory<DatasetFields<()>, CollectionSubject>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -192,8 +190,10 @@ fn plan_inventory_with(
     let mut used_connections = BTreeSet::new();
     let mut used_targets = BTreeSet::new();
     let mut seen_endpoints = BTreeSet::new();
-    let mut shard_buckets: BTreeMap<String, (BTreeMap<String, OnboardedConnection>, Vec<FleetTarget>)> =
-        BTreeMap::new();
+    let mut shard_buckets: BTreeMap<
+        String,
+        (BTreeMap<String, OnboardedConnection>, Vec<FleetTarget<DatasetFields<()>, CollectionSubject>>),
+    > = BTreeMap::new();
     let mut total_targets = 0u32;
 
     for candidate in sorted {
@@ -285,7 +285,6 @@ fn plan_inventory_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::engine_ids;
 
     fn sample_candidate(alias: &str, engine: EngineId, server: &str, host: &str, db: &str) -> OnboardingCandidate {
         OnboardingCandidate {
@@ -305,17 +304,25 @@ mod tests {
     #[test]
     fn scoped_inventory_refuses_an_excluded_engine_before_using_transport_facts() {
         let options = OnboardingOptions::default();
-        let candidates = [sample_candidate("orders", engine_ids::MSSQL, "orders", "orders.example.test", "orders")];
+        let candidates = [sample_candidate(
+            "orders",
+            culprit_model::EngineId::from_static("mssql"),
+            "orders",
+            "orders.example.test",
+            "orders",
+        )];
         let saved = plan_inventory(&candidates, &options).unwrap();
         let scoped = plan_inventory_in(&candidates, &options, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(serde_json::to_vec(&saved).unwrap(), serde_json::to_vec(&scoped).unwrap());
 
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(&[culprit_model::EngineId::from_static("sqlite")]).unwrap();
         let error = plan_inventory_in(&candidates, &options, &roster).unwrap_err();
         let expected = roster.require(&candidates[0].engine).unwrap_err();
         assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
 
-        let blank = [sample_candidate("orders", engine_ids::MSSQL, "orders", "  ", "orders")];
+        let blank =
+            [sample_candidate("orders", culprit_model::EngineId::from_static("mssql"), "orders", "  ", "orders")];
         let error = plan_inventory_in(&blank, &options, &roster).unwrap_err();
         assert_eq!(error.message, t!("onboarding.no_targets"));
         assert!(error.hint.is_none());
@@ -326,28 +333,28 @@ mod tests {
         let candidates = vec![
             sample_candidate(
                 "orders",
-                engine_ids::MSSQL,
+                culprit_model::EngineId::from_static("mssql"),
                 "sql-pool-east",
                 "sql-pool-east.database.windows.net",
                 "orders",
             ),
             sample_candidate(
                 "billing",
-                engine_ids::MSSQL,
+                culprit_model::EngineId::from_static("mssql"),
                 "sql-pool-east",
                 "sql-pool-east.database.windows.net",
                 "billing",
             ),
             sample_candidate(
                 "ledger",
-                engine_ids::MSSQL,
+                culprit_model::EngineId::from_static("mssql"),
                 "sql-pool-east",
                 "sql-pool-east.database.windows.net",
                 "ledger",
             ),
             sample_candidate(
                 "analytics",
-                engine_ids::POSTGRES,
+                culprit_model::EngineId::from_static("postgres"),
                 "pg-flex-west",
                 "pg-flex-west.postgres.database.azure.com",
                 "analytics",
@@ -377,11 +384,29 @@ mod tests {
 
     #[test]
     fn duplicate_aliases_deduplicate_and_production_filter_counts_skipped() {
-        let mut staging = sample_candidate("app", engine_ids::POSTGRES, "pg-stg", "pg-stg.internal", "app");
+        let mut staging = sample_candidate(
+            "app",
+            culprit_model::EngineId::from_static("postgres"),
+            "pg-stg",
+            "pg-stg.internal",
+            "app",
+        );
         staging.environment = Environment::Staging;
-        let mut dev = sample_candidate("app", engine_ids::POSTGRES, "pg-dev", "pg-dev.internal", "app");
+        let mut dev = sample_candidate(
+            "app",
+            culprit_model::EngineId::from_static("postgres"),
+            "pg-dev",
+            "pg-dev.internal",
+            "app",
+        );
         dev.environment = Environment::Development;
-        let prod = sample_candidate("app", engine_ids::POSTGRES, "pg-prd", "pg-prd.internal", "app");
+        let prod = sample_candidate(
+            "app",
+            culprit_model::EngineId::from_static("postgres"),
+            "pg-prd",
+            "pg-prd.internal",
+            "app",
+        );
 
         let plan = plan_inventory(
             &[staging, dev, prod],

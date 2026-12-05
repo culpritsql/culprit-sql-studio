@@ -313,7 +313,6 @@ pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::engine_ids;
 
     #[test]
     fn a_timeout_can_retry_only_after_an_explicit_capture_owner_proves_its_settlement() {
@@ -365,7 +364,7 @@ mod tests {
 
     fn pool(namespace: &str) -> CollectionTarget {
         CollectionTarget::Shared(SharedResourceIdentity {
-            engine: engine_ids::MSSQL,
+            engine: culprit_model::EngineId::from_static("mssql"),
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new(namespace),
             native: NativeIdentity::new("pool"),
@@ -385,8 +384,13 @@ mod tests {
     #[test]
     fn native_database_identity_survives_a_rename_without_permitting_a_recreated_database() {
         let mut checkpoint = Checkpoint::default();
-        let mut database =
-            culprit_model::DatabaseIdentity::server(engine_ids::POSTGRES, "app", "first.invalid", 5432, None);
+        let mut database = culprit_model::DatabaseIdentity::server(
+            culprit_model::EngineId::from_static("postgres"),
+            "app",
+            "first.invalid",
+            5432,
+            None,
+        );
         database.incarnation = Some("native-resource".into());
         checkpoint.pin_target(&database.clone().into()).unwrap();
         database.database = "renamed".into();

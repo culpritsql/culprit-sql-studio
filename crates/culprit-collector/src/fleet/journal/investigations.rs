@@ -4,7 +4,11 @@ use crate::failure::journal_failure;
 use crate::fleet::scheduler::{
     FocusMutation, FocusState, FocusStatus, MAX_FOCUSED_JOBS, ScheduleClock, ScheduleUpdate,
 };
-use culprit_model::locate_error;
+use culprit_core::telemetry::{DiagnosticInvestigationIntent, MAX_SOURCE_READ_STAGES};
+use culprit_model::{error_detail::DeliveryProblem, locate_error, valid_digest};
+use culprit_protocol::{
+    DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

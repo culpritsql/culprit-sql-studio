@@ -13,6 +13,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_protocol::collector_fleet::{DiscoveryPartition, IntervalDiscoveryRequest};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -82,10 +83,7 @@ pub(super) async fn step(
     let cutoff = parse_time(scan.observed_at.as_deref().ok_or_else(|| locate_error!(state_failed()))?)?
         - TimeDelta::seconds(i64::from(policy.reconcile_seconds));
     let captured = if parse_time(&interval.until)? < cutoff {
-        match storage
-            .captured(&culprit_core::telemetry::captured_native_interval(database, &source, &partition, &interval)?)
-            .await
-        {
+        match storage.captured(&partition.captured_interval(database, &source, &interval)?).await {
             Ok(captured) => captured,
             Err(error) => return work::failure(job, FleetWork::SkipCommitted, error, None),
         }
@@ -98,7 +96,7 @@ pub(super) async fn step(
         return Ok(metadata_result(job, FleetWork::SkipCommitted, more));
     }
     let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: CollectionSubject::Database,
         selection: CollectionSelection::QueryHistory { from: interval.from.clone(), until: interval.until.clone() },
         budget: job.schedule.budget.clone(),
     };

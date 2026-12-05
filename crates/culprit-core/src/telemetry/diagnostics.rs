@@ -209,23 +209,7 @@ impl DiagnosticAnalysisStatus {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DiagnosticAnalysisIssue {
-    CostUnqualified,
-    PolicyChanged,
-    MissingNativeIdentity,
-    NativeContextGone,
-    SourceChanged,
-    SourceUnavailable { code: Option<ErrorCode>, stopped: Option<CollectionStop> },
-    BudgetExhausted,
-    Unsupported,
-    EvidenceUnavailable,
-    Interrupted,
-    Capacity,
-}
+pub use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
