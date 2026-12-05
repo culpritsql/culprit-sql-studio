@@ -1,19 +1,20 @@
 //! Persisted full-text catalog metadata. This is not a population-progress or search-health observation.
-use super::*;
+use crate::catalog::MssqlCatalogAvailability;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlFullTextChangeTracking {
     Manual,
     Automatic,
     Off,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlFullTextIndex {
     /// The ordinary unique index SQL Server uses to relate full-text entries to this table's rows.
     pub unique_index_id: Option<u32>,
@@ -29,9 +30,8 @@ impl MssqlFullTextIndex {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlTableFullText {
     pub availability: MssqlCatalogAvailability,
     /// `None` establishes no index only when the catalog is available under complete database metadata visibility.

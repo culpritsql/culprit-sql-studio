@@ -1,4 +1,25 @@
 //! SQL Server catalog identity, reusable across the scan and bounded catalog capture.
+pub mod check_constraints;
+pub mod columns;
+pub mod defaults;
+pub mod expression;
+pub mod foreign_keys;
+pub mod index_operations;
+pub mod indexes;
+pub mod missing_indexes;
+pub mod objects;
+pub mod partitions;
+pub mod projection;
+pub mod relational_projection;
+pub mod statistics;
+pub mod tables;
+pub mod triggers;
+pub mod visibility;
+
+fn valid_counter(value: &str) -> bool {
+    culprit_model::Counter::from_native_decimal(value).is_some()
+}
+
 pub mod sql;
 
 use culprit_model::Result;

@@ -1,10 +1,13 @@
 //! Native index counters are observations of metadata-cache lifetime, not a proven restart epoch.
-use super::*;
+use super::valid_counter;
+use culprit_model::{Result, measurement::CounterUnit, plan::digest};
+use culprit_protocol::CollectionStop;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlIndexIdentity {
     pub database_id: u32,
     pub object_id: u32,
@@ -17,7 +20,7 @@ impl MssqlIndexIdentity {
     pub fn key(&self) -> Result<String> {
         serde_json::to_vec(self)
             .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
     fn is_valid(&self) -> bool {
         self.database_id > 0
@@ -29,8 +32,8 @@ impl MssqlIndexIdentity {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlIndexCounter {
     LeafGhosts,
     NonleafInserts,
@@ -103,9 +106,8 @@ impl MssqlIndexCounter {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlIndexOperations {
     pub identity: MssqlIndexIdentity,
     pub schema: Option<String>,
@@ -114,11 +116,11 @@ pub struct MssqlIndexOperations {
     pub object_type: Option<String>,
     pub engine_internal: Option<bool>,
     pub leading_key_is_identity: Option<bool>,
-    pub leading_key_default: Option<crate::sql::DefaultGenerator>,
+    pub leading_key_default: Option<crate::catalog::defaults::DefaultGenerator>,
     pub optimize_for_sequential_key: Option<bool>,
     /// An absent key is an unavailable native column; a present NULL remains an unknown measurement.
     pub counters: BTreeMap<MssqlIndexCounter, Option<String>>,
-    pub reset: crate::ResetMarker,
+    pub reset: culprit_model::ResetMarker,
 }
 impl MssqlIndexOperations {
     pub fn is_valid(&self) -> bool {
@@ -127,7 +129,7 @@ impl MssqlIndexOperations {
                 .into_iter()
                 .all(|name| name.as_deref().is_none_or(|name| !name.is_empty() && name.len() <= 2048))
             && self.counters.values().flatten().all(|value| valid_counter(value))
-            && matches!(self.reset, crate::ResetMarker::Unknown)
+            && matches!(self.reset, culprit_model::ResetMarker::Unknown)
     }
     pub fn counter(&self, kind: MssqlIndexCounter) -> Option<&str> {
         self.counters.get(&kind).and_then(|value| value.as_deref())
@@ -159,7 +161,7 @@ mod tests {
                 (MssqlIndexCounter::ForwardedFetches, Some("0".into())),
                 (MssqlIndexCounter::RowLockWaitMs, None),
             ]),
-            reset: crate::ResetMarker::Unknown,
+            reset: culprit_model::ResetMarker::Unknown,
         };
         assert!(row.is_valid());
         assert_eq!(row.counter(MssqlIndexCounter::ForwardedFetches), Some("0"));
@@ -171,7 +173,7 @@ mod tests {
         row.identity.hobt_id = None;
         assert_ne!(row.identity.key().unwrap(), key);
         assert!(row.is_valid());
-        row.reset = crate::ResetMarker::At("2020-01-01T00:00:00Z".into());
+        row.reset = culprit_model::ResetMarker::At("2020-01-01T00:00:00Z".into());
         assert!(!row.is_valid(), "server startup does not establish this metadata-cache lifetime");
     }
 }

@@ -84,6 +84,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::IoAccounting::export(&config)?;
     crate::resources::ScanRequestSummary::export(&config)?;
     crate::resources::PopulationIntent::export(&config)?;
+    crate::catalog::CatalogExpression::export(&config)?;
     crate::catalog::StatisticsInfo::export(&config)?;
     crate::catalog::ColumnInfo::export(&config)?;
     crate::catalog::ForeignKey::export(&config)?;

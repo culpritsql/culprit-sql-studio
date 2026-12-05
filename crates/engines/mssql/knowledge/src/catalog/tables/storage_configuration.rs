@@ -1,12 +1,13 @@
 //! Persisted sys.tables configuration, not an observation of memory use, restart or lost rows.
-use super::*;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// Native catalog values from the same original table row. NULLs remain independently unknown.
 /// https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-tables-transact-sql
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlTableStorageConfiguration {
     #[serde(deserialize_with = "required_nullable")]
     pub memory_optimized: Option<bool>,

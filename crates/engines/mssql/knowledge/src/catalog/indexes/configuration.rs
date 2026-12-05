@@ -1,13 +1,17 @@
 //! Persisted index/heap configuration. Native partitions remain individual rows, never a whole-table setting.
-use super::*;
+use super::{MssqlIndexParentKind, MssqlIndexSnapshot};
+use crate::catalog::{MssqlCatalogAvailability, tables::MssqlTableSnapshot, valid_counter};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use ts_rs::TS;
 
 pub const MAX_MSSQL_CONFIGURATION_PARTITIONS: usize = 64;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlStoredIndexOptions {
     pub fill_factor_availability: MssqlCatalogAvailability,
     /// Native zero means the creation/rebuild default, not measured free space or current density.
@@ -39,8 +43,8 @@ impl MssqlStoredIndexOptions {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlPartitionCompression {
     /// Exact native bigint identities, not JavaScript numbers or database-incarnation proof.
     pub object_id: u32,
@@ -61,8 +65,8 @@ pub struct MssqlPartitionCompression {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlIndexConfiguration {
     pub parent_kind: MssqlIndexParentKind,
     pub parent_object: MssqlObjectIdentity,
@@ -94,7 +98,7 @@ impl MssqlIndexConfiguration {
             && self.type_code <= u8::MAX as u32
             && (self.parent_kind == MssqlIndexParentKind::Table || matches!(self.type_code, 1 | 2))
             && [&self.parent_schema, &self.parent_name].into_iter().all(|name| label(name))
-            && crate::telemetry::catalog::local_time(&self.parent_modified_without_offset)
+            && culprit_model::time::valid_local_time(&self.parent_modified_without_offset)
             && if self.index_id == 0 {
                 self.parent_kind == MssqlIndexParentKind::Table
                     && self.type_code == 0
@@ -134,21 +138,21 @@ impl MssqlIndexConfiguration {
                 }
         }) && self.partitions.windows(2).all(|rows| rows[0].partition_number < rows[1].partition_number)
     }
-    pub fn is_for_index(&self, index: &crate::IndexStat) -> bool {
+    pub fn is_for_index(&self, schema: &str, table: &str, name: &str) -> bool {
         self.is_valid()
             && self.parent_kind == MssqlIndexParentKind::Table
             && self.index_id > 0
-            && self.parent_schema == index.schema
-            && self.parent_name == index.table
-            && self.name.as_deref() == Some(index.name.as_str())
+            && self.parent_schema == schema
+            && self.parent_name == table
+            && self.name.as_deref() == Some(name)
     }
-    pub fn is_for_table(&self, table: &crate::TableStat) -> bool {
+    pub fn is_for_table(&self, schema: &str, name: &str, is_heap: Option<bool>) -> bool {
         self.is_valid()
             && self.parent_kind == MssqlIndexParentKind::Table
             && self.index_id == 0
-            && table.is_heap == Some(true)
-            && self.parent_schema == table.schema
-            && self.parent_name == table.name
+            && is_heap == Some(true)
+            && self.parent_schema == schema
+            && self.parent_name == name
     }
     pub(super) fn is_valid_for(&self, index: &MssqlIndexSnapshot) -> bool {
         self.is_valid()

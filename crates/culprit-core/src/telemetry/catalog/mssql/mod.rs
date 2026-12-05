@@ -3,9 +3,8 @@ use super::*;
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
 mod projection;
-mod relational_projection;
+pub use culprit_mssql::catalog::relational_projection::MssqlConstraintIssueFields;
 pub use projection::MssqlIndexPresentation;
-pub use relational_projection::MssqlConstraintIssueFields;
 
 pub use culprit_mssql::catalog::MssqlCatalogAvailability;
 

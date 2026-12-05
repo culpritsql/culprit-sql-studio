@@ -1,34 +1,35 @@
-//! Catalog bodies are bounded in SQL, checked against their native byte count and redacted before export.
-use crate::{
-    read::{invalid_data, optional_integer, optional_text},
-    value::Rec,
+use crate::row::{NativeRow, invalid_data, optional_integer, optional_text};
+use culprit_model::{
+    GrammarProfile, Result,
+    catalog::CatalogExpression,
+    plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_protocol::CollectionStop;
 
-pub(crate) fn require_available(expression: &CatalogExpression) -> Result<()> {
+pub fn require_available(expression: &CatalogExpression) -> Result<()> {
     match &expression.payload {
         DefinitionPayload::Available { .. } => Ok(()),
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized } => {
             Err(CollectionStop::ByteLimit.error())
         }
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted } => {
-            Err(crate::catalog_visibility::unavailable())
+            Err(super::visibility::unavailable())
         }
         _ => Err(invalid_data()),
     }
 }
 
-pub(crate) fn decode(
-    row: &Rec,
+pub fn decode(
+    row: &NativeRow,
     present: bool,
     prefix: &str,
     limit: usize,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &GrammarProfile,
 ) -> Result<Option<CatalogExpression>> {
     decode_using(row, present, prefix, limit, |raw, limit| CatalogExpression::sql_for_grammar(raw, grammar, limit))
 }
-pub(crate) fn decode_using(
-    row: &Rec,
+pub fn decode_using(
+    row: &NativeRow,
     present: bool,
     prefix: &str,
     limit: usize,

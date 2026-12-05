@@ -1,8 +1,12 @@
 //! Native optimizer advice is a point observation with unknown counter continuity and optional query associations.
-use super::*;
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+use super::valid_counter;
+use culprit_model::{Result, plan::digest, time::valid_reset};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::CollectionStop;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlMissingIndexSnapshot {
     pub table: MssqlObjectIdentity,
     pub schema: String,
@@ -19,7 +23,7 @@ pub struct MssqlMissingIndexSnapshot {
     pub estimated_impact_percent: f64,
     pub last_seek_without_offset: Option<String>,
     pub last_scan_without_offset: Option<String>,
-    pub reset: crate::ResetMarker,
+    pub reset: culprit_model::ResetMarker,
     /// None means associations were unavailable. An empty list is a completed native association read.
     pub query_hashes: Option<Vec<String>>,
 }
@@ -27,7 +31,7 @@ impl MssqlMissingIndexSnapshot {
     pub fn key(&self) -> Result<String> {
         serde_json::to_vec(&(&self.table, self.index_handle, self.group_handle))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn is_valid(&self) -> bool {
         self.table.is_valid()
@@ -44,7 +48,7 @@ impl MssqlMissingIndexSnapshot {
             && [&self.last_seek_without_offset, &self.last_scan_without_offset]
                 .into_iter()
                 .flatten()
-                .all(|at| crate::telemetry::catalog::local_time(at))
+                .all(|at| culprit_model::time::valid_local_time(at))
             && valid_reset(&self.reset)
             && self.query_hashes.as_ref().is_none_or(|hashes| {
                 hashes.len() <= 10_000

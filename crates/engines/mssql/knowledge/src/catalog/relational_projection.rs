@@ -1,6 +1,11 @@
 //! Already-decoded native schema facts share one app projection. These helpers confer no source authority.
-use super::*;
-use crate::{ConstraintIssue, ConstraintKind, ForeignKey};
+use super::{
+    check_constraints::MssqlCheckConstraint,
+    foreign_keys::{MssqlForeignKey, MssqlForeignKeyAction},
+    partitions::MssqlPartitionBoundary,
+    triggers::MssqlDmlTrigger,
+};
+use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey};
 
 /// Fields selected by the scan's native issue predicate. Retained callers qualify original flags first.
 /// This is a pure conversion input, not a serialized observation or a proof of native completeness.

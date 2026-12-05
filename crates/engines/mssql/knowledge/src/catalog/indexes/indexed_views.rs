@@ -1,14 +1,15 @@
 //! Current native parent classification is separate from historical originals and table-only index advice.
-use super::*;
+use super::MssqlIndexSnapshot;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use ts_rs::TS;
 
 pub const MAX_CURRENT_MSSQL_INDEX_ROWS: usize = 10_000;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::mssql::ID)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlIndexParentKind {
     Table,
     IndexedView,
@@ -16,12 +17,11 @@ pub enum MssqlIndexParentKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::mssql::ID)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlIndexedViewCatalog {
     /// The existing Indexes acquisition owns tables and views together. This is not an independent source read.
-    pub source: crate::SourceOutcome,
+    pub source: culprit_model::SourceOutcome,
     /// Retained index rows from the combined population, including table rows. Unknown after source refusal.
     #[serde(deserialize_with = "super::configuration::required_nullable")]
     pub retained_index_rows: Option<u32>,
@@ -31,18 +31,20 @@ pub struct MssqlIndexedViewCatalog {
 }
 impl MssqlIndexedViewCatalog {
     pub fn is_valid(&self) -> bool {
-        self.source.source == crate::source_id::INDEXES
+        self.source.source == crate::read_sources::catalog::INDEXES.id
             && self.retained_index_rows.is_none_or(|rows| rows as usize <= MAX_CURRENT_MSSQL_INDEX_ROWS)
             && self.indexes.len() <= self.retained_index_rows.unwrap_or(0) as usize
             && match self.source.state {
-                crate::SourceState::Unavailable | crate::SourceState::NotApplicable => !self.parent_prefix_complete,
-                crate::SourceState::Empty => {
+                culprit_model::SourceState::Unavailable | culprit_model::SourceState::NotApplicable => {
+                    !self.parent_prefix_complete
+                }
+                culprit_model::SourceState::Empty => {
                     self.retained_index_rows == Some(0) && self.parent_prefix_complete && self.indexes.is_empty()
                 }
-                crate::SourceState::Collected => {
+                culprit_model::SourceState::Collected => {
                     self.retained_index_rows.is_some_and(|count| count > 0) && self.parent_prefix_complete
                 }
-                crate::SourceState::Partial => self.retained_index_rows.is_some(),
+                culprit_model::SourceState::Partial => self.retained_index_rows.is_some(),
             }
             && self.indexes.iter().all(|index| index.parent_kind == MssqlIndexParentKind::IndexedView)
             && mssql_index_rows_are_consistent(self.indexes.iter())
@@ -72,6 +74,3 @@ pub fn mssql_index_rows_are_consistent<'a>(indexes: impl IntoIterator<Item = &'a
             && parents.insert(index.parent_object.object_id, parent).is_none_or(|before| before == parent)
     })
 }
-
-#[cfg(test)]
-mod tests;

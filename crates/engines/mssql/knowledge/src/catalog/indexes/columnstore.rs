@@ -1,11 +1,15 @@
 //! Persisted current configuration only: ordinals do not measure physical order or rowgroup health.
-use super::*;
+use super::{MAX_MSSQL_INDEX_COLUMNS, MssqlIndexParentKind, MssqlIndexSnapshot};
+use crate::catalog::MssqlCatalogAvailability;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlColumnstoreColumn {
     pub index_column_id: u32,
     pub column_id: u32,
@@ -18,8 +22,8 @@ pub struct MssqlColumnstoreColumn {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlColumnstoreConfiguration {
     /// Database-local native owner, not a global database or index incarnation.
     pub table: MssqlObjectIdentity,
@@ -48,7 +52,7 @@ impl MssqlColumnstoreConfiguration {
             && [&self.schema, &self.table_name, &self.name]
                 .into_iter()
                 .all(|name| !name.is_empty() && name.len() <= 2048)
-            && crate::telemetry::catalog::local_time(&self.table_modified_without_offset)
+            && culprit_model::time::valid_local_time(&self.table_modified_without_offset)
             && (self.compression_delay_availability == MssqlCatalogAvailability::Available
                 || self.compression_delay_minutes.is_none())
             && self.compression_delay_minutes.is_none_or(|minutes| minutes <= i32::MAX as u32)
@@ -72,8 +76,8 @@ impl MssqlColumnstoreConfiguration {
     }
 
     /// Negative consistency checks within one snapshot; names do not authenticate an independent source.
-    pub fn is_for_index(&self, index: &crate::IndexStat) -> bool {
-        self.is_valid() && self.schema == index.schema && self.table_name == index.table && self.name == index.name
+    pub fn is_for_index(&self, schema: &str, table: &str, name: &str) -> bool {
+        self.is_valid() && self.schema == schema && self.table_name == table && self.name == name
     }
 
     pub(super) fn is_valid_for(&self, index: &MssqlIndexSnapshot) -> bool {

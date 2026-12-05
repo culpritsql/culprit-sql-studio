@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord};
 fn decode(row: &Rec) -> Result<NativeColumn> {
     super::decode(row, MAX_CATALOG_EXPRESSION_BYTES)
 }

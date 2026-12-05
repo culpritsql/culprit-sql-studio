@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::telemetry::{DefinitionPayload, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable};
 pub(crate) fn row() -> Rec {
     let display = "N'2026-11-10T00:00:00.1234567'";
     Rec::of(&[

@@ -1,13 +1,13 @@
 //! A direct native default can establish its generator; a substring or compound expression cannot.
-use crate::engines::native_filter_grammar;
-use crate::sql::lexer::{Token, literal_free_readings_for_grammar};
+use culprit_model::sql::lexer::{Token, literal_free_readings_for_grammar};
+use culprit_mssql_portable::filter_grammar;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum DefaultGenerator {
     Sequence,
     SequentialGuid,
@@ -15,7 +15,7 @@ pub enum DefaultGenerator {
 }
 
 pub fn mssql_default_generator(expression: &str) -> Option<DefaultGenerator> {
-    let readings = literal_free_readings_for_grammar(expression, native_filter_grammar())?;
+    let readings = literal_free_readings_for_grammar(expression, filter_grammar())?;
     let mut agreed = None;
     for tokens in readings {
         let generator = classify(unwrap_parentheses(&tokens)?)?;

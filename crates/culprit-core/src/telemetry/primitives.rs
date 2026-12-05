@@ -1,6 +1,5 @@
 //! Portable SHA-256 digests, canonical UTC bounds, and light plan/event primitives shared by portable and full builds.
 use crate::{DatabaseIdentity, EngineId, Result};
-use chrono::DateTime;
 pub use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -25,17 +24,7 @@ pub(crate) fn valid_counter(value: &str) -> bool {
 
 pub(crate) use culprit_model::ids::valid_evidence_key as valid_key;
 
-pub(crate) fn valid_reset(reset: &crate::ResetMarker) -> bool {
-    match reset {
-        crate::ResetMarker::Unknown => true,
-        crate::ResetMarker::At(at) => at.len() <= 64 && DateTime::parse_from_rfc3339(at).is_ok(),
-        crate::ResetMarker::Generation(id) => valid_key(id),
-    }
-}
-
-pub(crate) fn valid_local_time(at: &str) -> bool {
-    at.len() <= 64 && chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-}
+pub(crate) use culprit_model::time::{valid_local_time, valid_reset};
 
 pub(crate) use culprit_protocol::scoped_id;
 

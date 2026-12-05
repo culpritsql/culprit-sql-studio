@@ -184,7 +184,7 @@ pub(super) async fn settings<R: NativeRead>(session: &mut R) -> Result<Settings>
     let rows = session.query(&sql::options(), vec![], 1).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else { return Err(malformed()) };
     if crate::read::optional_boolean(row, "metadata_visibility")? != Some(true) {
-        return Err(crate::catalog_visibility::unavailable());
+        return Err(culprit_mssql_knowledge::catalog::visibility::unavailable());
     }
     let layout = crate::query_store::layout::NativeLayout::decode(row)?;
     let actual_state = text(row, "actual_state_desc")?;

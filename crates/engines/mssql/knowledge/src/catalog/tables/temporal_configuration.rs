@@ -1,10 +1,12 @@
 //! Same-row persisted table configuration. It establishes neither history cleanup nor a parent incarnation.
-use super::*;
+use crate::catalog::MssqlCatalogAvailability;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlTableTemporalConfiguration {
     pub temporal_type_availability: MssqlCatalogAvailability,
     #[serde(deserialize_with = "required_nullable")]

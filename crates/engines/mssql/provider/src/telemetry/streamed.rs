@@ -297,7 +297,7 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::Snapsho
             self.describe_azure_database().await?
         };
         if D::REQUIRES_FULL_METADATA && !metadata_visible {
-            return Err(crate::catalog_visibility::unavailable());
+            return Err(culprit_mssql_knowledge::catalog::visibility::unavailable());
         }
         self.authority.admit(&mut self.io).await?;
         self.layout = self.recipe.layout(&mut self.io, &self.budget).await?;

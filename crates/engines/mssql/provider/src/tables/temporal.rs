@@ -82,8 +82,8 @@ pub(super) fn expression(parts: QueryParts) -> String {
     // target is nvarchar(max). Otherwise SQL Server truncates the intermediate statement before execution.
     format!(
         "CAST({} AS nvarchar(max))+{fields}+N','+{companion}+{}",
-        crate::catalog_visibility::sql_literal(&before),
-        crate::catalog_visibility::sql_literal(&parts.after_temporal)
+        culprit_mssql_knowledge::catalog::visibility::sql_literal(&before),
+        culprit_mssql_knowledge::catalog::visibility::sql_literal(&parts.after_temporal)
     )
 }
 pub(super) fn parameters() -> String {
@@ -99,7 +99,8 @@ pub(super) fn arguments() -> String {
         .collect::<String>()
 }
 pub(super) fn decode(row: &Rec) -> Result<MssqlTableTemporalConfiguration> {
-    let availability = |name: &str| crate::catalog_visibility::availability(row, &format!("{name}_availability"));
+    let availability =
+        |name: &str| culprit_mssql_knowledge::catalog::visibility::availability(row, &format!("{name}_availability"));
     let value = MssqlTableTemporalConfiguration {
         temporal_type_availability: availability("temporal_type")?,
         temporal_type: optional_integer(row, "temporal_type")?

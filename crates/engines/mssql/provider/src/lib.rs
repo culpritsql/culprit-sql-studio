@@ -20,7 +20,6 @@ mod cached_definitions;
 mod cached_payload;
 mod cached_runtime;
 mod cached_statements;
-mod catalog_expression;
 mod catalog_visibility;
 mod cdc;
 mod change_capture;

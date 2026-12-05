@@ -3,11 +3,10 @@
 use crate::engines::native_filter_grammar;
 use crate::sql::lexer::{Token, readings_for_grammar};
 
-mod defaults;
 mod procedure_parameters;
 mod relational_inputs;
 
-pub use defaults::{DefaultGenerator, mssql_default_generator};
+pub use culprit_mssql::catalog::defaults::{DefaultGenerator, mssql_default_generator};
 pub use procedure_parameters::mssql_procedure_table_parameters;
 pub use relational_inputs::{
     MssqlRelationName, MssqlRelationReference, mssql_declared_table_variable, mssql_redacted_relational_references,

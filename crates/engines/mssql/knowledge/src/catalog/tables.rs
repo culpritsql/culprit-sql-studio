@@ -1,5 +1,8 @@
 //! Native table metadata and approximate partition counters, without reading application rows.
-use super::*;
+use super::{indexes::MssqlIndexConfiguration, valid_counter};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 mod full_text;
 pub use full_text::*;
 mod storage_configuration;
@@ -9,17 +12,16 @@ pub use temporal_configuration::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlTableSizeSource {
     PartitionStatistics,
     CatalogAllocations,
     Unavailable,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlTableSnapshot {
     pub identity: MssqlObjectIdentity,
     pub schema: String,
@@ -70,7 +72,7 @@ impl MssqlTableSnapshot {
             && (self.storage_configuration.memory_optimized != Some(true)
                 || self.estimated_rows.is_none() && sizes.iter().all(|value| value.is_none()))
             && [&self.schema, &self.name].into_iter().all(|name| !name.is_empty() && name.len() <= 2048)
-            && crate::telemetry::catalog::local_time(&self.modified_without_offset)
+            && culprit_model::time::valid_local_time(&self.modified_without_offset)
             && self.estimated_rows.as_deref().is_none_or(valid_counter)
             && sizes.iter().all(|value| value.as_deref().is_none_or(valid_counter))
             && (self.size_source != MssqlTableSizeSource::Unavailable || sizes.iter().all(|value| value.is_none()))

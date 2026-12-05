@@ -1,4 +1,5 @@
 use super::*;
+use crate::catalog::indexes::MssqlIndexUsage;
 use serde_json::json;
 fn configuration() -> MssqlIndexConfiguration {
     serde_json::from_value(json!({

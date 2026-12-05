@@ -1,4 +1,6 @@
 use super::*;
+use crate::catalog::indexes::MssqlIndexUsage;
+use culprit_mssql_portable::plan::MssqlCatalogIndexColumn;
 
 fn native_index() -> MssqlIndexSnapshot {
     let table = MssqlObjectIdentity {

@@ -156,6 +156,18 @@ impl ResetMarker {
     }
 }
 
+pub fn valid_reset(reset: &crate::ResetMarker) -> bool {
+    match reset {
+        crate::ResetMarker::Unknown => true,
+        crate::ResetMarker::At(at) => at.len() <= 64 && DateTime::parse_from_rfc3339(at).is_ok(),
+        crate::ResetMarker::Generation(id) => crate::ids::valid_evidence_key(id),
+    }
+}
+
+pub fn valid_local_time(at: &str) -> bool {
+    at.len() <= 64 && chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct MeasurementContext {
