@@ -2803,6 +2803,21 @@ def verify_sqlite_read_ownership(root, rust):
 
 
 
+def verify_family_scan_ownership(root, rust):
+    provider = root / "crates/engines/yugabyte/provider"
+    if not (provider / "src/lib.rs").is_file():
+        return
+    for path, code in rust.under(provider):
+        syntax = mask_tokens(code, literals=True)
+        if match := re.search(r"\bSnapshotDraft\b|\bSnapshotAcquisition\s*::\s*from_snapshot\b", syntax):
+            raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                        "YugabyteDB scan must return its declared acquisition"))
+        if path.name in {"catalog.rs", "schema.rs"}:
+            if match := re.search(r"\b(?:yb_table_properties|pg_total_relation_size|pg_get_indexdef)\s*\(", code):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "YugabyteDB catalog SQL belongs to its Knowledge declaration"))
+
+
 def verify_family_catalog_wire_binding(root, rust):
     bindings = {
         "crates/culprit-pgwire-host/src": {"catalog.rs"},
@@ -3397,6 +3412,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
     verify_family_catalog_wire_binding(root, rust)
+    verify_family_scan_ownership(root, rust)
     verify_family_read_ownership(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)

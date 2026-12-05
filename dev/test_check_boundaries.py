@@ -3077,6 +3077,25 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "SQLite capture selection"):
                         BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
 
+    def test_yugabyte_provider_cannot_restore_the_shared_draft_or_native_catalog_sql(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            provider = root / "crates/engines/yugabyte/provider/src"
+            provider.mkdir(parents=True)
+            (provider / "lib.rs").write_text("mod catalog;")
+            catalog = provider / "catalog.rs"
+            catalog.write_text("fn scan() { SnapshotAcquisition::from_yugabyte(input, workload, options); }")
+            BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
+            for mutation, error in (
+                ("fn acquire(value: SnapshotDraft) {}", "declared acquisition"),
+                ("fn acquire() { SnapshotAcquisition::from_snapshot(value); }", "declared acquisition"),
+                ('const SQL: &str = "SELECT yb_table_properties(c.oid)";', "Knowledge declaration"),
+            ):
+                with self.subTest(mutation=mutation):
+                    catalog.write_text(mutation)
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_wire_and_provider_layers_cannot_restore_family_statements(self):
         for crate, sql in (
             ("culprit-pgwire-host", "SELECT name WHERE name=ANY($1::text[])"),

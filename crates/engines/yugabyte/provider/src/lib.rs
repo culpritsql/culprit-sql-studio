@@ -13,6 +13,7 @@ mod probe;
 mod progress;
 mod read;
 mod resources;
+#[cfg(test)]
 mod row;
 mod sessions;
 pub mod sources;
@@ -213,8 +214,7 @@ impl Provider for YugabyteProvider {
     }
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         options.require_default_workload_population()?;
-        let snapshot = collect::snapshot(self, connection, options).await?;
-        SnapshotAcquisition::from_snapshot(snapshot)
+        collect::snapshot(self, connection, options).await
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         if mode == ExplainMode::Analyze

@@ -6,6 +6,8 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_YUGABYTE_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::catalog_scan::DocdbTable::export(&config).unwrap();
+    crate::catalog_scan::DocdbIndex::export(&config).unwrap();
     crate::statement_metrics::DocdbStatementMetrics::export(&config).unwrap();
     crate::evidence::MemoryLimit::export(&config).unwrap();
     crate::evidence::NodeResource::export(&config).unwrap();

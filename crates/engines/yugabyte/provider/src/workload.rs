@@ -1,5 +1,4 @@
 use crate::read::{NoticeRead, Row, query, query_bounded};
-use crate::row::Columns;
 use crate::{
     probe::{Probe, node_id},
     sources,
@@ -8,6 +7,7 @@ use culprit_core::{
     CounterScope, CounterSet, Coverage, ErrorDetail, QueryStat, Result, Spread, Workload, WorkloadKind,
     signals::QueryCosts, t,
 };
+use culprit_yugabyte_knowledge::row::Columns;
 use culprit_yugabyte_knowledge::statement_metrics::Instruments;
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,

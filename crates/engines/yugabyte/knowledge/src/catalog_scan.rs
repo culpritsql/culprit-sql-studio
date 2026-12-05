@@ -1,0 +1,401 @@
+//! Scan catalog acquisition and native DocDB storage interpretation.
+use std::collections::BTreeMap;
+
+use culprit_model::{
+    Result,
+    catalog::{IndexStat, TableStat, TableStorage},
+};
+use culprit_protocol::NativeRow;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    family::catalog::{IndexRow, TableRow, USER_SCHEMA as USER_RELATIONS},
+    row::{Columns, invalid},
+};
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
+pub struct DocdbTable {
+    pub tablets: Option<u32>,
+    pub hash_key_columns: Option<u32>,
+    pub colocated: bool,
+    pub tablegroup: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
+pub struct DocdbIndex {
+    pub hash_columns: Vec<String>,
+    pub tablets: Option<u32>,
+}
+
+pub fn tables_sql() -> String {
+    format!(
+        "SELECT c.oid::text AS relation_oid, n.nspname AS schema, c.relname AS name,
+        CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS rows,
+        EXISTS(SELECT 1 FROM pg_index i WHERE i.indrelid=c.oid AND i.indisprimary) AS pk,
+        (SELECT pn.nspname || '.' || p.relname FROM pg_inherits inh JOIN pg_class p ON p.oid=inh.inhparent
+         JOIN pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=c.oid LIMIT 1) AS parent,
+        c.relkind::text AS kind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relkind IN ('r','p','m') AND {USER_RELATIONS} ORDER BY n.nspname,c.relname"
+    )
+}
+
+pub fn indexes_sql() -> String {
+    format!("SELECT n.nspname AS schema,t.relname AS table,i.relname AS name,am.amname AS kind,
+        i.oid::text AS index_oid,t.oid::text AS relation_oid,x.indkey::text AS key_ordinals,
+        x.indisprimary AS pk,x.indisunique AS unique,x.indisready AS ready,x.indisvalid AS usable,
+        pg_get_indexdef(i.oid) AS definition,pg_get_expr(x.indpred,x.indrelid) AS filter,
+        (SELECT pn.nspname || '.' || p.relname FROM pg_inherits inh JOIN pg_class p ON p.oid=inh.inhparent
+         JOIN pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=i.oid LIMIT 1) AS partition_of,
+        array_to_json(ARRAY(SELECT COALESCE(a.attname,pg_get_indexdef(i.oid,k,true)) || CASE WHEN (x.indoption[k-1] & 1)=1 THEN ' DESC' ELSE '' END
+          FROM generate_series(1,x.indnkeyatts) k LEFT JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=x.indkey[k-1] ORDER BY k))::text AS keys,
+        array_to_json(ARRAY(SELECT concat_ws(' ',
+          CASE WHEN NOT opc.opcdefault THEN opc.opcname END,
+          CASE WHEN x.indcollation[k-1] <> 0 AND x.indcollation[k-1] IS DISTINCT FROM COALESCE(
+            (SELECT a.attcollation FROM pg_attribute a WHERE a.attrelid=x.indrelid AND a.attnum=x.indkey[k-1]),100)
+            THEN 'COLLATE ' || quote_ident(coll.collname) END)
+          FROM generate_series(1,x.indnkeyatts) k JOIN pg_opclass opc ON opc.oid=x.indclass[k-1]
+          LEFT JOIN pg_collation coll ON coll.oid=x.indcollation[k-1] ORDER BY k))::text AS opclasses,
+        array_to_json(ARRAY(SELECT a.attname FROM generate_series(x.indnkeyatts+1,x.indnatts) k
+          JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=x.indkey[k-1] ORDER BY k))::text AS included
+        FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class t ON t.oid=x.indrelid
+        JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_am am ON am.oid=i.relam WHERE i.relkind='i' AND {USER_RELATIONS} ORDER BY 1,2,3")
+}
+
+pub fn properties_sql() -> String {
+    format!(
+        "SELECT n.nspname AS schema,c.relname AS name,p.* FROM pg_class c
+        JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL yb_table_properties(c.oid) p
+        WHERE c.relkind IN ('r','m','i') AND {USER_RELATIONS}"
+    )
+}
+
+pub fn sizes_sql() -> String {
+    format!(
+        "SELECT n.nspname AS schema,c.relname AS name,c.relkind::text AS kind,
+        pg_table_size(c.oid)::float8 AS data,
+        CASE WHEN c.relkind <> 'i' THEN pg_indexes_size(c.oid)::float8 END AS indexes,
+        CASE WHEN c.relkind <> 'i' THEN pg_total_relation_size(c.oid)::float8 END AS total
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relkind IN ('r','m','i') AND {USER_RELATIONS}
+          AND NOT EXISTS(SELECT 1 FROM pg_index x WHERE x.indexrelid=c.oid AND x.indisprimary)"
+    )
+}
+
+pub fn table(row: &impl NativeRow) -> Result<TableStat> {
+    let c = Columns(row);
+    let native = TableRow {
+        relation_oid: c.required("relation_oid")?,
+        schema_name: c.text("schema")?.to_owned(),
+        table_name: c.text("name")?.to_owned(),
+        relation_kind: c.text("kind")?.to_owned(),
+        planner_rows: c.finite("rows")?,
+    };
+    Ok(TableStat {
+        schema: native.schema_name,
+        name: native.table_name,
+        kind: Some(if native.relation_kind == "p" { "partitioned" } else { "docdb" }.into()),
+        rows: native.planner_rows,
+        has_primary_key: c.flag("pk")?,
+        partition_of: c.value("parent")?.map(str::to_owned),
+        total_bytes: None,
+        data_bytes: None,
+        index_bytes: None,
+        is_heap: None,
+        seq_scans: None,
+        seq_rows_read: None,
+        index_scans: None,
+        inserts: None,
+        updates: None,
+        deletes: None,
+        dead_rows: None,
+        modifications_since_analyze: None,
+        last_vacuum: None,
+        last_analyze: None,
+        forwarded_records: None,
+        xid_age: None,
+        forwarded_fetches: None,
+        storage: None,
+        in_row_bytes: None,
+        lob_bytes: None,
+        overflow_bytes: None,
+        counters_since: None,
+        definition: None,
+    })
+}
+
+pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
+    let c = Columns(row);
+    let native = IndexRow {
+        index_oid: c.required("index_oid")?,
+        relation_oid: c.required("relation_oid")?,
+        schema_name: c.text("schema")?.to_owned(),
+        table_name: c.text("table")?.to_owned(),
+        index_name: c.text("name")?.to_owned(),
+        access_method: c.text("kind")?.to_owned(),
+        key_ordinals: c
+            .value("key_ordinals")?
+            .ok_or_else(invalid)?
+            .split_ascii_whitespace()
+            .map(|ordinal| ordinal.parse().map_err(|_| invalid()))
+            .collect::<Result<_>>()?,
+        is_primary: c.flag("pk")?,
+        is_unique: c.flag("unique")?,
+        ready: c.flag("ready")?,
+        valid: c.flag("usable")?,
+    };
+    Ok(IndexStat {
+        schema: native.schema_name,
+        table: native.table_name,
+        name: native.index_name,
+        kind: native.access_method,
+        columns: c.array("keys")?,
+        opclasses: Some(c.array("opclasses")?),
+        include: c.array("included")?,
+        filter: c.value("filter")?.map(str::to_owned),
+        definition: c.value("definition")?.map(str::to_owned),
+        partition_of: c.value("partition_of")?.map(str::to_owned),
+        is_primary_key: native.is_primary,
+        is_clustered: native.is_primary,
+        is_unique: native.is_unique,
+        is_disabled: !native.valid,
+        maintained: Some(native.ready),
+        state: None,
+        has_statistics: None,
+        size_bytes: None,
+        reads: None,
+        writes: None,
+        seeks: None,
+        scans: None,
+        lookups: None,
+        last_read: None,
+        created_at_latest: None,
+        counters_since: None,
+        filter_facts: None,
+    })
+}
+
+pub struct TableEvidence {
+    pub schema: String,
+    pub name: String,
+    pub facts: DocdbTable,
+}
+
+pub struct IndexEvidence {
+    pub schema: String,
+    pub table: String,
+    pub name: String,
+    pub facts: DocdbIndex,
+}
+
+#[derive(Default)]
+pub struct DocdbStorage {
+    tables: BTreeMap<usize, TableEvidence>,
+    indexes: BTreeMap<usize, IndexEvidence>,
+}
+
+impl DocdbStorage {
+    pub fn into_parts(self) -> (BTreeMap<usize, TableEvidence>, BTreeMap<usize, IndexEvidence>) {
+        (self.tables, self.indexes)
+    }
+}
+
+/// A missing property leaves storage unqualified. Colocated objects do not own
+/// the size of their table group and a primary index uses the base table's sharding.
+pub fn apply_storage(
+    tables: &mut [TableStat],
+    indexes: &mut [IndexStat],
+    properties: &[impl NativeRow],
+    sizes: &[impl NativeRow],
+) -> DocdbStorage {
+    let by_name = |schema: Option<&str>, name: Option<&str>| {
+        (schema.unwrap_or_default().to_owned(), name.unwrap_or_default().to_owned())
+    };
+    let properties: BTreeMap<_, _> =
+        properties.iter().map(|r| (by_name(r.value("schema").flatten(), r.value("name").flatten()), r)).collect();
+    let sizes: BTreeMap<_, _> =
+        sizes.iter().map(|r| (by_name(r.value("schema").flatten(), r.value("name").flatten()), r)).collect();
+    let mut storage = DocdbStorage::default();
+    let mut table_properties = BTreeMap::new();
+    for (position, table) in tables.iter_mut().enumerate() {
+        let key = (table.schema.clone(), table.name.clone());
+        let Some(row) = properties.get(&key) else { continue };
+        let Some(colocated) = row.value("is_colocated").flatten() else { continue };
+        let native = DocdbTable {
+            tablets: row.value("num_tablets").flatten().and_then(|v| v.parse().ok()),
+            hash_key_columns: row.value("num_hash_key_columns").flatten().and_then(|v| v.parse().ok()),
+            colocated: matches!(colocated, "t" | "true" | "on" | "1"),
+            tablegroup: row.value("tablegroup_oid").flatten().map(str::to_owned),
+        };
+        table.storage = Some(TableStorage::default());
+        if !native.colocated
+            && let Some(row) = sizes.get(&key)
+        {
+            table.data_bytes = size(*row, "data");
+            table.index_bytes = size(*row, "indexes");
+            table.total_bytes = size(*row, "total");
+        }
+        table_properties.insert(key, (native.hash_key_columns, native.tablets));
+        storage
+            .tables
+            .insert(position, TableEvidence { schema: table.schema.clone(), name: table.name.clone(), facts: native });
+    }
+    for (position, index) in indexes.iter_mut().enumerate() {
+        let key = (index.schema.clone(), index.name.clone());
+        let row = properties.get(&key).copied();
+        let data = if index.is_primary_key {
+            table_properties.get(&(index.schema.clone(), index.table.clone())).copied()
+        } else {
+            row.map(|row| {
+                (
+                    row.value("num_hash_key_columns").flatten().and_then(|value| value.parse().ok()),
+                    row.value("num_tablets").flatten().and_then(|value| value.parse().ok()),
+                )
+            })
+        };
+        if let Some((Some(hash_keys), tablets)) = data
+            && hash_keys as usize <= index.columns.len()
+        {
+            storage.indexes.insert(
+                position,
+                IndexEvidence {
+                    schema: index.schema.clone(),
+                    table: index.table.clone(),
+                    name: index.name.clone(),
+                    facts: DocdbIndex {
+                        hash_columns: index
+                            .key_names()
+                            .into_iter()
+                            .take(hash_keys as usize)
+                            .map(str::to_owned)
+                            .collect(),
+                        tablets,
+                    },
+                },
+            );
+        }
+        if !index.is_primary_key
+            && row
+                .and_then(|row| row.value("is_colocated").flatten())
+                .is_some_and(|value| !matches!(value, "t" | "true" | "on" | "1"))
+        {
+            index.size_bytes = sizes.get(&key).and_then(|r| size(*r, "data"));
+        }
+    }
+    storage
+}
+
+fn size(row: &impl NativeRow, field: &str) -> Option<f64> {
+    row.value(field).flatten()?.trim().parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
+/// Selected catalog originals carry identities and native catalog values. Private DDL
+/// belongs to the scan only, so neither of these projections selects it.
+#[derive(Clone, Copy)]
+pub enum OriginalRelation {
+    Table,
+    Index,
+}
+
+pub struct OriginalCatalogRow {
+    pub identity: culprit_model::NativeIdentity,
+    pub object_type: &'static str,
+    pub properties: BTreeMap<String, String>,
+    pub estimate: Option<f64>,
+}
+
+impl OriginalRelation {
+    pub fn sql(self, limit: usize) -> String {
+        match self {
+            Self::Table=>format!("SELECT c.oid::text AS native_id,
+                n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
+                EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisprimary) AS has_pk,
+                (SELECT pn.nspname || '.' || p.relname FROM pg_catalog.pg_inherits inh
+                        JOIN pg_catalog.pg_class p ON p.oid=inh.inhparent
+                        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=c.oid LIMIT 1) AS partition_of,
+                c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,
+                c.reltuples::text AS row_estimate FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} LIMIT {limit}"),
+            Self::Index=>format!("SELECT i.oid::text AS native_id,
+                n.nspname AS schema_name,i.relname AS name,t.relname AS table_name,x.indrelid::text AS relation_oid,
+                am.amname AS access_method,x.indisprimary AS \"primary\",x.indisunique AS \"unique\",
+                x.indisready AS ready,x.indisvalid AS valid,
+                x.indkey::text AS key_numbers,x.indnkeyatts::text AS key_count,x.indnatts::text AS attribute_count,
+                x.indoption::text AS options,x.indclass::text AS native_opclasses,x.indcollation::text AS native_collations,
+                (SELECT string_agg(concat_ws(' ',
+                        CASE WHEN NOT opc.opcdefault THEN opc.opcname END,
+                        CASE WHEN x.indcollation[k - 1] <> 0
+                              AND x.indcollation[k - 1] IS DISTINCT FROM coalesce(
+                                  (SELECT a.attcollation FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1]),
+                                  100)
+                             THEN 'COLLATE ' || quote_ident(coll.collname) END), chr(31) ORDER BY k)
+                     FROM generate_series(1, x.indnkeyatts) AS k
+                     JOIN pg_catalog.pg_opclass opc ON opc.oid = x.indclass[k - 1]
+                     LEFT JOIN pg_catalog.pg_collation coll ON coll.oid = x.indcollation[k - 1]) AS key_opclasses,
+                (SELECT pn.nspname || '.' || p.relname FROM pg_catalog.pg_inherits inh
+                        JOIN pg_catalog.pg_class p ON p.oid=inh.inhparent
+                        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=i.oid LIMIT 1) AS partition_of,
+                md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5
+                FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
+                JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
+                JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} LIMIT {limit}"),
+        }
+    }
+
+    pub fn decode(self, row: &impl NativeRow, database_oid: u32) -> Result<OriginalCatalogRow> {
+        let c = Columns(row);
+        let identity = culprit_model::NativeIdentity::new(c.text("native_id")?)
+            .qualified("database_oid", database_oid.to_string());
+        let properties = relation_properties(self, row)?;
+        let (object_type, estimate) = match self {
+            Self::Table => ("docdb-table", c.finite("row_estimate")?.filter(|estimate| *estimate >= 0.0)),
+            Self::Index => ("docdb-index", None),
+        };
+        Ok(OriginalCatalogRow { identity, object_type, properties, estimate })
+    }
+}
+
+use culprit_yugabyte_knowledge::family::catalog::USER_SCHEMA;
+
+fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<BTreeMap<String, String>> {
+    let c = Columns(row);
+    let mut properties = BTreeMap::new();
+    let (required, optional, flags, numbers): (&[&str], &[&str], &[&str], &[&str]) = match kind {
+        OriginalRelation::Table => {
+            (&["schema_name", "name", "kind", "persistence"], &["partition_of"], &["has_pk"], &["owner_oid"])
+        }
+        OriginalRelation::Index => (
+            &["schema_name", "name", "table_name", "access_method"],
+            &["key_opclasses", "partition_of", "expression_md5", "predicate_md5"],
+            &["primary", "unique", "ready", "valid"],
+            &["relation_oid", "key_count", "attribute_count"],
+        ),
+    };
+    for name in required {
+        properties.insert((*name).to_owned(), c.text(name)?.to_owned());
+    }
+    for name in optional {
+        if let Some(value) = c.value(name)? {
+            properties.insert((*name).to_owned(), value.to_owned());
+        }
+    }
+    for name in flags {
+        properties.insert((*name).to_owned(), c.flag(name)?.to_string());
+    }
+    for name in numbers {
+        properties.insert((*name).to_owned(), c.required::<u32>(name)?.to_string());
+    }
+    if matches!(kind, OriginalRelation::Index) {
+        for name in ["key_numbers", "options", "native_opclasses", "native_collations"] {
+            // Fixed-type native vectors, including their original textual spelling.
+            let value = c.value(name)?.ok_or_else(invalid)?;
+            if !value.split_ascii_whitespace().all(|element| element.parse::<i64>().is_ok()) {
+                return Err(invalid());
+            }
+            properties.insert(name.to_owned(), value.to_owned());
+        }
+    }
+    Ok(properties)
+}

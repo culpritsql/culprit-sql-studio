@@ -1,6 +1,5 @@
 use super::*;
 use crate::sources;
-use culprit_core::operations::IndexUsageScope;
 use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::QueryRead;
 use std::collections::VecDeque;
@@ -39,15 +38,15 @@ fn epochs() -> Vec<Row> {
         .map(|node| row(&[("node", Some(node)), ("reset", Some("2026-10-01T00:00:00Z"))]))
         .collect()
 }
-fn snapshot() -> Snapshot {
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!(concat!(
+fn indexes() -> Vec<IndexStat> {
+    let source: culprit_core::SnapshotDraft = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../fixtures/yugabyte-demo.json"
     )))
     .unwrap();
-    snapshot.indexes.truncate(1);
-    snapshot.set_index_usage_scope(Some(IndexUsageScope::AllReadMembers));
-    snapshot
+    let mut fields = source.checked_pair().unwrap().base().fields().indexes.clone();
+    fields.truncate(1);
+    fields
 }
 fn probe(global: bool) -> Probe {
     Probe {
@@ -69,8 +68,8 @@ fn probe(global: bool) -> Probe {
         statement_role: None,
     }
 }
-fn reader(snapshot: &Snapshot) -> Reader {
-    let index = &snapshot.indexes[0];
+fn reader(indexes: &[IndexStat]) -> Reader {
+    let index = &indexes[0];
     let usage = row(&[
         ("schemaname", Some(&index.schema)),
         ("relname", Some(&index.table)),
@@ -83,16 +82,15 @@ fn reader(snapshot: &Snapshot) -> Reader {
 
 #[tokio::test]
 async fn a_complete_current_population_preserves_positive_totals_without_proving_historical_membership() {
-    let mut snapshot = snapshot();
-    snapshot.set_index_usage_scope(Some(IndexUsageScope::ConnectedMember));
-    let mut reader = reader(&snapshot);
+    let mut indexes = indexes();
+    let mut reader = reader(&indexes);
     let mut coverage = Coverage::default();
-    read(&mut reader, &probe(true), &mut snapshot, &mut coverage).await;
+    let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
     assert_eq!(reader.calls, 5);
     assert!(reader.replies.is_empty());
-    assert_eq!(snapshot.index_usage_scope(), Some(IndexUsageScope::ObservedMembers));
-    assert_eq!(snapshot.indexes[0].reads, Some(9264.0));
-    assert_eq!(snapshot.indexes[0].counters_since.as_deref(), Some("2026-10-01T00:00:00Z"));
+    assert_eq!(population, IndexPopulation::ObservedMembers);
+    assert_eq!(indexes[0].reads, Some(9264.0));
+    assert_eq!(indexes[0].counters_since.as_deref(), Some("2026-10-01T00:00:00Z"));
     assert!(
         coverage
             .outcomes()
@@ -103,9 +101,9 @@ async fn a_complete_current_population_preserves_positive_totals_without_proving
 
 #[tokio::test]
 async fn old_epochs_and_zero_reads_on_all_current_members_never_establish_historical_membership() {
-    let mut snapshot = snapshot();
-    let mut reader = reader(&snapshot);
-    let index = &snapshot.indexes[0];
+    let mut indexes = indexes();
+    let mut reader = reader(&indexes);
+    let index = &indexes[0];
     reader.replies[2][0] = row(&[
         ("schemaname", Some(&index.schema)),
         ("relname", Some(&index.table)),
@@ -114,12 +112,12 @@ async fn old_epochs_and_zero_reads_on_all_current_members_never_establish_histor
         ("nodes", Some("2")),
     ]);
     let mut coverage = Coverage::default();
-    read(&mut reader, &probe(true), &mut snapshot, &mut coverage).await;
+    let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
     assert_eq!(reader.calls, 5);
     assert!(reader.replies.is_empty());
-    assert_eq!(snapshot.indexes[0].reads, Some(0.0));
-    assert_eq!(snapshot.indexes[0].counters_since.as_deref(), Some("2026-10-01T00:00:00Z"));
-    assert_eq!(snapshot.index_usage_scope(), Some(IndexUsageScope::ObservedMembers));
+    assert_eq!(indexes[0].reads, Some(0.0));
+    assert_eq!(indexes[0].counters_since.as_deref(), Some("2026-10-01T00:00:00Z"));
+    assert_eq!(population, IndexPopulation::ObservedMembers);
     assert!(
         coverage
             .outcomes()
@@ -131,8 +129,8 @@ async fn old_epochs_and_zero_reads_on_all_current_members_never_establish_histor
 #[tokio::test]
 async fn changed_contributors_epochs_or_partial_index_rows_withdraw_previous_global_scope() {
     for changed in ["inventory", "epoch", "warning", "index-contributors"] {
-        let mut snapshot = snapshot();
-        let mut reader = reader(&snapshot);
+        let mut indexes = indexes();
+        let mut reader = reader(&indexes);
         match changed {
             "inventory" => reader.replies[4].truncate(1),
             "epoch" => {
@@ -140,7 +138,7 @@ async fn changed_contributors_epochs_or_partial_index_rows_withdraw_previous_glo
             }
             "warning" => reader.notice_on = Some(3),
             _ => {
-                let index = &snapshot.indexes[0];
+                let index = &indexes[0];
                 reader.replies[2][0] = row(&[
                     ("schemaname", Some(&index.schema)),
                     ("relname", Some(&index.table)),
@@ -151,10 +149,10 @@ async fn changed_contributors_epochs_or_partial_index_rows_withdraw_previous_glo
             }
         }
         let mut coverage = Coverage::default();
-        read(&mut reader, &probe(true), &mut snapshot, &mut coverage).await;
+        let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
         assert_eq!(reader.calls, 5);
         assert!(reader.replies.is_empty());
-        assert_eq!(snapshot.index_usage_scope(), None, "{changed}");
+        assert_eq!(population, IndexPopulation::Unqualified, "{changed}");
         assert!(
             coverage
                 .outcomes()
@@ -167,14 +165,14 @@ async fn changed_contributors_epochs_or_partial_index_rows_withdraw_previous_glo
 
 #[tokio::test]
 async fn a_local_projection_does_not_inherit_global_scope_from_an_old_snapshot_or_long_uptime() {
-    let mut snapshot = snapshot();
-    let original_reads = snapshot.indexes[0].reads;
+    let mut indexes = indexes();
+    let original_reads = indexes[0].reads;
     let mut reader = Reader { replies: VecDeque::new(), calls: 0, notice_on: None };
     let mut coverage = Coverage::default();
-    read(&mut reader, &probe(false), &mut snapshot, &mut coverage).await;
+    let (population, _) = read(&mut reader, &probe(false), &mut indexes, &mut coverage).await;
     assert_eq!(reader.calls, 0);
-    assert_eq!(snapshot.index_usage_scope(), Some(IndexUsageScope::ConnectedMember));
-    assert_eq!(snapshot.indexes[0].reads, original_reads);
+    assert_eq!(population, IndexPopulation::LocalMember);
+    assert_eq!(indexes[0].reads, original_reads);
     assert!(
         coverage
             .outcomes()
@@ -185,14 +183,14 @@ async fn a_local_projection_does_not_inherit_global_scope_from_an_old_snapshot_o
 
 #[tokio::test]
 async fn a_duplicate_database_epoch_cannot_qualify_index_totals() {
-    let mut snapshot = snapshot();
-    let mut reader = reader(&snapshot);
+    let mut indexes = indexes();
+    let mut reader = reader(&indexes);
     let duplicate = reader.replies[1][0].clone();
     reader.replies[1].push(duplicate);
     let mut coverage = Coverage::default();
-    read(&mut reader, &probe(true), &mut snapshot, &mut coverage).await;
+    let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
     assert_eq!(reader.calls, 5);
-    assert_eq!(snapshot.index_usage_scope(), None);
+    assert_eq!(population, IndexPopulation::Unqualified);
     assert!(
         coverage
             .outcomes()

@@ -1,17 +1,12 @@
 use crate::read::{QueryRead, Row, query};
-use crate::row::Columns;
 use crate::{probe::Probe, sources};
-use culprit_core::{
-    ColumnInfo, ConstraintIssue, Coverage, ForeignKey, IndexStat, Result, Setting, SnapshotDraft as Snapshot,
-    TableStat,
-    signals::{DocdbIndex, DocdbTable, TableStorage},
-};
-use culprit_yugabyte_knowledge::family::catalog::{IndexRow, TableRow};
-use std::collections::BTreeMap;
+use culprit_core::{ColumnInfo, ConstraintIssue, Coverage, ForeignKey, Result, Setting};
+use culprit_model::catalog::{IndexStat, TableStat};
+use culprit_yugabyte_knowledge::catalog_scan;
 
 use culprit_pgwire_host::helpers::invalid;
 use culprit_yugabyte_knowledge::family::catalog::{
-    self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText, USER_SCHEMA as USER_RELATIONS,
+    self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText,
 };
 
 fn incomplete_catalog() -> culprit_core::Error {
@@ -21,227 +16,34 @@ fn incomplete_catalog() -> culprit_core::Error {
 const CATALOG_ROW_LIMIT: usize = culprit_core::limits::MAX_RESULT_ROWS;
 
 pub(crate) async fn tables(client: &mut impl QueryRead) -> Result<Vec<TableStat>> {
-    let rows = query(
-        client,
-        &format!(
-            "SELECT c.oid::text AS relation_oid, n.nspname AS schema, c.relname AS name,
-        CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS rows,
-        EXISTS(SELECT 1 FROM pg_index i WHERE i.indrelid=c.oid AND i.indisprimary) AS pk,
-        (SELECT pn.nspname || '.' || p.relname FROM pg_inherits inh JOIN pg_class p ON p.oid=inh.inhparent
-         JOIN pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=c.oid LIMIT 1) AS parent,
-        c.relkind::text AS kind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','p','m') AND {USER_RELATIONS} ORDER BY n.nspname,c.relname"
-        ),
-    )
-    .await?;
-    rows.iter().map(|row| table_row(row).map_err(|_| incomplete_catalog())).collect()
+    query(client, &catalog_scan::tables_sql())
+        .await?
+        .iter()
+        .map(|row| catalog_scan::table(row).map_err(|_| incomplete_catalog()))
+        .collect()
 }
 
-fn table_row(row: &Row) -> Result<TableStat> {
-    let c = Columns(row);
-    let native = TableRow {
-        relation_oid: c.required("relation_oid")?,
-        schema_name: c.text("schema")?.to_owned(),
-        table_name: c.text("name")?.to_owned(),
-        relation_kind: c.text("kind")?.to_owned(),
-        planner_rows: c.finite("rows")?,
-    };
-    Ok(TableStat {
-        schema: native.schema_name,
-        name: native.table_name,
-        kind: Some(if native.relation_kind == "p" { "partitioned" } else { "docdb" }.into()),
-        rows: native.planner_rows,
-        has_primary_key: c.flag("pk")?,
-        partition_of: c.value("parent")?.map(str::to_owned),
-        total_bytes: None,
-        data_bytes: None,
-        index_bytes: None,
-        is_heap: None,
-        seq_scans: None,
-        seq_rows_read: None,
-        index_scans: None,
-        inserts: None,
-        updates: None,
-        deletes: None,
-        dead_rows: None,
-        modifications_since_analyze: None,
-        last_vacuum: None,
-        last_analyze: None,
-        forwarded_records: None,
-        xid_age: None,
-        forwarded_fetches: None,
-        storage: None,
-        mssql: None,
-        in_row_bytes: None,
-        lob_bytes: None,
-        overflow_bytes: None,
-        counters_since: None,
-        definition: None,
-    })
+pub(crate) async fn indexes(client: &mut impl QueryRead) -> Result<Vec<IndexStat>> {
+    query(client, &catalog_scan::indexes_sql())
+        .await?
+        .iter()
+        .map(|row| catalog_scan::index(row).map_err(|_| incomplete_catalog()))
+        .collect()
 }
 
-pub(crate) async fn indexes(client: &mut impl QueryRead, _probe: &Probe) -> Result<Vec<IndexStat>> {
-    let rows = query(client,&format!("SELECT n.nspname AS schema,t.relname AS table,i.relname AS name,am.amname AS kind,
-        i.oid::text AS index_oid,t.oid::text AS relation_oid,x.indkey::text AS key_ordinals,
-        x.indisprimary AS pk,x.indisunique AS unique,x.indisready AS ready,x.indisvalid AS usable,
-        pg_get_indexdef(i.oid) AS definition,pg_get_expr(x.indpred,x.indrelid) AS filter,
-        (SELECT pn.nspname || '.' || p.relname FROM pg_inherits inh JOIN pg_class p ON p.oid=inh.inhparent
-         JOIN pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=i.oid LIMIT 1) AS partition_of,
-        array_to_json(ARRAY(SELECT COALESCE(a.attname,pg_get_indexdef(i.oid,k,true)) || CASE WHEN (x.indoption[k-1] & 1)=1 THEN ' DESC' ELSE '' END
-          FROM generate_series(1,x.indnkeyatts) k LEFT JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=x.indkey[k-1] ORDER BY k))::text AS keys,
-        array_to_json(ARRAY(SELECT concat_ws(' ',
-          CASE WHEN NOT opc.opcdefault THEN opc.opcname END,
-          CASE WHEN x.indcollation[k-1] <> 0 AND x.indcollation[k-1] IS DISTINCT FROM COALESCE(
-            (SELECT a.attcollation FROM pg_attribute a WHERE a.attrelid=x.indrelid AND a.attnum=x.indkey[k-1]),100)
-            THEN 'COLLATE ' || quote_ident(coll.collname) END)
-          FROM generate_series(1,x.indnkeyatts) k JOIN pg_opclass opc ON opc.oid=x.indclass[k-1]
-          LEFT JOIN pg_collation coll ON coll.oid=x.indcollation[k-1] ORDER BY k))::text AS opclasses,
-        array_to_json(ARRAY(SELECT a.attname FROM generate_series(x.indnkeyatts+1,x.indnatts) k
-          JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=x.indkey[k-1] ORDER BY k))::text AS included
-        FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class t ON t.oid=x.indrelid
-        JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_am am ON am.oid=i.relam WHERE i.relkind='i' AND {USER_RELATIONS} ORDER BY 1,2,3")).await?;
-    rows.iter().map(|row| index_row(row).map_err(|_| incomplete_catalog())).collect()
+pub(crate) async fn details(
+    client: &mut impl QueryRead,
+    tables: &mut [TableStat],
+    indexes: &mut [IndexStat],
+    coverage: &mut Coverage,
+) -> catalog_scan::DocdbStorage {
+    let props = query(client, &catalog_scan::properties_sql()).await;
+    let properties = coverage.read_rows(&sources::STORAGE, props).unwrap_or_default();
+    let sizes = query(client, &catalog_scan::sizes_sql()).await;
+    let sizes = coverage.read_rows(&sources::SIZES, sizes).unwrap_or_default();
+    catalog_scan::apply_storage(tables, indexes, &properties, &sizes)
 }
 
-fn index_row(row: &Row) -> Result<IndexStat> {
-    let c = Columns(row);
-    let native = IndexRow {
-        index_oid: c.required("index_oid")?,
-        relation_oid: c.required("relation_oid")?,
-        schema_name: c.text("schema")?.to_owned(),
-        table_name: c.text("table")?.to_owned(),
-        index_name: c.text("name")?.to_owned(),
-        access_method: c.text("kind")?.to_owned(),
-        key_ordinals: c
-            .value("key_ordinals")?
-            .ok_or_else(crate::row::invalid)?
-            .split_ascii_whitespace()
-            .map(|ordinal| ordinal.parse().map_err(|_| crate::row::invalid()))
-            .collect::<Result<_>>()?,
-        is_primary: c.flag("pk")?,
-        is_unique: c.flag("unique")?,
-        ready: c.flag("ready")?,
-        valid: c.flag("usable")?,
-    };
-    Ok(IndexStat {
-        schema: native.schema_name,
-        table: native.table_name,
-        name: native.index_name,
-        kind: native.access_method,
-        columns: c.array("keys")?,
-        opclasses: Some(c.array("opclasses")?),
-        include: c.array("included")?,
-        filter: c.value("filter")?.map(str::to_owned),
-        definition: c.value("definition")?.map(str::to_owned),
-        partition_of: c.value("partition_of")?.map(str::to_owned),
-        is_primary_key: native.is_primary,
-        is_clustered: native.is_primary,
-        is_unique: native.is_unique,
-        is_disabled: !native.valid,
-        maintained: Some(native.ready),
-        state: None,
-        has_statistics: None,
-        size_bytes: None,
-        reads: None,
-        writes: None,
-        seeks: None,
-        scans: None,
-        lookups: None,
-        last_read: None,
-        contention: None,
-        created_at_latest: None,
-        counters_since: None,
-        filter_facts: None,
-        docdb: None,
-        mssql: None,
-    })
-}
-
-pub(crate) async fn details(client: &mut impl QueryRead, snapshot: &mut Snapshot, coverage: &mut Coverage) {
-    let props = query(
-        client,
-        &format!(
-            "SELECT n.nspname AS schema,c.relname AS name,p.* FROM pg_class c
-        JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL yb_table_properties(c.oid) p
-        WHERE c.relkind IN ('r','m','i') AND {USER_RELATIONS}"
-        ),
-    )
-    .await;
-    let properties: BTreeMap<_, _> = coverage
-        .read_rows(&sources::STORAGE, props)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| ((r.string("schema"), r.string("name")), r))
-        .collect();
-    let mut table_properties = BTreeMap::new();
-    for table in &mut snapshot.tables {
-        let key = (table.schema.clone(), table.name.clone());
-        let Some(row) = properties.get(&key) else { continue };
-        let Some(colocated) = row.text("is_colocated").map(|_| row.flag("is_colocated")) else { continue };
-        let native = DocdbTable {
-            tablets: row.string("num_tablets").parse().ok(),
-            hash_key_columns: row.string("num_hash_key_columns").parse().ok(),
-            colocated,
-            tablegroup: row.text("tablegroup_oid"),
-        };
-        table_properties.insert(key, native.clone());
-        table.storage = Some(TableStorage { docdb: Some(native), ..Default::default() });
-    }
-    for index in &mut snapshot.indexes {
-        // A primary key is stored in the base LSM table; its index OID has no independent table properties.
-        let (hash_keys, tablets) = if index.is_primary_key {
-            let Some(base) = table_properties.get(&(index.schema.clone(), index.table.clone())) else { continue };
-            (base.hash_key_columns, base.tablets)
-        } else {
-            let Some(row) = properties.get(&(index.schema.clone(), index.name.clone())) else { continue };
-            (row.string("num_hash_key_columns").parse().ok(), row.string("num_tablets").parse().ok())
-        };
-        if let Some(hash_keys) = hash_keys.filter(|n| *n as usize <= index.columns.len()) {
-            index.docdb = Some(DocdbIndex {
-                hash_columns: index.key_names().into_iter().take(hash_keys as usize).map(str::to_string).collect(),
-                tablets,
-            });
-        }
-    }
-    let sizes = query(
-        client,
-        &format!(
-            "SELECT n.nspname AS schema,c.relname AS name,c.relkind::text AS kind,
-        pg_table_size(c.oid)::float8 AS data,
-        CASE WHEN c.relkind <> 'i' THEN pg_indexes_size(c.oid)::float8 END AS indexes,
-        CASE WHEN c.relkind <> 'i' THEN pg_total_relation_size(c.oid)::float8 END AS total
-        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','m','i') AND {USER_RELATIONS}
-          AND NOT EXISTS(SELECT 1 FROM pg_index x WHERE x.indexrelid=c.oid AND x.indisprimary)"
-        ),
-    )
-    .await;
-    let sizes: BTreeMap<_, _> = coverage
-        .read_rows(&sources::SIZES, sizes)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| ((r.string("schema"), r.string("name")), r))
-        .collect();
-    for table in &mut snapshot.tables {
-        if !table.storage.as_ref().and_then(|s| s.docdb.as_ref()).is_some_and(|d| !d.colocated) {
-            continue;
-        }
-        if let Some(row) = sizes.get(&(table.schema.clone(), table.name.clone())) {
-            table.data_bytes = row.number("data");
-            table.index_bytes = row.number("indexes");
-            table.total_bytes = row.number("total");
-        }
-    }
-    for index in &mut snapshot.indexes {
-        let key = (index.schema.clone(), index.name.clone());
-        // Colocated tables/indexes share storage. Never charge their entire tablegroup to every logical object.
-        let standalone =
-            properties.get(&key).is_some_and(|r| r.text("is_colocated").is_some() && !r.flag("is_colocated"));
-        if !index.is_primary_key && standalone {
-            index.size_bytes = sizes.get(&key).and_then(|r| r.number("data"));
-        }
-    }
-}
 pub(crate) async fn columns(reader: &mut impl QueryRead, probe: &Probe) -> Result<Vec<ColumnInfo>> {
     DefinitionRead::new(DefinitionKind::Columns, probe.compatibility, DefinitionText::Observed, CATALOG_ROW_LIMIT + 1)
         .acquire(|sql, limit| async move { reader.query(&sql, limit).await })

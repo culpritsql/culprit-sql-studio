@@ -148,7 +148,7 @@ fn history_row(row: &crate::read::Row) -> Result<culprit_yugabyte_knowledge::doc
     let culprit_yugabyte_knowledge::YugabyteRow::PlanHistory(row) =
         DocdbRead::PlanHistory.decode(|name| row.value(name))?
     else {
-        return Err(crate::row::invalid());
+        return Err(culprit_yugabyte_knowledge::row::invalid());
     };
     Ok(row)
 }
