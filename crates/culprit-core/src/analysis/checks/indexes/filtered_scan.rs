@@ -616,6 +616,11 @@ index_diagnosis!(
     plans_ddl
 );
 
+pub(crate) fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<crate::FindingId> {
+    let table = format!("{}.{}", group.schema, group.table);
+    crate::FindingId::new(&declaration().id, &super::diagnosis::index_columns_subject_key(&table, &group.keys)).ok()
+}
+
 fn filtered_scan_finding(snapshot: &Snapshot, case: FilteredScan<'_>) -> Finding {
     legacy_finding(&declaration(), filtered_scan_finding_decision(snapshot, case), |case| {
         word_filtered_scan(case, None)
@@ -628,8 +633,8 @@ fn filtered_scan_finding_decision<'s>(
 ) -> Decision<IndexCase<FilteredScan<'s>>> {
     let g = &s.group;
     let table_name = format!("{}.{}", g.schema, g.table);
-    let mut decision =
-        IndexDecision::new(format!("{table_name}({})", g.keys.join(",")), subject(SubjectKind::Table, &table_name));
+    let key = super::diagnosis::index_columns_subject_key(&table_name, &g.keys);
+    let mut decision = IndexDecision::new(key, subject(SubjectKind::Table, &table_name));
     decision.facts.focuses_plan_view = true;
     decision.facts.workload_dependency = Some(crate::WorkloadDependency::CurrentStatements);
     decision.facts.index_keys = g.keys.clone();

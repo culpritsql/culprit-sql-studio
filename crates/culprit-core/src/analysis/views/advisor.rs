@@ -5,13 +5,19 @@
 use std::collections::HashSet;
 
 use crate::{
-    AdviceQuery, CandidateSource, CleanupKind, EngineAccess, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest,
-    QueryStat, Report, SnapshotDraft as Snapshot, TableAdvice, TableAdviceKind,
+    AdviceQuery, CandidateSource, CleanupKind, EngineAccess, FindingId, IndexAdvice, IndexCandidate, IndexCleanup,
+    MergedRequest, QueryStat, Report, SnapshotDraft as Snapshot, TableAdvice, TableAdviceKind,
 };
 use culprit_model::finding::SubjectKind;
 use culprit_model::{Capability, Profile, format, t};
 
-use crate::analysis::indexes::{backs_foreign_key, is_unused_in, same_keys, writes_per_day};
+use crate::analysis::checks::identities::missing_index_finding_id;
+use crate::analysis::index_health::overlapping_index_finding_id;
+use crate::analysis::indexes::{
+    backs_foreign_key, duplicate_index_finding_id, filtered_scan_finding_id, invalid_index_finding_id, is_unused_in,
+    same_keys, unindexed_fk_finding_id, unused_index_finding_id, writes_per_day,
+};
+use crate::analysis::queries::automatic_index_finding_id;
 use crate::analysis::support::*;
 
 use crate::analysis::indexes::{IndexCatalogRows, MAX_INCLUDE};
@@ -92,14 +98,14 @@ struct AdvisorScope<'a> {
     report: &'a Report,
     snapshot: &'a Snapshot,
     catalog: IndexCatalogRows<'a>,
-    ids: HashSet<&'a str>,
+    ids: HashSet<&'a FindingId>,
     profile: &'a Profile,
     engine: EngineAccess,
 }
 
 impl<'a> AdvisorScope<'a> {
     fn new(report: &'a Report, profile: &'a Profile, engine: EngineAccess) -> Self {
-        let ids = report.findings.iter().map(|f| f.id.as_str()).collect();
+        let ids = report.findings.iter().map(|f| &f.id).collect();
         Self {
             report,
             snapshot: &report.snapshot,
@@ -132,8 +138,9 @@ impl<'a> AdvisorScope<'a> {
         crate::analysis::index_health::hide_index_sql_in(self.snapshot, index, self.engine)
     }
 
-    fn link(&self, id: String) -> Option<String> {
-        self.ids.contains(id.as_str()).then_some(id)
+    fn link(&self, id: Option<FindingId>) -> Option<String> {
+        let id = id?;
+        self.ids.contains(&id).then(|| id.into_string())
     }
 }
 
@@ -368,7 +375,7 @@ fn collect_optimizer_candidates(
             writes_per_day: writes_per_day(s, &c.schema, &c.table),
             write_cost: cost,
             verify,
-            finding_id: scope.link(format!("missing-index:{table_name}({})", keys.join(","))),
+            finding_id: scope.link(missing_index_finding_id(&table_name, &keys)),
         });
     }
 }
@@ -387,8 +394,7 @@ fn collect_plan_scan_candidates(
     for g in groups {
         let table_name = format!("{}.{}", g.schema, g.table);
         let group_queries: Vec<&QueryStat> = g.queries.iter().map(|(q, _)| *q).collect();
-        let finding_id = format!("filtered-scan:{table_name}({})", g.keys.join(","));
-        if !scope.ids.contains(finding_id.as_str()) {
+        let Some(finding_id) = scope.link(filtered_scan_finding_id(&g)) else {
             let absorbed_by = report.findings.iter().find(|f| {
                 f.facts.refine_role == Some(crate::FindingRole::MissingIndex)
                     && g.queries
@@ -405,7 +411,7 @@ fn collect_plan_scan_candidates(
                 }
             }
             continue;
-        }
+        };
         let share = query_impact(s, &group_queries).map(|i| i.share);
         // A disabled index with these keys is brought back rather than built twice.
         let disabled = crate::analysis::indexes::disabled_leading_index(s, &g);
@@ -443,7 +449,7 @@ fn collect_plan_scan_candidates(
                 t!("view.advisor.plan_scan.verify_plan", table = &g.table),
                 t!("view.advisor.plan_scan.verify_compare"),
             ],
-            finding_id: scope.link(finding_id),
+            finding_id: Some(finding_id),
         });
     }
 }
@@ -510,7 +516,7 @@ fn collect_engine_built_candidates(
                 t!("view.advisor.engine_built.verify_explain", table = &g.table),
                 t!("view.advisor.engine_built.verify_rescan"),
             ],
-            finding_id: scope.link(format!("plan-insights:automatic-index:{}", g.plan_table.to_ascii_lowercase())),
+            finding_id: scope.link(automatic_index_finding_id(&g.plan_table)),
         });
     }
 }
@@ -594,8 +600,7 @@ fn collect_foreign_key_candidates(
             }
             // The refine stage folds an engine-built index's finding into the key's: link to the one that's left.
             if planned.finding_id.is_none() {
-                planned.finding_id =
-                    scope.link(format!("unindexed-fk:{}.{}({})", fk.schema, fk.table, fk.columns.join(",")));
+                planned.finding_id = scope.link(unindexed_fk_finding_id(fk));
             }
             continue;
         }
@@ -628,7 +633,7 @@ fn collect_foreign_key_candidates(
             writes_per_day: writes_per_day(s, &fk.schema, &fk.table),
             write_cost: scope.write_cost(&fk.schema, &fk.table),
             verify: vec![t!("view.advisor.foreign_key.verify", parent = &fk.ref_table, table = &fk.table)],
-            finding_id: scope.link(format!("unindexed-fk:{child}({})", fk.columns.join(","))),
+            finding_id: scope.link(unindexed_fk_finding_id(fk)),
         });
     }
 }
@@ -699,7 +704,6 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> 
     let redundant = crate::analysis::indexes::redundant_indexes_in(s, scope.engine);
     for (a, b) in redundant {
         let exact = same_keys(a, b);
-        let table_name = format!("{}.{}", a.schema, a.table);
         // Neither is read: both go, so say "unused" rather than "keep the other one".
         if is_unused_in(s, b, scope.profile) && a.reads.is_none_or(|r| r == 0.0) {
             cleanups.push(IndexCleanup {
@@ -720,7 +724,7 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> 
                 },
                 sql: Some(scope.hide_index(a)),
                 caveats: Vec::new(),
-                finding_id: scope.link(format!("duplicate-index:{table_name}.{}", a.name)),
+                finding_id: scope.link(duplicate_index_finding_id(a)),
             });
             continue;
         }
@@ -742,12 +746,11 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> 
             },
             sql: Some(drop_index_for_snapshot_in(s, &a.schema, &a.table, &a.name, scope.profile)),
             caveats: if exact { Vec::new() } else { vec![t!("view.advisor.cleanup.prefix_caveat", index = &a.name)] },
-            finding_id: scope.link(format!("duplicate-index:{table_name}.{}", a.name)),
+            finding_id: scope.link(duplicate_index_finding_id(a)),
         });
     }
     let overlapping = crate::analysis::index_health::overlapping_pairs_in(s, scope.engine);
     for (a, b) in overlapping {
-        let table_name = format!("{}.{}", a.schema, a.table);
         cleanups.push(IndexCleanup {
             kind: CleanupKind::Overlap,
             schema: a.schema.clone(),
@@ -768,7 +771,7 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> 
             ),
             sql: Some(scope.hide_index(a)),
             caveats: vec![t!("view.advisor.cleanup.overlap_caveat", index = &a.name)],
-            finding_id: scope.link(format!("overlapping-index:{table_name}.{}", a.name)),
+            finding_id: scope.link(overlapping_index_finding_id(a)),
         });
     }
     // By table and name: MySQL and SQL Server index names are unique only within a table.
@@ -809,7 +812,7 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> 
             caveats: fk
                 .map(|fk| vec![t!("view.advisor.cleanup.foreign_key_caveat", key = &fk.name)])
                 .unwrap_or_default(),
-            finding_id: scope.link(format!("unused-index:{table_name}")),
+            finding_id: scope.link(unused_index_finding_id(i)),
         });
     }
     let profile = scope.profile;
@@ -845,7 +848,7 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> 
                 },
                 sql: Some(drop_index_for_snapshot_in(s, &i.schema, &i.table, &i.name, scope.profile)),
                 caveats: Vec::new(),
-                finding_id: scope.link(format!("unused-index:invalid:{table_name}.{}", i.name)),
+                finding_id: scope.link(invalid_index_finding_id(i)),
             });
         }
     }

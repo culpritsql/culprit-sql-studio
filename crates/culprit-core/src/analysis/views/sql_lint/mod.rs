@@ -16,8 +16,10 @@ mod target;
 #[cfg(test)]
 mod tests;
 
-use crate::{CheckPlans, EngineAccess, Finding, SnapshotDraft as Snapshot, TableStat};
-use culprit_model::finding::{FindingCause, StatementEvidence};
+use std::{fmt, sync::LazyLock};
+
+use crate::{CheckId, CheckPlans, EngineAccess, Finding, SnapshotDraft as Snapshot, TableStat};
+use culprit_model::finding::{Category, FindingCause, StatementEvidence, Subject};
 use culprit_model::{Metric, Profile, Unit, format, t};
 
 use alter_table::{check_alter_table, collect_validated_constraint_tables};
@@ -32,6 +34,13 @@ pub(super) const HIGH_TABLE_ROWS: f64 = 1_000_000.0;
 pub(super) const MB: f64 = 1024.0 * 1024.0;
 pub(super) const GB: f64 = 1024.0 * MB;
 pub(super) const LARGE_TABLE_BYTES: f64 = 100.0 * MB;
+
+fn lint_finding(rule: &str, subject_key: impl fmt::Display, category: Category, subject: Subject) -> Finding {
+    static ID: LazyLock<CheckId> = LazyLock::new(|| CheckId::parse("sql-lint").expect("declared check ID"));
+    // The rule qualifies the subject within the linter's own check ID.
+    let key = format!("{rule}:{subject_key}");
+    crate::analysis::support::finding_with_facts(&ID, &key, category, subject, Default::default())
+}
 
 pub(super) struct ScriptContext<'a> {
     pub(super) created_indexes: &'a [(String, Vec<String>)],

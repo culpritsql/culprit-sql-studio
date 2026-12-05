@@ -2,6 +2,7 @@
 //! missing-index requests, existing indexes, and measured statement runs.
 
 use super::*;
+use crate::analysis::checks::identities::{create_index_subject_key, drop_index_subject_key};
 
 /// Azure SQL's waiting recommendation to create an index on these key columns of a table. The missing-index finding for
 /// the same index says so rather than a second finding.
@@ -201,9 +202,9 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
     let CreateIndex { r, ix, filtering, include, large, heavy, picked, low, advice, .. } = c;
     let table_name = format!("{}.{}", ix.schema, ix.table);
     let columns = format::list(&ix.columns);
-    let mut f = finding(
-        "tuning-advice",
-        &format!("create-index:{table_name}({})", ix.columns.join(",")),
+    let mut f = declared_finding(
+        &DECLARATION,
+        &create_index_subject_key(&table_name, &ix.columns),
         Category::Indexes,
         subject(SubjectKind::Table, &table_name),
     );
@@ -680,9 +681,9 @@ pub(super) fn drop_index_advice<'s>(
 pub(super) fn drop_index_finding(snapshot: &Snapshot, d: DropIndex<'_>) -> Finding {
     let DropIndex { access, r, ix, existing, all_read_members } = d;
     let table_name = format!("{}.{}", ix.schema, ix.table);
-    let mut f = finding(
-        "tuning-advice",
-        &format!("drop-index:{table_name}.{}", existing.name),
+    let mut f = declared_finding(
+        &DECLARATION,
+        &drop_index_subject_key(&table_name, &existing.name),
         Category::Indexes,
         subject(SubjectKind::Index, format!("{table_name}.{}", existing.name)),
     );

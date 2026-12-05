@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::analysis::checks::indexes::diagnosis::{
-    IndexCase, IndexDecision, IndexMetric, index_diagnosis, legacy_finding, set_label,
+    IndexCase, IndexDecision, IndexMetric, index_diagnosis, index_subject_key, legacy_finding, set_label,
 };
 use crate::analysis::checks::indexes::wording::CounterPeriod;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -173,6 +173,10 @@ index_diagnosis!(
     admitted
 );
 
+pub(crate) fn overlapping_index_finding_id(index: &IndexStat) -> Option<crate::FindingId> {
+    crate::FindingId::new(&declaration().id, &index_subject_key(index)).ok()
+}
+
 fn overlapping_index_finding(snapshot: &Snapshot, case: OverlappingIndex<'_>) -> Finding {
     legacy_finding(&declaration(), overlapping_index_finding_decision(snapshot, case), word_overlapping)
 }
@@ -183,10 +187,8 @@ fn overlapping_index_finding_decision<'s>(
 ) -> Decision<IndexCase<OverlappingIndex<'s>>> {
     let (a, b) = (o.index, o.wider);
     let table_name = format!("{}.{}", a.schema, a.table);
-    let mut decision = IndexDecision::new(
-        format!("{}.{}", table_name, a.name),
-        subject(SubjectKind::Index, format!("{}.{}", table_name, a.name)),
-    );
+    let index_name = index_subject_key(a);
+    let mut decision = IndexDecision::new(&index_name, subject(SubjectKind::Index, &index_name));
     decision.severity = o.severity;
     decision.confidence = o.confidence;
     decision.evidence.impact.score = ScoreBasis::Explicit(o.score);

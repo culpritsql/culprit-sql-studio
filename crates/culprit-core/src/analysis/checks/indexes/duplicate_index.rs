@@ -112,6 +112,10 @@ index_diagnosis!(
     admitted
 );
 
+pub(crate) fn duplicate_index_finding_id(index: &IndexStat) -> Option<crate::FindingId> {
+    crate::FindingId::new(&declaration().id, &super::diagnosis::index_subject_key(index)).ok()
+}
+
 fn duplicate_index_finding(snapshot: &Snapshot, case: DuplicateIndex<'_>) -> Finding {
     legacy_finding(&declaration(), duplicate_index_finding_decision(snapshot, case), word_duplicate)
 }
@@ -122,10 +126,8 @@ fn duplicate_index_finding_decision<'s>(
 ) -> Decision<IndexCase<DuplicateIndex<'s>>> {
     let (a, b) = (d.index, d.keeper);
     let table_name = format!("{}.{}", a.schema, a.table);
-    let mut decision = IndexDecision::new(
-        format!("{}.{}", table_name, a.name),
-        subject(SubjectKind::Index, format!("{}.{}", table_name, a.name)),
-    );
+    let index_name = super::diagnosis::index_subject_key(a);
+    let mut decision = IndexDecision::new(&index_name, subject(SubjectKind::Index, &index_name));
     decision.severity = d.severity;
     decision.confidence = d.confidence;
     decision.evidence.impact.score = ScoreBasis::Explicit(d.score);

@@ -101,6 +101,11 @@ index_diagnosis!(
     plans_ddl
 );
 
+pub(crate) fn unindexed_fk_finding_id(key: &ForeignKey) -> Option<crate::FindingId> {
+    let table = format!("{}.{}", key.schema, key.table);
+    crate::FindingId::new(&declaration().id, &super::diagnosis::index_columns_subject_key(&table, &key.columns)).ok()
+}
+
 fn unindexed_fk_finding(snapshot: &Snapshot, case: UnindexedFk<'_>) -> Finding {
     legacy_finding(&declaration(), unindexed_fk_finding_decision(snapshot, case), |case| word_fk(case, None))
 }
@@ -834,8 +839,8 @@ fn unindexed_key<'s>(
 fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
     let fk = k.fk;
     let child = format!("{}.{}", fk.schema, fk.table);
-    let mut decision =
-        IndexDecision::new(format!("{child}({})", fk.columns.join(",")), subject(SubjectKind::Table, &child));
+    let key = super::diagnosis::index_columns_subject_key(&child, &fk.columns);
+    let mut decision = IndexDecision::new(key, subject(SubjectKind::Table, &child));
     decision.facts.index_keys = fk.columns.clone();
     decision.facts.catalog_refs = vec![
         crate::CatalogObjectRef::Table { schema: fk.schema.clone(), table: fk.table.clone() },

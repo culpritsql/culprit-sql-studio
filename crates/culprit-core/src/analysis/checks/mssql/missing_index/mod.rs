@@ -12,10 +12,9 @@ use std::sync::LazyLock;
 
 use super::kit;
 
-const ID: &str = "missing-index";
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = kit::declaration(
-        ID,
+        crate::analysis::checks::identities::MISSING_INDEX,
         Category::Indexes,
         &[Capability::MissingIndexes],
         &[
@@ -31,6 +30,7 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 mod candidates;
 mod parameterized;
 
+use crate::analysis::indexes::diagnosis::index_columns_subject_key;
 #[cfg(test)]
 pub(crate) use candidates::merge_candidates;
 pub(crate) use candidates::{
@@ -48,7 +48,7 @@ use parameterized::{LiteralFilter, literal_filter, literal_filter_finding};
 
 pub fn missing_index_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        id: DECLARATION.id.clone(),
         title: t!("check.missing_index.info.title"),
         category: Category::Indexes,
         engines: vec![crate::engine_ids::MSSQL],
@@ -283,7 +283,7 @@ fn request_metrics(r: &Request<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
 fn request_decision(r: &Request<'_>) -> Decision<()> {
     let table = format!("{}.{}", r.c.schema, r.c.table);
     let keys = r.c.keys();
-    let mut d = kit::decision((), format!("{table}({})", keys.join(",")), SubjectKind::Table, table);
+    let mut d = kit::decision((), index_columns_subject_key(&table, &keys), SubjectKind::Table, table);
     d.facts.workload_dependency = Some(crate::WorkloadDependency::CurrentStatements);
     d.facts.index_keys = keys;
     d.facts.focuses_plan_view = true;

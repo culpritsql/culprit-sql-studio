@@ -116,7 +116,7 @@ fn where_the_change_is(
     // Reaching a cloud cap has two routes: reduce the workload first, then change capacity if needed. Its
     // Configuration category doesn't make batching the application's writes a server setting.
     if finding.facts.refine_role == Some(FindingRole::TierLimit) {
-        let workload = if finding.id == "tier-limit:log-write" {
+        let workload = if finding.id == crate::analysis::checks::identities::log_write_tier_limit_finding_id() {
             "First change the application or job that writes the rows: batch small writes into fewer transactions \
              and avoid row-by-row changes."
         } else {

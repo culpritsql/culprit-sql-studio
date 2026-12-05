@@ -181,7 +181,7 @@ fn literal_decision(l: &LiteralFilter<'_>) -> Decision<()> {
     let c = &l.c;
     let table = format!("{}.{}", c.schema, c.table);
     let keys = c.keys();
-    let mut d = kit::decision((), format!("{table}({})", keys.join(",")), SubjectKind::Table, table);
+    let mut d = kit::decision((), super::index_columns_subject_key(&table, &keys), SubjectKind::Table, table);
     d.facts.workload_dependency = Some(crate::WorkloadDependency::CurrentStatements);
     d.facts.index_keys = keys;
     d.facts.focuses_plan_view = true;

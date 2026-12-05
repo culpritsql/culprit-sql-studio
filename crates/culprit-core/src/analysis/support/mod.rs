@@ -75,11 +75,47 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         _ => None,
     };
     let check = crate::CheckId::parse(check).expect("declared check ID");
-    let id = crate::FindingId::new(&check, key).expect("bounded finding subject key");
+    finding_with_facts(
+        &check,
+        key,
+        category,
+        subject,
+        culprit_model::finding::FindingFacts { refine_role, signal_slot, explains_elapsed_time, ..Default::default() },
+    )
+}
+
+pub(crate) fn declared_finding(
+    declaration: &culprit_check_kit::CheckDecl,
+    key: &str,
+    category: Category,
+    subject: Subject,
+) -> Finding {
+    finding_with_facts(
+        &declaration.id,
+        key,
+        category,
+        subject,
+        culprit_model::finding::FindingFacts {
+            refine_role: declaration.refine_role,
+            signal_slot: declaration.dashboard_slot,
+            explains_elapsed_time: declaration.explains_elapsed_time,
+            ..Default::default()
+        },
+    )
+}
+
+pub(crate) fn finding_with_facts(
+    check: &crate::CheckId,
+    key: &str,
+    category: Category,
+    subject: Subject,
+    facts: culprit_model::finding::FindingFacts,
+) -> Finding {
+    let id = crate::FindingId::new(check, key).expect("bounded finding subject key");
     Finding {
         base: culprit_model::finding::Finding {
             id,
-            check,
+            check: check.clone(),
             category,
             severity: Severity::Low,
             actionability: Default::default(),
@@ -96,15 +132,7 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
             caveats: Vec::new(),
             last_seen: None,
             inactive: false,
-            facts: FindingFacts {
-                base: culprit_model::finding::FindingFacts {
-                    refine_role,
-                    signal_slot,
-                    explains_elapsed_time,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
+            facts: FindingFacts { base: facts, ..Default::default() },
         },
     }
 }

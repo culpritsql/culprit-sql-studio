@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::analysis::checks::identities::{tuning_create_index_finding_id, tuning_drop_index_finding_id};
 use crate::{
     CheckPlans, CleanupKind, DeadlockPattern, Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern,
     DigestDeadlocks, DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery,
@@ -316,14 +317,17 @@ fn index_advice(report: &Report, advice: crate::IndexAdvice, active: &[&Finding]
             finding: c.finding_id.clone(),
         })
         .collect();
-    let kept = |id: &str| active.iter().find(|f| f.id == id);
+    let kept = |id: Option<crate::FindingId>| {
+        let id = id?;
+        active.iter().find(|f| f.id == id)
+    };
     let recommendations = report.snapshot.tuning.iter().flat_map(|t| &t.recommendations);
     for r in recommendations {
         let Some(ix) = &r.index else { continue };
         let table = format!("{}.{}", ix.schema, ix.table);
         let score = r.score.map(|s| t!("view.digest.azure_score", score = format!("{s:.0}"))).unwrap_or_default();
         if r.kind.eq_ignore_ascii_case("CreateIndex") {
-            let Some(f) = kept(&format!("tuning-advice:create-index:{table}({})", ix.columns.join(","))) else {
+            let Some(f) = kept(tuning_create_index_finding_id(&table, &ix.columns)) else {
                 continue;
             };
             create.push(DigestIndexCreate {
@@ -338,7 +342,7 @@ fn index_advice(report: &Report, advice: crate::IndexAdvice, active: &[&Finding]
             });
         } else if r.kind.eq_ignore_ascii_case("DropIndex") {
             let Some(name) = &ix.name else { continue };
-            let Some(f) = kept(&format!("tuning-advice:drop-index:{table}.{name}")) else { continue };
+            let Some(f) = kept(tuning_drop_index_finding_id(&table, name)) else { continue };
             let existing = report.snapshot.indexes.iter().find(|i| {
                 i.schema.eq_ignore_ascii_case(&ix.schema)
                     && i.table.eq_ignore_ascii_case(&ix.table)

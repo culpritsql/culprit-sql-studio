@@ -997,7 +997,7 @@ def verify_dataset_owners(root, rust=None):
 REFINE_VIEW_SWITCH_CEILING = 0
 CHECK_ID_CEILINGS = {
     # (.check comparisons, other check-ID and plan-rule operations)
-    "culprit-checks": (0, 16),
+    "culprit-checks": (0, 0),
     "culprit-synthesis": (0, 0),
     "culprit-workspace": (0, 0),
 }
@@ -1027,8 +1027,10 @@ CALL_ARGUMENTS = r"\s*(?:::\s*<[^;{}()]+>\s*)?\("
 LEGACY_CHECK_SWITCH = re.compile(r"\.\s*check\s*(?:[!=]=|\.\s*as_str\s*\(\s*\))")
 CHECK_OPERATION = re.compile(
     r"\.\s*(?:(?P<comparison>check)\s*[!=]=|(?P<borrow>check)\s*\.\s*as_str\s*\(\s*\)"
-    r"|(?P<id>id)\s*(?:==|\.\s*starts_with\s*\()|(?P<rule>rule)\s*==|(?P<strip>strip_prefix)\s*\()"
-    r"|\b(?P<format>format)\s*!\s*\("
+    r"|(?P<id>id)\s*(?:[!=]=|\.\s*as_str\s*\(\s*\)\s*[!=]=|\.\s*starts_with\s*\()"
+    r"|(?P<rule>rule)\s*==|(?P<strip>strip_prefix)\s*\()"
+    r"|\b(?P<format>format(?:_args)?)\s*!\s*\("
+    r"|\bFindingId\s*::\s*(?P<parse>parse)\s*\("
 )
 CHECK_INVOCATION = re.compile(r"\bcheck\s*!\s*")
 CHECK_REGISTRATION = re.compile(r"\s*\w+\s*:\s*(\w+)\s*,")
@@ -1042,18 +1044,27 @@ CHECK_INFO_ID = re.compile(
 )
 
 
-CHECK_ID_CONSTANT = re.compile(r'\bid\s*:\s*(?:(?:culprit_core|culprit_model|crate)::)?CheckId::parse\(\s*(\w+)\s*\)')
+CHECK_ID_CONSTANT = re.compile(
+    rf'\bid\s*:\s*(?:(?:culprit_core|culprit_model|crate)::)?CheckId::parse\(\s*({PATH.pattern})\s*\)'
+)
 CHECK_DECLARATION_ID = re.compile(r'\bid\s*:\s*(\w+)\.id\.clone\(\)')
 CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
 
 
-def check_info_identity(body, syntax, start, end):
+def check_info_identity(body, syntax, start, end, qualified_constants=None):
     if literal := CHECK_INFO_ID.search(body, start, end):
         return literal[1]
     constants = {name: value for first, last, name, value in string_constants(body, syntax)
                  if first <= start < last}
+
+    def constant_value(path):
+        parts = path_parts(path)
+        if len(parts) == 1:
+            return constants.get(parts[0])
+        return (qualified_constants or {}).get(parts)
+
     if value := CHECK_ID_CONSTANT.search(syntax, start, end):
-        return constants.get(value[1])
+        return constant_value(value[1])
     info = syntax[start:end]
     if value := CHECK_DECLARATION_ID.search(info) or re.search(r"\blegacy_info\(\s*&(\w+)\s*,", info):
         declarations = [item for item in CHECK_DECLARATION.finditer(syntax) if item[1] == value[1]]
@@ -1076,13 +1087,13 @@ def check_info_identity(body, syntax, start, end):
         block = declaration.end() + init.end() - 1
         decl_end = after_balanced(syntax, block + 1, PARENTHESES, "(")
     ids = re.findall(
-        r'\b(?:CheckId::parse|kit::declared|kit::declaration)\(\s*(?:"([a-z0-9_-]+)"|(\w+))\s*[,)]',
+        rf'\b(?:CheckId::parse|kit::declared|kit::declaration)\(\s*(?:"([a-z0-9_-]+)"|({PATH.pattern}))\s*[,)]',
         body[block:decl_end],
     )
     if len(ids) != 1:
         return None
     literal, constant = ids[0]
-    return literal or constants.get(constant)
+    return literal or constant_value(constant)
 
 
 def location(path, body, offset, description):
@@ -1132,24 +1143,31 @@ def check_registrations(path, syntax):
 
 def check_owners(crates, rust):
     owners = {}
-    check_sources = (source / "checks" for source in analysis_sources(crates))
-    for path, body in (item for source in check_sources for item in rust.under(source)):
-        syntax = mask_tokens(body, literals=True)
-        registered = check_registrations(path, syntax)
-        missing = set(registered)
-        for info in CHECK_INFO_FUNCTION.finditer(syntax):
-            if info[1] not in registered:
-                continue
-            end = after_balanced(syntax, info.end(), BRACES, "{")
-            identity = check_info_identity(body, syntax, info.end(), end)
-            if identity:
+    for source in analysis_sources(crates):
+        files = list(rust.under(source / "checks"))
+        # An explicit crate path can name shared check identity data. This still attributes
+        # the registration to the declaring check and never searches unrelated crates.
+        qualified_constants = {
+            ("crate", *module.name, name): value
+            for path, _ in files for module in rust.modules[path]
+            for _, _, name, value in string_constants(module.body, module_item_surface(module.surface))
+        }
+        for path, body in files:
+            syntax = mask_tokens(body, literals=True)
+            registered = check_registrations(path, syntax)
+            missing = set(registered)
+            for info in CHECK_INFO_FUNCTION.finditer(syntax):
+                if info[1] not in registered:
+                    continue
+                end = after_balanced(syntax, info.end(), BRACES, "{")
+                identity = check_info_identity(body, syntax, info.end(), end, qualified_constants)
+                if not identity:
+                    raise RuntimeError(location(path, body, info.start(), f"cannot identify the CheckInfo id of {info[1]}"))
                 owners.setdefault(identity, set()).add(path)
                 missing.discard(info[1])
-            else:
-                raise RuntimeError(location(path, body, info.start(), f"cannot identify the CheckInfo id of {info[1]}"))
-        if missing:
-            offset = min(registered[name] for name in missing)
-            raise RuntimeError(location(path, body, offset, f"missing registered CheckInfo functions {sorted(missing)}"))
+            if missing:
+                offset = min(registered[name] for name in missing)
+                raise RuntimeError(location(path, body, offset, f"missing registered CheckInfo functions {sorted(missing)}"))
     if rust.strict and not owners:
         raise RuntimeError("no production check IDs found in culprit-checks/src/checks")
     return owners
@@ -1283,7 +1301,7 @@ def check_id_operations(body, owners, path):
         check, colon, _ = value.partition(":")
         if field not in {"comparison", "rule"} and check not in owners:
             continue
-        if field in {"strip", "format"} and not colon:
+        if field in {"strip", "format", "parse"} and not colon:
             continue
         if field != "rule" and path in owners.get(check, ()):
             continue

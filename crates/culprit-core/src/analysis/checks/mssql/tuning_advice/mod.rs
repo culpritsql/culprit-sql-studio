@@ -10,10 +10,9 @@ use std::sync::LazyLock;
 
 use super::kit;
 
-const ID: &str = "tuning-advice";
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = kit::declaration(
-        ID,
+        crate::analysis::checks::identities::TUNING_ADVICE,
         Category::Queries,
         &[Capability::QueryStore],
         &[Requirement::Source(crate::source_id::TUNING)],
@@ -41,7 +40,7 @@ use index_advice::{
 
 pub fn tuning_advice_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        id: DECLARATION.id.clone(),
         title: t!("check.tuning_advice.info.title"),
         category: Category::Queries,
         engines: vec![crate::engine_ids::MSSQL],
