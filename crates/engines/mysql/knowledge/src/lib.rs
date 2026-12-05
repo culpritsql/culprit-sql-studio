@@ -20,6 +20,7 @@ pub mod reads;
 pub mod replica_view;
 pub mod replication;
 pub mod request_work;
+pub mod session_memory;
 pub mod workload;
 
 fn invalid() -> culprit_model::Error {

@@ -201,3 +201,11 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
         .unwrap()
     );
 }
+
+#[test]
+fn mysql_session_memory_refuses_another_engines_instance() {
+    let mut batch = snapshot();
+    assert!(batch.is_valid());
+    batch.resource.engine = crate::engine_ids::POSTGRES;
+    assert!(!batch.is_valid());
+}

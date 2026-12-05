@@ -125,13 +125,19 @@ impl Counter {
     }
 
     pub fn parse(value: &str) -> Result<Self> {
-        if value.len() > 20
-            || value.len() > 1 && value.starts_with('0')
-            || !value.bytes().all(|byte| byte.is_ascii_digit())
-        {
+        if value.len() > 1 && value.starts_with('0') {
             return Err(crate::invalid_source());
         }
-        value.parse::<u64>().map(Self).map_err(|_| crate::invalid_source())
+        Self::from_native_decimal(value).ok_or_else(crate::invalid_source)
+    }
+
+    /// Native unsigned readings may include leading zeroes. The portable wire uses canonical decimal.
+    pub fn from_native_decimal(value: &str) -> Option<Self> {
+        const MAX_DECIMAL_BYTES: usize = 20;
+        if value.len() > MAX_DECIMAL_BYTES || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        value.parse::<u64>().ok().map(Self)
     }
 }
 

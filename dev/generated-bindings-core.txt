@@ -277,8 +277,8 @@ SaveWarehouseConnection.ts SchedulerEntry.ts SchedulerField.ts SchedulerFieldAva
 SchedulerUnqualifiedValue.ts Session.ts SessionActionOutcome.ts SessionActionRequest.ts
 SessionActionRoute.ts SessionActionTarget.ts SessionCensusClientGroup.ts SessionCensusClientGroups.ts
 SessionCensusEntry.ts SessionCensusField.ts SessionCensusRecentClients.ts SessionCensusReport.ts
-SessionClientDatabase.ts SessionClientGroupKey.ts SessionLifecycle.ts SessionMemoryContext.ts
-SessionMemoryObservation.ts SessionMemorySnapshot.ts SessionNativeContext.ts SessionProgressContext.ts
+SessionClientDatabase.ts SessionClientGroupKey.ts SessionLifecycle.ts
+SessionNativeContext.ts SessionProgressContext.ts
 SessionResourceUsage.ts SessionStatementContext.ts SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts SharedResourceReadScope.ts Signal.ts SignalStatus.ts SignalUnit.ts
 SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts SnapshotOptions.ts

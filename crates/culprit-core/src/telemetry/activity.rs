@@ -626,9 +626,7 @@ impl<'a> ActivityIndex<'a> {
     }
 }
 
-pub(super) fn identifier(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128 && value.chars().all(|ch| !ch.is_control())
-}
+pub(super) use culprit_model::identity::valid_activity_label as identifier;
 pub(super) fn counter(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 20

@@ -20,10 +20,7 @@ pub(crate) fn positive_id(value: &str) -> bool {
 }
 
 pub(crate) fn valid_counter(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 20
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.parse::<u64>().is_ok()
+    culprit_model::Counter::from_native_decimal(value).is_some()
 }
 
 pub(crate) use culprit_model::ids::valid_evidence_key as valid_key;

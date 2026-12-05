@@ -242,6 +242,12 @@ pub struct NativeActivityIdentity {
     pub id: String,
     pub generation: String,
 }
+/// Bounded native labels such as the active database or statement digest in session context.
+pub fn valid_activity_label(value: &str) -> bool {
+    const MAX_LABEL_BYTES: usize = 128;
+    !value.is_empty() && value.len() <= MAX_LABEL_BYTES && !value.chars().any(char::is_control)
+}
+
 impl NativeActivityIdentity {
     pub fn is_valid(&self) -> bool {
         activity_identifier(&self.id) && activity_identifier(&self.generation)

@@ -210,7 +210,7 @@ def binding_owners():
             MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
         """.split()),
         "mysql-knowledge": frozenset(name + ".ts" for name in """
-            MysqlErrorLogObservation MysqlErrorLogSnapshot
+            MysqlErrorLogObservation MysqlErrorLogSnapshot SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
             ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
             InnodbWait InnodbWaitInterval InnodbWaitReading
         """.split()),

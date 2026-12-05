@@ -4,12 +4,16 @@ use crate::galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint};
 use crate::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading};
 use crate::innodb_waits::{InnodbWait, InnodbWaitInterval, InnodbWaitReading};
 use crate::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
+use crate::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
 use ts_rs::{Config, TS};
 
 #[test]
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    SessionMemoryContext::export(&config).unwrap();
+    SessionMemoryObservation::export(&config).unwrap();
+    SessionMemorySnapshot::export(&config).unwrap();
     MysqlErrorLogObservation::export(&config).unwrap();
     MysqlErrorLogSnapshot::export(&config).unwrap();
     ClusterHealth::export(&config).unwrap();
