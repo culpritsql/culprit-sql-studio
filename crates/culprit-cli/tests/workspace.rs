@@ -77,14 +77,18 @@ async fn admission_acknowledgement_reports_one_observation_with_another_still_pe
     assert_eq!(retargeted["original_target"]["database"], "orders");
     assert_eq!(retargeted["current_name"], "orders");
     assert_eq!(retargeted["original_route_current"], false);
-    let text = cli(&home).env("CULPRIT_LANG", "en").args(["collect", "admission", "status"]).output().unwrap();
+    let text = cli(&home)
+        .args(["--format", "text", "--lang", "en"])
+        .args(["collect", "admission", "status"])
+        .output()
+        .unwrap();
     assert!(text.status.success());
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(text.contains("original.fixture.invalid"));
     assert!(!text.contains("replacement.fixture.invalid"));
     assert!(text.contains("The original saved route is no longer current."), "{text}");
     let acknowledged = cli(&home)
-        .env("CULPRIT_LANG", "en")
+        .args(["--format", "text", "--lang", "en"])
         .args(["collect", "admission", "acknowledge", second.as_str(), "--source-quiescent"])
         .output()
         .unwrap();
