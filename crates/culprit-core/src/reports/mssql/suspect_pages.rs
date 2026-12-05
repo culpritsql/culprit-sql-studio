@@ -1,5 +1,4 @@
 //! Public section from a settled scan or authenticated original, using the owner's one interpretation.
-use crate::facts::mssql::read_contract;
 use crate::{Result, SnapshotDraft as Snapshot, SourceOutcome, telemetry::CollectionStop};
 use culprit_model::{GenericSection, SectionProvenance, UtcInstant};
 use culprit_mssql::suspect_pages::{READ, SuspectPagesRead, SuspectPagesScope, build_section};
@@ -8,7 +7,7 @@ use culprit_protocol::ObservationFrame;
 pub const SECTION_ID: &str = READ.source.name;
 
 pub fn from_scan(snapshot: &Snapshot, read: &SuspectPagesRead) -> Result<GenericSection> {
-    let identity = snapshot.identity.as_ref().map(read_contract::database);
+    let identity = snapshot.identity.clone();
     if snapshot.server.engine != crate::engine_ids::MSSQL
         || !matches!(&read.description.scope, SuspectPagesScope::Scan { .. })
         || read.description.target.database().is_none_or(|database| {
@@ -42,7 +41,7 @@ pub fn coverage_only(snapshot: &Snapshot, source: &SourceOutcome) -> Result<Gene
         return Err(CollectionStop::InvalidPage.error());
     }
     let mut coverage = culprit_model::Coverage::default();
-    let state = read_contract::state(source.state);
+    let state = source.state;
     if let Some(reason) = &source.reason {
         coverage.recorded_message(&READ.source, state, reason.message());
     } else {
@@ -55,7 +54,7 @@ fn scan_provenance(snapshot: &Snapshot) -> Result<SectionProvenance> {
     Ok(SectionProvenance {
         engine: snapshot.server.engine.clone(),
         scan_id: Some(snapshot.id.clone()),
-        database: snapshot.identity.as_ref().map(read_contract::database),
+        database: snapshot.identity.clone(),
         taken_at: UtcInstant::parse(&snapshot.taken_at)?,
     })
 }

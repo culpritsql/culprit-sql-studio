@@ -252,7 +252,7 @@ fn settled_suspect_pages(
                 observed_from,
                 observed_until,
                 records: source.records,
-                sources: vec![read_contract::coverage(&source)],
+                sources: vec![source.clone()],
             },
             scope: SuspectPagesScope::Scan { database_writable },
         },

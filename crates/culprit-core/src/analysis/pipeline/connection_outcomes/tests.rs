@@ -22,19 +22,8 @@ fn unknown_outer_identity_preserves_an_unverified_independent_view_of_exact_nati
         Some(crate::telemetry::MeasurementValue::Integer("9007199254740993".into()))
     );
     assert!(report.limitations.contains(&t!("view.observations.limit.namespace")));
-    assert!(
-        !snapshot
-            .pressure
-            .as_ref()
-            .unwrap()
-            .native
-            .connection_outcomes
-            .as_ref()
-            .unwrap()
-            .target
-            .snapshot_namespace_comparison(&snapshot)
-            .allows_comparison()
-    );
+    let read = snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap();
+    assert!(!snapshot.compare_target_namespace(&read.target).allows_comparison());
 }
 
 #[test]

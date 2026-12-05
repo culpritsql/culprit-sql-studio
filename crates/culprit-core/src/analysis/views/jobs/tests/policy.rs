@@ -113,7 +113,7 @@ fn unknown_outer_identity_keeps_exact_independent_positives_with_explicit_namesp
         }
         let read = snapshot.jobs_fact().unwrap();
         assert_eq!(
-            read.jobs_context().unwrap().target.snapshot_namespace_comparison(&snapshot).reason(),
+            snapshot.compare_target_namespace(&read.jobs_context().unwrap().target).reason(),
             Some(&ComparisonReason::UnknownIdentity)
         );
         let actual = explain_snapshot(

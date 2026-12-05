@@ -264,7 +264,7 @@ impl CapturedScanEvidence {
                 if culprit_core::facts::mssql::hyperscale_log_components(snapshot).is_some() {
                     return Err(DeliveryProblem::Conflict.error());
                 }
-                if !read.is_valid() || !read.description.target.matches_native_database(snapshot) {
+                if !read.is_valid() || !snapshot.matches_captured_database(&read.description.target) {
                     return Err(DeliveryProblem::InvalidContract.error());
                 }
                 culprit_core::facts::mssql::set_hyperscale_log_components(snapshot, Some(read));

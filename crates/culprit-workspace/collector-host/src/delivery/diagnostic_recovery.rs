@@ -222,7 +222,7 @@ pub async fn load_diagnostic_checkpoint(
     let checkpoint = read_checkpoint(store, range.manifest()).await?;
     if checkpoint.key()? != head.controller_key
         || checkpoint.input != head.parent
-        || culprit_protocol::CollectionTarget::from(checkpoint.target.clone()) != head.target
+        || checkpoint.target != head.target
         || checkpoint.controller_version != head.controller_version
     {
         return Err(locate_error!(invalid()));

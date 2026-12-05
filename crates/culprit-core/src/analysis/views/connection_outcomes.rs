@@ -15,7 +15,7 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<Connec
     else {
         return Ok(None);
     };
-    match read.target.snapshot_namespace_comparison(snapshot) {
+    match snapshot.compare_target_namespace(&read.target) {
         crate::Comparison::Compatible => explain(read, true).map(Some),
         crate::Comparison::Incompatible(crate::ComparisonReason::UnknownIdentity) => {
             explain(read, true).map(|mut report| {

@@ -7,7 +7,7 @@ pub const MAX_HYPERSCALE_LOG_COMPONENT_ENTRIES: usize = 256;
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<HyperscaleLogComponentReport>> {
     let Some(read) = crate::facts::mssql::hyperscale_log_components(snapshot) else { return Ok(None) };
-    if !read.is_valid() || !read.description.target.matches_native_database(snapshot) {
+    if !read.is_valid() || !snapshot.matches_captured_database(&read.description.target) {
         return Err(locate_error!(invalid()));
     }
     explain_captured(read).map(Some)

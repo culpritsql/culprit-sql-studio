@@ -24,6 +24,7 @@ use super::{SnapshotDraft, scan_request::RecordedScanRequest};
 mod acquisition;
 pub use acquisition::SnapshotAcquisition;
 mod catalog_rows;
+mod target;
 mod workload_rows;
 
 /// Native facts as received from one snapshot owner. Indexed companions address original row positions.

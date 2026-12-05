@@ -117,7 +117,7 @@ fn new_connections(snapshot: &Snapshot, access: EngineAccess) -> Vec<ConnectionC
 
 pub(crate) fn connection_period(snapshot: &Snapshot, engine: Engine) -> Option<Option<crate::ConnectionOutcomeRate>> {
     snapshot.pressure.as_ref()?.native.connection_outcomes.as_ref().map(|read| {
-        if !read.target.snapshot_namespace_comparison(snapshot).allows_comparison() {
+        if !snapshot.compare_target_namespace(&read.target).allows_comparison() {
             return None;
         }
         read.rate_in(crate::ConnectionOutcomeMetricKind::SessionsEstablished, engine)

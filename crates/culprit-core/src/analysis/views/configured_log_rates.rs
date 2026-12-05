@@ -7,7 +7,7 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<Config
     else {
         return Ok(None);
     };
-    match read.context.target.snapshot_namespace_comparison(snapshot) {
+    match snapshot.compare_target_namespace(&read.context.target) {
         Comparison::Compatible => explain(read, true).map(Some),
         Comparison::Incompatible(ComparisonReason::UnknownIdentity) => explain(read, true).map(|mut report| {
             report.limitations.push(t!("view.observations.limit.namespace"));

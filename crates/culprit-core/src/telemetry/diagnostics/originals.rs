@@ -393,7 +393,7 @@ impl DiagnosticEpisode {
                 (_, _, DiagnosticSourceKind::ClickHouseOperational) => {
                     let DiagnosticOriginalCondition::ClickHouse(condition) = condition else { return false };
                     condition.fits_scope(
-                        &self.scope.target.clone().into(),
+                        &self.scope.target,
                         &self.scope.partition.clone().into(),
                         &self.scope.source,
                         self.scope.measurement_scope,

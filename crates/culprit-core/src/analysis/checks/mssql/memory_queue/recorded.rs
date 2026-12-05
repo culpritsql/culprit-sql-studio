@@ -24,7 +24,7 @@ pub(super) fn decide(snapshot: &Snapshot, access: crate::EngineAccess) -> Option
     let database = captured.context.target.database()?;
     if !captured.is_valid()
         || !captured.context.has_qualified_local_owner()
-        || !captured.context.target.snapshot_namespace_comparison(snapshot).allows_comparison()
+        || !snapshot.compare_target_namespace(&captured.context.target).allows_comparison()
     {
         return None;
     }

@@ -4,30 +4,8 @@ use culprit_protocol as protocol;
 
 use crate::{
     Result,
-    telemetry::{
-        CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition,
-    },
+    telemetry::{CollectionStop, NativeReadContext, ObservationReadContext, SourcePartition},
 };
-
-impl From<CollectionSubject> for protocol::CollectionSubject {
-    fn from(value: CollectionSubject) -> Self {
-        match value {
-            CollectionSubject::Database => Self::Database,
-            CollectionSubject::Shared { resource } => Self::Shared { resource },
-            CollectionSubject::ConfiguredConnection { connection } => Self::ConfiguredConnection { connection },
-        }
-    }
-}
-
-impl From<CollectionTarget> for protocol::CollectionTarget {
-    fn from(value: CollectionTarget) -> Self {
-        match value {
-            CollectionTarget::Database(database) => Self::Database(database),
-            CollectionTarget::Shared(resource) => Self::Shared(resource),
-            CollectionTarget::ConfiguredConnection(connection) => Self::ConfiguredConnection(connection),
-        }
-    }
-}
 
 impl From<SourcePartition> for protocol::SourcePartition {
     fn from(value: SourcePartition) -> Self {
@@ -46,7 +24,7 @@ impl TryFrom<NativeReadContext> for protocol::NativeReadContext {
             return Err(CollectionStop::InvalidPage.error());
         }
         let context = Self {
-            target: value.target.into(),
+            target: value.target,
             partition: value.partition.into(),
             observed_from: value.observed_from,
             observed_until: value.observed_until,

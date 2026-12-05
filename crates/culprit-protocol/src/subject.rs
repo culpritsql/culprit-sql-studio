@@ -58,6 +58,18 @@ impl CollectionSubject {
             }
         }
     }
+
+    /// Shared ownership is independent of the chosen connection alias. A database route is resolved by its adapter.
+    pub fn assignment_key(&self, connection: &str) -> Result<String> {
+        self.validate()?;
+        match self {
+            Self::Database => serde_json::to_vec(&("database-route", connection))
+                .map(|bytes| culprit_model::plan::digest(&bytes))
+                .map_err(|_| culprit_model::locate_error!(invalid_page())),
+            Self::Shared { resource } => resource.telemetry_id(),
+            Self::ConfiguredConnection { connection } => Ok(connection.id.clone()),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -324,3 +336,6 @@ pub fn scoped_id(domain: &str, database: &DatabaseIdentity, source: &str, identi
         .map_err(|_| Error::internal(t!("collection.invalid_source")))?;
     Ok(culprit_model::plan::digest(&bytes))
 }
+
+#[cfg(test)]
+mod tests;

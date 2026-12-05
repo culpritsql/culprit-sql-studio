@@ -43,7 +43,7 @@ impl MssqlAgentJobsSnapshot {
                     observed_from: UtcInstant::parse(&context.observed_from)?,
                     observed_until: UtcInstant::parse(&context.observed_until)?,
                     records,
-                    sources: self.sources.iter().map(read_contract::coverage).collect(),
+                    sources: self.sources.clone(),
                 },
             },
             read_complete: true,

@@ -20,7 +20,7 @@ fn description(source: &CollectionDescription) -> Result<CollectionDescriptionFi
         Some(EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus })) => Some(focus.as_ref()),
         Some(_) => return Err(invalid()),
     };
-    let target = source.target.clone().into();
+    let target = source.target.clone();
     let scope = ReadScope::bind_operational(&target, &source.source, focus)?;
     let description = CollectionDescriptionFields {
         target,

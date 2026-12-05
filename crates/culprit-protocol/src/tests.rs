@@ -288,6 +288,8 @@ fn export_protocol_declarations() {
     DeliveryPhase::export(&config).unwrap();
     QuarantineCounts::export(&config).unwrap();
     OutboxCaptureState::export(&config).unwrap();
+    CollectionTarget::export(&config).unwrap();
+    CollectionSubject::export(&config).unwrap();
     OutboxLimits::export(&config).unwrap();
     OutboxRecovery::export(&config).unwrap();
     OutboxReplay::export(&config).unwrap();

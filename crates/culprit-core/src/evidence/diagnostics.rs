@@ -6,7 +6,7 @@ pub fn diagnostic_completion(source: &CollectionDescription) -> Option<Diagnosti
     let SourceObservation::Diagnostics(description) = &source.observation else { return None };
     Some(DiagnosticCompletion {
         controller_version: description.controller_version,
-        target: source.target.clone().into(),
+        target: source.target.clone(),
         parent: &description.parent,
     })
 }

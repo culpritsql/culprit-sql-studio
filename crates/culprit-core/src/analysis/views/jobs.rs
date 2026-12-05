@@ -49,7 +49,7 @@ pub fn explain_snapshot(
         return Err(locate_error!(invalid()));
     }
     let desc = executions::descriptor(read).ok_or_else(|| locate_error!(invalid()))?;
-    let namespace_unknown = match desc.context.target.snapshot_namespace_comparison(snapshot) {
+    let namespace_unknown = match snapshot.compare_target_namespace(&desc.context.target) {
         crate::Comparison::Compatible => false,
         crate::Comparison::Incompatible(crate::ComparisonReason::UnknownIdentity) => true,
         _ => return Err(locate_error!(Error::invalid(t!("view.jobs.invalid")))),
@@ -127,7 +127,7 @@ pub fn recorded_executions_match(snapshot: &crate::SnapshotDraft, events: &[&cra
     let Some(context) = read.jobs_context() else { return Ok(false) };
     if events.iter().any(|event| !event.job_execution.as_ref().is_some_and(|job| job.reference.is_valid()))
         || !read.is_valid_jobs_read()
-        || !context.target.snapshot_namespace_comparison(snapshot).allows_comparison()
+        || !snapshot.compare_target_namespace(&context.target).allows_comparison()
     {
         return Ok(false);
     }
@@ -142,7 +142,7 @@ pub fn execution_events_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Vec<
     let Some(desc) = executions::descriptor(read) else {
         return Ok(vec![]);
     };
-    if !matches!(desc.context.target.snapshot_namespace_comparison(snapshot), crate::Comparison::Compatible) {
+    if !matches!(snapshot.compare_target_namespace(&desc.context.target), crate::Comparison::Compatible) {
         return Ok(vec![]);
     }
     execution_projection(read).map(|projection| projection.events)

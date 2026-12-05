@@ -90,10 +90,10 @@ fn selected_description(source: &CollectionDescription) -> Result<CollectionDesc
             observed_from: UtcInstant::parse(&snapshot.observed_from)?,
             observed_until: UtcInstant::parse(&snapshot.observed_until)?,
             records: snapshot.records,
-            sources: snapshot.sources.iter().map(read_contract::coverage).collect(),
+            sources: snapshot.sources.clone(),
         },
         scope: SuspectPagesScope::Selected {
-            native_database: read_contract::native_identity(native_database),
+            native_database: native_database.clone(),
             database_writable: *database_writable,
         },
     })

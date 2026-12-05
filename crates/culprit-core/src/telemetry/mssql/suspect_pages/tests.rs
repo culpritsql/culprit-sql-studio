@@ -213,7 +213,7 @@ fn scan_read(target: crate::DatabaseIdentity) -> SuspectPagesRead {
     let point = sample(point.row, point.observed_at).unwrap();
     CapturedReadFields {
         description: CollectionDescriptionFields {
-            target: read_contract::database(&target).into(),
+            target: target.clone().into(),
             partition: culprit_protocol::SourcePartition::Target,
             source: READ.source_id(),
             continuity: SourceContinuity::Unverified,

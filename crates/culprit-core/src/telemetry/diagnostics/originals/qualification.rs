@@ -135,11 +135,7 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
     }
     match (&source.target, kind) {
         (_, DiagnosticSourceKind::ClickHouseOperational)
-            if qualifies_diagnostic_target(
-                &source.target.clone().into(),
-                &source.partition.clone().into(),
-                &source.source,
-            ) => {}
+            if qualifies_diagnostic_target(&source.target, &source.partition.clone().into(), &source.source) => {}
         (
             CollectionTarget::Shared(owner),
             DiagnosticSourceKind::MemoryFailures

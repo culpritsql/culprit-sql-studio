@@ -71,7 +71,7 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<Comple
             Err(locate_error!(invalid()))
         };
     }
-    match read.description.target.snapshot_namespace_comparison(snapshot) {
+    match snapshot.compare_target_namespace(&read.description.target) {
         crate::Comparison::Compatible => explain_read(read).map(Some),
         crate::Comparison::Incompatible(crate::ComparisonReason::UnknownIdentity) => {
             explain_read(read).map(|mut report| {

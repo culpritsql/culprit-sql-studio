@@ -3,67 +3,6 @@ use super::*;
 
 pub const MAX_RESOURCE_COLLECTIONS: usize = 32;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-pub enum CollectionSubject {
-    Database,
-    Shared { resource: SharedResourceIdentity },
-    ConfiguredConnection { connection: ConfiguredConnectionIdentity },
-}
-
-impl CollectionSubject {
-    pub fn validate(&self) -> Result<()> {
-        if let Self::Shared { resource } = self
-            && !resource.is_valid()
-        {
-            return Err(Error::invalid(t!("collection.invalid_subject")));
-        }
-        if let Self::ConfiguredConnection { connection } = self
-            && !connection.is_valid()
-        {
-            return Err(Error::invalid(t!("collection.invalid_subject")));
-        }
-        Ok(())
-    }
-
-    pub fn accepts(&self, actual: &CollectionTarget) -> bool {
-        match (self, actual) {
-            (Self::Database, CollectionTarget::Database(database)) => !database.database.trim().is_empty(),
-            (Self::Shared { resource }, CollectionTarget::Shared(actual)) => resource
-                .telemetry_id()
-                .ok()
-                .zip(actual.telemetry_id().ok())
-                .is_some_and(|(expected, actual)| expected == actual),
-            (Self::ConfiguredConnection { connection }, CollectionTarget::ConfiguredConnection(actual)) => {
-                connection == actual
-            }
-            _ => false,
-        }
-    }
-
-    pub fn require_database(&self) -> Result<()> {
-        match self {
-            Self::Database => Ok(()),
-            Self::Shared { .. } | Self::ConfiguredConnection { .. } => {
-                Err(Error::new(ErrorCode::Unsupported, t!("collection.unsupported")))
-            }
-        }
-    }
-
-    /// Shared ownership is independent of the chosen connection alias. A database route is resolved by its adapter.
-    pub fn assignment_key(&self, connection: &str) -> Result<String> {
-        self.validate()?;
-        match self {
-            Self::Database => serde_json::to_vec(&("database-route", connection))
-                .map(|bytes| digest(&bytes))
-                .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error())),
-            Self::Shared { resource } => resource.telemetry_id(),
-            Self::ConfiguredConnection { connection } => Ok(connection.id.clone()),
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]

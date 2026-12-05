@@ -159,7 +159,7 @@ fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_with
     let CollectionTarget::Database(database) = &mut read.target else { unreachable!() };
     database.incarnation = Some("original-native-database".into());
     outer.bind_identity(database.clone());
-    assert!(read.target.snapshot_namespace_comparison(&outer).allows_comparison());
+    assert!(outer.compare_target_namespace(&read.target).allows_comparison());
     for change in ["database", "engine", "incarnation", "missing", "unknown"] {
         let mut changed = outer.clone();
         match change {
@@ -172,7 +172,7 @@ fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_with
             "unknown" => changed.identity.as_mut().unwrap().location = crate::DatabaseLocation::Unknown,
             _ => unreachable!(),
         }
-        assert!(!read.target.snapshot_namespace_comparison(&changed).allows_comparison(), "{change}");
+        assert!(!changed.compare_target_namespace(&read.target).allows_comparison(), "{change}");
     }
     read.target = CollectionTarget::Shared(SharedResourceIdentity {
         engine: crate::engine_ids::POSTGRES,
@@ -180,7 +180,7 @@ fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_with
         namespace: NativeIdentity::new("native-system"),
         native: NativeIdentity::new("native-member"),
     });
-    assert!(!read.target.snapshot_namespace_comparison(&outer).allows_comparison());
+    assert!(!outer.compare_target_namespace(&read.target).allows_comparison());
 }
 
 mod profile_pins;

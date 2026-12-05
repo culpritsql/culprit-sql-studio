@@ -23,7 +23,7 @@ fn exact_native_database_namespace_survives_an_endpoint_alias_and_database_renam
     assert!(read.matches_native_database(&snapshot));
     assert_eq!(before, serde_json::to_vec(&read.description).unwrap());
     assert!(
-        !read.description.target.snapshot_namespace_comparison(&snapshot).allows_comparison(),
+        !snapshot.compare_target_namespace(&read.description.target).allows_comparison(),
         "the narrow native namespace rule does not change general endpoint comparison"
     );
 }

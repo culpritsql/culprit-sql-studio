@@ -29,7 +29,7 @@ fn native_state(fixture: &QualificationFixture) -> Arc<NativeState> {
     };
     Arc::new(NativeState {
         context: Mutex::new(NativeReadContext {
-            target: fixture.scope.target.clone().into(),
+            target: fixture.scope.target.clone(),
             partition: fixture.scope.partition.clone(),
             database_writable: Some(fixture.scope.database_writable),
             observed_from,

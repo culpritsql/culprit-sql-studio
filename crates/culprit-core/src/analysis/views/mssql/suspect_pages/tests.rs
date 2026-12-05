@@ -20,7 +20,7 @@ fn read(active: &str, total: &str) -> SuspectPagesRead {
     .unwrap();
     CapturedReadFields {
         description: CollectionDescriptionFields {
-            target: crate::facts::mssql::read_contract::database(&identity).into(),
+            target: identity.clone().into(),
             partition: culprit_protocol::SourcePartition::Target,
             source: READ.source_id(),
             continuity: SourceContinuity::Unverified,

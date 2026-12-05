@@ -20,7 +20,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>
         .context
         .as_ref()
         .and_then(ObservationReadContext::native)
-        .map(|context| context.target.snapshot_namespace_comparison(snapshot));
+        .map(|context| snapshot.compare_target_namespace(&context.target));
     let unknown = match comparison {
         None | Some(Comparison::Compatible) => false,
         Some(Comparison::Incompatible(ComparisonReason::UnknownIdentity)) => true,
