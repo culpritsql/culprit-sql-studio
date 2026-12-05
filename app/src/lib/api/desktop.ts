@@ -29,8 +29,9 @@ export async function desktopApi(): Promise<Api> {
   const connections = desktopConnections(invoke);
   const editor = desktopEditor(invoke);
   const files = desktopFiles(invoke);
+  const localization = desktopLocalization(invoke);
   // Before anything is read: the backend words what it reads in the app's language.
-  await invoke("set_language", { code: language() });
+  await localization.setLanguage(language());
   return {
     kind: "desktop",
     ...desktopWarehouses(invoke),
@@ -45,6 +46,6 @@ export async function desktopApi(): Promise<Api> {
     ...files,
     ...desktopApprovals(invoke),
     ...desktopUpdates(invoke),
-    ...desktopLocalization(invoke),
+    ...localization,
   };
 }

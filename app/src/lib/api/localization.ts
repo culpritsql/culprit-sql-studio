@@ -7,6 +7,6 @@ export interface LocalizationApi {
 
 export function desktopLocalization(invoke: Invoke): LocalizationApi {
   return {
-    setLanguage: (code) => invoke("set_language", { code }),
+    setLanguage: async (code) => { await invoke<boolean>("set_language", { code }); },
   };
 }

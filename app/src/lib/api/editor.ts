@@ -35,7 +35,7 @@ export function desktopEditor(invoke: Invoke): EditorApi {
     invoke<[ResultSet, string | null]>("run_sql", { statement: { name, sql, limit, approval, asked_for: askedFor } });
   return {
     prepareEditorSql: (engine, sql) => invoke("prepare_editor_sql", { engine, sql }),
-    previewSql: (engine, options) => invoke("render_preview_sql", { engine, options }),
+    previewSql: (engine, options) => invoke<string>("render_preview_sql", { engine, options }),
     previewTable: (name, options, signal, askedFor) => preview("preview_table", { name, options, askedFor }, signal),
     prepareRunApproval: (name, statements) => invoke("prepare_run_approval", { name, statements }),
     run: async (name, sql, limit, askedFor) => (await run(name, sql, limit, null, askedFor))[0],
