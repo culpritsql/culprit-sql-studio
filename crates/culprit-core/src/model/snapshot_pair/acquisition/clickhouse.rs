@@ -1,21 +1,23 @@
 use crate::facts::clickhouse::{scan_observation, split_workload};
-use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
+use culprit_clickhouse_knowledge::evidence::ClickHouseAcquisition;
+use culprit_model::snapshot::SnapshotBase;
 
-pub(super) fn assemble_scan(
-    base: culprit_model::snapshot::SnapshotBase,
-    workload: Option<culprit_clickhouse_knowledge::evidence::CapturedWorkload>,
-    observations: Vec<ClickHouseObservation>,
-) -> crate::Result<crate::Snapshot> {
-    let (workload, workload_native) = split_workload(workload)?;
-    let mut fields = base.into_fields();
-    fields.workload = workload;
-    let base = culprit_model::snapshot::SnapshotBase::assemble(fields, Default::default())?;
-    crate::Snapshot::from_parts(
-        base,
-        crate::SnapshotNative {
-            observations: observations.into_iter().map(scan_observation).collect(),
-            workload: workload_native,
-            ..crate::SnapshotNative::empty(culprit_clickhouse_portable::ID)
-        },
-    )
+impl TryFrom<ClickHouseAcquisition> for crate::Snapshot {
+    type Error = crate::Error;
+
+    fn try_from(input: ClickHouseAcquisition) -> crate::Result<Self> {
+        let (base, workload, observations) = input.into_parts();
+        let (workload, workload_native) = split_workload(workload)?;
+        let mut fields = base.into_fields();
+        fields.workload = workload;
+        let base = SnapshotBase::assemble(fields, Default::default())?;
+        Self::from_parts(
+            base,
+            crate::SnapshotNative {
+                observations: observations.into_iter().map(scan_observation).collect(),
+                workload: workload_native,
+                ..crate::SnapshotNative::empty(culprit_clickhouse_portable::ID)
+            },
+        )
+    }
 }

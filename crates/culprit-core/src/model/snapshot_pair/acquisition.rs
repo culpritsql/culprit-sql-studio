@@ -34,16 +34,14 @@ impl SnapshotAcquisition {
 
     /// Materialize the input for host enrichment after the driver has settled and the route was rechecked.
     pub fn compose(self, owner: ResolvedEngine, roster: &Roster) -> Result<SnapshotDraft> {
+        let base = match &self.0 {
+            Acquisition::Checked(snapshot) => snapshot.base(),
+            Acquisition::ClickHouse(input) => input.base(),
+        };
+        ResolvedServer::open(&base.fields().server, owner)?;
         let snapshot = match self.0 {
-            Acquisition::Checked(snapshot) => {
-                ResolvedServer::open(&snapshot.base().fields().server, owner)?;
-                *snapshot
-            }
-            Acquisition::ClickHouse(input) => {
-                let (base, workload, observations) = input.into_parts();
-                ResolvedServer::open(&base.fields().server, owner)?;
-                clickhouse::assemble_scan(base, workload, observations)?
-            }
+            Acquisition::Checked(snapshot) => *snapshot,
+            Acquisition::ClickHouse(input) => Snapshot::try_from(*input)?,
         };
         let draft = snapshot.into_draft()?;
         ResolvedSnapshot::open(&draft, roster, owner)?;

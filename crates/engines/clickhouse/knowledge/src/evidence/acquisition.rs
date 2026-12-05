@@ -48,6 +48,10 @@ impl ClickHouseAcquisition {
         Ok(Self { base, workload, observations })
     }
 
+    pub fn base(&self) -> &SnapshotBase {
+        &self.base
+    }
+
     pub fn into_parts(self) -> (SnapshotBase, Option<CapturedWorkload>, Vec<ClickHouseObservation>) {
         (self.base, self.workload, self.observations)
     }
