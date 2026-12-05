@@ -217,6 +217,16 @@ impl SharedResourceIdentity {
     pub fn is_valid(&self) -> bool {
         self.namespace.is_valid() && self.native.is_valid()
     }
+
+    /// Stable native resource key used in collection receipts and checkpoints.
+    pub fn telemetry_id(&self) -> crate::Result<String> {
+        if !self.is_valid() {
+            return Err(crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()));
+        }
+        let bytes = serde_json::to_vec(&("shared-resource-v1", self))
+            .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))?;
+        Ok(crate::plan::digest(&bytes))
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]

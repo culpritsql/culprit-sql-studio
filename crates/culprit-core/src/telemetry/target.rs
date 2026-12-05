@@ -1,48 +1,9 @@
 //! The subject of a collection is independent of the connection used to reach it.
-use super::{NativeIdentity, digest};
 use crate::telemetry::DatabaseIdentityExt;
 use crate::{DatabaseIdentity, EngineId, Result};
+pub use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum SharedResourceKind {
-    Instance,
-    Pool,
-    Cluster,
-    Node,
-}
-
-/// The adapter supplies both the resource's native identity and its namespace. A pool name, node number,
-/// or process-local identifier alone cannot establish identity across unrelated servers or clusters.
-/// Resource incarnation belongs here; counter resets and process/session lifetimes remain measurement evidence.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct SharedResourceIdentity {
-    pub engine: EngineId,
-    pub kind: SharedResourceKind,
-    pub namespace: NativeIdentity,
-    pub native: NativeIdentity,
-}
-
-impl SharedResourceIdentity {
-    pub fn is_valid(&self) -> bool {
-        self.namespace.is_valid() && self.native.is_valid()
-    }
-
-    pub fn telemetry_id(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
-        }
-        let encoded = serde_json::to_vec(&("shared-resource-v1", self))
-            .map_err(|_| crate::locate_error!(super::CollectionStop::InvalidPage.error()))?;
-        Ok(digest(&encoded))
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "scope", content = "identity", rename_all = "kebab-case")]
@@ -154,6 +115,7 @@ impl From<DatabaseIdentity> for CollectionTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::telemetry::NativeIdentity;
 
     fn resource(kind: SharedResourceKind, namespace: &str) -> SharedResourceIdentity {
         SharedResourceIdentity {

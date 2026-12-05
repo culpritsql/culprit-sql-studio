@@ -5,51 +5,15 @@ use culprit_protocol as protocol;
 use crate::{
     Result,
     telemetry::{
-        CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext,
-        SharedResourceIdentity, SharedResourceKind, SourcePartition,
+        CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition,
     },
 };
-
-use culprit_model::identity::{SharedResourceIdentity as PortableResource, SharedResourceKind as ResourceKind};
-
-impl From<SharedResourceIdentity> for PortableResource {
-    fn from(value: SharedResourceIdentity) -> Self {
-        Self { engine: value.engine, kind: value.kind.into(), namespace: value.namespace, native: value.native }
-    }
-}
-
-impl From<SharedResourceKind> for ResourceKind {
-    fn from(value: SharedResourceKind) -> Self {
-        match value {
-            SharedResourceKind::Instance => Self::Instance,
-            SharedResourceKind::Pool => Self::Pool,
-            SharedResourceKind::Cluster => Self::Cluster,
-            SharedResourceKind::Node => Self::Node,
-        }
-    }
-}
-
-impl From<PortableResource> for SharedResourceIdentity {
-    fn from(value: PortableResource) -> Self {
-        Self {
-            engine: value.engine,
-            kind: match value.kind {
-                ResourceKind::Instance => SharedResourceKind::Instance,
-                ResourceKind::Pool => SharedResourceKind::Pool,
-                ResourceKind::Cluster => SharedResourceKind::Cluster,
-                ResourceKind::Node => SharedResourceKind::Node,
-            },
-            namespace: value.namespace,
-            native: value.native,
-        }
-    }
-}
 
 impl From<CollectionSubject> for protocol::CollectionSubject {
     fn from(value: CollectionSubject) -> Self {
         match value {
             CollectionSubject::Database => Self::Database,
-            CollectionSubject::Shared { resource } => Self::Shared { resource: resource.into() },
+            CollectionSubject::Shared { resource } => Self::Shared { resource },
             CollectionSubject::ConfiguredConnection { connection } => Self::ConfiguredConnection { connection },
         }
     }
@@ -59,7 +23,7 @@ impl From<CollectionTarget> for protocol::CollectionTarget {
     fn from(value: CollectionTarget) -> Self {
         match value {
             CollectionTarget::Database(database) => Self::Database(database),
-            CollectionTarget::Shared(resource) => Self::Shared(resource.into()),
+            CollectionTarget::Shared(resource) => Self::Shared(resource),
             CollectionTarget::ConfiguredConnection(connection) => Self::ConfiguredConnection(connection),
         }
     }
@@ -69,9 +33,7 @@ impl From<SourcePartition> for protocol::SourcePartition {
     fn from(value: SourcePartition) -> Self {
         match value {
             SourcePartition::Target => Self::Target,
-            SourcePartition::InstanceLocal { member, epoch } => {
-                Self::InstanceLocal { member: member.map(Into::into), epoch }
-            }
+            SourcePartition::InstanceLocal { member, epoch } => Self::InstanceLocal { member, epoch },
         }
     }
 }

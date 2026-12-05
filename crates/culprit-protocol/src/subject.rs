@@ -106,9 +106,7 @@ impl CollectionTarget {
         }
         match self {
             Self::Database(database) => scoped_id("database-resource-v1", database, "", &()),
-            Self::Shared(resource) => serde_json::to_vec(&("shared-resource-v1", resource))
-                .map(|wire| culprit_model::plan::digest(&wire))
-                .map_err(|_| invalid_page()),
+            Self::Shared(resource) => resource.telemetry_id(),
             Self::ConfiguredConnection(connection) => Ok(connection.id.clone()),
         }
     }
