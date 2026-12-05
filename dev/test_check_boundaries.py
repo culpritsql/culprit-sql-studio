@@ -909,8 +909,10 @@ class FinalArchitectureTests(unittest.TestCase):
     def test_reader_refuses_target_specific_feature_activation(self):
         workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
         cloud = "culprit-store-adx"
-        target = workspace.packages["culprit-warehouse"].setdefault("target", {}).setdefault('cfg(windows)', {})
-        target["build-dependencies"] = {cloud: {"optional": True, "default-features": False, "features": ["write"]}}
+        target = workspace.packages["culprit-workspace"].setdefault("target", {}).setdefault('cfg(windows)', {})
+        target.setdefault("build-dependencies", {})[cloud] = {
+            "optional": True, "default-features": False, "features": ["write"],
+        }
         with self.assertRaisesRegex(AssertionError, r"writer features .*culprit-store-adx"):
             workspace.assert_reader(("warehouse-adx", "evidence-azure"))
 
