@@ -1,6 +1,7 @@
 //! Source-owned prerequisite references used to inherit a local capture binding.
-use crate::{ReferenceCoverage, RetainedRecord};
-use culprit_model::CaptureIdentity;
+use crate::{CaptureFileDomain, CollectionReadFields, ReferenceCoverage, RetainedRecord, TelemetryStream};
+use async_trait::async_trait;
+use culprit_model::{CaptureIdentity, Result};
 
 pub trait CapturePrerequisites {
     fn visit_capture_prerequisites(&self, visit: &mut dyn FnMut(&CaptureIdentity));
@@ -15,4 +16,33 @@ pub trait RecordReferences<Row> {
 pub trait CaptureReferences<Row: RetainedRecord>: RecordReferences<Row> + Default {
     fn accepts_page(&self, rows: &[Row]) -> bool;
     fn coverage(&self, complete: bool, source: Option<&Row::Source>) -> ReferenceCoverage;
+}
+
+/// The row writer retains the source's native types and chooses only its declared source streams.
+pub trait CaptureReadDomain:
+    CaptureFileDomain<
+        Request: Send + 'static,
+        Investigation: Send + 'static,
+        Description: Send + 'static,
+        Row: Send + 'static,
+        ReadMetrics: Send + 'static,
+        Completion: Send + 'static,
+    > + 'static
+{
+    type References: CaptureReferences<Self::Row> + Send + 'static;
+
+    fn source_streams(request: &Self::Request) -> &'static [TelemetryStream];
+    fn completion_verified(completion: &Self::Completion) -> bool;
+}
+
+/// Reads on the same admitted session. File framing and scheduling stay outside the source.
+#[async_trait]
+pub trait CaptureSource<D: CaptureReadDomain>: Send {
+    async fn describe(&mut self) -> Result<D::Description>;
+    async fn read_page(
+        &mut self,
+        stream: TelemetryStream,
+        cursor: Option<&str>,
+    ) -> Result<CollectionReadFields<D::Row, String>>;
+    async fn finish(&mut self) -> Result<D::Completion>;
 }

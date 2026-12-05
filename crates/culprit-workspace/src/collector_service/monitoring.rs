@@ -366,7 +366,7 @@ pub(super) struct EnrolledBackend<'a> {
     followup_budgets: &'a BTreeMap<CollectionKey, CollectionBudget>,
 }
 #[async_trait::async_trait]
-impl FleetBackend for EnrolledBackend<'_> {
+impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
     fn validate_target(&self, connection: &str) -> Result<()> {
         if self.file_feeds.file_only(connection) {
             return self.workspace.store.get(connection).map(|_| ());
@@ -425,7 +425,7 @@ impl FleetBackend for EnrolledBackend<'_> {
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         mut admission: FleetSourceAdmission,
-    ) -> FleetCaptureOutcome {
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         if let Some(outcome) =
             self.file_feeds.capture(self.workspace, connection, &request, outbox, cancellation, &admission).await
         {

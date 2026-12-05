@@ -40,9 +40,9 @@ pub(super) struct PreparedInvestigation {
 }
 
 struct EvidencePlanner<'a> {
-    backend: &'a dyn FleetBackend,
+    backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
     journal: &'a FleetJournal,
-    recovery: Option<&'a dyn RecoveryStore>,
+    recovery: Option<&'a dyn RecoveryStore<NativeRange>>,
     cancellation: &'a CollectionCancellation,
     population_frames: BTreeMap<String, DiagnosticInput>,
     execution_owners: BTreeMap<String, SourceReadExecutionScope>,
@@ -70,10 +70,10 @@ impl EpisodeQuestion<'_> {
 }
 
 pub(super) async fn prepare(
-    backend: &dyn FleetBackend,
+    backend: &dyn FleetBackend<BuiltinCaptureFiles>,
     journal: &FleetJournal,
     outbox: &mut Outbox,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     targets: &[FleetTarget],
     bindings: &RouteBindings,
     cancellation: &CollectionCancellation,
@@ -108,10 +108,10 @@ pub(super) async fn prepare(
 }
 
 async fn bounded(
-    backend: &dyn FleetBackend,
+    backend: &dyn FleetBackend<BuiltinCaptureFiles>,
     journal: &FleetJournal,
     outbox: &mut Outbox,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     targets: &[FleetTarget],
     bindings: &RouteBindings,
     cancellation: &CollectionCancellation,
@@ -308,7 +308,7 @@ fn route_key(target: &FleetTarget, selector: &RecipeSelector) -> Result<(String,
 }
 
 fn select_route(
-    backend: &dyn FleetBackend,
+    backend: &dyn FleetBackend<BuiltinCaptureFiles>,
     target: &FleetTarget,
     revision: &str,
     selector: &RecipeSelector,

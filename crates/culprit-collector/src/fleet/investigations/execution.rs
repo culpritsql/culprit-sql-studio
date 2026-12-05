@@ -27,10 +27,10 @@ enum Revalidation {
 impl Investigations {
     pub async fn execute(
         &self,
-        backend: &dyn FleetBackend,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
         admitted: &AdmittedBackend<'_>,
         journal: &FleetJournal,
-        storage: &mut CaptureStorage<'_>,
+        storage: &mut CaptureStorage<'_, NativeRange>,
         job: &FocusedJob,
         cancellation: &CollectionCancellation,
     ) -> Result<WorkResult> {
@@ -205,8 +205,8 @@ impl Investigations {
 
     async fn revalidate(
         &self,
-        backend: &dyn FleetBackend,
-        storage: &mut CaptureStorage<'_>,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        storage: &mut CaptureStorage<'_, NativeRange>,
         job: &FocusedJob,
         intent: &DiagnosticInvestigationIntent,
         cancellation: &CollectionCancellation,

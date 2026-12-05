@@ -10,7 +10,7 @@ struct Backend {
     calls: AtomicU32,
 }
 #[async_trait::async_trait]
-impl FleetBackend for Backend {
+impl FleetBackend<BuiltinCaptureFiles> for Backend {
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }
@@ -29,7 +29,7 @@ impl FleetBackend for Backend {
         _: &mut Outbox,
         _: &CollectionCancellation,
         _: FleetSourceAdmission,
-    ) -> FleetCaptureOutcome {
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let result = if self.manifest_unconfirmed {
             Ok(CollectionManifest {

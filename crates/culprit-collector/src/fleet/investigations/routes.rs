@@ -102,7 +102,7 @@ impl RouteBinding {
 
     pub fn budget(
         &self,
-        backend: &dyn super::super::FleetBackend,
+        backend: &dyn super::super::FleetBackend<BuiltinCaptureFiles>,
         target: &FleetTarget,
     ) -> Result<Option<CollectionBudget>> {
         let schedule = target.schedules.iter().find(|schedule| {

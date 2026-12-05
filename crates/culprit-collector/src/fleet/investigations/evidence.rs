@@ -10,7 +10,7 @@ pub(super) async fn resolve_optional_evidence(
     outbox: &mut Outbox,
     connection: &str,
     reference: &DiagnosticEvidenceRef,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
     match resolve_evidence(outbox, connection, reference, recovery, cancellation).await {
@@ -38,11 +38,11 @@ pub(super) enum ExecutionAdmissionStatus {
 /// Resolve native-cost evidence only for measured authority. Built-in safety is revalidated by the selected
 /// trusted source registration, with the same authenticated parent/focus and native capture guards.
 pub(super) async fn verify_execution_admission(
-    backend: &dyn crate::fleet::FleetBackend,
+    backend: &dyn crate::fleet::FleetBackend<BuiltinCaptureFiles>,
     outbox: &mut Outbox,
     connection: &str,
     admission: &RecipeExecutionAdmission,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<ExecutionAdmissionStatus> {
     if cancellation.is_cancelled() || !admission.is_valid() {

@@ -11,6 +11,7 @@ use culprit_collector::{
     fleet::{FleetCaptureOutcome, FleetSourceAdmission},
     outbox::Outbox,
 };
+use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::{EngineId, NativeLogLimits, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
@@ -208,7 +209,7 @@ impl Assignments {
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         admission: &FleetSourceAdmission,
-    ) -> Option<FleetCaptureOutcome> {
+    ) -> Option<FleetCaptureOutcome<BuiltinCaptureFiles>> {
         if self.feeds.is_empty() || admission.investigation.is_some() || admission.profile.is_some() {
             return None;
         }

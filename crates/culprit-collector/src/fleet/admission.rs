@@ -13,7 +13,7 @@ use std::sync::{
 use tokio::time::Instant;
 
 pub(super) struct AdmittedBackend<'a> {
-    backend: &'a dyn FleetBackend,
+    backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
     admitted_at: Instant,
     start_before: Instant,
     dispatched: AtomicBool,
@@ -25,7 +25,7 @@ struct AdmittedCapture {
     attempt: Option<DiagnosticAttemptReceipt>,
 }
 impl<'a> AdmittedBackend<'a> {
-    pub fn new(backend: &'a dyn FleetBackend, admitted_at: Instant) -> Self {
+    pub fn new(backend: &'a dyn FleetBackend<BuiltinCaptureFiles>, admitted_at: Instant) -> Self {
         Self {
             backend,
             admitted_at,

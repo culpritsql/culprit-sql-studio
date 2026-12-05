@@ -14,7 +14,7 @@ fn backfill_job(inventory: &FleetInventory) -> Job {
     scheduler.finish(Duration::ZERO, scheduler::Outcome::Complete).unwrap();
     periodic_job(scheduler.take(Duration::from_secs(60)).unwrap().unwrap())
 }
-fn prepared_interval(root: &std::path::Path, backend: &Backend, contract: Contract) -> PreparedRange {
+fn prepared_interval(root: &std::path::Path, backend: &Backend, contract: Contract) -> PreparedRange<NativeRange> {
     let capture = CaptureIdentity {
         observation_id: "remote-history".into(),
         revision: Some(CaptureRevision {
@@ -66,7 +66,7 @@ fn prepared_interval(root: &std::path::Path, backend: &Backend, contract: Contra
     let range_id = digest(&serde_json::to_vec(&(&contract, &capture)).unwrap());
     PreparedRange {
         manifest: Arc::new(RangeManifest {
-            capture_manifest_sha256: culprit_core::telemetry::digest(b"fixture-manifest"),
+            capture_manifest_sha256: culprit_model::plan::digest(b"fixture-manifest"),
             investigation: None,
             contract,
             range_id,

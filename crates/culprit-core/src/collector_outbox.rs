@@ -1,11 +1,12 @@
 //! The native selection supplies its existing prerequisite captures to the outbox.
+use crate::telemetry::{BuiltinCaptureFiles, CollectionRead, CollectionRequest, SourceCompletion, TelemetrySource};
 use crate::telemetry::{
     CollectionDescription, CollectionSelection, DiagnosticFocus, ObservationReferences, TelemetryRecord,
 };
-use culprit_model::CaptureIdentity;
+use culprit_model::{CaptureIdentity, Result};
 use culprit_protocol::{
-    PagePrerequisite, ReferenceCoverage,
-    collector_outbox::{CapturePrerequisites, CaptureReferences, RecordReferences},
+    PagePrerequisite, ReferenceCoverage, TelemetryStream,
+    collector_outbox::{CapturePrerequisites, CaptureReadDomain, CaptureReferences, CaptureSource, RecordReferences},
 };
 
 impl CapturePrerequisites for CollectionSelection {
@@ -42,5 +43,32 @@ impl CaptureReferences<TelemetryRecord> for ObservationReferences {
 
     fn coverage(&self, complete: bool, source: Option<&CollectionDescription>) -> ReferenceCoverage {
         ObservationReferences::coverage(self, complete, source)
+    }
+}
+
+impl CaptureReadDomain for BuiltinCaptureFiles {
+    type References = ObservationReferences;
+
+    fn source_streams(request: &CollectionRequest) -> &'static [TelemetryStream] {
+        request.collection().source_streams()
+    }
+
+    fn completion_verified(completion: &SourceCompletion) -> bool {
+        completion.is_verified()
+    }
+}
+
+#[async_trait::async_trait]
+impl CaptureSource<BuiltinCaptureFiles> for dyn TelemetrySource + '_ {
+    async fn describe(&mut self) -> Result<CollectionDescription> {
+        TelemetrySource::describe(self).await
+    }
+
+    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
+        TelemetrySource::read_page(self, stream, cursor).await
+    }
+
+    async fn finish(&mut self) -> Result<SourceCompletion> {
+        TelemetrySource::finish(self).await
     }
 }

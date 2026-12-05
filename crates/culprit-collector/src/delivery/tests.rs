@@ -342,9 +342,13 @@ async fn a_staged_payload_lost_before_commit_cannot_advance_the_recovery_checkpo
 
 #[test]
 fn expected_native_receipt_identity_and_representation_must_match_the_actual_stream() {
-    let root = tempfile::tempdir().unwrap();
-    let prepared = prepared(root.path(), 1);
-    let original = prepared.manifest().clone();
+    use culprit_evidence::analytical::{
+        catalog::PhysicalCatalog,
+        test_support::{FixtureRecovery, JsonProjection},
+    };
+
+    let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+    let original = FixtureRecovery::new("file:warehouse", &catalog).unwrap().manifest;
     let mut changed = original.clone();
     changed.batches[0].rows[0].native_key =
         NativeRecordIdentity::Operational { source: "other-source".into(), key: "other-key".into() };

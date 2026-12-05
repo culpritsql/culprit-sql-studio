@@ -1,32 +1,7 @@
 //! Standard enrollment is policy; only a selected registration and authenticated native evidence grant admission.
 use super::*;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-pub enum MonitoringPolicy {
-    Explicit,
-    Standard {
-        #[serde(default)]
-        budget: CollectionBudget,
-    },
-}
-impl Default for MonitoringPolicy {
-    fn default() -> Self {
-        Self::Standard { budget: CollectionBudget::default() }
-    }
-}
-impl MonitoringPolicy {
-    pub fn validate(&self, inventory: &FleetInventory, shard: &str) -> Result<()> {
-        match self {
-            Self::Explicit => inventory.validate(shard),
-            Self::Standard { budget } => {
-                budget.validate()?;
-                inventory.validate_assignments(shard)
-            }
-        }
-    }
-}
+pub use culprit_protocol::collector_fleet::MonitoringPolicy;
 
 pub use culprit_protocol::{
     MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, MonitoringScheduleSummary,

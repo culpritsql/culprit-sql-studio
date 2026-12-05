@@ -318,7 +318,7 @@ async fn alternate_writer_callers_share_request_validation_before_creating_initi
         budget: intent.budget.clone(),
     };
     let output = root.path().join("capture");
-    let error = ObservationWriter::create(
+    let error = ObservationWriter::<BuiltinCaptureFiles>::create(
         crate::capture::test_capture_admission(),
         output.clone(),
         unrelated,

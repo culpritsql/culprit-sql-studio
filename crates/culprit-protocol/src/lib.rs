@@ -26,6 +26,8 @@ mod warehouse_artifact;
 mod warehouse_fleet;
 mod warehouse_window;
 
+pub mod collector_fleet;
+
 pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
 pub use archive_metrics::{
     CollectedEvidenceMetrics, DecodedProjection, EvidenceGap, EvidenceGapReason, MAX_DERIVED_OUTPUT_BYTES,

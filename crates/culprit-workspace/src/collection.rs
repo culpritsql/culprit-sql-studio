@@ -1,4 +1,5 @@
 //! Workspace authentication composes with the source-independent capture controller.
+use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::{RecipeExecutionAdmission, SourceProfileAdmission};
 mod overhead;
 mod qualification;
@@ -280,7 +281,7 @@ impl Workspace {
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         admitted: &FleetSourceAdmission,
-    ) -> FleetCaptureOutcome {
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         if let Err(error) = admitted.window.check_start() {
             return FleetCaptureOutcome {
                 result: Err(error),
@@ -298,7 +299,7 @@ impl Workspace {
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         admitted: Option<&FleetSourceAdmission>,
-    ) -> FleetCaptureOutcome {
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         use culprit_core::telemetry::SourceWorkState;
         let mut source_work = SourceWorkState::NotStarted;
         let mut attempt = None;

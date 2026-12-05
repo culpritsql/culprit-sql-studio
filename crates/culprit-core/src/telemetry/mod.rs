@@ -379,29 +379,10 @@ impl CollectionRequest {
 }
 
 fn history_bounds(from: &str, until: &str) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    bounded_history_bounds(from, until, MAX_HISTORY_WINDOW_SECONDS, || {
+    culprit_protocol::collector_fleet::bounded_history_bounds(from, until, MAX_HISTORY_WINDOW_SECONDS, || {
         Error::invalid(t!("collection.invalid_interval"))
     })
 }
-fn bounded_history_bounds(
-    from: &str,
-    until: &str,
-    maximum_seconds: u32,
-    invalid: fn() -> Error,
-) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    let parse = |value: &str| {
-        if value.len() > 64 {
-            return Err(invalid());
-        }
-        DateTime::parse_from_rfc3339(value).map(|time| time.with_timezone(&Utc)).map_err(|_| invalid())
-    };
-    let (from, until) = (parse(from)?, parse(until)?);
-    if from >= until || until - from > chrono::Duration::seconds(i64::from(maximum_seconds)) {
-        return Err(invalid());
-    }
-    Ok((from, until))
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "stream", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
