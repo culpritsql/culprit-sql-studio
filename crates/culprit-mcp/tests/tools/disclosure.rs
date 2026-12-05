@@ -116,6 +116,77 @@ fn assert_no_literals(response: &Value) {
     }
 }
 
+struct UnboundFix;
+
+impl culprit_core::Check for UnboundFix {
+    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
+        culprit_core::CheckInfo {
+            id: culprit_core::CheckId::parse("test.unbound-fix").unwrap(),
+            title: "Test fix".into(),
+            category: culprit_core::Category::Configuration,
+            engines: vec![culprit_core::engine_ids::SQLITE],
+            requires: vec![],
+            description: String::new(),
+        }
+    }
+
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _: culprit_core::EngineAccess,
+        _: culprit_core::CheckPlans<'_>,
+    ) -> Vec<culprit_core::Finding> {
+        use culprit_core::analysis::support::{finding, subject};
+        let mut finding = finding(
+            "test.unbound-fix",
+            "orders",
+            culprit_core::Category::Configuration,
+            subject(culprit_core::SubjectKind::Database, "orders"),
+        );
+        finding.fix = Some(culprit_core::Fix {
+            summary: "Review the statement".into(),
+            sql: Some("SELECT $label$fixture_literal$label$".into()),
+            cost: None,
+        });
+        vec![finding]
+    }
+}
+
+#[tokio::test]
+async fn stats_export_withholds_fix_sql_without_an_owner_grammar() {
+    let f = fixture_configured("unbound-fix", None, |ws| ws.with_check(Arc::new(UnboundFix)));
+    let name = "local-orders";
+    f.ws.add_connection(NewConnection {
+        name: name.into(),
+        input: "orders.db".into(),
+        engine: Some(culprit_core::engine_ids::SQLITE),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sqlite-demo.json");
+    let report = f.ws.analyze_file(&fixture).unwrap();
+    let finding = report.findings.iter().find(|f| f.check == "test.unbound-fix").unwrap();
+    assert!(finding.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("fixture_literal"));
+    reports::save_for_connection(&f.ws, name, &report).unwrap();
+    f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
+    let server = server(&f, Options::default());
+    let mut args = json!({"connection": name, "finding_id": finding.id.as_str(), "redact": true});
+
+    let redacted = success(&server, "export_finding", args.clone()).await;
+    assert_eq!(redacted["redacted"], true);
+    let markdown = redacted["markdown"].as_str().unwrap();
+    assert!(markdown.starts_with("## "));
+    assert!(!markdown.contains("fixture_literal"));
+    assert!(!markdown.contains("SELECT $label$"));
+
+    f.ws.set_agent_access(name, AgentAccess::Query).unwrap();
+    args["redact"] = json!(false);
+    let original = success(&server, "export_finding", args).await;
+    assert_eq!(original["redacted"], false);
+    assert!(original["markdown"].as_str().unwrap().contains("SELECT $label$fixture_literal$label$"));
+}
+
 #[tokio::test]
 async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let f = disclosure_fixture("query-disclosure", None);

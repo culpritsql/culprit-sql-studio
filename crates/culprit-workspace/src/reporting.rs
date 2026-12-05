@@ -282,7 +282,8 @@ impl Reports<'_> {
         path: &std::path::Path,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let input = reports::load_selection_input(path, self.roster)?;
+        let mut input = reports::load_selection_input(path, self.roster)?;
+        input.detach_redaction_tokens();
         self.select_from_input(path, input, select)
     }
 
@@ -579,11 +580,10 @@ pub(crate) mod comparison_read_test {
 }
 
 pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &[Arc<dyn Check>]) -> Result<Report> {
-    let input = reports::load_analysis_input_in(path, Some(roster))?;
+    let mut input = reports::load_analysis_input_in(path, Some(roster))?;
     input.validate_retained_binding()?;
-    let (mut input, engine) = rebase_input(path, input, roster)?;
-    // Detached files carry no proof that their tokens were minted in this workspace.
-    crate::redaction_ingress::detach_snapshot(&mut input.snapshot);
+    input.detach_redaction_tokens();
+    let (input, engine) = rebase_input(path, input, roster)?;
     analysis::admitted(input, checks, roster, engine)
 }
 

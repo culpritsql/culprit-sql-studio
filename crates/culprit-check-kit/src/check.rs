@@ -293,7 +293,7 @@ fn score(basis: ScoreBasis, severity: Severity) -> Result<f64> {
             Severity::Low => 8.0,
         },
         ScoreBasis::DatabaseTimeShare(share) if share.is_finite() => share.clamp(0.0, 1.0).sqrt() * 100.0,
-        ScoreBasis::Explicit(score) if score.is_finite() => score.clamp(0.0, 100.0),
+        ScoreBasis::Explicit(score) if score.is_finite() => score,
         _ => return Err(EngineRefusal::InvalidSource.into()),
     };
     Ok(score)
@@ -324,7 +324,9 @@ mod tests {
         for value in [-12.0, 0.0, 124.5] {
             assert_eq!(score(ScoreBasis::Explicit(value), Severity::High).unwrap(), value);
         }
-        assert!(score(ScoreBasis::Explicit(f64::INFINITY), Severity::High).is_err());
+        for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert!(score(ScoreBasis::Explicit(value), Severity::High).is_err());
+        }
     }
 
     #[test]
