@@ -3267,25 +3267,36 @@ CAPTURE_TYPE_OWNERS = {
     "IntervalDiscoveryPage": "culprit-protocol",
     "CollectionTarget": "culprit-protocol",
     "CollectionSubject": "culprit-protocol",
+    "MssqlReplicationScope": "engines/mssql/knowledge",
+    "MssqlHyperscaleReplica": "engines/mssql/knowledge",
 }
-CAPTURE_DECLARATION = re.compile(r"\b(struct|enum|type|union)\s+(?:r#)?(" + "|".join(CAPTURE_TYPE_OWNERS) + r")\b")
+MYSQL_PRODUCT_TYPES = {
+    "Flavor": "engines/mysql/knowledge",
+    "GlobalVariable": "engines/mysql/knowledge",
+}
 
 
 def verify_capture_type_ownership(root, rust):
     crates = root / "crates"
+    verify_type_declarations(root, rust, crates, CAPTURE_TYPE_OWNERS)
+    verify_type_declarations(root, rust, crates / "engines/mysql", MYSQL_PRODUCT_TYPES)
+
+
+def verify_type_declarations(root, rust, scope, owners):
+    pattern = re.compile(r"\b(struct|enum|type|union)\s+(?:r#)?(" + "|".join(owners) + r")\b")
     declared = set()
-    for path, code in rust.under(crates):
-        if not CAPTURE_DECLARATION.search(code):
+    for path, code in rust.under(root / "crates"):
+        if not path.is_relative_to(scope) or not pattern.search(code):
             continue
-        for match in CAPTURE_DECLARATION.finditer(mask_tokens(code, literals=True)):
+        for match in pattern.finditer(mask_tokens(code, literals=True)):
             name = match[2]
-            owner = CAPTURE_TYPE_OWNERS[name]
-            if not path.is_relative_to(crates / owner / "src") or name in declared or match[1] not in {"struct", "enum"}:
+            owner = owners[name]
+            if not path.is_relative_to(root / "crates" / owner / "src") or name in declared or match[1] not in {"struct", "enum"}:
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             f"{name} must be declared once in {owner}"))
             declared.add(name)
-    if rust.strict and (missing := CAPTURE_TYPE_OWNERS.keys() - declared):
-        raise RuntimeError(f"missing production capture types: {', '.join(sorted(missing))}")
+    if rust.strict and (missing := owners.keys() - declared):
+        raise RuntimeError(f"missing production declarations: {', '.join(sorted(missing))}")
 
 
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
