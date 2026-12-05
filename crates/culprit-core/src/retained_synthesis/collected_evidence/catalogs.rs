@@ -96,9 +96,7 @@ impl CatalogContext {
                 }
             }
             let engine = admit()?;
-            if let Some(roster) = engine.roster() {
-                roster.admit_value(primary.source())?;
-            }
+            engine.roster().admit_value(primary.source())?;
             Ok(engine)
         })?;
         let context = Self::project_selection(primary, selection, engine)?;
@@ -110,17 +108,15 @@ impl CatalogContext {
         selection::CatalogSelection { originals: mut heads, mut issues }: selection::CatalogSelection<'_>,
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
-        if let Some(roster) = engine.roster() {
-            for (_, original) in &heads {
-                validate_rows(*original)?;
-            }
-            for (_, original) in &heads {
-                culprit_evidence::original_projection::admit_records_in(
-                    original.source(),
-                    original.records().iter().map(|row| row.row()),
-                    roster,
-                )?;
-            }
+        for (_, original) in &heads {
+            validate_rows(*original)?;
+        }
+        for (_, original) in &heads {
+            culprit_evidence::original_projection::admit_records_in(
+                original.source(),
+                original.records().iter().map(|row| row.row()),
+                engine.roster(),
+            )?;
         }
         heads.retain(|(_, original)| {
             let complete = complete(*original)

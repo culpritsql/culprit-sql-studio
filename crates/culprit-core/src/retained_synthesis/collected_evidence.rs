@@ -378,7 +378,7 @@ fn snapshot(
     let reason = crate::message!("engine.collected_analysis.not_captured");
     let mut sources = policy
         .pipeline
-        .archive_placeholder_sources(engine.admitted_owner()?)
+        .archive_placeholder_sources(engine.owner())
         .iter()
         .map(|source| {
             Ok(SourceOutcome {
@@ -413,7 +413,7 @@ fn snapshot(
     if have_plans {
         record(source_id::RETAINED_PLANS, true)?;
     }
-    let roster = engine.roster().ok_or(crate::EngineRefusal::InvalidSource)?;
+    let roster = engine.roster();
     let capabilities = policy.pipeline.required_capabilities(roster);
     let server = ServerInfo {
         engine: database.engine.clone(),

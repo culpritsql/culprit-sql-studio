@@ -178,7 +178,7 @@ fn from_report(
     }
     match report {
         DiagnosticReport::Blocking { .. } => blocking_impl(original, engine),
-        DiagnosticReport::CurrentRequestWork { .. } => current_work(original, position, engine.admitted_owner()?),
+        DiagnosticReport::CurrentRequestWork { .. } => current_work(original, position, engine.owner()),
         DiagnosticReport::OriginalObservation { .. } => {
             if let DiagnosticSignal::OriginalObservation {
                 condition: DiagnosticOriginalCondition::Provider { incident },
@@ -210,7 +210,7 @@ fn from_report(
             .observation
             .engine_scope()
             .ok_or_else(|| locate_error!(invalid()))?
-            .retained_focused_explanation(report, original, position, || engine.admitted_owner()),
+            .retained_focused_explanation(report, original, position, engine.owner()),
     }
 }
 pub fn native_rows(original: &dyn OriginalProjection<NativeProjection>) -> Result<CapturedOperationalRead> {
@@ -274,10 +274,7 @@ fn blocking_impl(
     let rows = blocking_rows(original);
     let source = original.source();
     let complete = original.is_read_complete();
-    let report = match engine.roster() {
-        Some(roster) => culprit_core::analysis::focused_blocking::explain_in_roster(source, &rows, complete, roster)?,
-        None => return Err(EngineRefusal::InvalidSource.into()),
-    };
+    let report = culprit_core::analysis::focused_blocking::explain_in_roster(source, &rows, complete, engine.roster())?;
     let actors = super::causal_actors::blocking(original, &report)?;
     let mut explanation = Explanation::words(&report.summary, &report.investigation, &report.verify);
     let mut specialized = false;
@@ -485,9 +482,7 @@ fn original_observation_impl(
     }
     let Some(header) = original.source().observation.snapshot() else { return Ok(Explanation::default()) };
     match header.dataset {
-        SnapshotDataset::Mssql(dataset) => {
-            dataset.explain_retained_observation(original, position, engine.admitted_owner()?)
-        }
+        SnapshotDataset::Mssql(dataset) => dataset.explain_retained_observation(original, position, engine.owner()),
         SnapshotDataset::Cleanup => match original
             .records()
             .get(position)
@@ -526,7 +521,7 @@ fn deadlock_observation(
         event.processes.clone(),
         event.resources.clone(),
     );
-    crate::deadlock::redact_in(&mut graph, engine.admitted_owner()?.spec());
+    crate::deadlock::redact_in(&mut graph, engine.owner().spec());
     let mut actions = Vec::new();
     for fix in &graph.fixes {
         let entry = match &fix.sql {
@@ -552,7 +547,7 @@ fn deadlock_observation(
         let query = DerivedIncidentQuery {
             causal_role: None,
             identity: None,
-            sql: DefinitionPayload::sql_with_grammar(statement, engine.admitted_owner()?.grammar()),
+            sql: DefinitionPayload::sql_with_grammar(statement, engine.owner().grammar()),
             caller: None,
             evidence: vec![reference.clone()],
         };

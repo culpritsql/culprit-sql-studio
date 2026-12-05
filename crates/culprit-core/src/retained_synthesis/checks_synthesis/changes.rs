@@ -103,7 +103,7 @@ impl<'a> ComparisonPlan<'a> {
         let DerivedChangeEvaluation::Settings { observed_after, observed_until, .. } = &comparison.evaluation else {
             return Err(locate_error!(invalid()));
         };
-        let roster = engine.roster().expect("retained access has a roster");
+        let roster = engine.roster();
         let previous = crate::retained_synthesis::collected_evidence::settings_snapshot_with(
             comparison.previous,
             comparison.before.values().cloned().collect(),
@@ -120,7 +120,7 @@ impl<'a> ComparisonPlan<'a> {
         )?;
         let database = current.identity.as_ref().map(IncidentDatabaseSelector::from_route).transpose()?;
         let mut output = Vec::new();
-        let owner = engine.admitted_owner()?;
+        let owner = engine.owner();
         let access = EngineAccess::admitted(owner);
         access.require_owner(previous.server.engine.clone())?;
         access.require_owner(current.server.engine.clone())?;

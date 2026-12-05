@@ -9,14 +9,15 @@ use culprit_model::{
 use culprit_plans::PlanReadStep;
 
 #[derive(Clone, Copy)]
-pub(crate) enum RetainedAccess<'a> {
-    Admitted { roster: &'a Roster, owner: ResolvedEngine },
+pub(crate) struct RetainedAccess<'a> {
+    roster: &'a Roster,
+    owner: ResolvedEngine,
 }
 
 impl<'a> RetainedAccess<'a> {
     pub(crate) fn resolve(roster: Option<&'a Roster>, id: EngineId) -> Result<Self> {
         let roster = roster.ok_or(EngineRefusal::InvalidSource)?;
-        Ok(Self::Admitted { roster, owner: roster.require(&id)? })
+        Ok(Self { roster, owner: roster.require(&id)? })
     }
 
     pub(crate) fn bind(roster: &'a Roster, owner: ResolvedEngine, id: EngineId) -> Result<Self> {
@@ -27,32 +28,25 @@ impl<'a> RetainedAccess<'a> {
     }
 
     pub(crate) fn id(self) -> EngineId {
-        let Self::Admitted { owner, .. } = self;
-        owner.id()
+        self.owner.id()
     }
 
-    pub(crate) fn owner(self) -> Option<ResolvedEngine> {
-        let Self::Admitted { owner, .. } = self;
-        Some(owner)
+    pub(crate) fn owner(self) -> ResolvedEngine {
+        self.owner
     }
 
-    pub(crate) fn admitted_owner(self) -> Result<ResolvedEngine> {
-        self.owner().ok_or_else(|| EngineRefusal::InvalidSource.into())
-    }
-
-    pub(crate) fn roster(self) -> Option<&'a Roster> {
-        let Self::Admitted { roster, .. } = self;
-        Some(roster)
+    pub(crate) fn roster(self) -> &'a Roster {
+        self.roster
     }
 
     #[cfg(any(test, feature = "native-plan-codecs"))]
     pub(crate) fn require_parser(self, tag: &str) -> Result<()> {
-        let Self::Admitted { roster, owner } = self;
+        let Self { roster, owner } = self;
         RetainedPlans::new(owner, culprit_core::analysis::plan_presentation::scope(roster)).require_codec(tag)
     }
 
     pub(crate) fn detect(self, text: &str) -> Result<Option<culprit_plans::DetectedFormat>> {
-        let Self::Admitted { roster, owner } = self;
+        let Self { roster, owner } = self;
         RetainedPlans::new(owner, culprit_core::analysis::plan_presentation::scope(roster)).detect(text)
     }
 
@@ -65,7 +59,7 @@ impl<'a> RetainedAccess<'a> {
         text: &str,
         observe: impl FnMut(PlanReadStep, &'static PlanPolicy),
     ) -> Result<Option<Plan>> {
-        let Self::Admitted { roster, owner } = self;
+        let Self { roster, owner } = self;
         RetainedPlans::new(owner, culprit_core::analysis::plan_presentation::scope(roster)).parse(text, observe)
     }
 
@@ -79,7 +73,7 @@ impl<'a> RetainedAccess<'a> {
         snapshot: Snapshot,
         contributions: &Contributions,
     ) -> Result<Report> {
-        let Self::Admitted { roster, owner } = self;
+        let Self { roster, owner } = self;
         culprit_protocol::assemble_report::<RetainedReportParts, _>(
             ReportInput { snapshot, roster, owner, contributions },
             |input| builder.build(input),

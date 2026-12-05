@@ -200,7 +200,7 @@ fn explain_definition(
     }
     if let Some(plan) = &mut entry.plan {
         plan.facts_mut().constants_redacted = true;
-        let policy = engine.admitted_owner()?.plan_policy();
+        let policy = engine.owner().plan_policy();
         use culprit_plans::insights::{PlanInsights, coverage_note_in};
         let input = PlanInput::from_view(PlanView::open(plan, policy)?);
         let insights = PlanInsights {

@@ -20,33 +20,29 @@ pub(super) fn findings(
 ) -> Result<FindingProjection> {
     let key = original.original().key()?;
     let mut redacted = Vec::new();
-    let analyses = match engine {
-        RetainedAccess::Admitted { roster, owner } => {
-            crate::retained_synthesis::collected_evidence::analyze_original_for_findings(
-                original,
-                &key,
-                pipeline,
-                catalogs,
-                roster,
-                &mut |report| {
-                    let snapshot = ResolvedSnapshot::open(&report.snapshot, roster, owner)?;
-                    redacted.push(
-                        report
-                            .findings
-                            .iter()
-                            .map(|finding| crate::redact::redact_finding_in(finding, &snapshot))
-                            .collect::<Result<Vec<_>>>()?,
-                    );
-                    Ok(())
-                },
-            )?
-        }
-    };
+    let analyses = crate::retained_synthesis::collected_evidence::analyze_original_for_findings(
+        original,
+        &key,
+        pipeline,
+        catalogs,
+        engine.roster(),
+        &mut |report| {
+            let snapshot = ResolvedSnapshot::open(&report.snapshot, engine.roster(), engine.owner())?;
+            redacted.push(
+                report
+                    .findings
+                    .iter()
+                    .map(|finding| crate::redact::redact_finding_in(finding, &snapshot))
+                    .collect::<Result<Vec<_>>>()?,
+            );
+            Ok(())
+        },
+    )?;
     let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();
     let mut evaluations = evaluation::Evaluations::new();
     for (population, analysis) in analyses.iter().enumerate() {
-        evaluations.add(analysis, 0, catalogs.inputs(), engine.admitted_owner()?)?;
+        evaluations.add(analysis, 0, catalogs.inputs(), engine.owner())?;
         for (index, finding) in analysis.findings.iter().enumerate() {
             let refs = finding_references(original, analysis, finding)?;
             let query = finding_query(original, analysis, finding)?;
@@ -54,20 +50,14 @@ pub(super) fn findings(
                 analysis_id: description.analysis_id.clone(),
                 database: database.clone(),
                 display: description.display.clone(),
-                finding: finding.clone(),
+                finding: redacted[population][index].clone(),
                 inputs: refs,
                 query,
                 cause: None,
                 guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
             };
-            match engine.owner() {
-                Some(owner) => {
-                    derived.finding = redacted[population][index].clone();
-                    finding_rows::redact_links(&mut derived, owner.grammar());
-                    findings.admit_projected(finding, derived, budget)?;
-                }
-                None => findings.admit(finding, derived, engine.admitted_owner()?, budget)?,
-            }
+            finding_rows::redact_links(&mut derived, engine.owner().grammar());
+            findings.admit_projected(finding, derived, budget)?;
         }
     }
     Ok(FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })

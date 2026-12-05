@@ -38,15 +38,10 @@ pub(crate) fn analyze_settings_original_impl(
     if !projection.complete {
         limitations.push(limit(None, CollectedAnalysisLimit::MissingSettings));
     }
-    let mut snapshot = settings_snapshot_with(
-        original,
-        projection.settings,
-        &header.observed_until,
-        pipeline,
-        engine.roster().expect("retained access has a roster"),
-    )?;
+    let mut snapshot =
+        settings_snapshot_with(original, projection.settings, &header.observed_until, pipeline, engine.roster())?;
     let metadata = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
-    let owner = engine.admitted_owner()?;
+    let owner = engine.owner();
     if !metadata.apply_server_metadata_in(&mut snapshot.server, owner) {
         return Err(locate_error!(invalid()));
     }

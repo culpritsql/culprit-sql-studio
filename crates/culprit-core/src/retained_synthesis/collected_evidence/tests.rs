@@ -693,7 +693,7 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin();
     let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
-    let scope = RetainedAccess::Admitted { roster: &roster, owner };
+    let scope = RetainedAccess::resolve(Some(&roster), owner.id()).unwrap();
     let query_catalogs = catalogs::CatalogContext::from_originals_with(&original, &[&same], scope).unwrap();
     let mut observed = false;
     analyze_original_for_findings(&original, primary.range_id(), &pipeline, &query_catalogs, &roster, &mut |report| {

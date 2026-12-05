@@ -71,7 +71,7 @@ fn analyze_statement_counters_impl(
     culprit_core::analysis::statement_work::explain_in(
         &primary_snapshot,
         primary.is_read_complete(),
-        crate::EngineAccess::admitted(engine.admitted_owner()?),
+        crate::EngineAccess::admitted(engine.owner()),
     )?;
     let counter_only = counter_only_limitations(&primary_snapshot, primary.is_read_complete())?;
 

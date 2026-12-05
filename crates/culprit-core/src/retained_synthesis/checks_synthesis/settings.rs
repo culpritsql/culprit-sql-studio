@@ -40,7 +40,7 @@ pub(super) fn findings(
     let analysis =
         crate::retained_synthesis::collected_evidence::analyze_settings_original_impl(original, pipeline, engine)?;
     let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_settings(&analysis, 0, engine.admitted_owner()?)?;
+    evaluations.add_settings(&analysis, 0, engine.owner())?;
     let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {

@@ -74,7 +74,7 @@ impl<'a> ReplicationComparison<'a> {
                 change: event,
                 inputs: refs,
             };
-            change.redact_for_grammar(engine.admitted_owner()?.grammar());
+            change.redact_for_grammar(engine.owner().grammar());
             budget.admit(&change)?;
             output.push(change);
         }

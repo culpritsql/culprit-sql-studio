@@ -28,13 +28,9 @@ pub(super) fn project(
     access: RetainedAccess<'_>,
     budget: &mut OutputBudget,
 ) -> Result<StatementCounterProjection> {
-    let engine = access.admitted_owner()?;
+    let engine = access.owner();
     let mut evaluations = evaluation::Evaluations::new();
-    let outcome = match access {
-        RetainedAccess::Admitted { roster, .. } => {
-            analyze_statement_counters_in(primary, originals, pipeline, catalogs, roster)?
-        }
-    };
+    let outcome = analyze_statement_counters_in(primary, originals, pipeline, catalogs, access.roster())?;
     match outcome {
         StatementCounterOutcome::CounterOnly { limitations } => {
             evaluations.add_statement_counters(limitations, &[], &[], &[], engine)?;
