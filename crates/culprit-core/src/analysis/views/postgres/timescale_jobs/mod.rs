@@ -62,6 +62,7 @@ impl crate::analysis::views::jobs::NativeSchedule for TimescaleJobsSnapshot {
         maximum: usize,
         executions: JobExecutionProjection,
         engine: crate::EngineAccess,
+        _roster: &crate::Roster,
     ) -> Result<JobsReport> {
         explain_bounded(self, read_complete, maximum, executions, engine)
     }

@@ -133,12 +133,12 @@ async fn duplicate_run_identity_is_withheld_before_display_cap_and_errors_only_n
     let capture = read_case(Case::TimescaleDuplicateRun).await;
     let original = capture.verified_original().unwrap();
     let read = crate::collected_resources::jobs::from_original(&original).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
     let report = culprit_core::analysis::jobs::explain_bounded(
         &read,
         1,
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&original.source().target.engine()).unwrap(),
-        ),
+        culprit_core::EngineAccess::admitted(roster.require(&original.source().target.engine()).unwrap()),
+        &roster,
     )
     .unwrap();
     assert_eq!(report.executions.entries.len(), 1);
@@ -244,7 +244,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     assert!(culprit_core::analysis::jobs::execution_events_snapshot(&unknown).unwrap().is_empty());
     let original_scope = serde_json::to_value(unknown.jobs_fact()).unwrap();
     assert!(
-        culprit_core::analysis::jobs::explain_snapshot(&unknown, access)
+        culprit_core::analysis::jobs::explain_snapshot(&unknown, access, &roster)
             .unwrap()
             .unwrap()
             .limitations

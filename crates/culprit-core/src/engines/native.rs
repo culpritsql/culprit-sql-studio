@@ -14,6 +14,10 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
+        None
+    }
+
     /// Settings and tuning evidence that this owner can contribute to Kit.
     fn check_contributions(
         &self,

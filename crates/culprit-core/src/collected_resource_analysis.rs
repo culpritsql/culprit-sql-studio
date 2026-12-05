@@ -222,6 +222,7 @@ pub struct CollectedTuningAnalysis {
 pub struct CollectedJobsAnalysis {
     pub context: CollectedEvidenceContext,
     pub report: crate::JobsReport,
+    pub section: culprit_model::JobsSection<culprit_model::JobEntryRow>,
 }
 
 /// Each source keeps its own authenticated capture, clocks, read work and warehouse gaps.

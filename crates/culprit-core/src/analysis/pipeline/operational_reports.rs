@@ -83,20 +83,12 @@ impl ReportPreparation<'_> {
         );
     }
 
-    fn jobs(&mut self) {
-        if self.accepts::<Option<Box<crate::JobsReport>>>() {
-            let (report, section) = super::jobs::explain(self.snapshot, self.access);
-            self.reports.jobs = report;
-            self.reports.job_section = section;
-        }
-    }
-
     fn statement_work(&mut self) {
         self.project(|reports| &mut reports.statement_work, super::statement_work::explain);
     }
 }
 
-fn common_steps<'a>() -> [PreparationStep<fn(&mut ReportPreparation<'a>)>; 11] {
+fn common_steps<'a>() -> [PreparationStep<fn(&mut ReportPreparation<'a>)>; 10] {
     [
         PreparationStep::new(2, ReportPreparation::native_failures),
         PreparationStep::new(9, ReportPreparation::source_acquisitions),
@@ -107,7 +99,6 @@ fn common_steps<'a>() -> [PreparationStep<fn(&mut ReportPreparation<'a>)>; 11] {
         PreparationStep::new(15, ReportPreparation::replication),
         PreparationStep::new(16, ReportPreparation::connection_outcomes),
         PreparationStep::new(17, ReportPreparation::configured_log_rates),
-        PreparationStep::new(34, ReportPreparation::jobs),
         PreparationStep::new(35, ReportPreparation::statement_work),
     ]
 }

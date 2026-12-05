@@ -30,6 +30,18 @@ pub const HISTORY: &str = "mssql-agent-job-history";
 /// Includes the Agent session and service observations. Job activity is carried on the job row.
 pub const CONTEXT: &str = "mssql-agent-context";
 pub const SOURCES: [&str; 4] = [JOBS, STEPS, HISTORY, CONTEXT];
+pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_kit::sections::JobsDecl::new(
+    ID,
+    &SOURCES,
+    culprit_model::catalog_key!("view.mssql_agent_jobs.title"),
+    &[
+        "view.mssql_agent_jobs.field.enabled",
+        "view.mssql_agent_jobs.field.observed_at",
+        "view.mssql_agent_jobs.field.outcome",
+        "view.mssql_agent_jobs.field.duration",
+        "view.mssql_agent_jobs.field.retries",
+    ],
+);
 pub const MAX_ROWS: u32 = 1024;
 pub const SCAN: ScanPolicy = ScanPolicy::OptIn;
 

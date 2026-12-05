@@ -1,9 +1,91 @@
 //! A section's publication policy is applied once, before the value reaches any front door.
 
 use culprit_model::{
-    Coverage, GenericSection, JobRow, JobsSection, LocalizedText, SectionBody, SectionHeader, SectionProvenance,
-    SectionReason, SectionSource, SectionStatus, SourceId, SourceOutcome, SourceState, coverage::source_outcome,
+    Coverage, EngineId, EngineRefusal, GenericSection, JobRow, JobsSection, LocalizedText, Result, SectionBody,
+    SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SourceId, SourceOutcome,
+    SourceState,
+    coverage::source_outcome,
+    i18n::{CatalogKey, Message},
 };
+
+pub const JOBS_SECTION_ID: &str = "jobs";
+
+/// One native scheduler's publication policy. The owner qualifies observations before supplying rows.
+pub struct JobsDecl {
+    owner: EngineId,
+    sources: &'static [&'static str],
+    title: CatalogKey<'static>,
+    public_fields: &'static [&'static str],
+}
+
+pub struct JobsContent<Row> {
+    pub title: LocalizedText,
+    pub observed_rows: u32,
+    pub limitations: Vec<LocalizedText>,
+    pub rows: Vec<Row>,
+}
+
+impl JobsDecl {
+    pub const fn new(
+        owner: EngineId,
+        sources: &'static [&'static str],
+        title: CatalogKey<'static>,
+        public_fields: &'static [&'static str],
+    ) -> Self {
+        Self { owner, sources, title, public_fields }
+    }
+
+    pub fn owns(&self, engine: &EngineId, source: &str) -> bool {
+        &self.owner == engine && self.sources.contains(&source)
+    }
+
+    pub fn project<Row: JobRow>(
+        &self,
+        origin: SectionProvenance,
+        outcomes: &[SourceOutcome],
+        content: Option<JobsContent<Row>>,
+    ) -> Result<Option<JobsSection<Row>>> {
+        if origin.engine != self.owner || origin.database.as_ref().is_some_and(|db| db.engine != self.owner) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        let sources = self.sources.iter().map(|source| SourceId::parse(source)).collect::<Result<Vec<_>>>()?;
+        let declaration = SectionDecl { id: JOBS_SECTION_ID, sources: &sources, public_fields: self.public_fields };
+        let section = match content {
+            Some(content) => {
+                if outcomes.iter().any(|outcome| !sources.contains(&outcome.source))
+                    || content.rows.iter().any(|row| !sources.contains(row.source()))
+                {
+                    return Err(EngineRefusal::InvalidSource.into());
+                }
+                let input = declaration.header_from_outcomes(
+                    content.title,
+                    origin,
+                    outcomes,
+                    Some(content.observed_rows),
+                    content.limitations,
+                );
+                jobs(input, content.rows)
+            }
+            None => {
+                // Coverage without a native body can explain absence or refusal, but cannot supply observed rows.
+                let known: Vec<_> = outcomes
+                    .iter()
+                    .filter(|outcome| {
+                        sources.contains(&outcome.source)
+                            && matches!(
+                                outcome.state,
+                                SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable
+                            )
+                    })
+                    .cloned()
+                    .collect();
+                let title = Message::catalog(self.title, &[]).into();
+                jobs(declaration.header_from_outcomes(title, origin, &known, None, vec![]), vec![])
+            }
+        };
+        Ok((section.header.status != SectionStatus::Unknown).then_some(section))
+    }
+}
 
 pub struct SectionDecl<'a> {
     pub id: &'a str,

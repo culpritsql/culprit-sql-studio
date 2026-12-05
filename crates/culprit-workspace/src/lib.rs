@@ -1223,6 +1223,7 @@ pub fn explain_jobs(snapshot: &culprit_core::ResolvedSnapshot<'_>) -> Result<Opt
     culprit_core::analysis::jobs::explain_snapshot(
         snapshot.wire(),
         culprit_core::EngineAccess::admitted(snapshot.engine()),
+        snapshot.roster(),
     )
 }
 

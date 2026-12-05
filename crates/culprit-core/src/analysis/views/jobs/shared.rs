@@ -1,94 +1,67 @@
-//! Public Jobs projection. Original clock qualification and native reports stay at the retained reader.
+//! Public Jobs projection applies the admitted owner's publication policy to qualified rows.
 
 use std::collections::BTreeMap;
 
-use crate::{
-    EngineAccess, JobExecution, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, JobsReport,
-    SnapshotDraft as Snapshot,
+use crate::{JobExecution, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, JobsReport, ResolvedSnapshot};
+use culprit_check_kit::{
+    Contributions,
+    sections::{JOBS_SECTION_ID, JobsContent},
 };
-use culprit_check_kit::sections::{SectionDecl, jobs};
-use culprit_model::Result;
-use culprit_model::{JobEntryRow, JobState, JobsSection, LocalizedText, SectionProvenance, SourceId, UtcInstant};
+use culprit_model::{
+    Engine, EngineRefusal, JobEntryRow, JobState, JobsSection, LocalizedText, Result, SectionProvenance, UtcInstant,
+};
 
-const PUBLIC_FIELDS: &[&str] = &[
-    "view.mssql_agent_jobs.field.enabled",
-    "view.mssql_agent_jobs.field.observed_at",
-    "view.mssql_agent_jobs.field.outcome",
-    "view.mssql_agent_jobs.field.duration",
-    "view.mssql_agent_jobs.field.retries",
-    "view.mysql_events.field.type",
-    "view.mysql_events.field.observed_at",
-    "view.mysql_events.field.interval_value",
-    "view.mysql_events.field.interval_field",
-    "view.jobs.metric.observed_at",
-    "view.jobs.metric.scheduled",
-    "view.jobs.metric.total_runs",
-    "view.jobs.metric.total_successes",
-    "view.jobs.metric.total_failures",
-    "view.jobs.metric.succeeded",
-];
-
-/// Project the bounded scheduler report with the owner's declared public coverage.
-pub fn section_snapshot(
-    snapshot: &Snapshot,
-    engine: EngineAccess,
-    declared_sources: &[SourceId],
-    title: LocalizedText,
-) -> Result<Option<JobsSection<JobEntryRow>>> {
-    engine.require_owner(&snapshot.server.engine)?;
-    let report = super::explain_snapshot(snapshot, engine)?;
-    section_from_report(snapshot, declared_sources, title, report.as_ref())
-}
-
-pub(crate) fn section_from_report(
-    snapshot: &Snapshot,
-    declared_sources: &[SourceId],
-    title: LocalizedText,
+pub(crate) fn bind_contribution(
+    source: ResolvedSnapshot<'_>,
     report: Option<&JobsReport>,
-) -> Result<Option<JobsSection<JobEntryRow>>> {
-    let origin = SectionProvenance {
-        engine: snapshot.server.engine.clone(),
-        scan_id: Some(snapshot.id.clone()),
-        database: snapshot.identity.clone(),
-        taken_at: UtcInstant::parse(snapshot.taken_at.as_str())?,
+    contributions: &mut Contributions,
+) -> Result<()> {
+    let snapshot = source.wire();
+    let projected = if let Some(declaration) = crate::native_spec(source.engine()).jobs_declaration() {
+        let origin = SectionProvenance {
+            engine: source.engine().id(),
+            scan_id: Some(snapshot.id.clone()),
+            database: snapshot.identity.clone(),
+            taken_at: UtcInstant::parse(&snapshot.taken_at)?,
+        };
+        let outcomes = report.map_or(snapshot.sources.as_slice(), |report| report.sources.as_slice());
+        declaration.project(origin, outcomes, report.map(public_content))?
+    } else {
+        None
     };
-    let declaration = SectionDecl { id: "jobs", sources: declared_sources, public_fields: PUBLIC_FIELDS };
-    match report {
-        Some(report) => Ok(Some(section(declaration, origin, report))),
-        None => Ok(coverage_only(declaration, origin, title, &snapshot.sources)),
+    // The acquired native read or recorded outcome is the authority for row, namespace and clock qualification.
+    if contributions.jobs.as_ref().is_some_and(|supplied| Some(supplied) != projected.as_ref()) {
+        return Err(EngineRefusal::InvalidSource.into());
     }
+    if contributions.sections.iter().any(|section| section.header.id == JOBS_SECTION_ID) {
+        return Err(EngineRefusal::InvalidSource.into());
+    }
+    contributions.jobs = projected;
+    Ok(())
 }
 
-fn coverage_only(
-    declaration: SectionDecl<'_>,
-    origin: SectionProvenance,
-    title: LocalizedText,
-    outcomes: &[culprit_model::SourceOutcome],
-) -> Option<JobsSection<JobEntryRow>> {
-    use culprit_model::{SectionStatus, SourceState};
-    // A denied or empty read is recorded even if there is no native body. Collected rows cannot
-    // be reconstructed from their coverage alone.
-    let known: Vec<_> = outcomes
-        .iter()
-        .filter(|outcome| {
-            matches!(outcome.state, SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable)
-        })
-        .cloned()
-        .collect();
-    let input = declaration.header_from_outcomes(title, origin, &known, None, vec![]);
-    let section = jobs(input, vec![]);
-    (section.header.status != SectionStatus::Unknown).then_some(section)
+/// The authenticated archive has its own acquisition and never borrows a current scan's namespace or clock.
+pub(crate) fn retained_section(owner: Engine, report: &JobsReport) -> Result<JobsSection<JobEntryRow>> {
+    let context = &report.context;
+    let declaration = crate::native_spec(owner).jobs_declaration().ok_or(EngineRefusal::InvalidSource)?;
+    let origin = SectionProvenance {
+        engine: context.target.engine(),
+        scan_id: None,
+        database: context.target.database().cloned(),
+        taken_at: UtcInstant::parse(&context.observed_until)?,
+    };
+    declaration
+        .project(origin, &report.sources, Some(public_content(report)))?
+        .ok_or_else(|| EngineRefusal::InvalidSource.into())
 }
 
-fn section(declaration: SectionDecl<'_>, origin: SectionProvenance, report: &JobsReport) -> JobsSection<JobEntryRow> {
-    let header = declaration.header_from_outcomes(
-        LocalizedText::raw(report.title.clone()),
-        origin,
-        &report.sources,
-        Some(report.observed_rows),
-        report.limitations.iter().map(LocalizedText::raw).collect(),
-    );
-    jobs(header, report.entries.iter().map(|entry| entry.row.clone()).collect())
+fn public_content(report: &JobsReport) -> JobsContent<JobEntryRow> {
+    JobsContent {
+        title: LocalizedText::raw(report.title.clone()),
+        observed_rows: report.observed_rows,
+        limitations: report.limitations.iter().map(LocalizedText::raw).collect(),
+        rows: report.entries.iter().map(|entry| entry.row.clone()).collect(),
+    }
 }
 
 pub(super) fn place_executions(report: &mut JobsReport) -> Result<()> {
@@ -128,40 +101,4 @@ fn placement(execution: &JobExecution) -> Result<(Option<JobState>, Option<UtcIn
         JobExecutionStatus::Retry | JobExecutionStatus::Unknown => None,
     };
     Ok((state, occurred))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_model::{EngineId, SectionStatus, SourceOutcome, SourceState};
-
-    #[test]
-    fn coverage_keeps_missing_empty_and_unavailable_distinct() {
-        let source = SourceId::parse("orders jobs").unwrap();
-        let declaration =
-            || SectionDecl { id: "jobs", sources: std::slice::from_ref(&source), public_fields: PUBLIC_FIELDS };
-        let origin = || SectionProvenance {
-            engine: EngineId::from_static("test-engine"),
-            scan_id: Some("orders".into()),
-            database: None,
-            taken_at: UtcInstant::parse("2025-01-01T00:00:00Z").unwrap(),
-        };
-        let build = |outcomes: &[SourceOutcome]| {
-            coverage_only(declaration(), origin(), LocalizedText::raw(""), outcomes).map(|section| section.header)
-        };
-        assert!(build(&[]).is_none());
-        let present = SourceOutcome { source: source.clone(), state: SourceState::Collected, reason: None };
-        assert!(build(&[present]).is_none());
-        let empty =
-            build(&[SourceOutcome { source: source.clone(), state: SourceState::Empty, reason: None }]).unwrap();
-        assert_eq!((empty.status, empty.observed_rows), (SectionStatus::Empty, Some(0)));
-        let denied = build(&[SourceOutcome {
-            source: source.clone(),
-            state: SourceState::Unavailable,
-            reason: Some(LocalizedText::raw("")),
-        }])
-        .unwrap();
-        assert_eq!((denied.status, denied.observed_rows), (SectionStatus::Unavailable, None));
-        assert_eq!(denied.unavailable_reasons.len(), 1);
-    }
 }

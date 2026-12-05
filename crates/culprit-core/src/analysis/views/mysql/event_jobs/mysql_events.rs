@@ -1,19 +1,17 @@
 //! Configured events and native last starts remain independent from execution outcomes.
 use super::*;
-use culprit_model::locate_error;
 pub(crate) fn explain(
     read: &MysqlEventsSnapshot,
     read_complete: bool,
     max_entries: usize,
     executions: JobExecutionProjection,
     access: crate::EngineAccess,
+    roster: &crate::Roster,
 ) -> Result<JobsReport> {
     let typed = read.declared_read(read_complete)?;
     access.require_owner(read.context.target.engine())?;
-    // The existing Jobs entry supplies one admitted owner handle. Its profile is the only one this view may use.
-    let roster = crate::Roster::new([access.profile()], &[]).map_err(|_| locate_error!(invalid()))?;
     let limit = max_entries.min(MAX_JOB_EXECUTION_ENTRIES);
-    let entries = culprit_mysql_knowledge::jobs::project(&typed, &roster, &CollectionBudget::upper_limits(), limit)?
+    let entries = culprit_mysql_knowledge::jobs::project(&typed, roster, &CollectionBudget::upper_limits(), limit)?
         .into_iter()
         .map(|row| JobEntry { kind: JobEntryKind::State, row })
         .collect();
@@ -69,9 +67,6 @@ fn setting(setting: Option<MysqlEventSchedulerSetting>) -> String {
         Some(MysqlEventSchedulerSetting::Disabled) => "DISABLED".into(),
         _ => t!("view.mysql_events.unknown"),
     }
-}
-fn invalid() -> Error {
-    Error::invalid(t!("view.jobs.invalid"))
 }
 #[cfg(test)]
 mod tests;

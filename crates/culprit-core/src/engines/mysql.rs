@@ -120,6 +120,10 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeEngineSpec for Mysql {
+    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
+        Some(&culprit_mysql_knowledge::jobs::JOBS_SECTION)
+    }
+
     fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,

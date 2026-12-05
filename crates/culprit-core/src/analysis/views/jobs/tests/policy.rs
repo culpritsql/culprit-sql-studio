@@ -51,9 +51,20 @@ fn replace_target(snapshot: &mut crate::SnapshotDraft, change: &str) {
 fn matching_namespace_reuses_the_raw_view_without_modification_or_inferred_attribution() {
     let snapshot = snapshot();
     let raw = snapshot.jobs_fact().unwrap();
-    let expected = explain(raw, crate::analysis::test_access(&crate::engine_ids::POSTGRES)).unwrap();
+    let expected = explain(
+        raw,
+        crate::analysis::test_access(&crate::engine_ids::POSTGRES),
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     let before = serde_json::to_value(raw).unwrap();
-    let actual = explain_snapshot(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap().unwrap();
+    let actual = explain_snapshot(
+        &snapshot,
+        crate::analysis::test_engine_access(&snapshot),
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(serde_json::to_value(raw).unwrap(), before);
 }
@@ -69,8 +80,21 @@ fn valid_foreign_job_namespaces_are_rejected_without_invalidating_independent_ar
         let read = snapshot.jobs_fact().unwrap();
         assert!(read.is_valid_jobs_read(), "{change}: the original source remains individually valid");
         let before = serde_json::to_value(read).unwrap();
-        assert!(explain_snapshot(&snapshot, crate::analysis::test_engine_access(&snapshot)).is_err(), "{change}");
-        let independent = explain(read, crate::analysis::test_access(&crate::engine_ids::POSTGRES)).unwrap();
+        assert!(
+            explain_snapshot(
+                &snapshot,
+                crate::analysis::test_engine_access(&snapshot),
+                &culprit_portable_roster::builtin_roster()
+            )
+            .is_err(),
+            "{change}"
+        );
+        let independent = explain(
+            read,
+            crate::analysis::test_access(&crate::engine_ids::POSTGRES),
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         assert_eq!((independent.native_rows, independent.observed_rows), (1, 1));
         assert!(
             independent.entries[0].row.metrics.iter().any(|metric| metric.text.as_deref() == Some("9007199254740993"))
@@ -92,7 +116,13 @@ fn unknown_outer_identity_keeps_exact_independent_positives_with_explicit_namesp
             read.jobs_context().unwrap().target.snapshot_namespace_comparison(&snapshot).reason(),
             Some(&ComparisonReason::UnknownIdentity)
         );
-        let actual = explain_snapshot(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap().unwrap();
+        let actual = explain_snapshot(
+            &snapshot,
+            crate::analysis::test_engine_access(&snapshot),
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(
             actual.context,
             *read.jobs_context().unwrap(),
@@ -114,6 +144,9 @@ fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_sour
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(report.jobs.is_none());
+    let section = report.job_section.as_ref().unwrap();
+    assert_eq!(section.header.status, culprit_model::SectionStatus::Unavailable);
+    assert!(section.rows.is_empty());
     assert_eq!(serde_json::to_value(report.snapshot.jobs_fact()).unwrap(), original);
     assert!(report.snapshot.sources.iter().any(|source| source.source == TIMESCALE_JOBS_SOURCE
         && source.state == SourceState::Unavailable
@@ -123,18 +156,11 @@ fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_sour
 
 #[test]
 fn shared_jobs_only_place_a_run_with_both_clock_and_namespace_proof() {
-    use culprit_model::{JobState, LocalizedText, SourceId};
+    use culprit_model::JobState;
     let mut snapshot = snapshot();
-    let sources = [SourceId::parse(TIMESCALE_JOB_RUNS_SOURCE).unwrap()];
     let project = |snapshot: &crate::SnapshotDraft| {
-        section_snapshot(
-            snapshot,
-            crate::analysis::test_engine_access(snapshot),
-            &sources,
-            LocalizedText::raw(t!("view.jobs.title")),
-        )
-        .unwrap()
-        .unwrap()
+        let report = analyze(snapshot.clone());
+        *report.operational.job_section.expect("the built-in PostgreSQL slot publishes Jobs")
     };
 
     let placed = project(&snapshot);
@@ -148,4 +174,90 @@ fn shared_jobs_only_place_a_run_with_both_clock_and_namespace_proof() {
     let [row] = unplaced.rows.as_slice() else { panic!("one independent run") };
     assert_eq!(row.state, Some(JobState::Failed));
     assert!(row.occurred_at.is_none());
+}
+
+fn analyze(snapshot: crate::SnapshotDraft) -> crate::Report {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+}
+
+#[test]
+fn live_timescale_coverage_distinguishes_denied_empty_missing_and_foreign_sources() {
+    use culprit_model::{LocalizedText, SectionStatus, SourceId};
+
+    let mut snapshot = snapshot();
+    snapshot.set_jobs_fact(None);
+    snapshot.sources.clear();
+    let outcome = |name, state, reason| crate::SourceOutcome { source: SourceId::parse(name).unwrap(), state, reason };
+    snapshot.sources.push(outcome(MYSQL_SCHEDULED_EVENTS_SOURCE, SourceState::Empty, None));
+    assert!(analyze((*snapshot).clone()).job_section.is_none());
+
+    for (state, expected, rows) in [
+        (SourceState::Unavailable, SectionStatus::Unavailable, None),
+        (SourceState::Empty, SectionStatus::Empty, Some(0)),
+        (SourceState::Collected, SectionStatus::Unknown, None),
+    ] {
+        let mut snapshot = (*snapshot).clone();
+        let reason = (state == SourceState::Unavailable).then(|| LocalizedText::raw("Fixture denial"));
+        snapshot.sources.extend([
+            outcome(TIMESCALE_JOBS_SOURCE, state, reason),
+            outcome(TIMESCALE_JOB_RUNS_SOURCE, state, None),
+            outcome(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, state, None),
+        ]);
+        let report = analyze(snapshot);
+        assert!(report.jobs.is_none());
+        if expected == SectionStatus::Unknown {
+            assert!(report.job_section.is_none());
+            continue;
+        }
+        let section = report.job_section.as_ref().unwrap();
+        assert_eq!((section.header.status, section.header.observed_rows), (expected, rows));
+        assert!(section.rows.is_empty());
+        assert!(section.header.sources.iter().all(|source| source.source != MYSQL_SCHEDULED_EVENTS_SOURCE));
+        assert_eq!(section.header.unavailable_reasons.len(), usize::from(state == SourceState::Unavailable));
+    }
+}
+
+#[test]
+fn a_foreign_jobs_fact_cannot_supply_a_live_section_under_the_full_roster() {
+    let postgres = snapshot();
+    let mut mysql = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL);
+    mysql.set_jobs_fact(postgres.jobs_fact().cloned());
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&mysql.server.engine).unwrap();
+    let error = crate::analysis::analyze_admitted(mysql, &[], &roster, owner).unwrap_err();
+    assert_eq!(error.message, crate::Error::from(crate::EngineRefusal::InvalidSource).message);
+}
+
+#[test]
+fn a_supplied_jobs_slot_must_agree_with_the_qualified_rows_and_receipt() {
+    use culprit_check_kit::Contributions;
+
+    let snapshot = *snapshot();
+    let baseline = analyze(snapshot.clone());
+    let section = baseline.job_section.as_deref().unwrap().clone();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let mut supplied = Contributions { jobs: Some(section.clone()), ..Default::default() };
+    let projected = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &supplied).unwrap();
+    assert_eq!(projected.job_section.as_deref(), Some(&section));
+    assert_eq!(projected.job_section.as_ref().unwrap().rows.len(), 1);
+    for malformed in [
+        {
+            let mut section = section.clone();
+            section.header.provenance.scan_id = Some("different-scan".into());
+            section
+        },
+        {
+            let mut section = section;
+            section.rows[0].occurred_at = None;
+            section
+        },
+    ] {
+        supplied.jobs = Some(malformed);
+        let error = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &supplied).unwrap_err();
+        assert_eq!(error.message, crate::Error::from(crate::EngineRefusal::InvalidSource).message);
+    }
 }

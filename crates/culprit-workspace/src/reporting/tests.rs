@@ -574,6 +574,15 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     let same_bytes = serde_json::to_vec(&reopened).unwrap() == serde_json::to_vec(&saved).unwrap();
     assert!(same_bytes, "the scoped full roster must preserve the saved report bytes");
     for reopened in [reopened, crate::reading::open_in(&path, &narrow).unwrap()] {
+        let section = reopened.job_section.as_deref().expect("retained replay publishes the admitted Timescale read");
+        assert_eq!(Some(section), report.job_section.as_deref());
+        assert_eq!(section.rows.len(), 2);
+        let key = &event.job_execution.as_ref().unwrap().reference.observation_key;
+        let run = section.rows.iter().find(|row| row.observation_key == *key).unwrap();
+        assert_eq!(
+            culprit_core::telemetry::parse_utc_instant(run.occurred_at.as_ref().unwrap().as_str()).unwrap(),
+            culprit_core::telemetry::parse_utc_instant(&event.at).unwrap(),
+        );
         assert_eq!(reopened.evidence.as_ref().unwrap().recorded_changes, [event.clone()]);
         assert!(reopened.provenance.unwrap().collection.unwrap().completed_at.is_none());
     }

@@ -1,39 +1,19 @@
-use super::*;
-use crate::{EngineAccess, JobEntryRow, JobsReport, JobsSection, telemetry};
-use culprit_model::Result;
-use culprit_model::SourceId;
+use crate::{EngineAccess, EngineRefusal, JobsReport, Result, SnapshotDraft as Snapshot};
 
+/// Keep same-owner interpretation failures as recorded coverage gaps before opening the Kit scan.
 pub(super) fn explain(
     snapshot: &mut Snapshot,
     access: EngineAccess,
-) -> (Option<Box<JobsReport>>, Option<Box<JobsSection<JobEntryRow>>>) {
-    let startup_source = snapshot.jobs_fact().and_then(crate::analysis::views::jobs::primary_source);
-    let framed = match startup_source {
-        Some(source) => {
-            let result = crate::analysis::views::jobs::explain_snapshot(snapshot, access)
-                .and_then(|report| report.ok_or_else(|| crate::Error::invalid(t!("view.jobs.invalid"))));
-            admit_explanation(snapshot, source.into(), crate::message!("view.jobs.invalid"), result)
-        }
-        None => None,
-    };
-    let section = section(snapshot, access, framed.as_ref()).ok().flatten().map(Box::new);
-    (framed.map(Box::new), section)
-}
-
-fn section(
-    snapshot: &Snapshot,
-    access: EngineAccess,
-    report: Option<&JobsReport>,
-) -> Result<Option<JobsSection<JobEntryRow>>> {
-    access.require_owner(&snapshot.server.engine)?;
-    let owner = access.id();
-    let (sources, title) = if owner == crate::engine_ids::MSSQL {
-        (&culprit_mssql::agent_jobs::SOURCES[..], crate::message!("view.mssql_agent_jobs.title"))
-    } else if owner == crate::engine_ids::MYSQL {
-        (&[telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE][..], crate::message!("view.mysql_events.title"))
-    } else {
-        return Ok(None);
-    };
-    let declared = sources.iter().map(|source| SourceId::parse(source)).collect::<Result<Vec<_>>>()?;
-    crate::analysis::views::jobs::section_from_report(snapshot, &declared, title.into(), report)
+    roster: &crate::Roster,
+) -> Result<Option<JobsReport>> {
+    let Some(read) = snapshot.jobs_fact() else { return Ok(None) };
+    access.require_owner(read.engine())?;
+    let source = crate::analysis::jobs::primary_source(read).ok_or(EngineRefusal::InvalidSource)?;
+    let declaration = crate::native_spec(access.resolved()).jobs_declaration().ok_or(EngineRefusal::InvalidSource)?;
+    if !declaration.owns(&access.id(), source) {
+        return Err(EngineRefusal::InvalidSource.into());
+    }
+    let report = crate::analysis::jobs::explain_snapshot(snapshot, access, roster)
+        .and_then(|report| report.ok_or_else(crate::analysis::jobs::invalid));
+    Ok(super::admit_explanation(snapshot, source.into(), crate::message!("view.jobs.invalid"), report))
 }
