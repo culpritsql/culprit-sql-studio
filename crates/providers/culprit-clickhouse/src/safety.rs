@@ -14,7 +14,6 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             include_str!("client.rs"),
             include_str!("telemetry.rs"),
             include_str!("identity.rs"),
-            include_str!("health.rs"),
             include_str!("workload.rs"),
             include_str!("telemetry/followup.rs"),
             include_str!("telemetry/activity.rs"),
@@ -25,8 +24,10 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             include_str!("../../../culprit-core/src/telemetry/clickhouse/validation.rs"),
         ];
         let knowledge_inputs = [
+            include_str!("../../../engines/clickhouse/knowledge/src/reads/health.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/reads/mod.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/reads/parameters.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/reads/query_log.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/reads/recipes.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/reads/rows.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/reads/recorded.rs"),

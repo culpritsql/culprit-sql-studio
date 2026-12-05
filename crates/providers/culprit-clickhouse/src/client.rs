@@ -1,4 +1,5 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
+use culprit_clickhouse_knowledge::reads::{Session, decode_response};
 use culprit_core::Secret;
 use culprit_core::engine_ids;
 use culprit_core::{
@@ -66,7 +67,7 @@ pub(crate) enum QueryOutput {
     PruningPlan,
 }
 
-pub(crate) type Parameters = Vec<(&'static str, String)>;
+pub(crate) use culprit_clickhouse_knowledge::reads::Parameters;
 
 impl Client {
     pub(crate) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
@@ -159,8 +160,8 @@ impl Client {
         self.endpoint.server_version.get().map(String::as_str)
     }
 
-    pub(crate) fn endpoint_labels(&self) -> (&'static str, String) {
-        ("endpoint_labels", self.endpoint.endpoint_labels.clone())
+    pub(crate) fn endpoint_labels(&self) -> &str {
+        &self.endpoint.endpoint_labels
     }
     pub(crate) fn session(&self) -> Result<Self> {
         Ok(Self {
@@ -202,9 +203,7 @@ impl Client {
     }
 
     pub(crate) async fn rows<T: DeserializeOwned>(&self, sql: &'static str, params: Parameters) -> Result<Vec<T>> {
-        let body = self.dispatch(format!("{sql}\nFORMAT JSON"), params, QueryOutput::Native).await?;
-        let reply: Rows<T> = serde_json::from_slice(&body).map_err(|_| invalid_response())?;
-        Ok(reply.data)
+        decode_response(&self.query(sql, params).await?)
     }
     pub(crate) async fn dispatch(&self, sql: String, params: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
         self.check_admission()?;
@@ -238,9 +237,10 @@ impl Client {
     }
 }
 
-#[derive(serde::Deserialize)]
-struct Rows<T> {
-    data: Vec<T>,
+impl Session for Client {
+    async fn query(&self, sql: &'static str, parameters: Parameters) -> Result<Vec<u8>> {
+        self.dispatch(format!("{sql}\nFORMAT JSON"), parameters, QueryOutput::Native).await
+    }
 }
 
 /// Report whether the native client would use HTTP or HTTPS without making a request.

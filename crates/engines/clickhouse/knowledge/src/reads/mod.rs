@@ -1,15 +1,20 @@
 //! Source declarations shared by scan, selected reads and replay.
 use culprit_model::{Capability, Result, Source, SourceId, catalog_key};
 use culprit_protocol::{CollectionBudget, CollectionStop, EngineTypes};
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, de::DeserializeOwned};
+use std::future::Future;
 
+mod health;
 mod parameters;
+mod query_log;
 mod recipes;
 mod recorded;
 mod rows;
 pub mod source_id;
 mod validation;
+pub use health::{CapturedRows, WorkerPoolRead};
 pub use parameters::*;
+pub use query_log::{ComparedPeriods, FamilyPeriods};
 pub use recipes::*;
 pub use recorded::*;
 pub use rows::*;
@@ -66,6 +71,7 @@ pub struct Read {
     pub usage: Use,
     pub row_limit: u32,
     pub sharing: Sharing,
+    decode_health: Option<health::HealthDecoder>,
 }
 
 impl Read {
@@ -90,10 +96,45 @@ pub trait DeclaredRead: EngineTypes<Scope = ReadScope, Target = ReadScope, Datas
     const READ: Read;
 }
 
+/// One held native session. The provider owns dispatch, response limits, and settlement.
+pub trait Session: Sync {
+    fn query(&self, statement: &'static str, parameters: Parameters) -> impl Future<Output = Result<Vec<u8>>> + Send;
+}
+
+pub fn decode_response<T: DeserializeOwned>(bytes: &[u8]) -> Result<Vec<T>> {
+    #[derive(Deserialize)]
+    struct Response<T> {
+        data: Vec<T>,
+    }
+
+    let response: Response<T> = serde_json::from_slice(bytes).map_err(|_| invalid_response())?;
+    Ok(response.data)
+}
+
+async fn query_rows<D: DeclaredRead>(
+    session: &impl Session,
+    statement: &'static str,
+    parameters: Parameters,
+) -> Result<Vec<D::DriverRow>> {
+    decode_response(&session.query(statement, parameters).await?)
+}
+
+macro_rules! health_decoder {
+    ($wire:ty, Operational) => {
+        Some(health::decode_health::<$wire>)
+    };
+    ($wire:ty, OperationalAndNode) => {
+        Some(health::decode_health::<$wire>)
+    };
+    ($wire:ty, $other:ident) => {
+        None
+    };
+}
+
 macro_rules! reads {
     ($(
         $marker:ident: $name:ident, $key:expr, [$($delivers:ident),*],
-        $wire:ty => $row:ty, $target:ident, $use:expr, $max:expr, $share:ident,
+        $wire:ty => $row:ty, $target:ident, $usage:ident $(($rank:literal))?, $max:expr, $share:ident,
         [$($sql:expr),+ $(,)?];
     )+) => {
         $(
@@ -116,9 +157,10 @@ macro_rules! reads {
                     },
                     statements: &[$($sql),+],
                     target: Target::$target,
-                    usage: $use,
+                    usage: Use::$usage$(($rank))?,
                     row_limit: $max,
                     sharing: Sharing::$share,
+                    decode_health: health_decoder!($wire, $usage),
                 };
             }
         )+
@@ -129,78 +171,78 @@ macro_rules! reads {
 
 reads! {
     Tables: TABLES, catalog_key!("provider.clickhouse.source.tables"), [TableStats],
-    TableRow => TableRow, Database, Use::Scan, 1024, Measurements, [include_str!("sql/tables.sql")];
+    TableRow => TableRow, Database, Scan, 1024, Measurements, [include_str!("sql/tables.sql")];
     Columns: COLUMNS, catalog_key!("provider.clickhouse.source.columns"), [],
-    ColumnRow => ColumnRow, Database, Use::Scan, 8192, Measurements, [include_str!("sql/columns.sql")];
+    ColumnRow => ColumnRow, Database, Scan, 8192, Measurements, [include_str!("sql/columns.sql")];
     WorkloadLog: WORKLOAD, catalog_key!("provider.clickhouse.history"), [ClickHouseQueryLog],
-    FamilyRow => ClickHouseQueryFamily, Database, Use::Scan, 500, Projection, [include_str!("sql/workload.sql")];
+    FamilyRow => ClickHouseQueryFamily, Database, Scan, 500, Projection, [include_str!("sql/workload.sql")];
     LogTimeline: CLICKHOUSE_TIMELINE, catalog_key!("provider.clickhouse.source.timeline"), [],
-    TimelineRow => TimelineRow, Database, Use::Scan, 72 * 33, Measurements, [include_str!("sql/timeline.sql")];
+    TimelineRow => TimelineRow, Database, Scan, 72 * 33, Measurements, [include_str!("sql/timeline.sql")];
     NodeMinutes: CLICKHOUSE_NODE_MINUTES, catalog_key!("provider.clickhouse.source.node_minutes"), [],
-    ClickHouseNodeMinute => ClickHouseNodeMinute, DatabaseOrNode, Use::OperationalAndNode(0), 128, Observation,
+    ClickHouseNodeMinute => ClickHouseNodeMinute, DatabaseOrNode, OperationalAndNode(0), 128, Observation,
     [include_str!("sql/node_minutes.sql")];
     WorkerPool: CLICKHOUSE_WORKER_POOL_WINDOW, catalog_key!("provider.clickhouse.source.worker_pool_window"), [],
-    ClickHouseWorkerPoolMinute => ClickHouseWorkerPoolWindow, Node, Use::NodeHealth, 5, Observation,
+    ClickHouseWorkerPoolMinute => ClickHouseWorkerPoolWindow, Node, NodeHealth, 5, Observation,
     [include_str!("sql/worker_pool_window.sql")];
     ActivityMinutes: CLICKHOUSE_ACTIVITY_MINUTES, catalog_key!("provider.clickhouse.source.activity_minutes"), [],
-    ClickHouseActivityMinute => ClickHouseActivityMinute, Database, Use::Operational(1), 128, Observation,
+    ClickHouseActivityMinute => ClickHouseActivityMinute, Database, Operational(1), 128, Observation,
     [include_str!("sql/activity_minutes.sql")];
     DiskSpace: CLICKHOUSE_DISK_SPACE, catalog_key!("provider.clickhouse.source.disk_space"), [],
-    ClickHouseDiskSpace => ClickHouseDiskSpace, Database, Use::Operational(2), 128, Observation,
+    ClickHouseDiskSpace => ClickHouseDiskSpace, Database, Operational(2), 128, Observation,
     [include_str!("sql/disk_space.sql")];
     PartMinutes: CLICKHOUSE_PART_MINUTES, catalog_key!("provider.clickhouse.source.part_minutes"), [],
-    ClickHousePartsMinute => ClickHousePartsMinute, Database, Use::Operational(3), 128, Observation,
+    ClickHousePartsMinute => ClickHousePartsMinute, Database, Operational(3), 128, Observation,
     [include_str!("sql/part_minutes.sql")];
     LiveProcesses: CLICKHOUSE_LIVE, catalog_key!("provider.clickhouse.live"), [Sessions],
-    LiveProcessRow => LiveProcessRow, Database, Use::Activity, 200, Projection,
+    LiveProcessRow => LiveProcessRow, Database, Activity, 200, Projection,
     [include_str!("sql/live.sql"), include_str!("sql/current_work.sql")];
     ViewEvents: CLICKHOUSE_VIEW_EVENTS, catalog_key!("provider.clickhouse.source.view_events"), [],
-    ClickHouseViewEvent => ClickHouseViewEvent, Database, Use::Operational(12), 128, Observation,
+    ClickHouseViewEvent => ClickHouseViewEvent, Database, Operational(12), 128, Observation,
     [include_str!("sql/view_events.sql")];
     WorkerExecutions: CLICKHOUSE_WORKER_EXECUTIONS, catalog_key!("provider.clickhouse.source.worker_executions"), [],
-    ClickHouseWorkerExecution => ClickHouseWorkerExecution, Database, Use::Operational(13), 128, Observation,
+    ClickHouseWorkerExecution => ClickHouseWorkerExecution, Database, Operational(13), 128, Observation,
     [include_str!("sql/worker_executions.sql")];
     DistributedRegressions: CLICKHOUSE_DISTRIBUTED_REGRESSIONS, catalog_key!("provider.clickhouse.source.distributed_regressions"), [],
-    ClickHouseDistributedRegression => ClickHouseDistributedRegression, Database, Use::Operational(14), 128, Observation,
+    ClickHouseDistributedRegression => ClickHouseDistributedRegression, Database, Operational(14), 128, Observation,
     [include_str!("sql/distributed_regressions.sql")];
     ExecutionPressure: CLICKHOUSE_EXECUTION_PRESSURE, catalog_key!("provider.clickhouse.source.execution_pressure"), [],
-    ClickHouseExecutionPressure => ClickHouseExecutionPressure, Database, Use::Operational(15), 128, Observation,
+    ClickHouseExecutionPressure => ClickHouseExecutionPressure, Database, Operational(15), 128, Observation,
     [include_str!("sql/execution_pressure.sql")];
     Failures: CLICKHOUSE_FAILURES, catalog_key!("provider.clickhouse.source.failures"), [],
-    ClickHouseFailure => ClickHouseFailure, Database, Use::Operational(4), 128, Observation,
+    ClickHouseFailure => ClickHouseFailure, Database, Operational(4), 128, Observation,
     [include_str!("sql/failures.sql")];
     Parts: CLICKHOUSE_PARTS, catalog_key!("provider.clickhouse.source.parts"), [],
-    ClickHouseParts => ClickHouseParts, Database, Use::Operational(5), 128, Observation, [include_str!("sql/active_parts.sql")];
+    ClickHouseParts => ClickHouseParts, Database, Operational(5), 128, Observation, [include_str!("sql/active_parts.sql")];
     Merges: CLICKHOUSE_MERGES, catalog_key!("provider.clickhouse.source.merges"), [],
-    ClickHouseMerge => ClickHouseMerge, Database, Use::Operational(6), 128, Observation, [include_str!("sql/merges.sql")];
+    ClickHouseMerge => ClickHouseMerge, Database, Operational(6), 128, Observation, [include_str!("sql/merges.sql")];
     Mutations: CLICKHOUSE_MUTATIONS, catalog_key!("provider.clickhouse.source.mutations"), [],
-    ClickHouseMutation => ClickHouseMutation, Database, Use::Operational(7), 128, Observation, [include_str!("sql/mutations.sql")];
+    ClickHouseMutation => ClickHouseMutation, Database, Operational(7), 128, Observation, [include_str!("sql/mutations.sql")];
     Replicas: CLICKHOUSE_REPLICAS, catalog_key!("provider.clickhouse.source.replicas"), [],
-    ClickHouseReplica => ClickHouseReplica, Database, Use::Operational(8), 128, Observation, [include_str!("sql/replicas.sql")];
+    ClickHouseReplica => ClickHouseReplica, Database, Operational(8), 128, Observation, [include_str!("sql/replicas.sql")];
     ReplicationQueue: CLICKHOUSE_REPLICATION_QUEUE, catalog_key!("provider.clickhouse.source.replication_queue"), [],
-    ClickHouseReplicationTask => ClickHouseReplicationTask, Database, Use::Operational(9), 128, Observation,
+    ClickHouseReplicationTask => ClickHouseReplicationTask, Database, Operational(9), 128, Observation,
     [include_str!("sql/replication_queue.sql")];
     DistributionQueue: CLICKHOUSE_DISTRIBUTION_QUEUE, catalog_key!("provider.clickhouse.source.distribution_queue"), [],
-    ClickHouseDistributedQueue => ClickHouseDistributedQueue, Database, Use::Operational(10), 128, Observation,
+    ClickHouseDistributedQueue => ClickHouseDistributedQueue, Database, Operational(10), 128, Observation,
     [include_str!("sql/distribution_queue.sql")];
     AsyncInserts: CLICKHOUSE_ASYNC_INSERTS, catalog_key!("provider.clickhouse.source.async_inserts"), [],
-    ClickHouseAsyncInsert => ClickHouseAsyncInsert, Database, Use::Operational(11), 128, Observation,
+    ClickHouseAsyncInsert => ClickHouseAsyncInsert, Database, Operational(11), 128, Observation,
     [include_str!("sql/async_inserts.sql")];
     RecordedExecution: CLICKHOUSE_EXECUTION, catalog_key!("provider.clickhouse.source.execution"), [],
-    ExecutionRow => ClickHouseExecution, RecordedRequest, Use::Recorded, 1, Observation, [include_str!("sql/execution.sql")];
+    ExecutionRow => ClickHouseExecution, RecordedRequest, Recorded, 1, Observation, [include_str!("sql/execution.sql")];
     QueryMetrics: CLICKHOUSE_QUERY_METRICS, catalog_key!("provider.clickhouse.source.query_metrics"), [],
-    ClickHouseQuerySample => ClickHouseQuerySample, RecordedRequest, Use::Recorded, 128, Observation,
+    ClickHouseQuerySample => ClickHouseQuerySample, RecordedRequest, Recorded, 128, Observation,
     [include_str!("sql/query_samples.sql")];
     PartHistory: CLICKHOUSE_PART_HISTORY, catalog_key!("provider.clickhouse.source.part_history"), [],
-    ClickHousePartEvent => ClickHousePartEvent, RecordedRequest, Use::Recorded, 128, Observation, [include_str!("sql/part_history.sql")];
+    ClickHousePartEvent => ClickHousePartEvent, RecordedRequest, Recorded, 128, Observation, [include_str!("sql/part_history.sql")];
     PartRetention: CLICKHOUSE_PART_RETENTION, catalog_key!("provider.clickhouse.source.part_retention"), [],
-    ClickHousePartRetention => ClickHousePartRetention, RecordedRequest, Use::Recorded, 16, Observation,
+    ClickHousePartRetention => ClickHousePartRetention, RecordedRequest, Recorded, 16, Observation,
     [include_str!("sql/part_retention.sql")];
     PlanComparison: CLICKHOUSE_PLAN_COMPARISON, catalog_key!("provider.clickhouse.source.plan_comparison"), [],
-    TerminalPlanRow => ClickHousePlanComparison, RecordedRequest, Use::Recorded, 1, Observation,
+    TerminalPlanRow => ClickHousePlanComparison, RecordedRequest, Recorded, 1, Observation,
     [PLAN_AVAILABILITY_SQL, include_str!("sql/recorded_plans.sql")];
     QueryFamilies: CLICKHOUSE_QUERY_FAMILIES, catalog_key!("provider.clickhouse.scope"), [],
-    FamilyRow => ClickHouseQueryFamily, Database, Use::QueryFamilies, 128, Observation, [include_str!("sql/workload.sql")];
+    FamilyRow => ClickHouseQueryFamily, Database, QueryFamilies, 128, Observation, [include_str!("sql/workload.sql")];
 }
 
 /// Current request and live activity have a distinct driver projection from the interactive live list.

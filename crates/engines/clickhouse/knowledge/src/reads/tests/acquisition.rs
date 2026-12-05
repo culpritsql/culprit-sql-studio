@@ -1,0 +1,247 @@
+use std::{
+    collections::VecDeque,
+    future::Future,
+    pin::pin,
+    sync::Mutex,
+    task::{Context, Poll, Waker},
+};
+
+use culprit_model::period::{Period, PeriodStats};
+use serde::Serialize;
+
+use super::*;
+
+struct ExpectedQuery {
+    statement: &'static str,
+    parameters: Parameters,
+    response: Vec<u8>,
+}
+
+impl ExpectedQuery {
+    fn new(statement: &'static str, parameters: Parameters, rows: impl Serialize) -> Self {
+        Self { statement, parameters, response: serde_json::to_vec(&serde_json::json!({ "data": rows })).unwrap() }
+    }
+}
+
+struct Script(Mutex<VecDeque<ExpectedQuery>>);
+
+impl Script {
+    fn new(queries: impl IntoIterator<Item = ExpectedQuery>) -> Self {
+        Self(Mutex::new(queries.into_iter().collect()))
+    }
+
+    fn assert_drained(&self) {
+        assert!(self.0.lock().unwrap().is_empty());
+    }
+}
+
+impl Session for Script {
+    async fn query(&self, statement: &'static str, parameters: Parameters) -> Result<Vec<u8>> {
+        let expected = self.0.lock().unwrap().pop_front().expect("unexpected native dispatch");
+        assert_eq!(statement, expected.statement);
+        assert_eq!(parameters, expected.parameters);
+        Ok(expected.response)
+    }
+}
+
+fn complete<T>(future: impl Future<Output = T>) -> T {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("scripted native reply must be ready"),
+    }
+}
+
+#[test]
+fn scan_checks_every_row_before_dropping_the_truncation_sentinel() {
+    let owner = fixture();
+    let window = Window::ending(owner.clock().unwrap(), 1).unwrap();
+    let baseline = replica(0);
+    let foreign = ClickHouseReplica { database: "another".into(), ..baseline.clone() };
+    let reply = |lookahead| {
+        ExpectedQuery::new(
+            include_str!("../sql/replicas.sql"),
+            vec![
+                ("since", "2026-01-02 03:03:00.000000".into()),
+                ("until", "2026-01-02 03:04:00.000000".into()),
+                ("row_limit", "2".into()),
+            ],
+            vec![baseline.clone(), lookahead],
+        )
+    };
+    let rejected = Script::new([reply(foreign)]);
+    assert!(complete(Replicas::READ.capture_health(&rejected, &owner, &window, 1)).is_err());
+    rejected.assert_drained();
+
+    let accepted = Script::new([reply(replica(1))]);
+    let captured = complete(Replicas::READ.capture_health(&accepted, &owner, &window, 1)).unwrap();
+    assert_eq!(captured.rows, vec![ClickHouseObservation::Replica(baseline)]);
+    assert!(!captured.complete);
+    accepted.assert_drained();
+}
+
+const SINCE: &str = "2026-01-02 03:03:00.000000";
+const CLOCK: &str = "2026-01-02 03:04:00.000000";
+const SQL: &str = "SELECT * FROM events WHERE category = 'private-one'";
+
+fn family() -> FamilyRow {
+    FamilyRow {
+        node: "node".into(),
+        family: "42".into(),
+        executions: 2,
+        failures: 0,
+        elapsed_ms: 60,
+        max_ms: 35,
+        rows_read: 4,
+        bytes_read: 8192,
+        rows_returned: 2,
+        first_started: "2026-01-02 03:03:15.000000".into(),
+        last_started: "2026-01-02 03:03:30.000000".into(),
+        sample_sql: SQL.into(),
+        sample_complete: 1,
+        population_executions: 2,
+        population_elapsed_ms: 60,
+        population_families: 1,
+        max_memory_bytes: 4096,
+        cpu_samples: 2,
+        total_cpu_us: 3000,
+        latency_samples: 2,
+        p95_ms: Some(35.0),
+        examples: vec![],
+    }
+}
+
+fn family_reply(since: &str, until: &str, limit: &str, rows: Vec<FamilyRow>) -> ExpectedQuery {
+    ExpectedQuery::new(
+        include_str!("../sql/workload.sql"),
+        vec![
+            ("since", since.into()),
+            ("until", until.into()),
+            ("row_limit", limit.into()),
+            profile_events(),
+            ("endpoint_labels", "frontend".into()),
+            ("text_bytes", "4096".into()),
+        ],
+        rows,
+    )
+}
+
+#[test]
+fn scan_and_retained_workload_share_the_read_with_distinct_sql_custody() {
+    let owner = fixture();
+    let window = Window::ending(owner.clock().unwrap(), 1).unwrap();
+    let timeline = ExpectedQuery::new(
+        include_str!("../sql/timeline.sql"),
+        vec![
+            ("since", SINCE.into()),
+            ("until", CLOCK.into()),
+            ("row_limit", "0".into()),
+            ("width_us", "60000000".into()),
+            ("families", "[42]".into()),
+        ],
+        vec![TimelineRow { node: "node".into(), bucket: 0, family: "42".into(), executions: 2, elapsed_ms: 60 }],
+    );
+    let script = Script::new([
+        family_reply(SINCE, CLOCK, "1", vec![family()]),
+        timeline,
+        family_reply(SINCE, CLOCK, "2", vec![family(), FamilyRow { family: "43".into(), ..family() }]),
+    ]);
+
+    let mut scan = complete(WorkloadLog::capture(&script, &owner, &window, 1, 1, "frontend")).unwrap();
+    assert_eq!(scan.workload.queries[0].text, SQL);
+    assert_eq!(scan.resources["42"].bytes_read, 8192);
+    complete(LogTimeline::attach(&script, &owner, &window, &mut scan.workload)).unwrap();
+    let timeline = scan.workload.timeline.as_ref().unwrap();
+    assert_eq!(timeline.executions, vec![Some(2.0)]);
+    assert_eq!(timeline.time_ms, vec![Some(60.0)]);
+    assert_eq!(scan.workload.queries[0].trend.as_ref().unwrap().executions, vec![Some(2.0)]);
+
+    let retained = complete(QueryFamilies::capture(&script, &owner, &window, 1, "frontend")).unwrap();
+    assert!(!retained.complete);
+    let [ClickHouseObservation::QueryFamily(row)] = retained.rows.as_slice() else {
+        panic!("one admitted retained family");
+    };
+    assert_eq!(row.family, "42");
+    assert_eq!(row.population.executions, 2);
+    let DefinitionPayload::Available { text, .. } = &row.sample else { panic!("redacted sample") };
+    assert!(!text.contains("private-one"));
+    assert!(row.sample.is_valid());
+    let coverage = StateSourceCoverage::observed(QueryFamilies::READ.source.name.into(), 1, retained.complete);
+    let replay = saved(
+        owner.target("db.example.test", 8443).into(),
+        SourcePartition::Target,
+        ReadScope::Database,
+        CLICKHOUSE_OPERATIONAL_SOURCE,
+        retained.rows,
+        vec![coverage],
+    );
+    assert!(check_operational(&replay, &replay.description.target, &replay.description.partition, &roster()).is_ok());
+    script.assert_drained();
+}
+
+#[test]
+fn period_comparison_uses_two_closed_reads_and_keeps_unseen_families_unknown() {
+    let owner = fixture();
+    let recent = Period { start: "2026-01-02T03:03:00Z".into(), end: FROM.into() };
+    let baseline = Period { start: "2026-01-02T03:02:00Z".into(), end: recent.start.clone() };
+    let baseline_row = FamilyRow { family: "7".into(), ..family() };
+    let recent_row = FamilyRow { population_executions: 3, population_elapsed_ms: 70, ..family() };
+    let script = Script::new([
+        family_reply("2026-01-02 03:02:00.000000", SINCE, "500", vec![baseline_row]),
+        family_reply(SINCE, CLOCK, "500", vec![recent_row]),
+    ]);
+    let result = complete(WorkloadLog::compare_periods(&script, &owner, &baseline, &recent, "frontend")).unwrap();
+    assert_eq!(result.baseline_total, PeriodStats::measured(2.0, 60.0));
+    assert_eq!(result.recent_total, PeriodStats::measured(3.0, 70.0));
+    assert_eq!(result.queries.iter().map(|query| query.family.as_str()).collect::<Vec<_>>(), ["42", "7"]);
+    assert!(result.queries[0].baseline.is_none());
+    assert_eq!(result.queries[0].recent.as_ref().unwrap().max_ms, Some(35.0));
+    assert!(result.queries[1].recent.is_none());
+    script.assert_drained();
+}
+
+#[test]
+fn worker_pool_read_keeps_empty_windows_partial_and_admits_measured_zeroes() {
+    let owner = fixture();
+    let until = owner.clock().unwrap().timestamp();
+    let bind = vec![
+        ("node", "node".into()),
+        ("server", "server-incarnation".into()),
+        ("until", CLOCK.into()),
+        ("minutes", "5".into()),
+    ];
+    let minutes = (1..=5)
+        .rev()
+        .map(|back| ClickHouseWorkerPoolMinute {
+            minute: until - 60 * back,
+            wait_us: 0,
+            scheduled_jobs: 0,
+            intervals: 1,
+        })
+        .collect::<Vec<_>>();
+    let script = Script::new([
+        ExpectedQuery::new(
+            include_str!("../sql/worker_pool_window.sql"),
+            bind.clone(),
+            Vec::<ClickHouseWorkerPoolMinute>::new(),
+        ),
+        ExpectedQuery::new(include_str!("../sql/worker_pool_window.sql"), bind, &minutes),
+    ]);
+    for complete_window in [false, true] {
+        let WorkerPoolAdmission::Ready(body) = worker_pool_admission(&owner, &CollectionBudget::default(), 0).unwrap()
+        else {
+            panic!("native worker-pool window admitted");
+        };
+        let captured = complete(body.capture(&script)).unwrap();
+        assert_eq!(captured.complete, complete_window);
+        if complete_window {
+            let [ClickHouseObservation::WorkerPoolWindow(window)] = captured.rows.as_slice() else {
+                panic!("one worker-pool window");
+            };
+            assert_eq!(window.until_minute, until);
+            assert_eq!(window.minutes, minutes);
+        } else {
+            assert!(captured.rows.is_empty());
+        }
+    }
+    script.assert_drained();
+}

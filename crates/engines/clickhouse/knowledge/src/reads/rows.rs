@@ -3,10 +3,9 @@ use culprit_model::{
     Result,
     catalog::{ColumnInfo, TableStat},
     plan::{DefinitionPayload, PayloadUnavailable},
-    workload::{QueryTrend, Timeline, TimelineSource, Workload},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 use super::{Identity, Window, instant, invalid_response, parse_utc};
@@ -345,90 +344,5 @@ impl TerminalPlanRow {
             return Err(invalid_response());
         }
         Ok(Some(&self.payload))
-    }
-}
-
-const MAX_BUCKETS: i64 = 72;
-const MAX_FAMILIES: usize = 32;
-const MIN_BUCKET_SECONDS: i64 = 60;
-
-pub struct TimelineRead<'a> {
-    window: &'a Window,
-    width: i64,
-    count: usize,
-    trends: BTreeMap<String, QueryTrend>,
-}
-impl<'a> TimelineRead<'a> {
-    pub fn new(window: &'a Window, workload: &Workload) -> Result<Self> {
-        let duration = (window.end - window.start).num_seconds();
-        if duration <= 0 {
-            return Err(invalid_response());
-        }
-        let width = ((duration + MAX_BUCKETS - 1) / MAX_BUCKETS).max(MIN_BUCKET_SECONDS);
-        let count = ((duration + width - 1) / width) as usize;
-        let mut trends = BTreeMap::new();
-        let empty = QueryTrend { time_ms: vec![Some(0.0); count], executions: vec![Some(0.0); count] };
-        for query in workload.queries.iter().take(MAX_FAMILIES) {
-            let family = query.id.parse::<u64>().map_err(|_| invalid_response())?;
-            trends.insert(family.to_string(), empty.clone());
-        }
-        Ok(Self { window, width, count, trends })
-    }
-
-    pub fn parameters(&self) -> super::Parameters {
-        let ids = self.trends.keys().cloned().collect::<Vec<_>>().join(",");
-        let mut params = self.window.parameters(0);
-        params.extend([("width_us", (self.width * 1_000_000).to_string()), ("families", format!("[{ids}]"))]);
-        params
-    }
-
-    pub fn attach(mut self, rows: Vec<TimelineRow>, owner: &Identity, workload: &mut Workload) -> Result<()> {
-        let mut elapsed = vec![0.0; self.count];
-        let mut executions = vec![0.0; self.count];
-        let mut buckets = BTreeSet::new();
-        for row in rows {
-            if row.node != owner.node
-                || row.bucket >= self.count
-                || row.executions == 0
-                || !buckets.insert((row.bucket, row.family.clone()))
-            {
-                return Err(invalid_response());
-            }
-            elapsed[row.bucket] += row.elapsed_ms as f64;
-            executions[row.bucket] += row.executions as f64;
-            if !row.family.is_empty() {
-                let trend = self.trends.get_mut(&row.family).ok_or_else(invalid_response)?;
-                trend.time_ms[row.bucket] = Some(row.elapsed_ms as f64);
-                trend.executions[row.bucket] = Some(row.executions as f64);
-            }
-        }
-        if elapsed.iter().sum::<f64>() != workload.total_time_ms
-            || executions.iter().sum::<f64>() != workload.total_executions
-            || workload.queries.iter().take(MAX_FAMILIES).any(|query| {
-                !self.trends.get(&query.id).is_some_and(|trend| {
-                    trend.time_ms.iter().flatten().sum::<f64>() == query.total_time_ms
-                        && trend.executions.iter().flatten().sum::<f64>() == query.executions
-                })
-            })
-        {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::QueryFailed,
-                culprit_model::message!("provider.clickhouse.window_changed"),
-            ));
-        }
-        for query in &mut workload.queries {
-            query.trend = self.trends.remove(&query.id);
-        }
-        workload.timeline = Some(Timeline {
-            source: TimelineSource::TerminalQueryLog,
-            starts: (0..self.count)
-                .map(|i| instant(self.window.start + chrono::TimeDelta::seconds(self.width * i as i64)))
-                .collect(),
-            end: instant(self.window.end),
-            unknown: Some(executions.iter().map(|n| *n == 0.0).collect()),
-            time_ms: elapsed.into_iter().map(Some).collect(),
-            executions: executions.into_iter().map(Some).collect(),
-        });
-        Ok(())
     }
 }

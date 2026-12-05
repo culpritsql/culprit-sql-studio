@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use culprit_model::{
     ActivityKey, DatabaseIdentity, DatabaseLocation, EngineId, EngineOwners, Result, Roster, SharedResourceKind,
-    ids::valid_evidence_key, plan::DefinitionPayload,
+    ids::valid_evidence_key,
 };
 use culprit_protocol::{
     CapturedRead, CollectionDescriptionFields, CollectionStop, CollectionTarget, EngineTypes, ObservationFrame,
@@ -416,69 +416,6 @@ impl NativeRow for LiveProcessRow {
     fn fits(&self, description: &Description) -> bool {
         matches_database(description, &self.node, Some(&self.current_database))
     }
-}
-
-/// The scan path has no retained receipt yet. Check the same native result and scope before coverage is published.
-pub fn finish_health<R>(
-    declaration: &Read,
-    rows: Vec<R>,
-    owner: &Identity,
-    limit: u32,
-) -> Result<(Vec<ClickHouseObservation>, bool)>
-where
-    R: Into<ClickHouseObservation>,
-{
-    let mut observations: Vec<_> = rows.into_iter().map(Into::into).collect();
-    if observations.iter().any(|point| {
-        let key = point.identity();
-        point.source_name() != declaration.source.name
-            || !point.is_valid()
-            || key.qualifiers.get("node") != Some(&owner.node)
-            || key.qualifiers.get("database") != Some(&owner.database)
-    }) {
-        return Err(invalid_response());
-    }
-    let max = limit.min(declaration.row_limit) as usize;
-    let complete = observations.len() <= max;
-    observations.truncate(max);
-    Ok((observations, complete))
-}
-
-/// An owned, validated workload projection can carry its native distributions beside the portable queries.
-pub fn finish_workload(
-    rows: Vec<super::FamilyRow>,
-    owner: &Identity,
-    window: &super::Window,
-    top_queries: u32,
-    requested_minutes: u32,
-) -> Result<CapturedWorkload> {
-    if rows.iter().any(|row| row.node != owner.node) {
-        return Err(invalid_response());
-    }
-    let population = rows.first().map(super::FamilyRow::population).unwrap_or_default();
-    let mut queries = Vec::new();
-    let mut resources = BTreeMap::new();
-    for row in rows.into_iter().take(top_queries as usize) {
-        let mut family = row.fact(
-            owner,
-            window,
-            DefinitionPayload::Unavailable { reason: culprit_model::plan::PayloadUnavailable::NotCollected },
-        )?;
-        let statement = family.statement(row.sample_sql);
-        if let Some(distribution) = family.resources.take() {
-            resources.insert(family.family, *distribution);
-        }
-        queries.push(statement);
-    }
-    Ok(CapturedWorkload {
-        workload: population.workload(
-            super::instant(window.start),
-            super::instant(window.end),
-            f64::from(requested_minutes) / 60.0,
-            queries,
-        ),
-        resources,
-    })
 }
 
 impl CheckedCapture<'_, Activity> {

@@ -1,4 +1,4 @@
-use crate::{ClickHouseProvider as Provider, health, identity, workload};
+use crate::{ClickHouseProvider as Provider, identity};
 use culprit_clickhouse_knowledge::{
     evidence::ClickHouseNodePressure,
     reads::{DeclaredRead, LogTimeline, Window, WorkloadLog, instant, scan_health_reads},
@@ -28,12 +28,21 @@ pub(crate) async fn snapshot(
     let (tables, columns) = crate::catalog::read(&client, &owner, &mut coverage).await;
     provider.require_settled()?;
     let workload_read = WorkloadLog::READ;
-    let mut workload = coverage.read(&workload_read.source, workload::read(&client, &owner, options, &window).await);
+    let mut workload = coverage.read(
+        &workload_read.source,
+        WorkloadLog::capture(
+            &client,
+            &owner,
+            &window,
+            options.top_queries,
+            options.window_in_minutes(),
+            client.endpoint_labels(),
+        )
+        .await,
+    );
     if let Some(data) = &mut workload {
-        coverage.read(
-            &LogTimeline::READ.source,
-            crate::timeline::attach(&client, &owner, &window, &mut data.workload).await,
-        );
+        coverage
+            .read(&LogTimeline::READ.source, LogTimeline::attach(&client, &owner, &window, &mut data.workload).await);
         coverage.delivered(Capability::ClickHouseQueryLog);
     }
     coverage.note(workload_read.source.name, message!("provider.clickhouse.scope"));
@@ -41,7 +50,7 @@ pub(crate) async fn snapshot(
     for read in scan_health_reads() {
         let source = &read.source;
         if let Some(capture) =
-            coverage.read(source, health::capture(read, &client, &owner, &window, read.row_limit).await)
+            coverage.read(source, read.capture_health(&client, &owner, &window, read.row_limit).await)
         {
             coverage.completed(source, capture.rows.len());
             if !capture.complete {

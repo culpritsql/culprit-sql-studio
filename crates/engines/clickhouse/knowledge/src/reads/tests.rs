@@ -11,6 +11,8 @@ use culprit_protocol::{
 use super::*;
 use crate::health::{self, DashboardStatus};
 
+mod acquisition;
+
 const FROM: &str = "2026-01-02T03:04:00.000000Z";
 const UNTIL: &str = "2026-01-02T03:04:02.000000Z";
 
@@ -245,14 +247,7 @@ fn shared_node_requires_native_member_and_epoch() {
 }
 
 #[test]
-fn scan_checks_every_row_before_dropping_the_truncation_sentinel() {
-    let owner = fixture();
-    let baseline = replica(0);
-    let other = ClickHouseReplica { database: "other".into(), ..baseline.clone() };
-    assert!(finish_health(&Replicas::READ, vec![baseline.clone(), other], &owner, 1).is_err());
-    let (observations, complete) = finish_health(&Replicas::READ, vec![baseline.clone(), baseline], &owner, 1).unwrap();
-    assert_eq!(observations.len(), 1);
-    assert!(!complete);
+fn native_row_decoder_checks_the_byte_limit_before_parsing() {
     let budget = CollectionBudget { page_bytes: 1024, ..Default::default() };
     let too_large = vec![b' '; 1025];
     assert_eq!(
@@ -442,6 +437,6 @@ fn worker_pool_requires_budget_and_a_full_window_in_the_current_lifetime() {
     ));
     assert!(matches!(
         worker_pool_admission(&fixture(), &budget, 0).unwrap(),
-        WorkerPoolAdmission::Ready { until_minute, .. } if until_minute == fixture().clock().unwrap().timestamp()
+        WorkerPoolAdmission::Ready(body) if body.until_minute == fixture().clock().unwrap().timestamp()
     ));
 }

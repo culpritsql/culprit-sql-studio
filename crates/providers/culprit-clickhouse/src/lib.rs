@@ -5,7 +5,6 @@ mod client;
 pub use client::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
 mod collect;
 mod execution;
-mod health;
 mod identity;
 mod live;
 mod native_plan;
@@ -14,7 +13,6 @@ mod safety;
 pub use safety::{telemetry_profile_selectors, verify_builtin_safety};
 pub mod sources;
 mod telemetry;
-mod timeline;
 mod workload;
 use async_trait::async_trait;
 use culprit_core::{
