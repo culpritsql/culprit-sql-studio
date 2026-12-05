@@ -2,11 +2,13 @@
 //! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
 //! of the snapshot's waits, pressure signals and resource samples.
 
+#[cfg(test)]
+pub(crate) use crate::Check;
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::waits::category_key;
 pub(crate) use crate::{
-    Check, CleanupHolder, EngineAccess, Finding, Pressure, QueryStat, SignalStatus, SignalUnit,
-    SnapshotDraft as Snapshot, TransactionActivity,
+    CleanupHolder, EngineAccess, Finding, Pressure, QueryStat, SignalStatus, SignalUnit, SnapshotDraft as Snapshot,
+    TransactionActivity,
 };
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
 pub(crate) use culprit_model::{Fix, Severity, Unit, format, key, t};

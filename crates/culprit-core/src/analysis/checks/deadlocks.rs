@@ -68,7 +68,7 @@ mod tests {
     use super::*;
 
     use crate::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, TileKey, TileStatus};
-    use culprit_model::MeasurementScope;
+    use culprit_model::{MeasurementScope, Severity};
 
     fn deadlock(at: &str) -> Deadlock {
         let process = |id: &str, victim| DeadlockProcess {

@@ -141,7 +141,7 @@ pub fn score_for_share(share: f64) -> f64 {
     culprit_check_kit::share_score(share).min(100.0)
 }
 
-pub use culprit_check_kit::evidence::{HIGH_MS_A_DAY, MEDIUM_MS_A_DAY, severity_for_amount, severity_for_share};
+pub use culprit_check_kit::evidence::{MEDIUM_MS_A_DAY, severity_for_amount, severity_for_share};
 
 /// Severity for a finding from the database time behind it (`time_ms` in the workload's window, `share` of all
 /// of it): the share says how much of the workload it is, the amount whether that's worth anyone's time. The amount is
