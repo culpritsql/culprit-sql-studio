@@ -3,31 +3,10 @@ use super::*;
 use culprit_core::Report;
 use culprit_core::evidence::test_support::TempdbMetadataMemoryCase;
 use culprit_core::evidence::test_support::tempdb_metadata_memory_evidence;
-use culprit_workspace::{
-    LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis, OutboxCaptureReader,
-};
+use culprit_workspace::LocalSnapshotAnalysis;
 
-async fn analyze(workspace: &Workspace, captured: &Captured, kind: LocalCaptureAnalysisKind) -> LocalSnapshotAnalysis {
-    let reader = OutboxCaptureReader::delivery(
-        captured.outbox.delivery(),
-        CompletedCaptureBudget::default(),
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-    )
-    .unwrap();
-    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
-    let result = workspace
-        .analyze_local_capture(
-            &reader,
-            LocalCaptureRequest {
-                route: Some(local_capture_fixture_route("shop")),
-                connection: "shop",
-                observation_id: &captured.manifest.capture.observation_id,
-                analysis: kind,
-                operation: guard.handle(),
-            },
-        )
-        .await
-        .unwrap();
+async fn analyze(captured: &Captured, kind: LocalCaptureAnalysisKind) -> LocalSnapshotAnalysis {
+    let result = captured.analyze(kind).await;
     let LocalCapturedAnalysis::Snapshot(result) = result else { panic!("generic original snapshot owner") };
     result
 }
@@ -65,7 +44,6 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
         batch.catalog = None;
         let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
         let original = analyze(
-            &workspace,
             &captured,
             LocalCaptureAnalysisKind::Mssql(
                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
@@ -101,7 +79,6 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
     let original = analyze(
-        &workspace,
         &captured,
         LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
@@ -122,7 +99,6 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
     );
     let wrong = Captured::from_source("shop", source, rows).await;
     let original = analyze(
-        &workspace,
         &wrong,
         LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
@@ -167,7 +143,6 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
         let (_home, workspace, state) =
             workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
         let original = analyze(
-            &workspace,
             &captured,
             LocalCaptureAnalysisKind::Mssql(
                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
@@ -196,7 +171,6 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
     let original = analyze(
-        &workspace,
         &captured,
         LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,

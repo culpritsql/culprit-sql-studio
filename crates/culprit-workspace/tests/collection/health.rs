@@ -50,10 +50,10 @@ fn withheld_standard_sources_are_machine_visible_without_blocking_pod_readiness(
     let lines = String::from_utf8(reply.metrics)
         .unwrap()
         .lines()
-        .filter(|line| line.starts_with("culprit_collector_host_monitoring_gaps "))
+        .filter(|line| line.starts_with("culprit_collector_monitoring_gaps "))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    assert_eq!(lines, vec!["culprit_collector_host_monitoring_gaps 1"]);
+    assert_eq!(lines, vec!["culprit_collector_monitoring_gaps 1"]);
     assert!(
         health.enrollment(None, "alpha", &summary).is_err(),
         "startup enrollment cannot reset live attempts or readiness"
@@ -70,7 +70,7 @@ fn schedule_attempts(health: &CollectorHealth) -> Vec<String> {
     String::from_utf8(health.reply().unwrap().metrics)
         .unwrap()
         .lines()
-        .filter(|line| line.starts_with("culprit_collector_host_schedule_attempts_total{"))
+        .filter(|line| line.starts_with("culprit_collector_schedule_attempts_total{"))
         .map(str::to_owned)
         .collect()
 }
@@ -78,7 +78,7 @@ fn schedule_attempts(health: &CollectorHealth) -> Vec<String> {
 fn expected_attempts(pool: u32) -> Vec<String> {
     [(DATABASE_SCHEDULE, 0), (POOL_SCHEDULE, pool)]
         .into_iter()
-        .map(|(id, attempts)| format!("culprit_collector_host_schedule_attempts_total{{schedule=\"{id}\"}} {attempts}"))
+        .map(|(id, attempts)| format!("culprit_collector_schedule_attempts_total{{schedule=\"{id}\"}} {attempts}"))
         .collect()
 }
 
@@ -130,5 +130,5 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
     assert_eq!(schedule_attempts(&health), expected_attempts(1));
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     assert!(metrics.lines().any(|line| line
-        == format!("culprit_collector_host_schedule_completed_operations_total{{schedule=\"{POOL_SCHEDULE}\"}} 1")));
+        == format!("culprit_collector_schedule_completed_operations_total{{schedule=\"{POOL_SCHEDULE}\"}} 1")));
 }

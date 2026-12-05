@@ -2,32 +2,13 @@ use super::*;
 use culprit_core::evidence::test_support::TableMemoryCase;
 use culprit_core::evidence::test_support::table_memory_evidence;
 use culprit_core::{Report, TableMemoryReport};
-use culprit_workspace::{
-    LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis, OutboxCaptureReader,
-};
-async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalSnapshotAnalysis {
-    let reader = OutboxCaptureReader::delivery(
-        captured.outbox.delivery(),
-        CompletedCaptureBudget::default(),
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-    )
-    .unwrap();
-    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
-    let result = workspace
-        .analyze_local_capture(
-            &reader,
-            LocalCaptureRequest {
-                route: Some(local_capture_fixture_route("shop")),
-                connection: "shop",
-                observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory,
-                ),
-                operation: guard.handle(),
-            },
-        )
-        .await
-        .unwrap();
+use culprit_workspace::LocalSnapshotAnalysis;
+async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
+    let result = captured
+        .analyze(LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory,
+        ))
+        .await;
     let LocalCapturedAnalysis::Snapshot(result) = result else { panic!() };
     result
 }
@@ -138,14 +119,13 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
         }
         let second = Captured::from_source("shop", source.clone(), rows).await;
         let mut batch = snapshots();
-        let (_home, preparation, _) = workspace(batch.clone(), SourceShutdown::Quiescent);
-        let first_analysis = analyze(&preparation, &first).await;
+        let first_analysis = analyze(&first).await;
         culprit_core::facts::mssql::set_table_memory(
             &mut batch.requested,
             vec![RecordedOperationalRead::Captured { read: Box::new(first_analysis.original().read().clone()) }],
         );
         let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-        let second_analysis = analyze(&workspace, &second).await;
+        let second_analysis = analyze(&second).await;
         let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace.scan_with_captured_table_memory("shop", &options(), None, second_analysis, operation).await
         })
@@ -189,7 +169,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
             })
             .await
         } else {
-            let original = analyze(&workspace, &captured).await;
+            let original = analyze(&captured).await;
             crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
                 workspace
                     .scan_with_captured_table_memory(
@@ -214,7 +194,7 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     let (source, rows) = table_memory_evidence(TableMemoryCase::Exact);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze(&workspace, &captured).await;
+    let original = analyze(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan_with_captured_table_memory("shop", &options(), None, original, operation).await
     })

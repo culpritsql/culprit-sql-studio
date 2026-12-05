@@ -1,32 +1,13 @@
 use super::*;
 use culprit_core::evidence::test_support::FullTextPopulationCase;
 use culprit_core::evidence::test_support::full_text_population_evidence;
-use culprit_workspace::{
-    LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis, OutboxCaptureReader,
-};
-async fn analyze_original(workspace: &Workspace, captured: &Captured) -> LocalSnapshotAnalysis {
-    let reader = OutboxCaptureReader::delivery(
-        captured.outbox.delivery(),
-        CompletedCaptureBudget::default(),
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-    )
-    .unwrap();
-    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
-    let result = workspace
-        .analyze_local_capture(
-            &reader,
-            LocalCaptureRequest {
-                route: Some(local_capture_fixture_route("shop")),
-                connection: "shop",
-                observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations,
-                ),
-                operation: guard.handle(),
-            },
-        )
-        .await
-        .unwrap();
+use culprit_workspace::LocalSnapshotAnalysis;
+async fn analyze_original(captured: &Captured) -> LocalSnapshotAnalysis {
+    let result = captured
+        .analyze(LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations,
+        ))
+        .await;
     let LocalCapturedAnalysis::Snapshot(result) = result else { panic!() };
     result
 }
@@ -87,7 +68,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     let (source, rows) = full_text_population_evidence(FullTextPopulationCase::Processing);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let analysis = analyze_original(&workspace, &captured).await;
+    let analysis = analyze_original(&captured).await;
     let first = analysis.original().read().clone();
     let original = RecordedOperationalRead::Captured { read: Box::new(first.clone()) };
     let mut snapshot = snapshots().requested;
@@ -137,7 +118,7 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
     let (source, rows) = full_text_population_evidence(FullTextPopulationCase::Processing);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze_original(&workspace, &captured).await;
+    let original = analyze_original(&captured).await;
     assert!(
         crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
             .scan_with_captured_full_text_populations("other-connection", &options(), None, original, operation)
@@ -146,7 +127,7 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
         .is_err()
     );
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    let original = analyze_original(&workspace, &captured).await;
+    let original = analyze_original(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan_with_captured_full_text_populations("shop", &options(), None, original, operation).await
     })

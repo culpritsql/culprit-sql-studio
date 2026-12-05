@@ -48,6 +48,12 @@ mod tuning_words;
 mod view_words;
 mod waits_words;
 
+/// Stand in for a file identity already stamped by the workspace on live intake.
+fn fixture_file_token(name: &str) -> culprit_model::RedactionToken {
+    let digest = culprit_core::telemetry::digest(name.as_bytes());
+    culprit_model::RedactionToken::parse(&format!("redacted-{digest}")).unwrap()
+}
+
 /// Record `source`'s outcome in `s`, in place of any the scan recorded for it.
 pub fn record(
     s: &mut culprit_core::SnapshotDraft,

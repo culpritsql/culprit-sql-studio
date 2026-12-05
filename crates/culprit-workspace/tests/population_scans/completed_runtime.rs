@@ -11,7 +11,10 @@ use culprit_core::evidence::test_support::cached_runtime_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_workspace::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
+use culprit_workspace::{
+    CompletedCaptureAnalysis, CompletedCaptureScanInput, LocalCaptureAnalysisKind, LocalCaptureRequest,
+    LocalCaptureRoute, LocalCapturedAnalysis, OutboxCaptureReader,
+};
 
 mod database_performance_counters;
 mod full_text_populations;
@@ -21,12 +24,8 @@ mod source_overhead;
 mod table_memory;
 mod tempdb_metadata_memory;
 
-fn workspace_with_mysql_originals(
-    batch: PopulationSnapshots,
-    shutdown: SourceShutdown,
-) -> (tempfile::TempDir, Workspace, Arc<NativeState>) {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::MYSQL]).unwrap();
-    workspace_with_roster(batch, shutdown, roster)
+fn mysql_snapshots() -> PopulationSnapshots {
+    snapshots_from(include_str!("../../../../fixtures/mysql-demo.json"))
 }
 
 fn local_capture_fixture_route(id: &str) -> culprit_workspace::LocalCaptureRoute<'_> {
@@ -77,6 +76,10 @@ impl TelemetrySource for CapturedRows {
 
 struct Captured {
     _home: tempfile::TempDir,
+    authority: Workspace,
+    roster: Arc<culprit_core::Roster>,
+    connection: String,
+    route: culprit_workspace::store::StoredConnection,
     outbox: Outbox,
     directory: std::path::PathBuf,
     manifest: CollectionManifest,
@@ -101,7 +104,17 @@ impl Captured {
     }
     async fn from_source(connection: &str, source: CollectionDescription, rows: Vec<TelemetryRecord>) -> Self {
         let home = tempfile::tempdir().unwrap();
-        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
+        let authority = Workspace::open_in(home.path(), roster.clone());
+        authority
+            .add_connection_in(NewConnection {
+                name: connection.into(),
+                input: format!("{}://reader@fixture.invalid/shop", source.target.engine().as_str()).into(),
+                auth: Some(AuthKind::None),
+                ..Default::default()
+            })
+            .unwrap();
+        let route = culprit_workspace::store::Store::new(authority.paths()).get(connection).unwrap();
         let mut outbox = Outbox::create(roster.clone(), &home.path().join("outbox"), Default::default()).unwrap();
         let subject = match &source.target {
             CollectionTarget::ConfiguredConnection(_) => panic!("native fixture cannot represent collector control"),
@@ -138,11 +151,12 @@ impl Captured {
             },
             budget: CollectionBudget::default(),
         };
-        let route = culprit_collector_host::analytical::test_support::fixture_capture_route(connection);
-        let mut lease = outbox.reserve_saved(connection, &request, route).await.unwrap();
+        let capture_route =
+            culprit_collector_host::outbox::CaptureRoute { id: &route.id, generation: &route.generation };
+        let mut lease = outbox.reserve_saved(connection, &request, capture_route).await.unwrap();
         let directory = lease.directory().to_owned();
         let identity = lease.identity().clone();
-        let source = CapturedRows { roster, source, records: rows.clone() };
+        let source = CapturedRows { roster: roster.clone(), source, records: rows.clone() };
         let manifest = capture::collect(
             &SourceGate::default(),
             &source,
@@ -157,8 +171,43 @@ impl Captured {
         assert_eq!(manifest.status, CollectionStatus::Complete);
         lease.finish().await.unwrap();
         let attempt = outbox.attempt_receipt(&manifest.capture, None).await.unwrap();
-        Self { _home: home, outbox, directory, manifest, attempt, rows }
+        Self {
+            _home: home,
+            authority,
+            roster,
+            connection: connection.into(),
+            route,
+            outbox,
+            directory,
+            manifest,
+            attempt,
+            rows,
+        }
     }
+
+    async fn analyze(&self, analysis: LocalCaptureAnalysisKind) -> LocalCapturedAnalysis {
+        let reader = OutboxCaptureReader::delivery(
+            self.outbox.delivery(),
+            CompletedCaptureBudget::default(),
+            self.roster.clone(),
+        )
+        .unwrap();
+        let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+        self.authority
+            .analyze_local_capture(
+                &reader,
+                LocalCaptureRequest {
+                    route: Some(LocalCaptureRoute { id: &self.route.id, generation: &self.route.generation }),
+                    connection: &self.connection,
+                    observation_id: &self.manifest.capture.observation_id,
+                    analysis,
+                    operation: guard.handle(),
+                },
+            )
+            .await
+            .unwrap()
+    }
+
     fn input<'a>(
         &'a self,
         delivery: &'a OutboxDelivery,

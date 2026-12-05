@@ -1100,7 +1100,7 @@ async fn a_queued_saved_read_cannot_open_an_alias_replacement() {
     add_pilot(&ws);
     drop(permit);
     let error = reading.await.expect("read did not settle").err().expect("replacement was opened");
-    assert_same_refusal(error, &crate::store::connection_not_found("pilot"), "queued saved read");
+    assert_same_refusal(error, &culprit_core::SessionActionTarget::changed(), "queued saved read");
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }

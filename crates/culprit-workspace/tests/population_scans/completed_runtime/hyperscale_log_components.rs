@@ -2,10 +2,7 @@
 use super::*;
 use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_workspace::{
-    LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalHyperscaleLogComponents,
-    OutboxCaptureReader,
-};
+use culprit_workspace::LocalHyperscaleLogComponents;
 
 async fn capture(case: usize) -> Captured {
     let (mut source, rows) = hyperscale_log_component_evidence_cases().remove(case);
@@ -25,29 +22,12 @@ fn input<'a>(
         ..captured.input(delivery, cancellation)
     }
 }
-async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalHyperscaleLogComponents {
-    let reader = OutboxCaptureReader::delivery(
-        captured.outbox.delivery(),
-        CompletedCaptureBudget::default(),
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-    )
-    .unwrap();
-    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
-    let result = workspace
-        .analyze_local_capture(
-            &reader,
-            LocalCaptureRequest {
-                route: Some(local_capture_fixture_route("shop")),
-                connection: "shop",
-                observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
-                ),
-                operation: guard.handle(),
-            },
-        )
-        .await
-        .unwrap();
+async fn analyze(captured: &Captured) -> LocalHyperscaleLogComponents {
+    let result = captured
+        .analyze(LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
+        ))
+        .await;
     let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::HyperscaleLogComponents(result)) =
         result
     else {
@@ -142,14 +122,14 @@ async fn opaque_component_result_allows_a_known_native_alias_but_not_a_foreign_c
     }
     batch.validate(&options()).unwrap();
     let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-    let original = analyze(&workspace, &captured).await;
+    let original = analyze(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan_with_captured_hyperscale_log_components("shop", &options(), None, original, operation).await
     })
     .await
     .unwrap();
     assert_original(&report, captured.source());
-    let original = analyze(&workspace, &captured).await;
+    let original = analyze(&captured).await;
     assert!(
         crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
             .scan_with_captured_hyperscale_log_components("another-connection", &options(), None, original, operation)

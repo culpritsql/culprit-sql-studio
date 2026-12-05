@@ -35,11 +35,12 @@ async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_
 }
 
 #[test]
-fn version_one_clickhouse_originals_keep_their_exact_request_condition() {
+fn relabelling_a_current_clickhouse_original_as_retired_version_one_is_refused() {
     let (mut source, record) = test_support::clickhouse_failure();
-    source.source = "clickhouse-system-tables-v1".into();
     assert!(matches!(
         DiagnosticOriginalCondition::from_record(&source, &record),
-        Some(DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit, subject: None })
+        Some(DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit, subject: Some(_) })
     ));
+    source.source = "clickhouse-system-tables-v1".into();
+    assert!(DiagnosticOriginalCondition::from_record(&source, &record).is_none());
 }
