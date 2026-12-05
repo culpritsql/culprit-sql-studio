@@ -257,7 +257,7 @@ fn query_context(values: &BTreeMap<String, Value>, state: Option<&str>) -> Resul
                     qualifiers.insert(name.into(), value);
                 }
             }
-            Ok::<_, culprit_core::Error>(NativeQueryIdentity { query_id, qualifiers })
+            Ok::<_, culprit_model::Error>(NativeQueryIdentity { query_id, qualifiers })
         })
         .transpose()?;
     Ok((started_at.is_some() || identity.is_some()).then_some(RetentionQueryContext {

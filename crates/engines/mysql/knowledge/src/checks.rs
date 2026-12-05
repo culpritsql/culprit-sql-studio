@@ -898,9 +898,8 @@ fn row_lock_words(r: &RowLockWaits, engine: &str, uptime_hours: Option<f64>) -> 
     }
 }
 
-fn uptime(r: &RowLockWaits<'_>, opening: bool) -> String {
-    let engine = engine;
-    match (r.uptime_hours, opening) {
+fn uptime(engine: &str, uptime_hours: Option<f64>, opening: bool) -> String {
+    match (uptime_hours, opening) {
         (Some(h), opening) if h >= 47.0 => {
             let n = (h / 24.0).round();
             if opening {

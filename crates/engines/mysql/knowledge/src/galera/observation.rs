@@ -2,7 +2,9 @@
 
 use super::{MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE};
 use crate::invalid;
-use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind, SourceState, StateSourceCoverage, time::ObservationBounds};
+use culprit_model::{
+    Result, SharedResourceIdentity, SharedResourceKind, SourceState, StateSourceCoverage, time::ObservationBounds,
+};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -127,7 +129,12 @@ impl MariadbGaleraPoint {
                     && value.parse::<f64>().is_ok_and(|n| n.is_finite() && (0.0..=1.0).contains(&n))
             })
     }
-    pub fn matches_capture(&self, context: &NativeReadContext, metadata: &MariadbGaleraMetadata, coverage: &StateSourceCoverage) -> bool {
+    pub fn matches_capture(
+        &self,
+        context: &NativeReadContext,
+        metadata: &MariadbGaleraMetadata,
+        coverage: &StateSourceCoverage,
+    ) -> bool {
         metadata.admits(context, coverage)
             && metadata.enabled == Some(true)
             && self.is_valid()
@@ -135,7 +142,9 @@ impl MariadbGaleraPoint {
             && self.observed_until == context.observed_until
             && coverage.records == 1
             && match coverage.state {
-                SourceState::Collected => coverage.complete_scope && self.available_variables.len() == MARIADB_GALERA_FIELDS.len(),
+                SourceState::Collected => {
+                    coverage.complete_scope && self.available_variables.len() == MARIADB_GALERA_FIELDS.len()
+                }
                 SourceState::Partial => true,
                 _ => false,
             }
@@ -181,5 +190,7 @@ fn clock(value: &str) -> bool {
 }
 
 pub(crate) fn is_galera_member(member: &SharedResourceIdentity) -> bool {
-    member.engine == crate::ID && member.kind == SharedResourceKind::Instance && member.namespace.id == MARIADB_SERVER_UID_NAMESPACE
+    member.engine == crate::ID
+        && member.kind == SharedResourceKind::Instance
+        && member.namespace.id == MARIADB_SERVER_UID_NAMESPACE
 }

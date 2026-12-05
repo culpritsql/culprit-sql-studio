@@ -1,6 +1,8 @@
 //! SQL Server's pure read declarations and native authority checks.
 
-const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_mssql_portable::ID];
+pub use culprit_mssql_portable::ID;
+
+const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[ID];
 
 #[cfg(test)]
 mod bindings;

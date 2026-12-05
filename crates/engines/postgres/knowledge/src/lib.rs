@@ -1,6 +1,8 @@
 //! PostgreSQL-owned reads, evidence and planning policies.
 
-const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_postgres_portable::ID];
+pub use culprit_postgres_portable::ID;
+
+const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[ID];
 
 pub use family_knowledge as family;
 pub mod settings;
