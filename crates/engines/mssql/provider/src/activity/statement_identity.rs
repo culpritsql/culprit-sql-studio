@@ -1,46 +1,30 @@
 //! SQL Server statement locators are encoded once for baseline and guarded detail reads.
 use super::RequestLocator;
-use culprit_core::telemetry::NativeIdentity;
-
-const OBJECT: &str = "sys.dm_exec_requests.sql_handle";
+use culprit_model::NativeIdentity;
+use culprit_mssql_knowledge::request_work::{decode_statement_identity, mssql_request_statement_identity};
 
 impl RequestLocator {
     pub(super) fn from_native(handle: String, start: i32, end: i32, database: i32) -> Option<Self> {
-        culprit_core::telemetry::mssql_request_statement_identity(
-            &handle,
-            u32::try_from(start).ok()?,
-            end,
-            u32::try_from(database).ok()?,
-        )?;
+        mssql_request_statement_identity(&handle, u32::try_from(start).ok()?, end, u32::try_from(database).ok()?)?;
         Some(Self { handle: handle.to_ascii_uppercase(), start, end, database })
     }
 
     pub(super) fn identity(&self) -> NativeIdentity {
         NativeIdentity::new(&self.handle)
-            .qualified("native_object", OBJECT)
+            .qualified("native_object", "sys.dm_exec_requests.sql_handle")
             .qualified("statement_start_offset", self.start.to_string())
             .qualified("statement_end_offset", self.end.to_string())
             .qualified("database_id", self.database.to_string())
     }
 
     pub(super) fn from_identity(identity: &NativeIdentity) -> Option<Self> {
-        if !identity.is_valid()
-            || identity.qualifiers.len() != 4
-            || identity.qualifiers.get("native_object").map(String::as_str) != Some(OBJECT)
-        {
-            return None;
-        }
-        let exact_integer = |name: &str| {
-            let text = identity.qualifiers.get(name)?;
-            let value: i32 = text.parse().ok()?;
-            (value.to_string() == *text).then_some(value)
-        };
-        Self::from_native(
-            identity.id.clone(),
-            exact_integer("statement_start_offset")?,
-            exact_integer("statement_end_offset")?,
-            exact_integer("database_id")?,
-        )
+        let locator = decode_statement_identity(identity)?;
+        Some(Self {
+            handle: locator.handle.to_ascii_uppercase(),
+            start: locator.start as i32,
+            end: locator.end,
+            database: locator.database as i32,
+        })
     }
 
     pub(super) fn matches(&self, other: &Self) -> bool {

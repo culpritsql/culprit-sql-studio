@@ -304,7 +304,7 @@ impl MssqlPrerequisite {
                 matches!(row, TelemetryRecord::Activity(original) if request.parent == *focus.basis && request.target == focus.target && request.matches_parent(source, original, &focus.basis))
             }
             Self::ObservedCurrentRequestPlan { .. } => {
-                matches!(row, TelemetryRecord::Activity(original) if original.has_session_generation_authority() && original.scope == ActivityScopeBasis::RequestDatabase && original.key.request.is_some() && original.statement_identity.as_ref().is_some_and(mssql_request_statement_identity_is_valid))
+                matches!(row, TelemetryRecord::Activity(original) if original.has_session_generation_authority() && original.scope == ActivityScopeBasis::RequestDatabase && original.key.request.is_some() && original.statement_identity.as_ref().is_some_and(|identity| culprit_mssql::request_work::decode_statement_identity(identity).is_some()))
             }
             Self::ObservedCleanupBoundary { session, transaction } => {
                 matches!(DiagnosticOriginalCondition::from_record(source, row), Some(DiagnosticOriginalCondition::MssqlCleanupBoundary { session: actual_session, transaction: actual_transaction }) if session == &actual_session && transaction == &actual_transaction)
