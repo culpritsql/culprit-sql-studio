@@ -233,12 +233,12 @@ GROUP BY p.query_id,rs.plan_id,q.context_settings_id,q.object_id,q.query_hash,q.
 #[path = "runtime/tests.rs"]
 mod tests;
 
-pub(crate) fn layout_query(detail: crate::database_identity::log_rates::Detail) -> String {
+pub(crate) fn layout_query(detail: culprit_mssql_knowledge::database_identity::GovernanceProjection) -> String {
     match detail {
-        crate::database_identity::log_rates::Detail::Identity => LAYOUT.to_owned(),
-        crate::database_identity::log_rates::Detail::ConfiguredLogRates => format!(
+        culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity => LAYOUT.to_owned(),
+        culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates => format!(
             "SELECT /* culprit */ native.*,{} AS configured_log_rate_capability FROM ({LAYOUT}) native",
-            crate::database_identity::log_rates::CAPABILITY
+            culprit_mssql_knowledge::resources::log_rates::CAPABILITY
         ),
     }
 }

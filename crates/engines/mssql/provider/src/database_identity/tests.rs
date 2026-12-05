@@ -7,34 +7,38 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::DatabaseIdentityExt;
+use culprit_core::telemetry::{CollectionStop, DatabaseIdentityExt};
 
 #[test]
 fn logical_database_identity_survives_aliases_without_promoting_physical_or_boxed_generations() {
-    let context = Context::from_window(&azure_row()).unwrap();
+    let context = DatabaseAuthority::from_window(&azure_row()).unwrap();
     let primary_alias = context.identity("primary.invalid", 1433);
     let replica_alias = context.identity("readonly.invalid", 1433);
     assert_eq!(primary_alias.telemetry_id().unwrap(), replica_alias.telemetry_id().unwrap());
-    let moved = Context::from_window(&replace(
+    let moved = DatabaseAuthority::from_window(&replace(
         &azure_row(),
         &[("physical_incarnation", Val::Text("moved-physical-guid".into()))],
     ))
     .unwrap();
     assert_eq!(primary_alias.telemetry_id().unwrap(), moved.identity("primary.invalid", 1433).telemetry_id().unwrap());
     assert_ne!(context, moved, "physical identity still guards this acquisition");
-    let recreated =
-        Context::from_window(&replace(&azure_row(), &[("incarnation", Val::Text("another-logical-guid".into()))]))
-            .unwrap();
+    let recreated = DatabaseAuthority::from_window(&replace(
+        &azure_row(),
+        &[("incarnation", Val::Text("another-logical-guid".into()))],
+    ))
+    .unwrap();
     assert_ne!(
         primary_alias.telemetry_id().unwrap(),
         recreated.identity("primary.invalid", 1433).telemetry_id().unwrap()
     );
-    let spelled =
-        Context::from_window(&replace(&azure_row(), &[("database_name", Val::Text(" Mixed CASE Database ".into()))]))
-            .unwrap();
+    let spelled = DatabaseAuthority::from_window(&replace(
+        &azure_row(),
+        &[("database_name", Val::Text(" Mixed CASE Database ".into()))],
+    ))
+    .unwrap();
     assert_eq!(spelled.database, " Mixed CASE Database ", "validation never rewrites a native name");
 
-    let boxed = Context::from_window(&window_row()).unwrap();
+    let boxed = DatabaseAuthority::from_window(&window_row()).unwrap();
     assert!(boxed.identity("boxed.invalid", 1433).incarnation.is_none());
     assert_ne!(
         boxed.identity("boxed.invalid", 1433).telemetry_id().unwrap(),
@@ -48,10 +52,10 @@ fn unknown_or_ambiguous_metadata_never_manufactures_native_identity() {
         &azure_row(),
         &[("native_identity_rows", Val::Int(0)), ("incarnation", Val::Null), ("physical_incarnation", Val::Null)],
     );
-    assert!(Context::from_window(&unknown).unwrap().incarnation.is_none());
+    assert!(DatabaseAuthority::from_window(&unknown).unwrap().incarnation.is_none());
     let ambiguous = replace(&azure_row(), &[("native_identity_rows", Val::Int(2))]);
     assert_eq!(
-        CollectionStop::from_error(&Context::from_window(&ambiguous).unwrap_err()),
+        CollectionStop::from_error(&DatabaseAuthority::from_window(&ambiguous).unwrap_err()),
         CollectionStop::SourceChanged
     );
     for changes in [
@@ -64,7 +68,7 @@ fn unknown_or_ambiguous_metadata_never_manufactures_native_identity() {
         vec![("engine_edition", Val::Int(8))],
     ] {
         assert_eq!(
-            CollectionStop::from_error(&Context::from_window(&replace(&azure_row(), &changes)).unwrap_err()),
+            CollectionStop::from_error(&DatabaseAuthority::from_window(&replace(&azure_row(), &changes)).unwrap_err()),
             CollectionStop::InvalidPage
         );
     }
@@ -100,7 +104,11 @@ async fn collector_identity_stays_strict_and_retains_one_existing_native_read() 
     assert_eq!(context.incarnation.as_deref(), Some("logical-database-guid"));
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].limit, 2);
-    assert!(reader.calls[0].sql.contains(AZURE_RELATION));
+    assert!(
+        reader.calls[0]
+            .sql
+            .contains("sys.dm_user_db_resource_governance WHERE database_id=DB_ID() AND database_name=DB_NAME()")
+    );
     assert!(reader.calls[0].sql.ends_with("OPTION(MAXDOP 1)"));
     assert_eq!(reader.closed, 0, "the caller still owns completion and shutdown");
 

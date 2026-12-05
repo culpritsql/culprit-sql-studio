@@ -24,7 +24,7 @@ type Outcome = Coverage;
 
 #[derive(Clone, Default)]
 struct WorkloadPart {
-    database: Option<crate::database_identity::Context>,
+    database: Option<culprit_mssql_knowledge::database_identity::DatabaseAuthority>,
     workload: Option<Workload>,
     query_identities: std::collections::HashMap<String, culprit_core::telemetry::NativeQueryIdentity>,
     compilation_statements: std::collections::HashMap<String, crate::query_store::costs::CompilationStatement>,

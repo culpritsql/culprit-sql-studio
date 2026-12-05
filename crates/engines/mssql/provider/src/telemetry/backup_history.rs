@@ -1,13 +1,13 @@
 //! One explicitly selected backup-metadata reader; original paging, verification and close remain FrozenSource's.
 use super::state;
 use crate::{
-    backup_history::{self, Authority, Metadata, Point},
+    backup_history::{self, Authority, Metadata},
     conn::Pool,
     read::{NativeRead, ReadError, ReadSession, invalid_data, stops_remaining_reads},
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
-use culprit_mssql_knowledge::backup_history::BackupWitness;
+use culprit_mssql_knowledge::backup_history::{BackupRow, BackupWitness};
 use std::sync::Arc;
 
 // Boxed/MI: first observed-platform1 +shared authority3, metadata before/after/final3,
@@ -65,7 +65,7 @@ impl<R: NativeRead> BackupHistoryReader<R> {
         metadata: &Metadata,
         witness: &BackupWitness,
         limit: u32,
-    ) -> Result<Vec<Point>> {
+    ) -> Result<Vec<BackupRow>> {
         witness.require_layout()?;
         let admission = if authority.profile() == MssqlBackupHistoryProfile::AzureSqlDatabase {
             crate::resources::admit_resources(&mut self.io).await
@@ -105,15 +105,21 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for BackupHist
         let (records, coverage) = match points {
             Ok(points) => {
                 // Validate the complete returned roster, including lookahead, before retaining a bounded prefix.
-                let native = points.iter().map(Point::declared).collect::<Result<Vec<_>>>()?;
-                let retained = completed.retained_prefix(&native, limit)?.len();
+                let retained = completed.retained_prefix(&points, limit)?.len();
                 let overflow = points.len() > retained;
                 let records = points
                     .into_iter()
                     .take(retained)
                     .enumerate()
                     .map(|(position, point)| {
-                        point.bind(&context, &before.scope, position as u32 + 1).map(TelemetryRecord::Operational)
+                        let point = completed.into_original(point, &before.scope, position as u32 + 1)?;
+                        Ok(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+                            MSSQL_BACKUP_HISTORY_SOURCE,
+                            point.key()?,
+                            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlBackupHistory(
+                                Box::new(point),
+                            )),
+                        )))
                     })
                     .collect::<Result<Vec<_>>>()?;
                 let mut coverage =

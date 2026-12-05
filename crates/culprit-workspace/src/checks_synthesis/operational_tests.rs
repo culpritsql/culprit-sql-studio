@@ -688,7 +688,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         observed_at: "2026-03-25T12:00:00Z".into(),
         position: 1,
         record: MssqlBackupRecord::AzureSqlDatabase(Box::new(MssqlAzureSqlBackup {
-            backup_file_id: "backup-001".into(),
+            backup_file_id: "20000000-0000-0000-0000-000000000002".into(),
             logical_database_id: "11111111-2222-3333-4444-555555555555".into(),
             physical_database_name: "phys-db".into(),
             logical_server_name: "sql".into(),

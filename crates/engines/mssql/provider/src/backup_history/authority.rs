@@ -6,7 +6,14 @@ use crate::{
 use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, telemetry::*};
 
 pub(crate) enum Authority {
-    Azure { database: database_identity::Context, major: u32, at: String, generation: u64, host: String, port: u16 },
+    Azure {
+        database: culprit_mssql_knowledge::database_identity::DatabaseAuthority,
+        major: u32,
+        at: String,
+        generation: u64,
+        host: String,
+        port: u16,
+    },
     Local(Box<local_source::Context>),
 }
 impl Authority {
@@ -141,12 +148,6 @@ impl Authority {
             Self::Local(context) => context.database_guid.as_deref(),
         }
         .ok_or_else(invalid_data)
-    }
-    pub(crate) fn recovery_fork(&self) -> Option<&str> {
-        match self {
-            Self::Azure { .. } => None,
-            Self::Local(context) => context.recovery_fork_guid.as_deref(),
-        }
     }
 }
 fn unsupported() -> Error {

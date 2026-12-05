@@ -179,7 +179,7 @@ impl DatabaseAuthority {
         reader: &mut R,
         host: &str,
         port: u16,
-        detail: crate::database_identity::log_rates::Detail,
+        detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
     ) -> Result<SubjectRead> {
         let profile = match self {
             Self::AzureOnly => description::supported_profile(reader, detail).await?,
@@ -217,7 +217,7 @@ impl DatabaseAuthority {
         let projection = if profile.configured_log_rates.as_ref().is_ok_and(|available| *available) {
             detail
         } else {
-            crate::database_identity::log_rates::Detail::Identity
+            culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity
         };
         let read = description::identity_detail(reader, host, port, projection).await?;
         Ok(SubjectRead {
@@ -288,7 +288,7 @@ pub(super) async fn read_detail<R: NativeRead>(
     subject: &CollectionSubject,
     host: &str,
     port: u16,
-    detail: crate::database_identity::log_rates::Detail,
+    detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
     database_authority: DatabaseAuthority,
 ) -> Result<SubjectRead> {
     is_shared(subject)?;

@@ -492,9 +492,9 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             point::families(dataset)?
         };
         let detail = if !shared && dataset == SnapshotDataset::Operational {
-            crate::database_identity::log_rates::Detail::ConfiguredLogRates
+            culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates
         } else {
-            crate::database_identity::log_rates::Detail::Identity
+            culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity
         };
         let read = if pool_current::selected(&self.request) {
             pool_current::subject(&mut self.io, &self.request.subject).await?
@@ -602,7 +602,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             self.profile_observed_from = Some(context.observed_from);
         }
         let mut sources = self.read_families(&families, metadata_visible).await?;
-        if detail == crate::database_identity::log_rates::Detail::ConfiguredLogRates {
+        if detail == culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates {
             sources.push(match read.configured_log_rates {
                 Ok(Some(point)) => {
                     if let Some(at) = &point.observed_at

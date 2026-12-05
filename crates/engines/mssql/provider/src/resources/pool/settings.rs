@@ -52,7 +52,7 @@ fn membership_error(row: &Rec) -> Result<Option<ErrorCode>> {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Context {
     pub(crate) target: CollectionTarget,
-    database: crate::database_identity::Context,
+    database: culprit_mssql_knowledge::database_identity::DatabaseAuthority,
     database_identity: culprit_core::DatabaseIdentity,
     membership: Membership,
     elastic_pool_error: Option<ErrorCode>,
@@ -67,7 +67,7 @@ impl Context {
     ) -> Result<Self> {
         let row = one(reader, &query("")).await?;
         let (membership, observed_at) = decode_membership(&row)?;
-        let database = crate::database_identity::Context::from_governance(&row)?;
+        let database = culprit_mssql_knowledge::database_identity::DatabaseAuthority::from_governance(&row)?;
         let elastic_pool_error = membership_error(&row)?;
         let target = match subject {
             CollectionSubject::Database => database.identity(host, port).into(),
@@ -120,7 +120,7 @@ impl Context {
         let (membership, at) = decode_membership(row)?;
         if membership != self.membership
             || membership_error(row)? != self.elastic_pool_error
-            || crate::database_identity::Context::from_governance(row)? != self.database
+            || culprit_mssql_knowledge::database_identity::DatabaseAuthority::from_governance(row)? != self.database
             || ObservationBounds::new(&self.observed_at, &at).is_none()
         {
             return Err(CollectionStop::SourceChanged.error());

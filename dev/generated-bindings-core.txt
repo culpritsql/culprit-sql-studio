@@ -9,7 +9,7 @@ ActivityRequestSelector.ts ActivitySessionContext.ts ActivitySnapshotDescription
 ActivityWait.ts ActivityWaitClass.ts ActivityWaitFocus.ts ActivityWaitFocusResult.ts ActivityWaitOwner.ts
 AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts AnalysisExtension.ts AnalysisOrigin.ts AnalysisProvenance.ts
 AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts AvailabilityGroupContext.ts
-AvailabilityReplicaContext.ts AvailabilityReplicaSample.ts BackupHistoryEntry.ts BackupHistoryReport.ts
+AvailabilityReplicaContext.ts AvailabilityReplicaSample.ts
 BlockNode.ts Blocking.ts BlockingChain.ts BlockingClosureDescription.ts BlockingClosureStatus.ts
 BlockingObservation.ts BlockingReport.ts BlockingRequestState.ts BuiltinRecipeSafety.ts
 CacheEntryContextDifference.ts CacheEntryMemoryExplanation.ts CacheEntryMemoryFocus.ts CacheEntryMemoryReport.ts
@@ -137,8 +137,6 @@ MssqlAgentAvailability.ts MssqlAgentCapability.ts MssqlAgentContext.ts MssqlAgen
 MssqlAgentHistory.ts MssqlAgentJob.ts MssqlAgentJobActivity.ts MssqlAgentJobsMetadata.ts
 MssqlAgentJobsSnapshot.ts MssqlAgentMetadataRecheck.ts MssqlAgentObject.ts MssqlAgentService.ts
 MssqlAgentSession.ts MssqlAgentStep.ts MssqlAgentVisibility.ts MssqlAnswer.ts MssqlAzureReplicaState.ts
-MssqlAzureSqlBackup.ts MssqlBackupFlags.ts MssqlBackupHistoryObservation.ts MssqlBackupHistoryProfile.ts
-MssqlBackupHistoryScope.ts MssqlBackupLsns.ts MssqlBackupRecord.ts MssqlBackupSoftware.ts MssqlBackupType.ts
 MssqlBlockingSessionPoint.ts MssqlCacheEntryMemory.ts MssqlCachedDefinition.ts MssqlCachedPayload.ts
 MssqlCaptureAnalysis.ts MssqlCatalogObject.ts MssqlCdcData.ts MssqlCdcError.ts
 MssqlCdcObservation.ts MssqlCdcPermission.ts MssqlCdcScanSession.ts MssqlCdcStatus.ts
@@ -159,7 +157,7 @@ MssqlIndexConfiguration.ts MssqlIndexCounter.ts MssqlIndexExt.ts MssqlIndexIdent
 MssqlIndexParentKind.ts MssqlIndexSnapshot.ts MssqlIndexUsage.ts MssqlIndexUsageCounters.ts
 MssqlIndexedViewCatalog.ts MssqlInstanceMemoryPoint.ts MssqlInstanceResourceObservation.ts
 MssqlInstanceSchedulerPoint.ts MssqlIoWaitPoint.ts MssqlLockTransaction.ts
-MssqlMissingIndexSnapshot.ts MssqlModuleParameters.ts MssqlMsdbBackup.ts
+MssqlMissingIndexSnapshot.ts MssqlModuleParameters.ts
 MssqlNumaNodeKind.ts MssqlObjectLockAvailability.ts MssqlObjectLockBlocker.ts MssqlObjectLockMode.ts
 MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts MssqlOperatorThreadCounters.ts
 MssqlOperatorThreadProfile.ts MssqlOutOfMemoryObservation.ts MssqlPageTaskHolder.ts MssqlPageTaskHolderPoint.ts

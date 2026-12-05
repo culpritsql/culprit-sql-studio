@@ -16,8 +16,11 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> NativeSnapshotReader<D, R> {
         if !D::DATASET.is_mssql_database_catalog() {
             return Err(invalid_data());
         }
-        let profile =
-            description::observed_profile(&mut self.io, crate::database_identity::log_rates::Detail::Identity).await?;
+        let profile = description::observed_profile(
+            &mut self.io,
+            culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity,
+        )
+        .await?;
         if profile.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
             return self.describe_azure_database().await;
         }

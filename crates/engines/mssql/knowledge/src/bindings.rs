@@ -1,5 +1,10 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
 
+use crate::backup_history::{
+    BackupHistoryEntry, BackupHistoryReport, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
+    MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
+    MssqlBackupType, MssqlMsdbBackup,
+};
 use crate::catalog::MssqlCatalogAvailability;
 use crate::configured_log_rates::{ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope};
 use crate::dataset::MssqlDataset;
@@ -22,6 +27,18 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    BackupHistoryEntry::export(&config).unwrap();
+    BackupHistoryReport::export(&config).unwrap();
+    MssqlAzureSqlBackup::export(&config).unwrap();
+    MssqlBackupFlags::export(&config).unwrap();
+    MssqlBackupHistoryObservation::export(&config).unwrap();
+    MssqlBackupHistoryProfile::export(&config).unwrap();
+    MssqlBackupHistoryScope::export(&config).unwrap();
+    MssqlBackupLsns::export(&config).unwrap();
+    MssqlBackupRecord::export(&config).unwrap();
+    MssqlBackupSoftware::export(&config).unwrap();
+    MssqlBackupType::export(&config).unwrap();
+    MssqlMsdbBackup::export(&config).unwrap();
     ConfiguredLogRateEntry::export(&config).unwrap();
     ConfiguredLogRateLimits::export(&config).unwrap();
     ConfiguredLogRateRead::export(&config).unwrap();

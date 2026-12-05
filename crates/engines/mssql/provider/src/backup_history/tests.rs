@@ -173,8 +173,7 @@ async fn one_native_decoder_preserves_all_azure_fields_and_exact_msdb_numeric_un
         assert_eq!(io.inner.calls[1].limit, 65);
         assert!(matches!(io.inner.calls[1].parameters[0], Parameter::Integer(65)));
         let witness = metadata.witness(&authority, authority.at(), "2020-01-01T06:00:01Z").unwrap();
-        let declared = [points[0].declared().unwrap()];
-        assert_eq!(witness.retained_prefix(&declared, 64).unwrap(), &declared);
+        assert_eq!(witness.retained_prefix(&points, 64).unwrap(), points.as_slice());
         match &points[0].record {
             MssqlBackupRecord::AzureSqlDatabase(row) => {
                 assert_eq!(row.logical_database_id, DATABASE);
@@ -270,10 +269,10 @@ fn history_sql_is_selected_native_catalog_only_and_keeps_one_bounded_result_set(
         MssqlBackupHistoryProfile::SqlServerMsdb,
         MssqlBackupHistoryProfile::ManagedInstanceMsdb,
     ] {
-        let sql = sql::history(profile);
+        let sql = contract::history_sql(profile);
         assert!(sql.contains("SELECT TOP(@P1) /* culprit */"));
         assert!(sql.ends_with("OPTION(MAXDOP 1)"));
-        let layout = sql::metadata(profile);
+        let layout = contract::metadata_sql(profile);
         assert!(layout.contains("c.precision<>expected.native_precision"));
         if profile != MssqlBackupHistoryProfile::AzureSqlDatabase {
             assert!(layout.contains("(N'backup_size',108,0,20)"));
@@ -304,4 +303,31 @@ fn history_sql_is_selected_native_catalog_only_and_keeps_one_bounded_result_set(
             assert!(!sql.contains("JOIN"));
         }
     }
+}
+
+#[tokio::test]
+async fn retained_backup_point_requires_the_completed_native_layout_and_clock() {
+    let authority = held(3).await;
+    let mut io = reader(vec![Ok(vec![metadata_row(3, "2020-01-01T06:00:00Z")]), Ok(vec![msdb_row()])]);
+    let metadata = metadata(&mut io, &authority).await.unwrap();
+    let mut rows = read(&mut io, &authority, &metadata, 64).await.unwrap();
+    let row = rows.pop().unwrap();
+    let witness = metadata.witness(&authority, authority.at(), "2020-01-01T06:00:01Z").unwrap();
+    let point = witness.into_original(row.clone(), &metadata.scope, 1).unwrap();
+    assert_eq!(point.observed_at, "2020-01-01T06:00:00.500000000Z");
+    assert_eq!(point.record, row.record);
+    assert_eq!(
+        serde_json::from_slice::<MssqlBackupHistoryObservation>(&serde_json::to_vec(&point).unwrap()).unwrap(),
+        point
+    );
+
+    let mut wrong_profile = metadata.scope.clone();
+    wrong_profile.profile = MssqlBackupHistoryProfile::ManagedInstanceMsdb;
+    let err = witness.into_original(row.clone(), &wrong_profile, 1).unwrap_err();
+    assert_eq!(CollectionStop::from_error(&err), CollectionStop::SourceChanged);
+
+    let mut late = row;
+    late.observed_at = UtcInstant::parse("2020-01-01T06:00:02Z").unwrap();
+    let err = witness.into_original(late, &metadata.scope, 1).unwrap_err();
+    assert_eq!(CollectionStop::from_error(&err), CollectionStop::SourceChanged);
 }

@@ -7,7 +7,7 @@ use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, Sour
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const WORKER_QUEUE_SOURCE: &str = "worker queue";
+pub const WORKER_QUEUE_SOURCE: &str = crate::read_sources::activity::WORKER_QUEUE.id;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(rename_all = "kebab-case")]

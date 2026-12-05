@@ -26,7 +26,7 @@ pub(crate) struct Reader<R = ReadSession> {
     io: R,
     layout: Option<RuntimeLayout>,
     window: Option<super::window_sql::FrozenWindow>,
-    governance_detail: crate::database_identity::log_rates::Detail,
+    governance_detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
     window_verified: bool,
     governance_available: bool,
     governance_error: Option<culprit_core::Error>,
@@ -95,7 +95,7 @@ impl<R: NativeRead> Reader<R> {
         if self.window.is_some() || self.batch.is_some() || self.native_layout.is_some() {
             return Err(invalid_data());
         }
-        self.governance_detail = crate::database_identity::log_rates::Detail::ConfiguredLogRates;
+        self.governance_detail = culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates;
         Ok(())
     }
 
@@ -108,7 +108,8 @@ impl<R: NativeRead> Reader<R> {
         if shutdown != SourceShutdown::Quiescent {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
-        if self.governance_detail != crate::database_identity::log_rates::Detail::ConfiguredLogRates
+        if self.governance_detail
+            != culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates
             || !self.window_verified
             || self.stopped.is_some()
         {
@@ -235,7 +236,7 @@ impl<R: NativeRead> Reader<R> {
         let detail = if self.governance_available {
             self.governance_detail
         } else {
-            crate::database_identity::log_rates::Detail::Identity
+            culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity
         };
         let rows = self
             .read(
@@ -308,8 +309,10 @@ impl<R: NativeRead> Reader<R> {
         let rows = self.read(&runtime::layout_query(self.governance_detail), vec![], 1).await?;
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
         let layout = NativeLayout::decode(row)?;
-        if self.governance_detail == crate::database_identity::log_rates::Detail::ConfiguredLogRates {
-            match crate::database_identity::log_rates::capability(row) {
+        if self.governance_detail
+            == culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates
+        {
+            match culprit_mssql_knowledge::resources::log_rates::capability(row) {
                 Ok(available) => self.governance_available = available,
                 Err(error) => self.governance_error = Some(error),
             }

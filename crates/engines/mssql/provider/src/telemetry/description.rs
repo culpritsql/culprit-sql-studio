@@ -43,12 +43,14 @@ pub(super) struct DatabaseProfile {
 }
 
 pub(super) async fn ensure_supported<R: NativeRead>(session: &mut R) -> Result<()> {
-    supported_profile(session, crate::database_identity::log_rates::Detail::Identity).await.map(|_| ())
+    supported_profile(session, culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity)
+        .await
+        .map(|_| ())
 }
 
 pub(super) async fn supported_profile<R: NativeRead>(
     session: &mut R,
-    detail: crate::database_identity::log_rates::Detail,
+    detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
 ) -> Result<DatabaseProfile> {
     let profile = observed_profile(session, detail).await?;
     if profile.edition != 5 {
@@ -61,13 +63,13 @@ pub(super) async fn supported_profile<R: NativeRead>(
 /// ordinary Azure-only sources continue through supported_profile above.
 pub(super) async fn observed_profile<R: NativeRead>(
     session: &mut R,
-    detail: crate::database_identity::log_rates::Detail,
+    detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
 ) -> Result<DatabaseProfile> {
     let query = match detail {
-        crate::database_identity::log_rates::Detail::Identity => sql::EDITION.to_owned(),
-        crate::database_identity::log_rates::Detail::ConfiguredLogRates => format!(
+        culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity => sql::EDITION.to_owned(),
+        culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates => format!(
             "SELECT /* culprit */ native.edition,{} AS configured_log_rate_capability FROM ({}) native",
-            crate::database_identity::log_rates::CAPABILITY,
+            culprit_mssql_knowledge::resources::log_rates::CAPABILITY,
             sql::EDITION
         ),
     };
@@ -77,9 +79,9 @@ pub(super) async fn observed_profile<R: NativeRead>(
     };
     let edition = integer(row, "edition")?;
     let configured_log_rates = match detail {
-        crate::database_identity::log_rates::Detail::Identity => Ok(false),
-        crate::database_identity::log_rates::Detail::ConfiguredLogRates => {
-            crate::database_identity::log_rates::capability(row)
+        culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity => Ok(false),
+        culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates => {
+            culprit_mssql_knowledge::resources::log_rates::capability(row)
         }
     };
     Ok(DatabaseProfile { edition, configured_log_rates })
@@ -199,7 +201,13 @@ pub(super) async fn identity<R: NativeRead>(
     host: &str,
     port: u16,
 ) -> Result<(DatabaseIdentity, String)> {
-    let context = identity_detail(session, host, port, crate::database_identity::log_rates::Detail::Identity).await?;
+    let context = identity_detail(
+        session,
+        host,
+        port,
+        culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity,
+    )
+    .await?;
     Ok((context.database, context.physical_incarnation))
 }
 
@@ -224,7 +232,7 @@ pub(super) async fn identity_detail<R: NativeRead>(
     session: &mut R,
     host: &str,
     port: u16,
-    detail: crate::database_identity::log_rates::Detail,
+    detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
 ) -> Result<DatabaseContext> {
     let read = crate::database_identity::read_azure_detail(session, detail).await?;
     crate::read::require_primary(read.context.writable)?;

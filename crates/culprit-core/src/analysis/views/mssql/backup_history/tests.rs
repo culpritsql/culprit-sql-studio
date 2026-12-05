@@ -1,8 +1,8 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use culprit_model::DatabaseIdentity;
+use culprit_model::{DatabaseIdentity, ErrorCode, SourceState, t};
 fn original() -> (CollectionDescription, Vec<crate::Observation>) {
-    let native = NativeIdentity::new("logical-guid")
+    let native = NativeIdentity::new("10000000-0000-0000-0000-000000000001")
         .qualified("kind", "azure-sql-logical-database")
         .qualified("physical_database_guid", "physical-guid");
     let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "original", "original.invalid", 1433, None);
@@ -26,8 +26,8 @@ fn original() -> (CollectionDescription, Vec<crate::Observation>) {
         observed_at: "2020-01-01T00:00:00.5Z".into(),
         position: 1,
         record: MssqlBackupRecord::AzureSqlDatabase(Box::new(MssqlAzureSqlBackup {
-            backup_file_id: "native-file".into(),
-            logical_database_id: "logical-guid".into(),
+            backup_file_id: "20000000-0000-0000-0000-000000000002".into(),
+            logical_database_id: "10000000-0000-0000-0000-000000000001".into(),
             physical_database_name: "native-physical".into(),
             logical_server_name: "native-server".into(),
             logical_database_name: "historical-name".into(),

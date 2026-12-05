@@ -14,6 +14,7 @@ pub mod catalog;
 pub mod columnstore_rowgroups;
 pub mod commit_evidence;
 pub mod configured_log_rates;
+pub mod database_identity;
 pub mod dataset;
 pub mod declared_read;
 pub mod heap_table;

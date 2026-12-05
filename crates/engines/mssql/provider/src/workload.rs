@@ -209,7 +209,7 @@ pub(crate) fn id_list(ids: &[String]) -> String {
 }
 
 pub(crate) struct WorkloadResult {
-    pub(crate) database: Option<crate::database_identity::Context>,
+    pub(crate) database: Option<culprit_mssql_knowledge::database_identity::DatabaseAuthority>,
     pub(crate) workload: Workload,
     /// Earliest runtime identities remain private to this scan's later native attribution reads.
     pub(crate) query_identities: HashMap<String, NativeQueryIdentity>,

@@ -1,5 +1,6 @@
 //! Fixed native profile projections. TOP bounds returned rows, not internal MSDB/DMV work or sorting cost.
-use culprit_core::telemetry::MssqlBackupHistoryProfile;
+use super::MssqlBackupHistoryProfile;
+use crate::database_identity::{AZURE_SQL_DATABASE_EDITION, window_declaration};
 
 const AZURE_LAYOUT: &[(&str, i32, u8, u8)] = &[
     ("backup_file_id", 36, 0, 0),
@@ -54,7 +55,7 @@ const META_COLUMNS: &str = r#"DB_ID() AS database_id,DB_NAME() AS database_name,
  CAST(DATABASEPROPERTYEX(DB_NAME(),'Updateability') AS nvarchar(32)) AS updateability,
  CONVERT(varchar(33),SYSUTCDATETIME(),126)+N'Z' AS observed_at"#;
 
-pub(super) fn metadata(profile: MssqlBackupHistoryProfile) -> String {
+pub fn metadata_sql(profile: MssqlBackupHistoryProfile) -> String {
     let (catalog, view, columns) = match profile {
         MssqlBackupHistoryProfile::AzureSqlDatabase => ("sys.all_columns", "sys.dm_database_backups", AZURE_LAYOUT),
         MssqlBackupHistoryProfile::SqlServerMsdb | MssqlBackupHistoryProfile::ManagedInstanceMsdb => {
@@ -86,14 +87,13 @@ const FRAME_COLUMNS: &str = r#"@culprit_backup_database_id AS selected_database_
  @culprit_backup_database_name AS selected_database_name,
  @culprit_backup_updateability AS updateability,@culprit_backup_observed_at AS observed_at"#;
 
-pub(super) fn history(profile: MssqlBackupHistoryProfile) -> String {
+pub fn history_sql(profile: MssqlBackupHistoryProfile) -> String {
     match profile {
         MssqlBackupHistoryProfile::AzureSqlDatabase => {
-            let identity =
-                crate::database_identity::window_declaration(crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE);
+            let azure_identity_batch = window_declaration(AZURE_SQL_DATABASE_EDITION);
             format!(
                 r#"{FRAME}
-{identity}
+{azure_identity_batch}
 SELECT TOP(@P1) /* culprit */ {FRAME_COLUMNS},
  @culprit_identity_rows AS native_identity_rows,@culprit_logical_database_guid AS incarnation,
  @culprit_physical_database_guid AS physical_incarnation,
