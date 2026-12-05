@@ -1,8 +1,7 @@
 //! Incident wording from the owner's authenticated native rows.
 use crate::{
     evidence::{
-        CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseIncident, ClickHouseInsertFailures,
-        ClickHouseInvestigation, ClickHouseObservation,
+        ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, OperationalSource,
     },
     health::CHECK_ID,
 };
@@ -109,14 +108,14 @@ impl ClickHouseOriginalCondition {
 
 /// Check the declared owner of a baseline original without resolving an engine from a saved ID.
 pub fn owns_operational_source(owner: &EngineId, source: &str) -> bool {
-    *owner == culprit_clickhouse_portable::ID && crate::evidence::is_clickhouse_operational_source(source)
+    *owner == culprit_clickhouse_portable::ID && OperationalSource::from_name(source).is_some()
 }
 
 /// A follow-up can re-use a database-scoped request only when its original identifies the database lifetime.
 pub fn recorded_execution_target(target: &DatabaseIdentity, source: &str) -> bool {
     target.engine == culprit_clickhouse_portable::ID
         && target.incarnation.as_deref().is_some_and(valid_evidence_key)
-        && source == CLICKHOUSE_OPERATIONAL_SOURCE
+        && OperationalSource::from_name(source) == Some(OperationalSource::Database)
 }
 
 /// Prefer the repeated async-insert condition over its individual log entries in the same original.
@@ -124,7 +123,8 @@ pub fn repeated_insert_context<'a>(
     source: &str,
     points: impl Iterator<Item = &'a ClickHouseObservation>,
 ) -> Option<ClickHouseInsertFailures> {
-    (source == CLICKHOUSE_OPERATIONAL_SOURCE).then(|| ClickHouseInsertFailures::from_capture(points))
+    (OperationalSource::from_name(source) == Some(OperationalSource::Database))
+        .then(|| ClickHouseInsertFailures::from_capture(points))
 }
 
 /// Render one incident for scan findings and the original's archived explanation.
@@ -147,13 +147,15 @@ fn diagnostic_measurement(
     if target.engine() != culprit_clickhouse_portable::ID {
         return None;
     }
-    match (target, partition) {
-        (CollectionTarget::Shared(node), SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) })
-            if member == node && node.kind == SharedResourceKind::Node && source == CLICKHOUSE_NODE_SOURCE =>
+    match (OperationalSource::from_name(source)?, target, partition) {
+        (
+            OperationalSource::Node,
+            CollectionTarget::Shared(node),
+            SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) },
+        ) if member == node && node.kind == SharedResourceKind::Node => Some(MeasurementScope::Node),
+        (OperationalSource::Database, CollectionTarget::Database(database), SourcePartition::Target)
+            if database.incarnation.is_some() =>
         {
-            Some(MeasurementScope::Node)
-        }
-        (CollectionTarget::Database(database), SourcePartition::Target) if database.incarnation.is_some() => {
             Some(MeasurementScope::Database)
         }
         _ => None,
@@ -163,12 +165,9 @@ fn diagnostic_measurement(
 pub fn qualifies_diagnostic_target(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> bool {
     match diagnostic_measurement(target, partition, source) {
         Some(MeasurementScope::Node) => true,
-        Some(MeasurementScope::Database) => {
-            source != CLICKHOUSE_NODE_SOURCE
-                && target.database().is_some_and(|db| {
-                    matches!(&db.location, DatabaseLocation::Server {instance:Some(node),..} if valid_evidence_key(node))
-                })
-        }
+        Some(MeasurementScope::Database) => target.database().is_some_and(
+            |db| matches!(&db.location, DatabaseLocation::Server {instance:Some(node),..} if valid_evidence_key(node)),
+        ),
         _ => false,
     }
 }
@@ -294,7 +293,7 @@ fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation)
 
 /// The two retained operational source keys are reserved for this owner's own records.
 pub fn owns_operational_meaning(key: &culprit_protocol::MeaningKey) -> culprit_model::Result<bool> {
-    if !crate::evidence::is_clickhouse_operational_source(key.source.as_str())
+    if OperationalSource::from_name(key.source.as_str()).is_none()
         || key.stream != culprit_protocol::TelemetryStream::OperationalSamples
         || key.dataset != "operational"
     {
@@ -308,10 +307,10 @@ pub fn owns_operational_meaning(key: &culprit_protocol::MeaningKey) -> culprit_m
 
 #[cfg(test)]
 mod meaning_key_tests {
-    use super::owns_operational_meaning;
+    use super::{owns_operational_meaning, qualifies_diagnostic_target};
     use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
-    use culprit_model::{EngineId, ErrorDetail, SourceId, error_detail::DeliveryProblem};
-    use culprit_protocol::{MeaningKey, TelemetryStream};
+    use culprit_model::{DatabaseIdentity, EngineId, ErrorDetail, SourceId, error_detail::DeliveryProblem};
+    use culprit_protocol::{CollectionTarget, MeaningKey, SourcePartition, TelemetryStream};
 
     #[test]
     fn archived_operational_meaning_reserves_both_exact_source_keys_for_their_owner() {
@@ -330,5 +329,22 @@ mod meaning_key_tests {
             key.dataset = "current-request-work".into();
             assert!(!owns_operational_meaning(&key).unwrap());
         }
+    }
+
+    #[test]
+    fn a_database_original_needs_its_named_family_even_with_an_exact_target() {
+        let target = CollectionTarget::Database(DatabaseIdentity {
+            incarnation: Some("lifetime".into()),
+            ..DatabaseIdentity::server(
+                culprit_clickhouse_portable::ID,
+                "demo",
+                "demo.invalid",
+                8123,
+                Some("node".into()),
+            )
+        });
+        assert!(qualifies_diagnostic_target(&target, &SourcePartition::Target, CLICKHOUSE_OPERATIONAL_SOURCE));
+        assert!(!qualifies_diagnostic_target(&target, &SourcePartition::Target, CLICKHOUSE_NODE_SOURCE));
+        assert!(!qualifies_diagnostic_target(&target, &SourcePartition::Target, "unrelated-source"));
     }
 }

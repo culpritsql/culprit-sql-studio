@@ -84,9 +84,9 @@ pub use fix::Fix;
 pub use format::span_when;
 pub use i18n::LocalizedText;
 pub use identity::{
-    ActivityKey, BaselinePurpose, BaselineReference, CaptureIdentity, CaptureRevision, ConfiguredConnectionIdentity,
-    DatabaseIdentity, DatabaseLocation, NativeActivityIdentity, NativeIdentity, NativePlanIdentity,
-    NativeQueryIdentity, ScanReference, SharedResourceIdentity, SharedResourceKind,
+    ActivityKey, ActivityScopeBasis, BaselinePurpose, BaselineReference, CaptureIdentity, CaptureRevision,
+    ConfiguredConnectionIdentity, DatabaseIdentity, DatabaseLocation, NativeActivityIdentity, NativeIdentity,
+    NativePlanIdentity, NativeQueryIdentity, ScanReference, SharedResourceIdentity, SharedResourceKind,
 };
 #[cfg(not(culprit_browser_catalog))]
 pub use ids::ConnectionName;

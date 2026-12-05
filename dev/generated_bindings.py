@@ -51,7 +51,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SessionAction SessionIdFormat IndexState MaintenanceKind PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix MeasurementScope WaitScope SignalScope FileKind
-    CollectorNote SourceOutcome SourceState StateSourceCoverage ActivityKey BaselinePurpose BaselineReference
+    CollectorNote SourceOutcome SourceState StateSourceCoverage ActivityKey ActivityScopeBasis BaselinePurpose BaselineReference
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext

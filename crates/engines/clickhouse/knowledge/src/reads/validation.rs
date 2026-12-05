@@ -38,16 +38,16 @@ impl ReadScope {
             (CollectionTarget::Database(_), Some(focus)) => Self::RecordedRequest { focus: Box::new(focus.clone()) },
             _ => return Err(invalid_page()),
         };
-        if scope.operational_source() != Some(source) {
+        if scope.operational_source().map(OperationalSource::name) != Some(source) {
             return Err(invalid_page());
         }
         Ok(scope)
     }
 
-    fn operational_source(&self) -> Option<&'static str> {
+    fn operational_source(&self) -> Option<OperationalSource> {
         match self {
-            Self::Node => Some(CLICKHOUSE_NODE_SOURCE),
-            Self::Database | Self::RecordedRequest { .. } => Some(CLICKHOUSE_OPERATIONAL_SOURCE),
+            Self::Node => Some(OperationalSource::Node),
+            Self::Database | Self::RecordedRequest { .. } => Some(OperationalSource::Database),
             Self::ProcessList { .. } => None,
         }
     }
@@ -136,7 +136,7 @@ pub fn check_operational_header(description: &Description) -> Result<()> {
     check_description(description, &description.target, &description.partition)?;
     let source = description.scope.operational_source().ok_or_else(invalid_page)?;
     let (_, _, coverage) = clock(description).ok_or_else(invalid_page)?;
-    if description.source.as_str() != source
+    if description.source.as_str() != source.name()
         || coverage.iter().any(|item| {
             !super::READS.iter().any(|read| {
                 read.source.name == item.source

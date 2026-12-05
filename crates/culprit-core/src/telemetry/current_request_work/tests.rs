@@ -1,6 +1,37 @@
 use super::*;
 pub(in crate::telemetry) mod mssql;
 
+#[test]
+fn empty_clickhouse_request_work_requires_its_declared_source_on_replay() {
+    let (mut source, _) = crate::evidence::test_support::clickhouse_current_request_work_evidence();
+    let (profile, mut header, mut result) = {
+        let (profile, header, result) = source.observation.current_request_work_result().unwrap();
+        (profile, header.clone(), result.clone())
+    };
+    header.records = 0;
+    header.sources = vec![StateSourceCoverage::collected(source.source.clone(), 0)];
+    result.membership = FocusedRequestMembership::NotObserved;
+    source.observation = SourceObservation::current_request_work(profile, header.clone(), Box::new(result.clone()));
+    assert!(result.is_valid_source(&source, &header));
+    let mut read = CurrentRequestWorkSnapshot {
+        profile,
+        source: source.source.clone(),
+        context: result.read_context(&source, &header),
+        coverage: header.sources[0].clone(),
+        result: result.clone(),
+        observations: vec![],
+    };
+    assert!(read.is_valid());
+
+    source.source = "unrelated-source".into();
+    header.sources[0].source.clone_from(&source.source);
+    source.observation = SourceObservation::current_request_work(profile, header.clone(), Box::new(result.clone()));
+    assert!(!result.is_valid_source(&source, &header));
+    read.source = source.source;
+    read.coverage = header.sources.remove(0);
+    assert!(!read.is_valid());
+}
+
 fn mysql_point() -> MysqlCurrentRequestWorkObservation {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
     let session = NativeActivityIdentity { id: "42".into(), generation: "73".into() };

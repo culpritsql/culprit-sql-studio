@@ -1,12 +1,12 @@
 //! The provider brackets the declared process-list read on the same native session.
 use super::*;
 use culprit_clickhouse_knowledge::{
-    evidence::{self, ActivityClocks, ClickhouseFact, CurrentRequestBinding, CurrentRequestWork},
+    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, ClickhouseFact, CurrentRequestBinding, CurrentRequestWork},
     reads::ProcessRow,
 };
 use culprit_core::MeasurementScope;
 
-const SOURCE: &str = reads::Activity::READ.source.name;
+const SOURCE: &str = CURRENT_REQUEST_WORK.source();
 
 fn activity_row(row: CurrentRequestWork) -> ActivityObservation {
     let work = row.work;
@@ -14,7 +14,7 @@ fn activity_row(row: CurrentRequestWork) -> ActivityObservation {
         key: row.actor,
         statement_identity: Some(row.statement_identity),
         session_context: None,
-        scope: ActivityScopeBasis::SessionDatabase,
+        scope: row.scope.into(),
         state: "running".into(),
         database: Some(row.database),
         blocking_status: ActivityBlockingStatus::Unknown,

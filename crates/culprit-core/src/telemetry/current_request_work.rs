@@ -115,6 +115,7 @@ impl CurrentRequestWorkSnapshot {
             sources: vec![self.coverage.clone()],
         };
         valid_key(&self.source)
+            && self.profile.accepts_source(&self.source)
             && self.context.target.engine() == self.profile.engine()
             && self.result.focus.as_deref().is_none_or(|focus| self.profile.accepts_focus(focus))
             && self.result.is_valid_header(&header)

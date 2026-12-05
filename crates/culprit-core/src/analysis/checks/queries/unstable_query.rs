@@ -464,7 +464,7 @@ impl<'a> WriteWaits<'a> {
     fn referenced(&self, profile: &crate::Profile) -> String {
         use crate::engines::ReferencedKeyLockKind;
         match profile.unstable_query_guidance().referenced_lock {
-            ReferencedKeyLockKind::InspectQuery => t!("core.engines.clickhouse.inspect_query"),
+            ReferencedKeyLockKind::InspectQuery { wording } => crate::i18n::t(wording, &[]),
             ReferencedKeyLockKind::KeyShare => {
                 t!("check.unstable_query.referenced.key_share", parents = self.parents())
             }

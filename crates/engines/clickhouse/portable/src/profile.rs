@@ -363,7 +363,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     unstable_query_guidance: UnstableQueryGuidance {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("core.engines.clickhouse.inspect_query"),
-        referenced_lock: ReferencedKeyLockKind::InspectQuery,
+        referenced_lock: ReferencedKeyLockKind::InspectQuery { wording: key!("core.engines.clickhouse.inspect_query") },
         query_store_waits_only: false,
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::None,

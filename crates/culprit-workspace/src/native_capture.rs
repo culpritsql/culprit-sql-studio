@@ -5,9 +5,9 @@ use std::sync::Arc;
 use culprit_collector_host::capture::CaptureAdmission;
 use culprit_core::telemetry::protocol::CaptureFileAdmission;
 use culprit_core::{
-    Engine, EngineId, Result, Roster, engine_ids,
-    facts::clickhouse,
-    telemetry::{CollectionDescription, SnapshotDataset, TelemetryRecord, is_clickhouse_operational_source},
+    Engine, EngineId, Result, Roster,
+    retained_synthesis::collected_evidence::native_operations::DeclaredOperationalCapture,
+    telemetry::{CollectionDescription, TelemetryRecord},
 };
 
 mod mssql;
@@ -30,41 +30,6 @@ impl Workspace {
     }
 }
 
-enum Declaration {
-    ClickHouseOperational,
-    SuspectPages,
-}
-
-impl Declaration {
-    fn for_source(source: &CollectionDescription, owner: Engine) -> Option<Self> {
-        let header = source.observation.snapshot()?;
-        if owner.id() == engine_ids::CLICKHOUSE
-            && header.dataset == SnapshotDataset::Operational
-            && is_clickhouse_operational_source(&source.source)
-        {
-            return Some(Self::ClickHouseOperational);
-        }
-        if mssql::applies(owner, &header.dataset) {
-            return Some(Self::SuspectPages);
-        }
-        None
-    }
-
-    fn check_description(self, source: &CollectionDescription) -> Result<()> {
-        match self {
-            Self::ClickHouseOperational => clickhouse::check_operational_header(source),
-            Self::SuspectPages => mssql::check_description(source),
-        }
-    }
-
-    fn check_record(self, source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-        match self {
-            Self::ClickHouseOperational => clickhouse::check_operational_record(source, record),
-            Self::SuspectPages => mssql::check_record(source, record),
-        }
-    }
-}
-
 impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCaptures {
     fn require(&self, id: &EngineId) -> Result<Engine> {
         self.roster.require(id)
@@ -72,12 +37,24 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
 
     fn check_description(&self, source: &CollectionDescription) -> Result<()> {
         let owner = self.require(&source.target.engine())?;
-        Declaration::for_source(source, owner).map_or(Ok(()), |declaration| declaration.check_description(source))
+        if let Some(read) = DeclaredOperationalCapture::admit(source, owner)? {
+            return read.check_description();
+        }
+        if source.observation.snapshot().is_some_and(|header| mssql::applies(owner, &header.dataset)) {
+            return mssql::check_description(source);
+        }
+        Ok(())
     }
 
     fn check_record(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
         let owner = self.require(&source.target.engine())?;
-        Declaration::for_source(source, owner).map_or(Ok(()), |declaration| declaration.check_record(source, record))
+        if let Some(read) = DeclaredOperationalCapture::admit(source, owner)? {
+            return read.check_record(record);
+        }
+        if source.observation.snapshot().is_some_and(|header| mssql::applies(owner, &header.dataset)) {
+            return mssql::check_record(source, record);
+        }
+        Ok(())
     }
 }
 
@@ -120,6 +97,7 @@ pub(crate) use publication::publication_domain;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::engine_ids;
     use culprit_core::evidence::test_support::SuspectPageHistoryCase;
     use culprit_core::evidence::test_support::clickhouse_failure;
     use culprit_core::evidence::test_support::suspect_page_history_evidence;
@@ -131,6 +109,20 @@ mod tests {
         let (clickhouse, row) = clickhouse_failure();
         host.check_description(&clickhouse).unwrap();
         host.check_record(&clickhouse, &row).unwrap();
+        let mut wrong_family = clickhouse.clone();
+        wrong_family.source = culprit_core::telemetry::CLICKHOUSE_NODE_SOURCE.into();
+        assert!(host.check_description(&wrong_family).is_err());
+        assert!(host.check_record(&wrong_family, &row).is_err());
+        let mut foreign_owner = clickhouse.clone();
+        let culprit_core::telemetry::CollectionTarget::Database(target) = &mut foreign_owner.target else {
+            panic!("expected database target");
+        };
+        target.engine = engine_ids::MSSQL;
+        let error = host.check_description(&foreign_owner).unwrap_err();
+        assert_eq!(
+            error.detail,
+            Some(culprit_core::ErrorDetail::Delivery(culprit_core::telemetry::DeliveryProblem::Integrity))
+        );
         let (suspect_pages, rows) = suspect_page_history_evidence(SuspectPageHistoryCase::Active);
         host.check_description(&suspect_pages).unwrap();
         host.check_record(&suspect_pages, &rows[0]).unwrap();

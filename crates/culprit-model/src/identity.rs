@@ -12,6 +12,20 @@ use crate::{
     wire_leaves::{Counter, valid_digest},
 };
 
+/// What a captured activity row establishes about database membership.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+#[serde(rename_all = "kebab-case")]
+pub enum ActivityScopeBasis {
+    RequestDatabase,
+    TransactionDatabase,
+    SessionDatabase,
+    BlockingReference,
+    OtherDatabase,
+    /// One actual user-session/current-request census on the qualified native instance, never DB membership.
+    InstanceMember,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]

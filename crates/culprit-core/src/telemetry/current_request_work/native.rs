@@ -1,6 +1,6 @@
 //! Closed source-owned request details keep native identity and counter meanings independent.
 use super::*;
-use culprit_clickhouse_knowledge::evidence::clickhouse_running_statement;
+use culprit_clickhouse_knowledge::evidence::CURRENT_REQUEST_WORK;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -24,7 +24,7 @@ impl CurrentRequestWorkProfile {
 
     pub fn engine(self) -> EngineId {
         match self {
-            Self::ClickHouseProcess => culprit_clickhouse_portable::ID,
+            Self::ClickHouseProcess => CURRENT_REQUEST_WORK.owner(),
             Self::MysqlStatementEvent => super::mysql::ENGINE,
             Self::MssqlRequest => super::mssql::ENGINE,
             Self::PostgresCopy => super::postgres::ENGINE,
@@ -34,10 +34,7 @@ impl CurrentRequestWorkProfile {
     pub fn matches_identity(self, actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
         let Some(request) = &actor.request else { return false };
         match self {
-            Self::ClickHouseProcess => {
-                scope == ActivityScopeBasis::SessionDatabase
-                    && clickhouse_running_statement(actor).as_ref() == Some(statement)
-            }
+            Self::ClickHouseProcess => CURRENT_REQUEST_WORK.matches_identity(actor, scope, statement),
             Self::MysqlStatementEvent => {
                 matches!(scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
                     && crate::engines::mysql_activity_statement_identity(&actor.session, request).as_ref()
@@ -66,9 +63,16 @@ impl CurrentRequestWorkProfile {
             && self.matches_identity(&focus.original.key, focus.original.scope, &focus.statement_identity)
     }
 
+    pub(crate) fn accepts_source(self, source: &str) -> bool {
+        match self {
+            Self::ClickHouseProcess => source == CURRENT_REQUEST_WORK.source(),
+            _ => true,
+        }
+    }
+
     pub(crate) fn not_observed_summary(self) -> String {
         match self {
-            Self::ClickHouseProcess => culprit_clickhouse_knowledge::health::absent_request_work(),
+            Self::ClickHouseProcess => CURRENT_REQUEST_WORK.not_observed_summary(),
             Self::MysqlStatementEvent => crate::t!("view.current_request_work.summary.not_observed"),
             Self::MssqlRequest => culprit_mssql::request_work::not_observed(),
             Self::PostgresCopy => culprit_postgres_knowledge::request_work::not_observed(),

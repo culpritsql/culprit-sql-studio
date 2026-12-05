@@ -206,10 +206,27 @@ pub struct ClickHouseAsyncInsert {
 }
 
 pub const CLICKHOUSE_PART_CONTEXT_US: i64 = 5 * 60 * 1_000_000;
+/// The scan's combined payload retains per-read coverage under the declared native sources.
+pub const SCAN_OBSERVATION_SOURCE: &str = "clickhouse";
 pub const CLICKHOUSE_NODE_SOURCE: &str = "clickhouse-node-health-v1";
 pub const CLICKHOUSE_OPERATIONAL_SOURCE: &str = "clickhouse-system-tables-v3";
-pub fn is_clickhouse_operational_source(source: &str) -> bool {
-    matches!(source, CLICKHOUSE_OPERATIONAL_SOURCE | CLICKHOUSE_NODE_SOURCE)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OperationalSource {
+    Database,
+    Node,
+}
+
+impl OperationalSource {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Database => CLICKHOUSE_OPERATIONAL_SOURCE,
+            Self::Node => CLICKHOUSE_NODE_SOURCE,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Database, Self::Node].into_iter().find(|source| source.name() == name)
+    }
 }
 // The same declaration binds a native row to its source on the collector and in Studio coverage.
 macro_rules! observation_sources {

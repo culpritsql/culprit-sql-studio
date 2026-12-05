@@ -1,7 +1,41 @@
 //! Lifetime proofs and exact request counters for ClickHouse process-list reads.
 use super::*;
-use crate::reads::{Identity, ProcessRow};
-use culprit_model::{ActivityKey, Counter, NativeActivityIdentity, parse_utc_instant, plan::PayloadUnavailable};
+use crate::reads::{Activity, DeclaredRead, Identity, ProcessRow};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, Counter, EngineId, NativeActivityIdentity, parse_utc_instant,
+    plan::PayloadUnavailable,
+};
+
+/// Scope, source and statement identity of the declared current-process read.
+pub struct RequestWorkDeclaration {
+    source: &'static str,
+    scope: ActivityScopeBasis,
+}
+
+pub const CURRENT_REQUEST_WORK: RequestWorkDeclaration =
+    RequestWorkDeclaration { source: Activity::READ.source.name, scope: ActivityScopeBasis::SessionDatabase };
+
+impl RequestWorkDeclaration {
+    pub fn owner(&self) -> EngineId {
+        culprit_clickhouse_portable::ID
+    }
+
+    pub const fn source(&self) -> &'static str {
+        self.source
+    }
+
+    pub fn scope(&self) -> ActivityScopeBasis {
+        self.scope
+    }
+
+    pub fn matches_identity(&self, actor: &ActivityKey, basis: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
+        basis == self.scope && clickhouse_running_statement(actor).as_ref() == Some(statement)
+    }
+
+    pub fn not_observed_summary(&self) -> String {
+        culprit_model::t!("view.current_request_work.clickhouse.absent")
+    }
+}
 
 pub fn clickhouse_running_actor(user: &str, query_id: &str, witness: &str) -> Result<ActivityKey> {
     let generation = identity_key(&NativeIdentity::new(query_id).qualified("witness_us", witness))?;
@@ -180,6 +214,14 @@ pub enum RequestWorkScope {
     SessionDatabase,
 }
 
+impl From<RequestWorkScope> for ActivityScopeBasis {
+    fn from(scope: RequestWorkScope) -> Self {
+        match scope {
+            RequestWorkScope::SessionDatabase => CURRENT_REQUEST_WORK.scope(),
+        }
+    }
+}
+
 /// A typed native projection for both activity and current request work. The native process-list
 /// statement projection is intentionally unavailable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -211,7 +253,7 @@ impl CurrentRequestWork {
                 DefinitionPayload::Available { text, .. } => text.len() <= 16 * 1024,
                 DefinitionPayload::Unavailable { .. } => true,
             }
-            && clickhouse_running_statement(&self.actor).as_ref() == Some(&self.statement_identity)
+            && CURRENT_REQUEST_WORK.matches_identity(&self.actor, self.scope.into(), &self.statement_identity)
             && self.actor.request.as_ref().is_some_and(|request| {
                 i64::try_from(self.work.elapsed_us.get()).is_ok_and(|elapsed| {
                     matches!(self.interval.binding(elapsed, &request.generation), Ok(CurrentRequestBinding::Matched))

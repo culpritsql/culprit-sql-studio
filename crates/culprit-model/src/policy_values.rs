@@ -154,7 +154,7 @@ pub enum SequenceAllocationAdvice {
 pub enum ReferencedKeyLockKind {
     KeyShare,
     Shared,
-    InspectQuery,
+    InspectQuery { wording: &'static str },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

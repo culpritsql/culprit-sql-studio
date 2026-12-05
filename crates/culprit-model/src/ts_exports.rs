@@ -23,6 +23,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::SourceState::export(&config)?;
     crate::StateSourceCoverage::export(&config)?;
     crate::ActivityKey::export(&config)?;
+    crate::ActivityScopeBasis::export(&config)?;
     crate::BaselinePurpose::export(&config)?;
     crate::BaselineReference::export(&config)?;
     crate::CaptureIdentity::export(&config)?;

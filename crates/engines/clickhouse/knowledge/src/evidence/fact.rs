@@ -2,8 +2,7 @@ use culprit_model::{MeasurementScope, Result, error_detail::CollectionStop, plan
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{ClickHouseInvestigation, ClickHouseObservation, CurrentRequestWork, identity_key};
-use crate::reads::source_id::CLICKHOUSE_LIVE;
+use super::{CURRENT_REQUEST_WORK, ClickHouseInvestigation, ClickHouseObservation, CurrentRequestWork, identity_key};
 
 /// The ClickHouse payload carried by the host's tagged evidence envelope.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -61,7 +60,7 @@ impl ClickhouseFact {
     fn sample_source(&self) -> Option<&'static str> {
         match self {
             Self::Observation(point) => Some(point.source_name()),
-            Self::CurrentRequestWork(_) => Some(CLICKHOUSE_LIVE),
+            Self::CurrentRequestWork(_) => Some(CURRENT_REQUEST_WORK.source()),
             Self::ClickHouseInvestigationScope { .. } => None,
         }
     }
@@ -122,6 +121,7 @@ mod tests {
         ClickHouseProcessInterval, RequestCounters, RequestWorkScope, clickhouse_running_actor,
         clickhouse_running_statement,
     };
+    use crate::reads::source_id::CLICKHOUSE_LIVE;
     use culprit_model::{
         Counter, EngineId,
         engine_owners::{EngineOwners, OwnerVisitor, OwnerWalkError},

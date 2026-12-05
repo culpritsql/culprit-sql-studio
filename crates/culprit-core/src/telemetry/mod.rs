@@ -113,8 +113,7 @@ pub use culprit_clickhouse_knowledge::evidence::{
     ClickHousePressureEvent, ClickHousePressureMetric, ClickHouseQueryFamily, ClickHouseQueryResources,
     ClickHouseQuerySample, ClickHouseReplica, ClickHouseReplicationTask, ClickHouseRequestIdentity,
     ClickHouseViewEvent, ClickHouseWorkerExecution, ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow,
-    MIN_PRESSURE_EXECUTION_MS, OBSERVATION_SOURCES, clickhouse_profile_events, identity_key,
-    is_clickhouse_operational_source, valid_clickhouse_endpoint,
+    MIN_PRESSURE_EXECUTION_MS, OBSERVATION_SOURCES, clickhouse_profile_events, identity_key, valid_clickhouse_endpoint,
 };
 pub use culprit_protocol::{FileFeedPosition, FileFeedRange};
 #[cfg(test)]

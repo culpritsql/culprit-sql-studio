@@ -13,8 +13,6 @@ use std::sync::Arc;
 
 pub use culprit_protocol::MeaningKey;
 
-mod clickhouse;
-
 /// An authenticated, structurally qualified contribution, applied only after roster admission.
 pub type QualifiedWindowProjection = Box<dyn FnOnce(&mut WindowTelemetry) + Send>;
 
@@ -56,10 +54,14 @@ pub trait OperationalProjection: Send + Sync {
     }
 }
 
-struct OperationalRegistration {
-    claims: fn(&MeaningKey) -> Result<bool>,
-    projection: &'static dyn OperationalProjection,
+pub(crate) struct OperationalRegistration {
+    pub(crate) claims: fn(&MeaningKey) -> Result<bool>,
+    pub(crate) projection: &'static dyn OperationalProjection,
+    pub(crate) check_description: fn(&CollectionDescription) -> Result<()>,
+    pub(crate) check_record: fn(&CollectionDescription, &TelemetryRecord) -> Result<()>,
 }
+
+static BUILTIN_OPERATIONAL_READS: &[OperationalRegistration] = &[crate::engines::CLICKHOUSE_OPERATIONAL_READ];
 
 fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
     let Some(snapshot) = source.observation.snapshot() else { return Ok(None) };
@@ -77,8 +79,41 @@ pub(crate) fn declared_meaning(source: &CollectionDescription) -> Result<Option<
 }
 
 fn builtin_projection(key: &MeaningKey) -> Result<Option<&'static dyn OperationalProjection>> {
-    let OperationalRegistration { claims, projection } = clickhouse::MEANING;
-    Ok(claims(key)?.then_some(projection))
+    Ok(builtin_registration(key)?.map(|registration| registration.projection))
+}
+
+fn builtin_registration(key: &MeaningKey) -> Result<Option<&'static OperationalRegistration>> {
+    for registration in BUILTIN_OPERATIONAL_READS {
+        if (registration.claims)(key)? {
+            return Ok(Some(registration));
+        }
+    }
+    Ok(None)
+}
+
+/// One declared read, selected from the same registration as retained meaning.
+pub struct DeclaredOperationalCapture<'a> {
+    registration: &'static OperationalRegistration,
+    source: &'a CollectionDescription,
+}
+
+impl<'a> DeclaredOperationalCapture<'a> {
+    pub fn admit(source: &'a CollectionDescription, owner: Engine) -> Result<Option<Self>> {
+        crate::EngineAccess::admitted(owner).require_owner(source.target.engine())?;
+        if source.observation.snapshot().is_none_or(|header| header.dataset != SnapshotDataset::Operational) {
+            return Ok(None);
+        }
+        let Some(key) = meaning_key(source)? else { return Ok(None) };
+        Ok(builtin_registration(&key)?.map(|registration| Self { registration, source }))
+    }
+
+    pub fn check_description(&self) -> Result<()> {
+        (self.registration.check_description)(self.source)
+    }
+
+    pub fn check_record(&self, record: &TelemetryRecord) -> Result<()> {
+        (self.registration.check_record)(self.source, record)
+    }
 }
 
 /// The host can register additional operational meanings. Built-ins own their exact keys.

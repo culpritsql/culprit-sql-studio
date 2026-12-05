@@ -163,10 +163,6 @@ pub struct RequestWorkWords {
     pub details: RequestWorkDetails,
 }
 
-pub fn absent_request_work() -> String {
-    t!("view.current_request_work.clickhouse.absent")
-}
-
 pub fn word_request_work(row: &CurrentRequestWork) -> culprit_model::Result<RequestWorkWords> {
     use culprit_model::catalog_key;
     let observation_key = row.key()?;

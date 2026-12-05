@@ -344,19 +344,7 @@ impl ActivityObservation {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityScopeBasis {
-    RequestDatabase,
-    TransactionDatabase,
-    SessionDatabase,
-    BlockingReference,
-    OtherDatabase,
-    /// One actual user-session/current-request census on the qualified native instance, never DB membership.
-    InstanceMember,
-}
+pub use culprit_model::ActivityScopeBasis;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]

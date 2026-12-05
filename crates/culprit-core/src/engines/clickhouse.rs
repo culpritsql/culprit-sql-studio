@@ -3,6 +3,8 @@ use super::{
     EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, Profile,
 };
 use crate::analysis::DeclaredScanCheck;
+use crate::facts::clickhouse::{retained::Projection, validation};
+use crate::retained_synthesis::collected_evidence::native_operations::OperationalRegistration;
 use culprit_clickhouse_knowledge::{guidance, health, reads};
 
 pub(super) struct ClickHouse;
@@ -14,6 +16,13 @@ pub(crate) static COLUMNAR_HEALTH_CHECK: DeclaredScanCheck = DeclaredScanCheck {
     sources: health::check::SOURCES,
     observed: |snapshot| snapshot.clickhouse_observations().next().is_some(),
     bind: |origin, snapshot| Box::new(health::check::bind(origin, snapshot.clickhouse_observations().collect())),
+};
+
+pub(crate) const CLICKHOUSE_OPERATIONAL_READ: OperationalRegistration = OperationalRegistration {
+    claims: health::original::owns_operational_meaning,
+    projection: &Projection,
+    check_description: validation::check_header,
+    check_record: validation::check_record,
 };
 
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {

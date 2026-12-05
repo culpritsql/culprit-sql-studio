@@ -4,7 +4,7 @@ use crate::{key, t};
 pub use culprit_model::{ReplicaLagKind, SequenceAllocationAdvice};
 
 pub(crate) mod clickhouse;
-pub(crate) use clickhouse::COLUMNAR_HEALTH_CHECK;
+pub(crate) use clickhouse::{CLICKHOUSE_OPERATIONAL_READ, COLUMNAR_HEALTH_CHECK};
 mod existing_index;
 pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
 mod inputs;

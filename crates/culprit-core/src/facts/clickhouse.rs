@@ -7,7 +7,7 @@ use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 pub(crate) mod retained;
 #[cfg(test)]
 mod tests;
-pub(super) mod validation;
+pub(crate) mod validation;
 
 pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 
@@ -83,9 +83,9 @@ impl CaptureEnvelope for ClickhouseFact {
         snapshot: &StateSnapshotDescription,
     ) -> bool {
         match self {
-            ClickhouseFact::ClickHouseInvestigationScope { .. } => {
+            ClickhouseFact::ClickHouseInvestigationScope { focus } => {
                 snapshot.dataset == SnapshotDataset::Operational
-                    && !mssql_pool_operational_candidate(source)
+                    && source.target.database() == Some(&focus.target)
                     && source.is_partition_qualified()
             }
             _ => false,
@@ -200,7 +200,7 @@ impl CaptureEnvelope for ClickhouseFact {
             point.observed_at.clone(),
             point.actor.clone(),
             point.database.clone(),
-            ActivityScopeBasis::SessionDatabase,
+            point.scope.into(),
             point.statement_identity.clone(),
             point.statement.clone(),
             words.title,
@@ -215,21 +215,7 @@ pub fn capture_observation(source: &str, fact: ClickhouseFact) -> crate::Result<
     Ok(Observation::engine_sample(source, key, fact.into()))
 }
 
-pub fn check_operational_header(source: &CollectionDescription) -> crate::Result<()> {
-    validation::check_header(source)
-}
-
-pub fn check_operational_record(source: &CollectionDescription, record: &TelemetryRecord) -> crate::Result<()> {
-    validation::check_record(source, record)
-}
-
-pub fn check_operational_capture(
-    source: &CollectionDescription,
-    records: &[TelemetryRecord],
-    roster: &crate::Roster,
-) -> crate::Result<()> {
-    validation::check_capture(source, records, roster)
-}
+pub use validation::check_capture as check_operational_capture;
 
 pub fn observations(snapshot: &Snapshot) -> impl Iterator<Item = &ClickHouseObservation> {
     snapshot.clickhouse_observations()
@@ -253,7 +239,7 @@ pub fn observations_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut Cl
 
 pub fn scan_observation(point: ClickHouseObservation) -> Observation {
     Observation::server(
-        "clickhouse",
+        culprit_clickhouse_knowledge::evidence::SCAN_OBSERVATION_SOURCE,
         ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(point)))),
     )
 }

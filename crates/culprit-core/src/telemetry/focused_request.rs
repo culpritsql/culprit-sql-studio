@@ -88,6 +88,8 @@ impl FocusedRequestResult {
                 ..
             } => {
                 if source.target.engine() != profile.engine()
+                    || !profile.accepts_source(&source.source)
+                    || snapshot.sources.iter().any(|coverage| !profile.accepts_source(&coverage.source))
                     || self.focus.as_deref().is_some_and(|focus| !profile.accepts_focus(focus))
                 {
                     return false;

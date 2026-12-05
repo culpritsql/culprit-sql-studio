@@ -71,7 +71,7 @@ pub(crate) fn point_fits(point: &ClickHouseObservation, source: &CollectionDescr
         .is_ok_and(|description| reads::check_operational_header(&description).is_ok() && point.fits(&description))
 }
 
-pub(crate) fn check_capture(
+pub fn check_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
     roster: &crate::Roster,
