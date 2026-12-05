@@ -132,6 +132,8 @@ fn native_recommendations_remain_independent_from_observed_plan_population_diffe
     let s = snapshot();
     let (id, other) = (&s.queries()[0].id, &s.queries()[1].id);
     let mut recommendation = finding("tuning-advice", &format!("force:{id}"), &[id]);
+    recommendation.facts.refine_role = Some(crate::FindingRole::TuningAdvice);
+    recommendation.facts.explains_elapsed_time = Some(crate::ElapsedTimeExplanation::Direct);
     recommendation.facts.recommended_plan =
         Some(crate::FindingPlanRecommendation { plan: "42".into(), cpu_saved_share: Some(0.5) });
     recommendation.impact.db_time_share = Some(0.8);

@@ -136,7 +136,7 @@ pub(crate) fn builtins() -> Vec<BuiltinCheck> {
     for area in [
         Legacy(indexes::CHECKS),
         Legacy(index_health::CHECKS),
-        Legacy(tuning::CHECKS),
+        Mixed(tuning::CHECKS),
         Mixed(queries::CHECKS),
         Legacy(maintenance::CHECKS),
         Mixed(config::CHECKS),

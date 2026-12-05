@@ -2,7 +2,7 @@
 //! forcing failure reason hints.
 
 use super::*;
-use crate::analysis::indexes::{SCAN_ROWS, plan_target};
+use culprit_model::plan::{INDEX_KEEPS_AT_MOST, SCAN_ROWS};
 
 /// A scan in a query's forced plan of a table an existing index could seek, the way the scan filters it.
 pub(super) struct SeekableScan<'a> {
@@ -23,23 +23,18 @@ pub(super) struct SeekableScan<'a> {
 /// for a filter far narrower than an index's usual bar.
 const LOOKUPS_KEEP_AT_MOST: f64 = 0.01;
 
-pub(super) fn seekable_scan<'a>(
-    snapshot: &'a Snapshot,
-    q: &QueryStat,
-    plan_id: &str,
-    plans: crate::CheckPlans<'_>,
-) -> Option<SeekableScan<'a>> {
+pub(super) fn seekable_scan<'a>(input: &ScanInput<'a, '_>, q: &QueryStat, plan_id: &str) -> Option<SeekableScan<'a>> {
     // The captured plan is the one that took the most time: the forced one, once the forcing has taken hold.
     let dominant = q.workload_plans().iter().max_by(|a, b| a.total_time_ms.total_cmp(&b.total_time_ms))?;
     if dominant.id != plan_id {
         return None;
     }
-    check_query_plan(q, Some(plans))?.wire().nodes().into_iter().find_map(|node| {
+    input.evidence.plan(q)?.nodes().into_iter().find_map(|node| {
         if node.kind != NodeKind::Scan {
             return None;
         }
-        let (schema, table) = plan_target(snapshot, node)?;
-        let rows = crate::analysis::indexes::scan_rows(snapshot, node, &schema, &table)?;
+        let (schema, table) = input.evidence.plan_target(node)?;
+        let rows = input.evidence.scan_rows(node, &schema, &table)?;
         if rows < SCAN_ROWS {
             return None;
         }
@@ -47,18 +42,18 @@ pub(super) fn seekable_scan<'a>(
         // plan, forced or not. Rows read as `scan_rows` counts them: a whole table, unless the index is filtered.
         let kept =
             (node.act_rows.unwrap_or_else(|| node.est_rows_total()) / (rows * node.est_executions.max(1.0))).min(1.0);
-        if kept > crate::INDEX_KEEPS_AT_MOST {
+        if kept > INDEX_KEEPS_AT_MOST {
             return None;
         }
-        let cols = predicate_columns(node.predicate.as_deref()?);
+        let cols = input.evidence.predicate_columns(node.predicate.as_deref()?);
         let mut columns = cols.equality.clone();
         columns.extend(cols.range.into_iter().take(1));
         if columns.is_empty() {
             return None;
         }
-        let index = leading_index(snapshot, &schema, &table, &cols.equality, &columns)?;
+        let index = input.evidence.leading_index(&schema, &table, &cols.equality, &columns)?;
         // Without the plan's output columns, coverage is unknown: count it as lookups.
-        let lookups = node.facts().output_columns.as_ref().map(|list| uncovered(snapshot, index, list));
+        let lookups = node.facts().output_columns.as_ref().map(|list| uncovered(&input.fields.indexes, index, list));
         if lookups.as_ref().is_none_or(|l| !l.is_empty()) && kept > LOOKUPS_KEEP_AT_MOST {
             return None;
         }
@@ -68,11 +63,13 @@ pub(super) fn seekable_scan<'a>(
 
 /// Columns of a plan's output list the index doesn't hold: not a key, not included, and not the clustered key every
 /// nonclustered index carries.
-pub(super) fn uncovered(snapshot: &Snapshot, index: &IndexStat, output: &[String]) -> Vec<String> {
+fn uncovered(indexes: &[IndexStat], index: &IndexStat, output: &[String]) -> Vec<String> {
     if index.is_clustered {
         return Vec::new();
     }
-    let clustered = snapshot.indexes_on(&index.schema, &index.table).find(|i| i.is_clustered);
+    let clustered = indexes.iter().find(|i| {
+        i.is_clustered && i.schema.eq_ignore_ascii_case(&index.schema) && i.table.eq_ignore_ascii_case(&index.table)
+    });
     let held: Vec<String> = index
         .key_names()
         .into_iter()
@@ -113,20 +110,20 @@ impl Forcing<'_> {
 
 /// A forced plan that scans where an index could seek, as it stands.
 pub struct ForcedScan<'s> {
-    plan: &'s ForcedPlan,
+    pub(super) plan: &'s ForcedPlan,
     query: &'s QueryStat,
     how: Forcing<'s>,
     scan: SeekableScan<'s>,
     /// The query's time in the window, where it has some.
     impact: Option<QueryImpact>,
-    severity: Severity,
+    pub(super) severity: Severity,
     /// When the index first showed, where something dates it as new and not to before the forcing.
     newer: Option<&'s str>,
 }
 
 impl<'s> ForcedScan<'s> {
     pub(super) fn of(
-        snapshot: &'s Snapshot,
+        input: &ScanInput<'s, '_>,
         plan: &'s ForcedPlan,
         query: &'s QueryStat,
         how: Forcing<'s>,
@@ -138,11 +135,11 @@ impl<'s> ForcedScan<'s> {
         // zone the tuning view's times are in, so within the widest UTC offset (14 hours) of each other their order is
         // unknown.
         const ZONE_UNKNOWN_SECONDS: f64 = 14.0 * 3600.0;
-        let before_forcing = |at: &str| match (parse_epoch_seconds(at), forced_at.and_then(parse_epoch_seconds)) {
+        let before_forcing = |at: &str| match (format::epoch_seconds(at), forced_at.and_then(format::epoch_seconds)) {
             (Some(created), Some(forced)) => created <= forced + ZONE_UNKNOWN_SECONDS,
             _ => false,
         };
-        let impact = query_impact(snapshot, &[query]);
+        let impact = input.evidence.impact(query);
         ForcedScan {
             plan,
             query,
@@ -150,7 +147,7 @@ impl<'s> ForcedScan<'s> {
             newer: scan.index.created_at_latest.as_deref().filter(|at| !before_forcing(at)),
             scan,
             severity: match &impact {
-                Some(impact) => severity_for_impact(snapshot, &[query], impact),
+                Some(impact) => impact.severity,
                 None => Severity::Medium,
             },
             impact,
@@ -158,55 +155,42 @@ impl<'s> ForcedScan<'s> {
     }
 }
 
-fn forced_scan_decision(forced: &ForcedScan<'_>) -> Decision<()> {
+pub(super) fn forced_scan_decision(forced: &ForcedScan<'_>) -> Decision<()> {
     let ForcedScan { plan, query, scan, .. } = forced;
     let mut d = tuning_decision(format!("forced-scan:{}", plan.query_id), SubjectKind::Query, &plan.query_id);
-    d.facts.cause = Some(crate::FindingCause::ForcedPlanScan);
+    d.facts.cause = Some(FindingCause::ForcedPlanScan);
     if let Some(impact) = &forced.impact {
         d.evidence.impact.score = ScoreBasis::DatabaseTimeShare(impact.share);
         d.evidence.impact.db_time_share = Some(impact.share);
         d.evidence.impact.time_ms_per_day = impact.per_day_ms;
     }
     d.evidence.metrics = vec![
-        kit::text_metric(crate::key!("check.tuning_advice.metric.forced_plan"), &plan.plan_id),
-        kit::text_metric(crate::key!("check.tuning_advice.metric.index_that_could_seek"), &scan.index.name),
-        kit::metric(crate::key!("check.tuning_advice.metric.rows_in_table"), scan.rows, Unit::Rows),
+        text_metric(key!("check.tuning_advice.metric.forced_plan"), &plan.plan_id),
+        text_metric(key!("check.tuning_advice.metric.index_that_could_seek"), &scan.index.name),
+        metric(key!("check.tuning_advice.metric.rows_in_table"), scan.rows, Unit::Rows),
     ];
     d.evidence.queries = vec![QueryRef { id: query.id.clone(), plan_node: Some(scan.node), note: None }];
     d.evidence.last_seen = query.last_seen.as_deref().and_then(|at| culprit_model::UtcInstant::parse(at).ok());
     d
 }
 
-pub(super) fn forced_scan_finding(snapshot: &Snapshot, forced: ForcedScan<'_>) -> Finding {
-    let p = forced.plan;
-    let undo = plan_command(snapshot, PlanCommand::Unforce, &p.query_id, &p.plan_id);
-    let redo = plan_command(snapshot, PlanCommand::Force, &p.query_id, &p.plan_id);
-    let decision = forced_scan_decision(&forced);
-    let words =
-        forced_scan_words(&forced, &snapshot.taken_at, undo, redo, kit::metric_labels(&decision.evidence.metrics));
-    let mut f = kit::legacy(
-        &DECLARATION,
-        decision,
-        kit::verdict(Category::Queries, forced.severity, Confidence::Medium),
-        words,
-    );
-    f.last_seen = forced.query.last_seen.clone();
-    f
-}
-
-fn forced_scan_words(
+pub(super) fn forced_scan_words(
     forced: &ForcedScan<'_>,
     taken_at: &str,
+    evidence: &dyn Measurements<'_>,
     undo: Option<String>,
     redo: Option<String>,
-    labels: Vec<String>,
 ) -> Words {
     let ForcedScan { plan: p, query: q, how, scan, newer, .. } = forced;
     let table_name = format!("{}.{}", scan.schema, scan.table);
     let index = &scan.index.name;
-    let mut f = Words { metric_labels: labels, ..Words::default() };
-    f.title =
-        t!("check.tuning_advice.forced_scan.title", statement = query_handle(q), table = &scan.table, index = index);
+    let mut f = Words::default();
+    f.title = t!(
+        "check.tuning_advice.forced_scan.title",
+        statement = evidence.handle(q).words(),
+        table = &scan.table,
+        index = index
+    );
     let (how, forced_on) = how.said(taken_at);
     let mut summary = vec![t!(
         "check.tuning_advice.forced_scan.summary",
@@ -244,7 +228,7 @@ fn forced_scan_words(
     f.summary = summary.join(" ");
     if let Some(impact) = &forced.impact {
         f.impact_label = share_label(impact.share);
-        f.impact_label_key = crate::key!("support.impact.share").into();
+        f.impact_label_key = key!("support.impact.share").into();
     } else {
         f.impact_label = t!("check.tuning_advice.forced_scan.impact");
     }
@@ -282,15 +266,15 @@ impl ForcedPlans<'_> {
     }
 }
 
-fn forced_plans_decision(plans: &ForcedPlans<'_>, database: &str) -> Decision<()> {
+pub(super) fn forced_plans_decision(plans: &ForcedPlans<'_>, database: &str) -> Decision<()> {
     let mut d = tuning_decision("forced-plans", SubjectKind::Database, database);
     let n = plans.kept.len() as f64;
     let automatic = plans.automatic() as f64;
     d.evidence.impact.score = ScoreBasis::Explicit(base_score(Severity::Low) + n.min(10.0) * 0.2);
-    d.evidence.metrics.push(kit::metric(crate::key!("check.tuning_advice.metric.forced_plans"), n, Unit::Count));
+    d.evidence.metrics.push(metric(key!("check.tuning_advice.metric.forced_plans"), n, Unit::Count));
     if automatic > 0.0 {
-        d.evidence.metrics.push(kit::metric(
-            crate::key!("check.tuning_advice.metric.forced_by_automatic_tuning"),
+        d.evidence.metrics.push(metric(
+            key!("check.tuning_advice.metric.forced_by_automatic_tuning"),
             automatic,
             Unit::Count,
         ));
@@ -305,30 +289,16 @@ fn forced_plans_decision(plans: &ForcedPlans<'_>, database: &str) -> Decision<()
     d
 }
 
-pub(super) fn forced_plans_finding(snapshot: &Snapshot, plans: ForcedPlans<'_>) -> Finding {
-    let sql = can_change_plan(snapshot).then(|| {
-        std::iter::once("-- One at a time, comparing the query's duration before and after".to_string())
-            .chain(plans.kept.iter().take(FORCED_LISTED).filter_map(|p| {
-                plan_command(snapshot, PlanCommand::Unforce, &p.plan.query_id, &p.plan.plan_id)
-                    .map(|sql| format!("-- {sql}"))
-            }))
-            .collect::<Vec<_>>()
-            .join("\n")
-    });
-    let d = forced_plans_decision(&plans, &snapshot.server.database);
-    let words = forced_plans_words(&plans, &snapshot.taken_at, sql, kit::metric_labels(&d.evidence.metrics));
-    let verdict = Verdict {
-        actionability: crate::Actionability::Information,
-        ..kit::verdict(Category::Queries, Severity::Low, Confidence::High)
-    };
-    kit::legacy(&DECLARATION, d, verdict, words)
-}
-
-fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: Option<String>, labels: Vec<String>) -> Words {
+pub(super) fn forced_plans_words(
+    plans: &ForcedPlans<'_>,
+    taken_at: &str,
+    evidence: &dyn Measurements<'_>,
+    sql: Option<String>,
+) -> Words {
     let kept = &plans.kept;
     let n = kept.len();
     let automatic = plans.automatic();
-    let mut f = Words { metric_labels: labels, ..Words::default() };
+    let mut f = Words::default();
     let count = n.to_string();
     f.title = match (n, automatic) {
         (1, 1) => t!("check.tuning_advice.forced_plans.title.one_automatic"),
@@ -367,7 +337,7 @@ fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: Option<Strin
                 "check.tuning_advice.forced_plans.line",
                 query = &p.plan.query_id,
                 named = if p.query.is_some() { "yes" } else { "no" },
-                statement = p.query.map(query_handle).unwrap_or_default(),
+                statement = p.query.map(|query| evidence.handle(query).words()).unwrap_or_default(),
                 plan = &p.plan.plan_id,
                 how = how,
                 date = forced_on,
@@ -426,21 +396,20 @@ impl FailureHint {
 }
 
 #[cfg(test)]
-mod output_tests {
+mod tests {
     use super::*;
+
     #[test]
-    fn captured_output_column_names_are_not_split_into_qualifiers_or_csv_fields() {
-        let mut snapshot: Snapshot =
-            serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut index = snapshot.indexes[0].clone();
-        index.is_clustered = false;
-        index.columns = vec!["id".into()];
-        index.include = vec!["odd.column".into(), "a, b".into(), "two words".into()];
-        snapshot.indexes = vec![index.clone()];
+    fn captured_output_columns_keep_their_literal_names() {
+        let index: IndexStat = serde_json::from_value(serde_json::json!({
+            "schema": "dbo", "table": "orders", "name": "ix_orders", "kind": "nonclustered",
+            "columns": ["id"], "include": ["odd.column", "a, b", "two words"], "filter": null,
+            "is_unique": false, "is_primary_key": false, "is_clustered": false, "is_disabled": false
+        }))
+        .unwrap();
         assert!(
-            uncovered(&snapshot, &index, &["id".into(), "odd.column".into(), "a, b".into(), "two words".into()])
-                .is_empty()
+            uncovered(&[], &index, &["id".into(), "odd.column".into(), "a, b".into(), "two words".into()]).is_empty()
         );
-        assert_eq!(uncovered(&snapshot, &index, &["uncovered.column".into()]), vec!["uncovered.column"]);
+        assert_eq!(uncovered(&[], &index, &["uncovered.column".into()]), ["uncovered.column"]);
     }
 }

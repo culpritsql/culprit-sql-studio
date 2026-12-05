@@ -519,45 +519,7 @@ fn times(factor: f64) -> String {
 }
 
 /// Each month's short name.
-const MONTHS: [&str; 12] = [
-    key!("common.month.jan"),
-    key!("common.month.feb"),
-    key!("common.month.mar"),
-    key!("common.month.apr"),
-    key!("common.month.may"),
-    key!("common.month.jun"),
-    key!("common.month.jul"),
-    key!("common.month.aug"),
-    key!("common.month.sep"),
-    key!("common.month.oct"),
-    key!("common.month.nov"),
-    key!("common.month.dec"),
-];
-
-/// The day ("Oct 9") and the time of day in UTC ("14:00") of an ISO 8601 UTC timestamp, if it has both.
-fn day_and_time(iso: &str) -> Option<(String, &str)> {
-    let month = iso.get(5..7).and_then(|m| m.parse::<usize>().ok()).filter(|m| (1..=12).contains(m))?;
-    let day = iso.get(8..10).and_then(|d| d.parse::<u32>().ok())?;
-    let time = iso.get(11..16)?;
-    let month = crate::i18n::t(MONTHS[month - 1], &[]);
-    Some((t!("common.date.month_day", month = month, day = day.to_string()), time))
-}
-
-/// "Oct 9, 14:00 UTC" from an ISO 8601 UTC timestamp (anything else as it is).
-pub(crate) fn short_when(iso: &str) -> String {
-    match day_and_time(iso) {
-        Some((day, time)) => t!("common.date.short_utc", day = day, time = time),
-        None => iso.to_string(),
-    }
-}
-
-/// "on Oct 9 at 14:00 UTC": when something happened, for the end of a sentence.
-pub(crate) fn when_phrase(iso: &str) -> String {
-    match day_and_time(iso) {
-        Some((day, time)) => t!("common.date.on_at_utc", day = day, time = time),
-        None => t!("common.date.at", when = iso),
-    }
-}
+pub(crate) use culprit_model::format::{short_when, when_phrase};
 
 fn hours_phrase(hours: f64) -> String {
     if hours >= 1.5 {

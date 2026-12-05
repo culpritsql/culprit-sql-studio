@@ -590,11 +590,14 @@ mod tests {
         native_spill.facts.cause = Some(FindingCause::Spill);
         native_spill.queries[0].plan_node = Some(8);
         native_spill.severity = Severity::High;
+        let mut plan_regression = finding("plan-regression", id, id);
+        plan_regression.facts.refine_role = Some(FindingRole::PlanRegression);
+        plan_regression.facts.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
         let pairs = [
             (Policy::Rewrite, vec![finding("filtered-scan", "shop.orders", id), rewrite]),
             (Policy::Heavy, vec![finding("heavy-query", id, id), finding("regression", id, id)]),
             (Policy::ForeignKey, index_pair(&s)),
-            (Policy::Regression, vec![finding("plan-regression", id, id), finding("regression", id, id)]),
+            (Policy::Regression, vec![plan_regression, finding("regression", id, id)]),
             (Policy::SpillSort, vec![sort, native_spill]),
         ];
         for (policy, mut findings) in pairs {

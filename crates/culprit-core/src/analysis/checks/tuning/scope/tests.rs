@@ -1,8 +1,7 @@
 use super::*;
-use crate::analysis::tuning::TuningAdviceCheck;
 use crate::{
-    ForcedPlan, QueryHint, RuntimePopulation, RuntimePopulationCatalog, TuningAdvice, TuningRecommendation,
-    i18n::Message, telemetry::NativeIdentity,
+    ForcedPlan, QueryHint, QueryStoreScope, RuntimePopulation, RuntimePopulationCatalog, TuningAdvice,
+    TuningRecommendation, i18n::Message, telemetry::NativeIdentity,
 };
 
 fn snapshot() -> Snapshot {
@@ -36,17 +35,15 @@ fn select(snapshot: &mut Snapshot, group: &str) {
 }
 
 fn findings(snapshot: &Snapshot) -> Vec<crate::Finding> {
-    {
-        let snapshot: &crate::SnapshotDraft = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &TuningAdviceCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let engines = crate::CheckEngines::Admitted(&roster);
+    crate::analysis::all()
+        .into_iter()
+        .find(|check| check.info_in(engines).id == culprit_mssql::workload_advice::tuning::ID)
+        .unwrap()
+        .run_in(snapshot, crate::EngineAccess::admitted(owner), engines.plans())
+        .unwrap()
 }
 
 fn force_snapshot() -> Snapshot {
@@ -154,6 +151,18 @@ fn exact_group_scope_preserves_measured_scan_and_targets_its_group_in_both_direc
 }
 
 #[test]
+fn malformed_recommendation_target_keeps_native_advice_without_a_command() {
+    let mut snapshot = force_snapshot();
+    snapshot.tuning.as_mut().unwrap().recommendations[0].recommended_plan_id = Some("09".into());
+    let recommendation = findings(&snapshot).into_iter().find(|finding| finding.id == "tuning-advice:force:9").unwrap();
+    assert_eq!(recommendation.facts.refine_role, Some(crate::FindingRole::TuningAdvice));
+    assert!(recommendation.facts.fix_kind.is_none());
+    assert!(recommendation.fix.unwrap().sql.is_none());
+    assert!(!recommendation.verify.iter().any(|line| line.contains("EXEC ")));
+    assert_eq!(recommendation.facts.recommended_plan.unwrap().plan, "09");
+}
+
+#[test]
 fn readable_secondary_keeps_same_group_measurements_but_never_supplies_local_management_sql() {
     let mut snapshot = force_snapshot();
     select(&mut snapshot, "7");
@@ -200,9 +209,7 @@ fn index_recommendation(kind: &str) -> TuningRecommendation {
         kind: kind.into(),
         state: Some("Active".into()),
         score: Some(64.0),
-        script: Some(
-            "CREATE NONCLUSTERED INDEX [native_script_canary] ON [shop].[orders] ([channel],[created_at])".into(),
-        ),
+        script: Some("EXEC raw_native_index_script".into()),
         index: Some(crate::RecommendedIndex {
             schema: "shop".into(),
             table: "orders".into(),
@@ -224,6 +231,8 @@ fn database_wide_index_recommendations_do_not_borrow_selected_group_queries_or_c
     query.plan = None;
     let unpartitioned = findings(&snapshot);
     let positive = unpartitioned.iter().find(|finding| finding.id.starts_with("tuning-advice:create-index:")).unwrap();
+    assert_eq!(positive.facts.index_advice, Some(crate::IndexAdviceRole::Add));
+    assert!(!serde_json::to_string(positive).unwrap().contains("raw_native_index_script"));
     assert!(!positive.queries.is_empty(), "known unpartitioned runtime remains useful without plan-forcing scope");
     select(&mut snapshot, "7");
     let selected = findings(&snapshot);
@@ -254,6 +263,7 @@ fn native_drop_recommendation_cannot_bypass_all_read_member_usage_coverage() {
             .find(|finding| finding.id == "tuning-advice:drop-index:shop.orders.ix_orders_channel")
             .unwrap();
         let complete = scope == Some(IndexUsageScope::AllReadMembers);
+        assert_eq!(native.facts.index_advice, Some(crate::IndexAdviceRole::Cleanup));
         assert_eq!(native.is_actionable(), complete);
         assert_eq!(native.fix.as_ref().unwrap().sql.is_some(), complete);
         assert!(native.metrics.iter().any(|metric| metric.value == 5.0));
@@ -269,15 +279,14 @@ fn observed_window_group_keeps_positive_runtime_but_cannot_supply_plan_managemen
     let mut snapshot = force_snapshot();
     select(&mut snapshot, "7");
     snapshot.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::ReplicaGroup { id: "7".into() };
-    assert!(can_change_plan(&snapshot), "native-catalog control owns this exact management scope");
+    let scan = findings(&snapshot).into_iter().find(|finding| finding.id == "tuning-advice:forced-scan:9").unwrap();
+    assert!(scan.fix.unwrap().sql.unwrap().contains("@replica_group_id = 7"));
     let workload = snapshot.workload.as_mut().unwrap();
     workload.population_catalog.as_mut().unwrap().membership = crate::RuntimePopulationMembership::ObservedWindow {
         from: culprit_model::UtcInstant::parse(&workload.window_start.clone().unwrap()).unwrap(),
         until: culprit_model::UtcInstant::parse(&workload.window_end.clone().unwrap()).unwrap(),
     };
     assert!(plan_workload(&snapshot).is_some(), "same-group positive runtime is retained");
-    assert!(!can_change_plan(&snapshot));
-    assert!(plan_command(&snapshot, PlanCommand::Unforce, "9", "9").is_none());
     let scan = findings(&snapshot).into_iter().find(|finding| finding.id == "tuning-advice:forced-scan:9").unwrap();
     assert!(scan.impact.db_time_share.is_some());
     assert!(scan.fix.as_ref().unwrap().sql.is_none());

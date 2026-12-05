@@ -1,28 +1,14 @@
-//! Azure SQL automatic tuning index recommendations (`CreateIndex` and `DropIndex`), weighed against the optimizer's
-//! missing-index requests, existing indexes, and measured statement runs.
+//! Azure SQL index advice uses the checked catalog and the shared statement measures.
 
 use super::*;
-use super::{create_index_subject_key, drop_index_subject_key};
-
-/// Azure SQL's waiting recommendation to create an index on these key columns of a table. The missing-index finding for
-/// the same index says so rather than a second finding.
-pub(crate) fn recommended_create<'a>(
-    snapshot: &'a Snapshot,
-    schema: &str,
-    table: &str,
-    keys: &[String],
-) -> Option<&'a TuningRecommendation> {
-    snapshot.tuning.as_ref()?.recommendations.iter().find(|r| {
-        waiting(r)
-            && r.kind.eq_ignore_ascii_case("CreateIndex")
-            && r.index.as_ref().is_some_and(|i| {
-                i.schema.eq_ignore_ascii_case(schema)
-                    && i.table.eq_ignore_ascii_case(table)
-                    && !i.columns.is_empty()
-                    && lower_set(&i.columns) == lower_set(keys)
-            })
-    })
-}
+use crate::included_columns::{self, LargeIncludes};
+use crate::index_widening::{
+    CreateAdvice, ExistingIndex, IndexFilter, IndexKey, IndexTarget, QueryStoreRequest, ReadMemberCoverage,
+    RecommendedCreate, WideningDecision, assess_query_store_command, assess_widening,
+};
+use culprit_model::finding::{AdviceDisposition, IndexAdviceRole};
+use culprit_model::plan::MISESTIMATE_FACTOR;
+use culprit_model::{ResolvedServer, SqlIdent};
 
 /// Azure's score below which it expects an index to save little next to what it costs every write.
 const LOW_SCORE: f64 = 10.0;
@@ -36,17 +22,16 @@ const LISTED: usize = 5;
 
 /// Azure SQL's recommendation to create an index, weighed against the indexes there and the statements behind it.
 pub struct CreateIndex<'s> {
-    access: EngineAccess,
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
     /// The statements the scan captured that compare every key with a value, the heaviest first.
     filtering: Vec<&'s QueryStat>,
     rows: Option<f64>,
-    /// The columns to include: the recommendation's, without those that can hold large values.
-    include: Vec<String>,
     /// The included columns left out for their large values, and the indexes area's sentence saying so.
     large: Vec<String>,
-    large_note: Option<String>,
+    large_note: Option<LargeIncludes>,
+    create_sql: Option<String>,
+    widen: bool,
     /// A heavy statement on exactly these keys, reading for nothing: evidence of its own that the index would pay.
     heavy: Option<HeavyReader<'s>>,
     /// A heavy statement whose plan reads the table through another index, picked on an estimate.
@@ -81,38 +66,40 @@ struct Leading<'s> {
 }
 
 pub(super) fn create_index_advice<'s>(
-    snapshot: &'s Snapshot,
+    input: &ScanInput<'s, '_>,
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
-    access: EngineAccess,
-    plans: crate::CheckPlans<'_>,
 ) -> Option<CreateIndex<'s>> {
     if ix.columns.is_empty() {
         return None;
     }
     // The optimizer asks for the same index: the missing-index finding says Azure recommends it too.
-    if crate::analysis::indexes::merge_candidates_in(snapshot, access.id()).iter().any(|c| {
-        c.schema.eq_ignore_ascii_case(&ix.schema)
-            && c.table.eq_ignore_ascii_case(&ix.table)
-            && lower_set(&c.keys()) == lower_set(&ix.columns)
-    }) {
+    if input.evidence.covered_create(ix) {
         return None;
     }
     // The statements behind it, where the scan captured them: those that compare every key with a value. One heavy
     // enough, and measured reading pages for nothing, is evidence of its own that the index would pay.
-    let filtering = statements_filtering_on(snapshot, ix, access, plans);
-    let rows = snapshot.table(&ix.schema, &ix.table).and_then(|t| t.rows);
+    let filtering =
+        unpartitioned_workload(input.fields).map(|_| input.evidence.compared_queries(ix)).unwrap_or_default();
+    let table = input
+        .fields
+        .tables
+        .iter()
+        .find(|row| row.schema.eq_ignore_ascii_case(&ix.schema) && row.name.eq_ignore_ascii_case(&ix.table));
+    let rows = table.and_then(|table| table.rows);
     // Large values stay out of INCLUDE, as in the optimizer's requests: copying them into an index costs more than the
     // lookups back to the table it spares.
     let mut include = ix.include.clone();
-    let large_note =
-        crate::analysis::indexes::large_includes_in(snapshot, access.id(), &ix.schema, &ix.table, &mut include)
-            .map(|large| large.note(&ix.schema, &ix.table));
+    let apart = table.and_then(|table| match (table.lob_bytes, table.overflow_bytes) {
+        (None, None) => None,
+        (lob, overflow) => Some(lob.unwrap_or(0.0) + overflow.unwrap_or(0.0)),
+    });
+    let large_note = included_columns::assess(&input.fields.columns, &ix.schema, &ix.table, &mut include, apart);
     let large: Vec<String> = ix.include.iter().filter(|c| !include.contains(c)).cloned().collect();
     // An index that leads with the keys may hold the included columns too: then the recommendation predates it (a
     // migration added it since), and it expires on its own; the clustered index holds every column. One that lacks
     // them can be widened instead.
-    let same_keys = leading_index(snapshot, &ix.schema, &ix.table, &ix.columns, &ix.columns);
+    let same_keys = input.evidence.leading_index(&ix.schema, &ix.table, &ix.columns, &ix.columns);
     let lacking: Vec<String> = match same_keys {
         Some(existing) => {
             let held: Vec<&str> =
@@ -125,15 +112,15 @@ pub(super) fn create_index_advice<'s>(
         return None;
     }
     // Where an index with these keys exists, a statement reading for nothing isn't missing this one.
-    let heavy = heavy_reader(snapshot, &filtering).filter(|_| same_keys.is_none());
+    let heavy = heavy_reader(input.fields, &filtering).filter(|_| same_keys.is_none());
     // Nor is one whose plan reads the table through another index while one that leads with keys it compares with a
     // value is there: what it reads comes from the plan's choice (the heavy-query finding's to fix), so it is no
     // evidence for creating this one.
-    let picked = heavy.as_ref().and_then(|h| picked_elsewhere(snapshot, ix, h, plans));
+    let picked = heavy.as_ref().and_then(|h| picked_elsewhere(input, ix, h));
     let heavy = heavy.filter(|_| picked.is_none());
     // Azure's score weighs what it expects the index to save against its upkeep: a low one is its own word that the
     // index is hardly worth having, unless a heavy statement the scan measured on exactly these keys says otherwise.
-    let low = r.score.filter(|s| *s < LOW_SCORE);
+    let low = r.score.filter(|s| s.is_finite() && *s < LOW_SCORE);
     // Low on Azure's word alone: the advice is conditional, and so is checking it.
     let conditional = low.is_some() && heavy.is_none();
     // The condition a low score leaves ("if the queries are slow all the same") is one the scan can answer: where every
@@ -147,7 +134,7 @@ pub(super) fn create_index_advice<'s>(
         (None, None) if let Some((fastest, slowest)) = fast => {
             // A key of two values (a bit, a boolean) splits the table in two at most: it narrows little.
             let bits = ix.columns.iter().all(|c| {
-                snapshot.columns.iter().any(|col| {
+                input.fields.columns.iter().any(|col| {
                     col.schema.eq_ignore_ascii_case(&ix.schema)
                         && col.table.eq_ignore_ascii_case(&ix.table)
                         && col.name.eq_ignore_ascii_case(c)
@@ -161,34 +148,44 @@ pub(super) fn create_index_advice<'s>(
         // Azure's low score, and the one statement that would say otherwise reads past an index there is: nothing to
         // create, and the heavy-query finding has the fix.
         (None, Some(_)) => Advice::PickedElsewhere,
-        (None, None) => Advice::Create(leading_with_some(snapshot, ix).map(|(index, keys)| {
+        (None, None) => Advice::Create(leading_with_some(&input.fields.indexes, ix).map(|(index, keys)| {
             // The heavy statement's plan says which index it reads the table through: the engine's own choice.
             let instead = heavy.as_ref().and_then(|h| {
-                let used = indexes_read_through(
-                    crate::analysis::support::check_query_plan(h.query, Some(plans)).map(|p| p.wire()),
-                    &ix.schema,
-                    &ix.table,
-                );
+                let used = indexes_read_through(input.evidence.plan(h.query), &ix.schema, &ix.table);
                 (!used.is_empty() && !used.iter().any(|u| u.eq_ignore_ascii_case(&index.name)))
                     .then_some((h.query.id.as_str(), used))
             });
             Leading { index, keys, instead }
         })),
     };
+    let create_sql = input
+        .evidence
+        .can_change_index(&ix.schema, &ix.table)
+        .then(|| create_sql(input.server, r, ix, &include))
+        .flatten();
+    let widen = match &advice {
+        Advice::Widen { existing, lacking } if create_sql.is_some() => {
+            with_widening(input.server, existing, lacking, |result, _, _| {
+                matches!(result, WideningDecision::Applicable(_))
+            })
+            .unwrap_or(false)
+        }
+        _ => false,
+    };
     Some(CreateIndex {
-        access,
         r,
         ix,
         filtering,
         rows,
-        include,
         large,
         large_note,
+        create_sql,
+        widen,
         heavy,
         picked,
         low,
         advice,
-        severity: if r.score.is_some_and(|s| s >= 50.0) { Severity::Medium } else { Severity::Low },
+        severity: if r.score.is_some_and(|s| s.is_finite() && s >= 50.0) { Severity::Medium } else { Severity::Low },
     })
 }
 
@@ -197,17 +194,16 @@ fn returns(rows: f64) -> &'static str {
     if rows <= 0.0 { "nothing" } else { "less_than_a_row" }
 }
 
-pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> Finding {
-    let dialect = c.access.profile().dialect();
-    let CreateIndex { r, ix, filtering, include, large, heavy, picked, low, advice, .. } = c;
+pub(super) fn create_index_words<'a>(
+    c: &CreateIndex<'a>,
+    taken_at: &str,
+    evidence: &dyn Measurements<'a>,
+    server: ResolvedServer<'_>,
+) -> Words {
+    let CreateIndex { r, ix, filtering, large, heavy, picked, low, advice, .. } = c;
     let table_name = format!("{}.{}", ix.schema, ix.table);
     let columns = format::list(&ix.columns);
-    let mut f = declared_finding(
-        &DECLARATION,
-        &create_index_subject_key(&table_name, &ix.columns),
-        Category::Indexes,
-        subject(SubjectKind::Table, &table_name),
-    );
+    let mut f = Words::default();
     f.title = t!("check.tuning_advice.create.title", table = &ix.table, columns = &columns);
     let keys = if ix.columns.len() == 1 {
         columns.clone()
@@ -216,7 +212,11 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
     };
     let behind = match filtering.len() {
         0 => t!("check.tuning_advice.create.summary.behind_none", keys = &keys),
-        1 => t!("check.tuning_advice.create.summary.behind_one", statement = query_handle(filtering[0]), keys = &keys),
+        1 => t!(
+            "check.tuning_advice.create.summary.behind_one",
+            statement = evidence.handle(filtering[0]).words(),
+            keys = &keys
+        ),
         n if n <= LISTED => {
             t!("check.tuning_advice.create.summary.behind_listed", count = n.to_string(), keys = &keys)
         }
@@ -235,7 +235,7 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
             included = if ix.include.is_empty() { "no" } else { "yes" },
             include = format::list(&ix.include),
             dated = if r.valid_since.is_some() { "yes" } else { "no" },
-            since = r.valid_since.as_deref().map(|s| format::friendly_date(s, &snapshot.taken_at)).unwrap_or_default(),
+            since = r.valid_since.as_deref().map(|s| format::friendly_date(s, taken_at)).unwrap_or_default(),
             scored = if r.score.is_some() { "yes" } else { "no" },
             score = r.score.map(|s| format!("{s:.0}")).unwrap_or_default()
         ),
@@ -243,23 +243,13 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
         behind,
     ]
     .join(" ");
-    f.queries = query_refs(&filtering.iter().take(LISTED).copied().collect::<Vec<_>>());
-    f.severity = c.severity;
-    f.impact.score = base_score(f.severity) + r.score.unwrap_or(0.0) / 10.0;
-    f.impact.set_label(t!("check.tuning_advice.azure_recommended"));
-    f.confidence = Confidence::Medium;
-    if let Some(score) = r.score {
-        f.metrics.push(Metric::said(crate::key!("check.tuning_advice.metric.azure_score"), score, Unit::Count));
-    }
-    if let Some(rows) = c.rows {
-        f.metrics.push(Metric::said(crate::key!("check.tuning_advice.metric.rows_in_table"), rows, Unit::Rows));
-    }
+    f.impact_label = t!("check.tuning_advice.azure_recommended");
     // Azure's word on its score, said before what to do.
-    let rated = match (low, &heavy) {
+    let rated = match (*low, heavy) {
         (Some(s), Some(h)) => Some(t!(
             "check.tuning_advice.create.rated_but_heavy",
             score = format!("{s:.0}"),
-            statement = query_handle(h.query),
+            statement = evidence.handle(h.query).words(),
             query = &h.query.id,
             share = format::percent(h.share),
             pages = format::count(h.pages),
@@ -270,8 +260,6 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
     };
     let with_rated = |summary: String| rated.iter().cloned().chain([summary]).collect::<Vec<_>>().join(" ");
     let conditional = low.is_some() && heavy.is_none();
-    let target = qualified_in(dialect, &ix.schema, &ix.table);
-    let name = ix.name.clone().unwrap_or_else(|| format!("ix_{}_{}", ix.table, ix.columns.join("_")));
     let create = |why: Option<String>| Fix {
         summary: why
             .into_iter()
@@ -285,27 +273,9 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
             }])
             .collect::<Vec<_>>()
             .join(" "),
-        // Azure's own script, unless it includes a column left out above.
-        sql: Some(r.script.clone().filter(|_| large.is_empty()).unwrap_or_else(|| {
-            format!(
-                "CREATE NONCLUSTERED INDEX {} ON {target} ({}){} WITH (ONLINE = ON);",
-                quote_in(dialect, &name),
-                ix.columns.iter().map(|c| quote_in(dialect, c)).collect::<Vec<_>>().join(", "),
-                if include.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        " INCLUDE ({})",
-                        include.iter().map(|c| quote_in(dialect, c)).collect::<Vec<_>>().join(", ")
-                    )
-                }
-            )
-        })),
+        sql: c.create_sql.clone(),
         cost: None,
     };
-    if low.is_some() || matches!(advice, Advice::Fast { .. } | Advice::AlreadyThere(_) | Advice::PickedElsewhere) {
-        f.facts.advice.disposition = crate::AdviceDisposition::NoChange;
-    }
     let fix = match &advice {
         Advice::Fast { fastest, slowest, bits } => {
             let average = if format::duration(*fastest) == format::duration(*slowest) {
@@ -324,7 +294,7 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
                     count = filtering.len().to_string(),
                     keys = &keys,
                     average = average,
-                    bits = match (bits, ix.columns.len()) {
+                    bits = match (*bits, ix.columns.len()) {
                         (false, _) => "none",
                         (true, 1) => "one",
                         (true, _) => "many",
@@ -356,10 +326,18 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
                 lacking = format::list(lacking),
                 n = lacking.len()
             ));
-            match crate::analysis::indexes::widen_index_in(snapshot, c.access, existing, lacking) {
-                crate::analysis::indexes::Widening::Applicable(fix) => Fix { summary: with_rated(fix.summary), ..fix },
-                crate::analysis::indexes::Widening::Refused(why) => create(Some(why)),
-            }
+            with_widening(server, existing, lacking, |result, target, requested| match result {
+                WideningDecision::Applicable(assessment) => {
+                    let mut fix = assessment.word();
+                    fix.summary = with_rated(fix.summary);
+                    if c.create_sql.is_none() {
+                        fix.sql = None;
+                    }
+                    fix
+                }
+                WideningDecision::Refused(why) => create(Some(why.word(target, requested))),
+            })
+            .unwrap_or_else(|_| create(Some(t!("view.plan_advice.index.definitions_unavailable"))))
         }
         Advice::PickedElsewhere => {
             let p = picked.as_ref().expect("a plan that picked another index");
@@ -381,7 +359,7 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
         Advice::Create(leading) => {
             if let Some(Leading { index, keys: leading_keys, instead }) = leading {
                 let (filtered, filter) = match index.filter.as_deref() {
-                    Some(filter) => ("yes", crate::analysis::indexes::readable_filter(filter)),
+                    Some(filter) => ("yes", evidence.readable_filter(filter)),
                     None => ("no", String::new()),
                 };
                 let (keys, count, total) =
@@ -428,16 +406,11 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
         }
     };
     // Columns left out of INCLUDE matter only for an index worth creating.
-    if let Some(note) = c.large_note.filter(|_| fix.sql.is_some()) {
-        f.caveats.push(note);
+    if let Some(note) = c.large_note.as_ref().filter(|_| fix.sql.is_some()) {
+        f.caveats.push(note.note(&ix.schema, &ix.table));
     }
-    let same_keys = matches!(advice, Advice::AlreadyThere(_) | Advice::Widen { .. });
-    let nothing_to_create =
-        fix.sql.is_none() && (matches!(advice, Advice::AlreadyThere(_)) || matches!(advice, Advice::Fast { .. }));
-    let picked_nothing = fix.sql.is_none() && !same_keys;
-    if fix.sql.is_none() {
-        f.informational();
-    }
+    let nothing_to_create = matches!(advice, Advice::AlreadyThere(_) | Advice::Fast { .. });
+    let picked_nothing = matches!(advice, Advice::PickedElsewhere);
     f.fix = Some(fix);
     f.verify = vec![if nothing_to_create {
         t!("check.tuning_advice.create.verify.nothing_to_change")
@@ -468,36 +441,6 @@ const HEAVY_SHARE: f64 = 0.05;
 /// Pages a run from which a read that returns nothing is reading for nothing (the heavy-query check's own bar).
 const NOTHING_READS: f64 = 100.0;
 
-/// The statements the scan captured that compare every key of a recommended index with a value (`tenant_id = @p0 AND
-/// is_deleted = 0`): those the index would find rows for by its keys. Not monitoring or session statements.
-fn statements_filtering_on<'a>(
-    snapshot: &'a Snapshot,
-    ix: &RecommendedIndex,
-    access: EngineAccess,
-    plans: crate::CheckPlans<'_>,
-) -> Vec<&'a QueryStat> {
-    if unpartitioned_workload(snapshot).is_none() {
-        return Vec::new();
-    }
-    let value =
-        |v: &str| (v.len() > 1 && v.starts_with('@')) || crate::analysis::indexes::is_literal(v) || v.starts_with("n'");
-    let mut found: Vec<&QueryStat> = crate::analysis::support::check_queries_touching(
-        snapshot,
-        &ix.schema,
-        &ix.table,
-        access.grammar(),
-        Some(plans),
-    )
-    .filter(|(q, plan)| {
-        !crate::analysis::support::check_monitoring_query(q, *plan) && !crate::sql::is_session_statement(&q.text)
-    })
-    .map(|(q, _)| q)
-    .filter(|q| ix.columns.iter().all(|c| crate::analysis::indexes::compared_to(&q.text, &ix.table, c, value)))
-    .collect();
-    found.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
-    found
-}
-
 /// A statement behind a recommendation measured heavy and reading for nothing.
 struct HeavyReader<'a> {
     query: &'a QueryStat,
@@ -510,8 +453,8 @@ struct HeavyReader<'a> {
 /// reads at least [`NOTHING_READS`] pages a run to return less than a row: its filter keeps nothing of what it reads, so
 /// an index on its keys finds its rows directly (the share kept is far under `INDEX_KEEPS_AT_MOST`). What the runs
 /// measured outweighs Azure's estimate.
-fn heavy_reader<'a>(snapshot: &Snapshot, statements: &[&'a QueryStat]) -> Option<HeavyReader<'a>> {
-    let workload = unpartitioned_workload(snapshot)?;
+fn heavy_reader<'a>(fields: &SnapshotBaseFields, statements: &[&'a QueryStat]) -> Option<HeavyReader<'a>> {
+    let workload = unpartitioned_workload(fields)?;
     statements.iter().find_map(|&q| {
         // A heavy query's share as every surface states it (`Workload::statement_share`).
         let share = workload.statement_share(q);
@@ -542,27 +485,27 @@ struct PickedElsewhere<'a> {
 /// filter as the statement writes it); the page count proves no row misestimate or reason for the choice. The
 /// heavy-query finding asks for actual measurements. `None` without a plan or a seek on the table.
 fn picked_elsewhere<'a>(
-    snapshot: &'a Snapshot,
+    input: &ScanInput<'a, '_>,
     ix: &RecommendedIndex,
     h: &HeavyReader<'a>,
-    plans: crate::CheckPlans<'_>,
 ) -> Option<PickedElsewhere<'a>> {
-    let plan = crate::analysis::support::check_query_plan(h.query, Some(plans))?.wire();
+    let plan = input.evidence.plan(h.query)?;
     let seek = first_seek(plan, &ix.schema, &ix.table)?;
     let used = seek.names.index.as_ref()?.as_str().to_owned();
     let estimate = seek.est_rows_total();
-    if estimate * crate::MISESTIMATE_FACTOR > h.pages {
+    if estimate * MISESTIMATE_FACTOR > h.pages {
         return None;
     }
-    let sought = predicate_columns(seek.seek_predicate.as_deref().unwrap_or_default());
+    let sought = input.evidence.predicate_columns(seek.seek_predicate.as_deref().unwrap_or_default());
     let is_sought = |c: &str| sought.equality.iter().chain(&sought.range).any(|s| s.eq_ignore_ascii_case(c));
     let recommended = |c: &str| ix.columns.iter().any(|k| k.eq_ignore_ascii_case(c));
-    snapshot
+    input
+        .fields
         .indexes
         .iter()
         .filter(|i| i.schema.eq_ignore_ascii_case(&ix.schema) && i.table.eq_ignore_ascii_case(&ix.table))
         .filter(|i| !i.is_disabled && !i.name.eq_ignore_ascii_case(&used))
-        .filter(|i| crate::analysis::indexes::fits_index_filter(i, &[h.query]))
+        .filter(|i| input.evidence.matches_filter(i, h.query))
         .filter(|i| i.key_names().first().is_some_and(|k| recommended(k) && !is_sought(k)))
         .map(|i| {
             let keys: Vec<String> =
@@ -588,7 +531,7 @@ fn rows_expected(rows: f64) -> String {
 }
 
 /// The first step of a statement's captured plan on a table, when it seeks an index.
-fn first_seek<'a>(plan: &'a crate::Plan, schema: &str, table: &str) -> Option<&'a crate::PlanNode> {
+fn first_seek<'a>(plan: &'a PortablePlan, schema: &str, table: &str) -> Option<&'a PlanNode> {
     plan.nodes()
         .into_iter()
         .find(|n| {
@@ -602,7 +545,7 @@ fn first_seek<'a>(plan: &'a crate::Plan, schema: &str, table: &str) -> Option<&'
 
 /// The indexes a statement's captured plan seeks or scans on a table, in plan order (not the lookups back to it): how
 /// the optimizer chose to read it. Empty without a plan.
-fn indexes_read_through(plan: Option<&crate::Plan>, schema: &str, table: &str) -> Vec<String> {
+fn indexes_read_through(plan: Option<&PortablePlan>, schema: &str, table: &str) -> Vec<String> {
     let mut used: Vec<String> = Vec::new();
     for n in plan.into_iter().flat_map(|plan| plan.nodes()) {
         let on_table = n.names.relation.as_ref().is_some_and(|name| {
@@ -610,7 +553,7 @@ fn indexes_read_through(plan: Option<&crate::Plan>, schema: &str, table: &str) -
                 && name.schema.as_ref().is_some_and(|part| part.as_str().eq_ignore_ascii_case(schema))
         });
         if let (true, NodeKind::Seek | NodeKind::Scan, Some(index)) =
-            (on_table, n.kind, n.names.index.as_ref().map(crate::SqlIdent::as_str))
+            (on_table, n.kind, n.names.index.as_ref().map(SqlIdent::as_str))
             && !used.iter().any(|u| u.eq_ignore_ascii_case(index))
         {
             used.push(index.to_string());
@@ -621,9 +564,8 @@ fn indexes_read_through(plan: Option<&crate::Plan>, schema: &str, table: &str) -
 
 /// The enabled index on the recommendation's table that leads with the most of its keys, in any order, when one leads
 /// with any: the queries behind the recommendation may already use it. The unfiltered one first, then the narrowest.
-fn leading_with_some<'a>(snapshot: &'a Snapshot, ix: &RecommendedIndex) -> Option<(&'a IndexStat, Vec<String>)> {
-    snapshot
-        .indexes
+fn leading_with_some<'a>(indexes: &'a [IndexStat], ix: &RecommendedIndex) -> Option<(&'a IndexStat, Vec<String>)> {
+    indexes
         .iter()
         .filter(|i| {
             i.schema.eq_ignore_ascii_case(&ix.schema) && i.table.eq_ignore_ascii_case(&ix.table) && !i.is_disabled
@@ -642,51 +584,37 @@ fn leading_with_some<'a>(snapshot: &'a Snapshot, ix: &RecommendedIndex) -> Optio
 
 /// Azure SQL's recommendation to drop an index nothing else flags.
 pub struct DropIndex<'s> {
-    access: EngineAccess,
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
     existing: &'s IndexStat,
-    all_read_members: bool,
+    disable_sql: Option<String>,
 }
 
 pub(super) fn drop_index_advice<'s>(
-    snapshot: &'s Snapshot,
-    access: EngineAccess,
+    input: &ScanInput<'s, '_>,
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
 ) -> Option<DropIndex<'s>> {
     let name = ix.name.as_deref()?;
     // Already gone, or the unused- and duplicate-index findings already say to drop it.
-    let existing = snapshot.indexes.iter().find(|i| {
+    let existing = input.fields.indexes.iter().find(|i| {
         i.schema.eq_ignore_ascii_case(&ix.schema)
             && i.table.eq_ignore_ascii_case(&ix.table)
             && i.name.eq_ignore_ascii_case(name)
     })?;
-    if crate::analysis::indexes::is_unused_in(snapshot, existing, access.profile())
-        || crate::analysis::indexes::redundant_indexes_in(snapshot, access)
-            .iter()
-            .any(|(a, _)| std::ptr::eq(*a, existing))
-    {
+    if input.evidence.covered_drop(existing) {
         return None;
     }
-    Some(DropIndex {
-        access,
-        r,
-        ix,
-        existing,
-        all_read_members: crate::analysis::indexes::index_usage_covers_all_read_members(snapshot),
-    })
+    let disable_sql = (input.evidence.all_index_read_members()
+        && input.evidence.can_change_index(&ix.schema, &ix.table))
+    .then(|| disable_sql(input.server, r, existing))
+    .flatten();
+    Some(DropIndex { r, ix, existing, disable_sql })
 }
 
-pub(super) fn drop_index_finding(snapshot: &Snapshot, d: DropIndex<'_>) -> Finding {
-    let DropIndex { access, r, ix, existing, all_read_members } = d;
-    let table_name = format!("{}.{}", ix.schema, ix.table);
-    let mut f = declared_finding(
-        &DECLARATION,
-        &drop_index_subject_key(&table_name, &existing.name),
-        Category::Indexes,
-        subject(SubjectKind::Index, format!("{table_name}.{}", existing.name)),
-    );
+pub(super) fn drop_index_words<'a>(d: &DropIndex<'a>, taken_at: &str, evidence: &dyn Measurements<'a>) -> Words {
+    let DropIndex { r, ix, existing, disable_sql } = d;
+    let mut f = Words::default();
     f.title = t!("check.tuning_advice.drop.title", index = &existing.name, table = &ix.table);
     let reason = r.reason.as_deref().filter(|s| !s.is_empty());
     f.summary = t!(
@@ -695,32 +623,16 @@ pub(super) fn drop_index_finding(snapshot: &Snapshot, d: DropIndex<'_>) -> Findi
         reasoned = if reason.is_some() { "yes" } else { "no" },
         reason = reason.unwrap_or_default(),
         dated = if r.valid_since.is_some() { "yes" } else { "no" },
-        since = r.valid_since.as_deref().map(|s| format::friendly_date(s, &snapshot.taken_at)).unwrap_or_default(),
+        since = r.valid_since.as_deref().map(|s| format::friendly_date(s, taken_at)).unwrap_or_default(),
         counted = if existing.reads.is_some() { "yes" } else { "no" },
         reads = existing.reads.map(format::count).unwrap_or_default(),
-        counted_since = existing.reads.map(|_| since_phrase_in(snapshot, access)).unwrap_or_default()
+        counted_since = existing.reads.map(|_| evidence.index_counter_period()).unwrap_or_default()
     );
-    f.severity = Severity::Low;
-    f.impact.score = base_score(f.severity) + r.score.unwrap_or(0.0) / 20.0;
-    f.impact.set_label(t!("check.tuning_advice.azure_recommended"));
-    f.confidence = Confidence::Medium;
-    if let Some(size) = existing.size_bytes {
-        f.metrics.push(Metric::said(crate::key!("common.metric.size"), size, Unit::Bytes));
-    }
-    if let Some(reads) = existing.reads {
-        f.metrics.push(Metric::said(crate::key!("common.metric.reads"), reads, Unit::Count));
-    }
-    if all_read_members {
-        let dialect = access.profile().dialect();
-        let target = qualified_in(dialect, &existing.schema, &existing.table);
-        f.fix = Some(Fix {
-            summary: t!("check.tuning_advice.drop.fix"),
-            sql: Some(format!("ALTER INDEX {} ON {target} DISABLE;", quote_in(dialect, &existing.name))),
-            cost: None,
-        });
+    f.impact_label = t!("check.tuning_advice.azure_recommended");
+    if let Some(sql) = disable_sql {
+        f.fix = Some(Fix { summary: t!("check.tuning_advice.drop.fix"), sql: Some(sql.clone()), cost: None });
         f.verify = vec![t!("check.tuning_advice.drop.verify", table = &ix.table)];
     } else {
-        f.informational();
         f.fix = Some(Fix { summary: t!("check.tuning_advice.drop.scope.fix"), sql: None, cost: None });
         f.verify = vec![t!("check.tuning_advice.drop.scope.verify")];
     }
@@ -728,4 +640,144 @@ pub(super) fn drop_index_finding(snapshot: &Snapshot, d: DropIndex<'_>) -> Findi
         f.caveats.push(t!("check.tuning_advice.drop.caveat.definition", definition = definition));
     }
     f
+}
+
+fn unpartitioned_workload(fields: &SnapshotBaseFields) -> Option<&Workload> {
+    let workload = fields.workload.as_ref()?;
+    let catalog = workload.population_catalog.as_ref()?;
+    (workload.kind() == Some(WorkloadKind::QueryStore)
+        && QueryStoreScope::Local.qualifies(catalog, workload.population.as_ref()))
+    .then_some(workload)
+}
+
+impl CreateIndex<'_> {
+    fn has_action(&self) -> bool {
+        self.create_sql.is_some() && matches!(self.advice, Advice::Create(_) | Advice::Widen { .. })
+    }
+}
+
+pub(super) fn create_index_evidence(c: &CreateIndex<'_>) -> Decision<()> {
+    let target = format!("{}.{}", c.ix.schema, c.ix.table);
+    let mut result = tuning_decision(create_index_subject_key(&target, &c.ix.columns), SubjectKind::Table, target);
+    let score = c.r.score.filter(|score| score.is_finite());
+    result.evidence.impact.score = ScoreBasis::Explicit(base_score(c.severity) + score.unwrap_or_default() / 10.0);
+    result.evidence.queries = query_refs(&c.filtering.iter().take(LISTED).copied().collect::<Vec<_>>());
+    if let Some(score) = score {
+        result.evidence.metrics.push(metric(key!("check.tuning_advice.metric.azure_score"), score, Unit::Count));
+    }
+    if let Some(rows) = c.rows.filter(|rows| rows.is_finite()) {
+        result.evidence.metrics.push(metric(key!("check.tuning_advice.metric.rows_in_table"), rows, Unit::Rows));
+    }
+    result.facts.index_advice = Some(IndexAdviceRole::Add);
+    if c.low.is_some() || !c.has_action() {
+        result.facts.advice.disposition = AdviceDisposition::NoChange;
+    }
+    if c.has_action() {
+        result.facts.fix_kind = Some(if c.widen { FixActionKind::AlterIndex } else { FixActionKind::CreateIndex });
+    }
+    result
+}
+
+pub(super) fn create_index_verdict(c: &CreateIndex<'_>) -> Verdict {
+    index_verdict(c.severity, c.has_action())
+}
+
+pub(super) fn drop_index_evidence(d: &DropIndex<'_>) -> Decision<()> {
+    let target = format!("{}.{}", d.ix.schema, d.ix.table);
+    let mut result = tuning_decision(
+        drop_index_subject_key(&target, &d.existing.name),
+        SubjectKind::Index,
+        format!("{target}.{}", d.existing.name),
+    );
+    let score = d.r.score.filter(|score| score.is_finite()).unwrap_or_default();
+    result.evidence.impact.score = ScoreBasis::Explicit(base_score(Severity::Low) + score / 20.0);
+    if let Some(size) = d.existing.size_bytes.filter(|size| size.is_finite()) {
+        result.evidence.metrics.push(metric(key!("common.metric.size"), size, Unit::Bytes));
+    }
+    if let Some(reads) = d.existing.reads.filter(|reads| reads.is_finite()) {
+        result.evidence.metrics.push(metric(key!("common.metric.reads"), reads, Unit::Count));
+    }
+    result.facts.index_advice = Some(IndexAdviceRole::Cleanup);
+    result.facts.fix_kind = d.disable_sql.is_some().then_some(FixActionKind::AlterIndex);
+    result
+}
+
+pub(super) fn drop_index_verdict(d: &DropIndex<'_>) -> Verdict {
+    index_verdict(Severity::Low, d.disable_sql.is_some())
+}
+
+fn index_verdict(severity: Severity, has_action: bool) -> Verdict {
+    Verdict {
+        actionability: if has_action { Actionability::default() } else { Actionability::Information },
+        ..verdict(Category::Indexes, severity, Confidence::Medium)
+    }
+}
+
+fn create_sql(
+    server: ResolvedServer<'_>,
+    recommendation: &TuningRecommendation,
+    index: &RecommendedIndex,
+    include: &[String],
+) -> Option<String> {
+    let name = index.name.clone().unwrap_or_else(|| format!("ix_{}_{}", index.table, index.columns.join("_")));
+    let name = SqlIdent::new(name).ok()?;
+    let schema = SqlIdent::new(&index.schema).ok()?;
+    let table = SqlIdent::new(&index.table).ok()?;
+    let keys = index.columns.iter().map(SqlIdent::new).collect::<Result<Vec<_>>>().ok()?;
+    let includes = include.iter().map(SqlIdent::new).collect::<Result<Vec<_>>>().ok()?;
+    let request = QueryStoreRequest::Create(RecommendedCreate {
+        target: IndexTarget { schema: &schema, table: &table, name: &name },
+        keys: &keys,
+        original_includes: &[],
+        includes: &includes,
+        original_script: None,
+        advice: CreateAdvice::Manual,
+    });
+    assess_query_store_command(server, recommendation.state.as_deref(), request).ok()??.sql()
+}
+
+fn disable_sql(server: ResolvedServer<'_>, recommendation: &TuningRecommendation, index: &IndexStat) -> Option<String> {
+    let schema = SqlIdent::new(&index.schema).ok()?;
+    let table = SqlIdent::new(&index.table).ok()?;
+    let name = SqlIdent::new(&index.name).ok()?;
+    let request = QueryStoreRequest::Disable {
+        target: IndexTarget { schema: &schema, table: &table, name: &name },
+        read_members: ReadMemberCoverage::Complete,
+    };
+    assess_query_store_command(server, recommendation.state.as_deref(), request).ok()??.sql()
+}
+
+fn with_widening<T>(
+    server: ResolvedServer<'_>,
+    index: &IndexStat,
+    columns: &[String],
+    finish: impl FnOnce(WideningDecision<'_>, IndexTarget<'_>, &[SqlIdent]) -> T,
+) -> Result<T> {
+    let schema = SqlIdent::new(&index.schema)?;
+    let table = SqlIdent::new(&index.table)?;
+    let name = SqlIdent::new(&index.name)?;
+    let target = IndexTarget { schema: &schema, table: &table, name: &name };
+    let keys = index
+        .columns
+        .iter()
+        .map(|key| {
+            let (column, descending) = key.strip_suffix(" DESC").map_or((key.as_str(), false), |column| (column, true));
+            Ok(IndexKey { column: SqlIdent::new(column)?, descending })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let identifiers = |names: &[String]| names.iter().map(SqlIdent::new).collect::<Result<Vec<_>>>();
+    let includes = identifiers(&index.include)?;
+    let requested = identifiers(columns)?;
+    let existing = ExistingIndex {
+        target,
+        keys: &keys,
+        includes: &includes,
+        filter: index.filter.as_deref().map_or(IndexFilter::Unfiltered, IndexFilter::CatalogPredicate),
+        unique: index.is_unique,
+        clustered: index.is_clustered,
+        primary_key: index.is_primary_key,
+        disabled: index.is_disabled,
+        size_bytes: index.size_bytes,
+    };
+    Ok(finish(assess_widening(server, &existing, &requested)?, target, &requested))
 }

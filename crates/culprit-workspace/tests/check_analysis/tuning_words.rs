@@ -402,7 +402,7 @@ metric: Recommended plan: 815
 metric: Current plan: 685
 query: 7 None -
 fix: Force the recommended plan (copy and run it yourself; Culprit never runs it). To let SQL Server do this on its own, turn on automatic plan correction.
-sql: exec sp_query_store_force_plan @query_id = 7, @plan_id = 815
+sql: EXEC sp_query_store_force_plan @query_id = 7, @plan_id = 815;
 verify: Re-scan: query 7 runs with plan 815 and its average duration is back to its earlier level.
 verify: If it gets worse, undo with EXEC sp_query_store_unforce_plan @query_id = 7, @plan_id = 815;
 

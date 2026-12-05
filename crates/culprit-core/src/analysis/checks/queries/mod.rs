@@ -46,7 +46,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Legacy(&ChattyQueryCheck),
         Legacy(&PlanWarningsCheck),
         Legacy(&PlanInsightsCheck),
-        Legacy(&PlanRegressionCheck),
+        Kit(&PlanRegressionCheck),
         Kit(&RegressionCheck),
         Legacy(&UnstableQueryCheck),
         Legacy(&ParameterSensitiveCheck),

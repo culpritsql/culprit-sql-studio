@@ -295,24 +295,28 @@ impl QueryStoreCommand<'_> {
     }
 
     pub fn word(&self) -> Fix {
-        let (summary, sql) = match &self.0 {
-            IndexCommand::Create(create) => (
-                match create.advice {
-                    CreateAdvice::IfSlow => {
-                        t!("check.tuning_advice.create.fix.create_if_slow", table = create.target.table.as_str())
-                    }
-                    CreateAdvice::Manual => t!("check.tuning_advice.create.fix.create"),
-                    CreateAdvice::ManualOrAutomatic => t!("check.tuning_advice.create.fix.create_or_let_azure"),
-                },
-                Some(create.sql()),
-            ),
-            IndexCommand::Disable(target) => (
-                t!("check.tuning_advice.drop.fix"),
-                Some(format!("ALTER INDEX {} ON {} DISABLE;", target.index_sql(), target.table_sql())),
-            ),
-            IndexCommand::ReviewReadMembers => (t!("check.tuning_advice.drop.scope.fix"), None),
+        let summary = match &self.0 {
+            IndexCommand::Create(create) => match create.advice {
+                CreateAdvice::IfSlow => {
+                    t!("check.tuning_advice.create.fix.create_if_slow", table = create.target.table.as_str())
+                }
+                CreateAdvice::Manual => t!("check.tuning_advice.create.fix.create"),
+                CreateAdvice::ManualOrAutomatic => t!("check.tuning_advice.create.fix.create_or_let_azure"),
+            },
+            IndexCommand::Disable(_) => t!("check.tuning_advice.drop.fix"),
+            IndexCommand::ReviewReadMembers => t!("check.tuning_advice.drop.scope.fix"),
         };
-        Fix { summary, sql, cost: None }
+        Fix { summary, sql: self.sql(), cost: None }
+    }
+
+    pub(crate) fn sql(&self) -> Option<String> {
+        match &self.0 {
+            IndexCommand::Create(create) => Some(create.sql()),
+            IndexCommand::Disable(target) => {
+                Some(format!("ALTER INDEX {} ON {} DISABLE;", target.index_sql(), target.table_sql()))
+            }
+            IndexCommand::ReviewReadMembers => None,
+        }
     }
 }
 

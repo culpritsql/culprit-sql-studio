@@ -328,23 +328,23 @@ fn last_names(text: &str, open: char, close: char) -> String {
     out
 }
 
+const MONTHS: [CatalogKey<'static>; 12] = [
+    catalog_key!("common.month.jan"),
+    catalog_key!("common.month.feb"),
+    catalog_key!("common.month.mar"),
+    catalog_key!("common.month.apr"),
+    catalog_key!("common.month.may"),
+    catalog_key!("common.month.jun"),
+    catalog_key!("common.month.jul"),
+    catalog_key!("common.month.aug"),
+    catalog_key!("common.month.sep"),
+    catalog_key!("common.month.oct"),
+    catalog_key!("common.month.nov"),
+    catalog_key!("common.month.dec"),
+];
+
 /// "Oct 1" (with the year when it isn't `now`'s): a date as people write it, from an ISO date or timestamp.
 pub fn friendly_date(iso: &str, now: &str) -> String {
-    // Each month's short name.
-    const MONTHS: [CatalogKey<'static>; 12] = [
-        catalog_key!("common.month.jan"),
-        catalog_key!("common.month.feb"),
-        catalog_key!("common.month.mar"),
-        catalog_key!("common.month.apr"),
-        catalog_key!("common.month.may"),
-        catalog_key!("common.month.jun"),
-        catalog_key!("common.month.jul"),
-        catalog_key!("common.month.aug"),
-        catalog_key!("common.month.sep"),
-        catalog_key!("common.month.oct"),
-        catalog_key!("common.month.nov"),
-        catalog_key!("common.month.dec"),
-    ];
     let mut parts = iso.get(..10).unwrap_or(iso).split('-');
     let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
         return iso.to_string();
@@ -385,6 +385,31 @@ pub fn span_when(from: &str, to: &str) -> String {
         crate::t!("model.when.within_day", day = day_a, from = time_a, to = time_b)
     } else {
         crate::t!("model.when.across_days", from_day = day_a, from = time_a, to_day = day_b, to = time_b)
+    }
+}
+
+/// The day ("Oct 9") and the time of day in UTC ("14:00") of an ISO 8601 UTC timestamp, if it has both.
+fn day_and_time(iso: &str) -> Option<(String, &str)> {
+    let month = iso.get(5..7).and_then(|m| m.parse::<usize>().ok()).filter(|m| (1..=12).contains(m))?;
+    let day = iso.get(8..10).and_then(|d| d.parse::<u32>().ok())?;
+    let time = iso.get(11..16)?;
+    let month = crate::i18n::t(MONTHS[month - 1], &[]);
+    Some((t!("common.date.month_day", month = month, day = day.to_string()), time))
+}
+
+/// "Oct 9, 14:00 UTC" from an ISO 8601 UTC timestamp (anything else as it is).
+pub fn short_when(iso: &str) -> String {
+    match day_and_time(iso) {
+        Some((day, time)) => t!("common.date.short_utc", day = day, time = time),
+        None => iso.to_string(),
+    }
+}
+
+/// "on Oct 9 at 14:00 UTC": when something happened, for the end of a sentence.
+pub fn when_phrase(iso: &str) -> String {
+    match day_and_time(iso) {
+        Some((day, time)) => t!("common.date.on_at_utc", day = day, time = time),
+        None => t!("common.date.at", when = iso),
     }
 }
 

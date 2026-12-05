@@ -28,6 +28,7 @@ pub mod preparation;
 pub mod replication;
 pub mod request_work;
 pub mod sections;
+pub mod statement_handle;
 pub mod statistics;
 pub mod worker_queue;
 
@@ -49,3 +50,7 @@ mod tests;
 pub use crate::diagnose as check;
 
 pub mod partition_tail;
+
+pub fn index_columns_subject_key(table: &str, columns: &[String]) -> String {
+    format!("{table}({})", columns.join(","))
+}

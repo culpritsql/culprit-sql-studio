@@ -193,7 +193,7 @@ fn analyze_with_native_signals(
     analyze_builtins(scan, source.roster(), &snapshot_evidence, &checks)
 }
 
-fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'_>) -> Result<Vec<Box<dyn Check + 'a>>> {
+fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
     use checks::{index_health, indexes, maintenance, mssql, mysql, postgres, sqlite};
     let index = indexes::IndexEvidence::from_inputs(inputs);
@@ -235,8 +235,10 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'_>) -> Result<Ve
             mssql::hot_rows::HotRowsCheck,
             mssql::lock_escalations::LockEscalationsCheck,
             mssql::last_page_insert::LastPageInsertCheck,
-            mssql::plan_regression::PlanRegressionCheck,
         );
+        if let Some(checks) = mssql::query_store_checks(source, scan.base())? {
+            result.extend(checks);
+        }
     } else if owner == engine_ids::POSTGRES {
         result.extend([
             Box::new(postgres::dead_rows::DeadRowsDiagnosis::from_snapshot(snapshot, access)?) as Box<dyn Check + 'a>,

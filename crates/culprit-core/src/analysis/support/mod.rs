@@ -27,11 +27,9 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         "filtered-scan" => Some(FindingRole::FilteredScan),
         "missing-index" => Some(FindingRole::MissingIndex),
         "unindexed-fk" => Some(FindingRole::UnindexedForeignKey),
-        "plan-regression" => Some(FindingRole::PlanRegression),
         "regression" => Some(FindingRole::Regression),
         "missing-histogram" => Some(FindingRole::MissingHistogram),
         "stale-stats" => Some(FindingRole::StaleStats),
-        "tuning-advice" => Some(FindingRole::TuningAdvice),
         "plan-insights" => Some(FindingRole::PlanInsights),
         "compile-pressure" => Some(FindingRole::CompilePressure),
         "held-cleanup" => Some(FindingRole::HeldCleanup),
@@ -59,9 +57,7 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         | "filtered-scan"
         | "missing-index"
         | "unindexed-fk"
-        | "tuning-advice"
         | "parameter-sensitive"
-        | "plan-regression"
         | "regression"
         | "big-result"
         | "failing-query"

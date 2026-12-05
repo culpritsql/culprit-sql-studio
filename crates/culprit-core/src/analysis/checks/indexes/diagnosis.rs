@@ -13,9 +13,7 @@ pub(crate) fn index_subject_key(index: &IndexStat) -> String {
     format!("{}.{}.{}", index.schema, index.table, index.name)
 }
 
-pub(crate) fn index_columns_subject_key(table: &str, columns: &[String]) -> String {
-    format!("{table}({})", columns.join(","))
-}
+pub(crate) use culprit_check_kit::index_columns_subject_key;
 
 /// The admitted companions belong to the same scan as the portable facts. They supply native index shape,
 /// complete read-member scope and attached plan admission to decision code only.
