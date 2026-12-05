@@ -83,6 +83,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn retained_report_builder_consumes_bound_injected_query_store_cases() {
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        snapshot
+            .settings
+            .retain(|setting| !setting.name.eq_ignore_ascii_case(culprit_mssql::agent_jobs::query_store::ACTUAL_STATE));
+        let origin = culprit_model::SectionProvenance {
+            engine: snapshot.server.engine.clone(),
+            scan_id: Some(snapshot.id.clone()),
+            database: snapshot.identity.clone(),
+            taken_at: crate::UtcInstant::parse(&snapshot.taken_at).unwrap(),
+        };
+        let contribution = |origin| Contributions {
+            config_cases: Some(culprit_check_kit::Contributed::new(
+                origin,
+                vec![culprit_check_kit::ConfigCase::WorkloadCaptureOff],
+            )),
+            ..Default::default()
+        };
+        let access = RetainedAccess::resolve(&roster, snapshot.server.engine.clone()).unwrap();
+        let pipeline = crate::analysis::Pipeline::builtin();
+        let report = access.run_with_contributions(&pipeline, snapshot.clone(), &contribution(origin.clone())).unwrap();
+        assert_eq!(report.findings.iter().filter(|finding| finding.id == "config:query-store").count(), 1);
+        assert_eq!(report.evidence.unwrap().input.id, snapshot.id);
+
+        let stale = culprit_model::SectionProvenance { scan_id: Some("different-scan".into()), ..origin };
+        let error = access.run_with_contributions(&pipeline, snapshot, &contribution(stale)).unwrap_err();
+        assert_eq!(error.message, crate::Error::from(crate::EngineRefusal::InvalidSource).message);
+    }
+
+    #[test]
     fn a_host_report_builder_cannot_substitute_a_different_observation() {
         struct ReplaceId(culprit_core::analysis::Pipeline);
         impl ReportPartsBuilder for ReplaceId {

@@ -15,7 +15,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     CheckId, Result, WorkloadKind,
-    finding::{FindingFacts, FindingPlanChange, FindingRole},
+    finding::{ElapsedTimeExplanation, FindingFacts, FindingPlanChange, FindingRole},
 };
 use std::sync::LazyLock;
 
@@ -41,10 +41,8 @@ pub fn regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 }
 
 check!(
-    RegressionCheck: regression_info, select = roster,
-    decide = regressions_in, policy = admitted,
-    render = regression_finding,
-    case<'s> = (crate::EngineAccess, Regression<'s>),
+    RegressionCheck: regression_info,
+    kit = run,
     evidence = &[Evidence::Query(QueryMeasure::Timeline)],
 );
 
@@ -132,10 +130,6 @@ pub struct Regression<'s> {
 }
 
 /// The six statements that got slower by the most, of those whose step is a real part of the workload.
-fn regressions_in(snapshot: &Snapshot, access: crate::EngineAccess) -> Vec<(crate::EngineAccess, Regression<'_>)> {
-    regressions(snapshot, app_queries_in(snapshot, access)).into_iter().map(|case| (access, case)).collect()
-}
-
 fn regressions<'s>(snapshot: &'s Snapshot, queries: impl Iterator<Item = &'s QueryStat>) -> Vec<Regression<'s>> {
     let Some(workload) = &snapshot.workload else { return Vec::new() };
     regression_cases(workload, snapshot.server.started_at.as_deref(), queries)
@@ -249,6 +243,7 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(CheckId::parse("regression").unwrap(), Category::Queries);
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
     declaration.refine_role = Some(FindingRole::Regression);
+    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration.requires = &[Requirement::Observed(|scan| {
         scan.base().fields().workload.as_ref().is_some_and(|workload| {
             workload.timeline.as_ref().is_some_and(|timeline| {
@@ -342,16 +337,10 @@ fn decision(case: Regression<'_>) -> Decision<Regression<'_>> {
     }
 }
 
-fn regression_finding(snapshot: &Snapshot, (access, regression): (crate::EngineAccess, Regression<'_>)) -> Finding {
-    let verdict = regression_verdict(&regression);
-    let words = words(
-        &regression,
-        &snapshot.server,
-        access.profile(),
-        time_noun(snapshot),
-        crate::analysis::tuning::automatic_plan_correction(snapshot),
-    );
-    crate::analysis::checks::pressure::kit::legacy(&DECLARATION, decision(regression), verdict, words)
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Result<Vec<Finding>> {
+    let snapshot = crate::analysis::portable::snapshot_evidence(source, scan.base());
+    culprit_check_kit::run_diagnosis(&RegressionDiagnosis { snapshot: &snapshot }, scan)
+        .map(|findings| findings.into_iter().map(Finding::from).collect())
 }
 
 fn words(

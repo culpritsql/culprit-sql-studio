@@ -65,20 +65,13 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeEngineSpec for Sqlite {
-    fn configuration_cases<'s>(
+    fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,
         _access: crate::EngineAccess,
         _plans: crate::CheckPlans<'_>,
-    ) -> Vec<crate::analysis::ConfigCase<'s>> {
-        use crate::analysis::checks::{
-            config::ConfigCase,
-            sqlite::config::{decide, render},
-        };
-        decide(snapshot)
-            .into_iter()
-            .map(|case| ConfigCase::new(move |snapshot, access| render(snapshot, case, access)))
-            .collect()
+    ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        Ok(Some(Box::new(crate::analysis::checks::sqlite::config::SqliteConfigDiagnosis::from_snapshot(snapshot)?)))
     }
 
     fn record_profile(&self) -> Option<&'static super::Profile> {

@@ -18,7 +18,9 @@
 
 use std::sync::Arc;
 
+use super::{RegisteredCheck, portable::ScanInputs};
 use crate::{Check, CollectorNote, Finding, Report, SnapshotDraft as Snapshot};
+use culprit_check_kit::Contributions;
 use culprit_model::finding::LockedCheck;
 use culprit_model::t;
 
@@ -250,7 +252,7 @@ fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: crate::EngineA
 #[derive(Clone)]
 pub struct Pipeline {
     prepare: Vec<Arc<dyn Prepare>>,
-    checks: Vec<Arc<dyn Check>>,
+    checks: Vec<RegisteredCheck>,
     refine: Vec<Arc<dyn Refine>>,
     extensions: Vec<crate::AnalysisExtension>,
 }
@@ -260,7 +262,7 @@ impl Pipeline {
     pub fn builtin() -> Self {
         Pipeline {
             prepare: preparation(),
-            checks: crate::analysis::all().into_iter().map(Arc::from).collect(),
+            checks: crate::analysis::all(),
             refine: crate::analysis::refine::rules(),
             extensions: Vec::new(),
         }
@@ -280,7 +282,7 @@ impl Pipeline {
                 id: id.into_string(),
                 version: check.version().map(str::to_string),
             });
-            self.checks.push(check);
+            self.checks.push(RegisteredCheck::extension(check));
         }
         self
     }
@@ -308,7 +310,7 @@ impl Pipeline {
     }
 
     /// Every check, in run order.
-    pub fn checks(&self) -> &[Arc<dyn Check>] {
+    pub fn checks(&self) -> &[RegisteredCheck] {
         &self.checks
     }
 
@@ -318,8 +320,25 @@ impl Pipeline {
         roster: &crate::Roster,
         engine: crate::ResolvedEngine,
     ) -> crate::Result<Report> {
+        self.run_with_contributions(snapshot, roster, engine, &Contributions::default())
+    }
+
+    /// Run checks over the admitted snapshot and contributions from its original acquisition.
+    /// The Jobs and dashboard publishers still own their respective slots.
+    pub fn run_with_contributions(
+        &self,
+        snapshot: Snapshot,
+        roster: &crate::Roster,
+        engine: crate::ResolvedEngine,
+        contributions: &Contributions,
+    ) -> crate::Result<Report> {
         let engine = crate::ResolvedSnapshot::open(&snapshot, roster, engine)?.engine();
-        self.run_in(snapshot, crate::EngineAccess::admitted(engine), crate::CheckEngines::Admitted(roster))
+        self.run_in(
+            snapshot,
+            crate::EngineAccess::admitted(engine),
+            crate::CheckEngines::Admitted(roster),
+            contributions,
+        )
     }
 
     pub(crate) fn analyze_admitted(
@@ -332,7 +351,7 @@ impl Pipeline {
         let engines = crate::CheckEngines::Admitted(roster);
         let pipeline =
             extra.iter().fold(Self::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
-        pipeline.run_in(snapshot, crate::EngineAccess::admitted(engine), engines)
+        pipeline.run_in(snapshot, crate::EngineAccess::admitted(engine), engines, &Contributions::default())
     }
 
     fn run_in(
@@ -340,13 +359,11 @@ impl Pipeline {
         mut snapshot: Snapshot,
         mut engine: crate::EngineAccess,
         engines: crate::CheckEngines<'_>,
+        supplied: &Contributions,
     ) -> crate::Result<Report> {
         let roster = engines.roster();
-        let evidence = Some(crate::ReportEvidence {
-            input: Box::new(snapshot.clone()),
-            collected: None,
-            recorded_changes: Vec::new(),
-        });
+        let evidence =
+            crate::ReportEvidence { input: Box::new(snapshot.clone()), collected: None, recorded_changes: Vec::new() };
         let check_ids = || self.checks.iter().map(|c| c.info_in(engines).id.into_string()).collect();
         let mut provenance = crate::AnalysisProvenance {
             analyzer: crate::ComponentVersion::package(
@@ -372,7 +389,31 @@ impl Pipeline {
         }
         provenance.pipeline.checks = check_ids();
         let provenance = Some(provenance);
-        let operational = operational_reports::explain(&mut snapshot, engine);
+        let mut operational = operational_reports::explain(&mut snapshot, engine);
+        let source = crate::ResolvedSnapshot::open(&snapshot, roster, engine.resolved())?;
+        // A prepare step may correct evidence, but it cannot transfer supplied evidence to a different acquisition.
+        if supplied != &Contributions::default()
+            && (snapshot.id != evidence.input.id
+                || snapshot.taken_at != evidence.input.taken_at
+                || snapshot.identity != evidence.input.identity
+                || snapshot.server.database != evidence.input.server.database)
+        {
+            return Err(crate::EngineRefusal::InvalidSource.into());
+        }
+        let inputs = ScanInputs::new(source)?;
+        let contributions = inputs.contributions(supplied)?;
+        let scan = inputs.scan(&contributions)?;
+        if scan.jobs().is_some() || scan.dashboard_signals().is_some() {
+            return Err(crate::error_detail::DeliveryProblem::UnsupportedSchema.error());
+        }
+        for section in scan.sections() {
+            let sections = operational.sections.get_or_insert_with(Vec::new);
+            match sections.iter().find(|existing| existing.header.id == section.header.id) {
+                Some(existing) if existing != section => return Err(crate::EngineRefusal::InvalidSource.into()),
+                Some(_) => {}
+                None => sections.push(section.clone()),
+            }
+        }
         let mut findings = Vec::new();
         let mut locked = Vec::new();
         let mut assessments = Vec::new();
@@ -438,7 +479,7 @@ impl Pipeline {
             if !run {
                 continue;
             }
-            let emitted = check.run_in(&snapshot, engine, engines.plans());
+            let emitted = check.run_prepared(source, &scan)?;
             roster.admit_value(&emitted)?;
             findings.extend(emitted);
         }
@@ -472,7 +513,21 @@ impl Pipeline {
         }
         // Callback output has already been checked. Validate the derived operational projection independently.
         roster.admit_value(&operational)?;
-        Ok(Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence })
+        let report = Report {
+            operational,
+            snapshot,
+            findings,
+            locked,
+            summary,
+            assessments,
+            refinement,
+            provenance,
+            evidence: Some(evidence),
+        };
+        if !supplied.sections.is_empty() {
+            roster.admit_value(&report)?;
+        }
+        Ok(report)
     }
 }
 
@@ -509,6 +564,8 @@ fn rank(findings: &mut [Finding]) {
     culprit_checks::rank_by(findings, |finding| &finding.base);
 }
 
+#[cfg(test)]
+mod check_contributions_tests;
 #[cfg(test)]
 mod owner_output_tests;
 

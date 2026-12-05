@@ -92,8 +92,9 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
             if !ran {
                 continue;
             }
-            for finding in
-                check.run_in(&report.snapshot, culprit_core::EngineAccess::admitted(admitted.engine()), engines.plans())
+            for finding in check
+                .run_in(&report.snapshot, culprit_core::EngineAccess::admitted(admitted.engine()), engines.plans())
+                .unwrap()
             {
                 if retained.contains(finding.id.as_str()) {
                     continue;

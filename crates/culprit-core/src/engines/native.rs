@@ -14,14 +14,23 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// Settings and tuning evidence that this owner can contribute to Kit.
+    fn check_contributions(
+        &self,
+        _source: crate::ResolvedSnapshot<'_>,
+        _origin: culprit_model::SectionProvenance,
+    ) -> crate::Result<Option<culprit_check_kit::Contributions>> {
+        Ok(None)
+    }
+
     /// Configuration decisions and wording from the admitted native owner.
-    fn configuration_cases<'s>(
+    fn configuration_check<'s>(
         &self,
         _snapshot: &'s crate::SnapshotDraft,
         _access: crate::EngineAccess,
         _plans: crate::CheckPlans<'_>,
-    ) -> Vec<crate::analysis::ConfigCase<'s>> {
-        Vec::new()
+    ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        Ok(None)
     }
 
     fn read_committed_snapshot_off(&self, _snapshot: &crate::SnapshotDraft) -> bool {

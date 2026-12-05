@@ -1,8 +1,8 @@
 //! Compose every available portable diagnosis using the same ordered check slots.
 
 use crate::{CheckEngines, EngineAccess, ResolvedSnapshot};
-use culprit_check_kit::{Check, Contributions, Scan};
-use culprit_model::{Result, Roster, SnapshotBase, finding::Finding};
+use culprit_check_kit::{Check, Contributed, Contributions, Scan};
+use culprit_model::{EngineRefusal, Result, Roster, SectionProvenance, SnapshotBase, finding::Finding};
 
 use crate::analysis::{checks, plugin_scan};
 
@@ -53,36 +53,57 @@ impl<'s> ScanInputs<'s> {
     pub(crate) fn source(&self) -> ResolvedSnapshot<'s> {
         self.source
     }
+
+    pub(crate) fn scan<'a>(&'a self, contributions: &'a Contributions) -> Result<Scan<'a>> {
+        Scan::open(self.base(), self.source.engine(), contributions)
+    }
+
+    pub(crate) fn contributions(&self, supplied: &Contributions) -> Result<Contributions> {
+        // Check the supplied input before any owner projection can replace it.
+        self.scan(supplied)?;
+        let mut contributions = supplied.clone();
+        let owner = self.source.engine();
+        let origin = scan_origin(self.source, self.base());
+        let Some(projected) = crate::native_spec(owner).check_contributions(self.source, origin)? else {
+            if supplied.config_cases.is_some() || supplied.automatic_plan_correction.is_some() {
+                return Err(EngineRefusal::InvalidSource.into());
+            }
+            return Ok(contributions);
+        };
+        Contributed::reconcile(&mut contributions.config_cases, projected.config_cases)?;
+        Contributed::reconcile(&mut contributions.automatic_plan_correction, projected.automatic_plan_correction)?;
+        Ok(contributions)
+    }
+}
+
+fn scan_origin(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> SectionProvenance {
+    let fields = base.fields();
+    SectionProvenance {
+        engine: source.engine().id(),
+        scan_id: Some(fields.id.clone()),
+        database: fields.identity.clone(),
+        taken_at: fields.taken_at.clone(),
+    }
+}
+
+pub(crate) fn snapshot_evidence<'s>(
+    source: ResolvedSnapshot<'s>,
+    base: &SnapshotBase,
+) -> checks::pressure::kit::ScanEvidence<&'s crate::SnapshotDraft> {
+    checks::pressure::kit::ScanEvidence::new(scan_origin(source, base), source.wire())
 }
 
 /// Open an admitted Core snapshot, attaching the configuration contribution from its owning read.
 pub fn analyze_portable_snapshot(
     source: ResolvedSnapshot<'_>,
-    mut contributions: Contributions,
+    contributions: Contributions,
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
     let inputs = ScanInputs::new(source)?;
-    let snapshot = source.wire();
-    let roster = source.roster();
-    let access = EngineAccess::admitted(source.engine());
-    if source.engine().id() == crate::engine_ids::MSSQL {
-        contributions.config_cases = checks::config::query_store::query_store_contribution(snapshot, access)?;
-    }
-    if let Some(enabled) = checks::tuning::automatic_plan_correction(snapshot) {
-        let fields = inputs.base().fields();
-        contributions.automatic_plan_correction = Some(culprit_check_kit::Contributed::new(
-            culprit_model::SectionProvenance {
-                engine: source.engine().id(),
-                scan_id: Some(fields.id.clone()),
-                database: fields.identity.clone(),
-                taken_at: fields.taken_at.clone(),
-            },
-            enabled,
-        ));
-    }
-    let scan = plugin_scan::open_scan(roster, inputs.base(), &contributions)?;
+    let contributions = inputs.contributions(&contributions)?;
+    let scan = inputs.scan(&contributions)?;
     let mut bound_checks = snapshot_checks(&inputs, &scan)?;
-    if let Some(check) = checks::config::kit_check(snapshot, access, CheckEngines::Admitted(roster).plans())? {
+    if let Some(check) = checks::config::kit_check(source)? {
         bound_checks.push(check);
     }
     let bound = bound_checks.iter().map(|check| check.as_ref()).chain(extra.iter().copied()).collect::<Vec<_>>();
@@ -101,13 +122,7 @@ fn analyze_with_native_signals(
     let engine = source.engine();
     let access = EngineAccess::admitted(engine);
     let plans = CheckEngines::Admitted(source.roster()).plans();
-    let fields = scan.base().fields();
-    let origin = culprit_model::SectionProvenance {
-        engine: engine.id(),
-        scan_id: Some(fields.id.clone()),
-        database: fields.identity.clone(),
-        taken_at: fields.taken_at.clone(),
-    };
+    let origin = scan_origin(source, scan.base());
     let workload = snapshot.workload.as_ref().map(|work| work.queries.as_slice()).unwrap_or_default();
     let memory = ScanEvidence::new(
         origin.clone(),

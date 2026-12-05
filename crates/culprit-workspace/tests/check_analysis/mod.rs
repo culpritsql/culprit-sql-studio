@@ -109,6 +109,7 @@ pub fn run(id: &str, s: &culprit_core::SnapshotDraft) -> Vec<culprit_core::Findi
         .find(|check| check.info_in(engines).id == id)
         .expect("a built-in check")
         .run_in(s, culprit_core::EngineAccess::admitted(owner), engines.plans())
+        .unwrap()
 }
 
 /// A check's title and description, as `culprit checks` lists them.

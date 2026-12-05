@@ -81,6 +81,7 @@ pub(super) async fn read(
                     culprit_core::EngineAccess::admitted(roster.require(&engine_ids::MSSQL).unwrap()),
                     culprit_core::check::CheckEngines::Admitted(&roster).plans()
                 )
+                .unwrap()
                 .iter()
                 .all(|finding| finding.queries.iter().all(|query| !child_ids.contains(&query.id))),
             "healthy native children are not a plan-switch regression"

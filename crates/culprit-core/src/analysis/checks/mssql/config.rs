@@ -11,7 +11,6 @@ use crate::analysis::checks::config::*;
 /// What SQL Server's settings establish, one finding each.
 #[derive(Clone)]
 pub enum Case<'s> {
-    QueryStore(query_store::CaptureCase<'s>),
     ReadCommittedSnapshot(Rcsi<'s>),
     /// AUTO_CREATE_STATISTICS (`create`) or AUTO_UPDATE_STATISTICS off.
     AutoStatistics {
@@ -33,16 +32,6 @@ pub enum Case<'s> {
         cap: f64,
         scoped: bool,
     },
-}
-
-pub(crate) fn decide<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: crate::CheckPlans<'_>) -> Vec<Case<'s>> {
-    let (leading, trailing): (Vec<_>, Vec<_>) =
-        query_store::cases(snapshot).into_iter().partition(|case| case.is_operation_mode());
-    let mut out = leading.into_iter().map(Case::QueryStore).collect::<Vec<_>>();
-    out.extend(settings(snapshot, access, plans));
-    out.extend(trailing.into_iter().map(Case::QueryStore));
-    out.extend(health(snapshot));
-    out
 }
 
 fn settings<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: crate::CheckPlans<'_>) -> Vec<Case<'s>> {
@@ -109,21 +98,8 @@ fn health(snapshot: &Snapshot) -> Vec<Case<'_>> {
     out
 }
 
-pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
-    let words = words(
-        &case,
-        &snapshot.server,
-        snapshot.workload.as_ref(),
-        access.profile(),
-        &access.profile().dialect().quote(&snapshot.server.database),
-    );
-    let verdict = verdict(&case);
-    kit::legacy("config", evidence(case), verdict, words)
-}
-
 fn verdict(case: &Case<'_>) -> Verdict {
     let (severity, confidence) = match *case {
-        Case::QueryStore(ref case) => return query_store::verdict(case),
         Case::AutoStatistics { create: true } => (Severity::Medium, Confidence::Medium),
         Case::AutoStatistics { create: false } => (Severity::High, Confidence::Medium),
         Case::CompatibilityLevel { .. } | Case::LegacyCardinalityEstimation | Case::Maxdop { .. } => {
@@ -140,7 +116,6 @@ fn verdict(case: &Case<'_>) -> Verdict {
 fn evidence(case: Case<'_>) -> Decision<Case<'_>> {
     let severity = verdict(&case).severity;
     let (key, metric) = match case {
-        Case::QueryStore(case) => return kit::map_case(query_store::evidence(case), Case::QueryStore),
         Case::AutoStatistics { create: true } => ("auto_create_statistics", None),
         Case::AutoStatistics { create: false } => ("auto_update_statistics", None),
         Case::CompatibilityLevel { level, .. } => (
@@ -170,7 +145,6 @@ fn evidence(case: Case<'_>) -> Decision<Case<'_>> {
 
 fn words(case: &Case<'_>, server: &ServerInfo, workload: Option<&Workload>, profile: &Profile, db: &str) -> Words {
     match *case {
-        Case::QueryStore(ref case) => query_store::words(case, db),
         Case::ReadCommittedSnapshot(ref rcsi) => read_committed_snapshot_words(workload, db, rcsi),
         Case::AutoStatistics { create } => {
             // Some products require statistics they create themselves: SharePoint's content databases run with
@@ -509,15 +483,14 @@ fn latest_compat(server: &ServerInfo) -> u32 {
     (major * 10).clamp(100, 170)
 }
 
-/// The findings this file makes of `snapshot`.
 #[cfg(test)]
 pub(crate) fn check(snapshot: &Snapshot) -> Vec<Finding> {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-    let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
-    decide(snapshot, access, crate::CheckEngines::Admitted(&roster).plans())
-        .into_iter()
-        .map(|case| render(snapshot, case, access))
-        .collect()
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let source = crate::ResolvedSnapshot::open(snapshot, &roster, owner).unwrap();
+    let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+    let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+    crate::analysis::checks::config::run(source, &inputs.scan(&contributions).unwrap()).unwrap()
 }
 
 pub enum MssqlConfigCase<'a> {

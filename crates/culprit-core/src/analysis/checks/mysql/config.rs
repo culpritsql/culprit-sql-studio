@@ -133,7 +133,8 @@ fn health(snapshot: &Snapshot) -> Vec<Case<'_>> {
     out
 }
 
-pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
+#[cfg(test)]
+fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
     let words = words(&case, &snapshot.server, access.profile(), kit::CounterClock::from_snapshot(snapshot, access));
     let verdict = verdict(&case);
     kit::legacy("config", evidence(case), verdict, words)

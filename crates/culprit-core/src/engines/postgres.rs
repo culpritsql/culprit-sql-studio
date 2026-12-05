@@ -92,20 +92,15 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
-    fn configuration_cases<'s>(
+    fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,
-        _access: crate::EngineAccess,
+        access: crate::EngineAccess,
         _plans: crate::CheckPlans<'_>,
-    ) -> Vec<crate::analysis::ConfigCase<'s>> {
-        use crate::analysis::checks::{
-            config::ConfigCase,
-            postgres::config::{decide, render},
-        };
-        decide(snapshot)
-            .into_iter()
-            .map(|case| ConfigCase::new(move |snapshot, access| render(snapshot, case, access)))
-            .collect()
+    ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        Ok(Some(Box::new(crate::analysis::checks::postgres::config::PostgresConfigDiagnosis::from_snapshot(
+            snapshot, access,
+        )?)))
     }
 
     fn stale_statistics(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_check_kit::statistics::StaleStatistics> {

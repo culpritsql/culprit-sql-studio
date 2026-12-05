@@ -20,6 +20,7 @@ fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
+        .unwrap()
     }
 }
 

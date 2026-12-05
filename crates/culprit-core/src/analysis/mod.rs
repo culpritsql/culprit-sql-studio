@@ -19,6 +19,7 @@ mod postgres_settings_fixture;
 #[cfg(test)]
 mod provenance_tests;
 mod refine;
+mod registry;
 #[cfg(test)]
 #[path = "test_fixtures/retention_fixture.rs"]
 mod retention_fixture;
@@ -30,8 +31,6 @@ pub(crate) mod support;
 pub(crate) mod views;
 
 // Expose check areas and concrete report views from a single module.
-#[doc(hidden)]
-pub use checks::config::ConfigCase;
 pub(crate) use checks::maintenance::autovacuum_trigger;
 pub use checks::tuning;
 pub(crate) use checks::{config, deadlocks, index_health, indexes, pressure, queries, signals};
@@ -65,6 +64,7 @@ pub use drift::drift_in;
 pub use pipeline::{Pipeline, Prepare, Refine};
 pub use portable::{analyze_portable_snapshot, grade_portable_dashboard};
 pub(crate) use refine::{all_stopped, query_is_history, query_stopped, ran_once, without_database};
+pub use registry::RegisteredCheck;
 pub use summary::summarize_in;
 use views::digest;
 pub use views::plan_advice::annotate_admitted_plans as annotate_plans_in;
@@ -72,35 +72,9 @@ pub use views::plan_advice::{present_retained_plan_in, query_plan_insights_in};
 pub use views::sql_lint::{apply_sql_fixes_in, lint_sql_in};
 pub use views::{dashboard, drift};
 
-/// Every built-in check: each area's own list (`checks::AREAS`), in the order they run.
-pub fn all() -> Vec<Box<dyn Check>> {
-    checks::AREAS.iter().flat_map(|area| area.iter()).map(|c| Box::new(Registered(*c)) as Box<dyn Check>).collect()
-}
-
-/// A built-in check as the pipeline holds checks: owned, like one an embedding application plugs in.
-struct Registered(&'static dyn Check);
-
-impl Check for Registered {
-    fn info_in(&self, engines: crate::CheckEngines<'_>) -> CheckInfo {
-        self.0.info_in(engines)
-    }
-
-    fn version(&self) -> Option<&str> {
-        self.0.version()
-    }
-
-    fn run_in(
-        &self,
-        snapshot: &Snapshot,
-        engine: crate::EngineAccess,
-        plans: crate::CheckPlans<'_>,
-    ) -> Vec<crate::Finding> {
-        self.0.run_in(snapshot, engine, plans)
-    }
-
-    fn evidence_in(&self, snapshot: &Snapshot, engine: crate::EngineAccess) -> crate::CheckEvidence {
-        self.0.evidence_in(snapshot, engine)
-    }
+/// Every built-in check, in pipeline order.
+pub fn all() -> Vec<RegisteredCheck> {
+    checks::builtins().into_iter().map(RegisteredCheck::builtin).collect()
 }
 
 pub fn pipeline_in(extra: &[Arc<dyn Check>], roster: &crate::Roster) -> Pipeline {

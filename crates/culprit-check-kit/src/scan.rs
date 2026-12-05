@@ -11,11 +11,32 @@ pub enum ConfigCase {
     WorkloadCaptureOff,
     WorkloadCaptureReadOnly { reason: u64, remedy: CaptureModeRemedy, maximum_mib: Option<f64> },
     WorkloadCaptureNearlyFull { used_mib: f64, maximum_mib: f64 },
-    WorkloadCaptureAll { statements: Option<f64> },
+    WorkloadCaptureAll { statements: Option<f64>, busy: bool },
     WorkloadWaitCaptureOff,
 }
 
 impl ConfigCase {
+    /// Both operation-mode cases occupy the same finding slot.
+    fn order(&self) -> u8 {
+        match self {
+            Self::WorkloadCaptureOff | Self::WorkloadCaptureReadOnly { .. } => 0,
+            Self::WorkloadCaptureNearlyFull { .. } => 1,
+            Self::WorkloadCaptureAll { .. } => 2,
+            Self::WorkloadWaitCaptureOff => 3,
+        }
+    }
+
+    fn cases_are_ordered_and_consistent(cases: &[Self]) -> bool {
+        cases.iter().zip(cases.iter().skip(1)).all(|(before, after)| {
+            before.order() < after.order()
+                && !matches!(before, Self::WorkloadCaptureOff)
+                && !matches!(
+                    (before, after),
+                    (Self::WorkloadCaptureReadOnly { .. }, Self::WorkloadCaptureNearlyFull { .. })
+                )
+        })
+    }
+
     fn is_valid(&self) -> bool {
         let measured = |value: f64| value.is_finite() && value >= 0.0;
         match *self {
@@ -24,7 +45,9 @@ impl ConfigCase {
             Self::WorkloadCaptureNearlyFull { used_mib, maximum_mib } => {
                 measured(used_mib) && measured(maximum_mib) && maximum_mib > 0.0
             }
-            Self::WorkloadCaptureAll { statements } => statements.is_none_or(measured),
+            Self::WorkloadCaptureAll { statements, busy } => {
+                statements.is_none_or(measured) && (!busy || statements.is_some_and(|count| count > 0.0))
+            }
         }
     }
 }
@@ -59,6 +82,23 @@ impl<T> Contributed<T> {
     }
 }
 
+impl<T: PartialEq> Contributed<T> {
+    /// Keep a supplied case when the independently projected evidence agrees.
+    /// The caller checks both origins against the same acquisition.
+    pub fn reconcile(supplied: &mut Option<Self>, projected: Option<Self>) -> Result<()> {
+        match (supplied.as_ref(), projected) {
+            (Some(current), Some(projected)) if current.value != projected.value => {
+                Err(EngineRefusal::InvalidSource.into())
+            }
+            (None, projected) => {
+                *supplied = projected;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// The composition root supplies only contributions actually established for this acquisition.
 #[derive(Clone, Debug, Default, PartialEq, EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -72,10 +112,11 @@ pub struct Contributions {
 
 impl Contributions {
     fn measurements_are_valid(&self) -> bool {
-        self.config_cases.as_ref().is_none_or(|slot| slot.value.iter().all(ConfigCase::is_valid))
-            && self.dashboard.as_ref().is_none_or(|slot| {
-                slot.value.iter().flat_map(|signal| &signal.metrics).all(|metric| metric.value.is_finite())
-            })
+        self.config_cases.as_ref().is_none_or(|slot| {
+            slot.value.iter().all(ConfigCase::is_valid) && ConfigCase::cases_are_ordered_and_consistent(&slot.value)
+        }) && self.dashboard.as_ref().is_none_or(|slot| {
+            slot.value.iter().flat_map(|signal| &signal.metrics).all(|metric| metric.value.is_finite())
+        })
     }
 }
 

@@ -25,6 +25,27 @@ use crate::Check;
 /// check has (see CLAUDE.md, "decide before you word"); a `Diagnosis` is a `culprit_core::Check`, the same thing an
 /// embedding application plugs in.
 macro_rules! check {
+    ($ty:ident: $info:ident, kit = $run:path, evidence = $requirements:expr $(,)?) => {
+        pub(crate) struct $ty;
+
+        impl crate::analysis::checks::KitCheck for $ty {
+            fn info_in(&self, engines: crate::CheckEngines<'_>) -> crate::CheckInfo {
+                engines.restrict($info(engines))
+            }
+
+            fn evidence_in(
+                &self, snapshot: &crate::SnapshotDraft, engine: crate::EngineAccess,
+            ) -> crate::CheckEvidence {
+                crate::analysis::evidence::assess_in($requirements, snapshot, engine)
+            }
+
+            fn run(
+                &self, source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>,
+            ) -> crate::Result<Vec<crate::Finding>> {
+                $run(source, scan)
+            }
+        }
+    };
     ($ty:ident: $info:ident $(, select = $select:ident)?, decide = $decide:path $(, policy = $policy:ident)?, render = $render:path, case<$l:lifetime> = $case:ty $(, evidence = $requirements:expr)? $(,)?) => {
         #[doc = concat!("The `", stringify!($info), "` check, as a `culprit_core::Diagnosis`.")]
         pub struct $ty;
@@ -88,21 +109,51 @@ pub(crate) mod sqlite;
 pub mod tuning;
 pub(crate) mod yugabyte;
 
-/// Every area's checks, in the order they run: each area lists its own (`<area>::CHECKS`), so a new check is its file
-/// and one line in its area.
-pub(crate) const AREAS: &[&[&dyn Check]] = &[
-    indexes::CHECKS,
-    index_health::CHECKS,
-    tuning::CHECKS,
-    queries::CHECKS,
-    maintenance::CHECKS,
-    config::CHECKS,
-    posture::CHECKS,
-    deadlocks::CHECKS,
-    pressure::CHECKS,
-    signals::CHECKS,
-    mssql::actual::CHECKS,
-];
+pub(crate) trait KitCheck: Send + Sync {
+    fn info_in(&self, engines: crate::CheckEngines<'_>) -> crate::CheckInfo;
+    fn evidence_in(&self, snapshot: &crate::SnapshotDraft, engine: crate::EngineAccess) -> crate::CheckEvidence;
+    fn run(
+        &self,
+        source: crate::ResolvedSnapshot<'_>,
+        scan: &culprit_check_kit::Scan<'_>,
+    ) -> crate::Result<Vec<crate::Finding>>;
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum BuiltinCheck {
+    Legacy(&'static dyn Check),
+    Kit(&'static dyn KitCheck),
+}
+
+enum CheckArea {
+    Legacy(&'static [&'static dyn Check]),
+    Mixed(&'static [BuiltinCheck]),
+}
+
+/// Every area's checks, in the order they run.
+pub(crate) fn builtins() -> Vec<BuiltinCheck> {
+    use CheckArea::{Legacy, Mixed};
+    let mut checks = Vec::new();
+    for area in [
+        Legacy(indexes::CHECKS),
+        Legacy(index_health::CHECKS),
+        Legacy(tuning::CHECKS),
+        Mixed(queries::CHECKS),
+        Legacy(maintenance::CHECKS),
+        Mixed(config::CHECKS),
+        Legacy(posture::CHECKS),
+        Legacy(deadlocks::CHECKS),
+        Legacy(pressure::CHECKS),
+        Legacy(signals::CHECKS),
+        Legacy(mssql::actual::CHECKS),
+    ] {
+        match area {
+            Legacy(area) => checks.extend(area.iter().copied().map(BuiltinCheck::Legacy)),
+            Mixed(area) => checks.extend_from_slice(area),
+        }
+    }
+    checks
+}
 
 /// Reuse the shipped ordering for portable diagnoses. Plug-ins with new IDs follow the built-ins.
 pub(crate) fn ordered_portable<'a>(
@@ -118,10 +169,9 @@ pub(crate) fn ordered_portable<'a>(
         }
     }
     let mut ordered = Vec::with_capacity(pending.len());
-    for check in AREAS.iter().flat_map(|area| area.iter()) {
+    for check in crate::analysis::all() {
         let id = check.info_in(engines).id;
-        if let Some(position) = pending.iter().position(|candidate| candidate.declaration().id.as_str() == id.as_str())
-        {
+        if let Some(position) = pending.iter().position(|candidate| candidate.declaration().id == id) {
             ordered.push(pending.remove(position));
         }
     }

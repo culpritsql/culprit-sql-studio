@@ -5,7 +5,7 @@
 pub(crate) use crate::analysis::indexes::scan_groups_in;
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::{
-    Check, Finding, NodeKind, Plan, PlanNode, PlanVariant, PlanWarning, QueryStat, SnapshotDraft as Snapshot,
+    Finding, NodeKind, Plan, PlanNode, PlanVariant, PlanWarning, QueryStat, SnapshotDraft as Snapshot,
 };
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
 pub(crate) use culprit_model::{Capability, Fix, Metric, Severity, Unit, format, t};
@@ -36,21 +36,24 @@ pub use temp_spill::*;
 pub use unstable_query::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[&dyn Check] = &[
-    &crate::analysis::checks::sqlite::logged_errors::LoggedErrorsCheck,
-    &repeated_request::RepeatedRequestCheck,
-    &HeavyQueryCheck,
-    &crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck,
-    &ChattyQueryCheck,
-    &PlanWarningsCheck,
-    &PlanInsightsCheck,
-    &PlanRegressionCheck,
-    &RegressionCheck,
-    &UnstableQueryCheck,
-    &ParameterSensitiveCheck,
-    &ParallelWorkerShortfallCheck,
-    &TempSpillCheck,
-];
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
+    use super::BuiltinCheck::{Kit, Legacy};
+    [
+        Legacy(&crate::analysis::checks::sqlite::logged_errors::LoggedErrorsCheck),
+        Legacy(&repeated_request::RepeatedRequestCheck),
+        Legacy(&HeavyQueryCheck),
+        Legacy(&crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck),
+        Legacy(&ChattyQueryCheck),
+        Legacy(&PlanWarningsCheck),
+        Legacy(&PlanInsightsCheck),
+        Legacy(&PlanRegressionCheck),
+        Kit(&RegressionCheck),
+        Legacy(&UnstableQueryCheck),
+        Legacy(&ParameterSensitiveCheck),
+        Legacy(&ParallelWorkerShortfallCheck),
+        Legacy(&TempSpillCheck),
+    ]
+};
 
 /// Completed portable registrations, in the same relative order as the legacy query checks.
 pub(crate) const PORTABLE_CHECKS: &[&dyn culprit_check_kit::Check] = &[&repeated_request::RepeatedRequestDiagnosis];

@@ -3,9 +3,9 @@
 
 use crate::analysis::evidence::Requirement as Evidence;
 pub(crate) use crate::analysis::support::*;
-pub(crate) use crate::{Check, EngineAccess, Finding, SnapshotDraft as Snapshot};
+pub(crate) use crate::{EngineAccess, Finding, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
-pub(crate) use culprit_model::{Capability, Fix, Metric, ServerInfo, Severity, Unit, format, t};
+pub(crate) use culprit_model::{Capability, Fix, ServerInfo, Severity, Unit, format, t};
 
 pub(crate) mod kit;
 pub(crate) mod query_store;
@@ -13,13 +13,12 @@ pub(crate) mod query_store;
 #[cfg(test)]
 mod tests;
 
-use crate::analysis::checks::mssql::config as mssql;
-use crate::analysis::checks::mysql::config as mysql;
-use crate::analysis::checks::postgres::config as postgres;
-use crate::analysis::checks::sqlite::config as sqlite;
+#[cfg(test)]
+use crate::analysis::checks::{
+    mssql::config as mssql, mysql::config as mysql, postgres::config as postgres, sqlite::config as sqlite,
+};
 
-/// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[&dyn Check] = &[&ConfigCheck];
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &[super::BuiltinCheck::Kit(&ConfigCheck)];
 
 pub fn config_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
@@ -33,75 +32,27 @@ pub fn config_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 }
 
 check!(
-    ConfigCheck: config_info, select = roster,
-    decide = config_cases, policy = plans,
-    render = config_finding,
-    case<'s> = (EngineAccess, ConfigCase<'s>),
+    ConfigCheck: config_info,
+    kit = run,
     evidence = &[Evidence::Settings, Evidence::ConfigurationApplicability],
 );
 
-/// A configuration decision retains the wording function of the owner that made it.
-pub struct ConfigCase<'s> {
-    word: Box<dyn ConfigurationWords + 's>,
+pub(crate) fn run(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+) -> crate::Result<Vec<Finding>> {
+    let Some(check) = kit_check(source)? else { return Ok(Vec::new()) };
+    Ok(check.run(scan)?.into_iter().map(Finding::from).collect())
 }
 
-impl<'s> ConfigCase<'s> {
-    pub(crate) fn new(word: impl FnOnce(&Snapshot, EngineAccess) -> Finding + Send + Sync + 's) -> Self {
-        Self { word: Box::new(word) }
-    }
-}
-
-trait ConfigurationWords: Send + Sync {
-    fn render(self: Box<Self>, snapshot: &Snapshot, access: EngineAccess) -> Finding;
-}
-
-impl<F> ConfigurationWords for F
-where
-    F: FnOnce(&Snapshot, EngineAccess) -> Finding + Send + Sync,
-{
-    fn render(self: Box<Self>, snapshot: &Snapshot, access: EngineAccess) -> Finding {
-        self(snapshot, access)
-    }
-}
-
-fn config_cases<'s>(
-    snapshot: &'s Snapshot,
-    access: EngineAccess,
-    plans: crate::CheckPlans<'_>,
-) -> Vec<(EngineAccess, ConfigCase<'s>)> {
-    crate::native_spec(access.resolved())
-        .configuration_cases(snapshot, access, plans)
-        .into_iter()
-        .map(|case| (access, case))
-        .collect()
-}
-
-fn config_finding(snapshot: &Snapshot, (access, case): (EngineAccess, ConfigCase<'_>)) -> Finding {
-    case.word.render(snapshot, access)
-}
-
-/// Choose the same configuration registration as the retained entry, after the caller admits the scan.
 pub(crate) fn kit_check<'s>(
-    snapshot: &'s Snapshot,
-    access: EngineAccess,
-    plans: crate::CheckPlans<'_>,
-) -> culprit_model::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-    use crate::engine_ids;
-
-    access.require_owner(&snapshot.server.engine)?;
-    let owner = access.id();
-    let check: Box<dyn culprit_check_kit::Check + 's> = if owner == engine_ids::MSSQL {
-        Box::new(mssql::MssqlConfigDiagnosis::from_snapshot(snapshot, access, plans)?)
-    } else if owner == engine_ids::POSTGRES {
-        Box::new(postgres::PostgresConfigDiagnosis::from_snapshot(snapshot, access)?)
-    } else if owner == engine_ids::MYSQL {
-        Box::new(mysql::MysqlConfigDiagnosis::from_snapshot(snapshot, access)?)
-    } else if owner == engine_ids::SQLITE {
-        Box::new(sqlite::SqliteConfigDiagnosis::from_snapshot(snapshot)?)
-    } else {
-        return Ok(None);
-    };
-    Ok(Some(check))
+    source: crate::ResolvedSnapshot<'s>,
+) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+    crate::native_spec(source.engine()).configuration_check(
+        source.wire(),
+        EngineAccess::admitted(source.engine()),
+        crate::CheckEngines::Admitted(source.roster()).plans(),
+    )
 }
 
 pub(crate) fn value<'a>(snapshot: &'a Snapshot, names: &[&str]) -> Option<&'a str> {

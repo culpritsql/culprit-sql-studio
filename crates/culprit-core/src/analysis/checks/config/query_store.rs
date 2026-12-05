@@ -1,4 +1,4 @@
-//! Query Store reads produce bound, typed cases before either finding presenter runs.
+//! Query Store reads produce bound, typed cases for configuration diagnosis.
 
 use crate::{Workload, engine_ids};
 use culprit_check_kit::{CaptureModeRemedy, ConfigCase, Contributed, Decision, Verdict, Words};
@@ -6,14 +6,12 @@ use culprit_mssql::agent_jobs::query_store as native;
 
 use crate::analysis::checks::config::*;
 
-const BUSY_STATEMENTS: f64 = 5000.0;
-
 #[derive(Clone)]
 pub struct CaptureCase<'a> {
     kind: ConfigCase,
     workload: Option<&'a Workload>,
     configure_on_primary: bool,
-    busy: bool,
+    state_observed: bool,
 }
 
 impl CaptureCase<'_> {
@@ -57,7 +55,7 @@ fn shared_case(case: native::QueryStoreCase) -> ConfigCase {
         native::QueryStoreCase::Size { used_mb, max_mb } => {
             ConfigCase::WorkloadCaptureNearlyFull { used_mib: used_mb, maximum_mib: max_mb }
         }
-        native::QueryStoreCase::CaptureAll { statements, .. } => ConfigCase::WorkloadCaptureAll { statements },
+        native::QueryStoreCase::CaptureAll { statements, busy } => ConfigCase::WorkloadCaptureAll { statements, busy },
         native::QueryStoreCase::WaitsOff => ConfigCase::WorkloadWaitCaptureOff,
     }
 }
@@ -73,26 +71,14 @@ pub fn query_store_contribution(
         .transpose()
 }
 
-pub(in crate::analysis::checks) fn cases(snapshot: &Snapshot) -> Vec<CaptureCase<'_>> {
-    selected(
-        evaluated(snapshot).into_iter().flatten(),
-        snapshot.workload.as_ref(),
-        value(snapshot, &[native::ACTUAL_STATE]),
-    )
-    .collect()
-}
-
 pub(in crate::analysis::checks) fn selected<'a>(
     cases: impl Iterator<Item = ConfigCase> + 'a,
     workload: Option<&'a Workload>,
     state: Option<&str>,
 ) -> impl Iterator<Item = CaptureCase<'a>> + 'a {
     let configure_on_primary = state == Some("READ_CAPTURE_SECONDARY");
-    cases.map(move |kind| {
-        let busy =
-            matches!(kind, ConfigCase::WorkloadCaptureAll { statements: Some(count) } if count >= BUSY_STATEMENTS);
-        CaptureCase { kind, workload, configure_on_primary, busy }
-    })
+    let state_observed = state.is_some();
+    cases.map(move |kind| CaptureCase { kind, workload, configure_on_primary, state_observed })
 }
 
 pub(in crate::analysis::checks) fn verdict(case: &CaptureCase<'_>) -> Verdict {
@@ -103,7 +89,7 @@ pub(in crate::analysis::checks) fn verdict(case: &CaptureCase<'_>) -> Verdict {
             remedy: CaptureModeRemedy::Room | CaptureModeRemedy::AutomaticCapture | CaptureModeRemedy::Disk,
             ..
         } => (Severity::Medium, Confidence::Medium),
-        ConfigCase::WorkloadCaptureAll { .. } if case.busy => (Severity::Medium, Confidence::Medium),
+        ConfigCase::WorkloadCaptureAll { busy: true, .. } => (Severity::Medium, Confidence::Medium),
         _ => (Severity::Low, Confidence::Medium),
     };
     Verdict { category: Category::Configuration, severity, confidence, actionability: Default::default() }
@@ -167,10 +153,10 @@ pub(in crate::analysis::checks) fn words(case: &CaptureCase<'_>, db: &str) -> Wo
             words.metric_labels.push(t!("check.config.query_store_size.metric.used"));
             words
         }
-        ConfigCase::WorkloadCaptureAll { statements } => {
+        ConfigCase::WorkloadCaptureAll { statements, busy } => {
             let window = case.workload.map(Workload::window_phrase).unwrap_or_default();
             let summary = match statements {
-                Some(n) if case.busy => {
+                Some(n) if busy => {
                     t!("check.config.query_store_capture.summary.busy", count = format::count(n), window = &window)
                 }
                 Some(n) => t!(
@@ -201,10 +187,14 @@ pub(in crate::analysis::checks) fn words(case: &CaptureCase<'_>, db: &str) -> Wo
             },
         ),
     };
-    if case.configure_on_primary && !case.is_operation_mode() {
+    let requires_primary = case.configure_on_primary && !case.is_operation_mode();
+    // A contributed case without the observed state can describe the problem but cannot establish a DDL target.
+    if !case.state_observed || requires_primary {
         if let Some(fix) = words.fix.as_mut() {
             fix.sql = None;
         }
+    }
+    if requires_primary {
         words.caveats.push(t!("common.query_store.primary_configuration"));
     }
     words
@@ -275,7 +265,8 @@ mod tests {
 
     #[test]
     fn retained_secondary_keeps_the_caveat_and_cannot_authorize_query_store_sql() {
-        let cases = [ConfigCase::WorkloadCaptureAll { statements: Some(0.0) }, ConfigCase::WorkloadWaitCaptureOff];
+        let cases =
+            [ConfigCase::WorkloadCaptureAll { statements: Some(0.0), busy: false }, ConfigCase::WorkloadWaitCaptureOff];
         for case in selected(cases.into_iter(), None, Some("READ_CAPTURE_SECONDARY")) {
             let words = words(&case, "[orders]");
             assert_eq!(words.caveats, vec![t!("common.query_store.primary_configuration")]);

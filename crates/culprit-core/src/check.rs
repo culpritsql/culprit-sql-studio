@@ -86,6 +86,12 @@ impl CheckPlans<'_> {
     }
 }
 
+impl<'a> CheckPlans<'a> {
+    pub(crate) fn roster(self) -> &'a Roster {
+        self.0
+    }
+}
+
 /// A check is a pure function from a snapshot to findings. It never touches a live connection. Every built-in check is a
 /// [`Diagnosis`], which is a `Check`; an embedder can implement either.
 pub trait Check: Send + Sync {

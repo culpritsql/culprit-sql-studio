@@ -32,7 +32,7 @@ fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
         let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
+        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans()).unwrap()
     }
 }
 
@@ -1297,7 +1297,7 @@ fn a_scan_on_yugabyte() {
     let admitted = ResolvedSnapshot::resolve(&s, &roster).unwrap();
     let engines = CheckEngines::Admitted(&roster);
     let check = culprit_core::analysis::all().into_iter().find(|c| c.info_in(engines).id == "filtered-scan").unwrap();
-    let findings = check.run_in(admitted.wire(), EngineAccess::admitted(admitted.engine()), engines.plans());
+    let findings = check.run_in(admitted.wire(), EngineAccess::admitted(admitted.engine()), engines.plans()).unwrap();
     pin_finding(
         &findings,
         "filtered-scan:public.orders(customer_id)",

@@ -1,7 +1,7 @@
 //! The host supplies check preparation and report assembly after retained inputs have been bound.
 use crate::{Report, SnapshotDraft as Snapshot};
 use culprit_check_kit::Contributions;
-use culprit_model::{Capability, Engine, Result, Roster, error_detail::DeliveryProblem};
+use culprit_model::{Capability, Engine, Result, Roster};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ pub trait ReportPartsBuilder: Send + Sync {
     fn build(&self, input: ReportInput<'_>) -> Result<Report>;
 }
 
-/// Current built-in assembly. Hosts using declared meaning install a builder that consumes its contributions.
+/// Live analysis and retained replay use the same prepared check slots.
 impl ReportPartsBuilder for culprit_core::analysis::Pipeline {
     fn archive_placeholder_sources(&self, owner: Engine) -> &'static [&'static str] {
         crate::native_spec(owner).archive_placeholder_sources()
@@ -26,10 +26,7 @@ impl ReportPartsBuilder for culprit_core::analysis::Pipeline {
     }
 
     fn build(&self, input: ReportInput<'_>) -> Result<Report> {
-        if *input.contributions != Contributions::default() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
-        }
-        self.run_admitted(input.snapshot, input.roster, input.owner)
+        self.run_with_contributions(input.snapshot, input.roster, input.owner, input.contributions)
     }
 }
 

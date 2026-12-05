@@ -64,9 +64,7 @@ fn sources(dir: &Path, out: &mut Vec<(String, String)>) {
     }
 }
 
-// A built-in check is a `culprit_core::Diagnosis` (decide the cases, then word each one from the catalogs), declared
-// with `check!`, whose only form is that; an `impl Check` written by hand would skip the split. Plugins outside this
-// crate may still implement `Check` directly.
+// Built-ins declare a diagnosis or a Kit slot. A hand-written Core Check would bypass the split.
 #[test]
 fn every_built_in_check_decides_before_it_words() {
     let mut files = Vec::new();
@@ -79,7 +77,10 @@ fn every_built_in_check_decides_before_it_words() {
             );
         }
         if text.lines().any(|line| check_name(line).is_some()) {
-            assert!(text.contains("decide = "), "{path} declares a check that doesn't decide before it words");
+            assert!(
+                text.contains("decide = ") || text.contains("kit = "),
+                "{path} declares a check without a diagnosis or a Kit slot"
+            );
         }
     }
 }

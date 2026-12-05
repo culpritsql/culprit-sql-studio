@@ -4,11 +4,13 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense, Verdict, Words,
 };
 use culprit_model::{
-    CheckId, DatabaseIdentity, EngineId, EngineRefusal, MetricKey, SectionProvenance, UtcInstant, finding::Impact,
-    parse_utc_instant,
+    CheckId, DatabaseIdentity, EngineId, EngineRefusal, MetricKey, SectionProvenance, UtcInstant, parse_utc_instant,
 };
 
 use super::*;
+
+#[cfg(test)]
+use culprit_model::{Metric, finding::Impact};
 
 pub(crate) static MSSQL: &[EngineId] = &[crate::engine_ids::MSSQL];
 pub(crate) static MYSQL: &[EngineId] = &[crate::engine_ids::MYSQL];
@@ -172,7 +174,8 @@ impl CounterClock {
     }
 }
 
-/// Keep the legacy report path on the same decided evidence and words as the Kit check.
+/// Assemble a single case for the focused word pins.
+#[cfg(test)]
 pub(crate) fn legacy<T>(id: &str, decision: Decision<T>, verdict: Verdict, words: Words) -> Finding {
     assert_eq!(decision.evidence.metrics.len(), words.metric_labels.len(), "one label per metric");
     let mut found = finding(id, &decision.subject_key, verdict.category, decision.subject);

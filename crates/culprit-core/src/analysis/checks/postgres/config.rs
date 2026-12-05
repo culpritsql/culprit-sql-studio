@@ -156,7 +156,8 @@ fn health<'s>(
     out
 }
 
-pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
+#[cfg(test)]
+fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
     let words = words(
         &case,
         &snapshot.server,

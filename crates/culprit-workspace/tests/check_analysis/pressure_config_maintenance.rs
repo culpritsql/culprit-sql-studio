@@ -60,11 +60,13 @@ fn extension(detector: &str, subject: &str, references: Vec<CatalogObjectRef>, s
         let snapshot: &culprit_core::SnapshotDraft = &report_snapshot("pg-demo");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        builtin.run_in(
-            snapshot,
-            culprit_core::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
+        builtin
+            .run_in(
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
     }
     .into_iter()
     .find(|f| f.subject.name == "archive.wide")

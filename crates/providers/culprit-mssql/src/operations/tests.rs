@@ -167,6 +167,7 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
                     culprit_core::EngineAccess::admitted(roster.require(&engine_ids::MSSQL).unwrap()),
                     culprit_core::check::CheckEngines::Admitted(&roster).plans()
                 )
+                .unwrap()
                 .is_empty()
         );
         assert!(
@@ -176,6 +177,7 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
                     culprit_core::EngineAccess::admitted(roster.require(&engine_ids::MSSQL).unwrap()),
                     culprit_core::check::CheckEngines::Admitted(&roster).plans()
                 )
+                .unwrap()
                 .is_empty()
         );
         let report = culprit_core::analysis::suspect_pages::explain_snapshot(&current).unwrap().unwrap();

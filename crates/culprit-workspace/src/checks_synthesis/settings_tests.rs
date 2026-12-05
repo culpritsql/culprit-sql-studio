@@ -392,6 +392,23 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
                 default_value: Some("5".into()),
                 default_source: SettingDefaultSource::EngineSpec,
             }),
+            TelemetryRecord::Setting(SettingObservation {
+                source: "database settings".into(),
+                namespace: "sys.database_query_store_options".into(),
+                name: "actual_state_desc".into(),
+                scope: MeasurementScope::Database,
+                nature: SettingNature::Configuration,
+                value: Some("OFF".into()),
+                value_in_use: None,
+                value_for_secondary: None,
+                unit: None,
+                native_context: None,
+                native_source: None,
+                pending_restart: None,
+                native_is_default: None,
+                default_value: None,
+                default_source: SettingDefaultSource::Unknown,
+            }),
         ];
         let source = CollectionDescription {
             target,
@@ -403,9 +420,9 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
                     dataset: SnapshotDataset::Settings,
                     observed_from: "2020-01-01T12:00:00Z".into(),
                     observed_until: "2020-01-01T12:00:01Z".into(),
-                    records: 3,
+                    records: 4,
                     sources: vec![
-                        StateSourceCoverage::collected("database settings".into(), 2),
+                        StateSourceCoverage::collected("database settings".into(), 3),
                         StateSourceCoverage::collected("server settings".into(), 1),
                     ],
                 },
@@ -422,9 +439,12 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
         output.validate().unwrap();
         assert!(matches!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated));
-        for (subject, ordinal) in
-            [("compatibility-level", 0), ("read-committed-snapshot", 1), ("cost-threshold-for-parallelism", 2)]
-        {
+        for (subject, ordinal) in [
+            ("compatibility-level", 0),
+            ("read-committed-snapshot", 1),
+            ("cost-threshold-for-parallelism", 2),
+            ("query-store", 3),
+        ] {
             let finding = output
                 .findings
                 .iter()
@@ -444,7 +464,15 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         let roster = crate::fixture_admission::fixture_roster();
         let owner = roster.require(&live_snapshot.server.engine).unwrap();
         live_snapshot.server.set_platform_in(platform, owner).unwrap();
-        let live = pipeline.run_admitted(live_snapshot, roster, owner).unwrap();
+        let live = crate::analysis::admitted(live_snapshot.into(), &[], roster, owner).unwrap();
+        let query_store = |report: &culprit_core::Report| {
+            let findings: Vec<_> =
+                report.findings.iter().filter(|finding| finding.id == "config:query-store").collect();
+            assert_eq!(findings.len(), 1);
+            findings[0].clone()
+        };
+        assert_eq!(query_store(&report), query_store(&live));
+        assert_eq!(report.provenance.as_ref().unwrap().origin, culprit_core::AnalysisOrigin::RetainedInput);
         let compatibility_summary = |report: &culprit_core::Report| {
             report
                 .findings

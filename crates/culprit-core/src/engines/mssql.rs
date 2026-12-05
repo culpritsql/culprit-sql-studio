@@ -127,20 +127,28 @@ impl NativeEngineSpec for Mssql {
         crate::analysis::indexes::permits_table_index_advice_in(snapshot, crate::engine_ids::MSSQL, schema, table)
     }
 
-    fn configuration_cases<'s>(
+    fn check_contributions(
+        &self,
+        source: crate::ResolvedSnapshot<'_>,
+        origin: culprit_model::SectionProvenance,
+    ) -> crate::Result<Option<culprit_check_kit::Contributions>> {
+        let snapshot = source.wire();
+        let access = crate::EngineAccess::admitted(source.engine());
+        let config_cases = crate::analysis::config::query_store::query_store_contribution(snapshot, access)?;
+        let automatic_plan_correction = crate::analysis::tuning::automatic_plan_correction(snapshot)
+            .map(|enabled| culprit_check_kit::Contributed::new(origin, enabled));
+        Ok(Some(culprit_check_kit::Contributions { config_cases, automatic_plan_correction, ..Default::default() }))
+    }
+
+    fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,
         access: crate::EngineAccess,
         plans: crate::CheckPlans<'_>,
-    ) -> Vec<crate::analysis::ConfigCase<'s>> {
-        use crate::analysis::checks::{
-            config::ConfigCase,
-            mssql::config::{decide, render},
-        };
-        decide(snapshot, access, plans)
-            .into_iter()
-            .map(|case| ConfigCase::new(move |snapshot, access| render(snapshot, case, access)))
-            .collect()
+    ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        Ok(Some(Box::new(crate::analysis::checks::mssql::config::MssqlConfigDiagnosis::from_snapshot(
+            snapshot, access, plans,
+        )?)))
     }
 
     fn worker_queue(
