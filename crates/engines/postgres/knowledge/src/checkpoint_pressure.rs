@@ -7,6 +7,8 @@ use culprit_check_kit::{
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
 use culprit_model::{CheckId, Fix, MetricKey, Severity, Unit, format, resources::signal_id, t};
 
+static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_postgres_portable::ID];
+
 const WAL_SIZE: &str = "max_wal_size";
 
 /// The server's checkpoints, many of them requested rather than timed, and the WAL room a confirmed cause would need.
@@ -104,7 +106,7 @@ pub struct CheckpointPressureDiagnosis(CheckDecl);
 impl CheckpointPressureDiagnosis {
     pub fn new(id: CheckId) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Configuration);
-        declaration.applicability = Applicability::Engines(&[culprit_postgres_portable::ID]);
+        declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
         declaration.requires = &[Requirement::Source("checkpoints")];
         declaration.graded_signal =
             Some(GradedSignal { key: MetricKey::parse(signal_id::CHECKPOINTS_REQUESTED).expect("signal key") });

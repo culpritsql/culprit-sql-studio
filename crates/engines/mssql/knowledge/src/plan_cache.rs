@@ -12,6 +12,8 @@ use culprit_model::{
     CheckId, EngineRefusal, FindingFacts, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, t,
 };
 
+static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_mssql_portable::ID];
+
 const AD_HOC_SETTING: &str = "optimize for ad hoc workloads";
 const MATERIAL_SINGLE_USE_BYTES: f64 = 256.0 * 1024.0 * 1024.0;
 const MATERIAL_CACHE_SHARE: f64 = 0.25;
@@ -32,7 +34,7 @@ pub struct PlanCacheCheck<'a> {
 impl<'a> PlanCacheCheck<'a> {
     pub fn bind(base: &'a SnapshotBase, cache: PlanCacheEvidence, id: CheckId) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
-        declaration.applicability = Applicability::Engines(&[culprit_mssql_portable::ID]);
+        declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
         Self { base, cache, declaration }
     }
