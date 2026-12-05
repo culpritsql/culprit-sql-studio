@@ -350,7 +350,7 @@ fn quantiles_from_separate_reads_or_without_a_lower_bound_never_prove_a_tail() {
         |value| RuntimeQuantile::HistogramUpperBound { lower: None, upper: RuntimeDuration::Milliseconds { value } };
     query.spread.as_mut().unwrap().distributions =
         vec![summary("first-read", Some(upper(2.0)), None), summary("later-read", None, Some(upper(900.0)))];
-    assert!(evaluate(&snapshot(query)).is_empty());
+    assert!(evaluate(&snapshot(query.clone())).is_empty());
     query.spread.as_mut().unwrap().distributions = vec![summary("one-read", Some(upper(2.0)), Some(upper(900.0)))];
     assert!(evaluate(&snapshot(query)).is_empty(), "a high estimate supplies no p99 lower bound");
 }
