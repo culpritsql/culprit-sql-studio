@@ -42,8 +42,12 @@ impl NativeEngineSpec for ClickHouse {
         Some(EDITOR_CATALOG)
     }
 
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ClickHouseSystemTables
+    fn native_operational_tiles(
+        &self,
+        report: &crate::Report,
+        profile: &Profile,
+    ) -> Option<(crate::Tile, crate::Tile)> {
+        Some(crate::analysis::views::dashboard::clickhouse::tiles(report, profile))
     }
 
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {

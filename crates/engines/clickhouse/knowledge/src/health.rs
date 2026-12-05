@@ -2,7 +2,8 @@
 pub mod check;
 pub mod original;
 
-use culprit_model::{Severity, SourceOutcome, SourceState, format, t};
+use culprit_check_kit::request_work::RequestWorkDetails;
+use culprit_model::{Metric, Severity, SourceOutcome, SourceState, format, t};
 
 use crate::{
     evidence::{
@@ -106,8 +107,8 @@ pub fn dashboard_health(
     }
 }
 
-pub fn dashboard_replication(
-    points: &[ClickHouseObservation],
+pub fn dashboard_replication<'a>(
+    points: impl IntoIterator<Item = &'a ClickHouseObservation>,
     outcome: Option<&SourceOutcome>,
     family: &str,
 ) -> DashboardTile {
@@ -146,10 +147,7 @@ pub fn dashboard_replication(
 
 pub struct RequestWorkWords {
     pub title: Option<String>,
-    pub explanation: String,
-    pub metrics: Vec<(culprit_model::i18n::CatalogKey<'static>, String)>,
-    pub investigation: String,
-    pub verify: String,
+    pub details: RequestWorkDetails,
 }
 
 pub fn absent_request_work() -> String {
@@ -169,7 +167,7 @@ pub fn word_request_work(row: &CurrentRequestWork) -> RequestWorkWords {
         (catalog_key!("view.current_request_work.clickhouse.elapsed"), Some(work.elapsed_us)),
     ]
     .into_iter()
-    .filter_map(|(key, value)| value.map(|value| (key, format::digits(value.get().to_string()))))
+    .filter_map(|(key, value)| value.map(|value| Metric::said_text(key, format::digits(value.get().to_string()))))
     .collect();
     RequestWorkWords {
         title: row
@@ -177,9 +175,11 @@ pub fn word_request_work(row: &CurrentRequestWork) -> RequestWorkWords {
             .request
             .as_ref()
             .map(|request| t!("view.current_request_work.clickhouse.query", request = &request.id)),
-        explanation: t!("view.current_request_work.clickhouse.observed"),
-        metrics,
-        investigation: t!("view.current_request_work.clickhouse.investigate"),
-        verify: t!("view.current_request_work.clickhouse.verify"),
+        details: RequestWorkDetails {
+            explanation: t!("view.current_request_work.clickhouse.observed"),
+            metrics,
+            investigation: t!("view.current_request_work.clickhouse.investigate"),
+            verify: t!("view.current_request_work.clickhouse.verify"),
+        },
     }
 }

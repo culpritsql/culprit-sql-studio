@@ -1,16 +1,34 @@
 //! Check cases bound to the measured incident, statement and supporting observations.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
-use culprit_check_kit::{Decision, Evidence as CheckEvidence, ImpactEvidence, ScoreBasis, Verdict, Words};
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Evidence as CheckEvidence, ImpactEvidence, ScoreBasis, Verdict, Words,
+    evidence::Requirement,
+};
 use culprit_model::{
-    Fix, Severity,
-    finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind},
+    CheckId, EngineId, Fix, Severity,
+    finding::{Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind},
     format, t,
     workload::Workload,
 };
 
 use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHousePartsMinute, ClickHouseReplicationTask};
+
+static OWNERS: &[EngineId] = &[culprit_clickhouse_portable::ID];
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse(super::CHECK_ID).expect("a valid check id"), Category::Maintenance);
+    declaration.applicability = Applicability::Engines(OWNERS);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::ColumnarHealth);
+    // The host qualifies source coverage before publishing a negative assessment.
+    declaration.requires = &[Requirement::Observed(|_| false)];
+    declaration
+});
+
+pub fn declaration() -> &'static CheckDecl {
+    &DECLARATION
+}
 
 pub struct Case {
     point: ClickHouseObservation,

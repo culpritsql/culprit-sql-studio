@@ -12,6 +12,7 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             include_str!("safety.rs"),
             include_str!("lib.rs"),
             include_str!("client.rs"),
+            include_str!("live.rs"),
             include_str!("telemetry.rs"),
             include_str!("identity.rs"),
             include_str!("workload.rs"),
@@ -21,10 +22,12 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             include_str!("recorded_plans.rs"),
             include_str!("native_plan.rs"),
             include_str!("../../../culprit-core/src/facts/clickhouse.rs"),
+            include_str!("../../../culprit-core/src/read_adapter/scope.rs"),
             include_str!("../../../culprit-core/src/telemetry/clickhouse/validation.rs"),
         ];
         let knowledge_inputs = [
             include_str!("../../../engines/clickhouse/knowledge/src/reads/health.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/reads/live.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/reads/mod.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/reads/parameters.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/reads/query_log.rs"),
@@ -39,6 +42,7 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             include_str!("../../../engines/clickhouse/knowledge/src/evidence/pressure.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/evidence/validation.rs"),
             include_str!("../../../engines/clickhouse/knowledge/src/evidence/worker_pool.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/health/original.rs"),
         ];
         let templates: Vec<_> = host_inputs.into_iter().chain(knowledge_inputs).chain(query_templates()).collect();
         digest(templates.join("\0").as_bytes())

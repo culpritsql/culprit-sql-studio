@@ -530,10 +530,6 @@ pub fn check_operational_capture(
     crate::telemetry::check_capture(source, records, roster)
 }
 
-pub fn declared_partition(partition: &SourcePartition) -> culprit_protocol::SourcePartition {
-    crate::telemetry::protocol_partition(partition)
-}
-
 pub fn observations(snapshot: &Snapshot) -> impl Iterator<Item = &ClickHouseObservation> {
     snapshot.clickhouse_observations()
 }

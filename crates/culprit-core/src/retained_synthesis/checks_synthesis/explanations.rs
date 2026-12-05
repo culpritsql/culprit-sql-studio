@@ -7,10 +7,10 @@ pub mod mssql;
 mod mysql;
 mod postgres;
 use mssql::agent_steps;
-mod clickhouse;
 mod job_history;
 use super::incidents::resolve;
 use super::*;
+use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport, locate_error};
 use culprit_evidence::original_projection::{OriginalOwners, OriginalProjection};
 use postgres::timescale;
@@ -453,8 +453,8 @@ fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjecti
                     .and_then(EngineFact::retained_failure_context)
                     .is_some()
             }),
-            SnapshotDataset::Operational if is_clickhouse_operational_source(&source.source) => {
-                clickhouse::accepts_retained_observation(source, record)
+            SnapshotDataset::Operational => {
+                declared_meaning(source)?.is_none_or(|meaning| meaning.accepts_original(source, record))
             }
             SnapshotDataset::Mssql(dataset) => dataset.accepts_retained_observation(fact),
             _ => true,
@@ -492,9 +492,10 @@ fn original_observation_impl(
             _ => Err(locate_error!(invalid())),
         },
         SnapshotDataset::NativeFailures => native_failure_observation(original, position),
-        SnapshotDataset::Operational if is_clickhouse_operational_source(&original.source().source) => {
-            clickhouse::explain_retained_original(original, position)
-        }
+        SnapshotDataset::Operational => match declared_meaning(original.source())? {
+            Some(meaning) => Ok(meaning.explain_original(original, position)?.unwrap_or_default()),
+            None => Ok(Explanation::default()),
+        },
         _ => Ok(Explanation::default()),
     }
 }

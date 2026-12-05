@@ -82,7 +82,20 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn missing_wait_evidence(&self) -> MissingWaitEvidence;
 
-    fn operational_dashboard(&self) -> OperationalDashboard;
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ReplicaLag {
+            empty_status: crate::TileStatus::Unavailable,
+            empty_message: crate::key!("view.dashboard.replication.unreadable"),
+        }
+    }
+
+    fn native_operational_tiles(
+        &self,
+        _report: &crate::Report,
+        _profile: &super::Profile,
+    ) -> Option<(crate::Tile, crate::Tile)> {
+        None
+    }
 
     /// Fixed native counter vocabulary is source-owned, not inferred by common consumers from an engine name.
     fn performance_counters(&self) -> Option<&'static crate::telemetry::PerformanceCounterProfile> {
@@ -300,13 +313,6 @@ impl NativeEngineSpec for UnregisteredNativeSpec {
 
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::Unavailable { explanation: crate::key!("view.dashboard.waits.none"), source: None }
-    }
-
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ReplicaLag {
-            empty_status: crate::TileStatus::Unavailable,
-            empty_message: crate::key!("view.dashboard.replication.unreadable"),
-        }
     }
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {

@@ -1,6 +1,7 @@
 //! Native projections of a sealed operational capture for snapshot analysis, finding references and archive windows.
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
 use crate::{
     DerivedQuery, Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, SnapshotDraft as Snapshot, WindowTelemetry,
     telemetry::*,
@@ -36,6 +37,16 @@ pub trait OperationalProjection: Send + Sync {
         original: &dyn OriginalProjection<NativeProjection>,
         finding: &Finding,
     ) -> Result<Option<DerivedQuery>>;
+    fn accepts_original(&self, _source: &CollectionDescription, _record: &TelemetryRecord) -> bool {
+        true
+    }
+    fn explain_original(
+        &self,
+        _original: &dyn OriginalProjection<NativeProjection>,
+        _position: usize,
+    ) -> Result<Option<Explanation>> {
+        Ok(None)
+    }
     fn qualify_window(
         &self,
         _capture: &EvidenceCapture,
@@ -53,6 +64,11 @@ fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
         dataset: snapshot.dataset.qualified_name()?,
         source: SourceId::parse(&source.source)?,
     }))
+}
+
+pub(crate) fn declared_meaning(source: &CollectionDescription) -> Result<Option<&'static dyn OperationalProjection>> {
+    let Some(key) = meaning_key(source)? else { return Ok(None) };
+    clickhouse::declared(&key)
 }
 
 /// The host can register additional operational meanings. Built-ins own their exact keys.
