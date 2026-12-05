@@ -15,6 +15,9 @@ use culprit_model::{
 
 pub mod catalog;
 mod duplicate;
+pub mod filter_groups;
+pub mod filtered_scan;
+pub mod foreign_keys;
 pub mod overindexed;
 mod overlap;
 pub mod scan_heavy;

@@ -428,7 +428,7 @@ fn collect_plan_scan_candidates(
                 table = &table_name,
                 predicate = g.predicate.trim(),
                 keys = format::list(&g.keys),
-                rows = g.row_basis(s)
+                rows = g.row_basis(s.table(&g.schema, &g.table).and_then(|table| table.rows))
             )
             .replace("  ", " "),
             sql: match disabled {

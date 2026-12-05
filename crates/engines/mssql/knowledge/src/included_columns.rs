@@ -1,6 +1,6 @@
 //! A large object copied into an INCLUDE list can duplicate most of a table.
 
-use culprit_model::{catalog::ColumnInfo, format, t};
+use culprit_model::{catalog::ColumnInfo, format, i18n::Message, message};
 
 /// INCLUDE columns left out of a suggestion because they hold large objects.
 pub struct LargeIncludes {
@@ -12,17 +12,21 @@ pub struct LargeIncludes {
 impl LargeIncludes {
     /// The sentence that says what was left out of the INCLUDE list, and why.
     pub fn note(&self, schema: &str, table: &str) -> String {
+        self.message(schema, table).render()
+    }
+
+    pub fn message(&self, schema: &str, table: &str) -> Message {
         let n = self.columns.len();
         let columns = format::list(&self.columns);
         match self.apart {
-            Some(bytes) if bytes > 0.0 => t!(
+            Some(bytes) if bytes > 0.0 => message!(
                 "check.missing_index.caveat.large_apart",
                 columns = columns,
                 n = n,
                 table = format!("{schema}.{table}"),
                 size = format::bytes(bytes)
             ),
-            apart => t!(
+            apart => message!(
                 "check.missing_index.caveat.large",
                 columns = columns,
                 n = n,

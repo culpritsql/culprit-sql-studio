@@ -196,16 +196,15 @@ fn analyze_with_native_signals(
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
     use checks::{index_health, indexes, maintenance, mssql, mysql, postgres, sqlite};
-    let index = indexes::IndexEvidence::from_inputs(inputs);
     let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
     let plans = CheckEngines::Admitted(source.roster()).plans();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
-        Box::new(indexes::FilteredScanDiagnosis::bind(index)),
+        Box::new(indexes::bind_filtered(source, scan.base())),
         Box::new(indexes::bind_unused(source, scan.base())?),
         Box::new(duplicate),
-        Box::new(indexes::UnindexedFkDiagnosis::bind(index)),
+        Box::new(indexes::bind_foreign_keys(source, scan.base())?),
         Box::new(overlap),
         Box::new(over_indexed),
         Box::new(index_health::bind(source, scan.base())?),

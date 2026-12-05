@@ -7,6 +7,7 @@ pub use culprit_sqlite_portable::ID;
 pub mod catalog;
 pub mod checks;
 pub mod file;
+pub mod foreign_key_words;
 pub mod reads;
 
 fn invalid() -> culprit_model::Error {

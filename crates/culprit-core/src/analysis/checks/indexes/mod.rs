@@ -4,10 +4,9 @@ pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, Subject
 pub(crate) use culprit_model::{Capability, EngineId, Fix, Severity, Unit, format, t};
 
 pub(crate) mod diagnosis;
-pub(crate) mod wording;
-pub use diagnosis::IndexEvidence;
 mod duplicate_index;
 mod filtered_scan;
+pub(crate) mod wording;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice;
 pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice_in;
@@ -29,10 +28,10 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     use super::BuiltinCheck::{Kit, Legacy};
     [
         Legacy(&MissingIndexCheck),
-        Legacy(&FilteredScanCheck),
+        Kit(&FilteredScanCheck),
         Kit(&UnusedIndexCheck),
         Kit(&DuplicateIndexCheck),
-        Legacy(&UnindexedFkCheck),
+        Kit(&UnindexedFkCheck),
     ]
 };
 
@@ -258,10 +257,6 @@ impl<'a> NewIndexAdvice<'a> {
 
     fn write_cost(&self) -> Option<String> {
         self.write_cost.as_ref().map(IndexWriteCost::for_new_index)
-    }
-
-    fn create_role(&self, keys: &[String], include: &[String]) -> Option<crate::FixActionKind> {
-        (!self.gone && self.sql(None, keys, include).is_some()).then_some(crate::FixActionKind::CreateIndex)
     }
 
     fn word(
