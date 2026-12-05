@@ -66,6 +66,7 @@ culprit-mssql-portable = { path = "../engines/mssql/portable", default-features 
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-plans.workspace = true
+culprit-protocol.workspace = true
 culprit-cloud.workspace = true
 culprit-admission.workspace = true
 culprit-read.workspace = true
@@ -117,7 +118,6 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
-culprit-protocol.workspace = true
 culprit-check-kit.workspace = true
 culprit-model.workspace = true
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false, features = ["plan-codecs"] }
