@@ -67,7 +67,7 @@ fn ordinary_modes_conflict(requested: &str, granted: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Deserialize, MssqlObjectLockMode, Serialize, TS, object, ordinary_modes_conflict, text};
+    use super::MssqlObjectLockMode;
 
     #[test]
     fn documented_schema_and_common_mode_conflicts_are_symmetric_and_unknowns_stay_unknown() {

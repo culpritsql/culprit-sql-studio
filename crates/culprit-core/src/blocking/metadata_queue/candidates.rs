@@ -2,9 +2,9 @@
 use super::{
     ActivityFrameEvidence, ActivityKey, BTreeMap, BTreeSet, BlockingRequestState, MetadataLockContextDescription,
     MetadataLockContextReceipt, MetadataQueueCandidate, MetadataQueueCandidateActor, MetadataQueueEvidence,
-    MetadataQueueIssue, MetadataQueueStatus, MysqlMetadataLockAvailability, MysqlMetadataLockPoint,
-    MysqlMetadataLockTicket, Result, digest, invalid,
+    MetadataQueueIssue, MetadataQueueStatus, Result, digest, invalid,
 };
+use crate::blocking::{MysqlMetadataLockAvailability, MysqlMetadataLockPoint, MysqlMetadataLockTicket};
 
 pub(super) fn explain(
     frame: &ActivityFrameEvidence<'_>,

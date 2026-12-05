@@ -3,6 +3,8 @@ use super::{
     ActivityKey, BTreeSet, CollectionDescription, Deserialize, MAX_BLOCKING_LOOKUPS, ObservationBounds, Serialize, TS,
 };
 use crate::blocking::NativeBlockingOwnerContext;
+use crate::blocking::NativeRelationLockEdge;
+use culprit_protocol::{MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES};
 mod modes;
 pub use modes::MssqlObjectLockMode;
 
