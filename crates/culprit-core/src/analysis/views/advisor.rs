@@ -11,7 +11,7 @@ use crate::{
 use culprit_model::finding::SubjectKind;
 use culprit_model::{Capability, Profile, format, t};
 
-use crate::analysis::checks::identities::missing_index_finding_id;
+use crate::analysis::checks::identities::MISSING_INDEX_DECLARATION;
 use crate::analysis::index_health::overlapping_index_finding_id;
 use crate::analysis::indexes::{
     backs_foreign_key, duplicate_index_finding_id, filtered_scan_finding_id, invalid_index_finding_id, is_unused_in,
@@ -224,10 +224,23 @@ fn collect_optimizer_candidates(
         // then is left to create, filtered like it.
         let parameterized = crate::analysis::indexes::ParameterizedFilter::select(s, &c, &asking);
         // A table too small for an index to pay: the missing-index finding says there's nothing to create.
-        if parameterized.is_none() && crate::analysis::indexes::too_small_to_index(s, &c, &asking) {
+        let share = query_impact(s, &asking).map(|i| i.share);
+        if parameterized.is_none()
+            && culprit_mssql::optimizer_requests::too_small_to_index(
+                s.table(&c.schema, &c.table).and_then(|table| table.rows),
+                || {
+                    culprit_mssql::optimizer_index_check::request_severity(
+                        &c,
+                        share,
+                        |share| severity_for_statement_share(s, &asking, share),
+                        |lookups| counter_rate_per_day(s, lookups),
+                    )
+                },
+                || crate::analysis::tuning::recommended_create(s, &c.schema, &c.table, &keys).is_some(),
+            )
+        {
             continue;
         }
-        let share = query_impact(s, &asking).map(|i| i.share);
         let lookups = c.seeks + c.scans;
         let mut reason = vec![t!(
             "view.advisor.optimizer.asked",
@@ -301,7 +314,7 @@ fn collect_optimizer_candidates(
             None => {
                 // The same fix the missing-index finding gives: widen or bring back the index with these keys, or
                 // create one.
-                let fix = crate::analysis::indexes::CandidateFix::choose(s, &c, &asking, scope.engine);
+                let fix = crate::analysis::indexes::choose_candidate_fix(s, &c, &asking, scope.engine);
                 // A fix that rebuilds an existing index keeps that index's keys and adds the rest as included columns:
                 // the candidate shows what its statement builds.
                 let rebuilt = fix.fix.sql.as_ref().and(fix.widens.as_ref()).and_then(|name| {
@@ -375,7 +388,13 @@ fn collect_optimizer_candidates(
             writes_per_day: writes_per_day(s, &c.schema, &c.table),
             write_cost: cost,
             verify,
-            finding_id: scope.link(missing_index_finding_id(&table_name, &keys)),
+            finding_id: scope.link(
+                crate::FindingId::new(
+                    &MISSING_INDEX_DECLARATION.id,
+                    &culprit_check_kit::index_columns_subject_key(&table_name, &keys),
+                )
+                .ok(),
+            ),
         });
     }
 }

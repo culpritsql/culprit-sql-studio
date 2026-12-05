@@ -418,7 +418,12 @@ mod admitted_policy_tests {
     fn foreign_key_roles_and_native_notes_follow_the_admitted_engine() {
         for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::SQLITE] {
             let is_file = engine == crate::engine_ids::SQLITE;
-            let mut snapshot = crate::analysis::waits::snapshot_with(engine);
+            let fixture = if is_file {
+                include_str!("../../../../../../fixtures/sqlite-demo.json")
+            } else {
+                include_str!("../../../../../../fixtures/postgres-demo.json")
+            };
+            let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
             let mut key = snapshot.foreign_keys[0].clone();
             key.columns = vec!["synthetic_child_key".into()];
             snapshot.foreign_keys = vec![key.clone()];

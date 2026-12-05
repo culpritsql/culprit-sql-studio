@@ -25,9 +25,9 @@ pub use unused_index::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::{Kit, Legacy};
+    use super::BuiltinCheck::Kit;
     [
-        Legacy(&MissingIndexCheck),
+        Kit(&MissingIndexCheck),
         Kit(&FilteredScanCheck),
         Kit(&UnusedIndexCheck),
         Kit(&DuplicateIndexCheck),
@@ -35,7 +35,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     ]
 };
 
-pub(crate) const MAX_INCLUDE: usize = 6;
+pub(crate) use culprit_mssql::optimizer_index_check::MAX_INCLUDE;
 
 pub(crate) use crate::engines::ExistingIndexAdvice as Widening;
 

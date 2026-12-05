@@ -308,10 +308,14 @@ pub fn severity_score(severity: Severity) -> f64 {
     }
 }
 
+pub fn share_score(share: f64) -> f64 {
+    share.clamp(0.0, 1.0).sqrt() * 100.0
+}
+
 fn score(basis: ScoreBasis, severity: Severity) -> Result<f64> {
     let score = match basis {
         ScoreBasis::Severity => severity_score(severity),
-        ScoreBasis::DatabaseTimeShare(share) if share.is_finite() => share.clamp(0.0, 1.0).sqrt() * 100.0,
+        ScoreBasis::DatabaseTimeShare(share) if share.is_finite() => share_score(share),
         ScoreBasis::Explicit(score) if score.is_finite() => score,
         _ => return Err(EngineRefusal::InvalidSource.into()),
     };

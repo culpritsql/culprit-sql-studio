@@ -212,6 +212,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::tuning::query_family::prepare_query_families(snapshot, access, plans, inputs.base())),
     ];
     result.extend(checks::posture::portable(snapshot, access, plans, inputs.base()));
+    result.extend(crate::native_spec(source.engine()).optimizer_checks(source, scan.base())?);
     use crate::engine_ids;
     let owner = source.engine().id();
     if owner == engine_ids::MSSQL {
@@ -236,9 +237,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
             mssql::lock_escalations::LockEscalationsCheck,
             mssql::last_page_insert::LastPageInsertCheck,
         );
-        if let Some(checks) = mssql::query_store_checks(source, scan.base())? {
-            result.extend(checks);
-        }
     } else if owner == engine_ids::POSTGRES {
         result.extend([
             Box::new(postgres::dead_rows::DeadRowsDiagnosis::from_snapshot(snapshot, access)?) as Box<dyn Check + 'a>,

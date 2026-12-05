@@ -19,44 +19,22 @@ pub(crate) struct ParameterizedFilter<'a> {
     pub(crate) missing_range: Vec<String>,
 }
 
-/// What a request still needs once its queries write the filter as a literal.
-pub(crate) enum Remainder {
-    /// The index serves it all.
-    Nothing,
-    /// The index with these columns included: it has the keys, and reads them from the table for each row it finds.
-    Include(Vec<String>),
-    /// An index on these keys and included columns, filtered like the existing one: it has no key for the range.
-    Index { keys: Vec<String>, include: Vec<String> },
-}
+pub(crate) use culprit_mssql::optimizer_index_check::Remainder;
 
 impl ParameterizedFilter<'_> {
     pub(crate) fn columns(&self) -> Vec<String> {
         self.conditions.iter().map(|(column, _)| column.clone()).collect()
     }
 
-    /// The filter as people write it: "is_deleted = 0".
-    pub(crate) fn literals(&self) -> String {
-        format::list(&self.conditions.iter().map(|(column, value)| format!("{column} = {value}")).collect::<Vec<_>>())
-    }
-
-    /// What's left of the request once the queries use the literal, given the columns it should include (`include`,
-    /// already trimmed of large and surplus ones).
     pub(crate) fn remainder(&self, include: &[String]) -> Remainder {
-        let filtered = |c: &String| self.conditions.iter().any(|(column, _)| column.eq_ignore_ascii_case(c));
-        if !self.missing_range.is_empty() {
-            let include = include
-                .iter()
-                .filter(|c| !filtered(c) && !self.keys.iter().any(|k| k.eq_ignore_ascii_case(c)))
-                .cloned()
-                .collect();
-            return Remainder::Index { keys: self.keys.clone(), include };
-        }
-        let has = |c: &String| {
-            self.index.key_names().iter().any(|k| k.eq_ignore_ascii_case(c))
-                || self.index.include.iter().any(|i| i.eq_ignore_ascii_case(c))
-        };
-        let missing: Vec<String> = include.iter().filter(|c| !filtered(c) && !has(c)).cloned().collect();
-        if missing.is_empty() { Remainder::Nothing } else { Remainder::Include(missing) }
+        culprit_mssql::optimizer_index_check::remaining_columns(
+            &self.conditions,
+            &self.keys,
+            &self.missing_range,
+            self.index.key_names().as_slice(),
+            &self.index.include,
+            include,
+        )
     }
 
     /// The DDL for [`Self::remainder`], and the index it rebuilds rather than adds; `None` when nothing is left. The
@@ -125,175 +103,4 @@ impl<'a> ParameterizedFilter<'a> {
 /// Whether `text` compares `table`'s `column` to a parameter: `[column] = @p`, `t.column = @p` or `@p = column`.
 pub(crate) fn compares_to_parameter(text: &str, table: &str, column: &str) -> bool {
     compared_to(text, table, column, |value| value.starts_with('@') && value.len() > 1)
-}
-
-/// A request an existing filtered index would serve if its queries wrote the filter's literal instead of passing a
-/// parameter, and what its finding concludes: the fix is the literal, and only what the index can't do after it (a
-/// range, included columns) is left.
-pub struct LiteralFilter<'s> {
-    access: EngineAccess,
-    c: Candidate,
-    linked: Vec<&'s QueryStat>,
-    miss: ParameterizedFilter<'s>,
-    /// The included columns left out because they hold large objects.
-    large: Option<LargeIncludes>,
-    remainder: Remainder,
-    severity: Severity,
-    score: f64,
-    confidence: Confidence,
-}
-
-pub(super) fn literal_filter<'s>(
-    snapshot: &Snapshot,
-    access: EngineAccess,
-    c: Candidate,
-    linked: Vec<&'s QueryStat>,
-    miss: ParameterizedFilter<'s>,
-) -> LiteralFilter<'s> {
-    let mut include = c.include.clone();
-    let large = large_includes_in(snapshot, access.id(), &c.schema, &c.table, &mut include);
-    if include.len() > MAX_INCLUDE {
-        include.clear();
-    }
-    let remainder = miss.remainder(&include);
-    LiteralFilter {
-        access,
-        // Whether the rest is worth an index of its own is only known once the queries use the one there is.
-        confidence: if matches!(remainder, Remainder::Index { .. }) { Confidence::Low } else { Confidence::Medium },
-        score: (4.0 * (c.weight + 1.0).log10()).clamp(2.0, 20.0),
-        severity: Severity::Low,
-        c,
-        linked,
-        miss,
-        large,
-        remainder,
-    }
-}
-
-fn literal_metrics(l: &LiteralFilter<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
-    vec![
-        kit::metric(crate::key!("check.missing_index.metric.lookups"), l.c.seeks + l.c.scans, Unit::Count),
-        kit::metric(crate::key!("check.missing_index.metric.improvement"), l.c.impact_pct / 100.0, Unit::Ratio),
-    ]
-}
-
-fn literal_decision(l: &LiteralFilter<'_>) -> Decision<()> {
-    let c = &l.c;
-    let table = format!("{}.{}", c.schema, c.table);
-    let keys = c.keys();
-    let mut d = kit::decision((), super::index_columns_subject_key(&table, &keys), SubjectKind::Table, table);
-    d.facts.workload_dependency = Some(crate::WorkloadDependency::CurrentStatements);
-    d.facts.index_keys = keys;
-    d.facts.focuses_plan_view = true;
-    d.evidence.impact.score = ScoreBasis::Explicit(l.score);
-    d.evidence.metrics = literal_metrics(l);
-    d.evidence.queries = query_refs(&l.linked);
-    d
-}
-
-pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) -> Finding {
-    let sql = l.miss.remainder_sql_in(snapshot, &l.remainder, l.access).map(|(sql, _)| sql);
-    let write_cost = if !matches!(l.remainder, Remainder::Nothing) && sql.is_some() {
-        index_write_cost(snapshot, l.access, &l.c.schema, &l.c.table)
-    } else {
-        None
-    };
-    let counted = kit::CounterPeriod::from_snapshot(snapshot, l.access);
-    let verdict = kit::verdict(Category::Indexes, l.severity, l.confidence);
-    kit::legacy(&DECLARATION, literal_decision(&l), verdict, literal_words(&l, counted, sql, write_cost.as_ref()))
-}
-
-fn literal_words(
-    l: &LiteralFilter<'_>,
-    counted: kit::CounterPeriod,
-    sql: Option<String>,
-    write_cost: Option<&IndexWriteCost>,
-) -> Words {
-    let (c, linked, miss) = (&l.c, &l.linked, &l.miss);
-    let mut f = Words { metric_labels: kit::metric_labels(&literal_metrics(l)), ..Words::default() };
-    let index = miss.index;
-    let columns = format::list(&miss.columns());
-    let literals = miss.literals();
-    let lookups = c.seeks + c.scans;
-    let n = linked.len().to_string();
-    let index_keys: Vec<String> = index.key_names().iter().map(|k| k.to_string()).collect();
-    let equality = &miss.keys[..miss.keys.len() - miss.missing_range.len()];
-    let partial = !matches!(l.remainder, Remainder::Nothing);
-    if let Some(large) = &l.large {
-        f.caveats.push(large.note(&c.schema, &c.table));
-    }
-
-    f.title =
-        t!("check.missing_index.title.literal", n = &n, table = &c.table, columns = &columns, index = &index.name);
-    let table = format!("{}.{}", c.schema, c.table);
-    let asked = if miss.missing_range.is_empty() {
-        t!(
-            "check.missing_index.summary.literal_serves",
-            table = &table,
-            keys = format::list(&c.keys()),
-            lookups = format::count(lookups),
-            since = counted.say(),
-            index = &index.name,
-            index_keys = format::list(&index_keys),
-            literals = &literals
-        )
-    } else {
-        t!(
-            "check.missing_index.summary.literal_finds",
-            table = &table,
-            keys = format::list(&c.keys()),
-            lookups = format::count(lookups),
-            since = counted.say(),
-            index = &index.name,
-            index_keys = format::list(&index_keys),
-            literals = &literals,
-            equality = format::list(equality),
-            range = format::list(&miss.missing_range)
-        )
-    };
-    f.summary = [asked, t!("check.missing_index.summary.literal_filtered", n = &n, columns = &columns)].join(" ");
-    f.impact_label = t!("check.missing_index.impact.lookups", lookups = format::count(lookups));
-    let (summary, sql) = match (&l.remainder, sql) {
-        (Remainder::Index { include, .. }, Some(sql)) => {
-            let replaces = index_keys.len() == equality.len()
-                && !index.is_unique
-                && !index.is_primary_key
-                && index.include.iter().all(|i| include.iter().any(|c| c.eq_ignore_ascii_case(i)));
-            let mut summary = vec![t!(
-                "check.missing_index.fix.literal_index",
-                literals = &literals,
-                n = &n,
-                index = &index.name,
-                equality = format::list(equality),
-                range = format::list(&miss.missing_range),
-                columns = &columns
-            )];
-            if replaces {
-                summary.push(t!("check.missing_index.fix.literal_replaces", index = &index.name));
-            }
-            (summary.join(" "), Some(sql))
-        }
-        (Remainder::Include(missing), Some(sql)) => (
-            t!(
-                "check.missing_index.fix.literal_include",
-                literals = &literals,
-                n = &n,
-                index = &index.name,
-                missing = format::list(missing),
-                missing_n = missing.len()
-            ),
-            Some(sql),
-        ),
-        _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = &n, index = &index.name), None),
-    };
-    // The write cost of "this index" only beside the SQL that creates it.
-    let cost = write_cost.map(|cost| cost.word(&t!("common.write_cost.this_index")));
-    f.fix = Some(Fix { summary, sql, cost });
-    f.verify = vec![if partial {
-        t!("check.missing_index.verify.literal_partial", index = &index.name)
-    } else {
-        t!("check.missing_index.verify.literal", index = &index.name)
-    }];
-    f.caveats.push(t!("check.missing_index.caveat.literal_values", n = &n, columns = &columns, index = &index.name));
-    f
 }

@@ -28,6 +28,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let engines = CheckEngines::Admitted(&roster);
         let ids = [
+            "missing-index",
             "filtered-scan",
             "unused-index",
             "duplicate-index",
@@ -76,23 +77,42 @@ mod tests {
             };
             let live = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &slots).unwrap();
             assert_eq!(select(&live), select(&replay(snapshot.clone())));
+            let optimizer_requests = live.findings.iter().filter(|finding| finding.check == "missing-index");
+            let optimizer_requests = optimizer_requests.collect::<Vec<_>>();
+            if owner.id() == crate::engine_ids::MSSQL {
+                assert!(!optimizer_requests.is_empty());
+                assert!(optimizer_requests.iter().all(|finding| {
+                    finding.facts.index_advice == Some(crate::IndexAdviceRole::Add)
+                        && finding.facts.refine_role == Some(crate::FindingRole::MissingIndex)
+                }));
+            } else {
+                assert!(optimizer_requests.is_empty());
+            }
 
-            let mut denied = snapshot;
-            denied.sources.retain(|source| source.source != crate::source_id::INDEXES);
-            denied.sources.push(crate::SourceOutcome {
-                source: crate::source_id::INDEXES.into(),
-                state: SourceState::Unavailable,
-                reason: None,
-            });
-            assert_eq!(denied.sources.last().unwrap().state, SourceState::Unavailable);
-            let live = pipeline.run_with_contributions(denied.clone(), &roster, owner, &slots).unwrap();
-            let retained = replay(denied);
-            for report in [&live, &retained] {
-                assert!(!report.findings.iter().any(|finding| ids[..ids.len() - 1].contains(&finding.check.as_str())));
-                assert_eq!(
-                    report.assessments.iter().find(|assessment| assessment.check == "duplicate-index").unwrap().status,
-                    CheckStatus::Unavailable
-                );
+            for state in [SourceState::Unavailable, SourceState::Partial] {
+                let mut incomplete = snapshot.clone();
+                incomplete.sources.retain(|source| source.source != crate::source_id::INDEXES);
+                incomplete.sources.push(crate::SourceOutcome {
+                    source: crate::source_id::INDEXES.into(),
+                    state,
+                    reason: None,
+                });
+                let live = pipeline.run_with_contributions(incomplete.clone(), &roster, owner, &slots).unwrap();
+                let retained = replay(incomplete);
+                for report in [&live, &retained] {
+                    assert!(
+                        !report.findings.iter().any(|finding| ids[..ids.len() - 1].contains(&finding.check.as_str()))
+                    );
+                    assert_eq!(
+                        report
+                            .assessments
+                            .iter()
+                            .find(|assessment| assessment.check == "duplicate-index")
+                            .unwrap()
+                            .status,
+                        CheckStatus::Unavailable
+                    );
+                }
             }
         }
     }
@@ -117,8 +137,9 @@ mod tests {
         let unused = indexes::bind_unused(resolved, inputs.base()).unwrap();
         let foreign_key = indexes::bind_foreign_keys(resolved, inputs.base()).unwrap();
         let scans = index_health::bind(resolved, inputs.base()).unwrap();
-        let catalog: [&dyn kit::Check; 7] =
-            [&duplicate, &overlap, &over_indexed, &scans, &unused, &filtered, &foreign_key];
+        let missing = crate::analysis::checks::mssql::missing_index::bind(resolved, inputs.base());
+        let catalog: [&dyn kit::Check; 8] =
+            [&duplicate, &overlap, &over_indexed, &scans, &unused, &filtered, &foreign_key, &missing];
         for check in catalog {
             assert!(check.run(&another).is_err(), "catalog facts belong to the exact scan");
             let expected = run_registered(check.declaration().id.as_str(), &snapshot, access, plans);

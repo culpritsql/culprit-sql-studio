@@ -109,6 +109,15 @@ pub trait NativeEngineSpec: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Optimizer diagnoses supplied by the owner of the prepared scan.
+    fn optimizer_checks<'a>(
+        &self,
+        _source: crate::ResolvedSnapshot<'a>,
+        _base: &'a crate::SnapshotBase,
+    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        Ok(Vec::new())
+    }
+
     fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
         None
     }

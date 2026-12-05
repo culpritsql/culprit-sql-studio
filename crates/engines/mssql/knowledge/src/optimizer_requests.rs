@@ -95,7 +95,7 @@ pub fn merge_candidates<'a>(requests: impl IntoIterator<Item = &'a MissingIndex>
     merged
 }
 
-fn lower_set(columns: &[String]) -> BTreeSet<String> {
+pub(super) fn lower_set(columns: &[String]) -> BTreeSet<String> {
     columns.iter().map(|column| column.to_ascii_lowercase()).collect()
 }
 
