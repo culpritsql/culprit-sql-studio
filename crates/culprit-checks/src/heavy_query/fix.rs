@@ -399,7 +399,7 @@ fn runs_changing_nothing(q: &QueryStat) -> Option<(f64, bool)> {
 /// (and how many runs change none), and the log it writes where the engine counts it. "Each run inserts 0.25 rows on
 /// average (75% of its runs insert nothing) and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote: 6.7 KB
 /// and 2.7 full-page images (…) for each row it inserts."
-pub(super) fn write_cost(cx: &Context<'_>, q: &QueryStat, proof: &QueryProof) -> String {
+pub fn write_cost(cx: &Context<'_>, q: &QueryStat, proof: &QueryProof) -> String {
     // A statement that stopped running is told in the past.
     let tense = if is_stopped(cx, q) { "past" } else { "present" };
     let verb = WriteVerb::of(q, proof.verb).select();

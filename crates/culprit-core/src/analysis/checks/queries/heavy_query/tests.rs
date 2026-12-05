@@ -2080,30 +2080,14 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     let q = s.queries().iter().find(|q| q.id == INSERT_ID).expect("query");
     out.push((
         "write-cost/log-only",
-        format!(
-            "summary: {}",
-            write_cost(&s, q, {
-                let engine_id = s.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                owner.spec()
-            })
-        ),
+        format!("summary: {}", with_context(&s, q, |cx, _, _, q, proof| portable::write_cost(cx, q, &proof))),
     ));
     let mut s = heavy_insert("INSERT INTO products (sku, name) VALUES ($1, $2)", None);
     query_mut(&mut s, INSERT_ID).costs = None;
     let q = s.queries().iter().find(|q| q.id == INSERT_ID).expect("query");
     out.push((
         "write-cost/nothing-counted",
-        format!(
-            "summary: {}",
-            write_cost(&s, q, {
-                let engine_id = s.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                owner.spec()
-            })
-        ),
+        format!("summary: {}", with_context(&s, q, |cx, _, _, q, proof| portable::write_cost(cx, q, &proof))),
     ));
     // The pool's statements.
     for (name, engine, text) in [

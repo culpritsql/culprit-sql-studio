@@ -36,7 +36,7 @@ mod rewrite;
 mod shape;
 mod shared;
 
-pub use fix::{KindAdvice, Remedy, RunsLever, ScanStep, measure_fix, operator_fix, session_fix};
+pub use fix::{KindAdvice, Remedy, RunsLever, ScanStep, measure_fix, operator_fix, session_fix, write_cost};
 pub use idle::{DominantWait, ExaminedWait, Idle, IdleKind, WaitOn, WaitWords, dominant_wait, idle_time};
 pub use rewrite::{Catalog, Narrowing, late_filter_rewrite, narrowed_later_fix, or_across_tables};
 pub use shape::{StatementKind, rows_labels, squeeze, statement_kind};
