@@ -94,7 +94,7 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
     let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
     report.change_capture = culprit_core::ChangeCaptureReports { cdc: Some(vec![]), change_feed: None };
     let mut response = json!({});
-    attach(&mut response, &report);
+    super::super::write_prepared(&mut response, &report.operational);
     assert_eq!(response, json!({"change_capture":{"cdc":[]}}));
     assert!(response.get("cdc").is_none() && response.get("change_feed").is_none());
     assert!(response["change_capture"].get("change_feed").is_none());

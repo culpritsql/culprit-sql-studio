@@ -78,7 +78,7 @@ fn local_overhead_uses_the_shared_safe_json_and_human_formatter_without_exportin
     };
     let report = culprit_core::analysis::source_overhead::explain(&evidence).unwrap();
     let json = encode(&report).unwrap().to_string();
-    let text = crate::output::observations::source_overhead(&report);
+    let text = culprit_workspace::presentation::native::source_overhead(&report);
     for output in [&json, &text] {
         assert!(output.contains("9007199254740993"));
         assert!(output.contains("18446744073709551615"));

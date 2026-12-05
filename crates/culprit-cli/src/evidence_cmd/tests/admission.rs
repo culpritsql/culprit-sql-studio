@@ -5,6 +5,7 @@ use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_core::{Roster, telemetry::*};
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_workspace::presentation::native;
 use culprit_workspace::{
     credentials::CredentialProfile,
     evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider},
@@ -197,12 +198,12 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
             if mode == "wait-counters" {
                 let analysis = culprit_workspace::collected_resources::wait_counters(&capture).unwrap();
                 assert!(!analysis.report.entries.is_empty());
-                saved.emit(&analysis, || observations::wait_counters(&analysis.report)).unwrap();
+                saved.emit(&analysis, || native::wait_counters(&analysis.report)).unwrap();
             } else {
                 let analysis =
                     culprit_workspace::collected_resources::cached_plans_in(&capture, full.roster()).unwrap();
                 assert!(analysis.report.entries.is_empty());
-                saved.emit(&analysis, || observations::cached_plans(&analysis.report)).unwrap();
+                saved.emit(&analysis, || native::cached_plans(&analysis.report)).unwrap();
             }
             assert_eq!(output, expected);
         }
@@ -639,7 +640,7 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
             let mut saved = EvidenceOutput { format, limit: bounded_output::DEFAULT_JSON_BYTES, writer: &mut expected };
             if mode == "native-failures" {
                 let report = culprit_workspace::collected_resources::native_failures(&original).unwrap();
-                saved.emit(&report, || observations::retained(&report.report)).unwrap();
+                saved.emit(&report, || native::retained(&report.report)).unwrap();
             } else {
                 let report = culprit_workspace::collected_resources::compilation_in(
                     &original,
@@ -648,7 +649,7 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
                     &culprit_portable_roster::builtin_roster(),
                 )
                 .unwrap();
-                saved.emit(&report, || observations::collected_compilation(&report)).unwrap();
+                saved.emit(&report, || native::collected_compilation(&report)).unwrap();
             }
             assert_eq!(output, expected);
         }
@@ -724,7 +725,7 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
             rendered.unwrap();
             let mut saved = Vec::new();
             EvidenceOutput { format, limit: common.max_output_bytes, writer: &mut saved }
-                .emit(&expected, || observations::maintenance_blocking(&expected.report))
+                .emit(&expected, || native::maintenance_blocking(&expected.report))
                 .unwrap();
             assert_eq!(output, saved);
         }

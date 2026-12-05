@@ -1,13 +1,8 @@
 //! One bounded canonical projection serves the current report and authenticated local-original route.
-use culprit_core::{IndexConfigurationReport, Report};
+use culprit_core::IndexConfigurationReport;
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 3;
 const PARTITION_LIMIT: usize = 8;
-pub(super) fn attach(value: &mut Value, report: &Report) {
-    if !report.index_configuration.is_empty() {
-        value["index_configuration"] = json!(report.index_configuration.iter().map(self::value).collect::<Vec<_>>());
-    }
-}
 pub fn value(report: &IndexConfigurationReport) -> Value {
     json!({
         "dataset":report.dataset,"historical_context":report.context.is_some(),

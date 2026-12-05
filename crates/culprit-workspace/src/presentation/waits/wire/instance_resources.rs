@@ -7,9 +7,6 @@ const NATIVE_TEXT_LIMIT: usize = 512;
 const LIMITATION_LIMIT: usize = 8;
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    if let Some(originals) = &report.numa_nodes {
-        response["numa_nodes"] = json!(originals.iter().map(value).collect::<Vec<_>>());
-    }
     match crate::presentation::waits::instance_resources(report) {
         Ok(Some(view)) => response["instance_resources"] = value(view),
         Ok(None) => {}

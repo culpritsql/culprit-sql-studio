@@ -81,7 +81,7 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
         telemetry: None,
     };
     culprit_core::prepare_window_report_for_reader(&mut report);
-    let human = observations::window(&report).unwrap();
+    let human = native::window(&report).unwrap();
     for reason in [
         t!("window.reader.no_answers"),
         t!("window.reader.more"),
@@ -152,7 +152,7 @@ fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
         }),
         incidents,
     };
-    let text = observations::window(&report).unwrap();
+    let text = native::window(&report).unwrap();
     assert!(text.contains(&t!("view.jobs.title")));
     assert!(text.contains(&canonical_time(&observed.observed_from).unwrap()));
     assert!(text.contains(&canonical_time(&observed.observed_until).unwrap()));

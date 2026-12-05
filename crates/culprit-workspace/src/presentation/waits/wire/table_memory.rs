@@ -15,8 +15,3 @@ pub fn value(report: &TableMemoryReport) -> Value {
         "original_read_bounds":original.map(|original|json!({"from":original.context.observed_from,"until":original.context.observed_until})),
         "native_availability":original.map(|original|json!({"observed_at":original.metadata.observed_at,"memory_optimized":original.metadata.memory_optimized,"xtp_supported":original.metadata.xtp_supported,"dmv_permission":original.metadata.dmv_permission,"metadata_visible":original.metadata.metadata_visible,"layout_available":original.metadata.layout_available}))})
 }
-pub(super) fn attach(response: &mut Value, report: &culprit_core::Report) {
-    if let Some(reports) = &report.table_memory {
-        response["table_memory"] = json!(reports.iter().map(value).collect::<Vec<_>>());
-    }
-}

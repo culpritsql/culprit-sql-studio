@@ -312,7 +312,7 @@ impl Out {
             println!("{} {}  {}", bar(pct, 24), format::percent(pct), self.paint(DIM, basis));
         }
         if let Some(report) = &progress.current_work_report {
-            println!("{}", super::observations::current_request_work(report));
+            println!("{}", culprit_workspace::presentation::native::current_request_work(report));
         }
         let Some(plan) = &progress.plan else {
             if let Some(note) = &progress.note {

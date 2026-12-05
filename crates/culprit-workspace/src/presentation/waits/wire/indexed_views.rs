@@ -1,13 +1,8 @@
 //! Original/current views share one bounded canonical projection; no selected table is inferred from names.
-use culprit_core::{IndexedViewsReport, Report};
+use culprit_core::IndexedViewsReport;
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 3;
 const COLUMN_LIMIT: usize = 8;
-pub(super) fn attach(output: &mut Value, report: &Report) {
-    if !report.indexed_views.is_empty() {
-        output["indexed_views"] = json!(report.indexed_views.iter().map(value).collect::<Vec<_>>());
-    }
-}
 pub fn value(report: &IndexedViewsReport) -> Value {
     json!({"title":report.title,"summary":report.summary,"qualification":report.qualification,
         "historical_context":report.context.is_some(),"read_bounds":report.context.as_ref().map(|context|json!({"from":context.observed_from,"until":context.observed_until})),

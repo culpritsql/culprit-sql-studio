@@ -1,7 +1,7 @@
 //! One resource/window request reads published answers or explicitly requested compatible workload, source-free.
 use crate::{
     bounded_output,
-    output::{Format, Out, observations},
+    output::{Format, Out},
 };
 use clap::Args;
 use culprit_core::{
@@ -10,6 +10,7 @@ use culprit_core::{
 };
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::evidence::{EvidenceConfig, IncidentRequest, NamedWindowQuery};
+use culprit_workspace::presentation::native;
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]
@@ -80,7 +81,7 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
         let bytes = if out.format() == Format::Json {
             bounded_output::json(&report, args.max_output_bytes)?
         } else {
-            let text = observations::artifacts(&report);
+            let text = native::artifacts(&report);
             if text.len() > args.max_output_bytes {
                 return Err(DeliveryProblem::Capacity.error());
             }
@@ -100,7 +101,7 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
     let bytes = if out.format() == Format::Json {
         bounded_output::json(&result, args.max_output_bytes)?
     } else {
-        let text = observations::window(&result)?;
+        let text = native::window(&result)?;
         if text.len() > args.max_output_bytes {
             return Err(DeliveryProblem::Capacity.error());
         }

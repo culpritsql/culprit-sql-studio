@@ -56,7 +56,7 @@ pub(crate) async fn run(command: OutboxCommand, out: &Out, roster: std::sync::Ar
                 culprit_workspace::inspect_source_overhead(&directory, &observation).await?.ok_or_else(|| {
                     culprit_core::Error::new(culprit_core::ErrorCode::NotFound, t!("outbox.cli.overhead_pending"))
                 })?;
-            (encode(&report)?, crate::output::observations::source_overhead(&report))
+            (encode(&report)?, culprit_workspace::presentation::native::source_overhead(&report))
         }
         OutboxCommand::Init { directory, max_bytes, max_captures } => {
             let outbox = Outbox::create(roster, &directory, OutboxLimits { max_bytes, max_captures })?;
