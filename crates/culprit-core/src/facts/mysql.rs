@@ -114,7 +114,7 @@ impl MysqlFact {
     pub(crate) fn redact_sample(&mut self) {
         match self {
             Self::MysqlErrorLog(obs) => obs.redact(),
-            Self::CurrentRequestWork(obs) => obs.redact(),
+            Self::CurrentRequestWork(obs) => obs.redact(crate::engines::native_policy::mysql().grammar()),
             _ => {}
         }
     }
@@ -148,7 +148,7 @@ impl MysqlFact {
     ) -> Result<Self> {
         match self {
             Self::MysqlEventsScope { .. } => {
-                let snapshot = MysqlEventsSnapshot::from_source(source, observations)?;
+                let snapshot = reopen_mysql_events(source, observations)?;
                 if !snapshot.is_valid_read(read_complete) {
                     return Err(CollectionStop::InvalidPage.error());
                 }
@@ -315,7 +315,7 @@ impl MysqlFact {
 
     pub(crate) fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
         match self {
-            Self::MysqlEventsScope { metadata } => metadata.matches_snapshot(snapshot),
+            Self::MysqlEventsScope { metadata } => event_metadata_matches_snapshot(metadata, snapshot),
             Self::GroupReplicationScope { metadata } => {
                 group_replication_header_is_valid(snapshot) && metadata.is_valid()
             }
@@ -341,7 +341,7 @@ impl MysqlFact {
         snapshot: &StateSnapshotDescription,
     ) -> bool {
         match self {
-            Self::MysqlEventsScope { metadata } => metadata.matches_source(source, snapshot),
+            Self::MysqlEventsScope { metadata } => event_metadata_matches_source(metadata, source, snapshot),
             Self::GroupReplicationScope { .. } => {
                 group_replication_context(source).is_ok() && source.is_partition_qualified()
             }
@@ -364,7 +364,7 @@ impl MysqlFact {
         match self {
             Self::MysqlEventsScope { metadata } => {
                 *dataset == SnapshotDataset::Jobs
-                    && metadata.matches_source(source, snapshot)
+                    && event_metadata_matches_source(metadata, source, snapshot)
                     && snapshot.records <= request.budget.max_snapshot_rows
             }
             Self::GroupReplicationScope { .. } | Self::GaleraScope { .. } => {
@@ -502,7 +502,7 @@ impl MysqlFact {
 
     pub(crate) fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::CurrentRequestWork(point) => point.fits_source_scope(source),
+            Self::CurrentRequestWork(point) => mysql_request_work_fits_source(point, source),
             _ => false,
         }
     }
@@ -515,7 +515,8 @@ impl MysqlFact {
     ) -> bool {
         match self {
             Self::CurrentRequestWork(point) => {
-                profile == CurrentRequestWorkProfile::MysqlStatementEvent && point.matches_result(context, result)
+                profile == CurrentRequestWorkProfile::MysqlStatementEvent
+                    && mysql_request_work_matches_result(point, context, result)
             }
             _ => false,
         }

@@ -61,7 +61,7 @@ impl NativeLockEvidence {
     }
     pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::MysqlMetadata(point) => point.accepts_source(source),
+            Self::MysqlMetadata(point) => mysql::accepts_source(point, source),
             Self::MssqlObject(point) => point.accepts_source(source),
             Self::MssqlBlockingSession(point) => point.accepts_source(source),
             Self::Postgres(point) => point.accepts_source(source),

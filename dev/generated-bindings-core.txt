@@ -129,7 +129,7 @@ MappedPageTarget.ts MeasurementValue.ts MemoryClerkEntry.ts
 MemoryClerkField.ts MemoryClerkReport.ts
 MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
 MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts
-Message.ts MessageValue.ts MetadataLockContextAnswer.ts MetadataLockContextDescription.ts
+Message.ts MessageValue.ts MetadataLockContextAnswer.ts
 MetadataQueueAffected.ts MetadataQueueCandidate.ts MetadataQueueCandidateActor.ts MetadataQueueCascade.ts
 MetadataQueueEvidence.ts MetadataQueueExplanation.ts MetadataQueueHolder.ts MetadataQueueIssue.ts
 MetadataQueueReport.ts MetadataQueueResource.ts MetadataQueueStatus.ts MssqlAgentAccess.ts
@@ -177,14 +177,12 @@ MssqlStoredTempdbDataLimits.ts MssqlTableExt.ts MssqlTableFullText.ts MssqlTable
 MssqlTableMemoryMetadata.ts MssqlTableSizeSource.ts MssqlTableSnapshot.ts MssqlTableStorageConfiguration.ts
 MssqlTableTemporalConfiguration.ts MssqlVersionCleanupSweep.ts MssqlWorkerBinding.ts MssqlWorkerRequest.ts
 MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts MssqlWorkloadGroupTempdbObservation.ts
-MysqlAnswer.ts MysqlCaptureAnalysis.ts MysqlConnectionRefusalInterval.ts MysqlCurrentRequestWork.ts
-MysqlCurrentRequestWorkObservation.ts MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
-
-MysqlEventsMetadata.ts MysqlEventsSnapshot.ts MysqlFact.ts
-MysqlMetadataLockAvailability.ts MysqlMetadataLockOrigin.ts MysqlMetadataLockPoint.ts
-MysqlMetadataLockResource.ts MysqlMetadataLockTicket.ts MysqlMetadataTransactionEvent.ts MysqlPrerequisite.ts
-MysqlQuestion.ts MysqlSessionContext.ts MysqlStageEvent.ts MysqlStageObservation.ts
-MysqlStageUnavailable.ts MysqlStatusReading.ts NamedRule.ts NativeBlockingOwnerContext.ts
+MysqlAnswer.ts MysqlCaptureAnalysis.ts
+MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
+MysqlFact.ts
+MysqlPrerequisite.ts
+MysqlQuestion.ts
+NamedRule.ts NativeBlockingOwnerContext.ts
 NativeCatalogCounters.ts NativeCatalogDefinition.ts NativeCounterRatio.ts NativeCounterSample.ts
 NativeCounterSet.ts NativeDefinitionReference.ts NativeForcedPlan.ts NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts NativeMeasurementKey.ts NativeQueryHint.ts
@@ -273,7 +271,7 @@ SaveWarehouseConnection.ts SchedulerEntry.ts SchedulerField.ts SchedulerFieldAva
 SchedulerUnqualifiedValue.ts Session.ts SessionActionOutcome.ts SessionActionRequest.ts
 SessionActionRoute.ts SessionActionTarget.ts SessionCensusClientGroup.ts SessionCensusClientGroups.ts
 SessionCensusEntry.ts SessionCensusField.ts SessionCensusRecentClients.ts SessionCensusReport.ts
-SessionClientDatabase.ts SessionClientGroupKey.ts SessionLifecycle.ts
+SessionClientDatabase.ts SessionClientGroupKey.ts
 SessionNativeContext.ts SessionProgressContext.ts
 SessionResourceUsage.ts SessionStatementContext.ts SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts

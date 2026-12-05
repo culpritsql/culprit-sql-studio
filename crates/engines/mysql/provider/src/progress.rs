@@ -371,8 +371,10 @@ async fn capture_from<R: QueryRead>(
     if !complete {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
-    let observations =
-        point.iter().map(|point| point.observation.clone().into_observation(SOURCE)).collect::<Result<Vec<_>>>()?;
+    let observations = point
+        .iter()
+        .map(|point| bind_mysql_request_work(point.observation.clone(), SOURCE))
+        .collect::<Result<Vec<_>>>()?;
     let snapshot = CurrentRequestWorkSnapshot {
         profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: SOURCE.into(),
@@ -432,7 +434,7 @@ fn validate_selector(focus: &ActivityRequestFocus) -> Result<()> {
             .request
             .as_ref()
             .and_then(|request| {
-                culprit_core::engines::mysql_activity_statement_identity(&focus.original.key.session, request)
+                culprit_mysql_knowledge::activity::activity_statement_identity(&focus.original.key.session, request)
             })
             .as_ref()
             != Some(&focus.statement_identity)

@@ -33,7 +33,8 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
         transaction: None,
     };
     let statement_identity =
-        crate::engines::mysql_activity_statement_identity(&actor.session, actor.request.as_ref().unwrap()).unwrap();
+        culprit_mysql_knowledge::activity::activity_statement_identity(&actor.session, actor.request.as_ref().unwrap())
+            .unwrap();
     let obs = MysqlCurrentRequestWorkObservation {
         observed_at: "2026-11-15T10:00:00.5Z".into(),
         actor,
@@ -99,7 +100,7 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![obs.into_observation("mysql-current-request-work").unwrap()],
+        observations: vec![bind_mysql_request_work(obs, "mysql-current-request-work").unwrap()],
     }
 }
 

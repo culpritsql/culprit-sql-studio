@@ -10,7 +10,9 @@ pub(crate) mod test_support;
 mod tests;
 
 pub(crate) mod payload;
-pub(crate) use culprit_mysql_knowledge::activity::{GENERATION_COLUMNS, SOURCE, waiting_on_lock};
+pub(crate) use culprit_mysql_knowledge::activity::{
+    SOURCE, selected_participants_query, selected_request_query, waiting_on_lock,
+};
 pub(crate) struct Frame {
     pub observations: Vec<ActivityObservation>,
     pub native_rows: u32,
@@ -133,46 +135,6 @@ pub(crate) fn target_query() -> String {
     selected_request_query("t.PROCESSLIST_INFO AS info", 1)
 }
 
-/// Both exact live controls and explicit current-work reads retain the same native actor/statement projection.
-pub(crate) fn selected_request_query(projection: &str, limit: usize) -> String {
-    selected_query(projection, SelectedRows::Request, limit)
-}
-pub(crate) fn selected_participants_query(projection: &str, participants: usize, limit: usize) -> Result<String> {
-    if participants == 0 || participants > MAX_BLOCKING_PARTICIPANTS as usize {
-        return Err(invalid());
-    }
-    Ok(selected_query(projection, SelectedRows::Participants(participants), limit))
-}
-enum SelectedRows {
-    Request,
-    Participants(usize),
-}
-fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String {
-    let (selection, database, include_idle_holders) = match rows {
-        SelectedRows::Request => ("t.PROCESSLIST_ID=?".to_owned(), "t.PROCESSLIST_DB=? AND ", false),
-        SelectedRows::Participants(count) => {
-            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), "", true)
-        }
-    };
-    let live_statement =
-        "(e.SQL_TEXT IS NULL OR (e.SQL_TEXT NOT LIKE '%/* culprit */%' AND e.SQL_TEXT NOT LIKE '%/* culprit:%'))";
-    // A completed/idle statement is never acquiring SQL. Its session may nevertheless hold the exact native
-    // grant sampled by the lock owner, including after a tagged fixture/control statement.
-    let statement = if include_idle_holders {
-        format!("(t.PROCESSLIST_COMMAND='Sleep' OR e.END_EVENT_ID IS NOT NULL OR {live_statement})")
-    } else {
-        live_statement.into()
-    };
-    format!("SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
-        t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
-        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}, {projection}
-        FROM performance_schema.threads t LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID
-        WHERE t.TYPE='FOREGROUND' AND {selection} AND t.PROCESSLIST_ID<>CONNECTION_ID()
-          AND {database}t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
-          AND t.PROCESSLIST_USER<>'system user'
-          AND {statement} LIMIT {limit}")
-}
-
 async fn sessions<R: QueryRead>(reader: &mut R, database: &str, limit: usize) -> Result<Vec<Rec>> {
     let limit_for_sql = u32::try_from(limit).map_err(|_| invalid())?;
     let sql = culprit_mysql_knowledge::activity::instrumented_query(limit_for_sql);
@@ -209,7 +171,7 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
     let session = NativeActivityIdentity { id: session_id.to_string(), generation: thread_id.to_string() };
     let statement_identity = request
         .as_ref()
-        .and_then(|request| culprit_core::engines::mysql_activity_statement_identity(&session, request));
+        .and_then(|request| culprit_mysql_knowledge::activity::activity_statement_identity(&session, request));
     let state = row.native_text("state")?.filter(|value| !value.is_empty()).unwrap_or_else(|| command.clone());
     let lock_wait = waiting_on_lock(Some(&state), false);
     let wait_elapsed = if lock_wait.is_some() {
@@ -217,10 +179,9 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
     } else {
         None
     };
-    let request_db = row.native_text("request_db")?;
-    let default_database = row.native_text("db")?;
-    let thread_type = row.native_text("thread_type")?;
-    let thread_name = row.native_text("thread_name")?;
+    let native_context = MysqlSessionContext::from_native(row, request.is_some())?;
+    let request_db = native_context.request_schema.clone();
+    let default_database = native_context.default_database.clone();
     let observation = ActivityObservation {
         session_context: Some(Box::new(ActivitySessionContext {
             lifecycle: MysqlSessionContext::lifecycle(idle, request.is_some()),
@@ -228,12 +189,7 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
             last_request_end_age_ms: None,
             client_library: None,
             client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Mysql(MysqlSessionContext {
-                default_database: default_database.clone(),
-                request_schema: request.as_ref().and(request_db.clone()),
-                thread_type,
-                thread_name,
-            }))),
+            native: Some(Box::new(SessionNativeContext::Mysql(native_context))),
         })),
         waiting_on_lock: request.as_ref().and(lock_wait),
         blocking_status: ActivityBlockingStatus::Unknown,

@@ -1,11 +1,18 @@
-use super::*;
+use crate::reads::NativeEvidenceRow;
+use culprit_model::{
+    ActivityKey, Result,
+    identity::{SessionLifecycle, valid_activity_label},
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 512;
 
 /// Existing performance_schema.threads metadata. Default database is a mutable session setting, not request schema.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(validate = Self::validate_admission_context)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct MysqlSessionContext {
     #[serde(deserialize_with = "Option::deserialize")]
     pub default_database: Option<String>,
@@ -20,11 +27,14 @@ pub struct MysqlSessionContext {
     pub thread_name: Option<String>,
 }
 impl MysqlSessionContext {
-    fn validate_admission_context(
-        &self,
-        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
-    ) -> crate::OwnerWalkResult {
-        admit_fixed_session_context(visitor, crate::engines::admission_ids::MYSQL)
+    pub fn from_native(row: &impl NativeEvidenceRow, current_request: bool) -> Result<Self> {
+        let request_schema = row.native_text("request_db")?;
+        Ok(Self {
+            default_database: row.native_text("db")?,
+            request_schema: current_request.then_some(request_schema).flatten(),
+            thread_type: row.native_text("thread_type")?,
+            thread_name: row.native_text("thread_name")?,
+        })
     }
 
     pub fn lifecycle(idle: bool, current_request: bool) -> SessionLifecycle {
@@ -41,21 +51,21 @@ impl MysqlSessionContext {
             && self.thread_name.as_deref() == Some("thread/sql/one_connection")
             && matches!(command, Some("Query" | "Execute" | "Sleep"))
     }
-    pub(super) fn is_valid_for(&self, context: &ActivitySessionContext, key: &ActivityKey, idle: bool) -> bool {
+    pub fn is_valid_for(&self, lifecycle: SessionLifecycle, key: &ActivityKey, idle: bool) -> bool {
         self.default_database
             .as_deref()
             .is_none_or(|value| !value.is_empty() && value.len() <= MAX_NATIVE_DATABASE_NAME_BYTES)
             && self.request_schema.as_deref().is_none_or(|value| {
                 key.request.is_some() && !value.is_empty() && value.len() <= MAX_NATIVE_DATABASE_NAME_BYTES
             })
-            && self.thread_type.as_deref().is_none_or(identifier)
-            && self.thread_name.as_deref().is_none_or(identifier)
+            && self.thread_type.as_deref().is_none_or(valid_activity_label)
+            && self.thread_name.as_deref().is_none_or(valid_activity_label)
             && positive(&key.session.id)
             && positive(&key.session.generation)
             && key.request.as_ref().is_none_or(|request| {
                 native_unsigned(&request.id).is_some() && native_unsigned(&request.generation).is_some()
             })
-            && context.lifecycle == Self::lifecycle(idle, key.request.is_some())
+            && lifecycle == Self::lifecycle(idle, key.request.is_some())
     }
 }
 fn positive(value: &str) -> bool {

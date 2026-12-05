@@ -1,5 +1,6 @@
 use super::*;
 use crate::read::test_support::Read;
+use culprit_core::telemetry::CollectionStop;
 pub(crate) fn ticket(address: u64, session: u64, mode: &str, status: &str) -> Rec {
     Rec::from_values(vec![
         ("kind", "ticket".into()),
@@ -72,7 +73,7 @@ async fn duplicate_tickets_missing_guard_and_excess_prefix_cannot_be_accepted_as
 }
 #[test]
 fn selected_query_never_joins_an_owner_event_to_current_sql_or_invents_a_pending_blocker() {
-    let sql = query(63);
+    let sql = ticket_query(63);
     assert_eq!(sql.matches("performance_schema.metadata_locks").count(), 2);
     assert_eq!(sql.matches("events_transactions_current").count(), 1);
     assert!(sql.contains("p.OWNER_THREAD_ID=?"));

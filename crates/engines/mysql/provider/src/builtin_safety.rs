@@ -74,6 +74,10 @@ fn templates() -> String {
         include_str!("../../../../culprit-core/src/telemetry/settings/context.rs"),
         include_str!("../../../../culprit-core/src/telemetry/settings/mysql.rs"),
         include_str!("native/settings.rs"),
+        include_str!("native/scheduled_events.rs"),
+        include_str!("../../knowledge/src/jobs.rs"),
+        include_str!("../../knowledge/src/jobs/sql.rs"),
+        include_str!("../../knowledge/src/jobs/evidence.rs"),
         include_str!("telemetry/recipes.rs"),
         include_str!("native/activity.rs"),
         include_str!("native/activity/payload.rs"),
@@ -81,6 +85,9 @@ fn templates() -> String {
         include_str!("native/local_context.rs"),
         include_str!("native/locks.rs"),
         include_str!("native/locks/selected.rs"),
+        include_str!("native/locks/metadata_context.rs"),
+        include_str!("telemetry/blocking/metadata_context.rs"),
+        include_str!("../../knowledge/src/metadata_locks.rs"),
         include_str!("telemetry/activity.rs"),
         include_str!("telemetry/blocking.rs"),
         include_str!("telemetry/blocking/participants.rs"),
@@ -88,6 +95,10 @@ fn templates() -> String {
         include_str!("deadlocks.rs"),
         include_str!("telemetry/events.rs"),
         include_str!("progress.rs"),
+        include_str!("progress/native.rs"),
+        include_str!("../../knowledge/src/activity.rs"),
+        include_str!("../../knowledge/src/session_context.rs"),
+        include_str!("../../knowledge/src/request_work.rs"),
     ];
     let mut bytes = Vec::new();
     for part in parts {

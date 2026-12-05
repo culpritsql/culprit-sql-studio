@@ -1,7 +1,15 @@
 //! Native request-work counters and presentation over a qualified point.
 
+use crate::{
+    activity, invalid,
+    reads::{Flavor, NativeEvidenceRow},
+};
 use culprit_check_kit::request_work::{RequestWorkDetails, counter_metrics};
-use culprit_model::{Metric, format, key, t};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, Result, format, key, plan::DefinitionPayload, t,
+    time::canonical_time,
+};
+use culprit_protocol::request_work::{redact_request_statement, request_work_key, valid_request_work_fields};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -9,7 +17,6 @@ const MAX_NATIVE_STAGE_NAME_BYTES: usize = 512;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub enum MysqlStageUnavailable {
@@ -21,7 +28,6 @@ pub enum MysqlStageUnavailable {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct MysqlStageEvent {
@@ -57,7 +63,6 @@ impl MysqlStageEvent {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub enum MysqlStageObservation {
@@ -74,7 +79,6 @@ pub enum MysqlStageObservation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct MysqlCurrentRequestWork {
@@ -249,4 +253,158 @@ fn metrics(native: &MysqlCurrentRequestWork) -> Vec<Metric> {
         ]));
     }
     metrics
+}
+
+pub fn matches_identity(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
+    matches!(scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
+        && actor
+            .request
+            .as_ref()
+            .and_then(|request| activity::activity_statement_identity(&actor.session, request))
+            .as_ref()
+            == Some(statement)
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct MysqlCurrentRequestWorkObservation {
+    pub observed_at: String,
+    pub actor: ActivityKey,
+    pub database: String,
+    /// Request schema and session default schema are different source facts.
+    pub scope: ActivityScopeBasis,
+    pub statement_identity: NativeIdentity,
+    pub statement: DefinitionPayload,
+    pub work: Box<MysqlCurrentRequestWork>,
+}
+
+impl MysqlCurrentRequestWorkObservation {
+    pub fn is_valid(&self) -> bool {
+        valid_request_work_fields(
+            &self.observed_at,
+            &self.actor,
+            &self.database,
+            self.scope,
+            &self.statement_identity,
+            &self.statement,
+        ) && matches_identity(&self.actor, self.scope, &self.statement_identity)
+            && self.work.is_valid()
+            && self.actor.session.generation == self.work.thread_id
+            && self.actor.request.as_ref().is_some_and(|request| {
+                request.id == self.work.statement_event_id && request.generation == self.work.timer_start_ps
+            })
+    }
+
+    pub fn key(&self) -> Result<String> {
+        request_work_key(self.is_valid(), &self.actor, &self.statement_identity, &self.database, self.scope)
+    }
+
+    pub fn redact(&mut self, grammar: &culprit_model::GrammarProfile) {
+        redact_request_statement(&mut self.statement, grammar);
+    }
+}
+
+pub fn statement_query() -> String {
+    activity::selected_request_query(
+        "NULL AS info,
+        CASE WHEN OCTET_LENGTH(e.SQL_TEXT) <= ? THEN e.SQL_TEXT ELSE NULL END AS sql_text,
+        OCTET_LENGTH(e.SQL_TEXT) AS sql_text_bytes,
+        e.ROWS_EXAMINED AS rows_examined, e.ROWS_SENT AS rows_sent,
+        e.CREATED_TMP_TABLES AS created_tmp_tables, e.CREATED_TMP_DISK_TABLES AS created_tmp_disk_tables,
+        e.SORT_MERGE_PASSES AS sort_merge_passes",
+        2,
+    )
+}
+
+pub fn stage_query(flavor: Flavor, version: &str) -> String {
+    let work = if flavor == Flavor::Mysql && culprit_model::version_at_least(version, [5, 7, 5]) {
+        "WORK_COMPLETED AS work_completed, WORK_ESTIMATED AS work_estimated"
+    } else {
+        "NULL AS work_completed, NULL AS work_estimated"
+    };
+    format!(
+        "SELECT THREAD_ID AS thread_id, EVENT_ID AS event_id, END_EVENT_ID AS end_event_id,
+        NESTING_EVENT_ID AS nesting_event_id, NESTING_EVENT_TYPE AS nesting_event_type,
+        EVENT_NAME AS event_name, TIMER_START AS timer_start_ps, TIMER_WAIT AS timer_wait_ps, {work}
+        FROM performance_schema.events_stages_current WHERE THREAD_ID=? LIMIT 2"
+    )
+}
+
+pub fn decode_stage(row: &impl NativeEvidenceRow, request: &MysqlCurrentRequestWork) -> Result<MysqlStageObservation> {
+    if row.unsigned("end_event_id")?.is_some() {
+        return Ok(MysqlStageObservation::NotObserved);
+    }
+    let thread_id = counter(row, "thread_id")?;
+    let nesting_event_id = counter(row, "nesting_event_id")?;
+    let nesting_event_type = row.native_text("nesting_event_type")?;
+    if thread_id.as_ref() != Some(&request.thread_id)
+        || nesting_event_id.as_ref() != Some(&request.statement_event_id)
+        || nesting_event_type.as_deref() != Some("STATEMENT")
+    {
+        return Ok(MysqlStageObservation::Unlinked);
+    }
+    let event = MysqlStageEvent {
+        thread_id: thread_id.ok_or_else(invalid)?,
+        event_id: row.unsigned("event_id")?.ok_or_else(invalid)?.to_string(),
+        nesting_event_id: nesting_event_id.ok_or_else(invalid)?,
+        nesting_event_type: nesting_event_type.ok_or_else(invalid)?,
+        event_name: row.native_text("event_name")?.filter(|name| !name.is_empty()).ok_or_else(invalid)?,
+        timer_start_ps: counter(row, "timer_start_ps")?,
+        timer_wait_ps: counter(row, "timer_wait_ps")?,
+        work_completed: counter(row, "work_completed")?,
+        work_estimated: counter(row, "work_estimated")?,
+    };
+    let stage = MysqlStageObservation::Observed { event: Box::new(event) };
+    let candidate = MysqlCurrentRequestWork { stage: stage.clone(), ..request.clone() };
+    if !candidate.is_valid() {
+        return Err(invalid());
+    }
+    Ok(stage)
+}
+
+fn counter(row: &impl NativeEvidenceRow, field: &str) -> Result<Option<String>> {
+    Ok(row.unsigned(field)?.map(|value| value.to_string()))
+}
+
+pub struct StatementActor<'a> {
+    pub key: &'a ActivityKey,
+    pub scope: ActivityScopeBasis,
+    pub statement_identity: &'a NativeIdentity,
+    pub database: &'a str,
+}
+
+pub fn decode_statement(
+    row: &impl NativeEvidenceRow,
+    actor: StatementActor<'_>,
+    statement: DefinitionPayload,
+) -> Result<MysqlCurrentRequestWorkObservation> {
+    let request = actor.key.request.as_ref().ok_or_else(invalid)?;
+    let observation = MysqlCurrentRequestWorkObservation {
+        observed_at: canonical_time(
+            &row.native_text("observed_at")?.filter(|value| !value.is_empty()).ok_or_else(invalid)?,
+        )?,
+        actor: actor.key.clone(),
+        database: actor.database.into(),
+        scope: actor.scope,
+        statement_identity: actor.statement_identity.clone(),
+        statement,
+        work: Box::new(MysqlCurrentRequestWork {
+            thread_id: actor.key.session.generation.clone(),
+            statement_event_id: request.id.clone(),
+            timer_start_ps: request.generation.clone(),
+            timer_wait_ps: counter(row, "elapsed_ps")?,
+            rows_examined: counter(row, "rows_examined")?,
+            rows_sent: counter(row, "rows_sent")?,
+            created_tmp_tables: counter(row, "created_tmp_tables")?,
+            created_tmp_disk_tables: counter(row, "created_tmp_disk_tables")?,
+            sort_merge_passes: counter(row, "sort_merge_passes")?,
+            stage: MysqlStageObservation::Unavailable { reason: MysqlStageUnavailable::NotCollected },
+        }),
+    };
+    if !observation.is_valid() {
+        return Err(invalid());
+    }
+    Ok(observation)
 }

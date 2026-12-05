@@ -136,3 +136,71 @@ fn only_declared_native_lock_states_receive_a_positive() {
         assert_eq!(waiting_on_lock(Some(state), false), Some(true), "{state}");
     }
 }
+
+/// One Performance Schema event belongs to a physical thread and its native timer generation.
+pub fn activity_statement_identity(
+    session: &culprit_model::NativeActivityIdentity,
+    request: &culprit_model::NativeActivityIdentity,
+) -> Option<culprit_model::NativeIdentity> {
+    fn canonical(value: &str, nonzero: bool) -> bool {
+        value.parse::<u64>().is_ok_and(|number| (!nonzero || number > 0) && number.to_string() == value)
+    }
+    if !canonical(&session.id, true)
+        || !canonical(&session.generation, true)
+        || !canonical(&request.id, true)
+        || !canonical(&request.generation, false)
+    {
+        return None;
+    }
+    Some(
+        culprit_model::NativeIdentity::new(culprit_model::plan::digest(
+            format!("{}|{}|{}|{}", session.id, session.generation, request.id, request.generation).as_bytes(),
+        ))
+        .qualified("source", "performance_schema.events_statements_current")
+        .qualified("basis", "thread-event-start"),
+    )
+}
+
+/// Both exact live controls and explicit current-work reads retain the same native actor/statement projection.
+pub fn selected_request_query(projection: &str, limit: usize) -> String {
+    selected_query(projection, SelectedRows::Request, limit)
+}
+pub fn selected_participants_query(
+    projection: &str,
+    participants: usize,
+    limit: usize,
+) -> culprit_model::Result<String> {
+    if participants == 0 || participants > culprit_protocol::MAX_BLOCKING_PARTICIPANTS as usize {
+        return Err(crate::invalid());
+    }
+    Ok(selected_query(projection, SelectedRows::Participants(participants), limit))
+}
+enum SelectedRows {
+    Request,
+    Participants(usize),
+}
+fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String {
+    let (selection, database, include_idle_holders) = match rows {
+        SelectedRows::Request => ("t.PROCESSLIST_ID=?".to_owned(), "t.PROCESSLIST_DB=? AND ", false),
+        SelectedRows::Participants(count) => {
+            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), "", true)
+        }
+    };
+    let live_statement =
+        "(e.SQL_TEXT IS NULL OR (e.SQL_TEXT NOT LIKE '%/* culprit */%' AND e.SQL_TEXT NOT LIKE '%/* culprit:%'))";
+    // A completed/idle statement is never acquiring SQL. Its session may nevertheless hold the exact native
+    // grant sampled by the lock owner, including after a tagged fixture/control statement.
+    let statement = if include_idle_holders {
+        format!("(t.PROCESSLIST_COMMAND='Sleep' OR e.END_EVENT_ID IS NOT NULL OR {live_statement})")
+    } else {
+        live_statement.into()
+    };
+    format!("SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
+        t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
+        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}, {projection}
+        FROM performance_schema.threads t LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID
+        WHERE t.TYPE='FOREGROUND' AND {selection} AND t.PROCESSLIST_ID<>CONNECTION_ID()
+          AND {database}t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
+          AND t.PROCESSLIST_USER<>'system user'
+          AND {statement} LIMIT {limit}")
+}

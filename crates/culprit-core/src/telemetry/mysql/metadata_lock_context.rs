@@ -3,35 +3,36 @@ use super::*;
 use crate::blocking::{MysqlMetadataLockPoint, NativeLockEvidence};
 use std::collections::BTreeSet;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MetadataLockContextDescription {
-    pub request: ActivityBlockingFocusResult,
-    /// Exact selected native actor keys, not a wait-for graph or a complete database activity census.
-    pub cohort: Vec<ActivityKey>,
+pub type MetadataLockContextDescription =
+    culprit_mysql_knowledge::metadata_locks::MetadataLockContextDescription<ActivityBlockingFocusResult>;
+
+pub(crate) trait MetadataLockContextReceipt {
+    fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool;
+    fn is_valid_source(&self, source: &CollectionDescription, snapshot: &ActivitySnapshotDescription) -> bool;
+    fn accepts_row(&self, row: &ActivityObservation) -> bool;
+    fn point<'a>(&self, frame: &'a ActivityFrameEvidence<'_>) -> Option<&'a MysqlMetadataLockPoint>;
+    fn accepts_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool;
 }
-impl MetadataLockContextDescription {
-    pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
+
+impl MetadataLockContextReceipt for MetadataLockContextDescription {
+    fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
         self.request.is_valid_header(snapshot)
             && self.request.focus.is_metadata_lock_focus()
-            && self.cohort.len() <= MAX_BLOCKING_PARTICIPANTS as usize
-            && self.cohort.len() == snapshot.observations as usize
-            && self.cohort.iter().all(ActivityKey::is_valid)
-            && self.cohort.iter().collect::<BTreeSet<_>>().len() == self.cohort.len()
-            && (self.request.membership != FocusedRequestMembership::Observed
-                || self.cohort.contains(&self.request.focus.original.key))
+            && self.validates_cohort(
+                snapshot.observations,
+                (self.request.membership == FocusedRequestMembership::Observed)
+                    .then_some(&self.request.focus.original.key),
+            )
     }
-    pub fn is_valid_source(&self, source: &CollectionDescription, snapshot: &ActivitySnapshotDescription) -> bool {
+    fn is_valid_source(&self, source: &CollectionDescription, snapshot: &ActivitySnapshotDescription) -> bool {
         self.is_valid_header(snapshot)
             && self.request.is_valid_source(source, snapshot)
             && source.target.engine() == crate::engine_ids::MYSQL
     }
-    pub fn accepts_row(&self, row: &ActivityObservation) -> bool {
+    fn accepts_row(&self, row: &ActivityObservation) -> bool {
         self.request.accepts_row(row) && self.cohort.contains(&row.key)
     }
-    pub fn point<'a>(&self, frame: &'a ActivityFrameEvidence<'_>) -> Option<&'a MysqlMetadataLockPoint> {
+    fn point<'a>(&self, frame: &'a ActivityFrameEvidence<'_>) -> Option<&'a MysqlMetadataLockPoint> {
         let row = frame.row(&self.request.focus.original.key)?.observation;
         let mut points = row.wait.iter().flat_map(|wait| wait.resources.iter().flatten()).filter_map(|lock| match lock
             .native
@@ -43,7 +44,7 @@ impl MetadataLockContextDescription {
         let point = points.next()?;
         points.next().is_none().then_some(point)
     }
-    pub fn accepts_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
+    fn accepts_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
         if !self.is_valid_source(frame.source(), frame.native())
             || frame.rows().any(|row| !self.accepts_row(row.observation))
         {

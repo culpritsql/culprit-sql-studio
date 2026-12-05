@@ -4,22 +4,11 @@ use super::*;
 const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 512;
 mod idle_connection;
 pub use idle_connection::MssqlIdleSessionConnection;
-mod mysql;
 mod postgres;
-pub use mysql::MysqlSessionContext;
+pub use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 pub use postgres::PostgresSessionContext;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum SessionLifecycle {
-    Running,
-    Idle,
-    PoolResetPrelogin,
-    Connecting,
-    Unknown,
-}
+pub use culprit_model::identity::SessionLifecycle;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -161,7 +150,7 @@ impl ActivitySessionContext {
                             .is_none_or(|id| key.request.is_some() && native_connection_token(id))
                 }
                 SessionNativeContext::Postgres(context) => context.is_valid_for(self, key, idle),
-                SessionNativeContext::Mysql(context) => context.is_valid_for(self, key, idle),
+                SessionNativeContext::Mysql(context) => context.is_valid_for(self.lifecycle, key, idle),
             })
     }
 }

@@ -1,9 +1,9 @@
 //! Optional deeper orchestration reuses the held reader, one-hop decoder and paired native participant owner.
 use super::*;
-use crate::Flavor;
 use crate::native::locks::metadata_context as tickets;
 use culprit_core::telemetry::MYSQL_METADATA_LOCK_CONTEXT_SOURCE as SOURCE;
 use culprit_core::{LockWait, blocking::*};
+use culprit_mysql_knowledge::metadata_locks::{LockActor, LockEndpoint, TicketSnapshot, qualify_point};
 
 pub(super) async fn observe<R: QueryRead>(
     reader: &mut R,
@@ -110,62 +110,36 @@ pub(super) async fn observe<R: QueryRead>(
 fn same_actor(first: &ActivityObservation, last: &ActivityObservation) -> bool {
     first.key == last.key && first.statement_identity == last.statement_identity && first.idle == last.idle
 }
+fn lock_actor(row: &ActivityObservation) -> LockActor<'_> {
+    LockActor { key: &row.key, statement: row.statement_identity.as_ref(), idle: row.idle }
+}
+
 fn point(
     meta: &Metadata,
     focus: &ActivityRequestFocus,
     first: &participants::Frame,
     last: &participants::Frame,
-    before: &tickets::Snapshot,
-    after: &tickets::Snapshot,
+    before: &TicketSnapshot,
+    after: &TicketSnapshot,
     limited: bool,
 ) -> Result<MysqlMetadataLockPoint> {
-    let subject_matches = participants::request_state(first, focus) == BlockingRequestState::SameStatement;
-    let subject_settled =
-        subject_matches && participants::request_state(last, focus) == BlockingRequestState::SameStatement;
-    let mut retained = before.tickets.clone();
-    for ticket in &mut retained {
-        let current = ticket.owner_process_id.as_ref().and_then(|id| {
-            first.rows.iter().find(|row| {
-                &row.key.session.id == id
-                    && Some(row.key.session.generation.as_str()) == ticket.owner_thread_id.as_deref()
-            })
-        });
-        if let Some(current) = current.filter(|_| subject_matches) {
-            ticket.actor = Some(current.key.clone());
-            ticket.matched = true;
-            ticket.settled = after.complete()
-                && after.tickets.iter().any(|next| tickets::same_ticket(ticket, next))
-                && last.rows.iter().any(|next| same_actor(current, next));
-        }
-    }
-    let complete = before.complete() && after.complete() && !limited && !first.limited && !last.limited;
-    let availability = if !complete {
-        MysqlMetadataLockAvailability::Limited
-    } else if retained.is_empty() {
-        MysqlMetadataLockAvailability::Unavailable
-    } else {
-        MysqlMetadataLockAvailability::Observed
-    };
-    let point = MysqlMetadataLockPoint {
-        origin: match meta.connection.flavor {
-            Flavor::Mysql => MysqlMetadataLockOrigin::MysqlPerformanceSchema,
-            Flavor::Mariadb => MysqlMetadataLockOrigin::MariadbPerformanceSchema,
+    qualify_point(
+        meta.connection.flavor,
+        &focus.original.key,
+        LockEndpoint {
+            tickets: before,
+            actors: first.rows.iter().map(lock_actor).collect(),
+            subject_matches: participants::request_state(first, focus) == BlockingRequestState::SameStatement,
+            limited: first.limited,
         },
-        observed_at: before.at.clone(),
-        settled_at: after.at.clone(),
-        subject: focus.original.key.clone(),
-        subject_matches,
-        subject_settled,
-        availability,
-        snapshot_rows: before.rows.max(after.rows),
-        snapshot_limit: before.limit,
-        snapshot_complete: complete,
-        tickets: retained,
-    };
-    if !point.is_valid_for(&focus.original.key) {
-        return Err(native::invalid());
-    }
-    Ok(point)
+        LockEndpoint {
+            tickets: after,
+            actors: last.rows.iter().map(lock_actor).collect(),
+            subject_matches: participants::request_state(last, focus) == BlockingRequestState::SameStatement,
+            limited: last.limited,
+        },
+        limited,
+    )
 }
 pub(super) fn source() -> &'static str {
     SOURCE

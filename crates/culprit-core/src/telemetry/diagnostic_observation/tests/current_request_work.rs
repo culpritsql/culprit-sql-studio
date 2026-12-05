@@ -4,11 +4,10 @@ fn current_actor() -> ActivityObservation {
     let mut row = actor();
     row.key.session = NativeActivityIdentity { id: "51".into(), generation: "700".into() };
     row.key.request = Some(NativeActivityIdentity { id: "19".into(), generation: "1000".into() });
-    row.statement_identity = row
-        .key
-        .request
-        .as_ref()
-        .and_then(|request| crate::engines::mysql_activity_statement_identity(&row.key.session, request));
+    row.statement_identity =
+        row.key.request.as_ref().and_then(|request| {
+            culprit_mysql_knowledge::activity::activity_statement_identity(&row.key.session, request)
+        });
     row.wait = None;
     row.state = "executing".into();
     row.elapsed_ms = Some("120000".into());

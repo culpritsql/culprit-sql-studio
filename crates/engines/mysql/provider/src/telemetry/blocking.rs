@@ -63,7 +63,7 @@ fn focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> {
     let canonical = |value: &str| value.parse::<u64>().is_ok_and(|number| number.to_string() == value);
     if !canonical(&request.id)
         || !canonical(&request.generation)
-        || culprit_core::engines::mysql_activity_statement_identity(&focus.original.key.session, request).as_ref()
+        || culprit_mysql_knowledge::activity::activity_statement_identity(&focus.original.key.session, request).as_ref()
             != Some(&focus.statement_identity)
     {
         return Err(native::invalid());
