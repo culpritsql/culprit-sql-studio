@@ -6,14 +6,14 @@ use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
 pub fn hyperscale_log_components(capture: &EvidenceCapture) -> Result<CollectedHyperscaleLogComponentAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))?;
-    let observations = input.rows()?.into_iter().cloned().collect();
-    let read = HyperscaleLogComponentRead::from_source(capture.source(), observations, capture.is_read_complete())
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let report = culprit_core::analysis::hyperscale_log_components::explain_original(
+        capture.source(),
+        input.rows()?,
+        capture.is_read_complete(),
+    )
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedHyperscaleLogComponentAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
-        report: Box::new(
-            culprit_core::analysis::hyperscale_log_components::explain(&read)
-                .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
-        ),
+        report: Box::new(report),
     })
 }

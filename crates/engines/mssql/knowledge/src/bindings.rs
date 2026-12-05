@@ -4,6 +4,9 @@ use crate::catalog::MssqlCatalogAvailability;
 use crate::configured_log_rates::{ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope};
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
+use crate::resources::hyperscale_log_components::{
+    HyperscaleLogComponent, HyperscaleLogComponentEntry, HyperscaleLogComponentReport,
+};
 use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead};
 use crate::resources::managed_instance::report::{
     ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
@@ -22,6 +25,9 @@ fn export_engine_declarations() {
     ConfiguredLogRateRead::export(&config).unwrap();
     ConfiguredLogRateReport::export(&config).unwrap();
     ConfiguredLogRateScope::export(&config).unwrap();
+    HyperscaleLogComponent::export(&config).unwrap();
+    HyperscaleLogComponentEntry::export(&config).unwrap();
+    HyperscaleLogComponentReport::export(&config).unwrap();
     MssqlExtendedEventsSnapshot::export(&config).unwrap();
     ManagedInstanceResourceField::export(&config).unwrap();
     ManagedInstanceResourceInterval::export(&config).unwrap();

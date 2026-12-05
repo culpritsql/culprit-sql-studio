@@ -107,8 +107,8 @@ FocusedRequestBinding.ts FocusedRequestMembership.ts FocusedRequestResult.ts Foc
 ForcedPlan.ts ForeignKeyIndex.ts FullTextPopulationEntry.ts FullTextPopulationOrigin.ts
 FullTextPopulationReport.ts GaleraOrigin.ts GaleraReport.ts GeoReplicationSample.ts
 GrantStatementRelationship.ts GroupReplicationOrigin.ts GroupReplicationReport.ts HeadKind.ts
-HistoricalSourceOverhead.ts HistoryBasis.ts HyperscaleLogComponent.ts HyperscaleLogComponentEntry.ts
-HyperscaleLogComponentRead.ts HyperscaleLogComponentReport.ts HypertableChunk.ts HypertableStorage.ts Impact.ts
+HistoricalSourceOverhead.ts HistoryBasis.ts
+HyperscaleLogComponentRead.ts HypertableChunk.ts HypertableStorage.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
 IncidentEvidenceRelationship.ts IncidentHistoryEntry.ts IncidentHistoryEvidence.ts IncidentHistoryProvenance.ts
 IncidentHistoryReport.ts IncidentReadGap.ts IncidentReadReport.ts IndexAdvice.ts IndexCandidate.ts
