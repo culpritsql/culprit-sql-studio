@@ -345,11 +345,11 @@ fn check_verdicts_require_their_native_amount_and_attribution() {
 
 #[test]
 fn histogram_advice_needs_a_catalog_target_a_fixed_guess_and_an_alternative() {
-    let candidate = |filtered, has_alternative| checks::HistogramQuery {
+    let candidate = |filtered, has_alternative| crate::histograms::HistogramQuery {
         id: "q".into(),
-        handle: message!("view.mysql_events.unknown"),
+        position: 0,
         total_time_ms: 10_000.0,
-        steps: vec![checks::HistogramStep {
+        steps: vec![crate::histograms::HistogramStep {
             schema: "sales".into(),
             table: "orders".into(),
             rows: Some(12_000.0),
@@ -370,14 +370,18 @@ fn histogram_advice_needs_a_catalog_target_a_fixed_guess_and_an_alternative() {
         (10.0, false, HistogramStrategy::AnalyzeUpdateHistogram, None),
     ] {
         let queries = [candidate(guess, alternatives)];
-        let catalog = checks::HistogramCatalog { indexes: &[], histograms: Some(&[]) };
-        let cases = checks::decide_missing_histograms(&queries, &catalog, strategy, |_| {
-            Some(checks::QueryImpact { share: 0.1, per_day_ms: Some(1_000.0), measured_grade: Severity::Medium })
+        let catalog = crate::histograms::HistogramCatalog { indexes: &[], histograms: Some(&[]) };
+        let cases = crate::histograms::decide_missing_histograms(&queries, &catalog, strategy, |_| {
+            Some(crate::histograms::QueryImpact {
+                share: 0.1,
+                per_day_ms: Some(1_000.0),
+                measured_grade: Severity::Medium,
+            })
         });
         if let Some(sql_fragment) = sql_fragment {
-            let finding = checks::word_missing_histogram("fixture", cases.into_iter().next().unwrap()).unwrap();
-            assert_eq!(finding.severity, Severity::Medium);
-            let sql = finding.fix.unwrap().sql.unwrap();
+            let case = cases.into_iter().next().unwrap();
+            assert_eq!(case.severity, Severity::Medium);
+            let sql = crate::histograms::histogram_sql(&case.histogram_strategy, "`sales`.`orders`", "`customer`");
             assert!(sql.contains(sql_fragment) && sql.contains("`sales`.`orders`"));
         } else {
             assert!(cases.is_empty());

@@ -9,7 +9,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     CheckId, Engine, FileKind, Fix, MetricKey, Platform, ResetMarker, Result, Severity, StorageFileGrouping, Unit,
-    finding::{Category, Confidence, FindingFacts, Subject, SubjectKind},
+    finding::{Category, Confidence, DashboardSignalSlot, FindingFacts, Subject, SubjectKind},
     format, key,
     resources::{FileIo, FileReference, FileScope, FileWriteOperation},
     t,
@@ -20,6 +20,7 @@ pub struct SlowStorageDiagnosis(CheckDecl);
 impl SlowStorageDiagnosis {
     pub fn new(id: CheckId) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Configuration);
+        declaration.dashboard_slot = Some(DashboardSignalSlot::SlowStorage);
         declaration.requires = &[
             Requirement::Source("file latency"),
             Requirement::Observed(|scan| {
