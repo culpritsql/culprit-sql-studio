@@ -27,7 +27,8 @@ fn temporary(
     {
         return Err(locate_error!(invalid()));
     }
-    let report = task_space_report(original, roster.require(&original.source().target.engine())?)?;
+    let access = RetainedAccess::resolve(roster, original.source().target.engine())?;
+    let report = task_space_report(original, access)?;
     for reference in &answer.checked_task_contexts {
         let Some((selected, position)) = resolve(originals, reference)? else { continue };
         if selected.original() != original.original() {

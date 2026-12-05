@@ -522,8 +522,13 @@ fn snapshot_report(
     owner: culprit_core::ResolvedEngine,
     roster: &culprit_core::Roster,
 ) -> Result<LocalCapturedAnalysis> {
-    let report =
-        culprit_core::retained_synthesis::operational_reports::explain_in(kind, original.read(), owner, roster)?;
+    let report = culprit_core::retained_synthesis::operational_reports::explain_in(
+        kind,
+        original.read(),
+        owner,
+        roster,
+        &Default::default(),
+    )?;
     let job_section = match &report {
         culprit_core::LocalSnapshotReport::Jobs(jobs) => {
             Some(culprit_core::analysis::jobs::retained_section(owner, jobs)?)
