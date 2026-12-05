@@ -21,7 +21,7 @@ mod tests;
 
 pub fn value(rates: &culprit_core::ConfiguredLogRateReport) -> Value {
     json!({
-        "title":rates.title,"summary":rates.summary,"source_state":rates.source_state,
+        "title":rates.title,"summary":rates.summary,"source_state":rates.source_state,"source_reason":rates.source_reason,
         "read_complete":rates.read_complete,"native_rows":rates.native_rows,"observed_rows":rates.observed_rows,
         "observed_at":rates.observed_at,"limitations":rates.limitations,
         "entries":rates.entries.iter().take(3).map(|entry|json!({

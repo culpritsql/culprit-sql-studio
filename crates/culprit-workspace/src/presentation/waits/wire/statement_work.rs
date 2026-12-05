@@ -25,17 +25,27 @@ pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
 
 pub fn collected(analysis: &CollectedStatementWorkAnalysis) -> Result<Value> {
     let context = &analysis.context;
-    let coverage = context
-        .source
+    let coverage = coverage(&context.source)?;
+    let report = value(&analysis.report, coverage, context.records.len(), &context.range_id)?;
+    Ok(super::collected_section(context, report))
+}
+
+pub fn captured(analysis: &crate::LocalSnapshotAnalysis, report: &StatementWorkReport) -> Result<Value> {
+    let read = analysis.original().read();
+    let coverage = coverage(&read.description)?;
+    let acquisition = read.origin.capture.key()?;
+    value(report, coverage, read.observations.len(), &acquisition)
+}
+
+fn coverage(description: &culprit_core::telemetry::CollectionDescription) -> Result<&StateSourceCoverage> {
+    description
         .observation
         .snapshot()
         .and_then(|frame| match frame.sources.as_slice() {
             [coverage] => Some(coverage),
             _ => None,
         })
-        .ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    let report = value(&analysis.report, coverage, context.records.len(), &context.range_id)?;
-    Ok(super::collected_section(context, report))
+        .ok_or_else(|| DeliveryProblem::Integrity.error())
 }
 
 fn value(

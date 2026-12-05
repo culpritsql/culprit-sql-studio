@@ -24,7 +24,9 @@ pub(super) fn report_value(analysis: &LocalSnapshotAnalysis, report: &MssqlSnaps
         }
         MssqlSnapshotReport::TableTemporal(report) => table_temporal::value(report),
         MssqlSnapshotReport::Compilation(report) => compilation(analysis, report),
-        MssqlSnapshotReport::ConfiguredLogRates(report) => configured_log_rates(report),
+        MssqlSnapshotReport::ConfiguredLogRates(report) => {
+            culprit_workspace::presentation::waits::wire::configured_log_rates::value(report)
+        }
         MssqlSnapshotReport::RequestMemory(report) => request_memory(analysis, report)?,
         MssqlSnapshotReport::TaskSpace(report) => task_space(analysis, report)?,
         MssqlSnapshotReport::CompletedSpills(report) => return completed_spills(analysis, report),
@@ -99,27 +101,6 @@ fn statement(statement: &culprit_core::query_store_statement_report::QueryStoreS
         "unavailable":statement.unavailable,"unavailable_explanation":statement.unavailable_explanation,
         "explanation":statement.explanation,
     })
-}
-
-fn configured_log_rates(report: &culprit_core::ConfiguredLogRateReport) -> Value {
-    summary(
-        &report.title,
-        &report.summary,
-        Some(report.source_state),
-        &report.source_reason,
-        &report.limitations,
-        report.entries.len(),
-        report
-            .entries
-            .iter()
-            .take(ENTRY_LIMIT)
-            .map(|entry| {
-                json!({
-                    "scope":entry.scope,"title":entry.title,"explanation":entry.explanation,"metric":entry.metric,
-                })
-            })
-            .collect(),
-    )
 }
 
 fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::MemoryParticipantsReport) -> Result<Value> {
