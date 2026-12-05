@@ -2973,7 +2973,10 @@ class SemanticBoundaryTests(unittest.TestCase):
             permitted = 'pub use culprit_protocol::CollectionTarget; #[cfg(test)] mod fixture { struct CaptureRevision; }'
             core.write_text(permitted)
             BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
-            for declaration in ("pub enum CollectionTarget {}", "pub type SharedResourceKind = u64;", "pub struct MssqlReplicationScope;"):
+            for declaration in (
+                "pub enum CollectionTarget {}", "pub type SharedResourceKind = u64;", "pub struct MssqlReplicationScope;",
+                "pub struct CounterEndpoint;", "pub type InnodbWaitInterval = u64;", "pub struct MssqlManagedInstanceResourceSample;",
+            ):
                 core.write_text(permitted + "\n" + declaration)
                 with self.assertRaisesRegex(RuntimeError, "must be declared once"):
                     BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))

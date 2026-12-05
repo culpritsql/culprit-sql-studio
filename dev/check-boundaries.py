@@ -1044,9 +1044,9 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 110
+CORE_HELPER_CALL_CEILING = 109
 SPEC_VARIANT_CEILING = 0
-PORTABLE_FIELD_CEILING = 1
+PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
 
 ENGINE_REFERENCE = re.compile(r"\bEngine\s*::\s*(?!ALL\b|engines_where\b)\w+")
@@ -3287,6 +3287,19 @@ CAPTURE_TYPE_OWNERS = {
     "IntervalDiscoveryPage": "culprit-protocol",
     "CollectionTarget": "culprit-protocol",
     "CollectionSubject": "culprit-protocol",
+    "NativeIdentity": "culprit-model",
+    "CounterEndpoint": "culprit-protocol",
+    "InnodbWait": "engines/mysql/knowledge",
+    "InnodbWaitReading": "engines/mysql/knowledge",
+    "InnodbWaitInterval": "engines/mysql/knowledge",
+    "InnodbPurgeReading": "engines/mysql/knowledge",
+    "InnodbPurgeBacklog": "engines/mysql/knowledge",
+    "MssqlManagedInstanceResourceHistory": "engines/mssql/knowledge",
+    "MssqlManagedInstanceResourceLayout": "engines/mssql/knowledge",
+    "MssqlManagedInstanceResourceSample": "engines/mssql/knowledge",
+    "ManagedInstanceResourceField": "engines/mssql/knowledge",
+    "ManagedInstanceResourceInterval": "engines/mssql/knowledge",
+    "ManagedInstanceResourceReport": "engines/mssql/knowledge",
     "MssqlReplicationScope": "engines/mssql/knowledge",
     "MssqlHyperscaleReplica": "engines/mssql/knowledge",
 }
