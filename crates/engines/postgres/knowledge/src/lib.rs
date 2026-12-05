@@ -14,6 +14,7 @@ pub mod request_work;
 pub mod secondary_recovery;
 pub mod stale_statistics;
 pub mod timescale;
+pub mod worker_shortfall;
 pub mod xid_age;
 
 use culprit_model::Source;

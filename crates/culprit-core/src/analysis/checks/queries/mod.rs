@@ -18,11 +18,10 @@ mod plan_warnings;
 pub(crate) mod recorded_waits;
 mod regression;
 pub(crate) mod repeated_request;
-mod temp_spill;
+pub(crate) mod temp_spill;
 mod unstable_query;
 #[cfg(test)]
 mod words;
-pub(crate) mod work_comparison;
 
 pub use crate::analysis::checks::mssql::plan_regression::*;
 pub use crate::analysis::checks::postgres::parallel_worker_shortfall::*;
@@ -50,8 +49,8 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&RegressionCheck),
         Legacy(&UnstableQueryCheck),
         Legacy(&ParameterSensitiveCheck),
-        Legacy(&ParallelWorkerShortfallCheck),
-        Legacy(&TempSpillCheck),
+        Kit(&ParallelWorkerShortfallCheck),
+        Kit(&TempSpillCheck),
     ]
 };
 
@@ -301,10 +300,4 @@ pub(crate) fn reads_table(node: &PlanNode) -> bool {
         && (node.object.is_some() || node.index.is_some())
 }
 
-pub(crate) fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
-}
+pub(crate) use culprit_check_kit::statement_handle::capitalize;

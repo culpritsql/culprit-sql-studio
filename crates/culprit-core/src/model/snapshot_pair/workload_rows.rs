@@ -371,7 +371,9 @@ fn wire_baseline(row: portable_workload::StatementWorkBaseline) -> crate::signal
     }
 }
 
-fn portable_temporary(value: crate::StatementTemporaryWork) -> Result<portable_workload::StatementTemporaryWork> {
+pub(crate) fn portable_temporary(
+    value: crate::StatementTemporaryWork,
+) -> Result<portable_workload::StatementTemporaryWork> {
     use crate::StatementTemporaryWork as From;
     use portable_workload::StatementTemporaryWork as To;
     Ok(match value {

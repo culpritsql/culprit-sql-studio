@@ -32,6 +32,7 @@ pub mod request_work;
 pub mod sections;
 pub mod statement_handle;
 pub mod statistics;
+pub mod work_comparison;
 pub mod worker_queue;
 pub mod workload_family;
 

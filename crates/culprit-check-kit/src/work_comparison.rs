@@ -1,9 +1,15 @@
 //! Compare per-call work only across measured adjacent intervals of an unchanged statement generation.
 use culprit_model::{format, t};
 
-use crate::{QueryStat, StatementTemporaryWork, signals::StatementWorkBaseline};
+use culprit_model::workload::{QueryStat, StatementTemporaryWork, StatementWorkBaseline};
 
-pub(crate) struct WorkComparison<'a> {
+// The same minimum separation used to establish a workload regression.
+pub const MIN_FACTOR: f64 = 2.0;
+pub const MIN_EXTRA_MS: f64 = 2.0;
+pub const MIN_BASELINE_RUNS: f64 = 20.0;
+pub const MIN_RECENT_RUNS: f64 = 10.0;
+
+pub struct WorkComparison<'a> {
     before: &'a StatementWorkBaseline,
     after: &'a QueryStat,
     old_rate: f64,
@@ -11,18 +17,18 @@ pub(crate) struct WorkComparison<'a> {
 }
 
 impl<'a> WorkComparison<'a> {
-    pub(crate) fn workers(query: &'a QueryStat) -> Option<Self> {
+    pub fn workers(query: &'a QueryStat) -> Option<Self> {
         let previous = query.costs.as_ref()?.preceding_work.as_ref()?;
         let (old_requested, old_launched) = previous.parallel_workers.as_ref()?.counts()?;
         let (new_requested, new_launched) = query.costs.as_ref()?.parallel_workers.as_ref()?.counts()?;
         Self::increased(query, previous, old_requested - old_launched, new_requested - new_launched)
     }
 
-    pub(super) fn written_blocks(query: &'a QueryStat) -> Option<Self> {
+    pub fn written_blocks(query: &'a QueryStat) -> Option<Self> {
         let previous = query.costs.as_ref()?.preceding_work.as_ref()?;
         let blocks = |work: &StatementTemporaryWork| match work {
             StatementTemporaryWork::BlockIo { written_blocks, bytes_per_block, .. } => {
-                Some((written_blocks.as_deref()?.parse::<u64>().ok()?, (*bytes_per_block)?))
+                Some((written_blocks.as_ref()?.get(), (*bytes_per_block)?))
             }
             _ => None,
         };
@@ -40,11 +46,11 @@ impl<'a> WorkComparison<'a> {
             || !after.executions.is_finite()
             || !before.mean_time_ms.is_finite()
             || !after.mean_time_ms.is_finite()
-            || before.executions < super::regression::MIN_BASELINE_RUNS
-            || after.executions < super::regression::MIN_RECENT_RUNS
+            || before.executions < MIN_BASELINE_RUNS
+            || after.executions < MIN_RECENT_RUNS
             || before.mean_time_ms <= 0.0
-            || after.mean_time_ms < before.mean_time_ms * super::regression::MIN_FACTOR
-            || after.mean_time_ms - before.mean_time_ms < super::regression::MIN_EXTRA_MS
+            || after.mean_time_ms < before.mean_time_ms * MIN_FACTOR
+            || after.mean_time_ms - before.mean_time_ms < MIN_EXTRA_MS
         {
             return None;
         }
@@ -58,7 +64,7 @@ impl<'a> WorkComparison<'a> {
             new_rate,
         })
     }
-    pub(crate) fn describe(&self, measure: &str) -> String {
+    pub fn describe(&self, measure: &str) -> String {
         t!(
             "check.work_comparison.measured",
             from = &self.before.from,

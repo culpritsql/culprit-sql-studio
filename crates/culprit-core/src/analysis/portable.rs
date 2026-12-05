@@ -25,7 +25,6 @@ fn analyze_builtins(
         &parameter,
         &big_result,
         &checks::queries::RegressionDiagnosis { snapshot: evidence },
-        &checks::queries::TempSpillDiagnosis { snapshot: evidence },
         &deadlocks,
         &checks::signals::replica_lag::ReplicaLagDiagnosis,
         &checks::signals::untrusted_constraint::UntrustedConstraintDiagnosis,
@@ -86,6 +85,26 @@ pub(super) fn scan_origin(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
         database: fields.identity.clone(),
         taken_at: fields.taken_at.clone(),
     }
+}
+
+pub(crate) fn application_queries(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> Contributed<Vec<usize>> {
+    let snapshot = source.wire();
+    let access = EngineAccess::admitted(source.engine());
+    let mut admitted = crate::analysis::support::app_queries_in(snapshot, access).peekable();
+    let positions = snapshot
+        .queries()
+        .iter()
+        .enumerate()
+        .filter_map(|(position, query)| {
+            if std::ptr::eq(*admitted.peek()?, query) {
+                admitted.next();
+                Some(position)
+            } else {
+                None
+            }
+        })
+        .collect();
+    Contributed::new(scan_origin(source, base), positions)
 }
 
 pub(crate) fn snapshot_evidence<'s>(
@@ -197,6 +216,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(index_health::bind(source, scan.base())?),
         Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans, inputs.base())),
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
+        Box::new(checks::queries::temp_spill::bind(source, scan)),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
     result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan.base())?);
@@ -230,9 +250,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
             Box::new(postgres::jit_overhead::JitOverheadDiagnosis::from_snapshot(snapshot, access)?),
             Box::new(postgres::hot_updates::HotUpdatesDiagnosis::from_snapshot(snapshot, access)?),
             Box::new(postgres::table_bloat::TableBloatDiagnosis::from_snapshot(snapshot, access)?),
-            Box::new(postgres::parallel_worker_shortfall::ParallelWorkerShortfallDiagnosis::from_snapshot(
-                snapshot, access,
-            )?),
         ]);
     } else if owner == engine_ids::MYSQL {
         result.extend([
