@@ -155,7 +155,7 @@ impl NativeEngineSpec for Mssql {
         tables: &[culprit_model::catalog::TableStat],
     ) -> culprit_check_kit::plan_warnings::NativeWarnings {
         culprit_mssql::plan_warnings::read(
-            plan,
+            plan.wire(),
             &query.id,
             &query.text,
             query.parameters.as_deref(),

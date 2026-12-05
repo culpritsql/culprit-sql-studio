@@ -125,7 +125,7 @@ impl PostgresRecoveryProcess {
     pub fn proves_relation_holder(
         &self,
         edge: &PostgresRecoveryRelationEdge,
-        original: &ActivityRequestFocus,
+        original: &NativeActivityIdentity,
         database_oid: &str,
     ) -> bool {
         self.is_valid()
@@ -139,7 +139,7 @@ impl PostgresRecoveryProcess {
     pub fn is_valid(&self) -> bool {
         self.pid.parse::<i32>().is_ok_and(|id| id > 0 && id.to_string() == self.pid)
             && self.started_at.as_deref().is_none_or(|at| canonical_time(at).is_ok())
-            && self.database_oid.as_deref().is_none_or(|id| native_number(id, true))
+            && self.database_oid.as_deref().is_none_or(|id| oid(id, true))
             && self.lock_snapshot_rows <= MAX_FOCUSED_LOCK_SNAPSHOT_ROWS + 1
             && self.relation_edges.len() <= MAX_RECOVERY_RELATION_EDGES
             && self.relation_edges.iter().all(PostgresRecoveryRelationEdge::is_valid)
@@ -205,7 +205,10 @@ impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpo
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "Focus: Deserialize<'de>, Conflicts: Deserialize<'de>, Replay: Deserialize<'de>")
+)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct PostgresReadableSecondaryRecoveryPoint<Focus, Conflicts, Replay> {
