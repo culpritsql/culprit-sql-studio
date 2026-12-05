@@ -341,7 +341,7 @@ fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> 
     if let Some(large) = &s.large {
         words.caveats.push(large.render());
     }
-    words.impact_label = t!("support.impact.share", share = format::percent(s.impact.share));
+    words.impact_label = format::database_time_share(s.impact.share);
     words.impact_label_key = key!("support.impact.share").into();
     words.fix = Some(match s.disabled {
         Some(index) => host.restore(index, &s.include),

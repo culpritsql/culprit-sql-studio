@@ -14,7 +14,7 @@ use crate::{
     },
     file::{CLOCK_SQL, FileHealth, FilePragma, JournalMode, PragmaRow, PragmaValue},
     invalid,
-    reads::{self, DeclaredRead, FILE_SOURCE, FileDataset, FileScope, SCHEMA_SOURCE, SEQUENCE_SOURCE, STAT_SOURCE},
+    reads::{self, DeclaredRead, FILE_SOURCE, FileDataset, FileScope, SEQUENCE_SOURCE, STAT_SOURCE},
     scan::{self, scalar},
     session::{NativeRow, Session},
 };
@@ -202,9 +202,9 @@ impl FileObservation<'_> {
         let observed_until = UtcInstant::parse(self.until)?;
         let (rows, coverage) = if let Some(rows) = rows {
             let count = u32::try_from(rows.len()).map_err(|_| CollectionStop::RowLimit.error())?;
-            (rows, TypedCoverage::collected(E::READ.source.into(), count))
+            (rows, StateSourceCoverage::collected(E::READ.source.into(), count))
         } else {
-            (Vec::new(), TypedCoverage::not_applicable(E::READ.source.into()))
+            (Vec::new(), StateSourceCoverage::not_applicable(E::READ.source.into()))
         };
         let observed_at = observed_until.clone();
         let database = self.database.clone();
@@ -213,7 +213,7 @@ impl FileObservation<'_> {
                 source: source.clone(),
                 target: database.clone().into(),
                 scope: FileScope { database },
-                partition: culprit_protocol::SourcePartition::Target,
+                partition: SourcePartition::Target,
                 observation: ObservationFrame::Snapshot {
                     observed_from,
                     observed_until,

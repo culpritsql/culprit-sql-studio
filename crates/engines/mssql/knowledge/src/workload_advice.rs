@@ -7,7 +7,6 @@ mod native;
 pub mod plan_regression;
 pub mod tuning;
 
-const OWNERS: &[culprit_model::EngineId] = &[culprit_mssql_portable::ID];
 pub use native::*;
 
 fn declaration(
@@ -16,7 +15,7 @@ fn declaration(
     requires: &'static [culprit_check_kit::evidence::Requirement],
 ) -> CheckDecl {
     let mut declaration = CheckDecl::new(CheckId::parse(id).expect("declared check ID"), Category::Queries);
-    declaration.applicability = Applicability::Engines(OWNERS);
+    declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::QueryStore];
     declaration.requires = requires;
     declaration.refine_role = Some(role);

@@ -1310,9 +1310,9 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-admission",
+ "culprit-check-kit",
  "culprit-cloud",
  "culprit-collector-host",
- "culprit-check-kit",
  "culprit-core",
  "culprit-evidence",
  "culprit-model",
@@ -1709,6 +1709,7 @@ dependencies = [
  "culprit-protocol",
  "culprit-sqlite-portable",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 

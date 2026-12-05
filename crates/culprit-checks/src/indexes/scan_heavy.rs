@@ -1,5 +1,6 @@
 //! Evaluate full-table read pressure from admitted portable catalog and statement measurements.
 use super::*;
+use culprit_check_kit::Tense;
 use culprit_check_kit::statement_handle::Handle;
 use culprit_model::ReadUnit;
 use culprit_model::catalog::TableStat;
@@ -441,7 +442,7 @@ fn word_scan_heavy<'a>(s: &ScanHeavy<'_>, measures: &dyn Measurements<'a>) -> Wo
     }
     words.summary = summary.join(" ");
     if let Some(impact) = &s.impact {
-        words.impact_label = t!("support.impact.share", share = format::percent(impact.share));
+        words.impact_label = format::database_time_share(impact.share);
         words.impact_label_key = key!("support.impact.share").into();
     } else {
         set_label(

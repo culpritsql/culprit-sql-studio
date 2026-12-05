@@ -214,6 +214,10 @@ pub fn count(value: f64) -> String {
     digits(format!("{:.1}", value))
 }
 
+pub fn database_time_share(ratio: f64) -> String {
+    t!("support.impact.share", share = percent(ratio))
+}
+
 pub fn percent(ratio: f64) -> String {
     if !ratio.is_finite() {
         return t!("common.percent", n = "0");

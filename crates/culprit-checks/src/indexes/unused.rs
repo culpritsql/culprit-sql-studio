@@ -190,7 +190,7 @@ pub(super) fn cases<'a>(
             .find(|(schema, table, _)| *schema == row.schema.as_str() && *table == row.table.as_str())
         {
             Some((_, _, group)) => group.push(i),
-            None => groups.push((row.schema, row.table, vec![i])),
+            None => groups.push((&row.schema, &row.table, vec![i])),
         }
     }
     groups

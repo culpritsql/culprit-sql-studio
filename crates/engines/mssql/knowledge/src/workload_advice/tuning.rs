@@ -211,10 +211,6 @@ fn query_refs(queries: &[&QueryStat]) -> Vec<QueryRef> {
     queries.iter().map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None }).collect()
 }
 
-fn share_label(share: f64) -> String {
-    t!("support.impact.share", share = format::percent(share))
-}
-
 fn score_for_share(share: f64) -> f64 {
     share.clamp(0.0, 1.0).sqrt() * 100.0
 }
@@ -524,7 +520,7 @@ fn force_plan_words(
     ]
     .join(" ");
     if let Some(impact) = &p.impact {
-        f.impact_label = share_label(impact.share);
+        f.impact_label = format::database_time_share(impact.share);
         f.impact_label_key = key!("support.impact.share").into();
     } else {
         f.impact_label = t!("check.tuning_advice.force.impact");

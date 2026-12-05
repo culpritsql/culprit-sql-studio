@@ -14,10 +14,12 @@ use culprit_model::{
 
 use super::{ConfigCase, ConfigInput, decide_config, subject};
 
+const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[crate::ID];
+
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
         CheckDecl::new(CheckId::parse("config").expect("registered check id"), Category::Configuration);
-    declaration.applicability = Applicability::Engines(&[crate::ID]);
+    declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
     declaration.requires = &[Requirement::Source(crate::reads::SETTINGS)];
     declaration
 });

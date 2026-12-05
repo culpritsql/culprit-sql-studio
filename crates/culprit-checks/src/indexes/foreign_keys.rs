@@ -738,7 +738,7 @@ fn word_key(k: &UnindexedKey<'_>, wording: ForeignKeyWords) -> Words {
     }
     set_label(&mut words, t!("check.unindexed_fk.impact", rows = format::count(k.rows)));
     if let Some(impact) = &k.impact {
-        words.impact_label = t!("support.impact.share", share = format::percent(impact.share));
+        words.impact_label = format::database_time_share(impact.share);
         words.impact_label_key = key!("support.impact.share").into();
         summary.push(t!("check.unindexed_fk.summary.share", share = format::percent(impact.share)));
     }

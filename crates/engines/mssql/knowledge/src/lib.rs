@@ -1,5 +1,7 @@
 //! SQL Server's pure read declarations and native authority checks.
 
+const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_mssql_portable::ID];
+
 pub mod activity;
 pub mod agent_jobs;
 pub mod backup_history;

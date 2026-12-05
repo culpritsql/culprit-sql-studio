@@ -955,7 +955,7 @@ pub fn word_missing_histogram(engine: &str, guessed: GuessedFilter<'_>) -> Resul
             score: impact.share.clamp(0.0, 1.0).sqrt() * 100.0,
             db_time_share: Some(impact.share),
             time_ms_per_day: impact.per_day_ms,
-            label: t!("support.impact.share", share = format::percent(impact.share)),
+            label: format::database_time_share(impact.share),
             label_key: "support.impact.share".into(),
         };
     }

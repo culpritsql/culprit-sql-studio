@@ -236,7 +236,7 @@ fn words(
     let GuessedFilter { schema, table, columns, guess, queries, histogram_strategy, .. } = case;
     let mut words = Words::default();
     if let Some((share, _)) = case.impact {
-        words.impact_label = share_label(share);
+        words.impact_label = culprit_model::format::database_time_share(share);
         words.impact_label_key = crate::key!("support.impact.share").to_string();
     }
     let list = format::list(columns);

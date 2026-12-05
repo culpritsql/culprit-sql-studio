@@ -93,7 +93,9 @@ impl Absorption {
         if let Some(share) = self.listed_share
             && target.impact.label_key == key!("support.impact.share")
         {
-            target.impact.set_keyed_label(key!("support.impact.share"), support::share_label(share));
+            target
+                .impact
+                .set_keyed_label(key!("support.impact.share"), culprit_model::format::database_time_share(share));
         }
         if let Some(note) = note {
             for q in &self.source.queries {

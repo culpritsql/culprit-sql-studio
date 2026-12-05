@@ -22,7 +22,7 @@ const MEASURED_READS: f64 = 100.0;
 
 pub fn declaration(id: CheckId) -> CheckDecl {
     let mut decl = CheckDecl::new(id, Category::Indexes);
-    decl.applicability = Applicability::Engines(&[culprit_mssql_portable::ID]);
+    decl.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     decl.capabilities = &[Capability::MissingIndexes];
     decl.requires = &[
         Requirement::Observed(|scan| !scan.base().fields().indexes.is_empty()),
@@ -601,7 +601,7 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Op
                 tense = tense,
                 share = format::percent(impact.share)
             ));
-            f.impact_label = share_label(impact.share);
+            f.impact_label = format::database_time_share(impact.share);
             f.impact_label_key = key!("support.impact.share").into();
         }
         None => {

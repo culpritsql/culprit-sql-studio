@@ -77,7 +77,7 @@ pub(super) fn decide<'s>(o: OverIndexed<'s>) -> Decision<IndexCase<OverIndexed<'
         (false, false) => IndexMetric::said(key!("check.over_indexed.metric.rows"), total, Unit::Count),
     });
     decision.metrics.push(IndexMetric::said(key!("check.over_indexed.metric.idle"), o.idle.len() as f64, Unit::Count));
-    decision.facts.fix_kind = shared_cleanup_role(&o.cleanup);
+    decision.facts.fix_kind = shared_cleanup_role(o.cleanup.iter());
     decision.finish(o)
 }
 

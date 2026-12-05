@@ -738,7 +738,7 @@ fn support_phrases_read_as_english_writes_them() {
     pin("runs_of", runs_of(&s, q));
     pin("runs_of_all", runs_of_all(&s, &[q, &s.queries()[1]]));
     pin("cost", query_cost_context(&s, &[q]).unwrap_or_default());
-    pin("share", share_label(0.31));
+    pin("share", culprit_model::format::database_time_share(0.31));
     let mut short = s.clone();
     short.workload.as_mut().unwrap().window_hours = Some(5.0);
     pin("runs short", runs_phrase(&short, 3.0));

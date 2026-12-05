@@ -352,11 +352,7 @@ pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
     f.impact.db_time_share = Some(impact.share);
     f.impact.time_ms_per_day = impact.per_day_ms;
     f.impact.score = score_for_share(impact.share);
-    f.impact.set_keyed_label(key!("support.impact.share"), share_label(impact.share));
-}
-
-pub fn share_label(share: f64) -> String {
-    t!("support.impact.share", share = format::percent(share))
+    f.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(impact.share));
 }
 
 pub fn query_refs(queries: &[&QueryStat]) -> Vec<QueryRef> {

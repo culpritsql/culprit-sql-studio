@@ -227,7 +227,7 @@ pub(super) fn forced_scan_words(
     }
     f.summary = summary.join(" ");
     if let Some(impact) = &forced.impact {
-        f.impact_label = share_label(impact.share);
+        f.impact_label = culprit_model::format::database_time_share(impact.share);
         f.impact_label_key = key!("support.impact.share").into();
     } else {
         f.impact_label = t!("check.tuning_advice.forced_scan.impact");

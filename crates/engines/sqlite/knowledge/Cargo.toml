@@ -15,4 +15,5 @@ culprit-model = { path = "../../../culprit-model", default-features = false, fea
 culprit-protocol = { path = "../../../culprit-protocol", default-features = false }
 culprit-sqlite-portable = { path = "../portable", default-features = false, features = ["native-profile"] }
 serde.workspace = true
+serde_json.workspace = true
 ts-rs.workspace = true

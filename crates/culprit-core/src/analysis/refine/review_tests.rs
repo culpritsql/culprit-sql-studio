@@ -228,10 +228,10 @@ fn absorption_updates_share_labels_by_identity_and_preserves_custom_labels() {
     decision.apply_state(&mut findings);
     decision.render(&mut findings, None);
     assert_eq!(findings[0].impact.db_time_share, Some(1.0));
-    assert_eq!(findings[0].impact.label, support::share_label(1.0));
+    assert_eq!(findings[0].impact.label, culprit_model::format::database_time_share(1.0));
 
     // A custom label can have exactly the same words as a share label without becoming one.
-    let custom = support::share_label(0.5);
+    let custom = culprit_model::format::database_time_share(0.5);
     target.impact.set_label(&custom);
     let mut findings = vec![target, source];
     let decision = merge::Absorption::decide(&s, &findings, 0, 1);
