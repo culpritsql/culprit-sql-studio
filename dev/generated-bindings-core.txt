@@ -129,7 +129,7 @@ MappedPageTarget.ts MeasurementValue.ts MemoryClerkEntry.ts
 MemoryClerkField.ts MemoryClerkReport.ts MemoryFailureJsonDocument.ts MemoryFailureJsonQualification.ts
 MemoryFailureSnapshot.ts MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
 MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts
-Message.ts MessageValue.ts MetadataLockContextAnswer.ts MetadataLockContextDescription.ts
+Message.ts MessageValue.ts MetadataLockContextAnswer.ts
 MetadataQueueAffected.ts MetadataQueueCandidate.ts MetadataQueueCandidateActor.ts MetadataQueueCascade.ts
 MetadataQueueEvidence.ts MetadataQueueExplanation.ts MetadataQueueHolder.ts MetadataQueueIssue.ts
 MetadataQueueReport.ts MetadataQueueResource.ts MetadataQueueStatus.ts MssqlAgentAccess.ts
@@ -182,8 +182,7 @@ MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts MssqlWorkloa
 MysqlAnswer.ts MysqlCaptureAnalysis.ts MysqlConnectionRefusalInterval.ts
 MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
 MysqlEventsMetadata.ts MysqlEventsSnapshot.ts MysqlFact.ts
-MysqlMetadataLockAvailability.ts MysqlMetadataLockOrigin.ts MysqlMetadataLockPoint.ts
-MysqlMetadataLockResource.ts MysqlMetadataLockTicket.ts MysqlMetadataTransactionEvent.ts MysqlPrerequisite.ts
+MysqlPrerequisite.ts
 MysqlQuestion.ts MysqlSessionContext.ts
 MysqlStatusReading.ts NamedRule.ts NativeBlockingOwnerContext.ts
 NativeCatalogCounters.ts NativeCatalogDefinition.ts NativeCounterRatio.ts NativeCounterSample.ts

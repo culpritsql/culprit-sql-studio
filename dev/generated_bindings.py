@@ -215,6 +215,8 @@ def binding_owners():
         "mysql-knowledge": frozenset(name + ".ts" for name in """
             MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
             MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
+            MetadataLockContextDescription MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
+            MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
             MysqlErrorLogObservation MysqlErrorLogSnapshot SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics

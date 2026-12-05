@@ -44,5 +44,6 @@ pub mod innodb_waits;
 pub mod warehouse_replay;
 
 pub mod lock_capture;
+pub mod metadata_locks;
 
 pub mod failure_advice;

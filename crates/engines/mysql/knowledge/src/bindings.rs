@@ -22,6 +22,13 @@ fn export_engine_declarations() {
     crate::request_work::MysqlStageEvent::export(&config).unwrap();
     crate::request_work::MysqlStageObservation::export(&config).unwrap();
     crate::request_work::MysqlStageUnavailable::export(&config).unwrap();
+    crate::metadata_locks::MetadataLockContextDescription::<()>::export(&config).unwrap();
+    crate::metadata_locks::MysqlMetadataLockAvailability::export(&config).unwrap();
+    crate::metadata_locks::MysqlMetadataLockOrigin::export(&config).unwrap();
+    crate::metadata_locks::MysqlMetadataLockPoint::export(&config).unwrap();
+    crate::metadata_locks::MysqlMetadataLockResource::export(&config).unwrap();
+    crate::metadata_locks::MysqlMetadataLockTicket::export(&config).unwrap();
+    crate::metadata_locks::MysqlMetadataTransactionEvent::export(&config).unwrap();
     MysqlGroupMember::export(&config).unwrap();
     MysqlGroupReplicationMetadata::export(&config).unwrap();
     MysqlGroupReplicationPoint::export(&config).unwrap();

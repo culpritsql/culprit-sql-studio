@@ -3182,7 +3182,15 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
             host.write_text("pub use owner::MysqlCurrentRequestWorkObservation;")
             driver.write_text('const SQL: &str = "SELECT EVENT_ID FROM performance_schema.events_stages_current";')
-            with self.assertRaisesRegex(RuntimeError, "request work SQL belongs to Knowledge"):
+            with self.assertRaisesRegex(RuntimeError, "native read SQL belongs to Knowledge"):
+                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+
+            host.write_text("pub struct MetadataLockContextDescription;")
+            with self.assertRaisesRegex(RuntimeError, "fact declaration belongs to Knowledge"):
+                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+            host.write_text("pub use owner::MetadataLockContextDescription;")
+            driver.write_text('const SQL: &str = "JOIN performance_schema.events_transactions_current tx ON tx.THREAD_ID=m.OWNER_THREAD_ID";')
+            with self.assertRaisesRegex(RuntimeError, "native read SQL belongs to Knowledge"):
                 BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_native_family_fact_and_recovery_sql_cannot_return_to_the_host_or_driver(self):
