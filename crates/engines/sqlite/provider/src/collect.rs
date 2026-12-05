@@ -73,7 +73,7 @@ pub(crate) fn acquire(
         file.bound_to(conn, path)?;
     }
     let budget = CollectionBudget::upper_limits();
-    let mut reader = CatalogReader::new(&mut *conn, &budget, accounting);
+    let mut reader = CatalogReader::with_connection(&mut *conn, &budget, accounting);
     let progress = operation.clone();
     reader.monitor_progress(move || progress.stopped()).map_err(|error| map_error(&error))?;
     let mut session = ScanFileSession { reader, path, operation };

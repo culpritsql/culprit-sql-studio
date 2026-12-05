@@ -5,8 +5,8 @@
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::waits::category_key;
 pub(crate) use crate::{
-    Check, CleanupHolder, EngineAccess, Finding, Pressure, QueryStat, SignalStatus, SignalUnit,
-    SnapshotDraft as Snapshot, TransactionActivity,
+    CleanupHolder, EngineAccess, Finding, Pressure, QueryStat, SignalStatus, SignalUnit, SnapshotDraft as Snapshot,
+    TransactionActivity,
 };
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
 pub(crate) use culprit_model::{Fix, Severity, Unit, format, key, t};

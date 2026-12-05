@@ -16,8 +16,21 @@ pub(crate) struct CatalogReader<'a, C = &'a Connection> {
     rows: usize,
     accounting: crate::read::FileAccounting,
 }
+impl<'a> CatalogReader<'a> {
+    pub(crate) fn new(
+        conn: &'a Connection,
+        budget: &'a CollectionBudget,
+        accounting: crate::read::FileAccounting,
+    ) -> Self {
+        Self::with_connection(conn, budget, accounting)
+    }
+}
 impl<'a, C: Borrow<Connection>> CatalogReader<'a, C> {
-    pub(crate) fn new(conn: C, budget: &'a CollectionBudget, accounting: crate::read::FileAccounting) -> Self {
+    pub(crate) fn with_connection(
+        conn: C,
+        budget: &'a CollectionBudget,
+        accounting: crate::read::FileAccounting,
+    ) -> Self {
         Self { conn, budget, bytes: 0, rows: 0, accounting }
     }
     #[cfg(test)]
