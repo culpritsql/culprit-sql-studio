@@ -1,9 +1,10 @@
 //! Attach a registered diagnosis to the admitted scan without interpreting its evidence.
-use crate::{Check, CheckEngines, CheckEvidence, CheckInfo, CheckPlans, EngineAccess, Finding, SnapshotDraft};
-use culprit_check_kit::{Check as KitCheck, CheckDecl, Contributions, Scan};
+use crate::analysis::checks::KitCheck;
+use crate::{CheckEngines, CheckEvidence, CheckInfo, EngineAccess, Finding, ResolvedSnapshot, SnapshotDraft};
+use culprit_check_kit::{Check as Diagnosis, CheckDecl, Scan};
 use culprit_model::{SectionProvenance, UtcInstant};
 
-type BindDiagnosis = for<'a> fn(SectionProvenance, &'a SnapshotDraft) -> Box<dyn KitCheck + 'a>;
+type BindDiagnosis = for<'a> fn(SectionProvenance, &'a SnapshotDraft) -> Box<dyn Diagnosis + 'a>;
 
 pub(crate) struct DeclaredScanCheck {
     pub(crate) declaration: fn() -> &'static CheckDecl,
@@ -15,7 +16,7 @@ pub(crate) struct DeclaredScanCheck {
 }
 
 impl DeclaredScanCheck {
-    pub(crate) fn for_snapshot<'a>(&self, snapshot: &'a SnapshotDraft) -> crate::Result<Box<dyn KitCheck + 'a>> {
+    pub(crate) fn for_snapshot<'a>(&self, snapshot: &'a SnapshotDraft) -> crate::Result<Box<dyn Diagnosis + 'a>> {
         let origin = SectionProvenance {
             engine: snapshot.server.engine.clone(),
             scan_id: Some(snapshot.id.clone()),
@@ -26,21 +27,14 @@ impl DeclaredScanCheck {
     }
 }
 
-impl Check for DeclaredScanCheck {
+impl KitCheck for DeclaredScanCheck {
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
         (self.declaration)().info(engines.roster().engines(), (self.title)(), (self.description)())
     }
 
-    fn run_in(&self, snapshot: &SnapshotDraft, engine: EngineAccess, _: CheckPlans<'_>) -> Vec<Finding> {
-        let Ok(pair) = snapshot.checked_pair() else { return Vec::new() };
-        let contributions = Contributions::default();
-        let Ok(scan) = Scan::open(pair.base(), engine.resolved(), &contributions) else { return Vec::new() };
-        self.for_snapshot(snapshot)
-            .and_then(|check| check.run(&scan))
-            .unwrap_or_default()
-            .into_iter()
-            .map(Finding::from)
-            .collect()
+    fn run(&self, source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+        let bound = self.for_snapshot(source.wire())?;
+        Ok(culprit_checks::analyze(scan, source.roster(), &[bound.as_ref()])?.into_iter().map(Finding::from).collect())
     }
 
     fn evidence_in(&self, snapshot: &SnapshotDraft, engine: EngineAccess) -> CheckEvidence {
@@ -52,6 +46,7 @@ impl Check for DeclaredScanCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::Contributions;
 
     #[test]
     fn a_bound_owner_check_cannot_attach_evidence_from_another_scan() {

@@ -1,6 +1,7 @@
 //! Qualified stale-statistics evidence, prior to workload attachment and wording.
 
-#[derive(Clone)]
+#[derive(Clone, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct StaleStatistics {
     pub schema: String,
     pub table: String,

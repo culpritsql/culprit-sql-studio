@@ -17,12 +17,11 @@ mod plan_insights;
 mod plan_warnings;
 pub(crate) mod recorded_waits;
 mod regression;
-mod repeated_request;
-mod temp_spill;
+pub(crate) mod repeated_request;
+pub(crate) mod temp_spill;
 mod unstable_query;
 #[cfg(test)]
 mod words;
-pub(crate) mod work_comparison;
 
 pub use crate::analysis::checks::mssql::plan_regression::*;
 pub use crate::analysis::checks::postgres::parallel_worker_shortfall::*;
@@ -40,23 +39,20 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     use super::BuiltinCheck::{Kit, Legacy};
     [
         Legacy(&crate::engines::sqlite::LOGGED_ERRORS_CHECK),
-        Legacy(&repeated_request::RepeatedRequestCheck),
+        Kit(&repeated_request::RepeatedRequestCheck),
         Legacy(&HeavyQueryCheck),
-        Legacy(&crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck),
+        Kit(&crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck),
         Legacy(&ChattyQueryCheck),
         Legacy(&PlanWarningsCheck),
         Legacy(&PlanInsightsCheck),
         Kit(&PlanRegressionCheck),
         Kit(&RegressionCheck),
         Legacy(&UnstableQueryCheck),
-        Legacy(&ParameterSensitiveCheck),
-        Legacy(&ParallelWorkerShortfallCheck),
-        Legacy(&TempSpillCheck),
+        Kit(&ParameterSensitiveCheck),
+        Kit(&ParallelWorkerShortfallCheck),
+        Kit(&TempSpillCheck),
     ]
 };
-
-/// Completed portable registrations, in the same relative order as the legacy query checks.
-pub(crate) const PORTABLE_CHECKS: &[&dyn culprit_check_kit::Check] = &[&repeated_request::RepeatedRequestDiagnosis];
 
 pub(crate) const HEAVY_SHARE: f64 = 0.05;
 
@@ -304,10 +300,4 @@ pub(crate) fn reads_table(node: &PlanNode) -> bool {
         && (node.object.is_some() || node.index.is_some())
 }
 
-pub(crate) fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
-}
+pub(crate) use culprit_check_kit::statement_handle::capitalize;

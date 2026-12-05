@@ -1,9 +1,12 @@
 //! PostgreSQL-owned reads, evidence and planning policies.
 
+const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_postgres_portable::ID];
+
 pub use family_knowledge as family;
 
 pub mod checkpoint_pressure;
 pub mod checks;
+pub mod dead_rows;
 pub mod json_columns;
 pub mod maintenance;
 pub mod maintenance_progress;
@@ -14,6 +17,8 @@ pub mod request_work;
 pub mod secondary_recovery;
 pub mod stale_statistics;
 pub mod timescale;
+pub mod worker_shortfall;
+pub mod xid_age;
 
 use culprit_model::Source;
 use culprit_protocol::{CollectionTarget, EngineTypes};

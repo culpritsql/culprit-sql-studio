@@ -23,14 +23,17 @@ extern crate self as culprit_check_kit;
 #[doc(hidden)]
 pub use culprit_model::{Result, finding::Finding};
 
+pub mod counter_period;
 pub mod evidence;
 pub mod index_findings;
+pub mod maintenance;
 pub mod preparation;
 pub mod replication;
 pub mod request_work;
 pub mod sections;
 pub mod statement_handle;
 pub mod statistics;
+pub mod work_comparison;
 pub mod worker_queue;
 pub mod workload_family;
 

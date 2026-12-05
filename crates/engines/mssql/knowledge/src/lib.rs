@@ -10,6 +10,7 @@ pub mod columnstore_rowgroups;
 pub mod commit_evidence;
 pub mod configured_log_rates;
 pub mod declared_read;
+pub mod heap_table;
 pub mod included_columns;
 pub mod index_widening;
 pub mod last_actual_plans;

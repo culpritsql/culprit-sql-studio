@@ -1,33 +1,17 @@
-//! A cumulative per-statement retry count confirms repeated work, without dating a burst.
-use crate::analysis::checks::pressure::kit::{self, ScanEvidence};
-use crate::analysis::checks::queries::*;
+//! Admit native retry rows before their owner interprets the counters.
+
+use crate::Finding;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Tense, Verdict, Wording, Words,
-    evidence::{RateBasis, Requirement, query_stopped},
-};
-use culprit_model::{
-    CheckId, Counter, EngineRefusal, NativeQueryIdentity, Result, SharedResourceIdentity, i18n::Message,
-    workload::Workload,
-};
-use culprit_yugabyte_knowledge::retries::{
-    RetryCounts, exact_calls, frequent, retry_recommendation, retry_summary, retry_title, retry_verdict,
-};
-use std::sync::LazyLock;
+use culprit_check_kit::{Contributed, Scan};
+use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::{CheckId, SectionProvenance, UtcInstant, t};
+use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
 
 const ID: &str = "internal-retries";
-static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[crate::engine_ids::YUGABYTE];
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("a valid check id"), Category::Queries);
-    declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
-    // The upper evidence assessment verifies per-query native coverage. Absence of the local payload is not a clean result.
-    declaration.requires = &[Requirement::Observed(|_| false)];
-    declaration
-});
 
 pub fn internal_retries_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        id: CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.internal_retries.info.title"),
         category: Category::Queries,
         engines: vec![crate::engine_ids::YUGABYTE],
@@ -35,166 +19,47 @@ pub fn internal_retries_info() -> CheckInfo {
         description: t!("check.internal_retries.info.description"),
     }
 }
-check!(InternalRetriesCheck: internal_retries_info, decide = frequent_retries, policy = admitted, render = render, case<'s> = RetriedStatement<'s>, evidence = &[Evidence::Query(QueryMeasure::InternalRetries)]);
 
-/// The exact native retry counts for one original query position and member.
-pub(crate) struct RetryReading {
-    pub query_position: usize,
-    pub identity: NativeQueryIdentity,
-    pub member: SharedResourceIdentity,
-    pub counts: RetryCounts,
-}
+check!(InternalRetriesCheck: internal_retries_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::InternalRetries)]);
 
-pub(crate) struct InternalRetriesDiagnosis<'s> {
-    pub evidence: &'s ScanEvidence<Vec<RetryReading>>,
-}
-
-impl Diagnosis for InternalRetriesDiagnosis<'_> {
-    type Case<'s> = RetriedStatement<'s>;
-
-    fn declaration(&self) -> &CheckDecl {
-        &DECLARATION
-    }
-
-    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let rows = self.evidence.open(scan)?;
-        let fields = scan.base().fields();
-        let Some(workload) = fields.workload.as_ref() else {
-            return if rows.is_empty() { Ok(Vec::new()) } else { Err(EngineRefusal::InvalidSource.into()) };
-        };
-        let owner = scan.engine().id();
-        let complete = kit::complete_workload(workload, &fields.sources);
-        let mut previous = None;
-        let mut decisions = Vec::new();
-        for row in rows {
-            let query = workload.queries.get(row.query_position).ok_or(EngineRefusal::InvalidSource)?;
-            if previous.is_some_and(|position| position >= row.query_position)
-                || row.member.engine != owner
-                || !row.member.is_valid()
-                || !row.identity.is_valid()
-                || query.native_identity.as_ref() != Some(&row.identity)
-                || query.id != row.identity.query_id
-                || crate::native_spec(scan.engine())
-                    .statement_counter_member(&row.identity)
-                    .map(SharedResourceIdentity::from)
-                    .as_ref()
-                    != Some(&row.member)
-            {
-                return Err(EngineRefusal::InvalidSource.into());
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> crate::Result<InternalRetriesDiagnosis> {
+    let snapshot = source.wire();
+    let access = crate::EngineAccess::admitted(source.engine());
+    let owner = crate::native_spec(source.engine());
+    let mut admitted = crate::analysis::support::app_queries_in(snapshot, access).peekable();
+    let rows = snapshot
+        .queries()
+        .iter()
+        .enumerate()
+        .filter_map(|(query_position, query)| {
+            if !std::ptr::eq(*admitted.peek()?, query) {
+                return None;
             }
-            previous = Some(row.query_position);
-            if let Some(case) =
-                qualify(query, &row.counts, &row.member, workload, query_stopped(workload, query, complete).is_some())
-            {
-                decisions.push(decision(case));
-            }
-        }
-        Ok(decisions)
-    }
-
-    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
-        verdict(case)
-    }
-
-    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case)
-    }
-}
-
-culprit_check_kit::diagnose!(InternalRetriesDiagnosis<'_>);
-
-pub struct RetriedStatement<'a> {
-    query_id: &'a str,
-    query_handle: Handle,
-    calls: u64,
-    retries: Counter,
-    conflicts: Option<Counter>,
-    read_restarts: Option<Counter>,
-    node: String,
-    stopped: bool,
-    totals: Option<Message>,
-}
-
-fn qualify<'a, P, C, V, W, T>(
-    query: &'a culprit_model::workload::QueryStat<P, C, V, W, T>,
-    counts: &RetryCounts,
-    member: &SharedResourceIdentity,
-    workload: &Workload<P, C, V, W, T>,
-    stopped: bool,
-) -> Option<RetriedStatement<'a>> {
-    let retries = counts.checked_total()?;
-    let calls = exact_calls(query.executions)?;
-    frequent(calls, retries).then(|| RetriedStatement {
-        query_id: &query.id,
-        query_handle: query_handle_of(query),
-        calls,
-        retries,
-        conflicts: counts.conflicts,
-        read_restarts: counts.read_restarts,
-        node: member.native.id.clone(),
-        stopped,
-        totals: workload.scans_of(query).filter(|span| !span.is_recent(query)).map(|_| workload.window_message()),
-    })
-}
-
-fn frequent_retries(snapshot: &Snapshot, access: crate::EngineAccess) -> Vec<RetriedStatement<'_>> {
-    let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
-    let native = crate::native_spec(access.resolved());
-    app_queries_in(snapshot, access)
-        .filter_map(|query| {
-            let (member, counts) = native.query_retries(query)?;
-            qualify(
-                query,
-                &crate::analysis::portable::query_retry_counts(counts),
-                &member.into(),
-                workload,
-                crate::analysis::all_stopped(snapshot, &[query]),
-            )
+            admitted.next();
+            let (member, counts) = owner.query_retries(query)?;
+            Some(RetryReading {
+                query_position,
+                identity: query.native_identity.clone()?,
+                member,
+                counts: crate::analysis::portable::query_retry_counts(counts),
+            })
         })
-        .collect()
+        .collect();
+    let origin = SectionProvenance {
+        engine: source.engine().id(),
+        scan_id: Some(snapshot.id.clone()),
+        database: snapshot.identity.clone(),
+        taken_at: UtcInstant::parse(&snapshot.taken_at)?,
+    };
+    Ok(InternalRetriesDiagnosis::bind(
+        CheckId::parse(ID).expect("declared check ID"),
+        Contributed::new(origin, rows),
+        crate::analysis::support::query_handle_of,
+    ))
 }
 
-fn decision(case: RetriedStatement<'_>) -> Decision<RetriedStatement<'_>> {
-    Decision {
-        subject_key: case.query_id.to_owned(),
-        subject: subject(SubjectKind::Query, case.query_id),
-        evidence: CheckEvidence {
-            queries: vec![QueryRef { id: case.query_id.to_owned(), plan_node: None, note: None }],
-            ..Default::default()
-        },
-        facts: Default::default(),
-        rate_basis: RateBasis::ObservedTotal,
-        tense: if case.stopped { Tense::Historical } else { Tense::Current },
-        case,
-    }
-}
-
-fn verdict(case: &RetriedStatement<'_>) -> Verdict {
-    let (severity, confidence, actionability) = retry_verdict(case.stopped);
-    Verdict { severity, confidence, actionability, category: Category::Queries }
-}
-
-fn words(case: &RetriedStatement<'_>) -> Words {
-    let (fix, verify) = retry_recommendation();
-    Words {
-        title: retry_title(&capitalize(&case.query_handle.words())),
-        summary: retry_summary(case.calls, case.retries, case.conflicts, case.read_restarts, &case.node),
-        caveats: case
-            .totals
-            .as_ref()
-            .map(|basis| t!("check.temporary_work.totals_basis", basis = basis.render()))
-            .into_iter()
-            .collect(),
-        fix: Some(Fix { summary: fix, sql: None, cost: None }),
-        verify: vec![verify],
-        ..Default::default()
-    }
-}
-
-fn render(_: &Snapshot, case: RetriedStatement<'_>) -> Finding {
-    let verdict = verdict(&case);
-    let words = words(&case);
-    kit::legacy(&DECLARATION, decision(case), verdict, words)
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source)?])?.into_iter().map(Finding::from).collect())
 }
 
 #[cfg(test)]
@@ -228,16 +93,21 @@ mod tests {
             });
             let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::YUGABYTE);
             snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
-            assert_eq!(
-                !frequent_retries(&snapshot, crate::analysis::signals::test_access(&snapshot)).is_empty(),
-                expected,
-                "{calls} / {total:?}"
-            );
+            assert_eq!(!evaluate_retries(&snapshot).is_empty(), expected, "{calls} / {total:?}");
             snapshot.workload.as_mut().unwrap().queries[0].native_identity = None;
-            assert!(frequent_retries(&snapshot, crate::analysis::signals::test_access(&snapshot)).is_empty());
+            assert!(evaluate_retries(&snapshot).is_empty());
             snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
             snapshot.server.engine = crate::engine_ids::POSTGRES;
-            assert!(frequent_retries(&snapshot, crate::analysis::signals::test_access(&snapshot)).is_empty());
+            let roster = culprit_portable_roster::builtin_roster();
+            assert!(crate::ResolvedSnapshot::resolve(&snapshot, &roster).is_err());
         }
+    }
+
+    fn evaluate_retries(snapshot: &crate::SnapshotDraft) -> Vec<Finding> {
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let prepared = crate::analysis::portable::ScanInputs::new(source).unwrap();
+        let slots = culprit_check_kit::Contributions::default();
+        run(source, &prepared.scan(&slots).unwrap()).unwrap()
     }
 }

@@ -2,6 +2,8 @@
 //! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
 //! of the snapshot's waits, pressure signals and resource samples.
 
+#[cfg(test)]
+pub(crate) use crate::Check;
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::waits::category_key;
 pub(crate) use crate::{
@@ -48,7 +50,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Legacy(&SyncStatsRefreshCheck),
         Kit(&WorkerPressureCheck),
         Legacy(&HeldCleanupCheck),
-        Legacy(&NetworkWaitCheck),
+        Kit(&NetworkWaitCheck),
         Legacy(&TierLimitCheck),
         Kit(&CheckpointPressureCheck),
         Legacy(&RowLockWaitsCheck),

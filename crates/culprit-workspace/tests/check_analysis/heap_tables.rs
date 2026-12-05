@@ -96,3 +96,32 @@ fn a_heap_says_what_it_costs_in_english() {
         f.summary
     );
 }
+
+#[test]
+fn heap_diagnosis_keeps_its_typed_role_and_cost_across_replay() {
+    use culprit_core::analysis::Pipeline;
+    use culprit_core::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use culprit_core::synthesis_report::RetainedReportParts;
+    use culprit_model::finding::FindingRole;
+
+    for forwarded in [Some(5_000_000.0), Some(0.0), None] {
+        let (snapshot, id) = snapshot(forwarded, 240.0);
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let contributions = culprit_check_kit::Contributions::default();
+        let pipeline = Pipeline::builtin();
+        let live = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &contributions).unwrap();
+        let replay = culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &contributions },
+            |input| pipeline.build(input),
+        )
+        .unwrap();
+        let finding = |report: culprit_core::Report| {
+            report.findings.into_iter().find(|finding| finding.id.as_str() == id).unwrap()
+        };
+        let live = finding(live);
+        assert_eq!(live.facts.refine_role, Some(FindingRole::HeapTable));
+        assert!(live.fix.as_ref().unwrap().sql.is_none());
+        assert_eq!(serde_json::to_value(live).unwrap(), serde_json::to_value(finding(replay)).unwrap());
+    }
+}

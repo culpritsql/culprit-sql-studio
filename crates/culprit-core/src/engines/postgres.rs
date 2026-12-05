@@ -90,6 +90,20 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn prepared_owner_checks<'a>(
+        &self,
+        source: crate::ResolvedSnapshot<'a>,
+        base: &'a crate::SnapshotBase,
+    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        use crate::analysis::checks::postgres::{dead_rows, multixact_age, parallel_worker_shortfall, xid_age};
+        Ok(vec![
+            Box::new(xid_age::bind(source, base)),
+            Box::new(multixact_age::bind(source, base)),
+            Box::new(dead_rows::bind(source, base)),
+            Box::new(parallel_worker_shortfall::bind(source, base)),
+        ])
+    }
+
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(catalogs::PgFamilyCatalog::postgres())
     }
@@ -115,13 +129,25 @@ impl NativeEngineSpec for Postgres {
             .iter()
             .filter_map(|table| {
                 let rows = table.rows?;
+                use culprit_postgres_knowledge::dead_rows::{AutovacuumTask, autovacuum_trigger};
+                let disabled = table.storage.as_ref().is_some_and(|storage| storage.autovacuum_off())
+                    || snapshot
+                        .setting("autovacuum")
+                        .is_some_and(|setting| !matches!(setting.value.trim(), "on" | "true" | "1"));
+                let trigger = autovacuum_trigger(AutovacuumTask::Analyze, rows, disabled, |name| {
+                    table
+                        .storage
+                        .as_ref()
+                        .and_then(|storage| storage.option(name))
+                        .or_else(|| snapshot.setting(name).and_then(|setting| setting.value.trim().parse().ok()))
+                });
                 culprit_postgres_knowledge::stale_statistics::assess(
                     &table.schema,
                     &table.name,
                     rows,
                     table.modifications_since_analyze?,
                     table.last_analyze.as_deref(),
-                    crate::analysis::autovacuum_trigger(snapshot, table, rows, "analyze"),
+                    trigger,
                 )
             })
             .collect()

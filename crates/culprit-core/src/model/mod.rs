@@ -9,6 +9,7 @@ mod session_action;
 #[cfg(test)]
 mod snapshot_admission_tests;
 mod snapshot_pair;
+pub(crate) use snapshot_pair::portable_temporary;
 #[cfg(test)]
 mod tests;
 mod workload;

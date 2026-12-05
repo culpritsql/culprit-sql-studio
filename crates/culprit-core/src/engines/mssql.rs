@@ -117,12 +117,15 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mssql {
-    fn optimizer_checks<'a>(
+    fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
         base: &'a crate::SnapshotBase,
     ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        Ok(crate::analysis::checks::mssql::optimizer_checks(source, base)?.into())
+        use crate::analysis::checks::mssql::{heap_table, optimizer_checks};
+        let mut checks: Vec<_> = optimizer_checks(source, base)?.into();
+        checks.push(Box::new(heap_table::bind(source, base)));
+        Ok(checks)
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {

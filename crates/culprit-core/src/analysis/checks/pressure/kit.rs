@@ -2,8 +2,7 @@
 
 use culprit_check_kit::{CheckDecl, Decision, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict, Words};
 use culprit_model::{
-    EngineRefusal, Metric, MetricKey, Result, SectionProvenance, SourceOutcome, SourceState, Unit,
-    coverage::source_outcome, parse_utc_instant, workload::Workload,
+    EngineRefusal, Metric, MetricKey, Result, SectionProvenance, Unit, parse_utc_instant, workload::Workload,
 };
 
 pub(crate) struct ScanEvidence<T> {
@@ -55,33 +54,9 @@ pub(crate) fn text(key: &str, value: String) -> MetricEvidence {
     }
 }
 
-pub(crate) fn complete_workload<P, C, V, W, T>(
-    workload: &culprit_model::workload::Workload<P, C, V, W, T>,
-    sources: &[SourceOutcome],
-) -> bool {
-    !source_outcome(sources, workload.evidence_source())
-        .is_some_and(|outcome| matches!(outcome.state, SourceState::Partial | SourceState::Unavailable))
-        && !workload
-            .population_catalog
-            .as_ref()
-            .is_some_and(|catalog| catalog.is_valid() && !catalog.has_complete_membership())
-}
+pub(crate) use culprit_check_kit::evidence::complete_workload;
 
-pub(crate) fn assesses_all(
-    scan: &Scan<'_>,
-    source: Option<&str>,
-    measured: impl Fn(&culprit_model::workload::QueryStat) -> bool,
-) -> bool {
-    let fields = scan.base().fields();
-    let Some(workload) = fields.workload.as_ref() else { return false };
-    let failed = source
-        .and_then(|source| source_outcome(&fields.sources, source))
-        .is_some_and(|outcome| matches!(outcome.state, SourceState::Partial | SourceState::Unavailable));
-    !failed
-        && complete_workload(workload, &fields.sources)
-        && !workload.queries.is_empty()
-        && workload.queries.iter().all(measured)
-}
+pub(crate) use culprit_check_kit::evidence::assesses_all_queries as assesses_all;
 
 /// Adapt shared decisions while the existing pipeline still publishes Core findings.
 pub(crate) fn legacy<C>(

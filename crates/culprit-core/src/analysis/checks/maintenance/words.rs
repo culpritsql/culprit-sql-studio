@@ -2,7 +2,7 @@
 //! locales/en.json, and moving them there must not change a word of English.
 
 use super::*;
-use crate::analysis::checks::pressure::words::{pin, said};
+use crate::analysis::checks::pressure::words::pin;
 use crate::analysis::waits::snapshot_with;
 use crate::operations::FreezeAge;
 use crate::{CleanupHolder, OpenTransaction, Setting, StatisticsInfo, TableStorage};
@@ -44,14 +44,26 @@ fn every_maintenance_check_describes_itself() {
     let said: Vec<String> = CHECKS
         .iter()
         .map(|c| {
-            let info = {
-                let roster = culprit_portable_roster::builtin_roster();
-                c.info_in(crate::CheckEngines::Admitted(&roster))
+            let roster = culprit_portable_roster::builtin_roster();
+            let engines = crate::CheckEngines::Admitted(&roster);
+            let info = match c {
+                crate::analysis::checks::BuiltinCheck::Legacy(check) => check.info_in(engines),
+                crate::analysis::checks::BuiltinCheck::Kit(check) => check.info_in(engines),
             };
             format!("{}: {}: {}", info.id, info.title, info.description)
         })
         .collect();
     pin(vec![("infos", said.join("\n"))], INFOS);
+}
+
+fn said_slot(id: &str, snapshot: &Snapshot) -> String {
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let engines = crate::CheckEngines::Admitted(&roster);
+    let check = crate::analysis::all().into_iter().find(|check| check.info_in(engines).id == id).unwrap();
+    let findings = check.run_in(snapshot, access, engines.plans()).unwrap();
+    assert!(!findings.is_empty(), "{id} found nothing");
+    findings.iter().map(crate::analysis::checks::pressure::words::words).collect::<Vec<_>>().join("\n--\n")
 }
 
 #[test]
@@ -69,7 +81,7 @@ fn multixact_age_words() {
                 })
                 .collect(),
         );
-        said(&crate::analysis::checks::postgres::multixact_age::MultixactAgeCheck, &s)
+        said_slot("multixact-age", &s)
     };
     pin(
         vec![
@@ -109,13 +121,100 @@ fn xid_age_words() {
     };
     pin(
         vec![
-            ("behind", said(&XidAgeCheck, &aged(1_300_000_000.0, Some("200000000"), Some(session(5_000_000.0))))),
-            ("no-tables", said(&XidAgeCheck, &no_tables)),
-            ("prepared", said(&XidAgeCheck, &aged(1_600_000_000.0, Some("1500000000"), Some(prepared)))),
-            ("slot", said(&XidAgeCheck, &aged(1_300_000_000.0, Some("1500000000"), Some(slot)))),
+            ("behind", said_slot("xid-age", &aged(1_300_000_000.0, Some("200000000"), Some(session(5_000_000.0))))),
+            ("no-tables", said_slot("xid-age", &no_tables)),
+            ("prepared", said_slot("xid-age", &aged(1_600_000_000.0, Some("1500000000"), Some(prepared)))),
+            ("slot", said_slot("xid-age", &aged(1_300_000_000.0, Some("1500000000"), Some(slot)))),
         ],
         XID_AGE,
     );
+}
+
+#[test]
+fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+
+    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    set(&mut snapshot, "datfrozenxid_age", "1300000000");
+    crate::facts::postgres::set_multixacts(
+        &mut snapshot,
+        vec![FreezeAge {
+            subject: "table public.orders".into(),
+            age: 1_300_000_000.0,
+            freeze_max_age: Some(400_000_000.0),
+        }],
+    );
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let slots = culprit_check_kit::Contributions::default();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let live = |snapshot| pipeline.run_with_contributions(snapshot, &roster, owner, &slots).unwrap();
+    let replay = |snapshot| {
+        culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &slots },
+            |input| pipeline.build(input),
+        )
+        .unwrap()
+    };
+    let findings = |report: &crate::Report| {
+        report
+            .findings
+            .iter()
+            .filter(|finding| matches!(finding.check.as_str(), "xid-age" | "multixact-age"))
+            .map(|finding| serde_json::to_value(finding).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let observed = findings(&live(snapshot.clone()));
+    assert_eq!(observed.len(), 2);
+    assert_eq!(observed, findings(&replay(snapshot.clone())));
+
+    snapshot.sources.retain(|source| source.source != crate::source_id::MULTIXACTS);
+    snapshot.sources.push(crate::SourceOutcome {
+        source: crate::source_id::MULTIXACTS.into(),
+        state: crate::SourceState::Unavailable,
+        reason: None,
+    });
+    let denied = replay(snapshot);
+    assert_eq!(findings(&denied).len(), 1);
+    let status = denied.assessments.iter().find(|assessment| assessment.check == "multixact-age").unwrap().status;
+    assert_eq!(status, crate::CheckStatus::Unavailable);
+}
+
+#[test]
+fn registered_dead_rows_replay_keeps_the_qualified_holder() {
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+
+    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    let orders = table(&mut snapshot, "orders");
+    orders.dead_rows = Some(1_000_000.0);
+    orders.last_vacuum = None;
+    holder(&mut snapshot, session(5_000_000.0));
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let contributions = culprit_check_kit::Contributions::default();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let replay = |snapshot| {
+        culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &contributions },
+            |input| pipeline.build(input),
+        )
+        .unwrap()
+    };
+    let select = |report: crate::Report| report.findings.into_iter().find(|f| f.id == "dead-rows:public.orders");
+    let live = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &contributions).unwrap();
+    let observed = select(live).unwrap();
+    assert!(observed.summary.contains("session 4242"));
+    assert!(observed.fix.as_ref().unwrap().sql.is_none());
+    assert_eq!(
+        serde_json::to_value(observed).unwrap(),
+        serde_json::to_value(select(replay(snapshot.clone())).unwrap()).unwrap()
+    );
+    for absent_or_zero in [None, Some(0.0)] {
+        table(&mut snapshot, "orders").dead_rows = absent_or_zero;
+        assert!(select(replay(snapshot.clone())).is_none());
+    }
 }
 
 #[test]
@@ -142,17 +241,20 @@ fn dead_rows_words() {
     options(table(&mut disabled, "customers"), &["toast.autovacuum_enabled=off"]);
     pin(
         vec![
-            ("behind", said(&DeadRowsCheck, &orders(None, &[]))),
-            ("held", said(&DeadRowsCheck, &held)),
-            ("recent", said(&DeadRowsCheck, &orders(Some("2026-10-11T11:24:21Z"), &[]))),
-            ("off", said(&DeadRowsCheck, &orders(Some("2026-10-12T00:00:00Z"), &["autovacuum_enabled=false"]))),
-            ("low-factor", said(&DeadRowsCheck, &orders(None, &["autovacuum_vacuum_scale_factor=0.01"]))),
+            ("behind", said_slot("dead-rows", &orders(None, &[]))),
+            ("held", said_slot("dead-rows", &held)),
+            ("recent", said_slot("dead-rows", &orders(Some("2026-10-11T11:24:21Z"), &[]))),
+            ("off", said_slot("dead-rows", &orders(Some("2026-10-12T00:00:00Z"), &["autovacuum_enabled=false"]))),
+            ("low-factor", said_slot("dead-rows", &orders(None, &["autovacuum_vacuum_scale_factor=0.01"]))),
             (
                 "low-factor-off",
-                said(&DeadRowsCheck, &orders(None, &["autovacuum_vacuum_scale_factor=0.01", "autovacuum_enabled=off"])),
+                said_slot(
+                    "dead-rows",
+                    &orders(None, &["autovacuum_vacuum_scale_factor=0.01", "autovacuum_enabled=off"]),
+                ),
             ),
-            ("scale-factor", said(&DeadRowsCheck, &scale)),
-            ("disabled", said(&DeadRowsCheck, &disabled)),
+            ("scale-factor", said_slot("dead-rows", &scale)),
+            ("disabled", said_slot("dead-rows", &disabled)),
         ],
         DEAD_ROWS,
     );
@@ -179,7 +281,7 @@ fn stale_stats_words() {
         if !auto {
             set(&mut s, "is_auto_update_stats_on", "0");
         }
-        said(&StaleStatsCheck, &s)
+        said_slot("stale-stats", &s)
     };
     let products = |name: &str, at: Option<&str>, mods: f64| stat("products", name, at, 20_000.0, mods);
     let mut pg = snapshot_with(crate::engine_ids::POSTGRES);
@@ -226,7 +328,7 @@ fn stale_stats_words() {
                     vec![stat("ticket_events", "st_events", Some("2026-10-01T00:00:00Z"), 800_000.0, 300_000.0)],
                 ),
             ),
-            ("postgres", said(&StaleStatsCheck, &pg)),
+            ("postgres", said_slot("stale-stats", &pg)),
         ],
         STALE_STATS,
     );

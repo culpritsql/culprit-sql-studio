@@ -13,26 +13,23 @@ fn analyze_builtins(
     evidence: &checks::pressure::kit::ScanEvidence<&crate::SnapshotDraft>,
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
-    let parameter = checks::queries::parameter_sensitive::ParameterSensitiveDiagnosis { roster, snapshot: evidence };
     let big_result = checks::signals::big_result::BigResultDiagnosis {
         snapshot: evidence,
         plans: CheckEngines::Admitted(roster).plans(),
     };
     let deadlocks = checks::deadlocks::bind();
+    let repeated = checks::queries::repeated_request::bind();
     let portable: &[&dyn Check] = &[
-        &parameter,
+        &repeated,
         &big_result,
         &checks::queries::RegressionDiagnosis { snapshot: evidence },
-        &checks::queries::TempSpillDiagnosis { snapshot: evidence },
         &deadlocks,
         &checks::signals::replica_lag::ReplicaLagDiagnosis,
         &checks::signals::untrusted_constraint::UntrustedConstraintDiagnosis,
-        &checks::pressure::network_wait::NetworkWaitDiagnosis { snapshot: evidence },
         &*checks::postgres::checkpoint_pressure::CHECKPOINT_DIAGNOSIS,
         &checks::mssql::actual::PortableLastActualPlans,
     ];
-    let ordered =
-        checks::ordered_portable(roster, checks::queries::PORTABLE_CHECKS.iter().chain(portable).chain(extra).copied());
+    let ordered = checks::ordered_portable(roster, portable.iter().chain(extra).copied());
     plugin_scan::analyze(scan, roster, &ordered)
 }
 
@@ -77,7 +74,7 @@ impl<'s> ScanInputs<'s> {
     }
 }
 
-fn scan_origin(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> SectionProvenance {
+pub(super) fn scan_origin(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> SectionProvenance {
     let fields = base.fields();
     SectionProvenance {
         engine: source.engine().id(),
@@ -85,6 +82,26 @@ fn scan_origin(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> SectionProv
         database: fields.identity.clone(),
         taken_at: fields.taken_at.clone(),
     }
+}
+
+pub(crate) fn application_queries(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> Contributed<Vec<usize>> {
+    let snapshot = source.wire();
+    let access = EngineAccess::admitted(source.engine());
+    let mut admitted = crate::analysis::support::app_queries_in(snapshot, access).peekable();
+    let positions = snapshot
+        .queries()
+        .iter()
+        .enumerate()
+        .filter_map(|(position, query)| {
+            if std::ptr::eq(*admitted.peek()?, query) {
+                admitted.next();
+                Some(position)
+            } else {
+                None
+            }
+        })
+        .collect();
+    Contributed::new(scan_origin(source, base), positions)
 }
 
 pub(crate) fn snapshot_evidence<'s>(
@@ -159,22 +176,7 @@ fn analyze_with_native_signals(
         .map(|value| ScanEvidence::new(origin.clone(), value));
     let workers = pressure::worker_pressure::bind(source)?;
     let native = crate::native_spec(engine).bind_scan_checks(snapshot)?;
-    let retries = ScanEvidence::new(
-        origin.clone(),
-        workload
-            .iter()
-            .enumerate()
-            .filter_map(|(query_position, query)| {
-                let (member, counts) = crate::native_spec(engine).query_retries(query)?;
-                Some(yugabyte::internal_retries::RetryReading {
-                    query_position,
-                    identity: query.native_identity.clone()?,
-                    member: member.into(),
-                    counts: query_retry_counts(counts),
-                })
-            })
-            .collect(),
-    );
+    let retries = yugabyte::internal_retries::bind(source)?;
     let snapshot_evidence = ScanEvidence::new(origin, snapshot);
     let signals: &[&dyn Check] = &[
         &signals::planning_time::PlanningTimeDiagnosis { snapshot: &snapshot_evidence, memory: Some(&memory) },
@@ -183,7 +185,7 @@ fn analyze_with_native_signals(
         &signals::operational_errors::OperationalErrorsDiagnosis { counters: &counters },
         &pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() },
         &workers,
-        &yugabyte::internal_retries::InternalRetriesDiagnosis { evidence: &retries },
+        &retries,
     ];
     let checks = signals
         .iter()
@@ -209,11 +211,14 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(overlap),
         Box::new(over_indexed),
         Box::new(index_health::bind(source, scan.base())?),
-        Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans, inputs.base())),
+        Box::new(maintenance::stale_stats::bind(source, inputs.base())),
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
+        Box::new(checks::queries::temp_spill::bind(source, scan)),
+        Box::new(checks::pressure::network_wait::bind(source, scan)),
+        Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
-    result.extend(crate::native_spec(source.engine()).optimizer_checks(source, scan.base())?);
+    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan.base())?);
     use crate::engine_ids;
     let owner = source.engine().id();
     if owner == engine_ids::MSSQL {
@@ -230,7 +235,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
             mssql::compile_queue::CompileQueueCheck,
             mssql::compilation_policy::CompilationPolicyCheck,
             mssql::sync_stats_refresh::SyncStatsRefreshCheck,
-            mssql::heap_table::HeapTableCheck,
             mssql::tier_limit::TierLimitCheck,
             mssql::storage_capacity::StorageCapacityCheck,
             mssql::log_reuse_blocked::LogReuseBlockedCheck,
@@ -240,15 +244,10 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         );
     } else if owner == engine_ids::POSTGRES {
         result.extend([
-            Box::new(postgres::dead_rows::DeadRowsDiagnosis::from_snapshot(snapshot, access)?) as Box<dyn Check + 'a>,
-            Box::new(postgres::xid_age::XidAgeDiagnosis::from_snapshot(snapshot, access)?),
-            Box::new(postgres::multixact_age::MultixactAgeDiagnosis::from_snapshot(snapshot, access)?),
-            Box::new(postgres::jit_overhead::JitOverheadDiagnosis::from_snapshot(snapshot, access)?),
+            Box::new(postgres::jit_overhead::JitOverheadDiagnosis::from_snapshot(snapshot, access)?)
+                as Box<dyn Check + 'a>,
             Box::new(postgres::hot_updates::HotUpdatesDiagnosis::from_snapshot(snapshot, access)?),
             Box::new(postgres::table_bloat::TableBloatDiagnosis::from_snapshot(snapshot, access)?),
-            Box::new(postgres::parallel_worker_shortfall::ParallelWorkerShortfallDiagnosis::from_snapshot(
-                snapshot, access,
-            )?),
         ]);
     } else if owner == engine_ids::MYSQL {
         result.extend([
