@@ -1,6 +1,6 @@
 use super::*;
 use crate::collection_files::ObservationFiles;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_model::locate_error;
 mod originals;
 use originals::CommitOriginals;
@@ -77,7 +77,7 @@ impl Files {
                 |row| Ok(StoredDiagnosticStep { id: row.get(0)?, update_digest: row.get(1)?, result: row.get(2)? }),
             )
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if let Some(stored) = existing {
             if !valid_digest(&stored.update_digest) || stored.update_digest != update.replay_digest()? {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
@@ -101,7 +101,7 @@ impl Files {
             self.journal
                 .conn
                 .execute("DELETE FROM diagnostic_steps WHERE observation_id=?1", [&id])
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
         self.validate_diagnostic_update(&input, &update)?;
         let controller_target = input.controller_target()?.clone();
@@ -165,7 +165,7 @@ impl Files {
                     update.replay_digest()?
                 ],
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut files = ObservationFiles::create_bound(
             self.capture_admission.clone(),
             &reservation.directory,
@@ -221,7 +221,7 @@ impl Files {
                 params![input.parent.capture.observation_id, input.controller_version],
                 |row| row.get(0),
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         // A later investigation advances one episode from an acknowledged baseline. Closed siblings from that
         // same baseline still authenticate its input, but only the episodes being revised belong to this commit.
         let expected_history = input

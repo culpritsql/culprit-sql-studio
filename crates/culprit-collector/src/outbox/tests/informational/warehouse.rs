@@ -1,12 +1,12 @@
 //! In-memory native transport only. Production encoding, indexes, receipts and publication own every proof.
 use super::*;
-use crate::analytical::encoding::EncodedBatch;
 use crate::analytical::sink::AnalyticalStore;
 use crate::delivery::sink::Submission;
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::analytical::write_store::BatchUpload;
 use culprit_evidence::delivery::recovery::RangeProof;
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, sync::Mutex};
@@ -79,9 +79,9 @@ impl AnalyticalStore for Warehouse {
         &self,
         range: &dyn RangeProof,
         _: &DeliveryAttempt,
-        encoded: Arc<EncodedBatch>,
+        encoded: Arc<dyn BatchUpload>,
     ) -> Result<Submission> {
-        let batch = range.batches().iter().find(|batch| batch.batch_id == encoded.batch_id).unwrap();
+        let batch = range.batches().iter().find(|batch| batch.batch_id == encoded.batch_id()).unwrap();
         let schema = self.catalog.get(batch.stream)?;
         let rows = std::fs::read_to_string(encoded.path())
             .unwrap()

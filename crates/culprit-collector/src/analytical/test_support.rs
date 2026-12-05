@@ -6,10 +6,15 @@ pub async fn released_spool(
     catalog: std::sync::Arc<dyn ProjectionCatalog>,
     recovery: std::sync::Arc<dyn RecoveryRead<NativeRange>>,
     scratch: &Path,
-) -> super::encoding::BatchEncoder {
+) -> super::encoding::BatchEncoder<NativeRange> {
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
         loop {
-            if let Ok(encoder) = super::encoding::BatchEncoder::new(catalog.clone(), recovery.clone(), scratch) {
+            if let Ok(encoder) = super::encoding::BatchEncoder::new(
+                catalog.clone(),
+                recovery.clone(),
+                scratch,
+                std::sync::Arc::new(culprit_core::evidence::NativePublication),
+            ) {
                 break encoder;
             }
             tokio::task::yield_now().await;

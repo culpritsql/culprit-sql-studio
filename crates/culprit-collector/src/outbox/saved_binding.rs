@@ -67,7 +67,7 @@ pub(super) fn prerequisites(
     if let Some(focus) = culprit_core::telemetry::DiagnosticFocus::from_selection(selection) {
         ids.extend(focus.references().map(|reference| reference.capture.observation_id.clone()));
     }
-    if let Some(activity) = super::mssql::task_activity(selection) {
+    if let Some(activity) = super::page_selection::task_activity(selection) {
         ids.insert(activity.capture.observation_id.clone());
     }
     ids

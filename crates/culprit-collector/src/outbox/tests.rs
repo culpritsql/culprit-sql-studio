@@ -503,7 +503,10 @@ async fn replay_preserves_all_bytes_batches_and_revision_without_allocating_a_ca
     let manifest = complete(&mut outbox).await;
     let before = outbox.status(20, None).await.unwrap();
     let destination = temp.path().join("replayed");
-    let replay = Outbox::replay(&path, &manifest.capture.observation_id, &destination).await.unwrap();
+    let replay =
+        Outbox::replay(crate::capture::test_capture_admission(), &path, &manifest.capture.observation_id, &destination)
+            .await
+            .unwrap();
     assert_eq!(replay.capture, manifest.capture);
     assert_eq!(replay.batches, 4);
     for name in request()
@@ -520,7 +523,11 @@ async fn replay_preserves_all_bytes_batches_and_revision_without_allocating_a_ca
         );
     }
     assert_eq!(outbox.status(20, None).await.unwrap().captures, before.captures);
-    assert!(Outbox::replay(&path, &manifest.capture.observation_id, &destination).await.is_err());
+    assert!(
+        Outbox::replay(crate::capture::test_capture_admission(), &path, &manifest.capture.observation_id, &destination)
+            .await
+            .is_err()
+    );
 }
 #[tokio::test]
 async fn quota_is_reserved_before_work_and_status_is_readable_while_owner_holds_lock() {
@@ -585,10 +592,15 @@ async fn corruption_quarantines_the_capture_and_removes_its_cursor() {
         })
         .await
         .unwrap();
-    let range = artifacts::validate(&path.join("captures").join(&manifest.capture.observation_id), &capture, None)
-        .unwrap()
-        .range()
-        .unwrap();
+    let range = artifacts::validate(
+        crate::capture::test_capture_admission().as_ref(),
+        &path.join("captures").join(&manifest.capture.observation_id),
+        &capture,
+        None,
+    )
+    .unwrap()
+    .range()
+    .unwrap();
     assert!(outbox.captured_range(&range).await.unwrap().is_some());
     let file = path.join("captures").join(&manifest.capture.observation_id).join("runtime.ndjson");
     let mut bytes = fs::read(&file).unwrap();
@@ -610,7 +622,16 @@ async fn a_mismatched_journal_receipt_prevents_replay_and_quarantines_on_verific
     journal_fault(&outbox, "UPDATE batches SET sha='incorrect'").await;
     let destination = temp.path().join("replay");
     assert_eq!(
-        kind(&Outbox::replay(&path, &manifest.capture.observation_id, &destination).await.unwrap_err()),
+        kind(
+            &Outbox::replay(
+                crate::capture::test_capture_admission(),
+                &path,
+                &manifest.capture.observation_id,
+                &destination
+            )
+            .await
+            .unwrap_err()
+        ),
         OutboxProblem::Integrity
     );
     assert!(!destination.join("manifest.json").exists());
@@ -708,7 +729,13 @@ async fn crash_child() {
             .run(|| {
                 move |files| -> Result<()> {
                     let capture = files.journal.capture(&manifest.capture.observation_id).unwrap();
-                    let validated = artifacts::validate(&directory, &capture, None).unwrap();
+                    let validated = artifacts::validate(
+                        crate::capture::test_capture_admission().as_ref(),
+                        &directory,
+                        &capture,
+                        None,
+                    )
+                    .unwrap();
                     let _transaction = files.prepare_capture_commit(&capture, &validated).unwrap();
                     std::process::exit(73);
                 }
@@ -751,9 +778,14 @@ async fn process_death_at_each_commit_boundary_recovers_without_a_source_read() 
         } else {
             assert_eq!(status.ready, 1);
             assert_eq!(status.entries[0].capture.revision.as_ref().unwrap().owner_epoch, "1");
-            let replay = Outbox::replay(&path, &status.entries[0].capture.observation_id, &temp.path().join("replay"))
-                .await
-                .unwrap();
+            let replay = Outbox::replay(
+                crate::capture::test_capture_admission(),
+                &path,
+                &status.entries[0].capture.observation_id,
+                &temp.path().join("replay"),
+            )
+            .await
+            .unwrap();
             assert_eq!(replay.capture, status.entries[0].capture);
         }
         let next = complete(&mut outbox).await;

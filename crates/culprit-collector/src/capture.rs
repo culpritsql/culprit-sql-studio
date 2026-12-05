@@ -10,11 +10,11 @@ use culprit_core::telemetry::{
 };
 use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
-use culprit_model::{Error, Result, error::ErrorDiagnostic};
+use culprit_model::{Error, Result};
 #[cfg(test)]
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::CollectionStatus;
-use culprit_protocol::{SourceShutdown, TelemetryStream};
+use culprit_protocol::{CaptureFileAdmission, SourceShutdown, TelemetryStream};
 use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use writer::ObservationWriter;
@@ -22,31 +22,11 @@ use writer::ObservationWriter;
 pub(crate) use crate::admission::{CaptureStop, SOURCE_SHUTDOWN_TIMEOUT};
 pub use crate::admission::{CollectionAdmissionWindow, SOURCE_ADMISSION_START_WINDOW};
 
-/// A sealed artifact and its live diagnostic. Only the manifest goes to disk.
-#[derive(Debug)]
-pub struct CaptureResult {
-    pub manifest: CollectionManifest,
-    pub diagnostic: Option<Box<ErrorDiagnostic>>,
-}
+pub type CaptureResult = culprit_protocol::CaptureArtifact<CollectionManifest>;
 
 /// Composition supplies the roster that can admit the source of a capture.
-pub trait CaptureAdmission: Send + Sync {
-    fn require(&self, id: &culprit_model::EngineId) -> Result<culprit_model::Engine>;
-
-    fn check_description(&self, _source: &CollectionDescription) -> Result<()> {
-        Ok(())
-    }
-
-    fn check_record(&self, _source: &CollectionDescription, _record: &TelemetryRecord) -> Result<()> {
-        Ok(())
-    }
-}
-
-impl CaptureAdmission for culprit_model::Roster {
-    fn require(&self, id: &culprit_model::EngineId) -> Result<culprit_model::Engine> {
-        Self::require(self, id)
-    }
-}
+pub trait CaptureAdmission: CaptureFileAdmission<CollectionDescription, TelemetryRecord> {}
+impl<T: CaptureFileAdmission<CollectionDescription, TelemetryRecord> + ?Sized> CaptureAdmission for T {}
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn test_capture_admission() -> Arc<dyn CaptureAdmission> {

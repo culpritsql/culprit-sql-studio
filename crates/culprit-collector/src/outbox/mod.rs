@@ -28,17 +28,14 @@ mod eviction;
 mod file_feeds;
 mod investigations;
 mod journal;
-mod mssql;
+mod page_selection;
 mod qualifications;
 #[cfg(test)]
-pub(crate) use investigations::eligible_source as diagnostic_source_eligible;
+pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as diagnostic_source_eligible;
 pub use investigations::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
 };
-pub(crate) use investigations::{
-    eligible_manifest as diagnostic_manifest_eligible, evidence_cache_source, source_read_result_focus,
-    source_read_retains_rows,
-};
+pub(crate) use investigations::{eligible_manifest as diagnostic_manifest_eligible, source_read_retains_rows};
 pub use qualifications::{
     IssuedQualification, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationOutcome,
     NativeQualificationRequest, NativeQualificationSource, QualificationBindingsRead,
@@ -61,7 +58,7 @@ mod tests;
 
 use crate::capture::CaptureAdmission;
 use crate::durable_fs;
-use crate::failure::{io_failure, io_failure_at, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, journal_failure};
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{Error, ErrorCode, Result};
@@ -73,6 +70,7 @@ use std::{
 
 const IDENTITY_VERSION: u32 = 6;
 use crate::collection_files::MAX_MANIFEST_BYTES as MANIFEST_LIMIT;
+use artifacts::ValidationError;
 // A request is retained verbatim both in the journal and in its bounded capture manifest.
 const MAX_REQUEST_BYTES: usize = MANIFEST_LIMIT;
 const CAPTURE_ALLOWANCE: u64 = 256 * 1024;
@@ -154,7 +152,7 @@ fn reserve_capture(
         &identity.observation_id,
         saved_binding::prerequisites(&request.selection),
     )?;
-    tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     *owner_epoch = Some(epoch);
     Ok(capture)
 }
@@ -215,12 +213,13 @@ impl Files {
         let captures = path.join("captures");
         durable_fs::create_directory(&captures)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))?;
-        let journal = journal::Journal::create(&path.join("journal.sqlite3"), &identity.id, limits)?;
+        let journal =
+            journal::Journal::create(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, limits)?;
         if matches!(&identity.authority, RevisionAuthority::Local) {
             journal
                 .conn
                 .execute("UPDATE metadata SET original_history_complete=1", [])
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
         let identity_path = path.join("identity.json");
         durable_fs::publish(
@@ -245,7 +244,8 @@ impl Files {
     pub fn open(capture_admission: Arc<dyn CaptureAdmission>, path: &Path) -> Result<Self> {
         let owner = lock(&path.join("owner.lock"))?;
         let identity = read_identity(path)?;
-        let journal = journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, true)?;
+        let journal =
+            journal::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, true)?;
         Ok(Self {
             capture_admission,
             root: path.into(),
@@ -262,7 +262,8 @@ impl Files {
     }
     pub fn inspect(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         let identity = read_identity(path)?;
-        journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, false)?.status(limit, cursor)
+        journal::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, false)?
+            .status(limit, cursor)
     }
     pub fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         self.journal.status(limit, cursor)
@@ -277,19 +278,20 @@ impl Files {
         for capture in self.journal.unfinished()? {
             let directory = self.directory(&capture.identity.observation_id);
             if capture.source_work == SourceWorkState::Quiescent && directory.join("manifest.json").is_file() {
-                match artifacts::validate(&directory, &capture, None) {
+                match artifacts::validate(self.capture_admission.as_ref(), &directory, &capture, None) {
                     Ok(validated) => {
                         self.prepare_capture_commit(&capture, &validated)?
                             .commit()
-                            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                         report.committed += 1;
                         continue;
                     }
-                    Err(_)
+                    Err(ValidationError::Admission(error)) => return Err(error),
+                    Err(ValidationError::Artifact(_))
                         if attempts::read_manifest(&self.root, &self.journal, &capture).is_ok_and(|recorded| {
                             recorded.is_some_and(|original| original.manifest.status != CollectionStatus::Complete)
                         }) => {}
-                    Err(error) => {
+                    Err(ValidationError::Artifact(error)) => {
                         let rule = crate::quarantine::code_rule(&error);
                         self.quarantine_capture(
                             &capture,
@@ -363,10 +365,24 @@ impl Files {
         }
         let directory = self.directory(&capture.identity.observation_id);
         let verified = match authenticated {
-            Some(manifest) => artifacts::validate_authenticated_payload(&directory, capture, manifest, None, observer),
+            Some(manifest) => artifacts::validate_authenticated_payload(
+                self.capture_admission.as_ref(),
+                &directory,
+                capture,
+                manifest,
+                None,
+                observer,
+            ),
             None => {
                 let seal = preflight_seal(&self.journal, capture)?;
-                artifacts::validate_observed(&directory, capture, None, seal.as_deref(), observer)
+                artifacts::validate_observed(
+                    self.capture_admission.as_ref(),
+                    &directory,
+                    capture,
+                    None,
+                    seal.as_deref(),
+                    observer,
+                )
             }
         }
         .and_then(|validated| {
@@ -376,8 +392,9 @@ impl Files {
         });
         match verified {
             Ok(validated) => Ok(validated),
-            Err(error) if observer.caller_refused(&error) => Err(error),
-            Err(error) => {
+            Err(ValidationError::Admission(error)) => Err(error),
+            Err(ValidationError::Artifact(error)) if observer.caller_refused(&error) => Err(error),
+            Err(ValidationError::Artifact(error)) => {
                 self.quarantine_capture(capture, capture.charged_bytes, crate::quarantine::code_rule(&error).as_ref())?;
                 Err(error)
             }
@@ -390,7 +407,7 @@ impl Files {
         advances: Vec<culprit_evidence::delivery::evidence::StreamAdvance>,
     ) -> Result<crate::delivery::evidence::PreparedRange> {
         let validated = self.validated(observation_id)?;
-        let prepared = crate::delivery::evidence::PreparedRange::from_validated(
+        let prepared = crate::delivery::evidence::PreparedRange::from_builtin_capture(
             &self.directory(observation_id),
             &validated.manifest,
             contract,
@@ -405,9 +422,15 @@ impl Files {
         self.journal.head(key)
     }
 
-    pub fn replay(path: &Path, observation_id: &str, destination: &Path) -> Result<OutboxReplay> {
+    pub fn replay(
+        admission: &dyn CaptureAdmission,
+        path: &Path,
+        observation_id: &str,
+        destination: &Path,
+    ) -> Result<OutboxReplay> {
         let identity = read_identity(path)?;
-        let journal = journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, false)?;
+        let journal =
+            journal::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, false)?;
         let capture = journal.capture(observation_id)?;
         if capture.state != OutboxCaptureState::Ready {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
@@ -416,6 +439,7 @@ impl Files {
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, destination))?;
         let seal = preflight_seal(&journal, &capture)?;
         let validated = artifacts::validate_observed(
+            admission,
             &path.join("captures").join(observation_id),
             &capture,
             Some(destination),
@@ -611,7 +635,7 @@ impl Files {
             journal::Journal::release_terminal_focus(&tx, &capture.identity.observation_id)?;
             file_feeds::abandon(&tx, &capture.identity.observation_id)?;
         }
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
     fn prepare_capture_commit<'a>(
@@ -682,7 +706,7 @@ impl Files {
                 }),
             );
         }
-        match artifacts::validate(&directory, &capture, None) {
+        match artifacts::validate(self.capture_admission.as_ref(), &directory, &capture, None) {
             Ok(validated) => {
                 if validated
                     .manifest
@@ -696,9 +720,10 @@ impl Files {
                 }
                 self.prepare_capture_commit(&capture, &validated)?
                     .commit()
-                    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
             }
-            Err(error) => {
+            Err(ValidationError::Admission(error)) => Err(error),
+            Err(ValidationError::Artifact(error)) => {
                 self.quarantine_capture(
                     &capture,
                     capture.charge_artifacts(measure(&directory)?)?,
@@ -809,3 +834,14 @@ fn storage() -> Error {
 
 mod completed_managed_instance_resources;
 pub use completed_managed_instance_resources::{CompletedManagedInstanceResources, CompletedResourceSamples};
+
+impl crate::delivery::evidence::PreparedRange {
+    pub(crate) fn from_builtin_capture(
+        directory: &Path,
+        manifest: &CollectionManifest,
+        contract: culprit_evidence::delivery::contract::Contract,
+        advances: Vec<culprit_evidence::delivery::evidence::StreamAdvance>,
+    ) -> Result<Self> {
+        Self::from_validated::<BuiltinCaptureFiles>(directory, manifest, contract, advances)
+    }
+}

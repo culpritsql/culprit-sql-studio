@@ -180,7 +180,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     )
     .unwrap();
     assert!(
-        crate::delivery::evidence::PreparedRange::from_validated(
+        crate::delivery::evidence::PreparedRange::from_builtin_capture(
             &directory,
             &writer.manifest,
             contract.clone(),
@@ -228,7 +228,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     let mut wrong_budget = manifest;
     wrong_budget.request.budget.total_timeout_ms += 1;
     assert!(
-        crate::delivery::evidence::PreparedRange::from_validated(
+        crate::delivery::evidence::PreparedRange::from_builtin_capture(
             &directory,
             &wrong_budget,
             reopened.manifest().contract.clone(),

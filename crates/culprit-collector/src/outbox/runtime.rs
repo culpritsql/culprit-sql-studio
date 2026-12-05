@@ -8,7 +8,7 @@ use crate::{
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
-use culprit_protocol::SourceShutdown;
+use culprit_protocol::{ArchiveCandidate, ArchiveOutbox, ArchivePage, SourceShutdown};
 use std::{path::Path, sync::Arc};
 
 pub struct Outbox {
@@ -128,7 +128,7 @@ impl Outbox {
             })
             .await
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) async fn local_original_group(&self, key: &str) -> Result<Option<DiagnosticEvidenceRef>> {
         let keys = [key.to_owned()];
         self.local_original_groups(&keys)
@@ -136,7 +136,7 @@ impl Outbox {
             .remove(key)
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) async fn local_original_groups_with_read_count(
         &self,
         keys: &[String],
@@ -352,13 +352,20 @@ impl Outbox {
             .await
             .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
-    pub async fn replay(path: &Path, observation_id: &str, destination: &Path) -> Result<OutboxReplay> {
+    pub async fn replay(
+        capture_admission: Arc<dyn CaptureAdmission>,
+        path: &Path,
+        observation_id: &str,
+        destination: &Path,
+    ) -> Result<OutboxReplay> {
         let path = path.to_owned();
         let observation_id = observation_id.to_owned();
         let destination = destination.to_owned();
-        tokio::task::spawn_blocking(move || Files::replay(&path, &observation_id, &destination))
-            .await
-            .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
+        tokio::task::spawn_blocking(move || {
+            Files::replay(capture_admission.as_ref(), &path, &observation_id, &destination)
+        })
+        .await
+        .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
     pub async fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         self.delivery().status(limit, cursor).await
@@ -561,6 +568,61 @@ impl OutboxDelivery {
             .await
     }
 }
+#[async_trait::async_trait]
+impl
+    ArchiveOutbox<
+        culprit_evidence::delivery::contract::Contract,
+        delivery::evidence::PreparedRange,
+        culprit_core::evidence::CommittedRange,
+    > for OutboxDelivery
+{
+    fn recovery_store_id(&self) -> Option<&str> {
+        OutboxDelivery::recovery_store_id(self)
+    }
+
+    async fn next_archive(&self) -> Result<Option<String>> {
+        OutboxDelivery::next_archive(self).await
+    }
+
+    async fn prepare_archive(
+        &self,
+        observation: &str,
+        contract: culprit_evidence::delivery::contract::Contract,
+    ) -> Result<delivery::evidence::PreparedRange> {
+        self.prepare(observation, contract, vec![]).await
+    }
+
+    async fn mark_archived(&self, range: &culprit_core::evidence::CommittedRange) -> Result<()> {
+        OutboxDelivery::mark_archived(self, range).await
+    }
+
+    async fn quarantine_archive(&self, observation: &str, rule: Option<culprit_model::error::NamedRule>) -> Result<()> {
+        OutboxDelivery::quarantine_archive(self, observation, rule).await
+    }
+
+    async fn archive_page(&self, limit: u32, cursor: Option<&str>) -> Result<ArchivePage> {
+        let page = self.status(limit, cursor).await?;
+        let entries = page
+            .entries
+            .into_iter()
+            .map(|entry| ArchiveCandidate { observation_id: entry.capture.observation_id, state: entry.state })
+            .collect();
+        Ok(ArchivePage { entries, next_cursor: page.next_cursor })
+    }
+
+    async fn eviction_candidate(&self, observation: &str) -> Result<Option<bool>> {
+        OutboxDelivery::eviction_candidate(self, observation).await
+    }
+
+    async fn archive_range(&self, observation: &str) -> Result<Option<String>> {
+        OutboxDelivery::archive_range(self, observation).await
+    }
+
+    async fn evict(&self, range: &culprit_core::evidence::CommittedRange) -> Result<bool> {
+        OutboxDelivery::evict(self, range).await
+    }
+}
+
 impl CaptureLease<'_> {
     pub(crate) fn binding_seal(&self) -> Option<super::saved_binding::SavedBindingSeal> {
         super::saved_binding::SavedBindingSeal::for_capture(&self.reservation.entry)

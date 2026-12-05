@@ -4,7 +4,7 @@ use super::completed_capture::{CaptureWork, CompletedCaptureRead, ReadControl};
 use super::completed_synthesis::SynthesisCapture;
 use super::journal as capture_journal;
 use super::{Files, Outbox, OutboxDelivery, problem, storage};
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use crate::synthesis::*;
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
@@ -192,7 +192,7 @@ impl Files {
                 [primary],
                 |row| row.get(0),
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 }
 

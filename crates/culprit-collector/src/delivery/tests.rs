@@ -80,7 +80,7 @@ fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> P
     writer.seal(0).unwrap();
     writer.confirm_source(culprit_core::telemetry::SourceCompletion::Verified).unwrap();
     let manifest = writer.finish(1).unwrap();
-    PreparedRange::from_validated(
+    PreparedRange::from_builtin_capture(
         &directory,
         &manifest,
         contract(),

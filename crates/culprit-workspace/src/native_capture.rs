@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use culprit_collector::capture::CaptureAdmission;
+use culprit_core::telemetry::protocol::CaptureFileAdmission;
 use culprit_core::{
     Engine, EngineId, Result, Roster, engine_ids,
     facts::clickhouse,
@@ -64,7 +65,7 @@ impl Declaration {
     }
 }
 
-impl CaptureAdmission for DeclaredCaptures {
+impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCaptures {
     fn require(&self, id: &EngineId) -> Result<Engine> {
         self.roster.require(id)
     }

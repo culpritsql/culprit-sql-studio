@@ -3,17 +3,19 @@ use super::archive_worker::ArchiveWorker;
 use super::committed_cache::CommittedRangeCache;
 use super::driver::DeliveryDriver;
 use super::driver::DeliveryPolicy;
+use super::evidence::PreparedRange;
 use super::hydration::Hydration;
 use super::journal::DeliveryJournal;
 use super::recovery::RecoveryStore;
 use super::sink::TelemetrySink;
 use crate::lifecycle::with_background;
-use crate::outbox::OutboxDelivery;
-use culprit_core::telemetry::*;
+use culprit_core::evidence::{CommittedRange, NativeRange};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
+use culprit_protocol::{ArchiveOutbox, DeliveryEntry};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Notify;
@@ -49,12 +51,12 @@ struct AnalyticalWorker<'a> {
     after: u64,
     next_poll: i64,
     committed: Arc<Notify>,
-    capabilities: CommittedRangeCache,
+    capabilities: CommittedRangeCache<NativeRange>,
     hydration: Hydration,
 }
 impl<'a> DeliveryWorker<'a> {
     pub fn new(
-        outbox: OutboxDelivery,
+        outbox: impl ArchiveOutbox<Contract, PreparedRange, CommittedRange> + 'a,
         journals: DeliveryJournals<'a>,
         recovery: &'a dyn RecoveryStore,
         sink: &'a dyn TelemetrySink,
@@ -70,7 +72,7 @@ impl<'a> DeliveryWorker<'a> {
         let committed = Arc::new(Notify::new());
         Ok(Self {
             archive: ArchiveWorker {
-                outbox,
+                outbox: Box::new(outbox),
                 journal: journals.archive,
                 store: recovery,
                 fence: fence.clone(),

@@ -120,7 +120,13 @@ impl Fixture {
         let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
         let indexes = Arc::new(ProjectionIndexWriter::new(Arc::new(Blobs::default())));
         let scratch = tempfile::tempdir().unwrap();
-        let encoder = BatchEncoder::new(catalog.clone(), recovery.clone(), scratch.path()).unwrap();
+        let encoder = BatchEncoder::new(
+            catalog.clone(),
+            recovery.clone(),
+            scratch.path(),
+            std::sync::Arc::new(culprit_core::evidence::NativePublication),
+        )
+        .unwrap();
         let mut rows = Vec::new();
         for stream in streams {
             let schema = catalog.get(*stream).unwrap();

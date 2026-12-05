@@ -2,29 +2,46 @@
 mod original_history;
 mod planning;
 pub(crate) use planning::{continuation_due, long_running_question, long_running_selectors};
-mod clickhouse;
-mod mssql;
-mod mysql;
-mod postgres;
+mod pages;
 mod source_reads;
-mod sqlite;
 mod transition;
-mod yugabyte;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;
 pub(crate) use transition::{record_investigation, set_question_analysis, set_source_read_issue};
-#[cfg(test)]
-mod tests;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod test_support;
 use crate::delivery::diagnostic_recovery;
 use crate::delivery::recovery::RecoveryStore;
 use crate::outbox::DiagnosticInput;
 use crate::outbox::DiagnosticUpdate;
 use crate::outbox::Outbox;
-use culprit_core::telemetry::*;
+use culprit_core::collector_diagnostics::NativeDiagnostics;
+// Concrete receipt and policy types supplied by the existing Outbox and fleet.
+use culprit_core::telemetry::{
+    ActivityCondition, ActivityPolicy, ActivityRequestFocus, CollectionDescription, CollectionRequest,
+    CollectionSubject, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+    DiagnosticAttemptReceipt, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus,
+    DiagnosticFocusPlan, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
+    DiagnosticLifecycle, DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision,
+    DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS,
+    RecipeAdmission, RecipeDescriptor, RecipePurpose, RecipeSelector, RecordedExecutionFocus, ScheduledCollection,
+    SourceObservation, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord,
+    diagnostic_original_source_kind, observe_diagnostic_page_task, plan_page_task_holder_focus,
+    recipe_catalog_is_valid, supports_page_wait_writers,
+};
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
+use culprit_model::plan::digest;
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_protocol::collector_diagnostics::{
+    DiagnosticAnalysis, DiagnosticAnalysisInput, DiagnosticDomain, DiagnosticQueue, RetainedRoute,
+};
+use culprit_protocol::{
+    CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourceWorkState, TelemetryStream,
+};
 use culprit_read::cancellation::CollectionCancellation;
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 const RECOVERY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -112,6 +129,61 @@ impl DiagnosticPolicies {
 }
 
 /// Process a bounded queue prefix inside the host's existing turn. Cancellation stops between atomic commits.
+pub async fn analyze_pending_in<D: DiagnosticDomain>(
+    queue: &mut (impl DiagnosticQueue<D> + Send),
+    cancellation: &CollectionCancellation,
+    limit: u32,
+) -> Result<u32> {
+    if limit == 0 || limit > D::MAX_INPUTS {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    let mut processed = 0;
+    while processed < limit && !cancellation.is_cancelled() {
+        let Some(input) = queue.next(D::CONTROLLER_VERSION).await? else {
+            break;
+        };
+        if !Box::pin(queue.process(Box::new(input))).await? {
+            break;
+        }
+        processed += 1;
+    }
+    Ok(processed)
+}
+
+/// Drain sealed inputs inside an existing host turn. Each batch is bounded and yields; no source is opened.
+pub async fn drain_pending_in<D: DiagnosticDomain>(
+    queue: &mut (impl DiagnosticQueue<D> + Send),
+    cancellation: &CollectionCancellation,
+) -> Result<()> {
+    while !cancellation.is_cancelled() {
+        if analyze_pending_in::<D>(queue, cancellation, D::MAX_INPUTS).await? < D::MAX_INPUTS {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    Ok(())
+}
+
+// The existing Outbox owns the concrete commit witness until its domain-parameterized entry is assembled.
+struct NativeQueue<'a> {
+    outbox: &'a mut Outbox,
+    policies: &'a DiagnosticPolicies,
+    recovery: Option<&'a dyn RecoveryStore>,
+    cancellation: &'a CollectionCancellation,
+}
+
+impl DiagnosticQueue<NativeDiagnostics> for NativeQueue<'_> {
+    type Input = DiagnosticInput;
+
+    fn next(&mut self, controller_version: u32) -> impl Future<Output = Result<Option<Self::Input>>> + Send {
+        self.outbox.next_diagnostic_input(controller_version)
+    }
+
+    fn process(&mut self, input: Box<Self::Input>) -> impl Future<Output = Result<bool>> + Send {
+        analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)
+    }
+}
+
 pub async fn analyze_pending(
     outbox: &mut Outbox,
     policies: &DiagnosticPolicies,
@@ -119,20 +191,18 @@ pub async fn analyze_pending(
     limit: u32,
     recovery: Option<&dyn RecoveryStore>,
 ) -> Result<u32> {
-    if limit == 0 || limit > MAX_DIAGNOSTIC_INPUTS as u32 {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    let mut processed = 0;
-    while processed < limit && !cancellation.is_cancelled() {
-        let Some(input) = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await? else {
-            break;
-        };
-        if !Box::pin(analyze_input(outbox, Box::new(input), policies, recovery, cancellation)).await? {
-            break;
-        }
-        processed += 1;
-    }
-    Ok(processed)
+    let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
+    analyze_pending_in::<NativeDiagnostics>(&mut queue, cancellation, limit).await
+}
+
+pub async fn drain_pending(
+    outbox: &mut Outbox,
+    policies: &DiagnosticPolicies,
+    cancellation: &CollectionCancellation,
+    recovery: Option<&dyn RecoveryStore>,
+) -> Result<()> {
+    let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
+    drain_pending_in::<NativeDiagnostics>(&mut queue, cancellation).await
 }
 
 /// One selected input retains its original evidence and commits before the bounded queue advances.
@@ -148,7 +218,7 @@ async fn analyze_input(
     let Some(input) = Box::pin(original_history::reconcile(outbox, input, recovery, cancellation)).await? else {
         return Ok(false);
     };
-    if input.source.observation.is_source_read_result() {
+    if NativeDiagnostics::is_source_read_result(&input.source) {
         let Some(original) = source_reads::parents(outbox, &input, recovery, cancellation).await? else {
             return Ok(false);
         };
@@ -206,37 +276,11 @@ async fn native_follow_up(
     recovery: Option<&dyn RecoveryStore>,
     cancellation: &CollectionCancellation,
 ) -> Result<FollowUp> {
-    use culprit_core::facts::EngineFact;
-    let SourceObservation::Snapshot { header: None, scope: Some(scope), .. } = &input.source.observation else {
+    let Some(route) = NativeDiagnostics::retained_route(&input.source) else {
         return Ok(FollowUp::Standard);
     };
     let context = FollowUpContext { outbox, input, policies, recovery, cancellation };
-    match scope {
-        EngineFact::Mssql(fact) => mssql::follow_up(fact, context).await,
-        EngineFact::Postgres(fact) => postgres::follow_up(fact, context).await,
-        EngineFact::Mysql(fact) => mysql::follow_up(fact, context).await,
-        EngineFact::Yugabyte(fact) => yugabyte::follow_up(fact, context).await,
-        EngineFact::Sqlite(fact) => sqlite::follow_up(fact, context).await,
-        EngineFact::Clickhouse(fact) => clickhouse::follow_up(fact, context).await,
-    }
-}
-
-/// Drain sealed inputs inside an existing host turn. Each batch is bounded and yields; no source is opened.
-pub async fn drain_pending(
-    outbox: &mut Outbox,
-    policies: &DiagnosticPolicies,
-    cancellation: &CollectionCancellation,
-    recovery: Option<&dyn RecoveryStore>,
-) -> Result<()> {
-    while !cancellation.is_cancelled() {
-        if analyze_pending(outbox, policies, cancellation, MAX_DIAGNOSTIC_INPUTS as u32, recovery).await?
-            < MAX_DIAGNOSTIC_INPUTS as u32
-        {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
-    Ok(())
+    pages::follow_up(route, context).await
 }
 
 async fn verify_focus_parent(
@@ -341,79 +385,28 @@ async fn read_recovery<T>(
 
 fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) -> Result<DiagnosticUpdate> {
     let intent = input.investigation_intent()?;
-    let (revisions, checkpoint) = match &input.source.observation {
-        SourceObservation::Activity { header: None, scope: None, .. } => {
-            let rows = input
-                .rows
-                .iter()
-                .map(|row| match &row.row.record {
-                    TelemetryRecord::Activity(observation) => {
-                        Ok(DiagnosticActivityRow { reference: &row.reference, observation })
-                    }
-                    _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let update = observe_diagnostic_activity(
-                &input.source,
-                &input.parent,
-                &rows,
-                input.checkpoint.as_ref(),
-                policy,
-                analyzed_at,
-            )?;
-            (update.revisions, update.checkpoint)
-        }
-        observation if let Some(analysis) = observation.focused_analysis() => {
-            let rows = input.original_rows();
-            let update = analysis.interpret(
-                &FocusedAnalysisInput {
-                    source: &input.source,
-                    capture: &input.parent,
-                    rows: &rows,
-                    analyzed_at,
-                    intent: intent.as_ref(),
-                },
-                input.checkpoint.as_ref(),
-            )?;
-            (update.revisions, update.checkpoint)
-        }
-        _ if intent
-            .as_ref()
-            .is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. })) =>
-        {
-            let mut checkpoint =
-                input.checkpoint.clone().ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
-            checkpoint.input = input.parent.clone();
-            (Vec::new(), checkpoint)
-        }
-        _ if diagnostic_original_source_kind(&input.source).is_some() => {
-            let rows = input.original_rows();
-            let update = DiagnosticOriginalEvidence::new(&input.source, &input.parent, &rows)?
-                .with_replication_history(input.checkpoint.as_ref(), &input.replication_predecessors)?
-                .with_counter_predecessors(&input.counter_predecessors)?
-                .observe(input.checkpoint.as_ref(), &input.historical_episodes, analyzed_at)?;
-            (update.revisions, update.checkpoint)
-        }
-        _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
-    };
-    let step_id = digest(
-        &serde_json::to_vec(&(
-            "diagnostic-analysis-v1",
-            input.controller_version,
-            &input.parent,
-            &input.checkpoint,
-            &input.original_history,
-            &input.historical_episodes,
-            matches!(input.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
-                .then_some(policy),
-        ))
-        .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
-    );
+    let rows = input.original_rows();
+    let update = NativeDiagnostics::analyze(
+        DiagnosticAnalysisInput {
+            source: &input.source,
+            parent: &input.parent,
+            controller_version: input.controller_version,
+            investigation: intent.as_ref(),
+            rows: &rows,
+            checkpoint: input.checkpoint.as_ref(),
+            original_history: input.original_history.as_ref(),
+            historical_episodes: &input.historical_episodes,
+            counter_predecessors: &input.counter_predecessors,
+            replication_predecessors: &input.replication_predecessors,
+        },
+        policy,
+        analyzed_at,
+    )?;
     Ok(DiagnosticUpdate {
-        step_id,
-        analyzed_at: analyzed_at.into(),
-        revisions,
-        historical_episodes: input.historical_episodes.clone(),
-        checkpoint,
+        step_id: update.step_id,
+        analyzed_at: update.analyzed_at,
+        revisions: update.revisions,
+        historical_episodes: update.historical_episodes,
+        checkpoint: update.checkpoint,
     })
 }

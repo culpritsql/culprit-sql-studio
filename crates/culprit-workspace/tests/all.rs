@@ -10,6 +10,8 @@ mod analysis_evidence;
 mod check_analysis;
 mod observed;
 
+mod collector_diagnostics_native;
+
 #[cfg(feature = "adapter-conformance")]
 mod adapter_conformance;
 #[cfg(feature = "collector")]

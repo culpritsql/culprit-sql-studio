@@ -3,12 +3,17 @@ mod http;
 mod synthesis;
 #[cfg(test)]
 pub(crate) mod tests;
-use culprit_core::telemetry::*;
 use culprit_model::SourceState;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
+use culprit_model::plan::digest;
 use culprit_model::{
     Result,
     error::{ErrorDiagnostic, FailureClass, StorageCode},
+};
+use culprit_protocol::{
+    CollectionStatus, DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetHealthInventory, FleetWork,
+    MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts,
 };
 pub use http::HealthServer;
 use std::{
@@ -114,40 +119,41 @@ pub struct HealthReply {
 }
 
 impl CollectorHealth {
-    pub fn new(inventory: &FleetInventory, shard: &str) -> Result<Self> {
-        inventory.validate(shard)?;
-        Self::for_assignments(inventory, shard)
+    pub fn new(inventory: &dyn FleetHealthInventory, shard: &str) -> Result<Self> {
+        Self::from_inventory(inventory, shard, true)
     }
+
     /// Startup assignments may have no qualified standard jobs. That remains visible, never healthy coverage.
-    pub fn for_assignments(inventory: &FleetInventory, shard: &str) -> Result<Self> {
-        inventory.validate_assignments(shard)?;
+    pub fn for_assignments(inventory: &dyn FleetHealthInventory, shard: &str) -> Result<Self> {
+        Self::from_inventory(inventory, shard, false)
+    }
+
+    fn from_inventory(inventory: &dyn FleetHealthInventory, shard: &str, require_schedules: bool) -> Result<Self> {
         let mut schedules = BTreeMap::new();
-        for target in inventory.targets.iter().filter(|t| t.shard == shard) {
-            for schedule in &target.schedules {
-                let key = (target.id.clone(), schedule.id.clone());
-                let id =
-                    digest(&serde_json::to_vec(&key).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?);
-                let milliseconds = 2 * u64::from(schedule.every_seconds) * 1000
-                    + u64::from(schedule.jitter_seconds) * 1000
-                    + u64::from(schedule.budget.total_timeout_ms);
-                schedules.insert(
-                    key,
-                    Schedule {
-                        id,
-                        connection: target.connection.clone(),
-                        maximum_silence: Duration::from_millis(milliseconds),
-                        last_attempt: None,
-                        last_complete: None,
-                        last_failed: false,
-                        native_coverage: None,
-                        last_native_observation: None,
-                        attempts: 0,
-                        complete: 0,
-                        incomplete: 0,
-                    },
-                );
-            }
-        }
+        inventory.visit_health_schedules(shard, require_schedules, &mut |schedule| {
+            let key = (schedule.target.to_owned(), schedule.schedule.to_owned());
+            let id = digest(&serde_json::to_vec(&key).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?);
+            let milliseconds = 2 * u64::from(schedule.every_seconds) * 1000
+                + u64::from(schedule.jitter_seconds) * 1000
+                + u64::from(schedule.timeout_ms);
+            schedules.insert(
+                key,
+                Schedule {
+                    id,
+                    connection: schedule.connection.to_owned(),
+                    maximum_silence: Duration::from_millis(milliseconds),
+                    last_attempt: None,
+                    last_complete: None,
+                    last_failed: false,
+                    native_coverage: None,
+                    last_native_observation: None,
+                    attempts: 0,
+                    complete: 0,
+                    incomplete: 0,
+                },
+            );
+            Ok(())
+        })?;
         Ok(Self {
             state: Arc::new(Mutex::new(State {
                 started: Instant::now(),
@@ -169,7 +175,7 @@ impl CollectorHealth {
     }
     pub fn enrollment(
         &self,
-        inventory: Option<&FleetInventory>,
+        inventory: Option<&dyn FleetHealthInventory>,
         shard: &str,
         summary: &MonitoringEnrollmentSummary,
     ) -> Result<()> {
@@ -235,11 +241,12 @@ impl CollectorHealth {
             }
         })
     }
-    pub fn outbox(&self, status: &OutboxStatus) -> Result<()> {
+    pub fn outbox(&self, status: &dyn OutboxHealthStatus) -> Result<()> {
+        let status = status.health_sample();
         self.with(|state| {
             state.outbox = Some(OutboxHealth {
                 bytes: status.charged_bytes,
-                limit: status.limits.max_bytes,
+                limit: status.max_bytes,
                 captures: status.captures,
                 source_debts: status.source_debts,
                 unconfirmed_sources: status.unconfirmed_sources,

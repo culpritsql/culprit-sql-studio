@@ -75,6 +75,10 @@ impl MssqlDataset {
     }
 }
 impl SnapshotDataset {
+    pub fn is_cached_runtime(self) -> bool {
+        self == Self::Mssql(MssqlDataset::CachedRuntime)
+    }
+
     /// Existing native SQL Server catalog profiles can retain an exact local database acquisition owner.
     /// This is data-shape eligibility, not live platform, permission, role or source admission.
     pub fn is_mssql_database_catalog(self) -> bool {
@@ -207,6 +211,15 @@ impl MssqlDataset {
             {
                 Some(false)
             }
+            _ => None,
+        }
+    }
+}
+
+impl MssqlDataset {
+    pub(super) fn retained_point_family(self) -> Option<RetainedPointFamily> {
+        match self {
+            Self::DatabasePerformanceCounters | Self::HyperscaleLogComponents => Some(RetainedPointFamily::Commit),
             _ => None,
         }
     }

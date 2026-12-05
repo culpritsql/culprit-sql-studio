@@ -107,12 +107,13 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     let staged = store.stage(&payload, &path).await.unwrap();
     store.commit(&owner, None, &manifest, &[staged]).await.unwrap();
     let range = reopen(store.as_ref(), &manifest.range_id).await.unwrap();
-    let sink = culprit_store_clickhouse::sink::new(
+    let sink = culprit_collector::analytical::sink::AnalyticalSink::new(
         manifest.contract.clone(),
         store.clone(),
-        objects.clone(),
-        ingestion.clone(),
-        client.clone(),
+        std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects.clone())),
+        std::sync::Arc::new(
+            culprit_store_clickhouse::sink::ClickHouseStore::new(client.clone(), ingestion.clone()).unwrap(),
+        ),
         scratch.path(),
     )
     .unwrap();
@@ -126,12 +127,11 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     let restored = Arc::new(ObjectRecoveryStore::open(objects.clone(), manifest.contract.clone()).await.unwrap());
     assert_eq!(restored.load(&manifest.range_id).await.unwrap(), manifest);
     let range = reopen(restored.as_ref(), &manifest.range_id).await.unwrap();
-    let resumed = culprit_store_clickhouse::sink::new(
+    let resumed = culprit_collector::analytical::sink::AnalyticalSink::new(
         manifest.contract.clone(),
         restored,
-        objects,
-        ingestion,
-        client,
+        std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects)),
+        std::sync::Arc::new(culprit_store_clickhouse::sink::ClickHouseStore::new(client, ingestion).unwrap()),
         scratch.path(),
     )
     .unwrap();

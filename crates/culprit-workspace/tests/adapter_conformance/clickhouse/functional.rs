@@ -146,12 +146,14 @@ impl Scenario {
         let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
         let indexes = Arc::new(Blobs::default());
         let scratch = tempfile::tempdir().unwrap();
-        let sink = culprit_store_clickhouse::sink::new(
+        let sink = culprit_collector::analytical::sink::AnalyticalSink::new(
             range.manifest().contract.clone(),
             recovery.clone(),
-            indexes.clone(),
-            server.ingestion.clone(),
-            server.client.clone(),
+            std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(indexes.clone())),
+            std::sync::Arc::new(
+                culprit_store_clickhouse::sink::ClickHouseStore::new(server.client.clone(), server.ingestion.clone())
+                    .unwrap(),
+            ),
             scratch.path(),
         )
         .unwrap();
@@ -374,12 +376,14 @@ async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
     let Scenario { sink, recovery, range, indexes, scratch } = first;
     drop(sink);
     *recovery.fault.lock().unwrap() = Fault::Stall;
-    let resumed = culprit_store_clickhouse::sink::new(
+    let resumed = culprit_collector::analytical::sink::AnalyticalSink::new(
         range.manifest().contract.clone(),
         recovery.clone(),
-        indexes,
-        server.ingestion.clone(),
-        server.client.clone(),
+        std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(indexes)),
+        std::sync::Arc::new(
+            culprit_store_clickhouse::sink::ClickHouseStore::new(server.client.clone(), server.ingestion.clone())
+                .unwrap(),
+        ),
         scratch.path(),
     )
     .unwrap();

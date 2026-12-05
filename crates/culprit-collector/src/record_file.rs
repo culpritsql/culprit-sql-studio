@@ -3,7 +3,8 @@ use crate::durable_fs;
 use crate::failure::{io_failure, io_failure_at};
 use culprit_model::{CaptureIdentity, Error, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
-    CollectedFile, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION, RetainedRecord,
+    CaptureExport, CollectedFile, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION,
+    RetainedRecord,
 };
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -19,6 +20,10 @@ pub(crate) struct RecordFileErrors {
     pub storage: fn() -> Error,
 }
 
+pub(crate) fn require_source<T>(source: Option<&T>, errors: RecordFileErrors) -> Result<&T> {
+    source.ok_or_else(|| locate_error!((errors.integrity)(), "outbox.record_file.source_exists"))
+}
+
 pub(crate) trait ByteObserver {
     fn check(&self) -> Result<()>;
     fn allowance(&self, requested: usize) -> Result<usize>;
@@ -27,6 +32,28 @@ pub(crate) trait ByteObserver {
 
 pub(crate) trait RecordObserver<Row>: ByteObserver {
     fn row(&mut self, row: &ExportedRecord<Row>, ordinal: u32) -> Result<()>;
+}
+
+pub(crate) struct NoRecordObservation;
+
+impl ByteObserver for NoRecordObservation {
+    fn check(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn allowance(&self, requested: usize) -> Result<usize> {
+        Ok(requested)
+    }
+
+    fn charged(&mut self, _: usize) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl<Row> RecordObserver<Row> for NoRecordObservation {
+    fn row(&mut self, _: &ExportedRecord<Row>, _: u32) -> Result<()> {
+        Ok(())
+    }
 }
 
 pub(crate) trait RecordReferences<Row> {
@@ -73,16 +100,17 @@ impl<Row: RetainedRecord, References: RecordReferences<Row> + Default> RecordVer
     }
 }
 
-pub(crate) struct RecordFileContext<'a, Source> {
-    pub source: &'a Source,
+pub(crate) struct RecordFileContext<'a, Row: CaptureExport> {
+    pub source: &'a Row::Source,
     pub capture: &'a CaptureIdentity,
     pub max_line_bytes: u32,
+    pub validate_record: &'a dyn Fn(&Row) -> Result<()>,
 }
 
 pub(crate) fn verify_file<Row, References, Observer>(
     directory: &Path,
     file: &CollectedFile,
-    context: RecordFileContext<'_, Row::Source>,
+    context: RecordFileContext<'_, Row>,
     destination: Option<&Path>,
     verification: &mut RecordVerification<Row, References>,
     observer: &mut Observer,
@@ -162,6 +190,7 @@ where
         if expected != row || expected.payload_sha256()? != row.payload_sha256()? {
             return Err(locate_error!((errors.integrity)(), "outbox.record_file.row.matches_reconstruction"));
         }
+        (context.validate_record)(&row.record).map_err(|cause| (errors.integrity)().with_diagnostic_from(&cause))?;
         verification.record(&row, errors)?;
         input.get_mut().observer.row(&row, count - 1)?;
         digest.update(&line);

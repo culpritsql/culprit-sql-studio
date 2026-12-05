@@ -64,6 +64,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
     CollectionBudget TelemetryStream TelemetrySemantics ConnectionTestKind SourceAdmissionRoute
     CollectionAdmissionRecord CollectionAdmissionStatus
+    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork
+    MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
 """.split())
 
 

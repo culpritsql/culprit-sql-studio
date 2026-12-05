@@ -1,14 +1,17 @@
 //! Streaming proof of the exact files a journal commit or replay will reference.
 use super::saved_binding::{ManifestRead, SavedBindingSeal, sealed_manifest_value};
 use super::{MANIFEST_LIMIT, journal::Capture, problem, storage};
+use crate::capture::CaptureAdmission;
 use crate::failure::{io_failure, io_failure_at};
 use culprit_model::locate_error;
 mod read;
 use crate::durable_fs;
-use crate::record_verification::{NativeObserver, ObservedFile, RecordFileErrors, RecordVerification, read_error};
+use crate::record_verification::{
+    AdmittedRecords, NativeObserver, ObservedFile, RecordFileErrors, RecordVerification, read_error,
+};
 pub(super) use crate::record_verification::{NoObservation, VerificationObserver};
 use culprit_core::telemetry::*;
-use culprit_model::Result;
+use culprit_model::{Error, Result};
 pub(super) use read::{CanonicalRows, MAX_CANONICAL_ROWS};
 use std::{collections::HashSet, io::Read, path::Path};
 
@@ -72,21 +75,49 @@ pub(super) fn manifest_observed(
     Ok(Some((manifest, bytes)))
 }
 
-pub(super) fn validate(directory: &Path, capture: &Capture, destination: Option<&Path>) -> Result<ValidatedCapture> {
-    validate_observed(directory, capture, destination, None, &mut NoObservation)
+#[derive(Debug)]
+pub(super) enum ValidationError {
+    Admission(Error),
+    Artifact(Error),
+}
+
+impl From<Error> for ValidationError {
+    fn from(error: Error) -> Self {
+        Self::Artifact(error)
+    }
+}
+
+impl From<ValidationError> for Error {
+    fn from(error: ValidationError) -> Self {
+        match error {
+            ValidationError::Admission(error) | ValidationError::Artifact(error) => error,
+        }
+    }
+}
+
+type ValidationResult = std::result::Result<ValidatedCapture, ValidationError>;
+
+pub(super) fn validate(
+    admission: &dyn CaptureAdmission,
+    directory: &Path,
+    capture: &Capture,
+    destination: Option<&Path>,
+) -> ValidationResult {
+    validate_observed(admission, directory, capture, destination, None, &mut NoObservation)
 }
 
 pub(super) fn validate_observed(
+    admission: &dyn CaptureAdmission,
     directory: &Path,
     capture: &Capture,
     destination: Option<&Path>,
     expected_seal: Option<&str>,
     observer: &mut dyn VerificationObserver,
-) -> Result<ValidatedCapture> {
+) -> ValidationResult {
     #[cfg(test)]
     VALIDATION_COUNT.with(|count| count.set(count.get() + 1));
     let manifest = read_authenticated_manifest(directory, capture, expected_seal, observer)?;
-    validate_authenticated_payload(directory, capture, manifest, destination, observer)
+    validate_authenticated_payload(admission, directory, capture, manifest, destination, observer)
 }
 
 pub(super) struct AuthenticatedManifest {
@@ -120,12 +151,13 @@ pub(super) fn read_authenticated_manifest(
 }
 
 pub(super) fn validate_authenticated_payload(
+    admission: &dyn CaptureAdmission,
     directory: &Path,
     capture: &Capture,
     authenticated: AuthenticatedManifest,
     destination: Option<&Path>,
     observer: &mut dyn VerificationObserver,
-) -> Result<ValidatedCapture> {
+) -> ValidationResult {
     let AuthenticatedManifest { manifest, bytes: manifest_bytes, digest: manifest_sha } = authenticated;
     observer.check()?;
     let streams = capture.request.collection().streams();
@@ -144,40 +176,40 @@ pub(super) fn validate_authenticated_payload(
             .is_file()
             || !entry.file_name().to_str().is_some_and(|name| names.remove(name))
         {
-            return Err(locate_error!(integrity(), "outbox.artifacts.entry_expected_file"));
+            return Err(locate_error!(integrity(), "outbox.artifacts.entry_expected_file").into());
         }
     }
     if !names.is_empty() {
-        return Err(locate_error!(integrity(), "outbox.artifacts.expected_files_present"));
+        return Err(locate_error!(integrity(), "outbox.artifacts.expected_files_present").into());
     }
     observer.manifest(&manifest)?;
     if manifest.format_version != EXPORT_FORMAT_VERSION {
-        return Err(locate_error!(problem(OutboxProblem::UnsupportedFormat), "outbox.manifest.format"));
+        return Err(locate_error!(problem(OutboxProblem::UnsupportedFormat), "outbox.manifest.format").into());
     }
     if manifest.capture != capture.identity || manifest.request != capture.request {
-        return Err(locate_error!(integrity(), "outbox.manifest.capture_and_request_match"));
+        return Err(locate_error!(integrity(), "outbox.manifest.capture_and_request_match").into());
     }
     if !matches!(manifest.status, CollectionStatus::Complete) {
-        return Err(locate_error!(integrity(), "outbox.manifest.capture_complete"));
+        return Err(locate_error!(integrity(), "outbox.manifest.capture_complete").into());
     }
     if !manifest.references.is_valid() || !manifest.references.integrity_complete {
-        return Err(locate_error!(integrity(), "outbox.manifest.reference_coverage_valid_and_complete"));
+        return Err(locate_error!(integrity(), "outbox.manifest.reference_coverage_valid_and_complete").into());
     }
     if manifest.files.len() != streams.len() {
-        return Err(locate_error!(integrity(), "outbox.manifest.file_count_matches"));
+        return Err(locate_error!(integrity(), "outbox.manifest.file_count_matches").into());
     }
     if manifest.finished_at.is_none() {
-        return Err(locate_error!(integrity(), "outbox.manifest.finished_at_present"));
+        return Err(locate_error!(integrity(), "outbox.manifest.finished_at_present").into());
     }
     if capture.source_work != SourceWorkState::Quiescent {
-        return Err(locate_error!(integrity(), "outbox.manifest.source_quiescent"));
+        return Err(locate_error!(integrity(), "outbox.manifest.source_quiescent").into());
     }
     manifest.request.validate().map_err(|_| locate_error!(integrity(), "outbox.manifest.request_valid"))?;
     manifest
         .investigation_intent()
         .map_err(|_| locate_error!(integrity(), "outbox.manifest.investigation_intent_valid"))?;
     if manifest.read_metrics.as_ref().is_some_and(|metrics| !metrics.is_valid()) {
-        return Err(locate_error!(integrity(), "outbox.manifest.read_metrics_valid"));
+        return Err(locate_error!(integrity(), "outbox.manifest.read_metrics_valid").into());
     }
     let source =
         manifest.description.as_ref().ok_or_else(|| locate_error!(integrity(), "outbox.manifest.source_exists"))?;
@@ -185,18 +217,22 @@ pub(super) fn validate_authenticated_payload(
     let id = source.target.engine();
     culprit_model::OwnerVisitor::walk(source, &mut |owner| owner == &id)
         .map_err(|_| locate_error!(integrity(), "outbox.manifest.owner_matches_target"))?;
-    let owner = culprit_portable_roster::builtin_roster().require(&id)?;
+    let owner = admission.require(&id).map_err(ValidationError::Admission)?;
+    if owner.id() != id {
+        return Err(ValidationError::Admission(locate_error!(integrity(), "outbox.manifest.admission_matches_owner")));
+    }
+    admission.check_description(source).map_err(|mismatch| integrity().with_diagnostic_from(&mismatch))?;
     if !source.observation.covers_request() {
-        return Err(locate_error!(integrity(), "outbox.manifest.observation_covers_request"));
+        return Err(locate_error!(integrity(), "outbox.manifest.observation_covers_request").into());
     }
     if !source.observation.matches_file_counts(&manifest.files) {
-        return Err(locate_error!(integrity(), "outbox.manifest.source_counts_match"));
+        return Err(locate_error!(integrity(), "outbox.manifest.source_counts_match").into());
     }
     if manifest.source_queries > manifest.request.budget.max_queries
         || manifest.files.iter().map(|file| u64::from(file.pages)).sum::<u64>()
             > u64::from(manifest.request.budget.max_pages)
     {
-        return Err(locate_error!(integrity(), "outbox.manifest.source_budget"));
+        return Err(locate_error!(integrity(), "outbox.manifest.source_budget").into());
     }
     let mut verification = RecordVerification::new(owner);
     let mut bytes = 0;
@@ -209,18 +245,18 @@ pub(super) fn validate_authenticated_payload(
             || file.error_code.is_some()
             || u64::from(file.rows) > u64::from(file.pages) * u64::from(manifest.request.budget.page_rows)
         {
-            return Err(locate_error!(integrity(), "outbox.artifacts.file_descriptor_matches"));
+            return Err(locate_error!(integrity(), "outbox.artifacts.file_descriptor_matches").into());
         }
         bytes += u64::from(file.bytes);
         if bytes > u64::from(manifest.request.budget.total_bytes) {
-            return Err(locate_error!(integrity(), "outbox.artifacts.total_bytes_bounded"));
+            return Err(locate_error!(integrity(), "outbox.artifacts.total_bytes_bounded").into());
         }
         #[cfg(test)]
         ARTIFACT_OPENS.with(|count| count.set(count.get() + 1));
         crate::record_verification::verify_file(
             directory,
             file,
-            &manifest,
+            AdmittedRecords { manifest: &manifest, admission },
             destination,
             &mut verification,
             observer,
@@ -229,7 +265,7 @@ pub(super) fn validate_authenticated_payload(
     }
     let references = verification.into_references();
     if references.coverage(true, Some(source)) != manifest.references {
-        return Err(locate_error!(integrity(), "outbox.manifest.references_match"));
+        return Err(locate_error!(integrity(), "outbox.manifest.references_match").into());
     }
     observer.check()?;
     bytes += manifest_bytes.len() as u64;

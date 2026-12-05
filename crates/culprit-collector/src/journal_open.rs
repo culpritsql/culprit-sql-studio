@@ -1,14 +1,19 @@
 //! SQLite format checks must never open the main database for writing.
 use crate::{
     durable_fs,
-    failure::{io_failure, io_failure_at, sqlite_failure},
+    failure::{io_failure, io_failure_at, journal_failure},
 };
 use culprit_model::{Error, Result, locate_error};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use std::{
     fs::File,
     path::{Path, PathBuf},
 };
+
+pub(crate) const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";
+pub(crate) const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";
+pub(crate) const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";
+pub(crate) const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";
 
 /// Hold a shared owner lock for an idle inspection. When an owner is active, use SQLite's normal WAL reader.
 pub(crate) fn inspection_lock(path: &Path) -> Option<File> {
@@ -22,7 +27,7 @@ pub(crate) fn inspection_lock(path: &Path) -> Option<File> {
 
 pub(crate) fn read_only(path: &Path, owner_excluded: bool, storage: fn() -> Error) -> Result<Connection> {
     durable_fs::regular_file(path).map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?;
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
     if owner_excluded && !has_journal(path, "-wal", storage)? && !has_journal(path, "-journal", storage)? {
         // With the owner excluded and no journal to replay, immutable mode avoids creating empty WAL sidecars.
         let path = std::path::absolute(path).map_err(|io| io_failure(locate_error!(storage()), &io))?;
@@ -36,10 +41,11 @@ pub(crate) fn read_only(path: &Path, owner_excluded: bool, storage: fn() -> Erro
             }
         }
         uri.push_str("?immutable=1");
-        return Connection::open_with_flags(uri, flags | OpenFlags::SQLITE_OPEN_URI)
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite));
+        return Connection::open_with_flags(uri, flags | rusqlite::OpenFlags::SQLITE_OPEN_URI)
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error));
     }
-    Connection::open_with_flags(path, flags).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+    Connection::open_with_flags(path, flags)
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 fn sidecar(path: &Path, suffix: &str) -> PathBuf {

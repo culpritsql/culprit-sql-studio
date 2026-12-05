@@ -1,6 +1,6 @@
 //! A database key discovers adjacent operational captures. Only their signed rows prove a common counter owner.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_model::locate_error;
 
 pub(super) fn pin_and_retain(
@@ -35,7 +35,7 @@ pub(super) fn pin_and_retain(
                 candidates[index].capture.capture.observation_id
             ],
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     }
     heads::retain(tx, parent, source, &scope, &scope, from, until)?;
     journal::enforce_metadata_bound(tx)

@@ -6,7 +6,7 @@ use super::recovery::RecoveryStore;
 use super::sink::*;
 use super::verification::PageVerification;
 use super::verification::VerificationProgress;
-use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::{CommittedRange, NativeRange};
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -60,7 +60,7 @@ pub struct DeliveryDriver<'a> {
     journal: &'a mut DeliveryJournal,
     store: &'a dyn RecoveryStore,
     sink: &'a dyn TelemetrySink,
-    committed: &'a mut CommittedRangeCache,
+    committed: &'a mut CommittedRangeCache<NativeRange>,
     policy: DeliveryPolicy,
 }
 impl<'a> DeliveryDriver<'a> {
@@ -68,7 +68,7 @@ impl<'a> DeliveryDriver<'a> {
         journal: &'a mut DeliveryJournal,
         store: &'a dyn RecoveryStore,
         sink: &'a dyn TelemetrySink,
-        committed: &'a mut CommittedRangeCache,
+        committed: &'a mut CommittedRangeCache<NativeRange>,
         policy: DeliveryPolicy,
     ) -> Result<Self> {
         policy.validate()?;

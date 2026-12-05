@@ -1,14 +1,14 @@
 //! Rebuilds bounded delivery metadata from remote commits without querying a source database.
-use super::diagnostic_recovery::load_diagnostic_checkpoint;
-use super::diagnostic_recovery::load_diagnostic_input;
 use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
 use super::recovery::RecoveryStore;
-use culprit_core::evidence::RecoveryPage;
+use culprit_core::evidence::{RangeManifest, RecoveryPage};
+use culprit_evidence::delivery::heads::{DiagnosticHead, DiagnosticHeadPage};
 use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::DiagnosticRestore;
 #[cfg(test)]
 mod tests;
 
@@ -57,13 +57,13 @@ async fn restore_ranges(
 }
 
 /// Restore the full working set before source activation; successful empty checkpoints are installed too.
-pub async fn restore_diagnostics_page(
-    outbox: &mut crate::outbox::Outbox,
-    store: &dyn RecoveryStore,
+pub async fn restore_diagnostics_page<'store>(
+    target: &mut impl DiagnosticRestore<dyn RecoveryStore + 'store, DiagnosticHead, RangeManifest>,
+    store: &'store dyn RecoveryStore,
     cursor: Option<&str>,
     limit: u32,
-) -> Result<culprit_evidence::delivery::heads::DiagnosticHeadPage> {
-    if outbox.recovery_store_id() != Some(store.id()) {
+) -> Result<DiagnosticHeadPage> {
+    if target.recovery_store_id() != Some(store.id()) {
         return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
     }
     let page = store.diagnostic_heads(cursor, limit).await?;
@@ -71,20 +71,19 @@ pub async fn restore_diagnostics_page(
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     for head in &page.heads {
-        outbox.restore_diagnostics(load_diagnostic_checkpoint(store, head).await?).await?;
+        target.restore_head(store, head).await?;
     }
     Ok(page)
 }
 /// Published native inputs remain here until their first diagnostic checkpoint is durably committed.
 /// The supplied logical label never authorizes or opens a source connection.
-pub async fn restore_diagnostic_inputs_page(
-    outbox: &mut crate::outbox::Outbox,
-    store: &dyn RecoveryStore,
+pub async fn restore_diagnostic_inputs_page<'store>(
+    target: &mut impl DiagnosticRestore<dyn RecoveryStore + 'store, DiagnosticHead, RangeManifest>,
+    store: &'store dyn RecoveryStore,
     cursor: Option<&str>,
     limit: u32,
-    connection_for: impl Fn(&culprit_core::telemetry::CollectionDescription) -> Result<String>,
 ) -> Result<RecoveryPage> {
-    if outbox.recovery_store_id() != Some(store.id()) {
+    if target.recovery_store_id() != Some(store.id()) {
         return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
     }
     let page = store.pending_diagnostic_inputs(cursor, limit).await?;
@@ -92,16 +91,7 @@ pub async fn restore_diagnostic_inputs_page(
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     for manifest in &page.ranges {
-        if crate::outbox::diagnostic_manifest_eligible(
-            &manifest.source,
-            manifest.investigation.as_ref(),
-            &manifest.reference_coverage,
-        )? {
-            let connection = connection_for(&manifest.source)?;
-            outbox
-                .restore_diagnostic_input(&connection, load_diagnostic_input(store, &manifest.range_id).await?, store)
-                .await?;
-        }
+        target.restore_original(store, manifest).await?;
     }
     Ok(page)
 }

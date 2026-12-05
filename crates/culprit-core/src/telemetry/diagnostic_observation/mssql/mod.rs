@@ -41,3 +41,21 @@ pub(super) fn cleared_boundary_source(
         }))
     .then(|| native_source.to_owned())
 }
+
+impl SourceObservation {
+    pub fn retained_diagnostic_route(&self) -> Option<RetainedDiagnosticRoute<'_>> {
+        use crate::facts::{EngineFact, MssqlFact};
+        let Self::Snapshot { header: None, scope: Some(EngineFact::Mssql(fact)), .. } = self else { return None };
+        Some(match fact {
+            MssqlFact::PageWaitWritersScope { .. } | MssqlFact::PageTaskHoldersScope { .. } => {
+                RetainedDiagnosticRoute::VerifyPageParents
+            }
+            MssqlFact::PageWaitTargetsScope { original_activity: Some(activity), .. } => {
+                RetainedDiagnosticRoute::AnalyzePageTasks(activity)
+            }
+            MssqlFact::FocusedPageWaitScope { .. } => RetainedDiagnosticRoute::AttachPageContext,
+            MssqlFact::FocusedCompilationAdmissionScope { .. } => RetainedDiagnosticRoute::QualifyCompilationAdmission,
+            _ => return None,
+        })
+    }
+}

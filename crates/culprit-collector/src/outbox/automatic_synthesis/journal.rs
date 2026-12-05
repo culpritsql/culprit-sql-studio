@@ -1,6 +1,6 @@
 //! Queue metadata shares the canonical Ready transaction and the existing original-pin owner.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -32,7 +32,7 @@ pub(super) fn registration(conn: &Connection) -> Result<Option<SynthesisRegistra
             Ok((row.get(0)?, row.get(1)?))
         })
         .optional()
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     encoded
         .map(|(key, value)| {
             let value: SynthesisRegistration = capture_journal::decode(&value)?;
@@ -47,10 +47,10 @@ pub(super) fn registration(conn: &Connection) -> Result<Option<SynthesisRegistra
 pub(super) fn install(conn: &mut Connection, registration: &SynthesisRegistration) -> Result<()> {
     registration.validate()?;
     let key = registration.key()?;
-    let tx = conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let tx = conn.transaction().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     if let Some(previous) = self::registration(&tx)? {
         if previous == *registration {
-            tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             return Ok(());
         }
         if pending_count(&tx)? != 0 {
@@ -60,25 +60,32 @@ pub(super) fn install(conn: &mut Connection, registration: &SynthesisRegistratio
             carry_committed_results(&tx, &previous.key()?, &key)?;
         }
     }
-    tx.execute("INSERT INTO synthesis_configuration VALUES(1,?1,?2,0,0) ON CONFLICT(id) DO UPDATE SET policy_key=excluded.policy_key,registration_json=excluded.registration_json,backfill_epoch=0,backfill_sequence=0", params![key, capture_journal::encode(registration)?]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    tx.execute("INSERT INTO synthesis_configuration VALUES(1,?1,?2,0,0) ON CONFLICT(id) DO UPDATE SET policy_key=excluded.policy_key,registration_json=excluded.registration_json,backfill_epoch=0,backfill_sequence=0", params![key, capture_journal::encode(registration)?]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     enforce_metadata_bound(&tx)?;
-    tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+    tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 fn carry_committed_results(tx: &Transaction<'_>, previous: &str, replacement: &str) -> Result<()> {
     let committed: Vec<String> = {
         let mut query = tx
             .prepare("SELECT primary_id,result_json FROM synthesis_processed WHERE policy_key=?1")
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let mut rows = query.query([previous]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let mut rows = query
+            .query([previous])
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut committed = Vec::new();
-        while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
-            let result: String = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        while let Some(row) =
+            rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+        {
+            let result: String =
+                row.get(1).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             if let Terminal::Committed { output } = capture_journal::decode(&result)? {
                 if !output.is_valid() {
                     return Err(locate_error!(integrity()));
                 }
-                committed.push(row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?);
+                committed.push(
+                    row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
+                );
             }
         }
         committed
@@ -87,18 +94,18 @@ fn carry_committed_results(tx: &Transaction<'_>, previous: &str, replacement: &s
     // already owns its immutable ID and content, so this policy inherits its completed receipt.
     let mut update = tx
         .prepare("UPDATE synthesis_processed SET policy_key=?1 WHERE primary_id=?2 AND policy_key=?3")
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     for primary in committed {
         update
             .execute(params![replacement, primary, previous])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     }
     Ok(())
 }
 
 pub(super) fn pending_count(conn: &Connection) -> Result<u32> {
     conn.query_row("SELECT count(*) FROM synthesis_jobs", [], |row| row.get(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 pub(super) fn eligible(collection: TelemetryCollection) -> bool {
@@ -149,7 +156,7 @@ pub(super) fn pin(tx: &Transaction<'_>, primary_id: &str, original_id: &str) -> 
         "INSERT OR IGNORE INTO diagnostic_pins(owner,observation_id) VALUES(?1,?2)",
         params![pin_owner(primary_id), original_id],
     )
-    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }
 fn enroll(tx: &Transaction<'_>, policy: &str, original: &DiagnosticCaptureRef) -> Result<()> {
@@ -163,7 +170,7 @@ fn enroll(tx: &Transaction<'_>, policy: &str, original: &DiagnosticCaptureRef) -
             params![id, policy],
             |row| row.get(0),
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     if terminal {
         return Ok(());
     }
@@ -172,7 +179,7 @@ fn enroll(tx: &Transaction<'_>, policy: &str, original: &DiagnosticCaptureRef) -
             Ok((row.get(0)?, row.get(1)?))
         })
         .optional()
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     if let Some((before_policy, before)) = existing {
         if before_policy != policy || capture_journal::decode::<DiagnosticCaptureRef>(&before)? != *original {
             return Err(locate_error!(integrity()));
@@ -186,7 +193,7 @@ fn enroll(tx: &Transaction<'_>, policy: &str, original: &DiagnosticCaptureRef) -
         "INSERT INTO synthesis_jobs VALUES(?1,?2,?3,NULL,?4)",
         params![id, policy, capture_journal::encode(original)?, canonical_time(&chrono::Utc::now().to_rfc3339())?],
     )
-    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     pin(tx, id, id)
 }
 
@@ -241,18 +248,18 @@ pub(super) fn backfill(
     {
         return Ok(());
     }
-    let tx = conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let tx = conn.transaction().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     let (epoch, sequence): (i64, i64) = tx
         .query_row("SELECT backfill_epoch,backfill_sequence FROM synthesis_configuration WHERE id=1", [], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     let available = MAX_PENDING_SYNTHESIS_JOBS.saturating_sub(pending_count(&tx)?).min(SYNTHESIS_BACKFILL_PAGE);
     if available == 0 {
         return Ok(());
     }
     let entries = {
-        let mut statement = tx.prepare("SELECT observation_id,epoch,sequence,collection,manifest_sha,range_json FROM captures WHERE state=?1 AND (epoch>?2 OR (epoch=?2 AND sequence>?3)) ORDER BY epoch,sequence LIMIT ?4").map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut statement = tx.prepare("SELECT observation_id,epoch,sequence,collection,manifest_sha,range_json FROM captures WHERE state=?1 AND (epoch>?2 OR (epoch=?2 AND sequence>?3)) ORDER BY epoch,sequence LIMIT ?4").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         statement
             .query_map(
                 params![capture_journal::encode(&OutboxCaptureState::Ready)?, epoch, sequence, available],
@@ -267,9 +274,9 @@ pub(super) fn backfill(
                     ))
                 },
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
     };
     for (id, epoch, sequence, collection, manifest, range) in entries {
         check()?;
@@ -286,14 +293,14 @@ pub(super) fn backfill(
             "UPDATE synthesis_configuration SET backfill_epoch=?1,backfill_sequence=?2 WHERE id=1",
             params![epoch, sequence],
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     }
     enforce_metadata_bound(&tx)?;
-    tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+    tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 pub(super) fn next(conn: &Connection, expected: &SynthesisRegistration) -> Result<Option<Job>> {
-    let found: Option<(String,String,Option<String>)> = conn.query_row("SELECT j.policy_key,j.primary_json,j.plan_json FROM synthesis_jobs j LEFT JOIN captures c ON c.observation_id=j.primary_id ORDER BY c.epoch,c.sequence LIMIT 1", [], |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let found: Option<(String,String,Option<String>)> = conn.query_row("SELECT j.policy_key,j.primary_json,j.plan_json FROM synthesis_jobs j LEFT JOIN captures c ON c.observation_id=j.primary_id ORDER BY c.epoch,c.sequence LIMIT 1", [], |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     found
         .map(|(policy, encoded, plan)| {
             if policy != expected.key()? {
@@ -311,16 +318,16 @@ pub(super) fn next(conn: &Connection, expected: &SynthesisRegistration) -> Resul
 
 pub(super) fn store_plan(conn: &mut Connection, job: &Job, plan: &ContextPlan) -> Result<()> {
     let encoded = encode_plan(plan)?;
-    let tx = conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let tx = conn.transaction().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     for capture in &plan.context {
         pin(&tx, &job.primary.capture.observation_id, &capture.capture.observation_id)?;
     }
-    let changed = tx.execute("UPDATE synthesis_jobs SET plan_json=?1 WHERE primary_id=?2 AND policy_key=?3 AND primary_json=?4 AND plan_json IS NULL", params![encoded,job.primary.capture.observation_id,job.policy,capture_journal::encode(&job.primary)?]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let changed = tx.execute("UPDATE synthesis_jobs SET plan_json=?1 WHERE primary_id=?2 AND policy_key=?3 AND primary_json=?4 AND plan_json IS NULL", params![encoded,job.primary.capture.observation_id,job.policy,capture_journal::encode(&job.primary)?]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     if changed != 1 {
         return Err(locate_error!(integrity()));
     }
     enforce_metadata_bound(&tx)?;
-    tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+    tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 pub(super) fn complete(conn: &mut Connection, job: &Job, output: &DiagnosticCaptureRef) -> Result<()> {
@@ -330,42 +337,42 @@ pub(super) fn failed(conn: &mut Connection, job: &Job, code: culprit_model::Erro
     finish(conn, job, &Terminal::Failed { code })
 }
 fn finish(conn: &mut Connection, job: &Job, terminal: &Terminal) -> Result<()> {
-    let tx = conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let tx = conn.transaction().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     let changed = tx
         .execute(
             "DELETE FROM synthesis_jobs WHERE primary_id=?1 AND policy_key=?2 AND primary_json=?3",
             params![job.primary.capture.observation_id, job.policy, capture_journal::encode(&job.primary)?],
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     if changed != 1 {
         return Err(locate_error!(integrity()));
     }
-    tx.execute("INSERT INTO synthesis_processed VALUES(?1,?2,?3) ON CONFLICT(primary_id) DO UPDATE SET policy_key=excluded.policy_key,result_json=excluded.result_json", params![job.primary.capture.observation_id,job.policy,capture_journal::encode(terminal)?]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    tx.execute("INSERT INTO synthesis_processed VALUES(?1,?2,?3) ON CONFLICT(primary_id) DO UPDATE SET policy_key=excluded.policy_key,result_json=excluded.result_json", params![job.primary.capture.observation_id,job.policy,capture_journal::encode(terminal)?]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     if let Terminal::Failed { code } = terminal {
         record_failure(&tx, &job.primary, *code)?;
     }
     tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [pin_owner(&job.primary.capture.observation_id)])
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     enforce_metadata_bound(&tx)?;
-    tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+    tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 pub(in crate::outbox) fn before_remove(tx: &Transaction<'_>, id: &str) -> Result<()> {
     let pending: bool = tx
         .query_row("SELECT EXISTS(SELECT 1 FROM synthesis_jobs WHERE primary_id=?1)", [id], |row| row.get(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     if pending {
         return Err(locate_error!(integrity()));
     }
     tx.execute("DELETE FROM synthesis_processed WHERE primary_id=?1", [id])
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     // The primary can no longer be locally re-enrolled or replayed. Its finite output idempotence state may retire.
-    tx.execute("DELETE FROM synthesized_outputs WHERE primary_observation_id=?1 AND NOT EXISTS(SELECT 1 FROM synthesis_jobs WHERE primary_id=?1) AND NOT EXISTS(SELECT 1 FROM captures c WHERE c.observation_id=synthesized_outputs.observation_id AND c.state=?2)",params![id,capture_journal::encode(&OutboxCaptureState::Capturing)?]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    tx.execute("DELETE FROM synthesized_outputs WHERE primary_observation_id=?1 AND NOT EXISTS(SELECT 1 FROM synthesis_jobs WHERE primary_id=?1) AND NOT EXISTS(SELECT 1 FROM captures c WHERE c.observation_id=synthesized_outputs.observation_id AND c.state=?2)",params![id,capture_journal::encode(&OutboxCaptureState::Capturing)?]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     heads::remove(tx, id)
 }
 
 pub(in crate::outbox) fn charged_bytes(conn: &Connection) -> Result<u64> {
-    let bytes: i64 = conn.query_row("SELECT (SELECT coalesce(sum(length(CAST(policy_key AS BLOB))+length(CAST(registration_json AS BLOB))+64),0) FROM synthesis_configuration)+(SELECT coalesce(sum(length(CAST(latest_json AS BLOB))+72),0) FROM synthesis_failure_watermark)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(primary_json AS BLOB))+length(CAST(coalesce(plan_json,'') AS BLOB))+128),0) FROM synthesis_jobs)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(result_json AS BLOB))+96),0) FROM synthesis_processed)+(SELECT coalesce(sum(length(CAST(head_key AS BLOB))+length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(capture_json AS BLOB))+length(CAST(source_json AS BLOB))+length(CAST(collected_from AS BLOB))+length(CAST(collected_until AS BLOB))+128),0) FROM synthesis_context_heads)",[],|row|row.get(0)).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let bytes: i64 = conn.query_row("SELECT (SELECT coalesce(sum(length(CAST(policy_key AS BLOB))+length(CAST(registration_json AS BLOB))+64),0) FROM synthesis_configuration)+(SELECT coalesce(sum(length(CAST(latest_json AS BLOB))+72),0) FROM synthesis_failure_watermark)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(primary_json AS BLOB))+length(CAST(coalesce(plan_json,'') AS BLOB))+128),0) FROM synthesis_jobs)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(result_json AS BLOB))+96),0) FROM synthesis_processed)+(SELECT coalesce(sum(length(CAST(head_key AS BLOB))+length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(capture_json AS BLOB))+length(CAST(source_json AS BLOB))+length(CAST(collected_from AS BLOB))+length(CAST(collected_until AS BLOB))+128),0) FROM synthesis_context_heads)",[],|row|row.get(0)).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     capture_journal::bytes_from_sql(bytes)
 }
 pub(super) fn enforce_metadata_bound(conn: &Connection) -> Result<()> {
@@ -380,10 +387,10 @@ fn capture_identity(conn: &Connection, id: &str) -> Result<CaptureIdentity> {
         .query_row("SELECT epoch,sequence FROM captures WHERE observation_id=?1", [id], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     let outbox_id: String = conn
         .query_row("SELECT id FROM metadata", [], |row| row.get(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(CaptureIdentity {
         observation_id: id.into(),
         revision: Some(CaptureRevision { outbox_id, owner_epoch: epoch.to_string(), sequence: sequence.to_string() }),
@@ -391,11 +398,11 @@ fn capture_identity(conn: &Connection, id: &str) -> Result<CaptureIdentity> {
 }
 
 pub(super) fn retain_verified(conn: &mut Connection, capture: &SynthesisCapture) -> Result<()> {
-    let tx = conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let tx = conn.transaction().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     catalog::retain(&tx, capture.original(), capture.source(), capture.collected_from(), capture.collected_until())?;
     points::retain(&tx, capture.original(), capture.source(), capture.collected_from(), capture.collected_until())?;
     enforce_metadata_bound(&tx)?;
-    tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+    tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 pub(super) fn backlog(conn: &Connection, limit: u32, check: &dyn Fn() -> Result<()>) -> Result<SynthesisBacklog> {
@@ -404,7 +411,7 @@ pub(super) fn backlog(conn: &Connection, limit: u32, check: &dyn Fn() -> Result<
     if pending > MAX_PENDING_SYNTHESIS_JOBS {
         return Err(locate_error!(integrity()));
     }
-    let oldest:Option<(String,String)>=conn.query_row("SELECT j.primary_json,j.queued_at FROM synthesis_jobs j LEFT JOIN captures c ON c.observation_id=j.primary_id ORDER BY c.epoch,c.sequence LIMIT 1",[],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let oldest:Option<(String,String)>=conn.query_row("SELECT j.primary_json,j.queued_at FROM synthesis_jobs j LEFT JOIN captures c ON c.observation_id=j.primary_id ORDER BY c.epoch,c.sequence LIMIT 1",[],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     let oldest_pending = oldest
         .map(|(encoded, queued_at)| {
             let primary: DiagnosticCaptureRef = capture_journal::decode(&encoded)?;
@@ -419,18 +426,22 @@ pub(super) fn backlog(conn: &Connection, limit: u32, check: &dyn Fn() -> Result<
     }
     let mut query = conn
         .prepare("SELECT result_json FROM synthesis_processed LIMIT ?1")
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-    let mut rows =
-        query.query([i64::from(limit) + 1]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    let mut rows = query
+        .query([i64::from(limit) + 1])
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     let mut seen = 0_u32;
     let mut failed = 0_u32;
-    while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
+    while let Some(row) =
+        rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+    {
         check()?;
         seen = seen.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
         if seen > limit {
             return Err(locate_error!(integrity()));
         }
-        let encoded: String = row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let encoded: String =
+            row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let terminal: Terminal = capture_journal::decode(&encoded)?;
         match terminal {
             Terminal::Committed { output } if output.is_valid() => (),
@@ -448,7 +459,7 @@ pub(super) fn backlog(conn: &Connection, limit: u32, check: &dyn Fn() -> Result<
 pub(in crate::outbox) fn archived(tx: &Transaction<'_>, id: &str) -> Result<()> {
     // A local output that was unfinished when its primary retired retains replay state until its own
     // authenticated archive acknowledgement. No known in-flight/committed writer receipt is erased.
-    tx.execute("DELETE FROM synthesized_outputs WHERE observation_id=?1 AND NOT EXISTS(SELECT 1 FROM captures c WHERE c.observation_id=synthesized_outputs.primary_observation_id) AND NOT EXISTS(SELECT 1 FROM synthesis_jobs j WHERE j.primary_id=synthesized_outputs.primary_observation_id)",[id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    tx.execute("DELETE FROM synthesized_outputs WHERE observation_id=?1 AND NOT EXISTS(SELECT 1 FROM captures c WHERE c.observation_id=synthesized_outputs.primary_observation_id) AND NOT EXISTS(SELECT 1 FROM synthesis_jobs j WHERE j.primary_id=synthesized_outputs.primary_observation_id)",[id]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }
 
@@ -458,7 +469,7 @@ fn failure_watermark(conn: &Connection) -> Result<SynthesisFailureWatermark> {
             Ok((row.get(0)?, row.get(1)?))
         })
         .optional()
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     let Some((total, encoded)) = row else { return Ok(SynthesisFailureWatermark::default()) };
     let watermark = SynthesisFailureWatermark {
         total: u64::try_from(total).map_err(|_| locate_error!(integrity()))?,
@@ -481,6 +492,6 @@ fn record_failure(tx: &Transaction<'_>, primary: &DiagnosticCaptureRef, code: cu
         code,
         failed_at: canonical_time(&chrono::Utc::now().to_rfc3339())?,
     };
-    tx.execute("INSERT INTO synthesis_failure_watermark VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET total=excluded.total,latest_json=excluded.latest_json",params![total,capture_journal::encode(&failure)?]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    tx.execute("INSERT INTO synthesis_failure_watermark VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET total=excluded.total,latest_json=excluded.latest_json",params![total,capture_journal::encode(&failure)?]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! One bounded collector observation per real baseline attempt; no driver, retry loop or native availability claim.
 use super::journal::Journal;
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_model::locate_error;
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -215,7 +215,7 @@ pub(super) fn reserve_allowance(
 }
 pub(super) fn pin(tx: &Transaction<'_>, id: &str) -> Result<()> {
     tx.execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![format!("connection-control:{id}"), id])
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }
 pub(super) fn charged_bytes(conn: &Connection) -> Result<u64> {

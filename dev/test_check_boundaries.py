@@ -869,6 +869,41 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "Cargo.toml").write_text('[workspace.dependencies]\nculprit-core = "1"\n')
             return self.guard["Workspace"](root)
 
+    def test_collector_journal_driver_does_not_exempt_target_engine_names(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for package in ("culprit-collector", "culprit-evidence"):
+                crate = root / "crates" / package
+                (crate / "src").mkdir(parents=True)
+                (crate / "Cargo.toml").write_text(f'[package]\nname = "{package}"\n')
+                (crate / "src/lib.rs").write_text(
+                    'use rusqlite::Connection;\n'
+                    'const OWNER: &str = "sqlite";\n'
+                    'fn route() { let _ = Engine::Sqlite; }\n'
+                    'const TEXT: &str = "rusqlite::Connection";\n'
+                    'use my_rusqlite::Connection as Other;\n'
+                    'fn flags() { let _ = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY; }\n'
+                    'fn error() { let _ = rusqlite::Error::SqliteFailure; }\n'
+                    'fn own_flags() { let _ = LocalFlags::SQLITE_OPEN_READ_ONLY; }\n'
+                    'const UNRELATED_PATH: &str = "journal.sqlite3";\n'
+                )
+            (root / "crates/culprit-collector/src/journal_open.rs").write_text(
+                'pub(crate) const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";\n'
+                'pub(crate) const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";\n'
+                'pub(crate) const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";\n'
+                'pub(crate) const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";\n'
+                'const TARGET: &str = "sqlite";\n'
+            )
+            with (root / "crates/culprit-collector/src/lib.rs").open("a") as source:
+                source.write("mod journal_open;\n")
+            rust = BOUNDARIES.RustSources(root, strict=True)
+            collector = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-collector", rust))
+            evidence = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-evidence", rust))
+            self.assertEqual(sorted(site.rsplit("/", 1)[1] for site in collector),
+                             ["journal_open.rs:5 sqlite", "lib.rs:2 sqlite", "lib.rs:3 Sqlite",
+                              "lib.rs:4 sqlite", "lib.rs:5 sqlite", "lib.rs:8 SQLITE", "lib.rs:9 sqlite"])
+            self.assertEqual(len(evidence), len(collector) + 4)
+
     def test_final_roots_refuse_core_through_direct_transitive_and_optional_edges(self):
         knowledge = [(tag, f"culprit-{tag}", set(), set())
                      for tag in (*sorted(BOUNDARIES.ENGINE_DIRS), "postgres-family")]

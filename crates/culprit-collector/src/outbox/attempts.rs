@@ -37,7 +37,8 @@ impl Files {
 /// Metadata inspection never acquires the native/capture owner lock, repairs state or opens result streams.
 pub(super) fn inspect_manifest(root: &Path, observation_id: &str) -> Result<Option<CollectionManifest>> {
     let identity = read_identity(root)?;
-    let journal = journal::Journal::open(&root.join("journal.sqlite3"), &identity.id, false)?;
+    let journal =
+        journal::Journal::open(&root.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, false)?;
     let capture = journal.capture(observation_id)?;
     read_manifest(root, &journal, &capture).map(|recorded| recorded.map(|recorded| recorded.manifest))
 }

@@ -33,7 +33,13 @@ async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_complet
     let recovery = Arc::new(Recovery::new(client.destination(), catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let scratch = tempfile::tempdir().unwrap();
-    let encoder = BatchEncoder::new(catalog.clone(), recovery.clone(), scratch.path()).unwrap();
+    let encoder = BatchEncoder::new(
+        catalog.clone(),
+        recovery.clone(),
+        scratch.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+    )
+    .unwrap();
     let batch = Arc::new(encoder.encode(&range, &range.manifest().batches[0].batch_id).await.unwrap());
     let path = batch.path().to_owned();
     let retained = Arc::downgrade(&batch);
@@ -45,7 +51,13 @@ async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_complet
     assert!(insert.await.unwrap_err().is_cancelled());
     assert!(retained.upgrade().is_some() && path.exists());
     assert!(
-        BatchEncoder::new(catalog.clone(), recovery.clone(), scratch.path()).is_err(),
+        BatchEncoder::new(
+            catalog.clone(),
+            recovery.clone(),
+            scratch.path(),
+            std::sync::Arc::new(culprit_core::evidence::NativePublication)
+        )
+        .is_err(),
         "an unfinished upload still owns its scratch directory"
     );
     finish.send(()).unwrap();

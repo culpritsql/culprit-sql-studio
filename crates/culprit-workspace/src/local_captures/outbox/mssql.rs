@@ -1,6 +1,7 @@
 use super::*;
 use crate::MssqlCapturedAnalysis;
 
+use culprit_core::collected_analysis::CollectedAnalysisRecord;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
 pub(super) fn snapshot(
     capture: CompletedSnapshot,
@@ -53,7 +54,17 @@ fn explain_page_server_reads(capture: CompletedQueryHistory) -> Result<LocalPage
     let collected_from = capture.collected_from().into();
     let collected_until = capture.collected_until().into();
     let bytes_read = capture.bytes_read();
-    let records = capture.into_analysis_records()?;
+    let records = capture
+        .into_rows()
+        .map(|(row, ordinal)| {
+            Ok(CollectedAnalysisRecord {
+                batch_id: row.batch_id.clone(),
+                row_ordinal: ordinal.checked_add(1).ok_or_else(invalid)?,
+                native_payload_sha256: row.payload_sha256()?,
+                row,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     let read = CapturedReadRef::new(
         &source,
         original.capture.clone(),

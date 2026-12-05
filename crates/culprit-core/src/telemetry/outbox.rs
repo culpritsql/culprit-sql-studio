@@ -44,3 +44,17 @@ pub struct OutboxStatus {
     pub entries: Vec<OutboxEntry>,
     pub next_cursor: Option<String>,
 }
+
+impl culprit_protocol::OutboxHealthStatus for OutboxStatus {
+    fn health_sample(&self) -> culprit_protocol::OutboxHealthSample<'_> {
+        culprit_protocol::OutboxHealthSample {
+            charged_bytes: self.charged_bytes,
+            max_bytes: self.limits.max_bytes,
+            captures: self.captures,
+            source_debts: self.source_debts,
+            unconfirmed_sources: self.unconfirmed_sources,
+            unfinished: self.unfinished,
+            quarantine_rules: &self.quarantine_rules,
+        }
+    }
+}

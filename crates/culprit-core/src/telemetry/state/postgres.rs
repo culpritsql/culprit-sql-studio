@@ -12,3 +12,11 @@ impl PostgresDataset {
         &[TelemetryStream::OperationalSamples]
     }
 }
+
+impl PostgresDataset {
+    pub(super) fn retained_point_family(self) -> RetainedPointFamily {
+        match self {
+            Self::TransactionMetadata => RetainedPointFamily::TransactionMetadata,
+        }
+    }
+}

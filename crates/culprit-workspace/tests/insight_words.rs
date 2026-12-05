@@ -62,6 +62,8 @@ fn plan_insights_say_the_same_english_word_for_word() {
     }
 }
 
+// Generated SQL retains a proved catalog and schema. An unqualified
+// relation can still be described, with the fix SQL withheld.
 const EXPECTED: &str = r##"== tests/insights/mssql-cross.sqlplan
 note: Estimated plan: misestimates, spills, unused memory grants and uneven threads need an actual plan.
 [no-join-predicate] products and customers are joined without a condition: every row with every row
@@ -73,7 +75,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   detail: The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
   fix: Create the index on customer_id and include total and created_at.
   sql: CREATE NONCLUSTERED INDEX [IX_orders_customer_id]
-           ON [shop].[orders] ([customer_id])
+           ON [culprit_demo].[shop].[orders] ([customer_id])
            INCLUDE ([total], [created_at]);
        -- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.
   verify: Explain again: the suggestion is gone and the read of orders becomes a seek.
@@ -107,7 +109,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   detail: The optimizer noticed it had to read shop.orders without a fitting index (33K rows read by Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
   fix: Create the index on status and include customer_id.
   sql: CREATE NONCLUSTERED INDEX [IX_orders_status]
-           ON [shop].[orders] ([status])
+           ON [culprit_demo].[shop].[orders] ([status])
            INCLUDE ([customer_id]);
        -- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.
   verify: Explain again: the suggestion is gone and the read of orders becomes a seek.
@@ -127,7 +129,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   detail: The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
   fix: Create the index on channel and shipped_at and include total.
   sql: CREATE NONCLUSTERED INDEX [IX_orders_channel_shipped_at]
-           ON [shop].[orders] ([channel], [shipped_at])
+           ON [culprit_demo].[shop].[orders] ([channel], [shipped_at])
            INCLUDE ([total]);
        -- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.
   verify: Explain again: the suggestion is gone and the read of orders becomes a seek.
@@ -147,7 +149,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   detail: The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
   fix: Create the index on shipped_at.
   sql: CREATE NONCLUSTERED INDEX [IX_orders_shipped_at]
-           ON [shop].[orders] ([shipped_at]);
+           ON [culprit_demo].[shop].[orders] ([shipped_at]);
        -- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.
   verify: Explain again: the suggestion is gone and the read of orders becomes a seek.
 == tests/insights/mssql-parallel.sqlplan
@@ -155,7 +157,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   detail: The optimizer noticed it had to read shop.order_items without a fitting index (1.5M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on order_items.
   fix: Create the index on order_id.
   sql: CREATE NONCLUSTERED INDEX [IX_order_items_order_id]
-           ON [shop].[order_items] ([order_id]);
+           ON [culprit_demo].[shop].[order_items] ([order_id]);
        -- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.
   verify: Explain again: the suggestion is gone and the read of order_items becomes a seek.
 [parallel-skew] One thread of 4 handled 100% of the rows in Sort
@@ -177,7 +179,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   detail: The Index Spool copies 800K rows of ticket_events into a temporary index in tempdb on each run and drops it afterwards, because no index fits the lookup on event_type and created_at.
   fix: Create that index permanently, so the work happens once instead of on every run.
   sql: CREATE NONCLUSTERED INDEX [IX_ticket_events_event_type_created_at]
-           ON [shop].[ticket_events] ([event_type], [created_at]);
+           ON [culprit_demo].[shop].[ticket_events] ([event_type], [created_at]);
        -- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.
   verify: Explain again: the Index Spool is gone and the lookup seeks the new index.
 == tests/insights/mssql-tablevar.sqlplan
@@ -188,7 +190,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   detail: The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
   fix: Create the index on total and include created_at.
   sql: CREATE NONCLUSTERED INDEX [IX_orders_total]
-           ON [shop].[orders] ([total])
+           ON [culprit_demo].[shop].[orders] ([total])
            INCLUDE ([created_at]);
        -- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.
   verify: Explain again: the suggestion is gone and the read of orders becomes a seek.
@@ -203,14 +205,10 @@ note: MySQL plans don't record spills, memory grants or parallel threads, so tho
 [scan-filter] Reads 500K rows of orders to keep 0
   detail: The Table scan reads the rows and checks `(orders.promo_code = 'SPRING3')` on each one, so most of the reading is thrown away. 100% of this plan's work.
   fix: An index on promo_code lets the database go straight to the matching rows; if one already exists, the optimizer didn't use it, so refresh the table's statistics first.
-  sql: CREATE INDEX `ix_orders_promo_code`
-           ON `orders` (`promo_code`)
-           ALGORITHM=INPLACE LOCK=NONE;
   verify: Explain again: orders reads about as many rows as it keeps.
 [misestimate] Expected 50K rows from orders, got 0 (50K× fewer)
   detail: Nothing above it in this plan was sized from that estimate, but the same statistics decide every plan that reads this table.
   fix: Refresh the statistics on orders and add a histogram on promo_code.
-  sql: ANALYZE TABLE `orders` UPDATE HISTOGRAM ON `promo_code`;
   verify: Run with actual rows again: the estimate is within about 10× of the actual count.
 == tests/insights/mysql-cast.json
 note: MySQL's EXPLAIN has no actual rows, spills, memory or threads; EXPLAIN ANALYZE adds actual rows.
@@ -300,8 +298,6 @@ note: PostgreSQL plans carry no index suggestions or memory grants; index advice
 [scan-filter] Reads 2.0M rows of orders to keep 14
   detail: The Seq Scan reads the rows and checks `(customer_id = 42)` on each one, so most of the reading is thrown away. 98% of this plan's work.
   fix: An index on customer_id lets the database go straight to the matching rows; if one already exists, the optimizer didn't use it, so refresh the table's statistics first.
-  sql: CREATE INDEX CONCURRENTLY ix_orders_customer_id
-           ON orders (customer_id);
   verify: Explain again: orders reads about as many rows as it keeps.
 == tests/insights/pg-sort-spill.json
 note: PostgreSQL plans carry no index suggestions or memory grants; index advice comes from the filters.

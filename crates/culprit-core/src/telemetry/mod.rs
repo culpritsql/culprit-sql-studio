@@ -54,6 +54,8 @@ pub(crate) mod activity_frame;
 mod admission;
 mod blocking;
 mod cached_statements;
+mod capture_files;
+pub use capture_files::BuiltinCaptureFiles;
 mod captured_operational_read;
 mod captured_reference;
 mod captured_snapshot;
@@ -75,6 +77,7 @@ mod counters;
 mod current_request_work;
 mod definitions;
 mod delivery;
+pub mod diagnostic_custody;
 mod diagnostic_focus;
 mod diagnostic_observation;
 mod diagnostics;
@@ -573,11 +576,7 @@ impl TelemetryRecord {
     }
 }
 
-#[derive(Clone, Debug)]
-pub enum CollectionRead {
-    Page { records: Vec<TelemetryRecord>, next_cursor: Option<String> },
-    Stopped(CollectionStop),
-}
+pub type CollectionRead = CollectionReadFields<TelemetryRecord, String>;
 
 fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDescription) -> Result<bool> {
     use crate::ObservationBody;

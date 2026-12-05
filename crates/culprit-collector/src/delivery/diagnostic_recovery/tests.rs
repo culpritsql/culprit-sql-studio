@@ -242,7 +242,7 @@ fn prepared(
     files.confirm_source(SourceCompletion::Verified).unwrap();
     let manifest = files.finish(0).unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
-    PreparedRange::from_validated(&directory, &manifest, contract.clone(), vec![]).unwrap()
+    PreparedRange::from_builtin_capture(&directory, &manifest, contract.clone(), vec![]).unwrap()
 }
 
 #[tokio::test]

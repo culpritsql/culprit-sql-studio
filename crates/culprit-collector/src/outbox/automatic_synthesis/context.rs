@@ -1,6 +1,6 @@
 //! Exact native ancestry and bounded catalog hints share the original EOF verifier and cumulative read allowance.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_core::DiagnosticAncestryTarget;
 use culprit_model::locate_error;
 use culprit_model::{ResolvedEngine, Roster};
@@ -213,7 +213,7 @@ impl Files {
         let mut point_issues = Vec::new();
         for anchor in anchors {
             read.check()?;
-            let points = points::select(&self.journal.conn, anchor, admit_original(anchor, roster)?)?;
+            let points = points::select(&self.journal.conn, anchor, self.admit_original(anchor, roster)?)?;
             for issue in points.issues {
                 if !point_issues.contains(&issue) {
                     point_issues.push(issue);
@@ -345,11 +345,23 @@ impl Files {
         admit_originals(input.captures(), read, roster)?;
         for point in &plan.points {
             let anchor = frozen_anchor(point, input.primary(), input.context())?;
-            if !point.matches_native_purpose(anchor, admit_original(anchor, roster)?)? {
+            if !point.matches_native_purpose(anchor, self.admit_original(anchor, roster)?)? {
                 return Err(locate_error!(integrity()));
             }
         }
         Ok(input)
+    }
+
+    fn admit_original(&self, capture: &SynthesisCapture, roster: Option<&Roster>) -> Result<ResolvedEngine> {
+        let id = capture.source().target.engine();
+        let owner = match roster {
+            Some(roster) => roster.require(&id),
+            None => self.capture_admission.require(&id),
+        }?;
+        if owner.id() != id {
+            return Err(locate_error!(integrity()));
+        }
+        Ok(owner)
     }
 }
 
@@ -371,10 +383,6 @@ fn admit_originals<'a>(
         }
     }
     Ok(())
-}
-
-fn admit_original(capture: &SynthesisCapture, roster: Option<&Roster>) -> Result<Option<ResolvedEngine>> {
-    roster.map(|roster| roster.require(&capture.source().target.engine())).transpose()
 }
 
 fn frozen_anchor<'a>(

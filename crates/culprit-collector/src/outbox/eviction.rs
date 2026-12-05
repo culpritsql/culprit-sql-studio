@@ -1,7 +1,7 @@
 //! Archive eviction and operator discard have independent durable intents. Neither clears source debt.
 use super::*;
 use crate::delivery::evidence::PreparedRange;
-use crate::failure::{io_failure, io_failure_at, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, journal_failure};
 use culprit_core::evidence::CommittedRange;
 use culprit_model::locate_error;
 
@@ -87,7 +87,11 @@ impl Files {
         {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let tx = self
+            .journal
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         journal::Journal::begin_eviction(
             &tx,
             &capture.identity.observation_id,
@@ -95,7 +99,7 @@ impl Files {
             committed.manifest_digest(),
         )?;
         investigations::retirement::archived(&tx, &capture.identity.observation_id)?;
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         self.remove_capture(&capture.identity.observation_id)?;
         Ok(true)
     }
@@ -134,10 +138,14 @@ impl Files {
     }
     pub(super) fn remove_capture(&mut self, id: &str) -> Result<()> {
         self.remove_capture_files(id)?;
-        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let tx = self
+            .journal
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         super::automatic_synthesis::before_remove(&tx, id)?;
         journal::Journal::remove_evicted(&tx, id)?;
         investigations::retirement::compact(&tx)?;
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 }

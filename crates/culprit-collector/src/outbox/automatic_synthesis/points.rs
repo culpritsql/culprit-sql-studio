@@ -1,6 +1,6 @@
 //! Nearby native point context is selected by original identity and UTC, never by display name or current lookup.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_model::locate_error;
 use rusqlite::{Connection, Transaction};
 use std::collections::BTreeMap;
@@ -19,40 +19,15 @@ pub(super) fn is_statement_counter(source: &CollectionDescription) -> bool {
     dataset(source) == Some(SnapshotDataset::StatementCounters)
 }
 
-mod mssql;
-mod mysql;
-mod postgres;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PointFamily {
-    Commit,
-    ReplicationGroup,
-    TransactionMetadata,
-    Statement,
-}
-impl PointFamily {
-    fn for_dataset(dataset: SnapshotDataset) -> Option<Self> {
-        match dataset {
-            SnapshotDataset::Operational
-            | SnapshotDataset::Cleanup
-            | SnapshotDataset::Replication
-            | SnapshotDataset::MaintenanceProgress => Some(Self::Commit),
-            SnapshotDataset::StatementCounters | SnapshotDataset::StatementDefinitions => Some(Self::Statement),
-            SnapshotDataset::Mssql(dataset) => mssql::point_family(dataset),
-            SnapshotDataset::Mysql(dataset) => mysql::point_family(dataset),
-            SnapshotDataset::Postgres(dataset) => Some(postgres::point_family(dataset)),
-            _ => None,
-        }
-    }
-}
 fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
     let dataset = source.observation.snapshot()?.dataset;
-    let family = PointFamily::for_dataset(dataset)?;
+    let family = dataset.retained_point_family()?;
     if source.observation.source_read_header().is_some() {
         let question = source.observation.source_read_question()?;
-        return (family == PointFamily::TransactionMetadata && question.accepts_dataset(dataset)).then_some(dataset);
+        return (family == RetainedPointFamily::TransactionMetadata && question.accepts_dataset(dataset))
+            .then_some(dataset);
     }
-    (family != PointFamily::TransactionMetadata).then_some(dataset)
+    (family != RetainedPointFamily::TransactionMetadata).then_some(dataset)
 }
 fn family(source: &CollectionDescription) -> Result<String> {
     let dataset = dataset(source).ok_or_else(|| locate_error!(integrity()))?;
@@ -188,8 +163,8 @@ impl FrozenPoint {
                 _ => return Ok(false),
             },
             PointWitness::TransactionMetadata => {
-                if dataset(original.source()).and_then(PointFamily::for_dataset)
-                    != Some(PointFamily::TransactionMetadata)
+                if dataset(original.source()).and_then(SnapshotDataset::retained_point_family)
+                    != Some(RetainedPointFamily::TransactionMetadata)
                 {
                     return Ok(false);
                 }
@@ -213,12 +188,12 @@ impl FrozenPoint {
     pub fn matches_native_purpose(
         &self,
         original: &SynthesisCapture,
-        owner: Option<culprit_model::ResolvedEngine>,
+        owner: culprit_model::ResolvedEngine,
     ) -> Result<bool> {
         match &self.witness {
             PointWitness::CommitWait { row } => Ok(self.wait(original, row)?.is_some_and(|wait| {
                 wait.class == Some(ActivityWaitClass::LogRateGovernance)
-                    || wait.native_type.as_deref().is_some_and(|native| commit_wait(original, owner, native))
+                    || wait.native_type.as_deref().is_some_and(|native| commit_wait(owner, native))
             })),
             _ => Ok(true),
         }
@@ -243,11 +218,14 @@ struct Anchor {
 impl Anchor {
     fn accepts(&self, dataset: SnapshotDataset) -> bool {
         matches!(
-            (self.purpose, PointFamily::for_dataset(dataset)),
-            (Purpose::TransactionMetadata, Some(PointFamily::TransactionMetadata))
-                | (Purpose::StatementWorkload, Some(PointFamily::Statement))
-                | (Purpose::CommitPipeline, Some(PointFamily::Commit))
-                | (Purpose::CommitAndTransaction, Some(PointFamily::Commit | PointFamily::TransactionMetadata))
+            (self.purpose, dataset.retained_point_family()),
+            (Purpose::TransactionMetadata, Some(RetainedPointFamily::TransactionMetadata))
+                | (Purpose::StatementWorkload, Some(RetainedPointFamily::Statement))
+                | (Purpose::CommitPipeline, Some(RetainedPointFamily::Commit))
+                | (
+                    Purpose::CommitAndTransaction,
+                    Some(RetainedPointFamily::Commit | RetainedPointFamily::TransactionMetadata)
+                )
         )
     }
 }
@@ -276,13 +254,11 @@ fn activity_purpose(row: &TelemetryRecord, is_commit_wait: impl FnOnce(&str) -> 
         || wait.native_type.as_deref().is_some_and(is_commit_wait))
     .then_some(Purpose::CommitPipeline)
 }
-fn commit_wait(capture: &SynthesisCapture, owner: Option<culprit_model::ResolvedEngine>, native: &str) -> bool {
-    let owner =
-        owner.or_else(|| culprit_portable_roster::builtin_roster().resolve(&capture.source().target.engine()).ok());
-    owner.is_some_and(|owner| culprit_core::native_spec(owner).commit_wait_stage(native).is_some())
+fn commit_wait(owner: culprit_model::ResolvedEngine, native: &str) -> bool {
+    culprit_core::native_spec(owner).commit_wait_stage(native).is_some()
 }
-fn anchor(capture: &SynthesisCapture, owner: Option<culprit_model::ResolvedEngine>) -> Result<AnchorSelection> {
-    let is_commit_wait = |native: &str| commit_wait(capture, owner, native);
+fn anchor(capture: &SynthesisCapture, owner: culprit_model::ResolvedEngine) -> Result<AnchorSelection> {
+    let is_commit_wait = |native: &str| commit_wait(owner, native);
     anchor_with(capture, |row| activity_purpose(row, is_commit_wait))
 }
 
@@ -290,7 +266,9 @@ fn anchor_with(
     capture: &SynthesisCapture,
     purpose_of: impl Fn(&TelemetryRecord) -> Option<Purpose>,
 ) -> Result<AnchorSelection> {
-    if dataset(capture.source()).and_then(PointFamily::for_dataset) == Some(PointFamily::TransactionMetadata) {
+    if dataset(capture.source()).and_then(SnapshotDataset::retained_point_family)
+        == Some(RetainedPointFamily::TransactionMetadata)
+    {
         return capture_anchor(capture, Purpose::TransactionMetadata);
     }
     if dataset(capture.source()) == Some(SnapshotDataset::StatementCounters) {
@@ -342,7 +320,7 @@ pub(in crate::outbox) fn pin_diagnostic_history(
             "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
             rusqlite::params![format!("input:{}", capture.capture.observation_id), hint.capture.capture.observation_id],
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     }
     retain(tx, capture, source, from, until)?;
     journal::enforce_metadata_bound(tx)
@@ -360,7 +338,7 @@ pub(super) struct FrozenPointSelection {
 pub(super) fn select(
     conn: &Connection,
     capture: &SynthesisCapture,
-    owner: Option<culprit_model::ResolvedEngine>,
+    owner: culprit_model::ResolvedEngine,
 ) -> Result<FrozenPointSelection> {
     let replication = replication_trend_context(capture.source());
     let chosen = if let Some(context) = &replication {
@@ -380,15 +358,15 @@ pub(super) fn select(
                 PointWitness::ReplicationHistory
             } else if is_statement_counter(capture.source()) {
                 PointWitness::StatementWorkload
-            } else if dataset(capture.source()).and_then(PointFamily::for_dataset)
-                == Some(PointFamily::TransactionMetadata)
+            } else if dataset(capture.source()).and_then(SnapshotDataset::retained_point_family)
+                == Some(RetainedPointFamily::TransactionMetadata)
             {
                 PointWitness::TransactionMetadata
             } else {
                 let family = dataset(&hint.source)
-                    .and_then(PointFamily::for_dataset)
+                    .and_then(SnapshotDataset::retained_point_family)
                     .ok_or_else(|| locate_error!(integrity()))?;
-                let purpose = if family == PointFamily::TransactionMetadata {
+                let purpose = if family == RetainedPointFamily::TransactionMetadata {
                     Purpose::TransactionMetadata
                 } else {
                     Purpose::CommitPipeline
@@ -396,9 +374,7 @@ pub(super) fn select(
                 let position = capture
                     .records()
                     .iter()
-                    .position(|row| {
-                        activity_purpose(&row.record, |native| commit_wait(capture, owner, native)) == Some(purpose)
-                    })
+                    .position(|row| activity_purpose(&row.record, |native| commit_wait(owner, native)) == Some(purpose))
                     .ok_or_else(|| locate_error!(integrity()))?;
                 let row = Box::new(capture.reference(position)?);
                 match purpose {
@@ -433,7 +409,10 @@ fn role_matches(dataset: SnapshotDataset, point: &NativeReadContext, anchor: &Na
     // The bounded transaction statistic can support producer subtraction only with known unchanged role.
     // Statement definitions and counter deltas also stay within the same observed primary/standby role.
     !(dataset == SnapshotDataset::Cleanup
-        || matches!(PointFamily::for_dataset(dataset), Some(PointFamily::Statement | PointFamily::TransactionMetadata)))
+        || matches!(
+            dataset.retained_point_family(),
+            Some(RetainedPointFamily::Statement | RetainedPointFamily::TransactionMetadata)
+        ))
         || point.database_writable.is_some() && point.database_writable == anchor.database_writable
 }
 fn near(point: &NativeReadContext, anchor: &Anchor) -> bool {
