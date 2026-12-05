@@ -2190,7 +2190,9 @@ async fn recovery_keeps_the_journal_visible_and_owned_when_current_declarations_
         }
         std::fs::write(&store, prior).unwrap();
         assert!(ws.scan_recovery_status(&binding).await.unwrap().can_retry);
-        ws.remove_connection("pilot").unwrap();
+        let removed = ws.remove_connection("pilot").unwrap();
+        assert!(removed.warning.is_none());
+        removed.report_retirement.unwrap();
         let absent = ws.scan_recovery_status(&binding).await.unwrap();
         assert_eq!(absent.current_target, CurrentRecoveryTarget::Absent);
         assert!(!absent.can_retry);
