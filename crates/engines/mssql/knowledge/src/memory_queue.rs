@@ -153,7 +153,7 @@ fn aggregate_queues(scan: &Scan<'_>, windowed: bool) -> Vec<AggregateQueue> {
     let pressure = fields.pressure.as_ref();
     let uptime = pressure.and_then(|pressure| pressure.uptime_hours);
     let window = if windowed { fields.workload.as_ref().and_then(Workload::measurement_hours) } else { uptime }
-        .filter(|hours| *hours >= culprit_check_kit::evidence::RATE_MIN_HOURS);
+        .filter(|hours| *hours >= culprit_model::time::RATE_MIN_HOURS);
     let signal = |key| pressure.and_then(|pressure| pressure.signal(key)).map(|signal| signal.value);
     let memory_per_hour = window.map(|h| memory / h);
     let history = share.is_some_and(|share| share >= 0.05) && memory_per_hour.is_some_and(|m| m >= MINUTE_MS);
@@ -161,7 +161,7 @@ fn aggregate_queues(scan: &Scan<'_>, windowed: bool) -> Vec<AggregateQueue> {
     // also holds allocation waits (CMEMTHREAD, MEMORY_ALLOCATION_EXT), which no grant change helps.
     let grant_ms = signal(signal_id::GRANT_WAIT_MS).unwrap_or(0.0);
     let grants_per_hour =
-        uptime.filter(|hours| *hours >= culprit_check_kit::evidence::RATE_MIN_HOURS).map(|h| grant_ms / h);
+        uptime.filter(|hours| *hours >= culprit_model::time::RATE_MIN_HOURS).map(|h| grant_ms / h);
     let instance = !scan.server().on(Platform::AzureSqlDatabase);
     let grants = !instance && grants_per_hour.is_some_and(|g| g >= MINUTE_MS);
     let pending = signal(signal_id::MEMORY_GRANTS_PENDING).unwrap_or(0.0);
