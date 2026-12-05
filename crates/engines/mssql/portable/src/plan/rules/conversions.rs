@@ -6,7 +6,8 @@ use super::conditions;
 use super::predicates::{column_reference, current_conversions, native_conversion_owner, native_conversion_references};
 use crate::plan::convert_calls;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum ConversionEffect {
     BlocksSeek,
     SeekObserved,

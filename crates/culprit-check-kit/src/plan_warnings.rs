@@ -1,7 +1,7 @@
 //! Owner-supplied meaning for an admitted plan warning.
 
 use culprit_model::{
-    EngineId, EngineOwners, OwnerVisitor, OwnerWalkResult,
+    EngineId, EngineOwners,
     finding::Confidence,
     plan::{PlanInsight, PlanWarning},
 };
@@ -18,8 +18,7 @@ pub struct WarningAuthority {
     pub confidence: Confidence,
 }
 
-pub trait NativeWarning: Send + Sync {
-    fn owner(&self) -> &EngineId;
+pub trait NativeWarning: EngineOwners<EngineId> + Send + Sync {
     fn meaning(&self) -> WarningAuthority;
     fn metrics(&self) -> Vec<MetricEvidence>;
     fn alternate_title(&self, _subject: &str) -> Option<String> {
@@ -28,14 +27,9 @@ pub trait NativeWarning: Send + Sync {
     fn word(&self, context: &Wording<'_>, query: &str, tense: &str) -> Words;
 }
 
-#[derive(Clone)]
+#[derive(Clone, EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct NativeNotice(pub Arc<dyn NativeWarning>);
-
-impl EngineOwners<EngineId> for NativeNotice {
-    fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
-        visitor.claim(self.0.owner())
-    }
-}
 
 #[derive(Default)]
 pub struct NativeWarnings {

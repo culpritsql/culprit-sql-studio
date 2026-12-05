@@ -1,7 +1,8 @@
 use super::predicates::identifiers;
 use super::*;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct StaleIndexStatistics {
     pub table: String,
     pub columns: Vec<String>,

@@ -293,7 +293,8 @@ fn column_reference_expression(operand: &str) -> &str {
 }
 
 /// Advice is selected from the original conversion operand and same-plan input proof, before rendering prose.
-#[derive(Clone)]
+#[derive(Clone, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MismatchAdvice {
     ColumnTypes,
     TableValuedParameter {

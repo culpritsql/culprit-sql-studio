@@ -6,7 +6,7 @@ use culprit_check_kit::{
 };
 use culprit_model::plan::PortablePlan;
 use culprit_model::{
-    EngineId, Fix, MetricKey, Unit,
+    Fix, MetricKey, Unit,
     catalog::{StatisticsInfo, TableStat},
     finding::Confidence,
     format, key,
@@ -21,8 +21,6 @@ use culprit_mssql_portable::{
     },
 };
 use std::sync::Arc;
-
-static OWNER: EngineId = crate::ID;
 
 pub fn read(
     plan: &PortablePlan,
@@ -59,15 +57,14 @@ pub fn read(
     NativeWarnings { conversion, statistics, feedback }
 }
 
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 struct ConvertedColumn {
     conversion: Conversion,
     subject_key: Option<String>,
 }
 
 impl NativeWarning for ConvertedColumn {
-    fn owner(&self) -> &EngineId {
-        &OWNER
-    }
     fn meaning(&self) -> WarningAuthority {
         let c = &self.conversion;
         WarningAuthority {
@@ -123,12 +120,11 @@ impl NativeWarning for ConvertedColumn {
     }
 }
 
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 struct MissingStatistics(StatisticsWarning);
 
 impl NativeWarning for MissingStatistics {
-    fn owner(&self) -> &EngineId {
-        &OWNER
-    }
     fn meaning(&self) -> WarningAuthority {
         WarningAuthority {
             warning: PlanWarning::MissingStatistics,
@@ -175,6 +171,8 @@ impl NativeWarning for MissingStatistics {
 }
 
 /// A compilation-time statistics warning, and what reads it.
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 struct StatisticsWarning {
     /// The plan's own reading of the warning.
     insight: Option<PlanInsight>,
@@ -185,7 +183,8 @@ struct StatisticsWarning {
 }
 
 /// A type mismatch: the database converts a column to compare it with a parameter of another type.
-#[derive(Clone)]
+#[derive(Clone, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 struct Conversion {
     /// The column converted, and the type it is converted to, where the plan says.
     column: Option<String>,
@@ -227,6 +226,8 @@ impl Conversion {
 }
 
 /// What the catalog says now of the statistics a plan warned held nothing usable.
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 struct StatisticsNow {
     indexes: Vec<IndexStatistics>,
     /// The table's rows when the plan was compiled, and now.
@@ -234,6 +235,8 @@ struct StatisticsNow {
     table_now: Option<f64>,
 }
 
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 struct IndexStatistics {
     index: String,
     updated: String,
