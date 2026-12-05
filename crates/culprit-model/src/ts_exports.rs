@@ -39,6 +39,8 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::cleanup_report::CleanupMechanism::export(&config)?;
     crate::cleanup_report::CleanupReference::export(&config)?;
     crate::cleanup_report::CleanupReport::export(&config)?;
+    crate::storage_summary::StorageField::export(&config)?;
+    crate::storage_summary::StorageFileSummary::export(&config)?;
     crate::resources::SequenceCapacity::export(&config)?;
     crate::resources::OperationalCounter::export(&config)?;
     crate::resources::OperationalCounterKind::export(&config)?;

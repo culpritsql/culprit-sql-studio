@@ -1,4 +1,6 @@
 use super::*;
+use crate::{FileKind, SourceState};
+use culprit_model::t;
 
 fn read() -> StorageRead {
     crate::analysis::views::storage::tests::read()
@@ -50,6 +52,26 @@ fn disjoint_file_rows_supply_exact_type_counts_and_independent_quantities_withou
     assert_eq!(summary.observed_at.as_deref(), Some("2020-01-01T12:00:00.500000000Z"));
     assert_eq!(read, original, "interpretation retains raw originals");
     assert!(!summary.data_allocated_bytes.as_deref().unwrap().contains("9007199254740993"));
+}
+#[test]
+fn original_file_totals_and_display_use_the_same_census_after_readback() {
+    let mut live = read();
+    add_file(&mut live, "2", 1, "32", None);
+    let restored: StorageRead = serde_json::from_slice(&serde_json::to_vec(&live).unwrap()).unwrap();
+    for read in [&live, &restored] {
+        assert!(read.is_valid());
+        let census = read.file_census().unwrap();
+        let totals = census.totals().unwrap();
+        let displayed = explain(read).unwrap();
+        assert_eq!(displayed.log_catalog_allocated_bytes, totals.log_catalog_allocated_bytes);
+        assert_eq!(totals.log_catalog_allocated_bytes.as_deref(), Some("262144"));
+        assert_eq!(displayed.observed_at.as_deref(), Some(totals.observed_at.as_str()));
+    }
+    let mut partial = restored;
+    partial.sources[0].state = SourceState::Partial;
+    partial.sources[0].complete_scope = false;
+    assert!(partial.file_census().unwrap().totals().is_none());
+    assert!(explain(&partial).unwrap().log_catalog_allocated_bytes.is_none());
 }
 #[test]
 fn unknown_null_snapshot_and_not_applicable_bytes_do_not_erase_known_file_counts_or_other_quantities() {

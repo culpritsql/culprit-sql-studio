@@ -285,8 +285,8 @@ StatementCounterSnapshot.ts StatementDistribution.ts StatementEvidence.ts Statem
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
 StatementGrantStatistics.ts StatementOrigin.ts StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
 StatementReferences.ts StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts
-StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts StorageField.ts
-StorageFileSizeBasis.ts StorageFileSummary.ts StoragePointRef.ts StoragePopulation.ts StorageRead.ts
+StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts
+StorageFileSizeBasis.ts StoragePointRef.ts StoragePopulation.ts StorageRead.ts
 StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts TableFullTextEntry.ts TableFullTextReport.ts
 TableMemoryOrigin.ts TableMemoryReport.ts TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts

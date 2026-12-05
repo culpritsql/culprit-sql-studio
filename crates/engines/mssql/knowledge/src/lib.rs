@@ -39,6 +39,7 @@ pub mod source_read;
 pub mod sql_time;
 pub mod stale_statistics;
 pub mod statement_family;
+pub mod storage_file_census;
 pub mod suspect_pages;
 pub mod worker_queue;
 

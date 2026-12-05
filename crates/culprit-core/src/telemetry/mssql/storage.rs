@@ -65,7 +65,7 @@ impl MssqlDatabaseFileProfile {
     }
 }
 impl MssqlDatabaseFile {
-    pub const PAGE_SIZE_BYTES: u32 = 8192;
+    pub const PAGE_SIZE_BYTES: u32 = culprit_mssql::storage_file_census::PAGE_SIZE_BYTES;
 
     pub fn is_valid(&self) -> bool {
         let (Some(native_type), Some(native_state)) =
