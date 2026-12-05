@@ -19,7 +19,10 @@ pub(super) fn from_operational_record(
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
                 point,
             ))),
-        ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
+        ) if row.source == point.source()
+            && row.key == point.key().ok()?
+            && crate::telemetry::galera_point_fits_source(point, header) =>
+        {
             let status = point.component_status.as_deref()?;
             if status.eq_ignore_ascii_case("non-primary") {
                 Some(ProviderIncident::GaleraNonPrimary)
@@ -106,7 +109,7 @@ pub(super) fn observes_healthy_operational(
             ))),
         ) => {
             row.source == point.source()
-                && point.fits_source(header)
+                && crate::telemetry::galera_point_fits_source(point, header)
                 && point.ready == Some(true)
                 && point.connected == Some(true)
                 && point.component_status.as_deref().is_some_and(|state| state.eq_ignore_ascii_case("Primary"))

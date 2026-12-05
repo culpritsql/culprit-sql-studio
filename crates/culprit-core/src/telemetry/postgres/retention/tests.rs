@@ -1,5 +1,5 @@
 use super::*;
-use crate::{CleanupHolder, MeasurementScope, SourceState, TransactionActivity, telemetry::*};
+use crate::{CleanupHolder, MeasurementScope, SourceState, TransactionActivity};
 
 fn slot(name: &str, data: Option<u64>, catalog: Option<u64>) -> RetentionObservation {
     RetentionObservation {

@@ -277,7 +277,7 @@ fn partial_automatic_index_transfer_remeasures_the_remaining_queries() {
     let w = s.workload.as_mut().unwrap();
     w.queries = vec![original, other];
     w.total_time_ms = 300_000.0;
-    let group = crate::analysis::queries::plan_insights(&s)
+    let group = crate::analysis::checks::test_kit_run(&crate::analysis::queries::PlanInsightsCheck, &s)
         .into_iter()
         .find(|f| f.id == "plan-insights:automatic-index:orders")
         .unwrap();

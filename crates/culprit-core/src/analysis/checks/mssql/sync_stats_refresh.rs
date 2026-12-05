@@ -66,7 +66,7 @@ mod tests {
                 .unwrap();
         s.waits = vec![WaitStat {
             category: "Compilation".into(),
-            wait_type: Some(SYNC_STATS_WAIT.into()),
+            wait_type: Some("WAIT_ON_SYNC_STATISTICS_REFRESH".into()),
             wait_ms: Some(wait_ms),
             tasks: Some(18.0),
             mechanism: None,

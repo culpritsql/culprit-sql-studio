@@ -54,8 +54,6 @@ pub(crate) fn text(key: &str, value: String) -> MetricEvidence {
     }
 }
 
-pub(crate) use culprit_check_kit::evidence::complete_workload;
-
 pub(crate) use culprit_check_kit::evidence::assesses_all_queries as assesses_all;
 
 /// Adapt shared decisions while the existing pipeline still publishes Core findings.
@@ -138,8 +136,6 @@ pub(crate) fn app_queries(
                     .any(|table| monitoring_relations.contains(&table.as_str())))
     })
 }
-
-pub(crate) use culprit_check_kit::workload_finding::statement_evidence;
 
 #[cfg(test)]
 mod tests {

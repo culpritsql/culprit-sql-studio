@@ -169,7 +169,6 @@ fn whole_plan(plan: &crate::Plan, i: &PlanInsight) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::Severity;
 
     fn report(name: &str) -> crate::Report {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);

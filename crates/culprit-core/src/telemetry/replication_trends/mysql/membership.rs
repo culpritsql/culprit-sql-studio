@@ -71,7 +71,7 @@ pub(super) fn galera_member<'a>(
     row: &crate::Observation,
     point: &'a MariadbGaleraPoint,
 ) -> Option<(&'a str, &'a str)> {
-    if !point.fits_source(source)
+    if !crate::telemetry::galera_point_fits_source(point, source)
         || row.source != point.source()
         || point.key().as_ref().ok() != Some(&row.key)
         || point.ready != Some(true)

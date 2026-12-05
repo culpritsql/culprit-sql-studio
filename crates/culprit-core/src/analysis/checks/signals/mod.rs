@@ -7,8 +7,7 @@ pub(crate) use std::collections::BTreeMap;
 
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::{
-    ConstraintIssue, ConstraintKind, EngineAccess, FileIo, FileKind, Finding, IndexStat, QueryStat, Replica,
-    ReplicaCondition, ReplicaRole, SnapshotDraft as Snapshot, TableStat,
+    EngineAccess, FileIo, FileKind, Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot, TableStat,
 };
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
 pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format, key, t};
