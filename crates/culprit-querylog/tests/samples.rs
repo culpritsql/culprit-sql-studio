@@ -47,6 +47,8 @@ fn a_django_log_puts_the_values_back_into_one_shape() {
     // One local timestamp, no zone: no window to claim, and nothing written as UTC.
     assert!(w.window_unknown());
     assert_eq!(w.window_start, None);
+    assert_eq!(w.window_end, None);
+    assert_eq!(w.window_hours, None);
     assert_eq!(w.window_phrase(), "the period the Django log covers");
 }
 

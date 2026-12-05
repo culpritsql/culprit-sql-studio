@@ -742,7 +742,7 @@ fn support_phrases_read_as_english_writes_them() {
     let mut short = s.clone();
     short.workload.as_mut().unwrap().window_hours = Some(5.0);
     pin("runs short", runs_phrase(&short, 3.0));
-    short.workload.as_mut().unwrap().window_hours = Some(0.0);
+    short.workload.as_mut().unwrap().window_hours = None;
     pin("runs unknown", runs_phrase(&short, 3.0));
     let mut burst = q.clone();
     (burst.executions, burst.first_seen, burst.last_seen) =

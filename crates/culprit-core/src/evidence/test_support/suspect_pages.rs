@@ -197,6 +197,14 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
     else {
         unreachable!()
     };
+    let native_database = Box::new(
+        (*native_database)
+            .qualified("database_guid", "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb")
+            .qualified("recovery_fork_guid", "cccccccc-1111-2222-3333-dddddddddddd")
+            .qualified("database_file_guid", "eeeeeeee-1111-2222-3333-ffffffffffff"),
+    );
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { unreachable!() };
+    *epoch = Some(crate::telemetry::NativeIdentityExt::key(&*native_database).unwrap());
     let unavailable = matches!(case, SuspectPageHistoryCase::Denied | SuspectPageHistoryCase::Unsupported);
     let rows = if let Some((active, total)) = case.counts() {
         let point = MssqlSuspectPageHistory {

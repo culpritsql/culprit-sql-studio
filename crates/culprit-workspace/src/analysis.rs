@@ -210,6 +210,14 @@ impl From<Report> for Input {
 }
 
 impl Input {
+    /// Detached files cannot establish that their tokens were minted in this workspace.
+    pub(crate) fn detach_redaction_tokens(&mut self) {
+        crate::redaction_ingress::detach_snapshot(&mut self.snapshot);
+        if let Some(collected) = &mut self.retained.collected {
+            crate::redaction_ingress::detach_snapshot(collected);
+        }
+    }
+
     pub(crate) fn reject_retained_binding(&mut self) {
         self.retained.rejected_binding = true;
     }

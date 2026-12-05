@@ -334,15 +334,6 @@ fn scoped_maintenance_matches_saved_entry() {
 
 #[test]
 fn scoped_write_target_resolution_matches_saved_entry() {
-    let mut expected = [
-        "57979cdd656321605578c676f360d8f211477a6f1e83e4206b4c8a3461e529e6",
-        "8e06b12ac7f5348be680a3bf83277d143a896ef77da64870970b2f6b03d41f36",
-        "0daefb5cf5fe3f3d43bdcfd0d1ca986788868aa3d8a23f87f4280519081386c7",
-        "28b2ea431f44ce37fdb35c06c29b4260ff55d9e75055c23a1de25a191a14a527",
-        "a7aed14a3e58fc7afffe79ef958899dbc1f05b55e8310f947294ab0dc8ce1856",
-        "be6d1ebf3aed36d3cea12b8f0cea16539dbf63c9f701ba08e2de6ae0265ac3c8",
-    ]
-    .into_iter();
     let source: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     for owner in culprit_portable_roster::builtin_roster().engines() {
@@ -357,12 +348,12 @@ fn scoped_write_target_resolution_matches_saved_entry() {
         scoped.workload.as_mut().unwrap().queries[0].text =
             "WITH q AS (SELECT id FROM orders) UPDATE orders SET seq = seq + 1".into();
         resolve_write_targets_for_grammar(&mut scoped, owner.grammar());
-        assert_eq!(scoped.queries()[0].resolved_write_target, None, "{engine:?}");
-        assert_eq!(
-            crate::telemetry::digest(&serde_json::to_vec(&serde_json::to_value(scoped).unwrap()).unwrap()),
-            expected.next().unwrap(),
-            "{engine:?}"
-        );
+
+        let mut expected = source.clone();
+        expected.server.engine = engine.clone();
+        let query = &mut expected.workload.as_mut().unwrap().queries[0];
+        query.text = "WITH q AS (SELECT id FROM orders) UPDATE orders SET seq = seq + 1".into();
+        query.resolved_write_target = None;
+        assert_eq!(serde_json::to_value(scoped).unwrap(), serde_json::to_value(expected).unwrap(), "{engine:?}");
     }
-    assert!(expected.next().is_none());
 }

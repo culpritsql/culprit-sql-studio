@@ -170,7 +170,7 @@ fn statement_and_sampling_semantics_cover_every_engine_and_round_trip() {
 
 #[test]
 fn how_often_never_extrapolates_a_short_window() {
-    let w = |hours: f64, windowed: bool| Workload {
+    let w = |hours: Option<f64>, windowed: bool| Workload {
         population: None,
         population_catalog: None,
         source_label: None,
@@ -181,7 +181,7 @@ fn how_often_never_extrapolates_a_short_window() {
         windowed,
         window_start: None,
         window_end: None,
-        window_hours: Some(hours),
+        window_hours: hours,
         total_time_ms: 0.0,
         total_cpu_ms: None,
         total_executions: 0.0,
@@ -195,25 +195,36 @@ fn how_often_never_extrapolates_a_short_window() {
     };
     // What belongs to a window is said by a phrase of its own, word for word what English made of the window's phrase
     // ("the last 10 hours'", "the last 1 hour's"), never by looking at how that phrase ends.
-    let mut logged = w(5.0, false);
+    let mut logged = w(Some(5.0), false);
     logged.log = Some("Rails".into());
     let mut unknown_log = logged.clone();
-    unknown_log.window_hours = Some(0.0);
-    for w in [w(10.0, true), w(1.0, true), w(0.25, true), w(72.0, true), w(0.0, true), w(5.0, false), w(0.0, false)]
-        .into_iter()
-        .chain([logged, unknown_log])
+    unknown_log.window_hours = None;
+    for w in [
+        w(Some(10.0), true),
+        w(Some(1.0), true),
+        w(Some(0.25), true),
+        w(Some(72.0), true),
+        w(Some(0.0), true),
+        w(None, true),
+        w(Some(5.0), false),
+        w(None, false),
+    ]
+    .into_iter()
+    .chain([logged, unknown_log])
     {
         let phrase = w.window_phrase();
         let english = format!("{phrase}{}", if phrase.ends_with('s') { "'" } else { "'s" });
         assert_eq!(w.window_possessive(), english);
     }
     // 4 runs in 10 hours is not "~9.6 runs a day".
-    assert_eq!(w(10.0, true).how_often(4.0), "4 runs over the last 10 hours");
-    assert_eq!(w(10.0, true).per_day_measured(4.0), None);
-    assert_eq!(w(0.5, false).how_often(1.0), "1 run over the 30 minutes since statistics were reset");
-    assert_eq!(w(48.0, true).how_often(4200.0), "about 2.1K runs a day");
+    assert_eq!(w(Some(10.0), true).how_often(4.0), "4 runs over the last 10 hours");
+    assert_eq!(w(Some(10.0), true).per_day_measured(4.0), None);
+    assert_eq!(w(Some(0.5), false).how_often(1.0), "1 run over the 30 minutes since statistics were reset");
+    assert_eq!(w(Some(48.0), true).how_often(4200.0), "about 2.1K runs a day");
+    assert!(!w(Some(0.0), false).window_unknown());
+    assert_eq!(w(Some(0.0), false).rate_per_day(3.0), None);
     // A cumulative source that can't say when it started counting has no window to put a rate on.
-    let mut unknown = w(0.0, false);
+    let mut unknown = w(None, false);
     assert!(unknown.window_unknown());
     assert_eq!(unknown.how_often(3.0), "3 runs over the time since statistics were last reset");
     assert_eq!(unknown.rate_per_day(3.0), None);
@@ -222,14 +233,14 @@ fn how_often_never_extrapolates_a_short_window() {
     assert!(!unknown.window_unknown());
     // An application's log covers its own period, which needn't end at the scan; one without timestamps, a period
     // nobody can say.
-    let mut log = w(0.8, true);
+    let mut log = w(Some(0.8), true);
     log.log = Some("Rails".into());
     assert_eq!(log.how_often(3.0), "3 runs over the 48 minutes the Rails log covers");
-    log.window_hours = Some(0.0);
+    log.window_hours = None;
     assert!(log.window_unknown());
     assert_eq!(log.how_often(3.0), "3 runs over the period the Rails log covers");
     // Fewer runs than days: what they are, not "0.2 runs a day".
-    assert_eq!(w(146.0, true).how_often(1.0), "1 run in the last 6 days");
+    assert_eq!(w(Some(146.0), true).how_often(1.0), "1 run in the last 6 days");
 }
 
 fn statement(runs: f64, first: Option<&str>, last: Option<&str>) -> QueryStat {

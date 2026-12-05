@@ -36,7 +36,8 @@ pub(super) fn finding(source: &Finding, policy: SqlDisclosure) -> Finding {
     }
     if let Some(fix) = &mut finding.fix {
         fix.summary = policy.opaque(&fix.summary).into();
-        fix.sql = fix.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
+        // A finding's fix does not identify the grammar that produced it.
+        fix.sql = None;
         mask_optional_text(&mut fix.cost, policy);
     }
     for text in finding.base.verify.iter_mut().chain(&mut finding.base.caveats) {

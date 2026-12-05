@@ -196,7 +196,7 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
     let output = serde_json::to_string(&shared).unwrap();
     assert_eq!(
         crate::telemetry::digest(output.as_bytes()),
-        "2cee63f2f405516b8aead2aeb825b5ae8e116de9ec4d9300f7ebfdb5c75e73c9"
+        "9926559aac7bed8313356a21ccd0475680471e708b140a57722a3467dee030d6"
     );
     assert!(!output.contains(CURRENT_PLAN_SAMPLE));
     assert!(!output.contains(RETAINED_PLAN_SAMPLE));
@@ -1183,30 +1183,42 @@ fn clickhouse_archives_remove_heredocs_escaped_strings_comments_and_raw_insert_p
 
 #[test]
 fn scoped_partition_bounds_use_the_engines_default_quotes() {
-    let mut snapshot_digests = [
-        "88ebeba5d0c585bf0f9837ea37670f8fd4a5905b3a28533145043778541c55a3",
-        "cf8546f30a6334b9890d6e7b7a0d39255d31d967c14a96c4c7818a21c478aad7",
-    ]
-    .into_iter();
     let source = r#"partition_bound=FOR VALUES IN ("partition-marker", '2026-10-01')"#;
     let mysql = include_str!("../../../../fixtures/mysql-demo.json");
     let postgres = include_str!("../../../../fixtures/postgres-demo.json");
     let roster = culprit_portable_roster::builtin_roster();
-    for (fixture, expected) in [(mysql, r#"partition_bound=FOR VALUES IN ("?", '2026-10-01')"#), (postgres, source)] {
-        let mut wire: serde_json::Value = serde_json::from_str(fixture).unwrap();
-        wire["settings"].as_array_mut().unwrap().retain(|setting| setting["name"] != "sql_mode");
-        wire["settings"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({"name":"sql_mode","value":"ANSI_QUOTES","scope":"session"}));
-        let mut snapshot: Snapshot = serde_json::from_value(wire).unwrap();
+    let redact = |snapshot: &Snapshot| {
+        let checked = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        redact_snapshot_in(&checked).unwrap()
+    };
+    let set_bound = |snapshot: &mut Snapshot| {
+        snapshot.settings.retain(|setting| setting.name != "sql_mode");
+        snapshot.settings.push(crate::Setting {
+            name: "sql_mode".into(),
+            value: "ANSI_QUOTES".into(),
+            default_value: None,
+            scope: "session".into(),
+        });
         snapshot.tables[0].storage = Some(crate::TableStorage { options: vec![source.into()], ..Default::default() });
-        let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-        let scoped = redact_snapshot_in(&checked).unwrap();
-        assert_eq!(scoped.tables[0].storage.as_ref().unwrap().options, [expected]);
-        assert_eq!(crate::telemetry::digest(&serde_json::to_vec(&scoped).unwrap()), snapshot_digests.next().unwrap());
-    }
-    assert!(snapshot_digests.next().is_none());
+    };
+
+    let mut mysql: Snapshot = serde_json::from_str(mysql).unwrap();
+    set_bound(&mut mysql);
+    let shared = redact(&mysql);
+    assert_eq!(
+        shared.tables[0].storage.as_ref().unwrap().options,
+        [r#"partition_bound=FOR VALUES IN ("?", '2026-10-01')"#]
+    );
+    assert_eq!(
+        crate::telemetry::digest(&serde_json::to_vec(&shared).unwrap()),
+        "be661743e06376ca0b9cdf7b6f2ee3970eb66eba0c16f9b4e7b738d2f019fecf"
+    );
+
+    let mut postgres: Snapshot = serde_json::from_str(postgres).unwrap();
+    let mut expected = redact(&postgres);
+    set_bound(&mut expected);
+    set_bound(&mut postgres);
+    assert_eq!(serde_json::to_vec(&redact(&postgres)).unwrap(), serde_json::to_vec(&expected).unwrap());
 }
 
 fn finding_with_current_plan() -> (SnapshotDraft, Finding) {

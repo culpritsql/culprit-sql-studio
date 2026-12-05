@@ -963,7 +963,9 @@ mod telemetry_signals {
 
         #[test]
         fn native_file_gauges_and_queued_stalls_do_not_change_source_identity() {
-            let file = file("native-data", FileKind::Data, 1000.0, 50_000.0);
+            let mut file = file("native-data", FileKind::Data, 1000.0, 50_000.0);
+            file.name_token =
+                Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
             let mut changed = file.clone();
             changed.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
             changed.queued_write_ms = Some(culprit_model::Counter::new(0));

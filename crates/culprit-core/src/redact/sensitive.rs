@@ -62,7 +62,14 @@ mod tests {
         };
         let observation =
             Observation::sample(source, sample.key().unwrap(), ObservationBody::CounterSet(Box::new(sample)));
-        let capture = CaptureIdentity { observation_id: "a".repeat(32), revision: None };
+        let capture = CaptureIdentity {
+            observation_id: "a".repeat(32),
+            revision: Some(CaptureRevision {
+                outbox_id: "test-outbox".into(),
+                owner_epoch: "1".into(),
+                sequence: "1".into(),
+            }),
+        };
         let roster = culprit_portable_roster::builtin_roster();
         let exported = ExportedRecord::new_in(
             &description,

@@ -14,7 +14,7 @@ fn split_workload(row: Workload, native: &mut WorkloadNative) -> Result<portable
         .into_iter()
         .enumerate()
         .map(|(i, row)| {
-            let (portable, evidence) = split_query(row)?;
+            let (portable, evidence) = split_query(i, row)?;
             if let Some(evidence) = evidence {
                 native.queries.insert(i, evidence);
             }
@@ -55,7 +55,7 @@ fn join_workload(row: portable_workload::Workload, mut native: WorkloadNative) -
         .queries
         .into_iter()
         .enumerate()
-        .map(|(i, row)| join_query(row, native.queries.remove(&i).unwrap_or_default()))
+        .map(|(i, row)| join_query(i, row, native.queries.remove(&i).unwrap_or_default()))
         .collect::<Result<Vec<_>>>()?;
     Ok(Workload {
         population: row.population,
@@ -84,32 +84,42 @@ fn join_workload(row: portable_workload::Workload, mut native: WorkloadNative) -
 
 fn split_plan(
     plan: Option<Plan>,
-    id: Option<String>,
-) -> (Option<culprit_model::plan::PortablePlan>, Option<PlanAttachment>) {
-    plan.map_or((None, None), |plan| {
-        let (portable, native) = plan.into_parts();
-        (Some(portable), native.map(|facts| PlanAttachment { plan_id: id, facts }))
-    })
+    query: usize,
+    query_id: &str,
+    slot: WorkloadPlanSlot,
+    id: Option<&str>,
+) -> Result<(Option<crate::PortablePlan>, Option<PlanAttachment>)> {
+    let Some(plan) = plan else { return Ok((None, None)) };
+    let (portable, native) = plan.into_parts();
+    let attachment =
+        native.map(|facts| PlanAttachment::bind(&portable, facts, query, query_id, slot, id)).transpose()?;
+    Ok((Some(portable), attachment))
 }
 
-fn join_plan(plan: Option<culprit_model::plan::PortablePlan>, native: Option<PlanAttachment>) -> Result<Option<Plan>> {
-    plan.map(|portable| Plan::from_parts(portable, native.map(|native| native.facts))).transpose()
-}
-
-fn split_query(row: QueryStat) -> Result<(portable_workload::QueryStat, Option<QueryNative>)> {
-    let (plan, direct_plan) = split_plan(row.plan, row.plan_id.clone());
+fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::QueryStat, Option<QueryNative>)> {
+    let (plan, direct_plan) =
+        split_plan(row.plan, position, &row.id, WorkloadPlanSlot::Direct, row.plan_id.as_deref())?;
     let mut native = QueryNative { direct_plan, ..Default::default() };
-    let plan_history = row.plan_history.map(|history| {
-        let (captured_plan, attachment) = split_plan(history.captured_plan, history.captured_plan_id.clone());
-        native.history_plan = attachment;
-        portable_workload::PlanHistory {
-            source: history.source,
-            kind: history.kind,
-            note: history.note,
-            captured_plan_id: history.captured_plan_id,
-            captured_plan,
-        }
-    });
+    let plan_history = row
+        .plan_history
+        .map(|history| -> Result<_> {
+            let (captured_plan, attachment) = split_plan(
+                history.captured_plan,
+                position,
+                &row.id,
+                WorkloadPlanSlot::History,
+                history.captured_plan_id.as_deref(),
+            )?;
+            native.history_plan = attachment;
+            Ok(portable_workload::PlanHistory {
+                source: history.source,
+                kind: history.kind,
+                note: history.note,
+                captured_plan_id: history.captured_plan_id,
+                captured_plan,
+            })
+        })
+        .transpose()?;
     let plans = row
         .plans
         .into_iter()
@@ -195,8 +205,15 @@ fn split_query(row: QueryStat) -> Result<(portable_workload::QueryStat, Option<Q
     ))
 }
 
-fn join_query(row: portable_workload::QueryStat, mut native: QueryNative) -> Result<QueryStat> {
-    let plan = join_plan(row.plan, native.direct_plan)?;
+fn join_query(position: usize, row: portable_workload::QueryStat, mut native: QueryNative) -> Result<QueryStat> {
+    let plan = PlanAttachment::restore(
+        row.plan,
+        native.direct_plan,
+        position,
+        &row.id,
+        WorkloadPlanSlot::Direct,
+        row.plan_id.as_deref(),
+    )?;
     let plan_history = row
         .plan_history
         .map(|history| -> Result<_> {
@@ -204,8 +221,15 @@ fn join_query(row: portable_workload::QueryStat, mut native: QueryNative) -> Res
                 source: history.source,
                 kind: history.kind,
                 note: history.note,
+                captured_plan: PlanAttachment::restore(
+                    history.captured_plan,
+                    native.history_plan,
+                    position,
+                    &row.id,
+                    WorkloadPlanSlot::History,
+                    history.captured_plan_id.as_deref(),
+                )?,
                 captured_plan_id: history.captured_plan_id,
-                captured_plan: join_plan(history.captured_plan, native.history_plan)?,
             })
         })
         .transpose()?;

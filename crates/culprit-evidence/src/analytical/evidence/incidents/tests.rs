@@ -3,7 +3,14 @@ use serde_json::json;
 
 fn original() -> DiagnosticEvidenceRef {
     DiagnosticEvidenceRef {
-        capture: culprit_model::CaptureIdentity { observation_id: "fixture".into(), revision: None },
+        capture: culprit_model::CaptureIdentity {
+            observation_id: "fixture".into(),
+            revision: Some(culprit_model::CaptureRevision {
+                outbox_id: "test-outbox".into(),
+                owner_epoch: "1".into(),
+                sequence: "1".into(),
+            }),
+        },
         manifest_sha256: digest(b"manifest"),
         source_scope_id: digest(b"scope"),
         stream: culprit_protocol::TelemetryStream::OperationalSamples,

@@ -468,7 +468,10 @@ fn with_pressure(engine: crate::EngineId, f: impl FnOnce(&mut Pressure)) -> Snap
 #[test]
 fn slow_tempdb_and_log() {
     let file = |name: &str, db: &str, kind, reads: f64, read_ms: f64, writes: f64, write_ms: f64| FileIo {
-        name_token: None,
+        name_token: Some(
+            culprit_model::RedactionToken::parse(&format!("redacted-{}", crate::telemetry::digest(name.as_bytes())))
+                .unwrap(),
+        ),
         context: crate::FileIoContext::STORAGE,
         name: name.into(),
         kind,
