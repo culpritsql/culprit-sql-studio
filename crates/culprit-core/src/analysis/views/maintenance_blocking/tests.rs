@@ -71,7 +71,7 @@ impl Pair {
             ),
         };
         let (native, result) = source.observation.maintenance_progress_result().unwrap();
-        let obs = point.into_observation(native.sources[0].source.clone()).unwrap();
+        let obs = crate::telemetry::bind_postgres_maintenance(point, native.sources[0].source.clone()).unwrap();
         let snapshot = MaintenanceProgressSnapshot {
             source: native.sources[0].source.clone(),
             context: result.read_context(&source, native),

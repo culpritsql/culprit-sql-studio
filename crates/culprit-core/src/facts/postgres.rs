@@ -312,7 +312,7 @@ impl PostgresFact {
                 result.binding == FocusedRequestBinding::Matched
                     && result.membership == FocusedRequestMembership::Observed
                     && result.request_end == BlockingRequestState::SameStatement
-                    && point.matches_waiter(&result.focus)
+                    && maintenance_matches_waiter(point, &result.focus)
                     && ObservationBounds::new(&snapshot.at, &snapshot.observed_until)
                         .is_some_and(|bounds| bounds.contains(&point.observed_at))
             }
@@ -566,7 +566,9 @@ impl PostgresFact {
 
     pub(crate) fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::MaintenanceProgress(point) => point.fits_source_scope(source),
+            Self::MaintenanceProgress(point) => {
+                maintenance_fits_source(source, |context, result| postgres_maintenance_matches(point, context, result))
+            }
             _ => false,
         }
     }
@@ -577,7 +579,7 @@ impl PostgresFact {
         result: &FocusedRequestResult,
     ) -> bool {
         match self {
-            Self::MaintenanceProgress(point) => point.matches_result(context, result),
+            Self::MaintenanceProgress(point) => postgres_maintenance_matches(point, context, result),
             _ => false,
         }
     }

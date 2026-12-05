@@ -71,7 +71,7 @@ fn snapshot() -> MaintenanceProgressSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![pg_point().into_observation(source).unwrap()],
+        observations: vec![crate::telemetry::bind_postgres_maintenance(pg_point(), source).unwrap()],
     }
 }
 
@@ -114,7 +114,7 @@ fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
             tuples_total_estimate: Some("42".into()),
         }),
     };
-    input.observations = vec![ysql.into_observation(input.source.clone()).unwrap()];
+    input.observations = vec![crate::telemetry::bind_yugabyte_maintenance(ysql, input.source.clone()).unwrap()];
     let report = explain(&input, true).unwrap();
     assert_eq!(report.entries[0].metrics.len(), 2);
     assert_eq!(report.entries[0].metrics[0].text.as_deref(), Some(format::digits("9007199254740993".into()).as_str()));

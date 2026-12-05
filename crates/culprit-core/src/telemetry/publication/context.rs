@@ -11,7 +11,6 @@ use serde_json::Value;
 mod mssql;
 mod mysql;
 mod postgres;
-mod yugabyte;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

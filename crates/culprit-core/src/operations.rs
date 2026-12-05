@@ -34,105 +34,10 @@ pub struct MemoryFailureSnapshot {
     pub observations: Vec<crate::telemetry::MssqlOutOfMemoryObservation>,
 }
 
-/// Shared node measurements, separate from the selected database's pressure signals and workload period.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
-pub struct NodeResources {
-    pub source: crate::LocalizedText,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub nodes_expected: Option<usize>,
-    pub partial: bool,
-    pub notes: Vec<crate::LocalizedText>,
-    pub nodes: Vec<NodeResource>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct NodeResource {
-    pub node: String,
-    pub available: bool,
-    pub cpu_user_fraction: Option<f64>,
-    pub cpu_system_fraction: Option<f64>,
-    pub host_memory_total_bytes: Option<f64>,
-    pub host_memory_available_bytes: Option<f64>,
-    pub host_memory_free_bytes: Option<f64>,
-    pub process_memory: Option<ProcessMemory>,
-}
-
-/// A process's tracked allocation; it is not necessarily RSS or the memory of SQL backend processes.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
-pub struct ProcessMemory {
-    pub name: crate::LocalizedText,
-    pub tracked_bytes: Option<f64>,
-    pub hard_limit: Option<MemoryLimit>,
-    pub soft_limit: Option<MemoryLimit>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq)]
-#[serde(tag = "kind", content = "bytes", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MemoryLimit {
-    Unlimited,
-    Bytes(f64),
-}
-
-/// An evictable native buffer of unexpected terminations. It has no complete failure count or workload denominator.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
-pub struct TerminationHistory {
-    pub source: crate::LocalizedText,
-    pub requested_start: String,
-    pub requested_end: String,
-    pub scope: crate::CounterScope,
-    pub nodes: Vec<String>,
-    pub visibility: crate::LocalizedText,
-    pub partial: bool,
-    pub notes: Vec<crate::LocalizedText>,
-    pub events: Vec<QueryTermination>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct QueryTermination {
-    pub query_id: Option<String>,
-    pub node: Option<String>,
-    pub started_at: Option<String>,
-    pub ended_at: String,
-    pub reason: TerminationReason,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TerminationReason {
-    TempFileLimit,
-    Sigkill,
-    Sigsegv,
-    Other,
-}
-
-impl TerminationReason {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::TempFileLimit => "Temporary-file limit exceeded",
-            Self::Sigkill => "Backend terminated by SIGKILL",
-            Self::Sigsegv => "Backend terminated by SIGSEGV",
-            Self::Other => "Other native termination",
-        }
-    }
-}
+pub use culprit_yugabyte_knowledge::{
+    docdb::TerminationReason,
+    evidence::{MemoryLimit, NodeResource, NodeResources, ProcessMemory, QueryTermination, TerminationHistory},
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]

@@ -150,7 +150,7 @@ fn evidence(
             })
             .is_ok()
     );
-    let record = TelemetryRecord::Operational(point.into_observation(native_source).unwrap());
+    let record = TelemetryRecord::Operational(bind_postgres_maintenance(point, native_source).unwrap());
     ExportedRecord::new_in(
         &source,
         &fixture().0.capture,

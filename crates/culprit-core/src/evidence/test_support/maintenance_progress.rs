@@ -38,41 +38,45 @@ fn evidence(
     let mut records = Vec::new();
     if membership == FocusedRequestMembership::Observed {
         let obs = match engine.as_str() {
-            "postgres" => PostgresMaintenanceProgressObservation {
-                observed_at: at.into(),
-                actor: focus.original.key.clone(),
-                statement: Some(focus.statement_identity.clone()),
-                database_oid: "16384".into(),
-                relation_oid: "16420".into(),
-                index_oid: Some("0".into()),
-                command: MaintenanceCommand::CreateIndexConcurrently,
-                phase: "building index: scanning table".into(),
-                work: PostgresMaintenanceWork::IndexBuild {
-                    progress: Box::new(PostgresIndexBuildProgress {
-                        blocks_total: Some("9007199254740993".into()),
-                        blocks_done: Some("0".into()),
-                        current_locker_pid: Some("0".into()),
-                        ..Default::default()
+            "postgres" => bind_postgres_maintenance(
+                PostgresMaintenanceProgressObservation {
+                    observed_at: at.into(),
+                    actor: focus.original.key.clone(),
+                    statement: Some(focus.statement_identity.clone()),
+                    database_oid: "16384".into(),
+                    relation_oid: "16420".into(),
+                    index_oid: Some("0".into()),
+                    command: MaintenanceCommand::CreateIndexConcurrently,
+                    phase: "building index: scanning table".into(),
+                    work: PostgresMaintenanceWork::IndexBuild {
+                        progress: Box::new(PostgresIndexBuildProgress {
+                            blocks_total: Some("9007199254740993".into()),
+                            blocks_done: Some("0".into()),
+                            current_locker_pid: Some("0".into()),
+                            ..Default::default()
+                        }),
+                    },
+                },
+                "pg_stat_progress_create_index",
+            )
+            .unwrap(),
+            "yugabyte" => bind_yugabyte_maintenance(
+                YsqlMaintenanceProgressObservation {
+                    observed_at: at.into(),
+                    actor: focus.original.key.clone(),
+                    statement: Some(focus.statement_identity.clone()),
+                    database_oid: "16384".into(),
+                    relation_oid: "16420".into(),
+                    index_oid: Some("0".into()),
+                    command: MaintenanceCommand::CreateIndexConcurrently,
+                    phase: "backfilling".into(),
+                    progress: Box::new(YsqlIndexBuildProgress {
+                        tuples_done: Some("9007199254740993".into()),
+                        tuples_total_estimate: Some("42".into()),
                     }),
                 },
-            }
-            .into_observation("pg_stat_progress_create_index")
-            .unwrap(),
-            "yugabyte" => YsqlMaintenanceProgressObservation {
-                observed_at: at.into(),
-                actor: focus.original.key.clone(),
-                statement: Some(focus.statement_identity.clone()),
-                database_oid: "16384".into(),
-                relation_oid: "16420".into(),
-                index_oid: Some("0".into()),
-                command: MaintenanceCommand::CreateIndexConcurrently,
-                phase: "backfilling".into(),
-                progress: Box::new(YsqlIndexBuildProgress {
-                    tuples_done: Some("9007199254740993".into()),
-                    tuples_total_estimate: Some("42".into()),
-                }),
-            }
-            .into_observation("pg_stat_progress_create_index")
+                "pg_stat_progress_create_index",
+            )
             .unwrap(),
             _ => unreachable!("fixture engines are explicit"),
         };

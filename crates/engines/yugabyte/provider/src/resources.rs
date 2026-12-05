@@ -1,15 +1,16 @@
 //! Shared host and TServer measurements. Never substitute them for database-specific pressure or RSS.
 use crate::global;
-use culprit_core::{Coverage, Error, ErrorCode, MemoryLimit, NodeResource, NodeResources, ProcessMemory, Result};
+use culprit_core::{Coverage, Error, ErrorCode, Result};
 use culprit_model::Counter;
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
 #[cfg(test)]
 use culprit_pgwire_host::BorrowedRead;
 use culprit_pgwire_host::NoticeRead;
+use culprit_yugabyte_knowledge::evidence::{MemoryLimit, NodeResource, NodeResources};
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
-    docdb::{NodeId, NodeResources as NativeResources, resources_sql},
+    docdb::{NodeId, NodeResourceRow, resources_sql},
 };
 use std::collections::BTreeMap;
 
@@ -38,30 +39,6 @@ async fn clock(session: &mut impl NoticeRead) -> Result<String> {
         .map(|r| r.string("at"))
         .filter(|s| culprit_core::format::epoch_seconds(s).is_some())
         .ok_or_else(|| Error::invalid(culprit_core::message!("provider.yugabyte.error.invalid_resource_time")))
-}
-
-fn limit(value: Option<&str>, partial: &mut bool) -> Option<MemoryLimit> {
-    match value {
-        Some("-1") => Some(MemoryLimit::Unlimited),
-        value => {
-            let bytes = value.and_then(|value| Counter::parse(value).ok()).map(|value| value.get() as f64);
-            *partial |= bytes.is_none();
-            bytes.map(MemoryLimit::Bytes)
-        }
-    }
-}
-
-fn unavailable(node: String) -> NodeResource {
-    NodeResource {
-        node,
-        available: false,
-        cpu_user_fraction: None,
-        cpu_system_fraction: None,
-        host_memory_total_bytes: None,
-        host_memory_available_bytes: None,
-        host_memory_free_bytes: None,
-        process_memory: None,
-    }
 }
 
 #[cfg(test)]
@@ -104,7 +81,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
         let (node, entry) = match decoded {
             Ok(YugabyteRow::NodeResources(point)) => {
                 let node = point.uuid.as_str().to_owned();
-                let entry = project(&point, &mut partial);
+                let entry = culprit_yugabyte_knowledge::evidence::project_resources(&point, &mut partial);
                 native.insert(node.clone(), native_measurements(Some(&point), &entry)?);
                 (node, entry)
             }
@@ -113,7 +90,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
                 let Some(node) = row.text("uuid").and_then(|id| NodeId::parse(&id).ok()) else { continue };
                 let node: String = node.into();
                 native.remove(&node);
-                (node.clone(), unavailable(node))
+                (node.clone(), culprit_yugabyte_knowledge::evidence::unavailable_node(node))
             }
         };
         if nodes.insert(node, entry).is_some() {
@@ -127,7 +104,9 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
                 if nodes.len() >= maximum {
                     break;
                 }
-                nodes.entry(node.clone()).or_insert_with(|| unavailable(node.clone()));
+                nodes
+                    .entry(node.clone())
+                    .or_insert_with(|| culprit_yugabyte_knowledge::evidence::unavailable_node(node.clone()));
             }
             Some(a.len())
         }
@@ -159,45 +138,8 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
     Ok(ResourceReading { view, counters })
 }
 
-fn project(row: &NativeResources, partial: &mut bool) -> NodeResource {
-    let mut entry = unavailable(row.uuid.as_str().to_owned());
-    if row.status != "OK" {
-        *partial = true;
-        return entry;
-    }
-    let bytes = |value: Option<Counter>| value.map(|value| value.get() as f64);
-    entry.cpu_user_fraction = row.cpu_user;
-    entry.cpu_system_fraction = row.cpu_system;
-    entry.host_memory_total_bytes = bytes(row.total);
-    entry.host_memory_available_bytes = bytes(row.available);
-    entry.host_memory_free_bytes = bytes(row.free);
-    let tracked_bytes = bytes(row.tracked);
-    *partial |= [
-        entry.cpu_user_fraction,
-        entry.cpu_system_fraction,
-        entry.host_memory_total_bytes,
-        entry.host_memory_available_bytes,
-        entry.host_memory_free_bytes,
-        tracked_bytes,
-    ]
-    .iter()
-    .any(Option::is_none);
-    entry.available = entry.cpu_user_fraction.is_some()
-        || entry.cpu_system_fraction.is_some()
-        || entry.host_memory_total_bytes.is_some()
-        || tracked_bytes.is_some();
-    let name = culprit_core::message!("provider.yugabyte.resources.root_tracker");
-    entry.process_memory = Some(ProcessMemory {
-        name: culprit_core::LocalizedText::new(name),
-        tracked_bytes,
-        hard_limit: limit(row.hard_limit.as_deref(), partial),
-        soft_limit: limit(row.soft_limit.as_deref(), partial),
-    });
-    entry
-}
-
 fn native_measurements(
-    row: Option<&NativeResources>,
+    row: Option<&NodeResourceRow>,
     node: &NodeResource,
 ) -> Result<culprit_core::telemetry::NativeCounterSet> {
     use culprit_core::{MeasurementScope, telemetry::*};
@@ -274,10 +216,16 @@ mod tests {
     #[test]
     fn invalid_resource_values_stay_unknown_and_unlimited_is_not_zero_or_missing() {
         let mut partial = false;
-        assert_eq!(limit(Some("-1"), &mut partial), Some(MemoryLimit::Unlimited));
-        assert_eq!(limit(Some("0"), &mut partial), Some(MemoryLimit::Bytes(0.0)));
+        assert_eq!(
+            culprit_yugabyte_knowledge::evidence::memory_limit(Some("-1"), &mut partial),
+            Some(MemoryLimit::Unlimited)
+        );
+        assert_eq!(
+            culprit_yugabyte_knowledge::evidence::memory_limit(Some("0"), &mut partial),
+            Some(MemoryLimit::Bytes(0.0))
+        );
         assert!(!partial);
-        assert_eq!(limit(None, &mut partial), None);
+        assert_eq!(culprit_yugabyte_knowledge::evidence::memory_limit(None, &mut partial), None);
         assert!(partial);
     }
 }

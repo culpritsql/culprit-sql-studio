@@ -100,11 +100,11 @@ impl crate::DocdbRead {
     }
 }
 
-fn node_resources<'a>(row: &Columns<impl Fn(&str) -> Option<Option<&'a str>>>) -> Result<NodeResources> {
+fn node_resources<'a>(row: &Columns<impl Fn(&str) -> Option<Option<&'a str>>>) -> Result<NodeResourceRow> {
     let uuid = row.exact("uuid", NodeId::parse)?.ok_or_else(invalid)?;
     let status = row.text("status")?;
     if status != "OK" {
-        return Ok(NodeResources {
+        return Ok(NodeResourceRow {
             uuid,
             status,
             cpu_user: None,
@@ -130,7 +130,7 @@ fn node_resources<'a>(row: &Columns<impl Fn(&str) -> Option<Option<&'a str>>>) -
     if [available, free].into_iter().flatten().any(|value| total.is_some_and(|total| value > total)) {
         return Err(invalid());
     }
-    Ok(NodeResources {
+    Ok(NodeResourceRow {
         uuid,
         status,
         cpu_user,

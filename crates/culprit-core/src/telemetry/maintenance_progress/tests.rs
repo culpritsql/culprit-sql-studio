@@ -69,7 +69,7 @@ fn snapshot() -> MaintenanceProgressSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![base_pg_point().into_observation("pg_stat_progress_create_index").unwrap()],
+        observations: vec![bind_postgres_maintenance(base_pg_point(), "pg_stat_progress_create_index").unwrap()],
     }
 }
 
@@ -331,7 +331,7 @@ fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
             tuples_total_estimate: Some("42".into()),
         }),
     };
-    snapshot.observations = vec![ysql.into_observation(snapshot.source.clone()).unwrap()];
+    snapshot.observations = vec![bind_yugabyte_maintenance(ysql, snapshot.source.clone()).unwrap()];
     assert!(!snapshot.is_valid());
     snapshot.context.target =
         crate::DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "sample", "owned.invalid", 5433, None).into();

@@ -142,19 +142,12 @@ impl Kind {
                     crate::terminations::read_from(io, &probe, &options, budget.max_snapshot_rows as usize).await?;
                 complete = !history.partial;
                 for event in history.events {
-                    let observation = YsqlTerminationObservation {
-                        node: meta.node.clone(),
-                        database_oid: meta.probe.oid,
-                        emitter_node: event.node,
-                        query_id: event.query_id,
-                        started_at: event.started_at,
-                        ended_at: event.ended_at,
-                        reason: event.reason,
-                        history_complete: false,
-                    };
-                    if !observation.is_valid() {
-                        return Err(invalid());
-                    }
+                    let observation =
+                        culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation::from_local_event(
+                            &meta.node,
+                            meta.probe.oid,
+                            event,
+                        )?;
                     let key = observation.key()?;
                     records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
                         source,

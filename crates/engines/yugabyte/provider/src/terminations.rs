@@ -1,16 +1,15 @@
 //! Unexpected backend terminations are an evictable record set, not an error rate or a complete SQL error log.
 use crate::{global, probe::Probe};
-use culprit_core::{
-    CounterScope, Coverage, Error, QueryTermination, Result, SnapshotOptions, TerminationHistory, TerminationReason,
-};
+use culprit_core::{CounterScope, Coverage, Error, Result, SnapshotOptions};
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
 #[cfg(test)]
 use culprit_pgwire_host::BorrowedRead;
 use culprit_pgwire_host::NoticeRead;
+use culprit_yugabyte_knowledge::evidence::{QueryTermination, TerminationHistory};
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
-    docdb::{NodeId, Population, TerminationReason as NativeReason, Visibility, Window, terminations_sql},
+    docdb::{NodeId, Population, Visibility, Window, terminations_sql},
 };
 use std::collections::BTreeSet;
 
@@ -94,13 +93,7 @@ pub(crate) async fn read_from(
         seen.insert(node.clone());
         let node = Some(node);
         let query_id = event.query.filter(|id| !(0..=12).contains(id)).map(|id| id.to_string());
-        let reason = match event.reason {
-            NativeReason::Sigkill => TerminationReason::Sigkill,
-            NativeReason::Sigsegv => TerminationReason::Sigsegv,
-            NativeReason::TempFileLimit => TerminationReason::TempFileLimit,
-            NativeReason::Other => TerminationReason::Other,
-        };
-        events.push(QueryTermination { query_id, node, started_at, ended_at, reason });
+        events.push(QueryTermination { query_id, node, started_at, ended_at, reason: event.reason });
     }
     let nodes = if let Some(inventory) = inventory {
         match inventory.ok().zip(global::nodes_from(session).await.ok()) {
