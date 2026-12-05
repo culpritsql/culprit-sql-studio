@@ -134,9 +134,40 @@ impl crate::Workspace {
         options: &culprit_core::SnapshotOptions,
         query_log: Option<&std::path::Path>,
     ) -> culprit_core::Result<culprit_core::ObservedScanAttempt> {
+        self.observed_scan_with_recovery(name, options, query_log, None).await.map(|(attempt, _)| attempt)
+    }
+
+    /// Return the exact saved route that supplied the scan's admission, including pre-admission failures.
+    pub async fn observed_scan_with_recovery(
+        &self,
+        name: &str,
+        options: &culprit_core::SnapshotOptions,
+        query_log: Option<&std::path::Path>,
+        retry: Option<&culprit_protocol::ScanRecoveryRoute>,
+    ) -> culprit_core::Result<(culprit_core::ObservedScanAttempt, Option<culprit_protocol::ScanRecoveryRoute>)> {
+        use crate::source_operation::scan_recovery_route;
+
         let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
-        let call = self.scan_with_log(name, options, query_log, observation.operation()?).await;
-        project_scan_attempt(observation.finish_call(call))
+        let operation = observation.operation()?;
+        let selected = self.connection_service().saved_route(name).and_then(|route| {
+            if retry.is_some_and(|expected| *expected != scan_recovery_route(&route)) {
+                return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+            }
+            Ok(route)
+        });
+        let (call, target) = match selected {
+            Ok(route) => {
+                let result =
+                    Box::pin(self.scan_observation_and_route(&route, options, query_log, None, operation)).await;
+                match result {
+                    Ok((call, successor)) => (call, Some(scan_recovery_route(&successor))),
+                    Err(error) => (Err(error), Some(scan_recovery_route(&route))),
+                }
+            }
+            Err(error) => (Err(error), retry.cloned()),
+        };
+        let call = call.map(|call| call.map(|reports| reports.requested));
+        Ok((project_scan_attempt(observation.finish_call(call))?, target))
     }
 
     /// The connection summary and observed probe use the same captured route.

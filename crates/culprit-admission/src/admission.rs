@@ -125,18 +125,27 @@ impl SourceAdmission {
         status(&self.journal.lock().await.work)
     }
     pub async fn inspect(root: PathBuf) -> Result<CollectionAdmissionStatus> {
-        Ok(Self::inspect_record(root).await?.status)
+        Ok(Self::pending_records(root).await?.into_iter().next().map_or_else(|| status(&Work::Quiet {}), |r| r.status))
     }
-    /// The status surface shows the oldest pending observation, including removed routes.
-    pub async fn inspect_record(root: PathBuf) -> Result<CollectionAdmissionRecord> {
+    /// The workspace summary includes pending observations on removed routes.
+    pub async fn pending_records(root: PathBuf) -> Result<Vec<CollectionAdmissionRecord>> {
         tokio::task::spawn_blocking(move || {
-            let oldest = pending(&root)?.into_iter().min_by_key(|(_, record)| record.written_at);
-            let record = oldest.map_or(Record { work: Work::Quiet {}, written_at: None }, |(_, record)| record);
-            let recorded_at_unix_seconds = record
-                .written_at
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|duration| duration.as_secs());
-            Ok(CollectionAdmissionRecord { status: status(&record.work), recorded_at_unix_seconds })
+            let mut records = pending(&root)?;
+            records.sort_by_key(|(_, record)| record.written_at);
+            Ok(records.into_iter().map(|(_, record)| record.public()).collect())
+        })
+        .await
+        .map_err(|_| storage())?
+    }
+
+    pub async fn inspect_scope(root: PathBuf, scope: SourceAdmissionScope) -> Result<CollectionAdmissionRecord> {
+        tokio::task::spawn_blocking(move || {
+            check_root(&root)?;
+            match fs::symlink_metadata(scope.directory(&root)) {
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(Record::quiet().public()),
+                Ok(metadata) if metadata.is_dir() => Ok(read(&root, &scope)?.public()),
+                _ => Err(storage()),
+            }
         })
         .await
         .map_err(|_| storage())?
@@ -147,7 +156,7 @@ impl SourceAdmission {
         root: PathBuf,
         observation_id: &str,
         gate_for_scope: impl FnOnce(&SourceAdmissionScope, &SourceAdmissionRoute) -> Option<Arc<SourceGate>>,
-    ) -> Result<CollectionAdmissionStatus> {
+    ) -> Result<()> {
         if !valid_observation(observation_id) {
             return Err(wrong_observation());
         }
@@ -165,6 +174,19 @@ impl SourceAdmission {
         })
         .await
         .map_err(|_| storage())??;
+        Self::acknowledge_scope(root, scope, observation_id, gate_for_scope).await
+    }
+
+    /// Only the selected route's owner lock can authorize clearing its observation.
+    pub async fn acknowledge_scope(
+        root: PathBuf,
+        scope: SourceAdmissionScope,
+        observation_id: &str,
+        gate_for_scope: impl FnOnce(&SourceAdmissionScope, &SourceAdmissionRoute) -> Option<Arc<SourceGate>>,
+    ) -> Result<()> {
+        if !valid_observation(observation_id) {
+            return Err(wrong_observation());
+        }
         let owner = Self::open(root, scope).await?;
         let mut journal = owner.journal.lock_owned().await;
         let Work::Started { observation_id: pending, route } = &journal.work else {
@@ -180,18 +202,50 @@ impl SourceAdmission {
             if let Some(gate) = gate {
                 gate.resume();
             }
-            Ok(status(&journal.work))
+            Ok(())
         })
         .await
         .map_err(|_| storage())?
     }
 }
 
-fn pending(root: &Path) -> Result<Vec<(SourceAdmissionScope, Record)>> {
+impl Record {
+    fn quiet() -> Self {
+        Self { work: Work::Quiet {}, written_at: None }
+    }
+
+    fn public(self) -> CollectionAdmissionRecord {
+        let status = status(&self.work);
+        let recorded_at_unix_seconds = self
+            .written_at
+            .filter(|_| status.source_quiescence_required)
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs());
+        CollectionAdmissionRecord { status, recorded_at_unix_seconds }
+    }
+}
+
+fn check_root(root: &Path) -> Result<bool> {
     match fs::symlink_metadata(root) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
         Ok(metadata) if metadata.is_dir() => {}
         _ => return Err(storage()),
+    }
+    // The workspace-wide layout put its owner and state directly in this directory.
+    // A lock alone may mean native work has started. Never inspect or replace either artifact.
+    for file in [LOCK_FILE, STATE_FILE, ".state.json.new"] {
+        match fs::symlink_metadata(root.join(file)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Ok(_) => return Err(storage().with_hint(culprit_model::t!("collection.admission.unsupported_layout"))),
+            Err(_) => return Err(storage()),
+        }
+    }
+    Ok(true)
+}
+
+fn pending(root: &Path) -> Result<Vec<(SourceAdmissionScope, Record)>> {
+    if !check_root(root)? {
+        return Ok(Vec::new());
     }
     let mut records = Vec::new();
     for entry in fs::read_dir(root).map_err(|_| storage())? {
@@ -211,6 +265,7 @@ fn wrong_observation() -> Error {
 
 impl Journal {
     fn open(root: &Path, scope: SourceAdmissionScope) -> Result<Self> {
+        check_root(root)?;
         create_directory(root)?;
         let directory = scope.directory(root);
         create_directory(&directory)?;
@@ -230,10 +285,12 @@ impl Journal {
             }
             _ => storage(),
         })?;
+        check_root(root)?;
         let work = read(root, &scope)?.work;
         Ok(Self { root: directory, scope, work, _owner: owner })
     }
     fn write(&mut self, work: Work) -> Result<()> {
+        check_root(parent_directory(&self.root))?;
         let path = self.root.join(STATE_FILE);
         let temporary = path.with_file_name(format!(".{STATE_FILE}.new"));
         // Exclusive ownership makes an abandoned publication temporary safe to remove. Never recover its contents.
@@ -257,7 +314,7 @@ fn read(root: &Path, scope: &SourceAdmissionScope) -> Result<Record> {
     let path = scope.directory(root).join(STATE_FILE);
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Ok(Record { work: Work::Quiet {}, written_at: None });
+            return Ok(Record::quiet());
         }
         Ok(metadata) if metadata.file_type().is_file() => {}
         _ => return Err(storage()),

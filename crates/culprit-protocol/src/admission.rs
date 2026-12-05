@@ -69,3 +69,20 @@ pub struct CollectionAdmissionRecord {
     #[ts(type = "number | null")]
     pub recorded_at_unix_seconds: Option<u64>,
 }
+
+/// The saved row and revision captured for a scan. The name is its alias at capture.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ScanRecoveryRoute {
+    pub connection_id: String,
+    pub name: String,
+    pub revision: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ScanRecoveryStatus {
+    pub record: CollectionAdmissionRecord,
+    pub current_name: Option<String>,
+    pub can_retry: bool,
+}

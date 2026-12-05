@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.admission.pending": "599e888073545324c629fb728c4e1877a4d3511efbe445c9efeb34986e1245f2",
       "collection.file_error": "46acb0668de80cc109e3ab211dc5079bfc41ae8ebf98185f4ef04507732fc1c5",
       "delivery.journal.unsupported_format": "90d333ba5071f873534bc478b87ee66f906a07bcff8a9795a68ad5da3f40d0ee",
       "native_events.context": "26e0b0ddf9ebfcb2e4418d0d832733b5caf5205cba6ca7acccf898a798acf8ed",
@@ -31,6 +32,7 @@
       "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
     }
   },
+  "collection.admission.pending": "A observação {observation} bloqueia a coleta para a conexão salva registrada como {connection}.",
   "collection.file_error": "Não foi possível salvar a exportação de telemetria.",
   "delivery.journal.unsupported_format": "Este registro de entrega usa um formato não compatível.",
   "native_events.context": "Os rótulos do banco de dados e do cliente são contexto capturado. Eles não identificam um serviço da aplicação nem a instrução que causou o evento.",

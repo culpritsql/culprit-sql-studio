@@ -5,6 +5,7 @@ import type { NativeIdentity } from "../gen/NativeIdentity";
 import type { Report } from "../gen/Report";
 import type { RuntimePopulationCatalog } from "../gen/RuntimePopulationCatalog";
 import type { SavedQuery } from "../gen/SavedQuery";
+import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
 import { api, errorMessage, type ApiError } from "./api";
 import { removeEditorTabs, renameEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
@@ -405,15 +406,16 @@ function showsScanFailure(view: View): boolean {
 }
 
 /** Capture the scan's display owner when the user acts, including when a preflight must finish first. */
-export function prepareScan(name: string): () => Promise<void> {
+export function prepareScan(name: string, retry?: ScanRecoveryRoute): () => Promise<void> {
   const origin = scanViewVersion;
   const visible = showsScanFailure(getState().view);
-  return () => reports.scan(selection(name), visible && origin === scanViewVersion);
+  const target = selection(name);
+  return () => reports.scan(target, visible && origin === scanViewVersion, retry);
 }
 
 /** Refresh only the current report session; a stale view cannot start work for a different connection. */
-export function scan(name: string): Promise<void> {
-  return prepareScan(name)();
+export function scan(name: string, retry?: ScanRecoveryRoute): Promise<void> {
+  return prepareScan(name, retry)();
 }
 
 export function toggleDismissed(id: string): void {

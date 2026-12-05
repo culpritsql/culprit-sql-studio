@@ -59,8 +59,9 @@ pub(crate) async fn scan(
     window_minutes: Option<u32>,
     population: Option<culprit_core::telemetry::NativeIdentity>,
     asked_for: Option<bool>,
+    retry: Option<culprit_workspace::ScanRecoveryRoute>,
 ) -> DesktopResult<DesktopAttempt<culprit_core::ObservedScanAttempt>> {
-    scan_report(&ws, &name, window_minutes, population, asked_for).await
+    scan_report(&ws, &name, window_minutes, population, asked_for, retry.as_ref()).await
 }
 
 pub(super) async fn scan_report(
@@ -69,39 +70,40 @@ pub(super) async fn scan_report(
     window_minutes: Option<u32>,
     population: Option<culprit_core::telemetry::NativeIdentity>,
     asked_for: Option<bool>,
+    retry: Option<&culprit_workspace::ScanRecoveryRoute>,
 ) -> DesktopResult<DesktopAttempt<culprit_core::ObservedScanAttempt>> {
     let defaults = SnapshotOptions::default();
     let window = requested_window(window_minutes).unwrap_or(defaults.window_in_minutes());
     let options = SnapshotOptions { workload_population: population, ..defaults.with_window_minutes(window) };
-    let reject = DesktopError::for_call(asked_for);
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).map_err(reject)?;
-    let result = ws.scan_with_log(name, &options, None, observation.operation().map_err(reject)?).await;
-    let attempt = culprit_workspace::project_scan_attempt(observation.finish_call(result)).map_err(reject)?;
+    let (attempt, route) =
+        ws.observed_scan_with_recovery(name, &options, None, retry).await.map_err(DesktopError::for_call(asked_for))?;
     let attempt = match attempt {
         culprit_core::ObservedScanAttempt::Complete { report } => {
             culprit_core::ObservedScanAttempt::Complete { report: Box::new(for_ui(*report)) }
         }
         other => other,
     };
-    Ok(DesktopAttempt::scan(attempt, asked_for))
+    Ok(DesktopAttempt::scan(attempt, asked_for, route))
 }
 #[tauri::command]
-pub(crate) async fn collection_admission_record(
+pub(crate) async fn scan_recovery_status(
     ws: Ws<'_>,
-) -> Result<culprit_core::telemetry::CollectionAdmissionRecord> {
-    ws.collection_admission_record().await
+    route: culprit_workspace::ScanRecoveryRoute,
+) -> Result<culprit_workspace::ScanRecoveryStatus> {
+    ws.scan_recovery_status(&route).await
 }
 
 #[tauri::command]
-pub(crate) async fn acknowledge_collection_quiescence(
+pub(crate) async fn acknowledge_scan_quiescence(
     ws: Ws<'_>,
+    route: culprit_workspace::ScanRecoveryRoute,
     observation_id: String,
     source_quiescent: bool,
-) -> Result<culprit_core::telemetry::CollectionAdmissionStatus> {
+) -> Result<()> {
     if !source_quiescent {
         return Err(Error::invalid(culprit_core::t!("outbox.cli.source_quiescent")));
     }
-    ws.acknowledge_collection_quiescence(&observation_id).await
+    ws.acknowledge_scan_quiescence(&route, &observation_id).await
 }
 
 /// The brief a coding agent is given: in English whatever the app's language, report and all.
