@@ -703,6 +703,10 @@ class DependencyBoundaryTests(unittest.TestCase):
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
                 patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
                 patch.object(BOUNDARIES, "verify_owner_derive_target") as owner_derive, \
+                patch.object(BOUNDARIES, "verify_final_graphs", wraps=BOUNDARIES.verify_final_graphs) as final_graphs, \
+                patch.object(BOUNDARIES, "verify_final_manifest_graphs") as final_manifests, \
+                patch.object(BOUNDARIES, "verify_warehouse_compositions") as warehouse_compositions, \
+                patch.object(BOUNDARIES, "verify_final_source") as final_source, \
                 patch.object(BOUNDARIES, "verify_read_features") as read_features, \
                 patch.object(BOUNDARIES, "verify_english_wasm") as english, \
                 patch.object(BOUNDARIES, "verify_wasm_build_selection") as build_selection, \
@@ -713,10 +717,15 @@ class DependencyBoundaryTests(unittest.TestCase):
                 patch.object(BOUNDARIES, "verify_narrow_browser_plan_surface") as narrow_surface, \
                 patch.object(BOUNDARIES, "tree_output", return_value=[]), \
                 patch.object(BOUNDARIES.subprocess, "run") as run, redirect_stdout(StringIO()):
-            BOUNDARIES.main()
+            BOUNDARIES.main(final=True)
         semantic.assert_called_once_with(strict=True)
         retirement.assert_called_once_with()
         owner_derive.assert_called_once_with()
+        final_graphs.assert_called_once_with()
+        final_manifests.assert_called_once()
+        warehouse_compositions.assert_called_once()
+        final_source.assert_called_once()
+        self.assertIn(("culprit-evidence", BOUNDARIES.ALL_FEATURES), calls)
         catalogs.assert_called_once_with()
         portable_owners.assert_called_once_with()
         plan_manifests.assert_called_once_with()
@@ -821,6 +830,24 @@ class DependencyBoundaryTests(unittest.TestCase):
                     path.write_text(text)
                     with self.assertRaisesRegex(RuntimeError, "Cargo.toml: retired telemetry Cargo feature"):
                         BOUNDARIES.verify_retired_telemetry_feature(root)
+
+    def test_retired_telemetry_feature_rejects_implicit_optional_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "Cargo.toml"
+            for text in (
+                '[dependencies]\ntelemetry = { version = "1", optional = true }',
+                '[target."cfg(unix)".build-dependencies]\n'
+                'telemetry = { package = "cover", version = "1", optional = true }',
+                '[workspace.dependencies]\ntelemetry = { version = "1" }\n'
+                '[target."cfg(windows)".dependencies]\ntelemetry = { workspace = true, optional = true }',
+            ):
+                with self.subTest(text=text):
+                    path.write_text(text)
+                    with self.assertRaisesRegex(RuntimeError, "Cargo.toml: retired telemetry Cargo feature"):
+                        BOUNDARIES.verify_retired_telemetry_feature(root)
+                    path.write_text(text + '\n[features]\ncoverage = ["dep:telemetry"]\n')
+                    BOUNDARIES.verify_retired_telemetry_feature(root)
 
     def test_retired_telemetry_feature_rejects_rust_cfg_only(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -971,7 +998,8 @@ class FinalArchitectureTests(unittest.TestCase):
                 if expected == selection:
                     return ["culprit-collector v1|", f"{store} v1|write", f"{recovery} v1|write"]
             self.assertIn(selection, self.guard["READ_FEATURES"])
-            return [f"{name} v1|read" for name in self.guard["selected_adapters"](selection)]
+            readers = BOUNDARIES.WAREHOUSE_READER_BASE | self.guard["selected_adapters"](selection)
+            return [f"{name} v1|read" for name in readers]
 
         with patch.object(BOUNDARIES, "tree_output", side_effect=graphs) as tree, redirect_stdout(StringIO()):
             BOUNDARIES.verify_warehouse_compositions(self.guard)
@@ -981,10 +1009,29 @@ class FinalArchitectureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "forbidden read dependencies"):
                 BOUNDARIES.verify_warehouse_compositions(self.guard)
 
+    def test_reader_requires_base_packages_and_every_selected_adapter_in_both_graphs(self):
+        selection = ("warehouse-adx", "evidence-azure")
+        # Keep the other adapter present so this also detects a check for only one adapter.
+        required = {"culprit-evidence", "culprit-synthesis", "culprit-read", "culprit-store-adx", "culprit-blob-azure"}
+        self.guard.update(READ_FEATURES=(selection,), WRITER_FEATURES=())
+        workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+        states = workspace.closure(selection)
+        for missing in sorted(required):
+            with self.subTest(missing=missing):
+                packages = required - {missing}
+                resolved = [f"{name} v1|" for name in packages]
+                target = BOUNDARIES.WAREHOUSE_TARGETS[0]
+                with patch.object(BOUNDARIES, "tree_output", return_value=resolved):
+                    with self.assertRaisesRegex(RuntimeError, rf"\[{target}\]: missing read dependencies: {missing}$"):
+                        BOUNDARIES.verify_warehouse_target(self.guard, target)
+                manifest = {name: features for name, features in states.items() if name != missing}
+                with patch.object(workspace, "closure", return_value=manifest):
+                    with self.assertRaisesRegex(RuntimeError, rf"\[manifest\]: missing read dependencies: {missing}$"):
+                        BOUNDARIES.verify_warehouse_reader_manifests(self.guard, workspace)
 
     def test_resolved_reader_refuses_write_on_a_selected_backend(self):
         def graphs(package, features, fmt, target):
-            selected = self.guard["selected_adapters"](features.split(","))
+            selected = BOUNDARIES.WAREHOUSE_READER_BASE | self.guard["selected_adapters"](features.split(","))
             return [f"{name} v1|{'write' if name == 'culprit-store-adx' else 'read'}" for name in selected]
 
         with patch.object(BOUNDARIES, "tree_output", side_effect=graphs), redirect_stdout(StringIO()):
@@ -1229,6 +1276,27 @@ class ArchitectureCeilingTests(unittest.TestCase):
     def measured(self, scope, rule):
         return next(sites for name, owner, _, sites in BOUNDARIES.architecture_ceilings(self.root)
                     if owner == scope and name == rule)
+
+    def test_final_layout_checks_both_analysis_roots(self):
+        core = "crates/culprit-core/src/analysis"
+        checks = "crates/culprit-checks/src"
+        self.write(f"{core}/checks/health.rs",
+                   'check!(Health: info, decide = decide); fn info() -> CheckInfo { CheckInfo { id: "health".into() } }')
+        for source in (core, checks):
+            with self.subTest(source=source):
+                read = self.write(f"{source}/pipeline.rs", 'fn read(f: &Finding) { f.id.starts_with("health:"); }')
+                self.assertEqual(len(self.measured("culprit-checks", "other check-ID or rule operation")), 1)
+                read.unlink()
+
+                switch = self.write(f"{source}/refine/health.rs", 'fn select(f: &Finding) -> bool { f.check == "health" }')
+                with self.assertRaisesRegex(RuntimeError, r"(?s)check-ID string switch forbidden.*refine/health\.rs"):
+                    BOUNDARIES.verify_semantic_boundaries(self.root)
+                switch.unlink()
+
+                dashboard = self.write(f"{source}/views/dashboard/health.rs", 'const SOURCE: &str = "memory-failures";')
+                with self.assertRaisesRegex(RuntimeError, r"raw provider source literal.*views/dashboard/health\.rs"):
+                    BOUNDARIES.verify_semantic_boundaries(self.root)
+                dashboard.unlink()
 
     def test_secret_access_ceilings_count_production_sites_once_per_crate_and_method(self):
         from boundary_secrets import ACCESS_CEILINGS, GRAPH_LIMIT
@@ -3123,6 +3191,13 @@ class SemanticBoundaryTests(unittest.TestCase):
             paths[1].write_text("TelemetryCollection::Snapshot(SnapshotDataset::Example)")
             BOUNDARIES.verify_dataset_owners(root)
             paths[1].write_text("const DATASET: SnapshotDataset = SnapshotDataset::Example;")
+            with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):
+                BOUNDARIES.verify_dataset_owners(root)
+            registration = paths[1].with_name("recipes.rs")
+            registration.write_text(
+                'const REGISTRATIONS: &[Registration] = &['
+                'streamed!("mysql.example", SnapshotDataset::Example, read::Example)];'
+            )
             BOUNDARIES.verify_dataset_owners(root)
 
     def test_actual_repository_passes_semantic_boundaries(self):
