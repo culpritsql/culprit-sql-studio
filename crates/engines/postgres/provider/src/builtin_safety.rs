@@ -92,6 +92,7 @@ fn template_fingerprint() -> String {
         include_str!("../../knowledge/src/settings.rs"),
         include_str!("../../knowledge/src/settings/cohort.rs"),
         include_str!("../../knowledge/src/catalog_scan.rs"),
+        include_str!("../../knowledge/src/scan_counters.rs"),
         include_str!("telemetry/mod.rs"),
         include_str!("telemetry/recipes.rs"),
         include_str!("telemetry/settings_profile.rs"),

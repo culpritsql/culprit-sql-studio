@@ -139,3 +139,4 @@ pub mod table_bloat;
 
 pub mod catalog_scan;
 pub mod scan;
+pub mod scan_counters;

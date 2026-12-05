@@ -130,7 +130,7 @@ impl Recipe {
                 limit,
             )
             .sql()),
-            Self::Sequences => Ok(native::sequences::query(Some(limit))),
+            Self::Sequences => Ok(culprit_postgres_knowledge::catalog_scan::sequence_query(Some(limit))),
             Self::Cleanup => {
                 culprit_postgres_knowledge::retention::read::capture_query(meta.version, meta.standby, limit)
             }
@@ -242,7 +242,7 @@ impl Recipe {
                 ))
             }
             Self::Sequences => {
-                let sequence = native::sequences::decode(row.clone())?;
+                let sequence = native::sequences::decode(row)?;
                 let source = "pg_sequences".to_owned();
                 Ok((
                     source.clone(),

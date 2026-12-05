@@ -6,7 +6,7 @@ use crate::{
     StatisticsInfo, TableStat, TableStorage,
     catalog_projection::{
         apply_mysql_mixed_collations, counter_number, mysql_delete_rule, mysql_index_key_part, mysql_integer_bounds,
-        mysql_sequence_capacity, pg_sequence_capacity, push_unique_constraint_issue,
+        mysql_sequence_capacity, push_unique_constraint_issue,
     },
     source_id,
 };
@@ -115,7 +115,9 @@ impl CatalogContext {
                         ok = false;
                         continue;
                     };
-                    let Some(seq) = pg_sequence_capacity(native) else {
+                    let Some(seq) =
+                        culprit_postgres_knowledge::catalog_scan::project_sequence(&native.catalog.properties)
+                    else {
                         ok = false;
                         continue;
                     };
