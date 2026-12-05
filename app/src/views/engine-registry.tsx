@@ -88,8 +88,8 @@ export type NativeEngineViews = {
   matchNativeFailureRow?: (fact: EngineFact, position: number) => NativeFailureRowPresentation | null;
   extractActivityHistory?: (snapshot: Pick<Snapshot, "observations">) => ActivityHistory | null;
   extractSessionMemory?: (snapshot: Pick<Snapshot, "observations">) => SessionMemorySnapshot | null;
-  hasTerminationHistory?: (snapshot: Pick<Snapshot, "observations">) => boolean;
-  resolveNodeHealthSummary?: (snapshot: Pick<Snapshot, "observations" | "sources">) => "available" | "unavailable" | null;
+  hasTerminationHistory?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => boolean;
+  resolveNodeHealthSummary?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => "available" | "unavailable" | null;
 };
 
 type EngineUi = Readonly<{
@@ -333,16 +333,12 @@ export function extractNativeSessionMemory(snapshot: Pick<Snapshot, "observation
   return null;
 }
 
-export function hasNativeTerminationHistory(snapshot: Pick<Snapshot, "observations">): boolean {
-  return ENGINES.some((engine) => engineViews(engine)?.hasTerminationHistory?.(snapshot) === true);
+export function hasNativeTerminationHistory(snapshot: Pick<Snapshot, "server" | "observations" | "sources">): boolean {
+  return snapshot.server ? engineViews(snapshot.server.engine)?.hasTerminationHistory?.(snapshot) ?? false : false;
 }
 
-export function resolveNativeNodeHealthSummary(snapshot: Pick<Snapshot, "observations" | "sources">): "available" | "unavailable" | null {
-  for (const engine of ENGINES) {
-    const resolved = engineViews(engine)?.resolveNodeHealthSummary?.(snapshot);
-    if (resolved) return resolved;
-  }
-  return null;
+export function resolveNativeNodeHealthSummary(snapshot: Pick<Snapshot, "server" | "observations" | "sources">): "available" | "unavailable" | null {
+  return snapshot.server ? engineViews(snapshot.server.engine)?.resolveNodeHealthSummary?.(snapshot) ?? null : null;
 }
 
 export function CachedGrantStatement(props: StatementGrantProps) {

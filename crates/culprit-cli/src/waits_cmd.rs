@@ -8,6 +8,7 @@ use culprit_core::{
     Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit,
     SnapshotDraft as Snapshot, WaitSample, WaitsReport, format, t,
 };
+use culprit_workspace::presentation::waits::yugabyte::{ClusterWaits, Source, shown_nodes, shown_terminations};
 use culprit_workspace::{
     Workspace,
     presentation::sections::ReportSections,
@@ -90,15 +91,11 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
     let snapshot = admitted.snapshot().wire();
     let waits = culprit_workspace::explain_waits_in(admitted.snapshot());
     let sections = ReportSections::retained(admitted)?;
+    let cluster = ClusterWaits::from_snapshot(admitted.snapshot());
     match out.format() {
         Format::Json => {
             let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });
-            if let Some(resources) = culprit_core::facts::yugabyte::node_resources(snapshot) {
-                value["node_resources"] = json!(resources);
-            }
-            if let Some(history) = culprit_core::facts::yugabyte::termination_history(snapshot) {
-                value["terminations"] = json!(history);
-            }
+            cluster.write_json(&mut value);
             for detail in wait_sections::details(admitted) {
                 value[detail.key()] = match detail {
                     WaitDetail::Compilation(view) => json!(view),
@@ -140,11 +137,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
             }
             sections.write_json(&mut value, None);
             let mut notes = snapshot
-                .source_problem(&[
-                    culprit_core::source_id::DOCDB_ACTIVITY_HISTORY,
-                    culprit_core::source_id::DOCDB_TERMINATIONS,
-                    culprit_core::source_id::DOCDB_NODE_RESOURCES,
-                ])
+                .source_problem(&[culprit_core::source_id::DOCDB_ACTIVITY_HISTORY])
                 .into_iter()
                 .collect::<Vec<_>>();
             notes.extend(snapshot.source_problem(&[culprit_core::source_id::SESSIONS]));
@@ -154,7 +147,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
             println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
         }
         format => {
-            print_report(name, snapshot, waits.as_ref());
+            print_report(name, snapshot, waits.as_ref(), &cluster);
             for section in sections.iter() {
                 if format == Format::Md {
                     println!("\n{}", section.markdown());
@@ -172,7 +165,7 @@ fn bar(share: f64) -> String {
     format!("{}{}", "█".repeat(filled), "·".repeat(20 - filled))
 }
 
-fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
+fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, cluster: &ClusterWaits<'_>) {
     match waits {
         Some(w) => {
             let title = if w.activity.is_some() {
@@ -256,7 +249,7 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
     if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::SESSIONS]) {
         println!("\n{}", t!("cli.note", note = reason));
     }
-    if let Some(history) = culprit_core::facts::yugabyte::termination_history(snapshot) {
+    if let Source::Measured(history) = &cluster.terminations {
         let n = history.events.len();
         println!("\n{}", t!("cli.waits.terminations", source = &history.source, n = n, count = n.to_string()));
         println!(
@@ -265,7 +258,7 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
             history.visibility,
             if history.partial { t!("cli.waits.partial") } else { String::new() }
         );
-        for event in history.events.iter().take(12) {
+        for event in shown_terminations(history) {
             let node = event.node.clone().unwrap_or_else(|| t!("cli.unknown"));
             let query = event.query_id.clone().unwrap_or_else(|| t!("cli.waits.unresolved"));
             println!(
@@ -276,13 +269,13 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
                 t!("cli.waits.query", id = query)
             );
         }
-        if history.events.len() > 12 {
+        if shown_terminations(history).count() < history.events.len() {
             println!("  {}", t!("cli.waits.first_records"));
         }
         for note in &history.notes {
             println!("  {note}");
         }
-    } else if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::DOCDB_TERMINATIONS]) {
+    } else if let Source::Unavailable(reason) = &cluster.terminations {
         println!("{}", t!("cli.waits.terminations_unavailable", reason = reason));
     }
     if let Some(p) = &snapshot.pressure {
@@ -290,7 +283,7 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
         print_storage(&p.files);
         print_replicas(&p.replicas);
     }
-    if let Some(resources) = culprit_core::facts::yugabyte::node_resources(snapshot) {
+    if let Source::Measured(resources) = &cluster.nodes {
         println!(
             "\n{}",
             t!(
@@ -305,13 +298,7 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
             Some(culprit_core::MemoryLimit::Bytes(n)) => format::bytes(n),
             None => t!("cli.unknown"),
         };
-        for node in resources
-            .nodes
-            .iter()
-            .filter(|n| !n.available)
-            .chain(resources.nodes.iter().filter(|n| n.available))
-            .take(12)
-        {
+        for node in shown_nodes(resources) {
             if !node.available {
                 println!("  {}: {}", node.node, t!("cli.waits.node_unavailable"));
                 continue;
@@ -335,7 +322,7 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
                 println!("    {}: {tracked}", memory.name);
             }
         }
-        if resources.nodes.len() > 12 {
+        if shown_nodes(resources).count() < resources.nodes.len() {
             println!("  {}", t!("cli.waits.first_nodes"));
         }
         if resources.partial {
@@ -344,7 +331,7 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
         for note in &resources.notes {
             println!("  {note}");
         }
-    } else if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::DOCDB_NODE_RESOURCES]) {
+    } else if let Source::Unavailable(reason) = &cluster.nodes {
         println!("{}", t!("cli.waits.resources_unavailable", reason = reason));
     }
     let o = snapshot.counters_summary();

@@ -11,7 +11,7 @@ const limit = (n: MemoryLimit | null) => n === null ? t("ui.node_resources.not_p
 
 export function NodeResourcesView({ resources: r }: { resources: NodeResources }) {
   const [page, setPage] = useState(0);
-  const nodes = r.nodes.slice(0, 1000).sort((a, b) => Number(a.available) - Number(b.available));
+  const nodes = [...r.nodes.filter((node) => !node.available), ...r.nodes.filter((node) => node.available)].slice(0, 1000);
   const currentPage = Math.min(page, Math.max(0, Math.ceil(nodes.length / PAGE_SIZE) - 1));
   const visible = nodes.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   return <section className="operational-card" aria-label={t("ui.node_resources.label")}>
