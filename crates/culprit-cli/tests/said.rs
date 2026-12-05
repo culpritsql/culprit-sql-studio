@@ -644,6 +644,132 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
     }
 }
 
+#[tokio::test]
+async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native_receipt() {
+    use culprit_core::evidence::test_support::{query_runtime_fragment_evidence, query_wait_fragment_evidence};
+    use culprit_core::telemetry::*;
+    use culprit_core::{AuthKind, SnapshotDraft, engine_ids};
+    use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    fn read(
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+        stream: TelemetryStream,
+    ) -> Box<CapturedQueryHistoryRead> {
+        let capture = CaptureIdentity {
+            observation_id: "query-fragments-original".into(),
+            revision: Some(CaptureRevision {
+                outbox_id: "fixture-outbox".into(),
+                owner_epoch: "1".into(),
+                sequence: "1".into(),
+            }),
+        };
+        let rows = rows
+            .into_iter()
+            .filter(|row| {
+                matches!(
+                    (stream, row),
+                    (TelemetryStream::QueryRuntime, TelemetryRecord::QueryRuntime(_))
+                        | (TelemetryStream::QueryWaits, TelemetryRecord::QueryWaits(_))
+                )
+            })
+            .enumerate()
+            .map(|(ordinal, row)| (ExportedRecord::new(&source, &capture, row).unwrap(), ordinal as u32))
+            .collect::<Vec<_>>();
+        let receipt = CapturedReadRef::new(
+            &source,
+            capture,
+            digest(b"private-fragment-manifest"),
+            vec![CapturedStreamRows { stream, rows: rows.len() as u32 }],
+        )
+        .unwrap();
+        Box::new(
+            CapturedQueryHistoryRead::from_exports(
+                source,
+                receipt,
+                ReferenceCoverage::default(),
+                ("2020-01-02T00:00:00Z".into(), "2020-01-02T00:00:01Z".into()),
+                rows,
+                true,
+            )
+            .unwrap(),
+        )
+    }
+
+    let h = home("waits-query-fragments");
+    let ws = Arc::new(Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster())));
+    let name = "saved-fragments";
+    ws.add_connection(NewConnection {
+        name: name.into(),
+        input: "Server=source.example,14333;Database=culprit_demo".into(),
+        engine: Some(engine_ids::MSSQL),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    ws.set_agent_access(name, AgentAccess::Stats).unwrap();
+    let mut snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
+    snapshot.identity = None;
+    let (source, rows) = query_runtime_fragment_evidence(true);
+    let runtime_window = source.query_history().unwrap().interval.clone();
+    let runtime = read(source, rows, TelemetryStream::QueryRuntime);
+    culprit_core::facts::mssql::set_runtime_fragments(
+        &mut snapshot,
+        Some(Box::new(RecordedQueryHistoryRead::Captured { read: runtime })),
+    );
+    let (source, rows) = query_wait_fragment_evidence();
+    let wait_window = source.query_history().unwrap().interval.clone();
+    let waits = read(source, rows, TelemetryStream::QueryWaits);
+    culprit_core::facts::mssql::set_query_wait_fragments(
+        &mut snapshot,
+        Some(Box::new(RecordedQueryHistoryRead::Captured { read: waits })),
+    );
+    let owner = ws.roster().require(&snapshot.server.engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
+    reports::save_for_connection(&ws, name, &report).unwrap();
+
+    let cli = execute(&h, &["--format", "json", "waits", name], None);
+    assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
+    let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
+    let args = json!({ "connection": name, "report_id": report.snapshot.id }).as_object().unwrap().clone();
+    let reply = server.handle("contract", "waits", args.clone()).await;
+    let mcp: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+    assert_ne!(reply.is_error, Some(true), "{mcp}");
+    ws.set_agent_access(name, AgentAccess::Query).unwrap();
+    let query_reply = server.handle("contract", "waits", args).await;
+    assert_ne!(query_reply.is_error, Some(true));
+    let query: Value = serde_json::from_str(&query_reply.content[0].as_text().unwrap().text).unwrap();
+    let human = execute(&h, &["--format", "md", "waits", name], None);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let markdown = String::from_utf8(human.stdout).unwrap();
+    assert!(markdown.contains("2020-01-02T00:00:01Z"));
+    assert!(markdown.contains(runtime_window.from.as_str()));
+    assert!(markdown.contains(wait_window.until.as_str()));
+    assert!(!markdown.contains("fixture-outbox"));
+    for (key, window) in [("runtime_fragments", runtime_window), ("query_wait_fragments", wait_window)] {
+        let section = &cli[key];
+        assert_eq!(&mcp[key], section);
+        assert_eq!(&query[key], section);
+        assert_eq!(section["history_window"], json!({ "from": window.from, "until": window.until }));
+        assert_eq!(section["collected_until"], "2020-01-02T00:00:01Z");
+        assert_eq!(section["entries_presented"], 2);
+        assert!(section["entries"][0]["reference"].is_string());
+        assert!(section.get("description").is_none() && section.get("read").is_none());
+        assert!(section["entries"][0].get("native").is_none());
+        assert!(!section.to_string().contains("fixture-outbox"));
+    }
+    assert!(cli["runtime_fragments"].to_string().contains("9007199254740993"));
+    let wait = culprit_core::t!(
+        "view.query_wait_fragments.quantity",
+        value = culprit_core::format::digits("9007199254740993".into()),
+        unit = "µs"
+    );
+    assert_eq!(cli["query_wait_fragments"]["entries"][0]["metrics"][0]["text"], wait);
+}
+
 #[test]
 fn raw_add_refuses_a_ca_the_native_mode_ignores() {
     let h = home("tls-ca-applicability");

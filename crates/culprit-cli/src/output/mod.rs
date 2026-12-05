@@ -951,6 +951,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
 
 #[cfg(test)]
 pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_core::Profile) -> Value {
+    use culprit_workspace::presentation::query_history::Fragment;
     let s = &report.snapshot;
     json!({
         "connection": s.connection,
@@ -983,8 +984,8 @@ pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_
         "cdc":report.change_capture.cdc.as_ref().map(|reports|reports.iter().map(|report|observations::compact_change_capture(report.into())).collect::<Vec<_>>()),
         "change_feed":report.change_capture.change_feed.as_ref().map(|reports|reports.iter().map(|report|observations::compact_change_capture(report.into())).collect::<Vec<_>>()),
         },
-        "runtime_fragments": report.runtime_fragments.as_deref().map(observations::compact_runtime_fragments),
-        "query_wait_fragments": report.query_wait_fragments.as_deref().map(observations::compact_query_wait_fragments),
+        "runtime_fragments": report.runtime_fragments.as_deref().map(|view| Fragment::Runtime(view).public_json().unwrap()),
+        "query_wait_fragments": report.query_wait_fragments.as_deref().map(|view| Fragment::Waits(view).public_json().unwrap()),
         "index_configuration":report.index_configuration.iter().map(observations::compact_index_configuration).collect::<Vec<_>>(),
         "indexed_views":report.indexed_views.iter().map(observations::compact_indexed_views).collect::<Vec<_>>(),
         "source_acquisitions": report.source_acquisitions,
@@ -1063,8 +1064,9 @@ fn native_scan_sections(report: &culprit_core::OperationalReports, full: bool) -
     sections.extend(report.change_capture.change_feed.iter().flatten().map(observations::change_feed));
     sections.extend(report.group_replication.iter().flatten().map(observations::group_replication));
     sections.extend(report.galera.iter().flatten().map(observations::galera));
-    sections.extend(report.runtime_fragments.as_deref().map(observations::runtime_fragments));
-    sections.extend(report.query_wait_fragments.as_deref().map(observations::query_wait_fragments));
+    sections.extend(
+        culprit_workspace::presentation::query_history::prepared(report).map(observations::query_history_fragment),
+    );
     sections.extend(report.table_memory.iter().flatten().map(observations::table_memory));
     if let Some(current) = &report.provider_acquisition {
         sections.push(if full {

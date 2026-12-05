@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RuntimeFragments } from "../views/mssql/RuntimeFragments";
+import { RuntimeFragments } from "../components/QueryHistoryFragments";
 import { HealthTab } from "../views/ReportHealth";
 import { runtimeFragmentReport } from "../test/runtime-fragments";
 import { pageServerReadHealthReport } from "../test/page-server-reads";
@@ -17,7 +17,12 @@ test("runtime fragment pages preserve exact original counters unknown mean and u
 test("Health renders runtime and wait historical disclosures together and retains unavailable runtime context", () => {
   const saved = pageServerReadHealthReport(null); const view = runtimeFragmentReport(0); view.source_state = "unavailable"; view.selected_rows = null; view.summary = t("view.runtime_fragments.unavailable"); saved.runtime_fragments = view;
   saved.query_wait_fragments = queryWaitFragmentReport(0);
+  saved.snapshot.server.engine = "postgres";
+  saved.query_wait_fragments.collected_from = "2026-11-15T12:00:00.123456Z";
+  saved.query_wait_fragments.collected_until = "2026-11-15T12:00:01.123456Z";
   const html = renderToStaticMarkup(<HealthTab report={saved} pressure={null} resources={[]} engineLabel="PostgreSQL" />); expect(html).toContain(view.title); expect(html).toContain(t("view.query_wait_fragments.title")); expect(html).toContain(view.summary); expect(html).not.toContain(t("ui.health.empty"));
+  expect(html).toContain("2026-11-15T12:00:01.123456Z");
+  expect(html.split(`aria-label="${view.title}"`)).toHaveLength(2);
 });
 test("runtime native labels and original keys remain text with no current query links or executable markup", () => {
   const view = runtimeFragmentReport(1); view.entries[0]!.metrics[0]!.title = '<script>runtime_canary()</script>'; view.entries[0]!.native.native.qualifiers.original_outcome = '<a href="https://private.invalid">value</a>';

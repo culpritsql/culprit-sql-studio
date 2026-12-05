@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::evidence::test_support::query_wait_fragment_evidence;
 use culprit_core::telemetry::*;
+use culprit_workspace::presentation::query_history::Fragment;
 fn report() -> QueryWaitFragmentReport {
     let (source, records) = query_wait_fragment_evidence();
     let capture = CaptureIdentity {
@@ -49,7 +50,7 @@ fn human_wait_output_keeps_each_native_fragment_and_every_scope_distribution_and
     for limitation in &report.limitations {
         assert!(text.contains(limitation));
     }
-    let compact = compact_query_wait_fragments(&report);
+    let compact = Fragment::Waits(&report).public_json().unwrap();
     assert_eq!(compact["entries_presented"], 2);
     assert_eq!(compact["historical_context"], true);
     assert_eq!(compact["references_complete"], report.references_complete.unwrap());
@@ -72,5 +73,5 @@ fn native_labels_are_bounded_escaped_and_unavailable_history_is_not_zero_measure
     let text = query_wait_fragments(&unavailable);
     assert!(text.contains(&unavailable.summary));
     assert!(text.contains(unavailable.source_reason.as_deref().unwrap()));
-    assert_eq!(compact_query_wait_fragments(&unavailable)["selected_rows"], serde_json::Value::Null);
+    assert_eq!(Fragment::Waits(&unavailable).public_json().unwrap()["selected_rows"], serde_json::Value::Null);
 }

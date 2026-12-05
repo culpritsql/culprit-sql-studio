@@ -369,11 +369,13 @@ fn present_captures(
         }
         Some(Analysis::RuntimeFragments) => {
             let report = culprit_workspace::collected_resources::query_runtime_fragments(&capture)?;
-            output.emit(&report, || observations::runtime_fragments(&report))?;
+            let fragment = culprit_workspace::presentation::query_history::Fragment::Runtime(&report);
+            output.emit(&fragment.public_json()?, || observations::query_history_fragment(fragment))?;
         }
         Some(Analysis::QueryWaitFragments) => {
             let report = culprit_workspace::collected_resources::query_wait_fragments(&capture)?;
-            output.emit(&report, || observations::query_wait_fragments(&report))?;
+            let fragment = culprit_workspace::presentation::query_history::Fragment::Waits(&report);
+            output.emit(&fragment.public_json()?, || observations::query_history_fragment(fragment))?;
         }
         Some(Analysis::PageServerReads) => {
             let analysis = culprit_workspace::collected_resources::page_server_reads(&capture, definitions.as_ref())?;

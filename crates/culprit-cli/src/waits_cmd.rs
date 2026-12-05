@@ -8,6 +8,7 @@ use culprit_core::{
     Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit,
     SnapshotDraft as Snapshot, WaitSample, WaitsReport, format, t,
 };
+use culprit_workspace::presentation::query_history::RetainedHistory;
 use culprit_workspace::presentation::waits::yugabyte::{ClusterWaits, Source, shown_nodes, shown_terminations};
 use culprit_workspace::{
     Workspace,
@@ -92,10 +93,12 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
     let waits = culprit_workspace::explain_waits_in(admitted.snapshot());
     let sections = ReportSections::retained(admitted)?;
     let cluster = ClusterWaits::from_snapshot(admitted.snapshot());
+    let history = RetainedHistory::from_report(admitted);
     match out.format() {
         Format::Json => {
             let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });
             cluster.write_json(&mut value);
+            history.write_json(&mut value)?;
             for detail in wait_sections::details(admitted) {
                 value[detail.key()] = match detail {
                     WaitDetail::Compilation(view) => json!(view),
@@ -153,6 +156,14 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
                     println!("\n{}", section.markdown());
                 } else {
                     println!("\n{}", section.text());
+                }
+            }
+            for fragment in history.iter() {
+                let text = crate::output::observations::query_history_fragment(fragment);
+                if format == Format::Md {
+                    println!("\n{}", culprit_model::presentation::section::markdown_text_block(&text));
+                } else {
+                    println!("\n{text}");
                 }
             }
         }

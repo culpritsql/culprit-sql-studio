@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::evidence::test_support::query_runtime_fragment_evidence;
 use culprit_core::telemetry::*;
+use culprit_workspace::presentation::query_history::Fragment;
 fn report() -> QueryRuntimeFragmentReport {
     let (source, records) = query_runtime_fragment_evidence(true);
     let capture = CaptureIdentity {
@@ -49,7 +50,7 @@ fn human_runtime_output_preserves_exact_endpoints_unknown_mean_all_present_metri
     }
     assert!(text.contains("9007199254740993"));
     assert!(text.contains(&t!("view.runtime_fragments.unknown")));
-    let compact = compact_runtime_fragments(&report);
+    let compact = Fragment::Runtime(&report).public_json().unwrap();
     assert_eq!(compact["entries_presented"], 2);
     assert_eq!(compact["entries"][0]["executions"], "2");
     crate::test_support::assert_no_json_keys(
@@ -64,7 +65,7 @@ fn withdrawn_runtime_originals_are_explicitly_unavailable_without_fake_zero_stat
     ));
     let text = runtime_fragments(&report);
     assert!(text.contains(&report.summary));
-    let compact = compact_runtime_fragments(&report);
+    let compact = Fragment::Runtime(&report).public_json().unwrap();
     assert_eq!(compact["selected_rows"], serde_json::Value::Null);
     assert_eq!(compact["entries_presented"], 0);
     assert_eq!(compact["source_state"], "unavailable");

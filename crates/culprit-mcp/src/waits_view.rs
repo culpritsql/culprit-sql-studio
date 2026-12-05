@@ -34,8 +34,6 @@ mod jobs_tests;
 pub(crate) mod page_server_reads;
 mod page_waits;
 pub(crate) mod performance_counters;
-pub(crate) mod query_wait_fragments;
-pub(crate) mod runtime_fragments;
 #[cfg(test)]
 mod section_tests;
 pub(crate) mod source_acquisitions;
@@ -81,23 +79,6 @@ fn file(f: &FileIo) -> Value {
         "writes": f.writes,
         "avg_write": avg(f.write_ms, f.writes),
     })
-}
-
-fn attach_fragments<T>(
-    response: &mut Value,
-    key: &str,
-    current: culprit_core::Result<Option<T>>,
-    previously_present: bool,
-    unavailable: impl FnOnce() -> T,
-    present: impl FnOnce(&T) -> culprit_core::Result<Value>,
-) -> culprit_core::Result<()> {
-    let report = match current {
-        Ok(Some(report)) => report,
-        Ok(None) if !previously_present => return Ok(()),
-        Ok(None) | Err(_) => unavailable(),
-    };
-    response[key] = present(&report)?;
-    Ok(())
 }
 
 /// Keep the original display preview for Query. For Stats, project the complete
@@ -212,9 +193,10 @@ pub fn report_in(
     table_memory::attach(&mut response, report);
     index_configuration::attach(&mut response, report);
     indexed_views::attach(&mut response, report);
-    query_wait_fragments::attach(&mut response, report)?;
+    culprit_workspace::presentation::query_history::RetainedHistory::from_report(admitted)
+        .write_json(&mut response)
+        .inspect_err(|_| culprit_workspace::RequestOperation::presentation_failed())?;
     change_capture::attach(&mut response, report);
-    runtime_fragments::attach(&mut response, report)?;
     source_acquisitions::attach(&mut response, report);
     group_replication::attach(&mut response, report);
     galera::attach(&mut response, report);
@@ -1127,22 +1109,3 @@ pub(crate) mod pool_settings;
 pub(crate) mod managed_instance_resources;
 
 mod change_capture;
-
-#[cfg(test)]
-mod fragment_presentation_tests {
-    use super::*;
-    #[test]
-    fn missing_evidence_and_unserializable_fragment_reports_have_distinct_results() {
-        let mut output = json!({});
-        for key in ["runtime_fragments", "query_wait_fragments"] {
-            let fail = |_: &()| super::reference(std::collections::BTreeMap::from([((1, 2), 0)])).map(Value::String);
-            attach_fragments(&mut output, key, Ok(None), false, || (), fail).unwrap();
-            assert!(output.get(key).is_none());
-            for current in [Ok(Some(())), Ok(None)] {
-                let error = attach_fragments(&mut output, key, current, true, || (), fail).unwrap_err();
-                assert_eq!(json!(error), json!(culprit_core::telemetry::DeliveryProblem::Integrity.error()));
-                assert!(output.get(key).is_none());
-            }
-        }
-    }
-}
