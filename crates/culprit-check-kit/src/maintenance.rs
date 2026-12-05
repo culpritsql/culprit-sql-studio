@@ -4,7 +4,7 @@ use culprit_model::resources::{CleanupHolder, OpenTransaction};
 use culprit_model::{format, t};
 
 /// What holds cleanup back, and how far behind when known: "session 4242, 5.0M transactions behind".
-pub fn cleanup_holder_phrase(h: &crate::OpenTransaction) -> String {
+pub fn cleanup_holder_phrase(h: &OpenTransaction) -> String {
     use CleanupHolder::{PreparedTransaction, ReplicationSlot, Session};
     let name = &h.session;
     match (h.holder, h.xid_age.filter(|a| *a > 0.0).map(format::count)) {
@@ -19,6 +19,6 @@ pub fn cleanup_holder_phrase(h: &crate::OpenTransaction) -> String {
     }
 }
 
-pub fn cleanup_holders_phrase(holders: &[crate::OpenTransaction]) -> String {
+pub fn cleanup_holders_phrase(holders: &[OpenTransaction]) -> String {
     format::list(&holders.iter().map(cleanup_holder_phrase).collect::<Vec<_>>())
 }
