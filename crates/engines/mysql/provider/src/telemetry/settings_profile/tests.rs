@@ -345,8 +345,8 @@ fn profile_caps_are_strict_and_do_not_qualify_cost_or_enable_statements_or_defin
     let cap = bounded_budget(&CollectionBudget::upper_limits());
     assert_eq!(cap.max_queries, 18);
     assert_eq!(cap.max_snapshot_rows, 23);
-    for format in [NativeSettingsFormat::MysqlGlobalVariables, NativeSettingsFormat::MariaDbGlobalVariables] {
-        assert!(format.global_variable_names().unwrap().len() <= cap.max_snapshot_rows as usize);
+    for flavor in [crate::Flavor::Mysql, crate::Flavor::Mariadb] {
+        assert!(culprit_mysql_knowledge::operations::setting_names(flavor).count() <= cap.max_snapshot_rows as usize);
     }
     for mut budget in [
         CollectionBudget::upper_limits(),

@@ -1,6 +1,7 @@
 //! Controlled original SHOW/global settings facts; canonical readers still supply all original proof.
 use super::*;
 use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_mysql_knowledge::settings::GlobalVariableReading;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlobalSettingsFindingCase {
     Disabled,
@@ -34,21 +35,21 @@ pub fn global_settings_finding_evidence(
     format: NativeSettingsFormat,
     case: GlobalSettingsFindingCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    assert!(matches!(
-        format,
-        NativeSettingsFormat::MysqlGlobalVariables | NativeSettingsFormat::MariaDbGlobalVariables
-    ));
+    let flavor = format.mysql_flavor().unwrap();
+    let observed_setting = |name, value| {
+        SettingObservation::from_mysql_global_variable(GlobalVariableReading::new(flavor, name, value).unwrap())
+            .unwrap()
+    };
     let target: CollectionTarget =
         DatabaseIdentity::server(crate::engine_ids::MYSQL, "native-settings", "fixture.invalid", 3306, None).into();
     let mut records = vec![];
     if case != GlobalSettingsFindingCase::Empty {
-        let mut setting = format
-            .global_variable(
-                "performance_schema",
-                if case == GlobalSettingsFindingCase::NullValue {
-                    None
-                } else {
-                    Some(
+        let mut setting = observed_setting(
+            "performance_schema",
+            if case == GlobalSettingsFindingCase::NullValue {
+                None
+            } else {
+                Some(
                         if matches!(
                             case,
                             GlobalSettingsFindingCase::Enabled | GlobalSettingsFindingCase::SlowLogDisabled
@@ -59,9 +60,8 @@ pub fn global_settings_finding_evidence(
                         }
                         .into(),
                     )
-                },
-            )
-            .unwrap();
+            },
+        );
         match case {
             GlobalSettingsFindingCase::SessionOnly => setting.scope = MeasurementScope::Session,
             GlobalSettingsFindingCase::UnknownNature => setting.nature = SettingNature::Unknown,
@@ -75,7 +75,7 @@ pub fn global_settings_finding_evidence(
             ("long_query_time", "0.2"),
             ("log_output", "FILE"),
         ] {
-            records.push(TelemetryRecord::Setting(format.global_variable(name, Some(value.into())).unwrap()));
+            records.push(TelemetryRecord::Setting(observed_setting(name, Some(value.into()))));
         }
     }
     let member = match format {

@@ -1543,11 +1543,13 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
                 scope: None,
             },
         };
-        let row = TelemetryRecord::Setting(
-            NativeSettingsFormat::MysqlGlobalVariables
-                .global_variable("innodb_buffer_pool_size", Some(pool_bytes.into()))
-                .unwrap(),
-        );
+        let global = culprit_mysql_knowledge::settings::GlobalVariableReading::new(
+            culprit_mysql_knowledge::reads::Flavor::Mysql,
+            "innodb_buffer_pool_size",
+            Some(pool_bytes.into()),
+        )
+        .unwrap();
+        let row = TelemetryRecord::Setting(SettingObservation::from_mysql_global_variable(global).unwrap());
         capture(source, vec![row], seq, from, EvidenceFamily::SettingObservations)
     };
     let my_s1 = my_settings_cap(402, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z", "134217728").await;

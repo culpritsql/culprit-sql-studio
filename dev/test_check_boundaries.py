@@ -3208,6 +3208,17 @@ class SemanticBoundaryTests(unittest.TestCase):
                         BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
 
+    def test_mysql_settings_binding_cannot_restore_the_allowlist(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            host = root / "crates/culprit-core/src/telemetry/settings/mysql.rs"
+            host.parent.mkdir(parents=True)
+            host.write_text("fn bind() { owner::project(fields); }")
+            BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+            host.write_text("fn bind() { operations::global_variables(flavor); }")
+            with self.assertRaisesRegex(RuntimeError, "settings projection belongs to Knowledge"):
+                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_native_family_fact_and_recovery_sql_cannot_return_to_the_host_or_driver(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

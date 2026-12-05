@@ -1,0 +1,132 @@
+//! Native SHOW GLOBAL VARIABLES metadata and projection for live and retained reads.
+
+use culprit_model::{MeasurementScope, Result, catalog::Setting};
+
+use crate::{
+    invalid,
+    operations::{GlobalVariable, global_variables},
+    reads::{Flavor, NativeEvidenceRow},
+};
+
+pub const SOURCE: &str = "global-variables";
+pub const NAMESPACE: &str = "global";
+pub const MAX_ROWS: u32 = 23;
+
+pub struct GlobalVariableReading {
+    field: GlobalVariable,
+    effective: Option<String>,
+}
+
+impl GlobalVariableReading {
+    pub fn new(flavor: Flavor, name: &str, effective: Option<String>) -> Option<Self> {
+        let field = global_variables(flavor).find(|field| field.name == name)?;
+        Some(Self { field, effective })
+    }
+
+    pub fn decode(flavor: Flavor, row: &impl NativeEvidenceRow) -> Result<Self> {
+        let name = row.native_text("variable_name")?.filter(|value| !value.is_empty()).ok_or_else(invalid)?;
+        Self::new(flavor, &name.to_ascii_lowercase(), row.native_text("value")?).ok_or_else(invalid)
+    }
+
+    pub fn into_parts(self) -> (GlobalVariable, Option<String>) {
+        (self.field, self.effective)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DefaultProvenance {
+    Compiled,
+    Unknown,
+    Native,
+}
+
+/// Original fields lent by the authenticated host row, with its common envelope already validated.
+pub struct GlobalVariableFields<'a> {
+    pub source: &'a str,
+    pub namespace: &'a str,
+    pub name: &'a str,
+    pub scope: MeasurementScope,
+    pub configuration: bool,
+    pub effective: Option<&'a str>,
+    pub unit: Option<&'a str>,
+    pub context: Option<&'a str>,
+    pub separate_values: bool,
+    pub native_verdict: bool,
+    pub default_value: Option<&'a str>,
+    pub default_provenance: DefaultProvenance,
+}
+
+pub fn project(flavor: Flavor, row: GlobalVariableFields<'_>) -> Option<Setting> {
+    let field = global_variables(flavor).find(|field| field.name == row.name)?;
+    let provenance =
+        if field.compiled_default.is_some() { DefaultProvenance::Compiled } else { DefaultProvenance::Unknown };
+    if row.source != SOURCE
+        || row.namespace != NAMESPACE
+        || row.scope != MeasurementScope::Server
+        || !row.configuration
+        || row.context != Some(NAMESPACE)
+        || row.separate_values
+        || row.native_verdict
+        || row.unit != field.unit
+        || row.default_value != field.compiled_default
+        || row.default_provenance != provenance
+    {
+        return None;
+    }
+    Some(Setting {
+        name: row.name.to_owned(),
+        value: row.effective?.to_owned(),
+        default_value: row.default_value.map(str::to_owned),
+        scope: "server".into(),
+    })
+}
+
+pub fn product_id(flavor: Flavor) -> &'static str {
+    match flavor {
+        Flavor::Mysql => culprit_mysql_portable::PRIMARY_PRODUCT.id,
+        Flavor::Mariadb => culprit_mysql_portable::MARIADB_PRODUCT.id,
+    }
+}
+
+pub fn normalize_version(flavor: Flavor, raw_version: &str) -> Option<String> {
+    fn canonical_number(value: &str) -> Option<u32> {
+        let number = value.parse::<u32>().ok()?;
+        (number.to_string() == value).then_some(number)
+    }
+    fn numeric_triplet(value: &str) -> Option<[u32; 3]> {
+        let parts = value.split('.').collect::<Vec<_>>();
+        if parts.len() != 3 {
+            return None;
+        }
+        let version = [canonical_number(parts[0])?, canonical_number(parts[1])?, canonical_number(parts[2])?];
+        (version[0] > 0).then_some(version)
+    }
+    fn build_suffix(value: &str) -> bool {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+' | b'~'))
+    }
+    match flavor {
+        Flavor::Mysql => {
+            if raw_version.to_ascii_lowercase().contains("mariadb") {
+                return None;
+            }
+            let (numeric, suffix) =
+                raw_version.split_once('-').map_or((raw_version, None), |(numeric, suffix)| (numeric, Some(suffix)));
+            if suffix.is_some_and(|suffix| !build_suffix(suffix)) {
+                return None;
+            }
+            numeric_triplet(numeric).map(|_| raw_version.to_owned())
+        }
+        Flavor::Mariadb => {
+            let version = raw_version.strip_prefix("5.5.5-").unwrap_or(raw_version);
+            let (numeric, suffix) = version.split_once("-MariaDB")?;
+            numeric_triplet(numeric)?;
+            if !suffix.is_empty() && (!suffix.starts_with('-') || !build_suffix(&suffix[1..])) {
+                return None;
+            }
+            Some(version.into())
+        }
+    }
+}
