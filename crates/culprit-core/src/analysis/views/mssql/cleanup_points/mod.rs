@@ -7,14 +7,16 @@ use crate::{
 mod persistent_versions;
 mod transactions;
 
-pub(crate) fn explain_point(row: &crate::Observation) -> Option<CleanupExplanation> {
-    match &row.body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlPersistentVersionStore(store),
-        )) => Some(persistent_versions::explain(row, store)),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlCleanupHorizon(horizon),
-        )) => Some(transactions::explain(row, horizon)),
-        _ => None,
+impl crate::Observation {
+    pub(crate) fn cleanup_point_explanation(&self) -> Option<CleanupExplanation> {
+        match &self.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlPersistentVersionStore(store),
+            )) => Some(persistent_versions::explain(self, store)),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+            )) => Some(transactions::explain(self, horizon)),
+            _ => None,
+        }
     }
 }

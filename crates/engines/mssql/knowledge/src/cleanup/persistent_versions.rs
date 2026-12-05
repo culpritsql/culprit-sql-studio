@@ -1,4 +1,4 @@
-use super::{CleanupWords, VersionStoreMechanism};
+use culprit_model::cleanup_report::{CleanupExplanation, CleanupMechanism, CleanupReference};
 use culprit_model::{Metric, format, t};
 
 pub struct VersionStoreReading<'a> {
@@ -24,7 +24,7 @@ pub struct VersionStoreReading<'a> {
 
 struct RecordedSkip<'a> {
     pages: &'a str,
-    mechanism: VersionStoreMechanism,
+    mechanism: CleanupMechanism,
     explanation: &'static str,
     investigation: &'static str,
 }
@@ -33,31 +33,31 @@ fn recorded_skips<'a>(store: &VersionStoreReading<'a>) -> impl Iterator<Item = R
     [
         (
             store.pages_skipped_for_secondaries,
-            VersionStoreMechanism::SecondaryLowWatermark,
+            CleanupMechanism::SecondaryLowWatermark,
             culprit_model::key!("view.cleanup.pvs.secondary"),
             culprit_model::key!("view.cleanup.pvs.investigate.secondary"),
         ),
         (
             store.pages_skipped_for_oldest_active_transaction,
-            VersionStoreMechanism::OldestActiveTransaction,
+            CleanupMechanism::OldestActiveTransaction,
             culprit_model::key!("view.cleanup.pvs.active"),
             culprit_model::key!("view.cleanup.pvs.investigate.active"),
         ),
         (
             store.pages_skipped_for_long_snapshot_scan,
-            VersionStoreMechanism::LongSnapshotScan,
+            CleanupMechanism::LongSnapshotScan,
             culprit_model::key!("view.cleanup.pvs.snapshot_scan"),
             culprit_model::key!("view.cleanup.pvs.investigate.snapshot_scan"),
         ),
         (
             store.pages_skipped_for_online_index_rebuild,
-            VersionStoreMechanism::OnlineIndexRebuild,
+            CleanupMechanism::OnlineIndexRebuild,
             culprit_model::key!("view.cleanup.pvs.online_rebuild"),
             culprit_model::key!("view.cleanup.pvs.investigate.online_rebuild"),
         ),
         (
             store.pages_skipped_for_oldest_aborted_transaction,
-            VersionStoreMechanism::OldestAbortedTransaction,
+            CleanupMechanism::OldestAbortedTransaction,
             culprit_model::key!("view.cleanup.pvs.aborted"),
             culprit_model::key!("view.cleanup.pvs.investigate.aborted"),
         ),
@@ -69,8 +69,8 @@ fn recorded_skips<'a>(store: &VersionStoreReading<'a>) -> impl Iterator<Item = R
     })
 }
 
-pub fn version_store(store: &VersionStoreReading<'_>) -> CleanupWords<VersionStoreMechanism> {
-    let mut mechanisms = vec![VersionStoreMechanism::PersistentVersionStore];
+pub fn version_store(reference: CleanupReference, store: &VersionStoreReading<'_>) -> CleanupExplanation {
+    let mut mechanisms = vec![CleanupMechanism::PersistentVersionStore];
     let mut explanation = vec![t!("view.cleanup.pvs.off_row")];
     let mut investigation = Vec::new();
     for skip in recorded_skips(store) {
@@ -110,7 +110,8 @@ pub fn version_store(store: &VersionStoreReading<'_>) -> CleanupWords<VersionSto
             metrics.push(Metric::text(t!("view.cleanup.metric.native", field = field), value).keyed(field));
         }
     }
-    CleanupWords {
+    CleanupExplanation {
+        reference,
         mechanisms,
         title: t!("view.cleanup.pvs.title"),
         explanation: explanation.join(" "),

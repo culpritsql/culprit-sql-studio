@@ -1,6 +1,5 @@
 use super::*;
-use crate::CleanupMechanism;
-use culprit_mssql::cleanup::{self, VersionStoreMechanism, VersionStoreReading};
+use culprit_mssql::cleanup::{self, VersionStoreReading};
 
 pub(super) fn explain(row: &crate::Observation, store: &MssqlPersistentVersionStore) -> CleanupExplanation {
     let reading = VersionStoreReading {
@@ -23,25 +22,5 @@ pub(super) fn explain(row: &crate::Observation, store: &MssqlPersistentVersionSt
         aborted_cleanup_started_without_offset: store.aborted_cleanup.started_without_offset.as_deref(),
         aborted_cleanup_ended_without_offset: store.aborted_cleanup.ended_without_offset.as_deref(),
     };
-    let words = cleanup::version_store(&reading);
-    CleanupExplanation {
-        reference: native_reference(row),
-        mechanisms: words
-            .mechanisms
-            .into_iter()
-            .map(|mechanism| match mechanism {
-                VersionStoreMechanism::SecondaryLowWatermark => CleanupMechanism::SecondaryLowWatermark,
-                VersionStoreMechanism::OldestActiveTransaction => CleanupMechanism::OldestActiveTransaction,
-                VersionStoreMechanism::LongSnapshotScan => CleanupMechanism::LongSnapshotScan,
-                VersionStoreMechanism::OnlineIndexRebuild => CleanupMechanism::OnlineIndexRebuild,
-                VersionStoreMechanism::OldestAbortedTransaction => CleanupMechanism::OldestAbortedTransaction,
-                VersionStoreMechanism::PersistentVersionStore => CleanupMechanism::PersistentVersionStore,
-            })
-            .collect(),
-        title: words.title,
-        explanation: words.explanation,
-        metrics: words.metrics,
-        investigation: words.investigation,
-        verify: words.verify,
-    }
+    cleanup::version_store(native_reference(row), &reading)
 }

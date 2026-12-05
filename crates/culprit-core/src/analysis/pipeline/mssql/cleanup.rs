@@ -109,11 +109,7 @@ fn usable_holders(
                 invalid.insert(source.to_string());
                 return None;
             };
-            Some(crate::analysis::views::postgres::cleanup_retention::retention_observation(
-                source,
-                key,
-                (**holder).clone(),
-            ))
+            Some(crate::Observation::engine_sample(source, key, (**holder).clone().into()))
         })
         .collect()
 }

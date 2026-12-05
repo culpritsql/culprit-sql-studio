@@ -540,3 +540,39 @@ fn unavailable_sources_and_invalid_generations_cannot_supply_a_transaction_mecha
             .is_err()
     );
 }
+
+#[test]
+fn captured_cleanup_reports_keep_owner_references_and_coverage_on_readback() {
+    let population = population();
+    let version_store = persistent();
+    let mut captured = population
+        .holders
+        .iter()
+        .map(|holder| {
+            crate::Observation::engine_sample(
+                holder.source.clone(),
+                holder.key().unwrap(),
+                crate::facts::PostgresFact::Retention(Box::new(holder.clone())).into(),
+            )
+        })
+        .collect::<Vec<_>>();
+    captured.push(crate::Observation::engine_sample(
+        RetentionCoverage::SOURCE,
+        population.coverage.key().unwrap(),
+        crate::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
+    ));
+    captured.push(version_store.clone());
+    let saved: Vec<crate::Observation> = serde_json::from_slice(&serde_json::to_vec(&captured).unwrap()).unwrap();
+    let rows = saved.iter().collect::<Vec<_>>();
+    for metadata in [SourceState::Collected, SourceState::Partial] {
+        let states = [
+            source("native retainers", SourceState::Collected),
+            source(RetentionCoverage::SOURCE, metadata),
+            source(version_store.source.as_str(), SourceState::Collected),
+        ];
+        let live =
+            explain(CleanupEvidence { retention: Some(&population), native: &[&version_store] }, &states).unwrap();
+        let retained = native_report(&rows, &states);
+        assert_eq!(serde_json::to_value(&retained).unwrap(), serde_json::to_value(&live).unwrap());
+    }
+}

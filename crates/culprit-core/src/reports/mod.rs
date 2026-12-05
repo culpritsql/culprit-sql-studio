@@ -6,7 +6,6 @@ pub mod cached_plan_report;
 pub mod cdc_report;
 pub mod change_capture_report;
 pub mod change_feed_report;
-pub mod cleanup_report;
 pub mod columnstore_rowgroup_report;
 pub mod compilation_report;
 pub mod compiler_admission_report;

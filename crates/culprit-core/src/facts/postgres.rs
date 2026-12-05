@@ -16,6 +16,12 @@ pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
     NativeReplicationSample,
 >;
 
+impl From<RetentionObservation> for EngineFact {
+    fn from(row: RetentionObservation) -> Self {
+        PostgresFact::Retention(Box::new(row)).into()
+    }
+}
+
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
     fn project_observation(&self, source: &SourceObservation) -> crate::Result<serde_json::Value>;
