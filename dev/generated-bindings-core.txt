@@ -126,8 +126,8 @@ MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirect
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MaintenanceProgressSnapshot.ts MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
 MappedPageTarget.ts MeasurementValue.ts MemoryClerkEntry.ts
-MemoryClerkField.ts MemoryClerkReport.ts MemoryFailureJsonDocument.ts MemoryFailureJsonQualification.ts
-MemoryFailureSnapshot.ts MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
+MemoryClerkField.ts MemoryClerkReport.ts
+MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
 MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts
 Message.ts MessageValue.ts MetadataLockContextAnswer.ts MetadataLockContextDescription.ts
 MetadataQueueAffected.ts MetadataQueueCandidate.ts MetadataQueueCandidateActor.ts MetadataQueueCascade.ts
@@ -160,7 +160,7 @@ MssqlInstanceSchedulerPoint.ts MssqlIoWaitPoint.ts MssqlLockTransaction.ts
 MssqlMissingIndexSnapshot.ts MssqlModuleParameters.ts
 MssqlNumaNodeKind.ts MssqlObjectLockAvailability.ts MssqlObjectLockBlocker.ts MssqlObjectLockMode.ts
 MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts MssqlOperatorThreadCounters.ts
-MssqlOperatorThreadProfile.ts MssqlOutOfMemoryObservation.ts MssqlPageTaskHolder.ts MssqlPageTaskHolderPoint.ts
+MssqlOperatorThreadProfile.ts MssqlPageTaskHolder.ts MssqlPageTaskHolderPoint.ts
 MssqlPageTaskIdentity.ts MssqlPageTaskWait.ts MssqlPageWriteAccess.ts MssqlPageWritePlanProof.ts
 MssqlParallelExchangeWait.ts MssqlParameterContextProof.ts MssqlPartitionBoundary.ts
 MssqlPartitionCompression.ts MssqlPendingIoPoint.ts MssqlPersistentVersionStore.ts MssqlPoolCurrentAuthority.ts
@@ -262,7 +262,7 @@ ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.t
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestGrantAssociation.ts RequestMemoryMembership.ts
 RequestMemorySnapshot.ts RequestResourceCounters.ts ResourceDiscoveryRequest.ts
 ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
-ResultSet.ts RetainedActualPlan.ts RetainedActualPlanRequest.ts RetainedFailureExplanation.ts
+ResultSet.ts RetainedActualPlan.ts RetainedActualPlanRequest.ts
 RetainedFailureReport.ts RetainedPlanProvenance.ts
 ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
 RuntimeDistributionExplanation.ts RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts

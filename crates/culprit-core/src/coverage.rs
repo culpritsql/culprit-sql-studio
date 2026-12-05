@@ -82,7 +82,7 @@ pub mod source_id {
     pub const HYPERSCALE_LOG_COMPONENTS: &str = culprit_mssql::read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id;
     pub const MEMORY_CLERKS: &str = "memory clerks";
     pub const TEMPDB_METADATA_MEMORY: &str = "tempdb metadata memory";
-    pub const MEMORY_FAILURES: &str = "memory failures";
+    pub const MEMORY_FAILURES: &str = culprit_mssql::read_sources::resources::MEMORY_FAILURES.id;
     pub const NATIVE_FAILURES: &str = "native failures";
     pub const SCHEDULERS: &str = "schedulers";
     pub const SHARED_MEMORY_ALLOCATIONS: &str = "shared memory allocations";

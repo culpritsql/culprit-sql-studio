@@ -122,6 +122,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::error::StorageCode::export(&config)?;
     crate::LocalizedText::export(&config)?;
     crate::GenericSection::export(&config)?;
+    crate::RetainedFailureExplanation::export(&config)?;
     crate::SectionHeader::export(&config)?;
     crate::SectionProvenance::export(&config)?;
     crate::SectionStatus::export(&config)?;

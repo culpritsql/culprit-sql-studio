@@ -23,17 +23,7 @@ pub struct RetainedFailureReport {
     pub entries: Vec<RetainedFailureExplanation>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct RetainedFailureExplanation {
-    /// References one original native row in the input snapshot, without cloning its potentially large JSON.
-    pub position: u32,
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
-}
+pub use culprit_model::sections::RetainedFailureExplanation;
 
 impl RetainedFailureReport {
     /// The authenticated original header qualifies incident grouping only; raw failure evidence remains independent.

@@ -220,8 +220,8 @@ pub const MEMORY_CLERKS: Source = Source {
     delivers: &[],
 };
 pub const MEMORY_FAILURES: Source = Source {
-    name: source_id::MEMORY_FAILURES,
-    reads: culprit_core::key!("provider.mssql.source.memory_failures"),
+    name: read_sources::resources::MEMORY_FAILURES.id,
+    reads: read_sources::resources::MEMORY_FAILURES.reads,
     delivers: &[],
 };
 pub const NATIVE_FAILURES: Source = Source {

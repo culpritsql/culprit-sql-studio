@@ -117,6 +117,9 @@ pub mod activity {
 }
 
 pub mod resources {
+    pub const MEMORY_FAILURES: super::SourceDeclaration =
+        source!("memory failures", culprit_model::catalog_key!("provider.mssql.source.memory_failures"));
+
     pub const HYPERSCALE_LOG_COMPONENTS: super::SourceDeclaration =
         source!("hyperscale-log-components", culprit_model::catalog_key!("view.hyperscale_log_components.source"));
 

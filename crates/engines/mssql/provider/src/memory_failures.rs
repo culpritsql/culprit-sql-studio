@@ -3,16 +3,15 @@
 use crate::{
     conn::Pool,
     instance, oom_events,
-    probe::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
     read::{NativeRead, ReadSession, invalid_data},
     resources::pool,
     sources,
 };
 use culprit_core::{Coverage, ErrorCode, MeasurementScope, Result, telemetry::*};
+use culprit_mssql_knowledge::memory_failures::{Availability, NATIVE_ROWS};
 use std::sync::Arc;
 
 const MAX_QUERIES: u32 = 6; // Two MI context reads, the platform guard and the retained source projection.
-const MAX_ROWS: usize = 128;
 
 #[derive(PartialEq, Eq)]
 enum Context {
@@ -21,13 +20,11 @@ enum Context {
 }
 impl Context {
     async fn read<R: NativeRead>(reader: &mut R, edition: i64) -> Result<(Self, String)> {
-        match edition {
-            ENGINE_EDITION_MANAGED_INSTANCE => {
+        match Availability::from_edition(edition) {
+            Availability::ManagedInstance => {
                 instance::read(reader).await.map(|(context, at)| (Self::ManagedInstance(context), at))
             }
-            ENGINE_EDITION_AZURE_SQL_DATABASE => {
-                pool::identity(reader).await.map(|(context, at)| (Self::Azure(context), at))
-            }
+            Availability::AzureDatabase => pool::identity(reader).await.map(|(context, at)| (Self::Azure(context), at)),
             _ => Err(invalid_data()),
         }
     }
@@ -42,8 +39,8 @@ impl Context {
 pub(crate) fn bounded_budget(requested: &CollectionBudget, envelope_queries: u32) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(MAX_QUERIES.saturating_add(envelope_queries)),
-        max_snapshot_rows: requested.max_snapshot_rows.min(MAX_ROWS as u32),
-        page_rows: requested.page_rows.min(MAX_ROWS as u32),
+        max_snapshot_rows: requested.max_snapshot_rows.min(NATIVE_ROWS as u32),
+        page_rows: requested.page_rows.min(NATIVE_ROWS as u32),
         page_bytes: requested.page_bytes.min(8 * 1024 * 1024),
         total_bytes: requested.total_bytes.min(64 * 1024 * 1024),
         statement_timeout_ms: requested.statement_timeout_ms.min(3_000),
@@ -68,7 +65,7 @@ pub(crate) async fn collect(
 
 async fn staged<R: NativeRead>(reader: &mut R, edition: i64) -> Result<Option<MemoryFailureSnapshot>> {
     let (context, observed_from) = Context::read(reader, edition).await?;
-    let Some(observations) = oom_events::read(reader, MAX_ROWS).await? else { return Ok(None) };
+    let Some(observations) = oom_events::read(reader, NATIVE_ROWS).await? else { return Ok(None) };
     let (after, observed_until) = Context::read(reader, edition).await?;
     if after != context {
         return Err(CollectionStop::SourceChanged.error());
@@ -105,14 +102,14 @@ async fn collect_from<R: NativeRead>(
         );
         return (None, coverage);
     }
-    if matches!(edition, 2..=4) {
+    if Availability::from_edition(edition) == Availability::Boxed {
         coverage.not_applicable(
             &sources::MEMORY_FAILURES,
             culprit_core::message!("provider.mssql.memory_failures.boxed_unavailable"),
         );
         return (None, coverage);
     }
-    if !matches!(edition, ENGINE_EDITION_AZURE_SQL_DATABASE | ENGINE_EDITION_MANAGED_INSTANCE) {
+    if Availability::from_edition(edition) == Availability::Unsupported {
         coverage.source_failed(
             &sources::MEMORY_FAILURES,
             &culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")),

@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 use crate::MeasurementScope;
 use crate::telemetry::MssqlDataset;
 use serde_json::json;

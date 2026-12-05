@@ -18,21 +18,7 @@ pub enum IndexUsageScope {
     ConnectedMember,
 }
 
-/// Rows retained in a native memory-failure buffer when it was read. A complete buffer read is not complete
-/// historical coverage; even an empty observation cannot establish absence of failures.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MemoryFailureSnapshot {
-    pub source: String,
-    pub observed_from: String,
-    pub observed_until: String,
-    /// Hosting scope, never the database selected to reach the source.
-    pub scope: crate::MeasurementScope,
-    /// None is unowned hosting context. It does not fall back to a database or elastic-pool identity.
-    pub resource: Option<crate::telemetry::SharedResourceIdentity>,
-    pub observations: Vec<crate::telemetry::MssqlOutOfMemoryObservation>,
-}
+pub use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 
 pub use culprit_yugabyte_knowledge::{
     docdb::TerminationReason,
