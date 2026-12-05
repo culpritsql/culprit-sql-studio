@@ -1,8 +1,8 @@
 //! Fixed MI catalog/statistics only. TOP bounds retained output, never a claim about internal native work.
 use super::layout::{Field, Layout};
-use culprit_core::telemetry::MssqlCatalogAvailability;
+use crate::catalog::MssqlCatalogAvailability;
 
-pub(super) fn layout() -> String {
+pub fn layout() -> String {
     let names = Field::ALL.into_iter().map(|field| format!("N'{}'", field.name())).collect::<Vec<_>>().join(",");
     format!("SELECT /* culprit */ HAS_PERMS_BY_NAME(NULL,NULL,N'VIEW SERVER STATE') AS server_state,
  HAS_PERMS_BY_NAME(NULL,NULL,N'VIEW SERVER PERFORMANCE STATE') AS server_performance_state,
@@ -11,7 +11,7 @@ pub(super) fn layout() -> String {
  FROM (VALUES(1)) AS root(n) OUTER APPLY (SELECT name,system_type_id,max_length,precision,scale
  FROM master.sys.all_columns WHERE object_id=OBJECT_ID(N'master.sys.server_resource_stats') AND name IN ({names})) AS c OPTION(MAXDOP 1)")
 }
-pub(super) fn samples(layout: &Layout) -> String {
+pub fn samples(layout: &Layout, observer_columns: &str) -> String {
     let columns = Field::ALL
         .into_iter()
         .map(|field| {
@@ -38,13 +38,12 @@ pub(super) fn samples(layout: &Layout) -> String {
         );
     format!(
         "DECLARE @observed_at datetime2(7)=SYSUTCDATETIME();
- SELECT /* culprit */ {},s.present,{columns}
+ SELECT /* culprit */ {observer_columns},s.present,{columns}
  FROM sys.dm_os_sys_info AS i OUTER APPLY (SELECT TOP (@P3) 1 AS present,{}
  FROM master.sys.server_resource_stats
  WHERE end_time>=CAST(CONVERT(datetimeoffset,@P1,127) AS datetime2)
  AND end_time<CAST(CONVERT(datetimeoffset,@P2,127) AS datetime2)
  ORDER BY end_time ASC) AS s OPTION(MAXDOP 1)",
-        crate::instance::point_columns(crate::instance::PointClock::ManagedInstanceRead),
         Field::ALL
             .into_iter()
             .filter(|field| layout.status(*field) == MssqlCatalogAvailability::Available)

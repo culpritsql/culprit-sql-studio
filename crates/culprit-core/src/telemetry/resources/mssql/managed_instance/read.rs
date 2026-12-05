@@ -14,7 +14,7 @@ pub fn validate_managed_instance_resource_rows<'a>(
     else {
         return Err(crate::locate_error!(invalid()));
     };
-    if !history.matches_source(source)
+    if !managed_instance_history_matches(history, source)
         || rows.len() > history.coverage.records as usize
         || read_complete && rows.len() != history.coverage.records as usize
     {
@@ -22,7 +22,10 @@ pub fn validate_managed_instance_resource_rows<'a>(
     }
     let mut previous = None;
     for row in rows {
-        if !row.is_valid() || !history.accepts(row) || previous.is_some_and(|at: &str| at >= row.at.as_str()) {
+        if !row.is_valid()
+            || !accepts_managed_instance_measurement(history, row)
+            || previous.is_some_and(|at: &str| at >= row.at.as_str())
+        {
             return Err(crate::locate_error!(invalid()));
         }
         previous = Some(row.at.as_str());

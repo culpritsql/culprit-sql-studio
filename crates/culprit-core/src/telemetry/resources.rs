@@ -143,7 +143,7 @@ impl ResourceMeasurement {
                 .replica_id
                 .as_deref()
                 .is_none_or(|id| !id.is_empty() && id.len() <= 128 && id.chars().all(|ch| !ch.is_control()))
-            && self.mssql_managed_instance.as_ref().is_none_or(|native| native.matches_measurement(self))
+            && self.mssql_managed_instance.as_ref().is_none_or(|native| measurement_matches(native, self))
             && (1..=64).contains(&self.metrics.len())
             && self
                 .metrics

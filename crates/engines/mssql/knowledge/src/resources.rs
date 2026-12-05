@@ -1,5 +1,6 @@
 //! One native field projection per source, shared by scans, admission and retained-history capture.
 pub mod log_rates;
+pub mod managed_instance;
 
 pub struct HistoryTable {
     relation: &'static str,

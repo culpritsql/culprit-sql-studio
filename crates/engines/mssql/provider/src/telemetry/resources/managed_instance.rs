@@ -142,7 +142,7 @@ impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Read
             source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
             partition: SourcePartition::Target,
             continuity: SourceContinuity::Unverified,
-            observation: MssqlManagedInstanceResourceHistory {
+            observation: managed_instance_observation(MssqlManagedInstanceResourceHistory {
                 from: selected.from.to_rfc3339(),
                 until: selected.until.to_rfc3339(),
                 native_engine_edition: before.edition,
@@ -151,8 +151,7 @@ impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Read
                 coverage,
                 native_rows,
                 layout: layout.native,
-            }
-            .into_observation(),
+            }),
         };
         json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
             JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),

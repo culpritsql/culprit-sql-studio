@@ -13,7 +13,9 @@ pub(in crate::telemetry) fn mssql_managed_instance_snapshot_stream(
             header: SampleHistoryHeader::BoundedSource { .. },
             scope:
                 Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history))),
-        } if history.matches_source(source) => Some((TelemetryStream::ResourceSamples, history.coverage.records)),
+        } if managed_instance_history_matches(history, source) => {
+            Some((TelemetryStream::ResourceSamples, history.coverage.records))
+        }
         _ => None,
     }
 }

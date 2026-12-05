@@ -63,7 +63,7 @@ fn source() -> CollectionDescription {
         source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: MssqlManagedInstanceResourceHistory {
+        observation: managed_instance_observation(MssqlManagedInstanceResourceHistory {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T06:01:00Z".into(),
             native_engine_edition: 8,
@@ -81,8 +81,7 @@ fn source() -> CollectionDescription {
             coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
             native_rows: 1,
             layout: layout(),
-        }
-        .into_observation(),
+        }),
     }
 }
 fn header(source: &mut CollectionDescription) -> &mut MssqlManagedInstanceResourceHistory {
@@ -152,7 +151,7 @@ fn historical_intervals_never_inherit_current_observer_member_role_or_process() 
         panic!()
     };
     let row = measurement();
-    assert!(history.accepts(&row));
+    assert!(accepts_managed_instance_measurement(history, &row));
     assert_ne!(history.current_reader.as_ref().unwrap().observed_from, row.at);
     for changed in ["replica", "role", "scope", "basis", "period", "clock", "interval"] {
         let mut row = row.clone();
@@ -169,7 +168,7 @@ fn historical_intervals_never_inherit_current_observer_member_role_or_process() 
             "interval" => row.mssql_managed_instance.as_mut().unwrap().started_at = row.at.clone(),
             _ => unreachable!(),
         };
-        assert!(!history.accepts(&row), "{changed}");
+        assert!(!accepts_managed_instance_measurement(history, &row), "{changed}");
     }
 }
 #[test]
@@ -232,7 +231,7 @@ fn prefix_lookahead_and_delayed_empty_history_remain_explicitly_partial() {
     history.coverage.stopped = Some(CollectionStop::RowLimit);
     history.native_rows = 2;
     assert!(history.is_valid());
-    assert!(history.accepts(&measurement()));
+    assert!(accepts_managed_instance_measurement(history, &measurement()));
     history.native_rows = 1;
     assert!(!history.is_valid());
     history.coverage = StateSourceCoverage::observed(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 0, false);
