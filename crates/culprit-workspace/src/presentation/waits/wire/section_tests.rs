@@ -45,7 +45,7 @@ fn health_drilldown_preserves_positive_retained_history_without_a_checksum_event
 #[test]
 fn waits_report_public_section_matches_the_mcp_golden() {
     let report: Report = serde_json::from_str(include_str!(
-        "../../../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json"
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json")
     ))
     .unwrap();
     let response = crate::presentation::waits::wire::render_fixture_report(&report).unwrap();

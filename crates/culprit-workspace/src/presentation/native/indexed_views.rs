@@ -2,7 +2,6 @@
 use super::{SourceQualification, Summary, render_summary, statement::preview};
 use culprit_core::{IndexedViewsReport, format, key, t, telemetry::MssqlIndexUsage};
 const ENTRY_LIMIT: usize = 3;
-#[cfg(test)]
 pub fn indexed_views(report: &IndexedViewsReport) -> String {
     let mut output = render_summary(
         Summary {

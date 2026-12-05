@@ -1,4 +1,4 @@
-use crate::read::{QueryRead, Row, query};
+use crate::read::{QueryRead, query};
 use crate::{probe::Probe, sources};
 use culprit_core::{ColumnInfo, ConstraintIssue, Coverage, ForeignKey, Result, Setting};
 use culprit_model::catalog::{IndexStat, TableStat};

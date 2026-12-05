@@ -63,7 +63,7 @@ fn human_native_names_and_future_descriptions_are_bounded_escaped_text() {
 }
 
 #[test]
-fn public_json() {
+fn public_json_bounds_entries_and_excludes_private_source_identity() {
     let mut report = report(IndexConfigurationCase::Partial);
     report.entries = vec![report.entries[0].clone(); 10];
     let before = serde_json::to_value(&report).unwrap();
