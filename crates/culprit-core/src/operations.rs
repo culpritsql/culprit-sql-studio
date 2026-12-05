@@ -175,36 +175,8 @@ pub struct SpacePart {
     pub bytes: f64,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum OperationalCounterKind {
-    ArchiveFailures,
-    SubscriptionApplyErrors,
-    SubscriptionSyncErrors,
-    StandbyConflicts,
-    RedoLogWaits,
-    /// Cumulative failure events reported by a native statistics counter, not editable retained page-history rows.
-    ChecksumFailures,
-    ConnectionFailures,
-}
-
 pub use culprit_model::measurement::CounterReading;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-/// Native cumulative event counters. Mutable retained populations use their own typed historical reads.
-#[derive(crate::EngineOwners)]
-pub struct OperationalCounter {
-    pub kind: OperationalCounterKind,
-    pub subject: String,
-    pub scope: FileScope,
-    pub count: f64,
-    pub since: Option<String>,
-    pub last_event_at: Option<String>,
-    pub before: Option<CounterReading>,
-}
+pub use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]

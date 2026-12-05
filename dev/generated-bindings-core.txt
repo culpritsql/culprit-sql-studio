@@ -211,8 +211,8 @@ NativeSettingsFormat.ts NativeSourceReadScope.ts NativeTuningRecommendation.ts N
 NodeResource.ts NodeResources.ts NothingToCheck.ts NumaNodeEntry.ts NumaNodeField.ts
 NumaNodeFieldAvailability.ts NumaNodePopulationReport.ts NumaNodeReport.ts ObjectDefinitionFact.ts
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
-ObservedScanAttempt.ts ObservedWaitResource.ts OpenTransaction.ts OperationalCounter.ts
-OperationalCounterKind.ts OperationalReports.ts OperationalSpace.ts OriginalObservationVerdict.ts
+ObservedScanAttempt.ts ObservedWaitResource.ts OpenTransaction.ts
+OperationalReports.ts OperationalSpace.ts OriginalObservationVerdict.ts
 OriginalProbeResult.ts OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts OutputBlockingExplanation.ts OutputBlockingIssue.ts
 OutputBlockingReport.ts OutputBlockingStatus.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts

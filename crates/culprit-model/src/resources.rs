@@ -938,3 +938,32 @@ mod tests {
         assert_eq!(log.queued_write_ms, Some(Counter::new(9_007_199_254_740_994)));
     }
 }
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum OperationalCounterKind {
+    ArchiveFailures,
+    SubscriptionApplyErrors,
+    SubscriptionSyncErrors,
+    StandbyConflicts,
+    RedoLogWaits,
+    /// Cumulative failure events reported by a native statistics counter, not editable retained page-history rows.
+    ChecksumFailures,
+    ConnectionFailures,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+/// Native cumulative event counters. Mutable retained populations use their own typed historical reads.
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct OperationalCounter {
+    pub kind: OperationalCounterKind,
+    pub subject: String,
+    pub scope: FileScope,
+    pub count: f64,
+    pub since: Option<String>,
+    pub last_event_at: Option<String>,
+    pub before: Option<crate::measurement::CounterReading>,
+}

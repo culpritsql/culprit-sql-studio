@@ -1280,57 +1280,21 @@ fn untrusted_constraints_group_per_table() {
         inheritance_child: false,
     };
     s.constraints = vec![c("FK_orders_customers", ConstraintKind::ForeignKey, false)];
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &UntrustedConstraintCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s);
     assert_eq!(f[0].title, "SQL Server doesn't trust the foreign key FK_orders_customers on orders");
     assert_eq!(
         f[0].fix.as_ref().unwrap().sql.as_deref(),
         Some("ALTER TABLE [dbo].[orders] WITH CHECK CHECK CONSTRAINT [FK_orders_customers];")
     );
     s.constraints.push(c("CK_orders_total", ConstraintKind::Check, true));
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &UntrustedConstraintCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].severity, Severity::Medium);
     let mut pg = snapshot_with(crate::engine_ids::POSTGRES);
     pg.constraints =
         vec![ConstraintIssue { schema: "public".into(), ..c("orders_total_check", ConstraintKind::Check, false) }];
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &pg;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &UntrustedConstraintCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .fix
-        .as_ref()
-        .unwrap()
-        .sql
-        .as_deref(),
+        crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &pg)[0].fix.as_ref().unwrap().sql.as_deref(),
         Some("ALTER TABLE public.orders VALIDATE CONSTRAINT orders_total_check;")
     );
 }
@@ -1352,17 +1316,7 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
         default_value: None,
         scope: "YSQL node".into(),
     });
-    let findings = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &UntrustedConstraintCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let findings = crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s);
     assert_eq!(findings.len(), 1);
     let f = &findings[0];
     assert_eq!(f.title, "The foreign key Customer FK on Orders was never validated");
@@ -1396,54 +1350,16 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
         ..s.constraints[0].clone()
     });
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &UntrustedConstraintCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .title,
+        crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s)[0].title,
         "2 constraints on Orders were never validated"
     );
     s.constraints.remove(0);
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &UntrustedConstraintCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .title,
+        crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s)[0].title,
         "The check constraint Positive amount on Orders was never validated"
     );
     s.constraints.clear();
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &UntrustedConstraintCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s).is_empty());
 }
 
 #[test]
@@ -2252,17 +2168,7 @@ fn checksum_failures_raise_high_database_attention_while_shared_connection_failu
             before: None,
         },
     ]);
-    let out = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &operational_errors::OperationalErrorsCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let out = crate::analysis::checks::test_kit_run(&operational_errors::OperationalErrorsCheck, &s);
     let checksum = out.iter().find(|f| f.id == "operational-errors:checksum-failures:shop").expect("checksum finding");
     assert_eq!(checksum.severity, Severity::High);
     assert_eq!(checksum.actionability, Actionability::NeedsAttention);
@@ -2422,17 +2328,7 @@ fn genuine_cumulative_checksum_events_keep_exact_new_counts_and_database_attenti
     assert!(previous.same_database(&current));
     crate::operations::compare(&previous, &mut current);
     assert_eq!(current.counters_mut().next().unwrap().before.as_ref().unwrap().count, 3.0);
-    let findings = {
-        let snapshot: &crate::SnapshotDraft = &current;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &operational_errors::OperationalErrorsCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let findings = crate::analysis::checks::test_kit_run(&operational_errors::OperationalErrorsCheck, &current);
     let [finding] = findings.as_slice() else { panic!("one genuine native checksum event counter") };
     assert_eq!(
         finding.title,
@@ -2457,18 +2353,7 @@ fn checksum_counter_reset_unknown_reset_and_shrink_do_not_manufacture_new_events
         let mut current = checksum_counter_snapshot("2026-10-21T11:00:00Z", count, since);
         crate::operations::compare(&previous, &mut current);
         assert!(current.counters_mut().next().unwrap().before.is_none());
-        let findings = {
-            let snapshot: &crate::SnapshotDraft = &current;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &operational_errors::OperationalErrorsCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        };
+        let findings = crate::analysis::checks::test_kit_run(&operational_errors::OperationalErrorsCheck, &current);
         let [finding] = findings.as_slice() else { panic!("the genuine cumulative total remains visible") };
         assert_eq!(
             finding.title,

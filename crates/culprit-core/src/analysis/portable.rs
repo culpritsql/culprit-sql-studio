@@ -25,7 +25,6 @@ fn analyze_builtins(
         &checks::queries::RegressionDiagnosis { snapshot: evidence },
         &deadlocks,
         &checks::signals::replica_lag::ReplicaLagDiagnosis,
-        &checks::signals::untrusted_constraint::UntrustedConstraintDiagnosis,
         &*checks::postgres::checkpoint_pressure::CHECKPOINT_DIAGNOSIS,
         &checks::mssql::actual::PortableLastActualPlans,
     ];
@@ -168,7 +167,6 @@ fn analyze_with_native_signals(
     );
     let period = signals::connection_churn::connection_period(snapshot, engine)
         .map(|value| ScanEvidence::new(origin.clone(), value));
-    let counters = ScanEvidence::new(origin.clone(), snapshot.counters().cloned().collect());
     let retention = snapshot
         .pressure
         .as_ref()
@@ -182,7 +180,6 @@ fn analyze_with_native_signals(
         &signals::planning_time::PlanningTimeDiagnosis { snapshot: &snapshot_evidence, memory: Some(&memory) },
         &signals::log_volume::LogVolumeDiagnosis { snapshot: &snapshot_evidence, targets: Some(&targets) },
         &signals::connection_churn::ConnectionChurnDiagnosis { period: period.as_ref() },
-        &signals::operational_errors::OperationalErrorsDiagnosis { counters: &counters },
         &pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() },
         &workers,
         &retries,
@@ -215,6 +212,8 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
         Box::new(checks::queries::temp_spill::bind(source, scan)),
         Box::new(checks::pressure::network_wait::bind(source, scan)),
+        Box::new(checks::signals::operational_errors::bind(source, scan.base())),
+        Box::new(checks::signals::untrusted_constraint::bind(source, scan.base())),
         Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
