@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_model::{Counter, EngineOwners, MeasurementScope, UtcInstant};
+use culprit_model::{Counter, EngineOwners, MeasurementScope, Result, UtcInstant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{label, reads::Flavor};
+use crate::{invalid, label, reads::Flavor};
 
 pub const GLOBAL_STATUS: &str = "global-status";
 pub const INNODB_METRICS: &str = "information_schema.innodb_metrics";
