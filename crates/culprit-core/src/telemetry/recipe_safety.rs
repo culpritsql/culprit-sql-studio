@@ -1,6 +1,29 @@
 //! Source-owned safety admission is not a claim of measured database work or portable cost.
 use super::*;
 
+/// Bind the compiled statements and resolved driver versions to a recipe. Group lengths and field lengths
+/// are encoded independently, so changing a boundary between two inputs changes the fingerprint.
+pub fn declared_read_fingerprint(
+    drivers: &[(&str, &str)],
+    statements: impl IntoIterator<Item = &'static str>,
+) -> String {
+    let mut bytes = b"culprit-declared-read-v1".to_vec();
+    bytes.extend_from_slice(&(drivers.len() as u64).to_be_bytes());
+    for (name, version) in drivers {
+        append_fingerprint_field(&mut bytes, name);
+        append_fingerprint_field(&mut bytes, version);
+    }
+    for statement in statements {
+        append_fingerprint_field(&mut bytes, statement);
+    }
+    digest(&bytes)
+}
+
+fn append_fingerprint_field(bytes: &mut Vec<u8>, field: &str) {
+    bytes.extend_from_slice(&(field.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(field.as_bytes());
+}
+
 /// Structural policy identity only. The selected trusted registration must compare the exact source policy;
 /// deserializing these fields, choosing a small budget or recognizing a provider name grants no admission.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -70,6 +93,12 @@ impl BuiltinRecipeSafety {
             && self.selector == recipe.selector
             && self.budget == recipe.budget
     }
+
+    /// Authorize exactly the policy published by the selected registration.
+    pub fn matches_registered_recipe(&self, recipe: &RecipeDescriptor) -> bool {
+        self.matches_recipe(recipe)
+            && matches!(&recipe.admission, RecipeAdmission::BuiltinSafety(expected) if expected.as_ref() == self)
+    }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
@@ -77,6 +106,21 @@ impl BuiltinRecipeSafety {
         serde_json::to_vec(&("builtin-recipe-safety-v1", self))
             .map(|bytes| digest(&bytes))
             .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declared_fingerprint_binds_driver_versions_and_statement_boundaries() {
+        let drivers = [("driver", "1.0")];
+        let hash = declared_read_fingerprint(&drivers, ["select 1", "select 2"]);
+        assert_ne!(hash, declared_read_fingerprint(&[("driver", "1.1")], ["select 1", "select 2"]));
+        assert_ne!(hash, declared_read_fingerprint(&drivers, ["select 2", "select 1"]));
+        assert_ne!(hash, declared_read_fingerprint(&drivers, ["select 1select 2"]));
+        assert_ne!(hash, declared_read_fingerprint(&drivers, ["select 1", "select 2", ""]));
     }
 }
 

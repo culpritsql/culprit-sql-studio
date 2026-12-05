@@ -203,7 +203,7 @@ reads! {
     [include_str!("sql/part_minutes.sql")];
     LiveProcesses: CLICKHOUSE_LIVE, catalog_key!("provider.clickhouse.live"), [Sessions],
     LiveProcessRow => LiveProcessRow, Database, Activity, 200, Projection,
-    [include_str!("sql/live.sql"), include_str!("sql/current_work.sql")];
+    [include_str!("sql/live.sql")];
     ViewEvents: CLICKHOUSE_VIEW_EVENTS, catalog_key!("provider.clickhouse.source.view_events"), [],
     ClickHouseViewEvent => ClickHouseViewEvent, Database, Operational(12), 128, Observation,
     [include_str!("sql/view_events.sql")];

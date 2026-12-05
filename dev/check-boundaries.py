@@ -22,6 +22,7 @@ from boundary_test_home import verify_test_workspaces
 from boundary_typescript import TypeScriptSource
 from browser_inputs import BrowserInputs, export_map
 from catalog import BROWSER_CATALOG_RAW, browser_catalog_source_dirs
+import clickhouse_safety_inputs
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -2653,6 +2654,39 @@ def verify_declared_source_descriptors(root, rust):
                 raise RuntimeError(f"ad hoc Source descriptor in {path.relative_to(root)}; use a declared source")
 
 
+CLICKHOUSE_SQL = re.compile(
+    r"^(?:\s|/\*.*?\*/|--[^\n]*\n)*(?:SELECT|WITH|SHOW|EXISTS|DESCRIBE|EXPLAIN)\s"
+    r"|\b(?:FROM|JOIN)\s+system\.",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def verify_clickhouse_read_ownership(root, rust):
+    """Keep SQL in the declaring owner and source selection out of the selected-capture host."""
+    provider = root / clickhouse_safety_inputs.PROVIDER
+    if (provider / "src/lib.rs").is_file():
+        for path, code in rust.under(provider):
+            for literal in RUST_TOKENS.finditer(code):
+                if not literal[0].startswith(('"', "r")):
+                    continue
+                value = rust_ascii_string(literal[0])
+                if CLICKHOUSE_SQL.search(value) or value.endswith(".sql"):
+                    raise RuntimeError(location(path.relative_to(root), code, literal.start(),
+                                                "ClickHouse read SQL belongs to its Knowledge declaration"))
+        clickhouse_safety_inputs.verify(root)
+
+    route = root / "crates/culprit-workspace/src/native_capture.rs"
+    if route.is_file():
+        code = rust.read(route).code
+        # Build feature selection can name the warehouse destination. It says nothing about a native read.
+        syntax = mask_tokens(code, literals=True)
+        conditions = [(attr.start(), after_balanced(syntax, attr.end(), BRACKETS, "["))
+                      for attr in ATTR.finditer(syntax) if re.match(r"\s*cfg\s*\(", syntax[attr.end():])]
+        if match := re.search(r"click_?house", blank_ranges(code, conditions), re.IGNORECASE):
+            raise RuntimeError(location(route.relative_to(root), code, match.start(),
+                                        "ClickHouse capture selection belongs to the registered read"))
+
+
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
 LOCATOR_MACRO = re.compile(r"\bmacro_rules!\s+locate_error\s*\{")
 LOCATOR_CTOR = re.compile(r"\b__new_code_rule_locator\b")
@@ -3140,6 +3174,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_secret_holders(root, rust, report=print)
     verify_dataset_owners(root, rust)
     verify_declared_source_descriptors(root, rust)
+    verify_clickhouse_read_ownership(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)

@@ -121,8 +121,12 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert_eq!(OBSERVATION_SOURCES.len(), 24);
     assert!(OBSERVATION_SOURCES.iter().all(|(_, source)| all.contains(source)));
     assert!(READS.iter().all(|read| read.source_id().is_ok() && read.budget().validate().is_ok()));
-    assert!(query_templates().all(|sql| sql.starts_with("/* culprit */")));
     let recipes: Vec<_> = recipes().collect();
+    assert!(recipes.iter().flat_map(Recipe::templates).all(|sql| sql.starts_with("/* culprit */")));
+    for recipe in &recipes[2..4] {
+        assert_eq!(recipe.templates().collect::<Vec<_>>(), [IDENTITY_SQL, Activity::READ.statements[0]]);
+        assert_ne!(Activity::READ.statements[0], LiveProcesses::READ.statements[0]);
+    }
     assert_eq!(
         recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [

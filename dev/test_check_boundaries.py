@@ -2926,6 +2926,53 @@ class TestWorkspaceBoundaries(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_clickhouse_provider_cannot_restore_an_inline_or_included_read(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            provider = root / BOUNDARIES.clickhouse_safety_inputs.PROVIDER / "src/lib.rs"
+            provider.parent.mkdir(parents=True)
+            for statement in (
+                'r#"/* culprit */\nSELECT 1"#',
+                'include_str!("sql/reintroduced.sql")',
+                'format!("SELECT count() FROM {table}")',
+            ):
+                with self.subTest(statement=statement):
+                    provider.write_text(f"fn read() {{ let _ = {statement}; }}")
+                    with self.assertRaisesRegex(RuntimeError, r"lib\.rs:1.*ClickHouse read SQL"):
+                        BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
+
+    def test_selected_capture_host_cannot_reintroduce_clickhouse_source_dispatch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            host = root / "crates/culprit-workspace/src/native_capture.rs"
+            host.parent.mkdir(parents=True)
+            host.write_text("fn check() { DeclaredOperationalCapture::admit(source, owner); }")
+            BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
+            for condition in ("engine_ids::CLICKHOUSE == owner.id()", 'source == "clickhouse-system-tables-v3"'):
+                with self.subTest(condition=condition):
+                    host.write_text(f"fn check() {{ if {condition} {{}} }}")
+                    with self.assertRaisesRegex(RuntimeError, r"native_capture\.rs:1.*registered read"):
+                        BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
+
+    def test_clickhouse_safety_versions_follow_resolved_edges_only(self):
+        inputs = BOUNDARIES.clickhouse_safety_inputs
+        lock = [
+            {"name": inputs.PACKAGE, "dependencies": ["ureq 3.0", "ring"]},
+            {"name": "ureq", "version": "2.0"},
+            {"name": "ureq", "version": "3.0", "dependencies": ["ureq-proto", "rustls"]},
+            {"name": "ureq-proto", "version": "1.0"},
+            {"name": "rustls", "version": "0.1"},
+            {"name": "ring", "version": "0.2"},
+        ]
+        original = inputs.driver_source(lock)
+        lock[1]["version"] = "2.1"
+        self.assertEqual(inputs.driver_source(lock), original)
+        lock[3]["version"] = "1.1"
+        self.assertNotEqual(inputs.driver_source(lock), original)
+        lock[0]["dependencies"] = ["ureq", "ring"]
+        with self.assertRaisesRegex(RuntimeError, "ambiguous locked dependency on ureq"):
+            inputs.driver_source(lock)
+
     def test_check_macro_internal_dispatch_is_limited_to_its_definition(self):
         owner = Path("crates/culprit-checks/src/checks/mod.rs")
         for form in ("@info $info, $engines, roster", "@decide $decide, $snapshot, $context, admitted"):

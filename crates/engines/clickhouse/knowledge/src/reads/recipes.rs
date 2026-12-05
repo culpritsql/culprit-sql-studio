@@ -1,7 +1,7 @@
 use culprit_model::{Error, ErrorCode, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
-use super::{READS, Read, Use};
+use super::{Activity, DeclaredRead, READS, Read, Use};
 
 pub const HISTORY_MINUTES: u32 = 15;
 pub const MAX_ROWS_PER_SOURCE: u32 = 128;
@@ -34,12 +34,15 @@ pub struct Recipe {
 
 impl Recipe {
     pub fn reads(&self) -> impl ExactSizeIterator<Item = &'static Read> {
+        if matches!(self.kind, RecipeKind::Activity | RecipeKind::CurrentRequestWork) {
+            return vec![&Activity::READ].into_iter();
+        }
         let mut reads: Vec<_> = READS
             .iter()
             .filter(|read| match self.kind {
                 RecipeKind::Operational => health_order(read).is_some() || read.usage == Use::QueryFamilies,
                 RecipeKind::RecordedExecution => read.usage == Use::Recorded,
-                RecipeKind::Activity | RecipeKind::CurrentRequestWork => read.usage == Use::Activity,
+                RecipeKind::Activity | RecipeKind::CurrentRequestWork => false,
                 RecipeKind::NodeHealth => matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_)),
             })
             .collect();
@@ -47,6 +50,11 @@ impl Recipe {
             reads.sort_by_key(|read| health_order(read).unwrap_or(u8::MAX));
         }
         reads.into_iter()
+    }
+
+    /// Include identity probes and all conditional queries this bounded recipe can send.
+    pub fn templates(&self) -> impl Iterator<Item = &'static str> {
+        std::iter::once(super::IDENTITY_SQL).chain(self.reads().flat_map(|read| read.statements.iter().copied()))
     }
 }
 
@@ -100,12 +108,6 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
         };
         Recipe { kind, id, version, budget }
     })
-}
-
-/// The host includes these templates in the recipe fingerprint with the native session implementation,
-/// effective parameters and locked driver versions. Transport and the lockfile are outside this crate.
-pub fn query_templates() -> impl Iterator<Item = &'static str> {
-    std::iter::once(super::IDENTITY_SQL).chain(READS.iter().flat_map(|read| read.statements.iter().copied()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

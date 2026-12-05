@@ -50,7 +50,7 @@ pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
                 budget: host_budget(&declared.budget),
                 admission: RecipeAdmission::Unqualified,
             };
-            recipe.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::policy(&recipe)));
+            recipe.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::policy(&recipe, &declared)));
             recipe
         })
         .collect()
