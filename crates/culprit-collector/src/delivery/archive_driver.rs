@@ -5,25 +5,31 @@ use super::journal::PendingRange;
 use super::operation;
 use super::recovery::RecoveryStore;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::RangeDomain;
 use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use std::time::Duration;
 
-pub(super) struct ArchiveDriver<'a> {
+pub(super) struct ArchiveDriver<'a, D: RangeDomain + PartialEq> {
     journal: &'a mut DeliveryJournal,
-    store: &'a dyn RecoveryStore,
+    store: &'a dyn RecoveryStore<D>,
     policy: DeliveryPolicy,
 }
-impl<'a> ArchiveDriver<'a> {
-    pub fn new(journal: &'a mut DeliveryJournal, store: &'a dyn RecoveryStore, policy: DeliveryPolicy) -> Result<Self> {
+impl<'a, D: RangeDomain + PartialEq> ArchiveDriver<'a, D> {
+    pub fn new(
+        journal: &'a mut DeliveryJournal,
+        store: &'a dyn RecoveryStore<D>,
+        policy: DeliveryPolicy,
+    ) -> Result<Self> {
         policy.validate()?;
         Ok(Self { journal, store, policy })
     }
     pub async fn step(&mut self, id: &str, fence: &Fence, now: i64) -> Result<DeliveryEntry> {
         self.journal.bind_store(self.store.id()).await?;
-        let mut entry = self.journal.load(id).await?;
+        let mut entry = self.journal.load::<D>(id).await?;
         if entry.state.phase != DeliveryPhase::Captured
             || entry.state.retry_at_ms > now && (!entry.state.reconcile || entry.state.problem.is_some())
         {
@@ -40,10 +46,10 @@ impl<'a> ArchiveDriver<'a> {
     }
 }
 
-pub(super) async fn advance(
+pub(super) async fn advance<D: RangeDomain + PartialEq>(
     journal: &DeliveryJournal,
-    store: &dyn RecoveryStore,
-    entry: &mut PendingRange,
+    store: &dyn RecoveryStore<D>,
+    entry: &mut PendingRange<D>,
     fence: &Fence,
     now: i64,
 ) -> Result<()> {
@@ -90,7 +96,7 @@ pub(super) async fn advance(
     entry.state.verification = None;
     journal.save(entry).await
 }
-pub(super) fn check(entry: &PendingRange, range: &culprit_core::evidence::CommittedRange) -> Result<()> {
+pub(super) fn check<D: RangeDomain + PartialEq>(entry: &PendingRange<D>, range: &CommittedRange<D>) -> Result<()> {
     if range.manifest() != entry.manifest.as_ref() {
         return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.committed.manifest_matches"));
     }

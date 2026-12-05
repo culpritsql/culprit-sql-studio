@@ -9,12 +9,13 @@ use super::journal::DeliveryJournal;
 use super::recovery::RecoveryStore;
 use super::sink::TelemetrySink;
 use crate::lifecycle::with_background;
-use culprit_core::evidence::{CommittedRange, NativeRange};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
+use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, DeliveryEntry};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::Arc, time::Duration};
@@ -38,28 +39,28 @@ pub struct DeliveryJournals<'a> {
     pub archive: &'a mut DeliveryJournal,
     pub analytical: &'a mut DeliveryJournal,
 }
-pub struct DeliveryWorker<'a> {
-    archive: ArchiveWorker<'a>,
-    analytical: AnalyticalWorker<'a>,
+pub struct DeliveryWorker<'a, D: RangeDomain + PartialEq> {
+    archive: ArchiveWorker<'a, D>,
+    analytical: AnalyticalWorker<'a, D>,
 }
-struct AnalyticalWorker<'a> {
+struct AnalyticalWorker<'a, D: RangeDomain + PartialEq> {
     journal: &'a mut DeliveryJournal,
-    store: &'a dyn RecoveryStore,
-    sink: &'a dyn TelemetrySink,
+    store: &'a dyn RecoveryStore<D>,
+    sink: &'a dyn TelemetrySink<D>,
     fence: Fence,
     policy: DeliveryPolicy,
     after: u64,
     next_poll: i64,
     committed: Arc<Notify>,
-    capabilities: CommittedRangeCache<NativeRange>,
-    hydration: Hydration,
+    capabilities: CommittedRangeCache<D>,
+    hydration: Hydration<D>,
 }
-impl<'a> DeliveryWorker<'a> {
+impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
     pub fn new(
-        outbox: impl ArchiveOutbox<Contract, PreparedRange, CommittedRange> + 'a,
+        outbox: impl ArchiveOutbox<Contract, PreparedRange<D>, CommittedRange<D>> + 'a,
         journals: DeliveryJournals<'a>,
-        recovery: &'a dyn RecoveryStore,
-        sink: &'a dyn TelemetrySink,
+        recovery: &'a dyn RecoveryStore<D>,
+        sink: &'a dyn TelemetrySink<D>,
         fence: Fence,
         contract: Contract,
         policy: DeliveryPolicy,
@@ -156,7 +157,7 @@ impl<'a> DeliveryWorker<'a> {
         .map(|_| ())
     }
 }
-impl AnalyticalWorker<'_> {
+impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
     async fn work_once(&mut self, now: i64, cancellation: &CollectionCancellation, report: &Report<'_>) -> Result<()> {
         if cancellation.is_cancelled() {
             return Ok(());

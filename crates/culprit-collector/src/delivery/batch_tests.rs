@@ -31,14 +31,14 @@ use std::{
 
 struct Transfers {
     store: Arc<FileRecoveryStore>,
-    sink: FileTelemetrySink,
+    sink: FileTelemetrySink<NativeRange>,
     staged: Mutex<Vec<String>>,
     submitted: Mutex<Vec<String>>,
     pending_unavailable: AtomicBool,
     pending_calls: AtomicUsize,
 }
 #[async_trait]
-impl RecoveryStore for Transfers {
+impl RecoveryStore<NativeRange> for Transfers {
     async fn diagnostic_original_groups(
         &self,
         keys: &[String],
@@ -116,7 +116,7 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Trans
 }
 
 #[async_trait]
-impl TelemetrySink for Transfers {
+impl TelemetrySink<NativeRange> for Transfers {
     async fn validate_contract(&self, contract: &Contract) -> Result<()> {
         self.sink.validate_contract(contract).await
     }
@@ -128,7 +128,7 @@ impl TelemetrySink for Transfers {
     async fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, limit: u32) -> Result<ReceiptPage> {
         self.sink.receipts(range, cursor, limit).await
     }
-    async fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, range: &VerifiedRange<NativeRange>, attempt: &DeliveryAttempt) -> Result<Publication> {
         self.sink.publish(range, attempt).await
     }
     async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
@@ -138,7 +138,7 @@ impl TelemetrySink for Transfers {
         self.sink.poll_updates(cursor, limit).await
     }
 }
-pub(super) fn quiet_activity(root: &Path) -> PreparedRange {
+pub(super) fn quiet_activity(root: &Path) -> PreparedRange<NativeRange> {
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
@@ -176,7 +176,7 @@ pub(super) fn quiet_activity(root: &Path) -> PreparedRange {
     writer.confirm_source(SourceCompletion::Verified).unwrap();
     PreparedRange::from_builtin_capture(&path, &writer.finish(4).unwrap(), contract(), vec![]).unwrap()
 }
-fn empty_query_history(root: &Path) -> PreparedRange {
+fn empty_query_history(root: &Path) -> PreparedRange<NativeRange> {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::QueryHistory {
@@ -221,7 +221,7 @@ pub(super) fn empty_diagnostics(
     root: &Path,
     parent: &culprit_core::evidence::RangeManifest,
     sequence: u64,
-) -> PreparedRange {
+) -> PreparedRange<NativeRange> {
     empty_diagnostics_for_version(root, parent, sequence, DIAGNOSTIC_CONTROLLER_VERSION)
 }
 pub(super) fn empty_diagnostics_for_version(
@@ -229,7 +229,7 @@ pub(super) fn empty_diagnostics_for_version(
     parent: &culprit_core::evidence::RangeManifest,
     sequence: u64,
     controller_version: u32,
-) -> PreparedRange {
+) -> PreparedRange<NativeRange> {
     let parent = culprit_evidence::delivery::heads::capture_reference(parent).unwrap();
     let step_id = digest(format!("step-{sequence}").as_bytes());
     let request = CollectionRequest {

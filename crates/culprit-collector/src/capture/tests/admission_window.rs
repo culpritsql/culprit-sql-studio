@@ -114,8 +114,8 @@ fn factory(request: &CollectionRequest, authentication_delay: Duration, close: C
         probe: Arc::new(Probe::default()),
     }
 }
-async fn prepared(path: &Path, request: &CollectionRequest) -> ObservationWriter {
-    ObservationWriter::create(
+async fn prepared(path: &Path, request: &CollectionRequest) -> ObservationWriter<BuiltinCaptureFiles> {
+    ObservationWriter::<BuiltinCaptureFiles>::create(
         crate::capture::test_capture_admission(),
         path.into(),
         request.clone(),
@@ -130,7 +130,7 @@ fn start_prepared(
     gate: Arc<SourceGate>,
     factory: AdmittedFactory,
     request: CollectionRequest,
-    files: ObservationWriter,
+    files: ObservationWriter<BuiltinCaptureFiles>,
     cancellation: CollectionCancellation,
 ) -> tokio::task::JoinHandle<Result<CollectionManifest>> {
     tokio::spawn(async move {
@@ -222,7 +222,7 @@ fn late_source_lease_write_withholds_observe_and_closes_the_created_source_once(
         )
         .unwrap();
         let mut lease = outbox.reserve("fixture", &request).await.unwrap();
-        let files = ObservationWriter::create(
+        let files = ObservationWriter::<BuiltinCaptureFiles>::create(
             crate::capture::test_capture_admission(),
             lease.directory().into(),
             request.clone(),

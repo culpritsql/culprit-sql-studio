@@ -1,5 +1,6 @@
 //! Diagnostic recovery retains the entire working set and exact original receipt references, not one latest episode.
 use super::recovery::RecoveryStore;
+pub use super::recovery::verify_reference;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::*;
@@ -489,31 +490,6 @@ fn activity_rows<'a>(rows: &'a [(DiagnosticEvidenceRef, &'a ExportedRecord)]) ->
             _ => Err(locate_error!(invalid(), "delivery.diagnostic_recovery.activity_rows.record_type")),
         })
         .collect()
-}
-/// Checks the original committed manifest attestation and exact row position without opening raw payloads.
-pub fn verify_reference(manifest: &RangeManifest, reference: &DiagnosticEvidenceRef) -> Result<()> {
-    manifest.validate()?;
-    if !reference.is_valid() || capture_reference(manifest)? != reference.capture_ref() {
-        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.reference.valid_for_capture"));
-    }
-    let batch = manifest
-        .batches
-        .iter()
-        .find(|batch| batch.stream == reference.stream && batch.batch_id == reference.batch_id)
-        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.reference.batch_present"))?;
-    let receipt = batch
-        .rows
-        .get(reference.row_ordinal as usize)
-        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.reference.row_ordinal_present"))?;
-    if receipt.record_id.as_ref() != Some(&reference.record_id)
-        || receipt.key.row_ordinal.checked_sub(1) != Some(reference.row_ordinal)
-        || receipt.payload_digest != reference.payload_sha256
-        || receipt.key.representation_version != reference.representation_version
-        || receipt.native_key != reference.native_key
-    {
-        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.reference.receipt_matches"));
-    }
-    Ok(())
 }
 async fn read_checkpoint(
     store: &dyn RecoveryRead<NativeRange>,

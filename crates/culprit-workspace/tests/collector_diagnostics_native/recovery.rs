@@ -108,12 +108,12 @@ impl ColdCapture {
 }
 pub(super) async fn archive_capture(
     outbox: &Outbox,
-    store: &dyn RecoveryStore,
+    store: &dyn RecoveryStore<NativeRange>,
     fence: &Fence,
     contract: &Contract,
     capture: &CaptureIdentity,
 ) -> CommittedRange {
-    let prepared: PreparedRange =
+    let prepared: PreparedRange<NativeRange> =
         outbox.delivery().prepare(&capture.observation_id, contract.clone(), vec![]).await.unwrap();
     let head = store.checkpoint_head().await.unwrap();
     stage_and_commit(store, fence, head.as_deref(), &prepared).await.unwrap()
@@ -179,7 +179,7 @@ impl Drop for EofStall {
     }
 }
 #[async_trait::async_trait]
-impl RecoveryStore for RecoveryProbe {
+impl RecoveryStore<NativeRange> for RecoveryProbe {
     async fn diagnostic_original_groups(
         &self,
         keys: &[String],

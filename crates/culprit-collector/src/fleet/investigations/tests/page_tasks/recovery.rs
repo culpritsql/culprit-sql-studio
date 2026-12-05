@@ -26,7 +26,7 @@ impl ReadProbe<'_> {
 }
 
 #[async_trait::async_trait]
-impl RecoveryStore for ReadProbe<'_> {
+impl RecoveryStore<NativeRange> for ReadProbe<'_> {
     async fn diagnostic_original_groups(
         &self,
         keys: &[String],

@@ -71,7 +71,7 @@ impl TelemetrySource for Reader {
     }
 }
 #[async_trait]
-impl FleetBackend for BackendFor {
+impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }
@@ -90,7 +90,7 @@ impl FleetBackend for BackendFor {
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         _: FleetSourceAdmission,
-    ) -> FleetCaptureOutcome {
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let mut lease = outbox.reserve(connection, &request).await.unwrap();
         let directory = lease.directory().to_owned();
         let id = lease.identity().clone();

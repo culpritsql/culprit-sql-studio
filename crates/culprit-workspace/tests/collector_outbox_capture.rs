@@ -1,11 +1,18 @@
 //! Scripted native lifecycle only; owned provider fixtures separately establish live compatibility.
-use super::*;
-use crate::outbox::{CapturePublication, Outbox};
+use culprit_admission::SourceGate;
+use culprit_collector::capture::{CaptureAdmission, SourceFactory, collect};
+use culprit_collector::outbox::{CapturePublication, Outbox};
 use culprit_core::evidence::test_support;
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
+use culprit_core::telemetry::protocol::ArchiveOutbox;
+use culprit_core::{Result, telemetry::*};
 use culprit_read::ReadBatch;
 use culprit_read::cancellation::CollectionCancellation;
-use std::{collections::VecDeque, path::PathBuf, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -35,22 +42,31 @@ impl Reader {
         self.script.calls.lock().unwrap().push(name);
     }
 }
+fn fixture_admission() -> Arc<dyn CaptureAdmission> {
+    Arc::new(culprit_portable_roster::builtin_roster())
+}
+
+struct ScriptFactory(Arc<Script>);
+
 #[async_trait::async_trait]
-impl SourceFactory for Arc<Script> {
-    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
-        crate::capture::test_capture_admission()
+impl SourceFactory for ScriptFactory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn CaptureAdmission> {
+        fixture_admission()
     }
 
     fn authorize_observation(&self) -> Result<()> {
-        if matches!(self.mode, Mode::RevokedBeforeObservation) {
-            assert!(self.calls.lock().unwrap().is_empty());
+        if matches!(self.0.mode, Mode::RevokedBeforeObservation) {
+            assert!(self.0.calls.lock().unwrap().is_empty());
             return Err(CollectionStop::SourceChanged.error());
         }
         Ok(())
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        Ok(Box::new(SnapshotSource::new(Reader { script: self.clone(), pending: self.rows.clone().into() }, request)?))
+        Ok(Box::new(SnapshotSource::new(
+            Reader { script: self.0.clone(), pending: self.0.rows.clone().into() },
+            request,
+        )?))
     }
 }
 #[async_trait::async_trait]
@@ -155,10 +171,8 @@ impl CapturePublication for Publication {
 
 async fn capture(mode: Mode, into_outbox: bool) -> Captured {
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = into_outbox.then(|| {
-        Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
-            .unwrap()
-    });
+    let mut outbox = into_outbox
+        .then(|| Outbox::create(fixture_admission(), &root.path().join("outbox"), OutboxLimits::default()).unwrap());
     let mut lease = match outbox.as_mut() {
         Some(outbox) => Some(outbox.reserve("fixture", &request()).await.unwrap()),
         None => None,
@@ -184,9 +198,16 @@ async fn capture(mode: Mode, into_outbox: bool) -> Captured {
         cancellation: CollectionCancellation::default(),
         calls: Arc::default(),
     });
-    let result =
-        collect(&SourceGate::default(), &script, request(), &directory, identity, &script.cancellation, lease.as_mut())
-            .await;
+    let result = collect(
+        &SourceGate::default(),
+        &ScriptFactory(script.clone()),
+        request(),
+        &directory,
+        identity,
+        &script.cancellation,
+        lease.as_mut(),
+    )
+    .await;
     let manifest = match result {
         Ok(manifest) => manifest,
         Err(error) if matches!(mode, Mode::LateError) => {
@@ -275,7 +296,6 @@ async fn revoked_capture_authority_prevents_native_start_or_publication_without_
     assert_eq!(capture_at_close.calls, ["describe", "begin", "next", "next", "recheck", "close"]);
     assert_eq!(capture_at_close.manifest.status, CollectionStatus::Complete);
     assert_eq!(capture_at_close.ready, Some(0));
-    let outbox =
-        Outbox::open(crate::capture::test_capture_admission(), &capture_at_close._root.path().join("outbox")).unwrap();
-    assert!(outbox.delivery().next_archive().await.unwrap().is_none());
+    let outbox = Outbox::open(fixture_admission(), &capture_at_close._root.path().join("outbox")).unwrap();
+    assert!(ArchiveOutbox::next_archive(&outbox.delivery()).await.unwrap().is_none());
 }

@@ -4,7 +4,6 @@ use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 mod admission_window;
 mod investigation_owner;
-mod snapshot_completion;
 
 #[derive(Default)]
 struct Lifecycle {
@@ -70,7 +69,7 @@ async fn cancellation_closes_native_work_before_waiting_for_stalled_artifact_io(
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
-    let files = ObservationWriter::create(
+    let files = ObservationWriter::<BuiltinCaptureFiles>::create(
         crate::capture::test_capture_admission(),
         directory.path().join("capture"),
         request.clone(),

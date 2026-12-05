@@ -145,7 +145,7 @@ pub(in crate::fleet::investigations) struct Backend {
     pub(in crate::fleet::investigations) calls: Arc<NativeCalls>,
 }
 #[async_trait::async_trait]
-impl FleetBackend for Backend {
+impl FleetBackend<BuiltinCaptureFiles> for Backend {
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }
@@ -223,7 +223,7 @@ impl FleetBackend for Backend {
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         admission: FleetSourceAdmission,
-    ) -> FleetCaptureOutcome {
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let gate = SourceGate::default();
         let mut source_work = SourceWorkState::NotStarted;
         let mut attempt = None;
@@ -727,7 +727,7 @@ impl Harness {
 
 fn shared_frame() -> Frame {
     let member = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_model::EngineId::from_static("mssql"),
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("fixture-native-instance-namespace"),
         native: NativeIdentity::new("fixture-native-instance"),

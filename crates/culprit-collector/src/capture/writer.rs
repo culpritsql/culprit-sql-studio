@@ -1,29 +1,35 @@
 //! Blocking artifact I/O has one owner and cannot occupy the runtime that cancels native source work.
-use super::{CaptureResult, CaptureStop};
-use crate::collection_files::ObservationFiles;
-use culprit_core::telemetry::{CollectionRequest, DiagnosticInvestigationLineage, ReadWorkMetrics};
+use super::CaptureStop;
+use crate::collection_files::CaptureFiles;
 use culprit_model::CaptureIdentity;
 use culprit_model::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
+use culprit_protocol::{
+    CaptureArtifact, CaptureFileAdmission, CaptureFileManifest, collector_outbox::CaptureReadDomain,
+};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
 
-#[derive(Clone)]
-pub(super) struct ObservationWriter {
-    files: Arc<Mutex<Option<ObservationFiles>>>,
+pub(super) struct ObservationWriter<D: CaptureReadDomain> {
+    files: Arc<Mutex<Option<CaptureFiles<D, D::References>>>>,
 }
-impl ObservationWriter {
+impl<D: CaptureReadDomain> Clone for ObservationWriter<D> {
+    fn clone(&self) -> Self {
+        Self { files: self.files.clone() }
+    }
+}
+impl<D: CaptureReadDomain> ObservationWriter<D> {
     pub async fn create(
-        admission: Arc<dyn super::CaptureAdmission>,
+        admission: Arc<dyn CaptureFileAdmission<D::Description, D::Row>>,
         directory: PathBuf,
-        request: CollectionRequest,
+        request: D::Request,
         capture: CaptureIdentity,
-        investigation: Option<DiagnosticInvestigationLineage>,
+        investigation: Option<D::Investigation>,
         binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
     ) -> Result<Self> {
         let files = tokio::task::spawn_blocking(move || {
-            ObservationFiles::create_bound(admission, &directory, request, capture, investigation, binding)
+            CaptureFiles::create_in(admission, &directory, request, capture, investigation, binding)
         })
         .await
         .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))??;
@@ -31,7 +37,7 @@ impl ObservationWriter {
     }
     pub async fn apply<T: Send + 'static>(
         &self,
-        operation: impl FnOnce(&mut ObservationFiles) -> Result<T> + Send + 'static,
+        operation: impl FnOnce(&mut CaptureFiles<D, D::References>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         // Take ownership before dispatch. Cancelling the caller cannot reorder a pending write after finalization.
         let mut files = self.files.clone().lock_owned().await;
@@ -44,9 +50,9 @@ impl ObservationWriter {
     pub async fn finish(
         &self,
         queries: u32,
-        metrics: Option<ReadWorkMetrics>,
+        metrics: Option<D::ReadMetrics>,
         stop: Option<CaptureStop>,
-    ) -> Result<CaptureResult> {
+    ) -> Result<CaptureArtifact<CaptureFileManifest<D>>> {
         let mut files = self.files.clone().lock_owned().await;
         tokio::task::spawn_blocking(move || {
             let mut files = files.take().ok_or_else(|| locate_error!(CollectionStop::StorageFailed.error()))?;
@@ -64,7 +70,7 @@ impl ObservationWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::telemetry::CollectionSelection;
+    use culprit_core::telemetry::{BuiltinCaptureFiles, CollectionRequest, CollectionSelection};
     use culprit_protocol::CollectionBudget;
     use culprit_protocol::CollectionStatus;
 
@@ -79,7 +85,7 @@ mod tests {
             },
             budget: CollectionBudget::default(),
         };
-        let writer = ObservationWriter::create(
+        let writer = ObservationWriter::<BuiltinCaptureFiles>::create(
             crate::capture::test_capture_admission(),
             directory.path().join("capture"),
             request,

@@ -15,10 +15,10 @@ use std::sync::Mutex;
 pub(super) fn contract() -> Contract {
     Contract::new("pipeline".into(), "shard-0".into(), "file:warehouse".into(), digest(b"schema")).unwrap()
 }
-pub(super) fn prepared(root: &std::path::Path, sequence: u64) -> PreparedRange {
+pub(super) fn prepared(root: &std::path::Path, sequence: u64) -> PreparedRange<NativeRange> {
     prepared_database(root, sequence, "db")
 }
-fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> PreparedRange {
+fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> PreparedRange<NativeRange> {
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
         selection: CollectionSelection::ResourceHistory {
@@ -203,7 +203,7 @@ struct ScriptedSink {
     pages: Mutex<std::collections::VecDeque<ReceiptPage>>,
 }
 #[async_trait]
-impl TelemetrySink for ScriptedSink {
+impl TelemetrySink<NativeRange> for ScriptedSink {
     async fn validate_contract(&self, _: &Contract) -> Result<()> {
         Ok(())
     }
@@ -213,7 +213,7 @@ impl TelemetrySink for ScriptedSink {
     async fn receipts(&self, _: &CommittedRange, _: Option<&str>, _: u32) -> Result<ReceiptPage> {
         Ok(self.pages.lock().unwrap().pop_front().expect("bounded verification"))
     }
-    async fn publish(&self, range: &VerifiedRange, _: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, range: &VerifiedRange<NativeRange>, _: &DeliveryAttempt) -> Result<Publication> {
         Ok(Publication {
             range_id: range.committed().manifest().range_id.clone(),
             manifest_digest: range.committed().manifest_digest().into(),
@@ -342,9 +342,13 @@ async fn a_staged_payload_lost_before_commit_cannot_advance_the_recovery_checkpo
 
 #[test]
 fn expected_native_receipt_identity_and_representation_must_match_the_actual_stream() {
-    let root = tempfile::tempdir().unwrap();
-    let prepared = prepared(root.path(), 1);
-    let original = prepared.manifest().clone();
+    use culprit_evidence::analytical::{
+        catalog::PhysicalCatalog,
+        test_support::{FixtureRecovery, JsonProjection},
+    };
+
+    let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+    let original = FixtureRecovery::new("file:warehouse", &catalog).unwrap().manifest;
     let mut changed = original.clone();
     changed.batches[0].rows[0].native_key =
         NativeRecordIdentity::Operational { source: "other-source".into(), key: "other-key".into() };

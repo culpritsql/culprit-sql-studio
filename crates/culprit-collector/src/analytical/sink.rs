@@ -1,12 +1,15 @@
 //! Shared warehouse delivery: dispatch never proves visibility, and retirement requires exact readback plus publication.
-use super::{encoding::BatchEncoder, publication::ControlPublisher};
+use super::{
+    encoding::{BatchEncoder, BatchPublication},
+    publication::{ControlPublisher, PublicationInput},
+};
 use crate::delivery::sink::*;
 use async_trait::async_trait;
-use culprit_core::evidence::{CommittedRange, NativeRange};
-pub use culprit_core::evidence::{NativePublication, NativePublicationDomain, NativeRecoveryRead};
+use culprit_evidence::analytical::evidence::EvidenceDomain;
 use culprit_evidence::analytical::{indexes::ProjectionIndexWriter, receipts::ReceiptReader};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::receipts::ReceiptPage;
+use culprit_evidence::delivery::recovery::{CommittedRange, RecoveryRead};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -14,33 +17,24 @@ use std::{path::Path, sync::Arc};
 
 pub use culprit_evidence::analytical::write_store::AnalyticalStore;
 
-pub struct AnalyticalSink {
+pub struct AnalyticalSink<D: EvidenceDomain> {
     contract: Contract,
     recovery_id: String,
     store: Arc<dyn AnalyticalStore>,
-    encoder: BatchEncoder<NativeRange>,
+    encoder: BatchEncoder<D>,
     indexes: Arc<ProjectionIndexWriter>,
     receipts: ReceiptReader,
-    control: ControlPublisher,
+    control: ControlPublisher<D>,
 }
-impl AnalyticalSink {
+impl<D: EvidenceDomain> AnalyticalSink<D> {
     pub fn new(
         contract: Contract,
-        recovery: Arc<NativeRecoveryRead>,
+        recovery: Arc<dyn RecoveryRead<D>>,
         indexes: Arc<ProjectionIndexWriter>,
         store: Arc<dyn AnalyticalStore>,
         scratch: &Path,
-    ) -> Result<Self> {
-        Self::new_in(contract, recovery, indexes, store, scratch, Arc::new(NativePublication))
-    }
-
-    pub fn new_in(
-        contract: Contract,
-        recovery: Arc<NativeRecoveryRead>,
-        indexes: Arc<ProjectionIndexWriter>,
-        store: Arc<dyn AnalyticalStore>,
-        scratch: &Path,
-        publication: Arc<NativePublicationDomain>,
+        publication: Arc<BatchPublication<D>>,
+        control_input: PublicationInput<D>,
     ) -> Result<Self> {
         contract.validate()?;
         let catalog = store.catalog();
@@ -56,12 +50,12 @@ impl AnalyticalSink {
             recovery_id,
             encoder: BatchEncoder::new(catalog.clone(), recovery, scratch, publication.clone())?,
             receipts: ReceiptReader::new(store.clone(), catalog.clone(), indexes.reader()),
-            control: ControlPublisher::new_in(catalog, store.clone(), publication),
+            control: ControlPublisher::new(catalog, store.clone(), publication, control_input),
             store,
             indexes,
         })
     }
-    fn validate_range(&self, range: &CommittedRange) -> Result<()> {
+    fn validate_range(&self, range: &CommittedRange<D>) -> Result<()> {
         if range.manifest().contract != self.contract || range.store_id() != self.recovery_id {
             return Err(locate_error!(
                 DeliveryProblem::DestinationChanged.error(),
@@ -72,7 +66,7 @@ impl AnalyticalSink {
     }
 }
 #[async_trait]
-impl TelemetrySink for AnalyticalSink {
+impl<D: EvidenceDomain> TelemetrySink<D> for AnalyticalSink<D> {
     async fn validate_contract(&self, contract: &Contract) -> Result<()> {
         if contract != &self.contract {
             return Err(locate_error!(
@@ -82,23 +76,28 @@ impl TelemetrySink for AnalyticalSink {
         }
         Ok(())
     }
-    async fn dispatch(&self, range: &CommittedRange, attempt: &DeliveryAttempt, batch_id: &str) -> Result<Submission> {
+    async fn dispatch(
+        &self,
+        range: &CommittedRange<D>,
+        attempt: &DeliveryAttempt,
+        batch_id: &str,
+    ) -> Result<Submission> {
         self.validate_range(range)?;
         attempt.validate()?;
         let batch = Arc::new(self.encoder.encode(range, batch_id).await?);
         self.indexes.put(&batch.index_key, &batch.digests).await?;
         self.store.dispatch(range, attempt, batch).await
     }
-    async fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage> {
+    async fn receipts(&self, range: &CommittedRange<D>, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage> {
         self.validate_range(range)?;
         self.receipts.receipts(range, cursor, page_rows).await
     }
-    async fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
+    async fn publish(&self, range: &VerifiedRange<D>, attempt: &DeliveryAttempt) -> Result<Publication> {
         self.validate_range(range.committed())?;
         attempt.validate()?;
         self.control.publish(range, attempt).await
     }
-    async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
+    async fn publication_visible(&self, publication: &Publication, range: &CommittedRange<D>) -> Result<bool> {
         self.validate_range(range)?;
         self.control.visible(publication, range).await
     }

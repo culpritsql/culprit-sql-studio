@@ -153,7 +153,7 @@ impl CapturedInvestigation {
         }
     }
 
-    fn revision(&self, event: DiagnosticInvestigationEvent) -> PreparedRange {
+    fn revision(&self, event: DiagnosticInvestigationEvent) -> PreparedRange<NativeRange> {
         let at = "2020-01-01T12:00:03Z";
         let mut next = self.episode.clone();
         next.analysis = DiagnosticAnalysisStatus::Collecting;
@@ -213,7 +213,7 @@ impl CapturedInvestigation {
         )
     }
 
-    async fn commit(&self, derived: &PreparedRange) -> Result<CommittedRange> {
+    async fn commit(&self, derived: &PreparedRange<NativeRange>) -> Result<CommittedRange> {
         stage_and_commit(&self.store, self.owner.fence(), Some(&self.native.range_id), derived).await
     }
 }
@@ -226,7 +226,7 @@ fn prepared(
     owner: Option<DiagnosticInvestigationLineage>,
     source: CollectionDescription,
     rows: Vec<TelemetryRecord>,
-) -> PreparedRange {
+) -> PreparedRange<NativeRange> {
     let directory = root.join(&capture.observation_id);
     let streams = request.collection().streams();
     let mut files = ObservationFiles::create(&directory, request, capture, owner).unwrap();

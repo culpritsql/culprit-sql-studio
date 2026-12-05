@@ -137,7 +137,7 @@ struct Scenario {
     scratch: tempfile::TempDir,
     recovery: Arc<Recovery>,
     range: CommittedRange,
-    sink: AnalyticalSink,
+    sink: AnalyticalSink<culprit_core::evidence::NativeRange>,
     indexes: Arc<Blobs>,
 }
 impl Scenario {
@@ -155,6 +155,8 @@ impl Scenario {
                     .unwrap(),
             ),
             scratch.path(),
+            std::sync::Arc::new(culprit_core::evidence::NativePublication),
+            culprit_core::evidence::publication_input,
         )
         .unwrap();
         Self { scratch, recovery, range, sink, indexes }
@@ -385,6 +387,8 @@ async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
                 .unwrap(),
         ),
         scratch.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+        culprit_core::evidence::publication_input,
     )
     .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), verify(&resumed, &range, VerificationBudget::default()))

@@ -11,7 +11,7 @@ pub(super) struct OriginalBasis {
 pub(super) async fn parents(
     outbox: &mut Outbox,
     input: &DiagnosticInput,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<Option<Box<OriginalBasis>>> {
     let intent = input.investigation_intent()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;

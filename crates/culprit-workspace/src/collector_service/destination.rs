@@ -6,6 +6,7 @@ use culprit_collector::delivery::driver::DeliveryPolicy;
 use culprit_collector::delivery::recovery::RecoveryStore;
 use culprit_core::Result;
 use culprit_core::evidence::NativePublicationDomain;
+use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
 use std::{path::Path, sync::Arc};
@@ -22,10 +23,10 @@ pub(super) trait SinkFactory: Send + Sync {
     fn open(
         self: Box<Self>,
         contract: Contract,
-        recovery: Arc<dyn RecoveryStore>,
+        recovery: Arc<dyn RecoveryStore<NativeRange>>,
         scratch: &Path,
         publication: Arc<NativePublicationDomain>,
-    ) -> Result<AnalyticalSink>;
+    ) -> Result<AnalyticalSink<NativeRange>>;
 }
 pub(super) fn configure(
     target: &TargetConfig,
@@ -75,12 +76,20 @@ impl SinkFactory for culprit_store_adx::write::WriteDestination {
     fn open(
         self: Box<Self>,
         contract: Contract,
-        recovery: Arc<dyn RecoveryStore>,
+        recovery: Arc<dyn RecoveryStore<NativeRange>>,
         scratch: &Path,
         publication: Arc<NativePublicationDomain>,
-    ) -> Result<AnalyticalSink> {
+    ) -> Result<AnalyticalSink<NativeRange>> {
         let (store, indexes) = (*self).open()?;
-        AnalyticalSink::new_in(contract, recovery, Arc::new(indexes), Arc::new(store), scratch, publication)
+        AnalyticalSink::new(
+            contract,
+            recovery,
+            Arc::new(indexes),
+            Arc::new(store),
+            scratch,
+            publication,
+            culprit_core::evidence::publication_input,
+        )
     }
 }
 
@@ -95,12 +104,20 @@ impl SinkFactory for culprit_store_clickhouse::write::WriteDestination {
     fn open(
         self: Box<Self>,
         contract: Contract,
-        recovery: Arc<dyn RecoveryStore>,
+        recovery: Arc<dyn RecoveryStore<NativeRange>>,
         scratch: &Path,
         publication: Arc<NativePublicationDomain>,
-    ) -> Result<AnalyticalSink> {
+    ) -> Result<AnalyticalSink<NativeRange>> {
         let (store, indexes) = (*self).open()?;
-        AnalyticalSink::new_in(contract, recovery, Arc::new(indexes), Arc::new(store), scratch, publication)
+        AnalyticalSink::new(
+            contract,
+            recovery,
+            Arc::new(indexes),
+            Arc::new(store),
+            scratch,
+            publication,
+            culprit_core::evidence::publication_input,
+        )
     }
 }
 

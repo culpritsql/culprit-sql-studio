@@ -8,7 +8,7 @@ pub(crate) async fn resolve_original_activity(
     outbox: &mut Outbox,
     connection: &str,
     reference: &DiagnosticCaptureRef,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<Option<DiagnosticInput>> {
     if cancellation.is_cancelled() {

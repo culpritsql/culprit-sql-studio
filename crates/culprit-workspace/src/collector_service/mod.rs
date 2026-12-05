@@ -1,4 +1,5 @@
 //! Runtime composition owns credentials and adapters; capture, recovery and delivery retain their own lifecycles.
+use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 pub mod config;
 mod destination;
@@ -369,7 +370,7 @@ enum RestorePhase {
 
 async fn restore_diagnostic_state(
     outbox: &mut Outbox,
-    recovery: &dyn RecoveryStore,
+    recovery: &dyn RecoveryStore<NativeRange>,
     cancellation: &CollectionCancellation,
 ) -> Result<u64> {
     let mut high = 0;
@@ -384,7 +385,7 @@ async fn restore_diagnostic_state(
 
 async fn restore_phase(
     outbox: &mut Outbox,
-    recovery: &dyn RecoveryStore,
+    recovery: &dyn RecoveryStore<NativeRange>,
     cancellation: &CollectionCancellation,
     phase: RestorePhase,
 ) -> Result<u64> {

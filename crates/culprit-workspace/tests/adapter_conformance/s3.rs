@@ -31,7 +31,7 @@ async fn s3_conditional_checkpoint_and_streamed_payload_roundtrip() {
     let port = std::env::var("CULPRIT_TEST_S3_PORT").expect("owned fixture port").parse::<u16>().unwrap();
     let settings = config(Some(format!("http://127.0.0.1:{port}")));
     let transport = fixture_transport(settings, Arc::new(Keys)).await;
-    culprit_collector::delivery::object_store::test_support::verify_recovery_contract(transport).await;
+    crate::collector_outbox_recovery::verify_recovery_contract(transport).await;
 }
 
 #[tokio::test]
@@ -115,6 +115,8 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
             culprit_store_clickhouse::sink::ClickHouseStore::new(client.clone(), ingestion.clone()).unwrap(),
         ),
         scratch.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+        culprit_core::evidence::publication_input,
     )
     .unwrap();
     dispatch_range(&sink, &range, &DeliveryAttempt::new(1).unwrap()).await.unwrap();
@@ -133,6 +135,8 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
         std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects)),
         std::sync::Arc::new(culprit_store_clickhouse::sink::ClickHouseStore::new(client, ingestion).unwrap()),
         scratch.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+        culprit_core::evidence::publication_input,
     )
     .unwrap();
     verify(&resumed, &range, VerificationBudget::default()).await.unwrap();

@@ -2,6 +2,7 @@
 use crate::durable_fs;
 use crate::failure::{io_failure, io_failure_at};
 use culprit_model::{CaptureIdentity, Error, Result, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::collector_outbox::RecordReferences;
 use culprit_protocol::{
     CaptureExport, CollectedFile, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION,
     RetainedRecord,
@@ -54,11 +55,6 @@ impl<Row> RecordObserver<Row> for NoRecordObservation {
     fn row(&mut self, _: &ExportedRecord<Row>, _: u32) -> Result<()> {
         Ok(())
     }
-}
-
-pub(crate) trait RecordReferences<Row> {
-    fn accepts(&self, row: &Row) -> bool;
-    fn record(&mut self, row: &Row);
 }
 
 pub(crate) struct RecordVerification<Row, References> {

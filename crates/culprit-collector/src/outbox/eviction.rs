@@ -42,10 +42,18 @@ impl Files {
     pub(super) fn evict(&mut self, committed: &CommittedRange) -> Result<bool> {
         self.evict_using_range(committed, None)
     }
-    pub(super) fn evict_prepared(&mut self, committed: &CommittedRange, prepared: PreparedRange) -> Result<bool> {
+    pub(super) fn evict_prepared(
+        &mut self,
+        committed: &CommittedRange,
+        prepared: PreparedRange<NativeRange>,
+    ) -> Result<bool> {
         self.evict_using_range(committed, Some(prepared))
     }
-    fn evict_using_range(&mut self, committed: &CommittedRange, prepared: Option<PreparedRange>) -> Result<bool> {
+    fn evict_using_range(
+        &mut self,
+        committed: &CommittedRange,
+        prepared: Option<PreparedRange<NativeRange>>,
+    ) -> Result<bool> {
         let RevisionAuthority::Recovery { store_id } = &self.authority else {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         };

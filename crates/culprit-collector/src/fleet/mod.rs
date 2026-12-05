@@ -21,6 +21,7 @@ use async_trait::async_trait;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_protocol::{CaptureFileDomain, CaptureFileManifest};
 use culprit_read::cancellation::CollectionCancellation;
 use scheduler::Scheduler;
 use std::time::Duration;
@@ -37,8 +38,8 @@ pub struct FleetSourceAdmission {
 }
 
 /// The capture owner returns native closure independently of success, storage failures or translated errors.
-pub struct FleetCaptureOutcome {
-    pub result: Result<CollectionManifest>,
+pub struct FleetCaptureOutcome<D: CaptureFileDomain> {
+    pub result: Result<CaptureFileManifest<D>>,
     pub diagnostic: Option<Box<culprit_model::error::ErrorDiagnostic>>,
     pub source_work: SourceWorkState,
     /// Allocation belongs to the owner, independently of authentication, native description or capture success.
@@ -46,7 +47,7 @@ pub struct FleetCaptureOutcome {
 }
 
 #[async_trait]
-pub trait FleetBackend: Send + Sync {
+pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
     /// Validate saved metadata without opening a native connection. No interactive authentication fallback is allowed.
     fn validate_target(&self, connection: &str) -> Result<()>;
     /// Read the selected provider's declarations without credentials, provider construction or native work.
@@ -80,8 +81,8 @@ pub trait FleetBackend: Send + Sync {
         &self,
         _connection: &str,
         _receipt: &RecipeCostReceipt,
-        _source: &CollectionDescription,
-        _record: &ExportedRecord,
+        _source: &D::Description,
+        _record: &culprit_protocol::ExportedRecord<D::Row>,
     ) -> Result<bool> {
         Ok(false)
     }
@@ -96,17 +97,17 @@ pub trait FleetBackend: Send + Sync {
     async fn capture(
         &self,
         connection: &str,
-        request: CollectionRequest,
+        request: D::Request,
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         admission: FleetSourceAdmission,
-    ) -> FleetCaptureOutcome;
+    ) -> FleetCaptureOutcome<D>;
 }
 
 pub struct FleetRunner<'a> {
-    backend: &'a dyn FleetBackend,
+    backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
     journal: &'a FleetJournal,
-    storage: CaptureStorage<'a>,
+    storage: CaptureStorage<'a, NativeRange>,
     scheduler: Scheduler,
     started: tokio::time::Instant,
     initialized: bool,
@@ -116,7 +117,7 @@ pub struct FleetRunner<'a> {
 }
 impl<'a> FleetRunner<'a> {
     pub fn new(
-        backend: &'a dyn FleetBackend,
+        backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
         inventory: &FleetInventory,
         shard: &str,
         journal: &'a FleetJournal,
@@ -144,7 +145,10 @@ impl<'a> FleetRunner<'a> {
             investigations: investigations::Investigations::new(inventory, shard),
         })
     }
-    pub fn with_recovery(mut self, recovery: &'a dyn crate::delivery::recovery::RecoveryStore) -> Result<Self> {
+    pub fn with_recovery(
+        mut self,
+        recovery: &'a dyn crate::delivery::recovery::RecoveryStore<NativeRange>,
+    ) -> Result<Self> {
         self.storage.recovery = Some(recovery);
         self.storage.validate()?;
         Ok(self)

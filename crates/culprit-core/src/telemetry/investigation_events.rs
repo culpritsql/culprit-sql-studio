@@ -1,22 +1,8 @@
 //! Immutable owner events describe admission and attempt history; they never approve native source work.
-use super::diagnostics::{digest_value, valid_capture};
+use super::diagnostics::digest_value;
 use super::*;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DiagnosticAttemptReceipt {
-    pub capture: CaptureIdentity,
-    /// Absent when exact manifest bytes could not be attested.
-    pub manifest_sha256: Option<String>,
-}
-
-impl DiagnosticAttemptReceipt {
-    pub fn is_valid(&self) -> bool {
-        valid_capture(&self.capture) && self.manifest_sha256.as_deref().is_none_or(valid_digest)
-    }
-}
+pub use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

@@ -46,7 +46,7 @@ pub(super) fn pending_update(input: &DiagnosticInput, step: &str) -> DiagnosticU
 }
 async fn archive_input_and_update(
     outbox: &mut Outbox,
-    store: &dyn RecoveryStore,
+    store: &dyn RecoveryStore<culprit_core::evidence::NativeRange>,
     fence: &Fence,
     contract: &culprit_evidence::delivery::contract::Contract,
 ) -> CommittedRange {
@@ -63,7 +63,7 @@ async fn archive_input_and_update(
     let head = store.checkpoint_head().await.unwrap();
     stage_and_commit(store, fence, head.as_deref(), &prepared).await.unwrap()
 }
-async fn checkpoint(store: &dyn RecoveryStore) -> RecoveredDiagnosticCheckpoint {
+async fn checkpoint(store: &dyn RecoveryStore<culprit_core::evidence::NativeRange>) -> RecoveredDiagnosticCheckpoint {
     let heads = store.diagnostic_heads(None, 128).await.unwrap();
     assert_eq!(heads.heads.len(), 1);
     load_diagnostic_checkpoint(store, &heads.heads[0]).await.unwrap()

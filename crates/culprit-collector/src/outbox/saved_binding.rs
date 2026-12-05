@@ -1,7 +1,7 @@
 //! The local association lives in the same authenticated manifest as the artifact list.
-use culprit_core::telemetry::CollectionManifest;
 use culprit_model::CaptureIdentity;
 use culprit_model::{Error, Result, locate_error};
+use culprit_protocol::{DiagnosticCaptureRef, OutboxCaptureState, collector_outbox::CapturePrerequisites};
 use serde::{Deserialize, Serialize};
 
 use super::{completed_capture::CaptureBinding, journal::Capture, problem};
@@ -30,7 +30,7 @@ impl SavedBindingSeal {
 }
 
 #[derive(Serialize)]
-pub(crate) struct ManifestWithBinding<'a, Manifest = CollectionManifest> {
+pub(crate) struct ManifestWithBinding<'a, Manifest> {
     #[serde(flatten)]
     pub manifest: &'a Manifest,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -38,13 +38,13 @@ pub(crate) struct ManifestWithBinding<'a, Manifest = CollectionManifest> {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct ManifestRead<Manifest = CollectionManifest> {
+pub(crate) struct ManifestRead<Manifest> {
     #[serde(flatten)]
     pub manifest: Manifest,
     pub local_saved_binding: Option<SavedBindingSeal>,
 }
 
-pub(crate) fn sealed_manifest_value(value: &ManifestRead) -> Result<serde_json::Value> {
+pub(crate) fn sealed_manifest_value<Manifest: Serialize>(value: &ManifestRead<Manifest>) -> Result<serde_json::Value> {
     serde_json::to_value(ManifestWithBinding {
         manifest: &value.manifest,
         local_saved_binding: value.local_saved_binding.as_ref(),
@@ -56,20 +56,11 @@ pub fn is_capture_binding_mismatch(error: &Error) -> bool {
     error.diagnostic().and_then(|diagnostic| diagnostic.locator()) == Some(MISMATCH)
 }
 
-pub(super) fn prerequisites(
-    selection: &culprit_core::telemetry::CollectionSelection,
-) -> std::collections::BTreeSet<String> {
+pub(super) fn prerequisites(selection: &impl CapturePrerequisites) -> std::collections::BTreeSet<String> {
     let mut ids = std::collections::BTreeSet::new();
-    // Some authenticated Activity prerequisites, including maintenance progress, are not diagnostic questions.
-    if let Some(focus) = selection.focus() {
-        ids.insert(focus.parent.capture.observation_id.clone());
-    }
-    if let Some(focus) = culprit_core::telemetry::DiagnosticFocus::from_selection(selection) {
-        ids.extend(focus.references().map(|reference| reference.capture.observation_id.clone()));
-    }
-    if let Some(activity) = super::page_selection::task_activity(selection) {
-        ids.insert(activity.capture.observation_id.clone());
-    }
+    selection.visit_capture_prerequisites(&mut |capture| {
+        ids.insert(capture.observation_id.clone());
+    });
     ids
 }
 
@@ -95,11 +86,7 @@ impl super::Files {
         Ok(())
     }
 
-    pub(super) fn require_exact_parent(
-        &self,
-        reference: &culprit_core::telemetry::DiagnosticCaptureRef,
-        saved_id: &str,
-    ) -> Result<()> {
+    pub(super) fn require_exact_parent(&self, reference: &DiagnosticCaptureRef, saved_id: &str) -> Result<()> {
         let capture = self.journal.capture(&reference.capture.observation_id)?;
         if capture.identity != reference.capture
             || capture.binding.as_ref().is_none_or(|binding| binding.id != saved_id)
@@ -127,7 +114,7 @@ impl super::Files {
         };
         // A missing binding adds no authority, so there is no seal to authenticate for inheritance.
         if capture.binding.is_none()
-            || capture.state == culprit_core::telemetry::OutboxCaptureState::Evicting
+            || capture.state == OutboxCaptureState::Evicting
             || self.journal.manifest_seal(observation)?.is_none()
         {
             return Ok(None);

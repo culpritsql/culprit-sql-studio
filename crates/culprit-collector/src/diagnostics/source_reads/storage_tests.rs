@@ -15,19 +15,19 @@ type QueueArgs = (
     &'static DiagnosticPolicies,
     &'static CollectionCancellation,
     u32,
-    Option<&'static dyn RecoveryStore>,
+    Option<&'static dyn RecoveryStore<NativeRange>>,
 );
 type InputArgs = (
     &'static mut Outbox,
     Box<DiagnosticInput>,
     &'static DiagnosticPolicies,
-    Option<&'static dyn RecoveryStore>,
+    Option<&'static dyn RecoveryStore<NativeRange>>,
     &'static CollectionCancellation,
 );
 type ParentArgs = (
     &'static mut Outbox,
     &'static DiagnosticInput,
-    Option<&'static dyn RecoveryStore>,
+    Option<&'static dyn RecoveryStore<NativeRange>>,
     &'static CollectionCancellation,
 );
 fn storage<Args, F, Fut>(_: F) -> (usize, usize)

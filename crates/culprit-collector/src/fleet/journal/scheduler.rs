@@ -6,7 +6,8 @@ use crate::fleet::scheduler::{
     MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS, ResourceState, ScheduleClock,
     ScheduleState, ScheduleUpdate, WorkKey,
 };
-use culprit_model::locate_error;
+use culprit_model::{error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::collector_fleet::MAX_FLEET_TARGETS;
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 

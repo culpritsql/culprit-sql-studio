@@ -24,18 +24,18 @@ pub(super) struct Maintenance {
 }
 
 struct QueueOwners<'a, 'storage> {
-    backend: &'a dyn FleetBackend,
+    backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
     journal: &'a FleetJournal,
-    storage: &'a mut CaptureStorage<'storage>,
+    storage: &'a mut CaptureStorage<'storage, NativeRange>,
     scheduler: &'a mut Scheduler,
 }
 
 impl Investigations {
     pub async fn prepare(
         &self,
-        backend: &dyn FleetBackend,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
         journal: &FleetJournal,
-        storage: &mut CaptureStorage<'_>,
+        storage: &mut CaptureStorage<'_, NativeRange>,
         scheduler: &mut Scheduler,
         started: tokio::time::Instant,
         cancellation: &CollectionCancellation,
@@ -92,9 +92,9 @@ impl Investigations {
     /// Use the complete bounded canonical inventory; a crash between pin and enrollment leaves only a safe orphan.
     pub async fn reconcile(
         &mut self,
-        backend: &dyn FleetBackend,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
         journal: &FleetJournal,
-        storage: &mut CaptureStorage<'_>,
+        storage: &mut CaptureStorage<'_, NativeRange>,
         scheduler: &mut Scheduler,
         started: tokio::time::Instant,
         cancellation: &CollectionCancellation,
@@ -279,7 +279,7 @@ impl Investigations {
 
     fn metadata_issue(
         &self,
-        backend: &dyn FleetBackend,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
         job: &crate::fleet::scheduler::FocusedJob,
         intent: &DiagnosticInvestigationIntent,
         episode: &DiagnosticEpisode,
@@ -363,7 +363,7 @@ impl Investigations {
 
     async fn result_consumed(
         &self,
-        storage: &mut CaptureStorage<'_>,
+        storage: &mut CaptureStorage<'_, NativeRange>,
         intent: &DiagnosticInvestigationIntent,
         result: &DiagnosticCaptureRef,
         cancellation: &CollectionCancellation,

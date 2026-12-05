@@ -116,6 +116,8 @@ async fn queued_batches_and_publication_share_exact_readback_and_never_trust_que
         ))),
         std::sync::Arc::new(culprit_store_adx::sink::AdxStore::new(queries.clone(), queued).unwrap()),
         scratch.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+        culprit_core::evidence::publication_input,
     )
     .unwrap();
     let attempt = DeliveryAttempt::new(1).unwrap();

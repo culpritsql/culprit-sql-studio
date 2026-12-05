@@ -1,6 +1,6 @@
 //! The same executable recovery contract runs against every native object provider.
-use super::ObjectRecoveryStore;
-use crate::delivery::recovery::RecoveryStore;
+use culprit_collector::delivery::object_store::ObjectRecoveryStore;
+use culprit_collector::delivery::recovery::RecoveryStore;
 use culprit_core::evidence::RangeManifest;
 use culprit_evidence::delivery::object_store::transport::*;
 use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};

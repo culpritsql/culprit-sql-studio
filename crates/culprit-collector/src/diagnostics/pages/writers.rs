@@ -7,7 +7,7 @@ pub(super) async fn verify_parents(
     outbox: &mut Outbox,
     connection: &str,
     observation: &SourceObservation,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<bool> {
     let (page, parent) = match observation {

@@ -3,7 +3,7 @@ use culprit_collector::delivery::diagnostic_recovery::authenticate_original_hist
 use culprit_collector::delivery::file_store::FileOwnership;
 use culprit_collector::delivery::file_store::FileRecoveryStore;
 use culprit_collector::delivery::recovery::RecoveryStore;
-use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::{CommittedRange, NativeRange};
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::original_revision;
 use culprit_core::telemetry::protocol::ArchiveOutbox;
@@ -231,7 +231,8 @@ async fn unavailable_missing_tampered_or_partial_history_defers_without_new_epis
         let input = fixture.harness.capture_with_budget(repeated, budget()).await;
         let before = fixture.harness.calls.counts();
         let status = fixture.harness.outbox.status(20, None).await.unwrap();
-        let recovery = if fault == "unavailable" { None } else { Some(&fixture.store as &dyn RecoveryStore) };
+        let recovery =
+            if fault == "unavailable" { None } else { Some(&fixture.store as &dyn RecoveryStore<NativeRange>) };
         assert!(
             analyze_pending(
                 &mut fixture.harness.outbox,

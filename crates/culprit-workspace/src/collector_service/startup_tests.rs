@@ -82,7 +82,7 @@ async fn archive(
     capture: &CaptureIdentity,
     contract: &Contract,
 ) -> CommittedRange {
-    let prepared: PreparedRange =
+    let prepared: PreparedRange<NativeRange> =
         outbox.delivery().prepare(&capture.observation_id, contract.clone(), vec![]).await.unwrap();
     let previous = store.checkpoint_head().await.unwrap();
     stage_and_commit(store, fence, previous.as_deref(), &prepared).await.unwrap()
@@ -236,7 +236,7 @@ impl ScriptedStore {
     }
 }
 #[async_trait::async_trait]
-impl RecoveryStore for ScriptedStore {
+impl RecoveryStore<NativeRange> for ScriptedStore {
     async fn diagnostic_original_groups(&self, _: &[String]) -> Result<OriginalHistoryLookup> {
         Err(DeliveryProblem::UnsupportedSchema.error())
     }

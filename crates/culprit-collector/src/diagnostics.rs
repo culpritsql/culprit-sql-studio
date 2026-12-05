@@ -25,9 +25,9 @@ use culprit_core::telemetry::{
     DiagnosticFocusPlan, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
     DiagnosticLifecycle, DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision,
     DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS,
-    RecipeAdmission, RecipeDescriptor, RecipePurpose, RecipeSelector, RecordedExecutionFocus, ScheduledCollection,
-    SourceObservation, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord,
-    diagnostic_original_source_kind, observe_diagnostic_page_task, plan_page_task_holder_focus,
+    NativeRange, RecipeAdmission, RecipeDescriptor, RecipePurpose, RecipeSelector, RecordedExecutionFocus,
+    ScheduledCollection, SourceObservation, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState,
+    TelemetryRecord, diagnostic_original_source_kind, observe_diagnostic_page_task, plan_page_task_holder_focus,
     recipe_catalog_is_valid, supports_page_wait_writers,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
@@ -168,7 +168,7 @@ pub async fn drain_pending_in<D: DiagnosticDomain>(
 struct NativeQueue<'a> {
     outbox: &'a mut Outbox,
     policies: &'a DiagnosticPolicies,
-    recovery: Option<&'a dyn RecoveryStore>,
+    recovery: Option<&'a dyn RecoveryStore<NativeRange>>,
     cancellation: &'a CollectionCancellation,
 }
 
@@ -189,7 +189,7 @@ pub async fn analyze_pending(
     policies: &DiagnosticPolicies,
     cancellation: &CollectionCancellation,
     limit: u32,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
 ) -> Result<u32> {
     let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
     analyze_pending_in::<NativeDiagnostics>(&mut queue, cancellation, limit).await
@@ -199,7 +199,7 @@ pub async fn drain_pending(
     outbox: &mut Outbox,
     policies: &DiagnosticPolicies,
     cancellation: &CollectionCancellation,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
 ) -> Result<()> {
     let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
     drain_pending_in::<NativeDiagnostics>(&mut queue, cancellation).await
@@ -212,7 +212,7 @@ async fn analyze_input(
     outbox: &mut Outbox,
     input: Box<DiagnosticInput>,
     policies: &DiagnosticPolicies,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<bool> {
     let Some(input) = Box::pin(original_history::reconcile(outbox, input, recovery, cancellation)).await? else {
@@ -265,7 +265,7 @@ struct FollowUpContext<'a> {
     outbox: &'a mut Outbox,
     input: &'a DiagnosticInput,
     policies: &'a DiagnosticPolicies,
-    recovery: Option<&'a dyn RecoveryStore>,
+    recovery: Option<&'a dyn RecoveryStore<NativeRange>>,
     cancellation: &'a CollectionCancellation,
 }
 
@@ -273,7 +273,7 @@ async fn native_follow_up(
     outbox: &mut Outbox,
     input: &DiagnosticInput,
     policies: &DiagnosticPolicies,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<FollowUp> {
     let Some(route) = NativeDiagnostics::retained_route(&input.source) else {
@@ -287,7 +287,7 @@ async fn verify_focus_parent(
     outbox: &mut Outbox,
     connection: &str,
     focus: &ActivityRequestFocus,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<bool> {
     let Some((source, row)) = resolve_evidence(outbox, connection, &focus.parent, recovery, cancellation).await? else {
@@ -309,7 +309,7 @@ pub(crate) async fn resolve_evidence(
     outbox: &mut Outbox,
     connection: &str,
     reference: &DiagnosticEvidenceRef,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
     if cancellation.is_cancelled() {
@@ -356,7 +356,7 @@ pub(crate) async fn resolve_evidence(
 }
 
 async fn recover_activity_evidence(
-    recovery: &dyn RecoveryStore,
+    recovery: &dyn RecoveryStore<NativeRange>,
     reference: &DiagnosticEvidenceRef,
 ) -> Result<diagnostic_recovery::RecoveredDiagnosticInput> {
     let advertised = recovery.capture_manifest(&reference.capture).await?;

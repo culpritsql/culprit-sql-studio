@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
@@ -134,9 +133,9 @@ async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_co
             metric.template_id = digest(sql.as_bytes());
             metric.statement = DefinitionPayload::sql_with_grammar(
                 &sql,
-                culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL])
+                culprit_portable_roster::builtin_subset(&[culprit_model::EngineId::from_static("mssql")])
                     .unwrap()
-                    .require(&engine_ids::MSSQL)
+                    .require(&culprit_model::EngineId::from_static("mssql"))
                     .unwrap()
                     .grammar(),
             );

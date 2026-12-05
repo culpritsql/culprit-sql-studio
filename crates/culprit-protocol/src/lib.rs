@@ -8,6 +8,7 @@ mod budget;
 mod capture;
 mod capture_files;
 pub mod collector_diagnostics;
+pub mod collector_outbox;
 mod custody;
 mod delivery;
 mod diagnostic_restore;
@@ -30,6 +31,8 @@ mod warehouse_artifact;
 mod warehouse_fleet;
 mod warehouse_projection;
 mod warehouse_window;
+
+pub mod collector_fleet;
 
 pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
 pub use archive_metrics::{

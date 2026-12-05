@@ -32,7 +32,7 @@ pub async fn resolve_evidence(
     outbox: &mut Outbox,
     connection: &str,
     reference: &DiagnosticEvidenceRef,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
     super::resolve_evidence(outbox, connection, reference, recovery, cancellation).await
@@ -45,7 +45,7 @@ pub fn recovery_read_timeout() -> Duration {
 pub async fn reconcile(
     outbox: &mut Outbox,
     input: Box<DiagnosticInput>,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<Option<Box<DiagnosticInput>>> {
     original_history::reconcile(outbox, input, recovery, cancellation).await
@@ -101,7 +101,7 @@ pub async fn complete_original_history(
 }
 
 pub async fn authenticate_original_capture(
-    store: &dyn RecoveryStore,
+    store: &dyn RecoveryStore<NativeRange>,
     pointers: &[&culprit_evidence::delivery::originals::OriginalHistoryPointer],
 ) -> Result<Box<diagnostic_recovery::RecoveredDiagnosticInput>> {
     diagnostic_recovery::authenticate_original_capture(store, pointers).await
@@ -115,12 +115,12 @@ pub fn verified_row<'a>(
 }
 
 pub async fn stage_mirror(
-    store: &dyn RecoveryStore,
+    store: &dyn RecoveryStore<NativeRange>,
     fence: &culprit_evidence::delivery::mutations::Fence,
     previous: Option<&str>,
-    original: &crate::delivery::recovery::CommittedRange,
+    original: &crate::delivery::recovery::CommittedRange<NativeRange>,
     directory: &std::path::Path,
-) -> Result<crate::delivery::recovery::CommittedRange> {
+) -> Result<crate::delivery::recovery::CommittedRange<NativeRange>> {
     let prepared = crate::delivery::evidence::PreparedRange {
         manifest: std::sync::Arc::new(original.manifest().clone()),
         directory: directory.into(),

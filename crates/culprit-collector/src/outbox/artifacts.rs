@@ -45,7 +45,7 @@ impl ValidatedCapture {
 pub(super) fn manifest_observed(
     directory: &Path,
     observer: &mut dyn VerificationObserver,
-) -> Result<Option<(ManifestRead, Vec<u8>)>> {
+) -> Result<Option<(ManifestRead<CollectionManifest>, Vec<u8>)>> {
     observer.check()?;
     let path = directory.join("manifest.json");
     let input = match durable_fs::regular_file(&path) {
@@ -67,7 +67,7 @@ pub(super) fn manifest_observed(
     input.finish()?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| locate_error!(integrity(), "outbox.manifest.json_decodes"))?;
-    let manifest: ManifestRead = serde_json::from_value(value.clone())
+    let manifest: ManifestRead<CollectionManifest> = serde_json::from_value(value.clone())
         .map_err(|_| locate_error!(integrity(), "outbox.manifest.shape_decodes"))?;
     if sealed_manifest_value(&manifest)? != value {
         return Err(locate_error!(integrity(), "outbox.manifest.canonical"));

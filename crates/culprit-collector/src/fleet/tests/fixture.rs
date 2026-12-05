@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use chrono::Timelike;
-use culprit_core::engine_ids;
+use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_model::DatabaseIdentity;
 use std::sync::Mutex;
 
@@ -27,7 +27,7 @@ impl Backend {
             discoveries: Mutex::new(0),
             failure: Mutex::new(None),
             database: Mutex::new(DatabaseIdentity::server(
-                engine_ids::MSSQL,
+                culprit_model::EngineId::from_static("mssql"),
                 "fixture",
                 "loopback.invalid",
                 1433,
@@ -45,7 +45,7 @@ impl Backend {
     }
 }
 #[async_trait]
-impl FleetBackend for Backend {
+impl FleetBackend<BuiltinCaptureFiles> for Backend {
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }
@@ -76,7 +76,7 @@ impl FleetBackend for Backend {
         _: &mut Outbox,
         _: &CollectionCancellation,
         admission: FleetSourceAdmission,
-    ) -> FleetCaptureOutcome {
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let result = async {
             admission.window.check_start()?;
             self.requests.lock().unwrap().push(request.clone());
@@ -198,7 +198,7 @@ pub(super) fn periodic_job(work: Work) -> Job {
     let Work::Scheduled(job) = work else { panic!("expected a configured periodic job") };
     job
 }
-pub(super) fn admitted(backend: &dyn FleetBackend) -> AdmittedBackend<'_> {
+pub(super) fn admitted(backend: &dyn FleetBackend<BuiltinCaptureFiles>) -> AdmittedBackend<'_> {
     AdmittedBackend::new(backend, tokio::time::Instant::now())
 }
 #[cfg(test)]
@@ -220,7 +220,7 @@ pub(super) fn database_and_pool_inventory() -> FleetInventory {
     pool.id = "pool-owner".into();
     pool.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: engine_ids::MSSQL,
+            engine: culprit_model::EngineId::from_static("mssql"),
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("fixture-server"),
             native: NativeIdentity::new("fixture-pool"),

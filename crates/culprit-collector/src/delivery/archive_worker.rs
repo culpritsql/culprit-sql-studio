@@ -6,25 +6,26 @@ use super::journal::DeliveryJournal;
 use super::recovery::RecoveryStore;
 use super::worker::Report;
 use super::worker::fatal;
-use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, DeliveryEntry, DeliveryPhase, OutboxCaptureState};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 use tokio::sync::Notify;
-pub(super) struct ArchiveWorker<'a> {
-    pub outbox: Box<dyn ArchiveOutbox<Contract, PreparedRange, CommittedRange> + 'a>,
+pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
+    pub outbox: Box<dyn ArchiveOutbox<Contract, PreparedRange<D>, CommittedRange<D>> + 'a>,
     pub journal: &'a mut DeliveryJournal,
-    pub store: &'a dyn RecoveryStore,
+    pub store: &'a dyn RecoveryStore<D>,
     pub fence: Fence,
     pub contract: Contract,
     pub policy: DeliveryPolicy,
     pub maintenance_cursor: Option<String>,
     pub committed: Arc<Notify>,
 }
-impl ArchiveWorker<'_> {
+impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
     pub async fn work_once(
         &mut self,
         now: i64,
@@ -84,7 +85,7 @@ impl ArchiveWorker<'_> {
         }
     }
     async fn quarantine_capture(&self, entry: &DeliveryEntry) -> Result<()> {
-        let range = self.journal.load(&entry.range_id).await?;
+        let range = self.journal.load::<D>(&entry.range_id).await?;
         self.outbox.quarantine_archive(&range.manifest.capture.observation_id, entry.quarantine_rule.clone()).await
     }
     async fn maintain(&mut self, cancellation: &CollectionCancellation) -> Result<()> {

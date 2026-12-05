@@ -21,7 +21,7 @@ fn server(response: Vec<u8>) -> (u16, std::thread::JoinHandle<String>) {
 async fn azurite_conditional_checkpoint_and_streamed_payload_roundtrip() {
     let port = std::env::var("CULPRIT_TEST_AZURITE_PORT").expect("owned fixture port").parse::<u16>().unwrap();
     let transport = Arc::new(fixture_transport(port, "/culprittest/recovery/roundtrip"));
-    culprit_collector::delivery::object_store::test_support::verify_recovery_contract(transport).await;
+    crate::collector_outbox_recovery::verify_recovery_contract(transport).await;
 }
 
 #[tokio::test]

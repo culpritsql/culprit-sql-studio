@@ -3,13 +3,13 @@ use crate::{delivery::recovery::RecoveryStore, outbox::Outbox};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_protocol::CapturedRange;
+use culprit_protocol::{CapturedRange, RangeDomain};
 
-pub(super) struct CaptureStorage<'a> {
+pub(super) struct CaptureStorage<'a, D: RangeDomain> {
     pub outbox: &'a mut Outbox,
-    pub recovery: Option<&'a dyn RecoveryStore>,
+    pub recovery: Option<&'a dyn RecoveryStore<D>>,
 }
-impl<'a> CaptureStorage<'a> {
+impl<'a, D: RangeDomain> CaptureStorage<'a, D> {
     pub fn local(outbox: &'a mut Outbox) -> Self {
         Self { outbox, recovery: None }
     }

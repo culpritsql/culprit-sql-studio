@@ -8,7 +8,7 @@ use culprit_read::cancellation::CollectionCancellation;
 pub(super) async fn reconcile(
     outbox: &mut Outbox,
     input: Box<DiagnosticInput>,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<Option<Box<DiagnosticInput>>> {
     if diagnostic_original_source_kind(&input.source).is_none() || input.original_history.is_some() {
@@ -21,7 +21,7 @@ pub(super) async fn reconcile(
 async fn reconcile_originals(
     outbox: &mut Outbox,
     input: &DiagnosticInput,
-    recovery: Option<&dyn RecoveryStore>,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
 ) -> Result<Box<DiagnosticInput>> {
     let rows = input
         .rows
@@ -73,11 +73,11 @@ mod storage_tests {
     const MAX_RECONCILIATION_FUTURE_BYTES: usize = 48 * 1024;
     const MAX_CALLER_FUTURE_BYTES: usize = 4096;
     const MAX_OUTPUT_BYTES: usize = 512;
-    type Args = (&'static mut Outbox, &'static DiagnosticInput, Option<&'static dyn RecoveryStore>);
+    type Args = (&'static mut Outbox, &'static DiagnosticInput, Option<&'static dyn RecoveryStore<NativeRange>>);
     type CallerArgs = (
         &'static mut Outbox,
         Box<DiagnosticInput>,
-        Option<&'static dyn RecoveryStore>,
+        Option<&'static dyn RecoveryStore<NativeRange>>,
         &'static CollectionCancellation,
     );
 

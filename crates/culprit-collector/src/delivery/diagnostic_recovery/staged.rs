@@ -1,12 +1,12 @@
 //! Authenticate staged diagnostic evidence before publishing any original heads.
 use super::*;
-use culprit_core::evidence::RangeManifest;
+use culprit_core::evidence::{NativeRange, RangeManifest};
 
 use culprit_core::telemetry::ObservationReferences;
 
 /// Validates staged evidence before the authoritative commit can release a native input.
 pub(in crate::delivery) async fn validate_staged(
-    store: &dyn RecoveryStore,
+    store: &dyn RecoveryStore<NativeRange>,
     manifest: &RangeManifest,
 ) -> Result<Vec<OriginalHistoryPointer>> {
     let SourceObservation::Diagnostics(description) = &manifest.source.observation else {
@@ -52,7 +52,7 @@ fn assemble_checkpoint(
 }
 
 struct StagedDiagnostics<'a> {
-    store: &'a dyn RecoveryStore,
+    store: &'a dyn RecoveryStore<NativeRange>,
     manifest: &'a RangeManifest,
     manifests: BTreeMap<String, RangeManifest>,
     authenticated_intents: BTreeSet<String>,
@@ -108,7 +108,7 @@ impl ManifestUse {
 }
 
 impl<'a> StagedDiagnostics<'a> {
-    fn new(store: &'a dyn RecoveryStore, manifest: &'a RangeManifest) -> Self {
+    fn new(store: &'a dyn RecoveryStore<NativeRange>, manifest: &'a RangeManifest) -> Self {
         Self {
             store,
             manifest,
@@ -359,7 +359,7 @@ impl<'a> StagedDiagnostics<'a> {
 }
 
 async fn validate_original_history(
-    store: &dyn RecoveryStore,
+    store: &dyn RecoveryStore<NativeRange>,
     manifest: &RangeManifest,
     rows: &[ExportedRecord],
 ) -> Result<Vec<OriginalHistoryPointer>> {

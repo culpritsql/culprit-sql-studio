@@ -5,7 +5,7 @@ use culprit_core::evidence::test_support::readable_secondary_original;
 use culprit_core::evidence::test_support::readable_secondary_result;
 
 async fn runtime(child_qualified: bool) -> Runtime {
-    let original = readable_secondary_original(culprit_core::engine_ids::POSTGRES);
+    let original = readable_secondary_original(culprit_model::EngineId::from_static("postgres"));
     let mut harness = fixture_for(Frame { source: original.source, records: vec![original.row.record] }).await;
     let mut child = harness.backend.recipe.clone();
     child.id = "controlled.readable-secondary-recovery".into();

@@ -122,7 +122,7 @@ fn scope(range: &CommittedRange) -> BTreeMap<String, Value> {
 struct Scenario {
     _scratch: tempfile::TempDir,
     range: CommittedRange,
-    sink: culprit_collector::analytical::sink::AnalyticalSink,
+    sink: culprit_collector::analytical::sink::AnalyticalSink<culprit_core::evidence::NativeRange>,
     blobs: Arc<Blobs>,
     ingested: Mutex<BTreeSet<String>>,
 }

@@ -1,92 +1,10 @@
 //! Discover native closed intervals before scheduling history captures. Metadata availability is not data continuity.
 use super::*;
 
-pub const MAX_INTERVAL_DISCOVERY_ROWS: u32 = 128;
-pub const MAX_INTERVAL_DISCOVERY_SECONDS: u32 = 7 * 86_400;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct IntervalDiscoveryRequest {
-    pub from: String,
-    pub until: String,
-    pub cursor: Option<String>,
-    pub limit: u32,
-    pub budget: CollectionBudget,
-}
-impl IntervalDiscoveryRequest {
-    pub fn bounds(&self) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-        bounded_history_bounds(&self.from, &self.until, MAX_INTERVAL_DISCOVERY_SECONDS, || {
-            Error::invalid(t!("collection.invalid_discovery_interval"))
-        })
-    }
-    pub fn validate(&self) -> Result<()> {
-        self.bounds()?;
-        self.budget.validate()?;
-        if self.limit == 0
-            || self.limit > MAX_INTERVAL_DISCOVERY_ROWS
-            || self.limit > self.budget.page_rows
-            || self.cursor.as_ref().is_some_and(|cursor| cursor.is_empty() || cursor.len() > MAX_CURSOR_BYTES)
-        {
-            return Err(Error::invalid(t!("collection.invalid_budget")));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct IntervalDiscoveryPage {
-    pub database: DatabaseIdentity,
-    pub partition: SourcePartition,
-    pub source: String,
-    /// Fixed at the first page; intervals closing during pagination belong to a subsequent discovery.
-    pub observed_at: String,
-    /// Earliest native interval metadata still present. It does not establish that runtime or waits were retained.
-    pub metadata_from: Option<String>,
-    pub intervals: Vec<TelemetryInterval>,
-    pub next_cursor: Option<String>,
-}
-impl IntervalDiscoveryPage {
-    pub fn matches_request(&self, request: &IntervalDiscoveryRequest) -> bool {
-        if request.validate().is_err()
-            || !self.partition.is_valid_for(&CollectionTarget::Database(self.database.clone()))
-            || !self.partition.is_qualified()
-        {
-            return false;
-        }
-        let Ok((from, until)) = request.bounds() else { return false };
-        let Ok(observed) = DateTime::parse_from_rfc3339(&self.observed_at) else { return false };
-        let mut ids = std::collections::BTreeSet::new();
-        let mut preceding = None;
-        valid_key(&self.source)
-            && self.observed_at.len() <= 64
-            && self.intervals.len() <= request.limit as usize
-            && self.metadata_from.as_deref().is_none_or(|at| canonical_time(at).is_ok())
-            && self.next_cursor.as_ref().is_none_or(|cursor| {
-                !cursor.is_empty() && cursor.len() <= MAX_CURSOR_BYTES && request.cursor.as_ref() != Some(cursor)
-            })
-            && (self.next_cursor.is_none() || self.intervals.len() == request.limit as usize)
-            && self.intervals.iter().all(|interval| {
-                let times = DateTime::parse_from_rfc3339(&interval.from)
-                    .ok()
-                    .zip(DateTime::parse_from_rfc3339(&interval.until).ok());
-                let Some((start, end)) = times else { return false };
-                let ordered = preceding.is_none_or(|previous| previous <= (end, start));
-                preceding = Some((end, start));
-                valid_key(&interval.native_id)
-                    && ids.insert(&interval.native_id)
-                    && interval.from.len() <= 64
-                    && interval.until.len() <= 64
-                    && start < end
-                    && end > from
-                    && start < until
-                    && end <= until
-                    && end <= observed
-                    && ordered
-            })
-            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= request.budget.page_bytes as usize)
-    }
-}
+pub use culprit_protocol::collector_fleet::{
+    IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS, MAX_INTERVAL_DISCOVERY_SECONDS,
+};
+pub type IntervalDiscoveryPage = culprit_protocol::collector_fleet::IntervalDiscoveryPage<SourcePartition>;
 
 #[cfg(test)]
 mod tests {

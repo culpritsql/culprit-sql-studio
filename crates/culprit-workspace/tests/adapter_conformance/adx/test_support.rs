@@ -21,7 +21,7 @@ pub(crate) fn event_grid_sink(
     blobs: std::sync::Arc<Blobs>,
     query: std::sync::Arc<dyn QueryTransport>,
     scratch: &std::path::Path,
-) -> Result<culprit_collector::analytical::sink::AnalyticalSink> {
+) -> Result<culprit_collector::analytical::sink::AnalyticalSink<culprit_core::evidence::NativeRange>> {
     culprit_collector::analytical::sink::AnalyticalSink::new(
         contract,
         recovery,
@@ -31,6 +31,8 @@ pub(crate) fn event_grid_sink(
             std::sync::Arc::new(culprit_store_adx::ready::ReadyDispatcher::new(blobs)),
         )?),
         scratch,
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+        culprit_core::evidence::publication_input,
     )
 }
 pub(super) enum Reply {

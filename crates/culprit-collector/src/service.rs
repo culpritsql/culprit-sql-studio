@@ -5,6 +5,7 @@ use crate::lifecycle::with_background;
 use crate::outbox::Outbox;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::{Error, Result};
+use culprit_protocol::RangeDomain;
 use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetSummary, MonitoringEnrollmentSummary, OutboxRecovery,
     QuarantineCounts, RecoveredQuarantine,
@@ -85,12 +86,12 @@ pub async fn recover_outbox(outbox: &mut Outbox, reporter: &dyn ServiceReporter)
     Ok(recovery)
 }
 
-pub struct CollectorService<'a> {
+pub struct CollectorService<'a, D: RangeDomain + PartialEq> {
     source: FleetRunner<'a>,
-    delivery: DeliveryWorker<'a>,
+    delivery: DeliveryWorker<'a, D>,
 }
-impl<'a> CollectorService<'a> {
-    pub fn new(source: FleetRunner<'a>, delivery: DeliveryWorker<'a>) -> Self {
+impl<'a, D: RangeDomain + PartialEq> CollectorService<'a, D> {
+    pub fn new(source: FleetRunner<'a>, delivery: DeliveryWorker<'a, D>) -> Self {
         Self { source, delivery }
     }
     /// Stop admitting new work, settle the current native operation and the current delivery transition,
@@ -112,8 +113,8 @@ impl<'a> CollectorService<'a> {
     }
 }
 
-pub async fn run_delivery(
-    worker: &mut DeliveryWorker<'_>,
+pub async fn run_delivery<D: RangeDomain + PartialEq>(
+    worker: &mut DeliveryWorker<'_, D>,
     cancellation: &CollectionCancellation,
     reporter: &dyn ServiceReporter,
 ) -> Result<()> {

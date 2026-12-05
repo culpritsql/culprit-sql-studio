@@ -6,7 +6,7 @@ use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_model::locate_error;
 
 #[async_trait]
-impl RecoveryStore for ObjectRecoveryStore {
+impl RecoveryStore<NativeRange> for ObjectRecoveryStore {
     async fn checkpoint_head(&self) -> Result<Option<String>> {
         Ok(self.root().await?.0.head_id().map(str::to_owned))
     }
@@ -105,8 +105,8 @@ impl RecoveryStore for ObjectRecoveryStore {
         root.pending.diagnostic_input_pending(input)
     }
     async fn retire(&self, fence: &Fence, publication: &super::super::sink::PublishedRange) -> Result<()> {
-        let range = publication.committed();
-        if range.store_id() != self.reader.id() {
+        let receipt = publication.receipt();
+        if publication.store_id() != self.reader.id() {
             return Err(locate_error!(
                 DeliveryProblem::DestinationChanged.error(),
                 "delivery.object_store.retire.store_matches"
@@ -115,13 +115,13 @@ impl RecoveryStore for ObjectRecoveryStore {
         let (mut root, etag) = self.root().await?;
         root.require_owner(fence)?;
         let index = self
-            .committed_index(&range.manifest().range_id, &root)
+            .committed_index(&receipt.range_id, &root)
             .await?
             .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.retire.index_exists"))?;
-        if index.manifest_digest != range.manifest_digest() {
+        if index.manifest_digest != receipt.manifest_digest {
             return Err(locate_error!(integrity(), "delivery.object_store.retire.manifest_matches"));
         }
-        root.pending.retire(&range.manifest().range_id);
+        root.pending.retire(&receipt.range_id);
         self.replace_root(&root, &etag).await
     }
     async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage> {

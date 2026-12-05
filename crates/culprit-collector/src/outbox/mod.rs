@@ -405,7 +405,7 @@ impl Files {
         observation_id: &str,
         contract: culprit_evidence::delivery::contract::Contract,
         advances: Vec<culprit_evidence::delivery::evidence::StreamAdvance>,
-    ) -> Result<crate::delivery::evidence::PreparedRange> {
+    ) -> Result<crate::delivery::evidence::PreparedRange<NativeRange>> {
         let validated = self.validated(observation_id)?;
         let prepared = crate::delivery::evidence::PreparedRange::from_builtin_capture(
             &self.directory(observation_id),
@@ -835,7 +835,7 @@ fn storage() -> Error {
 mod completed_managed_instance_resources;
 pub use completed_managed_instance_resources::{CompletedManagedInstanceResources, CompletedResourceSamples};
 
-impl crate::delivery::evidence::PreparedRange {
+impl crate::delivery::evidence::PreparedRange<NativeRange> {
     pub(crate) fn from_builtin_capture(
         directory: &Path,
         manifest: &CollectionManifest,

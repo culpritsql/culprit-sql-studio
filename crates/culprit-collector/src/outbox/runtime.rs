@@ -77,7 +77,7 @@ impl Outbox {
         &mut self,
         connection: &str,
         recovered: delivery::diagnostic_recovery::RecoveredDiagnosticInput,
-        recovery: &dyn delivery::recovery::RecoveryStore,
+        recovery: &dyn delivery::recovery::RecoveryStore<NativeRange>,
     ) -> Result<()> {
         let (range, rows) = recovered.into_parts();
         if self.recovery_store_id() != Some(recovery.id()) || range.store_id() != recovery.id() {
@@ -559,7 +559,7 @@ impl OutboxDelivery {
         observation_id: &str,
         contract: culprit_evidence::delivery::contract::Contract,
         advances: Vec<culprit_evidence::delivery::evidence::StreamAdvance>,
-    ) -> Result<delivery::evidence::PreparedRange> {
+    ) -> Result<delivery::evidence::PreparedRange<NativeRange>> {
         self.files
             .run(|| {
                 let id = observation_id.to_owned();
@@ -572,7 +572,7 @@ impl OutboxDelivery {
 impl
     ArchiveOutbox<
         culprit_evidence::delivery::contract::Contract,
-        delivery::evidence::PreparedRange,
+        delivery::evidence::PreparedRange<NativeRange>,
         culprit_core::evidence::CommittedRange,
     > for OutboxDelivery
 {
@@ -588,7 +588,7 @@ impl
         &self,
         observation: &str,
         contract: culprit_evidence::delivery::contract::Contract,
-    ) -> Result<delivery::evidence::PreparedRange> {
+    ) -> Result<delivery::evidence::PreparedRange<NativeRange>> {
         self.prepare(observation, contract, vec![]).await
     }
 
