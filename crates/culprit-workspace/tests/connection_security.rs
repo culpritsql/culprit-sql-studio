@@ -53,7 +53,7 @@ impl Provider for Probe {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
         Ok(ServerInfo { engine: self.engine.clone(), ..snapshot.server })
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::new(ErrorCode::Unsupported, "probe only"))
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

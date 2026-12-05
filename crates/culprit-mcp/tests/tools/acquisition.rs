@@ -18,7 +18,7 @@ impl Provider for ObservedReplay {
     async fn probe(&self) -> Result<ServerInfo> {
         self.inner.probe().await
     }
-    async fn snapshot(&self, name: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         let reader = self.context.reader(culprit_core::engine_ids::MSSQL);
         reader.setup_included();
         let metrics = ReadMetricsRecorder::with_grammar(
@@ -32,7 +32,7 @@ impl Provider for ObservedReplay {
             return Err(Error::new(ErrorCode::QueryFailed, "original-reader-failure")
                 .with_detail(ErrorDetail::CollectionStopped(CollectionStop::ByteLimit)));
         }
-        self.inner.snapshot(name, options).await
+        self.inner.acquire(name, options).await
     }
     async fn recorded_changes_in(
         &self,

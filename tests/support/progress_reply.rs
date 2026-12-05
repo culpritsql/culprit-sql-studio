@@ -1,8 +1,8 @@
 //! A local provider reply used by the desktop and MCP progress entry tests.
 use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions, plan_facts::PlanParameterContext,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo, SnapshotOptions,
+    plan_facts::PlanParameterContext,
 };
 use culprit_workspace::plan_io;
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
@@ -55,7 +55,7 @@ impl Provider for ProgressReply {
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("only progress is acquired")
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         unreachable!("only progress is acquired")
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

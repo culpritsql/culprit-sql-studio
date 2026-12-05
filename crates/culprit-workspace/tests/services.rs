@@ -130,7 +130,7 @@ impl Provider for ParserProvider {
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("not used by these operations"))
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("not used"))
     }
     async fn live(&self) -> Result<LiveState> {

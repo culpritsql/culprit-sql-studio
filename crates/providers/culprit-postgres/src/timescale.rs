@@ -353,7 +353,11 @@ mod tests {
         assert!(row.number("rows").is_none() && row.number("bytes").is_none());
         assert_eq!(row.number("roots"), Some(0.0));
         assert_eq!(row.number("chunks"), Some(0.0));
-        let snapshot = provider.snapshot("timescale-collection-test", &SnapshotOptions::default()).await.unwrap();
+        let snapshot = provider
+            .acquire("timescale-collection-test", &SnapshotOptions::default())
+            .await
+            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .unwrap();
         assert!(snapshot.tables.iter().any(|t| t.storage.as_ref().is_some_and(|s| s.hypertable.is_some())));
         for source in [sources::HYPERTABLES, sources::CHUNKS, sources::HYPERTABLE_INDEXES] {
             assert!(snapshot.source_problem(&[source.name]).is_none(), "{}", source.name);

@@ -250,8 +250,9 @@ publish opaque scope references and restore them only from that authenticated ma
 Execution populations are separate from connected compute. `RuntimePopulationCatalog` carries source-owned native
 alternatives and display messages; `NativeRuntimePopulationCatalog` retains the same facts without display labels.
 `Workload.population` enters `MeasurementContext` before trends, differences or disappearance checks. Explicit scan
-selectors own separate report-cache pointers. `Provider::snapshot_populations` supplies independent workloads from
-one bounded acquisition; `Workspace::scan_populations` analyzes and saves those inputs after the native owner ends.
+selectors own separate report-cache pointers. `Provider::acquire_populations` supplies independent workloads from
+one bounded acquisition. After native shutdown and the route recheck, Workspace composes the result against the
+operation's admitted engine and roster before adding scan evidence or publishing reports.
 The requested overview and each exact population keep separate report IDs and cache pointers. Discovery remains in
 `Snapshot.runtime_populations` when no workload is available. No common consumer decodes a group ID or chooses one
 by its label. Period comparisons retain their actual population, and finding/plan exports and verification address

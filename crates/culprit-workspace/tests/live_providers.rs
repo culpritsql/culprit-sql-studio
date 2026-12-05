@@ -494,9 +494,11 @@ async fn live_registered_provider_collects_and_degrades_without_changing_data() 
     let before = provider.run(&rows_sql, 101).await.unwrap();
     assert_eq!(before.rows.len(), 100);
     let options = SnapshotOptions { plans: 0, ..Default::default() };
-    let baseline = tokio::time::timeout(COLLECTION_BUDGET, provider.snapshot("provider-smoke", &options))
+    let roster = culprit_portable_roster::builtin_roster();
+    let baseline = tokio::time::timeout(COLLECTION_BUDGET, provider.acquire("provider-smoke", &options))
         .await
         .expect("collection must finish within its smoke budget")
+        .and_then(|input| input.compose(provider.engine(), &roster))
         .unwrap();
     assert_eq!(baseline.server.engine, engine);
     assert!(baseline.tables.iter().any(|table| table.name == "smoke_rows"), "the real catalog was not read");
@@ -511,9 +513,10 @@ async fn live_registered_provider_collects_and_degrades_without_changing_data() 
     spec.user = Some(configured("CULPRIT_SMOKE_LIMITED_USER"));
     spec.password = Some(configured("CULPRIT_SMOKE_LIMITED_PASSWORD").into());
     let limited = culprit_workspace::registry::provider(&spec).unwrap();
-    let restricted = tokio::time::timeout(COLLECTION_BUDGET, limited.snapshot("restricted-smoke", &options))
+    let restricted = tokio::time::timeout(COLLECTION_BUDGET, limited.acquire("restricted-smoke", &options))
         .await
         .expect("restricted collection must finish within its smoke budget")
+        .and_then(|input| input.compose(limited.engine(), &roster))
         .unwrap();
     assert_eq!(restricted.server.engine, engine);
     assert!(restricted.tables.iter().any(|table| table.name == "smoke_rows"));

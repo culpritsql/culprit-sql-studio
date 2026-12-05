@@ -23,7 +23,9 @@ pub(super) async fn run() {
             let provider = fixture.provider.as_ref().expect("prepared native snapshot source");
             let server = case::admitted(&cancellation, provider.probe()).await?;
             let options = SnapshotOptions { plans: 1, top_queries: 32, ..Default::default() };
-            let snapshot = case::admitted(&cancellation, provider.snapshot("owned-normal-readers", &options)).await?;
+            let snapshot = case::admitted(&cancellation, provider.acquire("owned-normal-readers", &options))
+                .await?
+                .compose(provider.engine(), &culprit_portable_roster::builtin_roster())?;
             Ok::<_, culprit_core::Error>((server, Box::new(snapshot)))
         })
         .catch_unwind(),

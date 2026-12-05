@@ -7,7 +7,7 @@ use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     AuthKind, ConnectionSpec, EngineId, Environment, Error, ExplainMode, LiveState, Plan, Provider, ResultSet,
-    ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions, SshConfig,
+    ServerInfo, SnapshotOptions, SshConfig,
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::{sync::Notify, time::Instant};
@@ -156,7 +156,7 @@ impl Provider for ProviderProbe {
     async fn probe(&self) -> Result<ServerInfo> {
         Err(unused())
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(unused())
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

@@ -91,7 +91,7 @@ impl Provider for ScanProvider {
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(serde_json::from_str::<Snapshot>(include_str!("../../../../fixtures/mssql-demo.json")).unwrap().server)
     }
-    async fn snapshot(&self, _: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.0.fetch_add(1, Ordering::SeqCst);
         if let Some(pending) = &self.1 {
             let _owner = PendingSnapshot(pending.clone());
@@ -107,7 +107,7 @@ impl Provider for ScanProvider {
         snapshot.options = Some(options.clone());
         // Only the new database-scoped control supplies this independent synthetic native identity.
         snapshot.identity.as_mut().unwrap().incarnation = self.2.map(str::to_owned);
-        Ok(snapshot)
+        culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         panic!("no application execution")

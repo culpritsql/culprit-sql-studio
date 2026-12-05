@@ -260,8 +260,9 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
                 && row.catalog.properties.get("visible").is_some_and(|visible|visible=="NO"))
         });
         let snapshot = provider
-            .snapshot("visibility", &culprit_core::SnapshotOptions { plans: 0, ..Default::default() })
+            .acquire("visibility", &culprit_core::SnapshotOptions { plans: 0, ..Default::default() })
             .await
+            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
             .unwrap();
         admin.query_drop("/* culprit */ DROP INDEX culprit_visibility_probe ON smoke_rows").await.unwrap();
         assert!(exported, "the native collector must preserve hidden/ignored state");
@@ -572,7 +573,7 @@ async fn latest_deadlock_buffer_keeps_stable_native_evidence_without_claiming_fu
 async fn scans_and_live_share_the_owned_reader_and_native_catalog_queries() {
     let provider = fixture();
     let snapshot = provider
-        .snapshot(
+        .acquire(
             "owned-native-fixture",
             &culprit_core::SnapshotOptions {
                 plans: 2,
@@ -582,6 +583,7 @@ async fn scans_and_live_share_the_owned_reader_and_native_catalog_queries() {
             },
         )
         .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
         .unwrap();
     assert!(snapshot.tables.iter().any(|table| table.name == "smoke_rows"));
     assert!(snapshot.columns.iter().any(|column| column.table == "smoke_rows"));

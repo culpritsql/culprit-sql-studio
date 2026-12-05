@@ -7,8 +7,8 @@ use culprit_collector_host::{
 };
 use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
-    SnapshotOptions, TelemetryProvider, telemetry::*,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotOptions,
+    TelemetryProvider, telemetry::*,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ impl Provider for CursorProvider {
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!()
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         unreachable!()
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

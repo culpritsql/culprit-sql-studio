@@ -16,7 +16,7 @@ impl Provider for NoEditorCatalog {
         unreachable!("refusal precedes a probe")
     }
 
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         unreachable!("refusal precedes a scan")
     }
 

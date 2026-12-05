@@ -48,8 +48,9 @@ async fn main() {
     let connection = std::env::var("CULPRIT_CONNECTION").unwrap_or_else(|_| "postgres-demo".into());
     let output = match args.first().map(String::as_str) {
         None | Some("snapshot") => provider
-            .snapshot(&connection, &SnapshotOptions::default())
+            .acquire(&connection, &SnapshotOptions::default())
             .await
+            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
             .map(|v| serde_json::to_string_pretty(&v).unwrap()),
         Some("probe") => provider.probe().await.map(|v| serde_json::to_string_pretty(&v).unwrap()),
         Some("live") => provider.live().await.map(|v| serde_json::to_string_pretty(&v).unwrap()),

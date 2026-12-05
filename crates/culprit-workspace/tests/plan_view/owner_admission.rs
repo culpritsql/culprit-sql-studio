@@ -25,8 +25,8 @@ impl Provider for PlanSource {
         Err(Error::invalid("unexpected probe"))
     }
 
-    async fn snapshot(&self, connection: &str, _: &SnapshotOptions) -> Result<Snapshot> {
-        Ok(postgres_snapshot(connection, &self.first))
+    async fn acquire(&self, connection: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        culprit_core::SnapshotAcquisition::from_snapshot(postgres_snapshot(connection, &self.first))
     }
 
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

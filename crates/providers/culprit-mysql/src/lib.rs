@@ -37,7 +37,7 @@ use std::time::Instant;
 use async_trait::async_trait;
 use culprit_core::{
     ConnectionSpec, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, PlanKind, Provider, Result, ResultSet,
-    ServerInfo, Session, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotDraft as Snapshot,
+    ServerInfo, Session, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition,
     SnapshotOptions, WaitStat, format, t,
 };
 use mysql_async::consts::ColumnType;
@@ -288,9 +288,10 @@ impl Provider for MysqlProvider {
         conn.finish(result).await
     }
 
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         options.require_default_workload_population()?;
-        collect::snapshot(&self.connector, self.environment, connection, options).await
+        let snapshot = collect::snapshot(&self.connector, self.environment, connection, options).await?;
+        SnapshotAcquisition::from_snapshot(snapshot)
     }
 
     /// A statement the scan recorded is digest text (`COUNT ( * )`, `LIMIT ?`): planned as far as it runs, and when its

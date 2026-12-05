@@ -40,7 +40,7 @@ use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::{
     ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Session,
-    SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotDraft as Snapshot, SnapshotOptions, WaitStat,
+    SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions, WaitStat,
     limits::OBSERVE_TIMEOUT, t,
 };
 use culprit_pgwire::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
@@ -199,9 +199,11 @@ impl Provider for PostgresProvider {
         reader.finish(result).await
     }
 
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         options.require_default_workload_population()?;
-        collect::snapshot(&self.connector, self.environment, connection, options, &self.freshness).await
+        let snapshot =
+            collect::snapshot(&self.connector, self.environment, connection, options, &self.freshness).await?;
+        SnapshotAcquisition::from_snapshot(snapshot)
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {

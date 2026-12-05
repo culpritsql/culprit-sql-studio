@@ -39,8 +39,12 @@ impl Provider for Replay {
         Ok(demo(1_000).server)
     }
 
-    async fn snapshot(&self, _connection: &str, _options: &SnapshotOptions) -> Result<Snapshot> {
-        Ok(demo(self.0.load(Ordering::SeqCst)))
+    async fn acquire(
+        &self,
+        _connection: &str,
+        _options: &SnapshotOptions,
+    ) -> Result<culprit_core::SnapshotAcquisition> {
+        culprit_core::SnapshotAcquisition::from_snapshot(demo(self.0.load(Ordering::SeqCst)))
     }
 
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

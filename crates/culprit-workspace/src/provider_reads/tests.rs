@@ -102,12 +102,12 @@ impl Provider for FixtureProvider {
         }
         Ok(server)
     }
-    async fn snapshot(&self, name: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, name: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.probe().await?;
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
         snapshot.connection = name.into();
-        Ok(snapshot)
+        culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
     async fn query_progress(&self, _: &str, _: bool) -> Result<culprit_core::QueryProgress> {
         if self.state.hold_progress {

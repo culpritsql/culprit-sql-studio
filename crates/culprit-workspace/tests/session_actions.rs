@@ -13,7 +13,7 @@ use culprit_admission::SourceAdmission;
 use culprit_core::{
     AuthKind, ConnectionSpec, Environment, Error, ErrorCode, ErrorDetail, ExplainMode, LiveState, Plan, Provider,
     Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionRequest, SessionActionTarget,
-    SnapshotDraft as Snapshot, SnapshotOptions,
+    SnapshotOptions,
     telemetry::{CollectionStop, SourceShutdown},
 };
 use culprit_workspace::{NewConnection, ProviderRegistration, Workspace};
@@ -103,7 +103,7 @@ impl Provider for NativeAction {
     async fn probe(&self) -> Result<ServerInfo> {
         Err(unused())
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(unused())
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
