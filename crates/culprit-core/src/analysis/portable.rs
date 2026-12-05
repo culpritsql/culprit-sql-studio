@@ -219,7 +219,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         bound!(
             mssql::memory_grant::MemoryGrantCheck,
             mssql::memory_queue::MemoryQueueCheck,
-            mssql::compile_queue::CompileQueueCheck,
             mssql::compilation_policy::CompilationPolicyCheck,
             mssql::storage_capacity::StorageCapacityCheck,
             mssql::hot_rows::HotRowsCheck,

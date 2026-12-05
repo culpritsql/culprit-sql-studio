@@ -85,3 +85,5 @@ pub fn uptime(engine: &str, hours: Option<f64>, opening: bool) -> String {
 pub mod page_latch;
 
 pub mod log_reuse;
+
+pub mod compilation_queue;
