@@ -51,6 +51,8 @@ fn original(writable: bool) -> PostgresSettingsRead {
 
 #[test]
 fn primary_and_recovery_share_raw_values_but_have_distinct_maintenance_applicability() {
+    use culprit_postgres::settings::cohort::RecordedConfigurationCoverage;
+
     for writable in [true, false] {
         let original = original(writable);
         assert!(original.is_valid());
@@ -62,6 +64,17 @@ fn primary_and_recovery_share_raw_values_but_have_distinct_maintenance_applicabi
         assert_eq!(restored.observations[0].value_in_use.as_deref(), Some("off"));
         assert_eq!(restored.observations[0].default_value.as_deref(), Some("on"));
         assert_eq!(advice.limitations.contains(&PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive), !writable);
+        let recorded = restored.recorded_configuration(Some(&database()));
+        assert_eq!(recorded.settings.len(), 1);
+        assert_eq!(recorded.settings[0].value, "off");
+        assert!(
+            recorded.coverage
+                == if writable {
+                    RecordedConfigurationCoverage::Complete
+                } else {
+                    RecordedConfigurationCoverage::RecoveryLimited
+                }
+        );
     }
 }
 
@@ -103,6 +116,8 @@ fn unknown_changed_and_foreign_acquisition_cannot_borrow_the_flat_value_or_a_pri
 
 #[test]
 fn partial_missing_session_and_duplicate_native_values_remain_explicit_without_erasing_the_originals() {
+    use culprit_postgres::settings::cohort::RecordedConfigurationCoverage;
+
     let mut read = original(true);
     read.population_complete = false;
     read.observations.push(observed("shared_buffers", None));
@@ -121,9 +136,14 @@ fn partial_missing_session_and_duplicate_native_values_remain_explicit_without_e
         assert!(advice.limitations.contains(&issue));
     }
     assert_eq!(read.observations.len(), 3);
+    let recorded = read.recorded_configuration(Some(&database()));
+    assert!(recorded.coverage == RecordedConfigurationCoverage::Partial);
+    assert_eq!(recorded.settings.len(), 1);
+    assert_eq!(recorded.settings[0].name, "autovacuum");
     let mut empty = original(true);
     empty.observations.clear();
     assert!(empty.is_valid());
+    assert!(empty.recorded_configuration(Some(&database())).settings.is_empty());
     assert!(
         !empty.configuration(Some(&database())).is_complete(),
         "EOF of an empty selected roster is not healthy configuration"

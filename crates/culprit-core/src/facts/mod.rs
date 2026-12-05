@@ -1192,13 +1192,6 @@ impl EngineFact {
             _ => Err(crate::locate_error!(crate::telemetry::CollectionStop::InvalidPage.error())),
         }
     }
-
-    pub(crate) fn replication_conditions(&self) -> Option<Vec<crate::ReplicationCondition>> {
-        match self {
-            Self::Mssql(fact) => fact.replication_conditions(),
-            _ => None,
-        }
-    }
 }
 
 mod publication;

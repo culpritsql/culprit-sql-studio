@@ -67,6 +67,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState
     FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting SequenceCapacity CleanupHorizon
     CleanupBoundary CleanupExplanation CleanupMechanism CleanupReference CleanupReport
+    StorageField StorageFileSummary
     OperationalCounter OperationalCounterKind ConnectionOutcomeRate CompilationMemory
     ResourceLimitBasis ResourceMetricSample ResourceStatistic ResourceUnit
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
@@ -219,6 +220,8 @@ def binding_owners():
             ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
             MssqlCatalogAvailability MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
             MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
+            AvailabilityGroupContext AvailabilityReplicaContext AvailabilityReplicaSample GeoReplicationSample
+            MssqlAzureReplicaState MssqlReplicaDatabaseProgress
         """.split()),
         "mysql-knowledge": frozenset(name + ".ts" for name in """
             MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork

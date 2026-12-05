@@ -163,21 +163,3 @@ impl MssqlFact {
         Ok(point.request_end)
     }
 }
-
-impl MssqlFact {
-    pub(crate) fn replication_conditions(&self) -> Option<Vec<crate::ReplicationCondition>> {
-        use culprit_mssql::replication::{database_conditions, geo_conditions};
-        match self {
-            Self::AzureReplicaState(point) => {
-                Some(database_conditions(point.progress.is_suspended, point.progress.state, None))
-            }
-            Self::AvailabilityGroup(point) => Some(database_conditions(
-                point.progress.is_suspended,
-                point.progress.state,
-                point.replica.as_ref().and_then(|replica| replica.connected_state),
-            )),
-            Self::GeoLink(point) => Some(geo_conditions(point.state)),
-            _ => None,
-        }
-    }
-}

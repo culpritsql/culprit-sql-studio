@@ -594,11 +594,13 @@ fn set_singleton(
     }
 }
 
-pub(crate) fn recorded_settings_read(read: PostgresSettingsRead) -> Observation {
-    Observation::database(
-        source_id::SETTINGS,
-        ObservationBody::Engine(PostgresFact::SettingsRead(Box::new(read)).into()),
-    )
+impl From<PostgresSettingsRead> for Observation {
+    fn from(read: PostgresSettingsRead) -> Self {
+        Observation::database(
+            source_id::SETTINGS,
+            ObservationBody::Engine(PostgresFact::SettingsRead(Box::new(read)).into()),
+        )
+    }
 }
 
 pub fn settings_read(snapshot: &Snapshot) -> Option<&PostgresSettingsRead> {

@@ -60,6 +60,27 @@ fn native_local_identity_does_not_require_azure_group_ids_or_replace_null_progre
     assert!(ReplicationSnapshot::from_source(&source, vec![row(nulls)]).unwrap().is_valid());
 }
 #[test]
+fn replay_keeps_replica_provenance_fields_and_measured_zero_under_the_original_scope() {
+    let source = source();
+    let live = ReplicationSnapshot::from_source(&source, vec![row(point())]).unwrap();
+    let recorded = serde_json::to_value(&live).unwrap();
+    let restored: ReplicationSnapshot = serde_json::from_value(recorded).unwrap();
+    let live_view = crate::analysis::views::replication::explain(&live, true).unwrap();
+    let restored_view = crate::analysis::views::replication::explain(&restored, true).unwrap();
+    assert_eq!(serde_json::to_value(&live_view).unwrap(), serde_json::to_value(&restored_view).unwrap());
+    let entry = &restored_view.entries[0];
+    assert_eq!(entry.reference.source, MSSQL_AZURE_REPLICA_STATE_SOURCE);
+    let movement = |key| {
+        entry.groups.iter().flat_map(|group| &group.fields).find(|field| field.key == key).unwrap().value.as_deref()
+    };
+    assert_eq!(movement("redo_queue_kb"), Some("0"));
+    assert_eq!(movement("secondary_lag_seconds"), None);
+
+    let mut unqualified = restored;
+    unqualified.context = unqualified.context.into_observation().into();
+    assert!(crate::analysis::views::replication::explain(&unqualified, true).is_err());
+}
+#[test]
 fn local_state_rejects_foreign_database_member_role_clock_nonlocal_rows_and_forged_catalog_mode() {
     for change in ["database", "member", "role", "clock", "local", "group", "mode", "counter", "position", "source"] {
         let mut point = point();

@@ -1,6 +1,7 @@
 //! SQL Server telemetry observations, catalog definitions, and operational snapshots.
 use super::*;
 
+#[cfg(test)]
 mod azure_replica_state;
 mod backup_history;
 mod cache_entry_memory;
@@ -35,7 +36,6 @@ mod persistent_versions;
 mod pool_current;
 mod queues;
 mod relational_input_proof;
-mod replica_database_progress;
 pub(in crate::telemetry) mod request_resources;
 mod sources;
 mod statistics;
@@ -49,7 +49,6 @@ mod triggers;
 pub(crate) mod tuning;
 pub(in crate::telemetry) mod worker_starvation;
 
-pub use azure_replica_state::*;
 pub use backup_history::*;
 pub use cache_entry_memory::*;
 pub use cached_definitions::*;
@@ -71,6 +70,9 @@ pub use compilation::*;
 pub use compiler_admission::CompilerAdmissionReferences;
 pub use compiler_admission::*;
 pub use configured_log_rates::*;
+pub use culprit_mssql::replication::samples::{
+    MSSQL_AZURE_REPLICA_STATE_SOURCE, MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
+};
 pub use current_execution_profile::*;
 pub use database_properties::{
     DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
@@ -93,7 +95,6 @@ pub use persistent_versions::*;
 pub use pool_current::*;
 pub use queues::*;
 pub use relational_input_proof::*;
-pub use replica_database_progress::*;
 pub use request_resources::*;
 pub use sources::*;
 pub use statistics::*;

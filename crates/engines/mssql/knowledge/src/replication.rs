@@ -1,5 +1,7 @@
 //! SQL Server native replica inventories and recovery gates.
 pub mod hyperscale;
+mod report;
+pub mod samples;
 
 pub const MAX_REPLICAS: usize = 1024;
 pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int) AS hadr_enabled,

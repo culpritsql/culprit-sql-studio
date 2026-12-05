@@ -175,6 +175,8 @@ pub struct Words {
     pub subject_name: Option<String>,
     pub title: String,
     pub summary: String,
+    /// Wording for the same plan change when another finding carries it.
+    pub plan_timeline: Option<culprit_model::finding::PlanTimelineWording>,
     pub fix: Option<Fix>,
     pub verify: Vec<String>,
     pub caveats: Vec<String>,
@@ -275,6 +277,7 @@ fn build_finding<Case>(
     }
     let mut facts = decision.facts;
     declaration.apply_facts(&mut facts);
+    facts.plan_timeline = words.plan_timeline;
     let metrics = evidence
         .metrics
         .into_iter()
