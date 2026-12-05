@@ -2,12 +2,19 @@
 use super::*;
 
 mod postgres_error_interval;
-pub(in crate::telemetry) mod retention;
+#[cfg(test)]
+#[path = "retention/tests.rs"]
+mod retention_tests;
 mod sources;
 pub(in crate::telemetry) mod transaction_metadata;
 
+pub(crate) use culprit_postgres_knowledge::retention::oldest_retention_holders;
+pub use culprit_postgres_knowledge::retention::{
+    CLEANUP_SLOT_ATTENTION_XIDS, CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionHorizon,
+    RetentionObservation, RetentionQueryContext, RetentionQueryRelationship, RetentionSnapshot,
+    RetentionSourceCoverage, RetentionTransactionContext,
+};
 pub use postgres_error_interval::*;
-pub use retention::*;
 pub use sources::*;
 pub use transaction_metadata::*;
 

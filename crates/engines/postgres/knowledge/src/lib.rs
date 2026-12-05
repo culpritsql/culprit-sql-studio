@@ -3,6 +3,8 @@
 const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_postgres_portable::ID];
 
 pub use family_knowledge as family;
+pub mod settings;
+pub mod statements;
 
 pub mod checkpoint_pressure;
 pub mod checks;
@@ -14,6 +16,7 @@ pub mod multixact;
 pub mod native_failures;
 pub mod replication;
 pub mod request_work;
+pub mod retention;
 pub mod secondary_recovery;
 pub mod stale_statistics;
 pub mod timescale;
@@ -120,3 +123,6 @@ mod tests {
 pub mod cleanup_view;
 
 pub mod incident_history;
+
+pub mod hot_updates;
+pub mod jit_overhead;

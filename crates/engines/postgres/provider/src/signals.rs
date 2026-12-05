@@ -343,10 +343,13 @@ async fn constraints(client: &mut impl QueryRead) -> culprit_core::Result<Vec<Co
 /// Settings the signals' advice depends on, as pg_settings has them (absent on versions without them): whether WAL
 /// full-page images are already compressed, where the planner reads CHECK constraints, and what caps a slot's WAL.
 async fn advice_settings(client: &mut impl QueryRead) -> culprit_core::Result<Vec<Setting>> {
-    use crate::native::settings::{ADVICE, parameter, query};
-    let rows = client.query_array_rows(&query(ADVICE, 1_000), parameter(ADVICE.iter().copied()), 1_000).await?;
-    rows.iter()
-        .map(crate::native::settings::decode)
+    use crate::native::settings::parameter;
+    use culprit_core::telemetry::SettingObservation;
+    let rows = culprit_postgres_knowledge::settings::ADVICE
+        .acquire(1_000, |sql, names, limit| async move { client.query_array_rows(&sql, parameter(names), limit).await })
+        .await?;
+    rows.into_iter()
+        .map(|row| SettingObservation::from_family_setting(row, None))
         .map(|result| result.and_then(|setting| setting.to_postgres_setting().ok_or_else(crate::native::invalid)))
         .collect()
 }

@@ -1,4 +1,10 @@
 use super::*;
+use crate::{FileKind, FileScope, SnapshotDraft as Snapshot, operations::SpaceUsage};
+use culprit_mssql::pressure_checks::storage_capacity::{CAPACITY_ATTENTION_PERCENT, CAPACITY_WARNING_PERCENT};
+
+fn findings(snapshot: &Snapshot) -> Vec<Finding> {
+    crate::analysis::checks::test_kit_run(&StorageCapacityCheck, snapshot)
+}
 use crate::telemetry::*;
 
 fn snapshot(total: u64, used: u64) -> Snapshot {
@@ -55,10 +61,10 @@ fn exact_native_thresholds_do_not_round_large_allocations_into_a_warning_or_atte
     let warning = TOTAL / 100 * u64::from(CAPACITY_WARNING_PERCENT);
     let attention = TOTAL / 100 * u64::from(CAPACITY_ATTENTION_PERCENT);
     assert_eq!((warning - 1) as f64, warning as f64, "the chart projection cannot distinguish this boundary");
-    assert!(full_spaces(&snapshot(TOTAL, warning - 1)).is_empty());
-    assert_eq!(full_spaces(&snapshot(TOTAL, warning)).len(), 1);
-    assert!(!full_spaces(&snapshot(TOTAL, attention - 1))[0].actionable);
-    assert!(full_spaces(&snapshot(TOTAL, attention))[0].actionable);
+    assert!(findings(&snapshot(TOTAL, warning - 1)).is_empty());
+    assert_eq!(findings(&snapshot(TOTAL, warning)).len(), 1);
+    assert!(!findings(&snapshot(TOTAL, attention - 1))[0].is_actionable());
+    assert!(findings(&snapshot(TOTAL, attention))[0].is_actionable());
 }
 
 #[test]
@@ -79,10 +85,10 @@ fn exact_shared_tempdb_occupancy_remains_information_for_the_shared_population()
     native.scope = FileScope::Server;
     native.population = StoragePopulation::SharedTempdbDataFiles;
     native.database = None;
-    let cases = full_spaces(&snapshot);
-    assert_eq!(cases.len(), 1);
-    assert!(cases[0].shared);
-    assert!(!cases[0].actionable);
+    let findings = findings(&snapshot);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].summary.contains(&t!("check.storage_capacity.summary.shared")));
+    assert!(!findings[0].is_actionable());
 }
 
 #[test]
@@ -95,7 +101,6 @@ fn missing_foreign_or_conflicting_originals_are_explicit_gaps_and_cannot_reuse_c
             "scope" => snapshot.spaces_mut().next().unwrap().scope = FileScope::Server,
             _ => snapshot.spaces_mut().next().unwrap().used_bytes = 1.0,
         }
-        assert!(full_spaces(&snapshot).is_empty(), "{change}");
         let report = {
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

@@ -1,16 +1,24 @@
 //! Portable analysis over an admitted scan with host-supplied check declarations.
 
+pub mod big_result;
+pub mod connection_churn;
 pub mod deadlocks;
 pub mod indexes;
+pub mod log_volume;
 pub mod network_wait;
+pub mod operational_errors;
+pub mod plan_insights;
+pub mod planning_time;
 mod plugin_scan;
 pub mod posture;
 pub mod query_family;
 pub mod repeated_request;
+pub mod replica_lag;
 pub mod runtime_variation;
 pub mod stale_statistics;
 pub mod temporary_work;
 pub mod temporary_work_evidence;
+pub mod untrusted_constraint;
 pub mod waits;
 pub mod worker_pressure;
 

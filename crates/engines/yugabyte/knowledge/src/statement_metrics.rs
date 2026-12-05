@@ -1,10 +1,11 @@
 //! Native statement instrumentation shared by grouped scans and node-local counter captures.
-use crate::read::Row;
-use culprit_core::signals::DocdbStatementMetrics;
 use culprit_model::Counter;
+use culprit_protocol::NativeRow;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Instruments {
+pub struct Instruments {
     pub storage: bool,
     pub rpc: bool,
 }
@@ -17,7 +18,7 @@ enum Instrument {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Metric {
+pub struct Metric {
     pub column: &'static str,
     pub milliseconds: bool,
     pub exact_count: bool,
@@ -45,18 +46,18 @@ impl Metric {
         }
     }
 
-    fn exact_count(self, row: &Row, instruments: Instruments) -> Option<Counter> {
+    fn exact_count(self, row: &impl NativeRow, instruments: Instruments) -> Option<Counter> {
         if !self.enabled(instruments) {
             return None;
         }
         Counter::parse(row.value(self.column).flatten()?).ok()
     }
 
-    fn value(self, row: &Row, instruments: Instruments) -> Option<f64> {
+    fn value(self, row: &impl NativeRow, instruments: Instruments) -> Option<f64> {
         if !self.enabled(instruments) {
             return None;
         }
-        row.number(self.column).filter(|v| v.is_finite() && *v >= 0.0)
+        row.value(self.column).flatten()?.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0)
     }
 }
 
@@ -80,7 +81,7 @@ const RETRIES: Metric = Metric::retry("total_retries");
 const CONFLICTS: Metric = Metric::retry("conflict_retries");
 const RESTARTS: Metric = Metric::retry("read_restart_retries");
 
-pub(crate) const METRICS: &[Metric] = &[
+pub const METRICS: &[Metric] = &[
     READ_RPCS,
     WRITE_RPCS,
     READ_OPS,
@@ -101,7 +102,7 @@ pub(crate) const METRICS: &[Metric] = &[
 ];
 
 impl Instruments {
-    pub fn measurements(self, row: &Row) -> DocdbStatementMetrics {
+    pub fn measurements(self, row: &impl NativeRow) -> DocdbStatementMetrics {
         DocdbStatementMetrics {
             read_requests: READ_RPCS.value(row, self),
             write_requests: WRITE_RPCS.value(row, self),
@@ -122,4 +123,29 @@ impl Instruments {
             read_restarts: RESTARTS.exact_count(row, self),
         }
     }
+}
+
+/// Native DocDB work; requests, operations and storage rows are different from PostgreSQL pages or SQL result rows.
+/// Timings can overlap and must not be turned into exclusive shares of execution time.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[engine_owners(fixed = culprit_yugabyte_portable::ID)]
+pub struct DocdbStatementMetrics {
+    pub read_requests: Option<f64>,
+    pub write_requests: Option<f64>,
+    pub read_operations: Option<f64>,
+    pub write_operations: Option<f64>,
+    pub rows_scanned: Option<f64>,
+    pub rows_returned: Option<f64>,
+    pub read_ms: Option<f64>,
+    pub write_ms: Option<f64>,
+    pub wait_ms: Option<f64>,
+    pub catalog_ms: Option<f64>,
+    pub retries: Option<culprit_model::Counter>,
+    pub conflict_retries: Option<culprit_model::Counter>,
+    pub read_restarts: Option<culprit_model::Counter>,
+    pub obsolete_rows_scanned: Option<f64>,
+    pub seeks: Option<f64>,
+    pub nexts: Option<f64>,
+    pub prevs: Option<f64>,
 }

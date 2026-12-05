@@ -2,8 +2,9 @@
 use crate::read::QueryRead;
 use crate::{read::query, rows::iso, sources};
 use culprit_core::coverage::CoverageExt as _;
-use culprit_core::operations::{FreezeAge, OperationalCounter, OperationalCounterKind as Kind};
+use culprit_core::operations::{OperationalCounter, OperationalCounterKind as Kind};
 use culprit_core::{Coverage, FileScope, SnapshotDraft as Snapshot};
+use culprit_postgres_knowledge::maintenance::FreezeAge;
 
 pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut Snapshot) {
     let mut coverage = Coverage::default();
@@ -11,19 +12,7 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
         &culprit_postgres_knowledge::PostgresRead::Freeze.source(),
         query(client, culprit_postgres_knowledge::maintenance::FREEZE_SQL).await,
     ) {
-        culprit_core::facts::postgres::set_multixacts(
-            snapshot,
-            rows.iter()
-                .filter_map(freeze_age)
-                .filter_map(|row| {
-                    Some(FreezeAge {
-                        subject: row.subject,
-                        age: row.multixact_age?.get() as f64,
-                        freeze_max_age: row.freeze_max_age.map(|value| value.get() as f64),
-                    })
-                })
-                .collect(),
-        );
+        culprit_core::facts::postgres::set_multixacts(snapshot, rows.iter().filter_map(FreezeAge::decode).collect());
     }
     let archive = format!(
         "SELECT archived_count, failed_count, {} AS stats_reset, {} AS last_archived_time, {} AS last_failed_time
@@ -137,17 +126,6 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
         );
     }
     coverage.append_to(snapshot);
-}
-
-fn freeze_age(row: &crate::rows::Row) -> Option<culprit_postgres_knowledge::maintenance::FreezeAge> {
-    use culprit_model::Counter;
-    let count = |alias| row.value(alias).flatten().and_then(|value| Counter::parse(value).ok());
-    Some(culprit_postgres_knowledge::maintenance::FreezeAge {
-        subject: culprit_pgwire_host::helpers::text(row, "subject").ok()?,
-        xid_age: None,
-        multixact_age: count("age"),
-        freeze_max_age: count("freeze_max"),
-    })
 }
 
 fn archive_row(

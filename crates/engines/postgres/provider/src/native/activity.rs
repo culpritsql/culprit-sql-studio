@@ -4,20 +4,25 @@ use super::*;
 use culprit_core::{dialect::GrammarProfile, telemetry::*};
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_pgwire_host::activity as shared;
-use culprit_postgres_knowledge::family::activity::statement_identity;
-pub use culprit_postgres_knowledge::family::activity::{metadata_query, query_for_version, target_query};
-pub(crate) use shared::{
-    ActivityFrame, ActivityRecord, enrich_for, generation_timestamp, optional_counter, project, selector,
+use culprit_core::telemetry::family_activity as shared;
+pub use culprit_postgres_knowledge::family::activity::{
+    generation_timestamp, metadata_query, optional_counter, query_for_version, target_query,
 };
+pub(crate) use shared::selector;
+pub(crate) type ActivityFrame = shared::ActivityFrame<Row>;
+pub(crate) type ActivityRecord = shared::ActivityRecord<Row>;
 
 mod blocking;
 pub(crate) use blocking::recovery_lock_projection;
 pub(crate) mod transaction_metadata;
 pub(crate) use blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unqualified_owner_ids};
 
+pub(crate) fn project(record: &ActivityRecord) -> culprit_core::Session {
+    shared::project(record, culprit_pgwire_host::helpers::leading_keyword)
+}
+
 pub(crate) fn decode_row(row: Row, database_oid: &str) -> Result<ActivityRecord> {
-    shared::decode_row(row, database_oid, statement_identity)
+    shared::decode_row(row, database_oid)
 }
 
 pub(crate) async fn observe_rows<R: QueryRead>(
@@ -26,7 +31,7 @@ pub(crate) async fn observe_rows<R: QueryRead>(
     database_oid: &str,
     budget: &CollectionBudget,
 ) -> Result<ActivityFrame> {
-    shared::observe_rows(reader, sql, database_oid, budget, statement_identity).await
+    observe_limited(reader, sql, database_oid, budget.max_snapshot_rows as usize).await
 }
 
 async fn observe_limited<R: QueryRead>(
@@ -35,7 +40,7 @@ async fn observe_limited<R: QueryRead>(
     database_oid: &str,
     limit: usize,
 ) -> Result<ActivityFrame> {
-    shared::observe_limited(reader, sql, database_oid, limit, statement_identity).await
+    shared::observe_complete(database_oid, limit, move |cap| async move { reader.query(sql, cap).await }).await
 }
 
 pub(crate) async fn observe_baseline_rows<R: QueryRead>(
@@ -43,8 +48,13 @@ pub(crate) async fn observe_baseline_rows<R: QueryRead>(
     sql: &str,
     database_oid: &str,
     budget: &CollectionBudget,
-) -> Result<shared::BaselineFrame> {
-    shared::observe_baseline_rows(reader, sql, database_oid, budget, statement_identity).await
+) -> Result<shared::BaselineFrame<Row>> {
+    shared::observe(
+        database_oid,
+        budget.max_snapshot_rows as usize,
+        move |cap| async move { reader.query(sql, cap).await },
+    )
+    .await
 }
 
 pub(crate) fn query(version: u32, limit: usize) -> String {
@@ -73,5 +83,8 @@ pub(crate) async fn enrich<R: QueryRead>(
     include_idle: bool,
     grammar: &GrammarProfile,
 ) -> Result<ActivityDetailStatus> {
-    enrich_for(reader, frame, selected, max_sql_bytes, include_idle, grammar).await
+    shared::enrich_for(frame, selected, max_sql_bytes, include_idle, grammar, |sql, limit| async move {
+        reader.query(&sql, limit).await
+    })
+    .await
 }

@@ -1003,3 +1003,64 @@ mod tests {
         assert_eq!(log.queued_write_ms, Some(Counter::new(9_007_199_254_740_994)));
     }
 }
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum OperationalCounterKind {
+    ArchiveFailures,
+    SubscriptionApplyErrors,
+    SubscriptionSyncErrors,
+    StandbyConflicts,
+    RedoLogWaits,
+    /// Cumulative failure events reported by a native statistics counter, not editable retained page-history rows.
+    ChecksumFailures,
+    ConnectionFailures,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+/// Native cumulative event counters. Mutable retained populations use their own typed historical reads.
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct OperationalCounter {
+    pub kind: OperationalCounterKind,
+    pub subject: String,
+    pub scope: FileScope,
+    pub count: f64,
+    pub since: Option<String>,
+    pub last_event_at: Option<String>,
+    pub before: Option<crate::measurement::CounterReading>,
+}
+
+/// An admitted rate over its native reset and observation span.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ConnectionOutcomeRate {
+    pub per_second: f64,
+    pub seconds: f64,
+    pub reset_at: String,
+    pub observed_at: String,
+}
+
+/// Compiler working storage, independent of concurrent demand or cache size.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CompilationMemory {
+    pub average_kb: Option<f64>,
+    pub last_kb: Option<f64>,
+    pub maximum_kb: Option<f64>,
+}
+
+impl CompilationMemory {
+    pub fn is_valid(&self) -> bool {
+        [self.average_kb, self.last_kb, self.maximum_kb]
+            .into_iter()
+            .flatten()
+            .all(|value| value.is_finite() && value >= 0.0)
+    }
+
+    pub fn is_measured(&self) -> bool {
+        self.average_kb.is_some() || self.last_kb.is_some() || self.maximum_kb.is_some()
+    }
+}

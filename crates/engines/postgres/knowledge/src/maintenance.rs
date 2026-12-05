@@ -21,13 +21,23 @@ pub struct HeapStorage {
     pub bloat_bytes: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct FreezeAge {
     pub subject: String,
-    pub xid_age: Option<Counter>,
-    pub multixact_age: Option<Counter>,
-    pub freeze_max_age: Option<Counter>,
+    pub age: f64,
+    pub freeze_max_age: Option<f64>,
+}
+
+impl FreezeAge {
+    pub fn decode(row: &impl culprit_protocol::NativeRow) -> Option<Self> {
+        let count = |alias| Counter::parse(row.value(alias).flatten()?).ok();
+        Some(Self {
+            subject: row.value("subject").flatten().filter(|value| !value.is_empty())?.into(),
+            age: count("age")?.get() as f64,
+            freeze_max_age: count("freeze_max").map(|value| value.get() as f64),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]

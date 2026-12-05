@@ -127,21 +127,12 @@ async fn collect_with_base(
 
     let (window_start, window_end, window_hours) = window(client, reset).await?;
 
-    let n = options.top_queries.max(1) as f64;
-    let by_time = (n * 0.6).ceil() as u32;
-    let by_other = (n * 0.2).ceil() as u32;
-    let top_sql = format!(
-        "WITH s AS ({base}),
-         r AS (SELECT s.*,
-                 row_number() OVER (ORDER BY total_ms DESC) AS by_time,
-                 row_number() OVER (ORDER BY calls DESC) AS by_calls,
-                 row_number() OVER (ORDER BY reads DESC) AS by_reads
-               FROM s WHERE id IS NOT NULL AND query <> '<insufficient privilege>')
-         SELECT * FROM r WHERE by_time <= {by_time} OR by_calls <= {by_other} OR by_reads <= {by_other}
-         ORDER BY total_ms DESC LIMIT {limit}",
-        limit = options.top_queries.max(1)
-    );
-    let rows = query(client, &top_sql).await?;
+    let session = &mut *client;
+    let rows =
+        culprit_postgres_knowledge::statements::acquire_ranked(base, options.top_queries, |sql, limit| async move {
+            session.query(&sql, limit).await
+        })
+        .await?;
     let mut queries = rows.iter().map(query_stat).collect::<Result<Vec<_>>>()?;
     // The text of each statement as this login ran it, when it did: the only text an elevated login plans, so what is
     // planned is what passed that check, never another role's copy of the same statement.

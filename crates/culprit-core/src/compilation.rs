@@ -1,29 +1,4 @@
-//! Compiler working memory is released after compilation. These retained statistics are neither current ownership
-//! nor plan-cache size, and multiplying them by a compilation count cannot establish simultaneous memory use.
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct CompilationMemory {
-    pub average_kb: Option<f64>,
-    pub last_kb: Option<f64>,
-    pub maximum_kb: Option<f64>,
-}
-
-impl CompilationMemory {
-    pub fn is_valid(&self) -> bool {
-        [self.average_kb, self.last_kb, self.maximum_kb]
-            .into_iter()
-            .flatten()
-            .all(|value| value.is_finite() && value >= 0.0)
-    }
-
-    pub fn is_measured(&self) -> bool {
-        self.average_kb.is_some() || self.last_kb.is_some() || self.maximum_kb.is_some()
-    }
-}
+pub use culprit_model::resources::CompilationMemory;
 
 #[cfg(test)]
 mod tests {

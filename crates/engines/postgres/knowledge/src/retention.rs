@@ -1,17 +1,27 @@
 //! Observed cleanup retainers keep native horizons and lifecycle context separate from causal claims.
-use super::*;
-use crate::{CleanupHolder, MeasurementScope, OpenTransaction, SourceState, TransactionActivity};
+use culprit_model::{
+    MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, Result, SourceState,
+    ids::valid_evidence_key as valid_key,
+    locate_error,
+    plan::{ActivityClient, PayloadUnavailable, digest},
+    resources::{CleanupHolder, OpenTransaction, TransactionActivity},
+    time::canonical_time,
+};
+use culprit_protocol::CollectionStop;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use ts_rs::TS;
 
 /// Transaction distance that warrants attention for a replication slot retaining VACUUM cleanup.
 pub const CLEANUP_SLOT_ATTENTION_XIDS: u64 = 1_000_000;
 
 pub const MAX_RETENTION_HOLDERS: usize = 4096;
+pub const MAX_TRANSACTION_METADATA_RETAINERS: usize = 32;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum CleanupHorizon {
     Data,
     /// Non-shared catalogs of the selected database.
@@ -21,9 +31,8 @@ pub enum CleanupHorizon {
 }
 
 /// A native horizon and its transaction distance, not a count of rows or bytes it prevents reclaiming.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct RetentionHorizon {
     pub protects: Vec<CleanupHorizon>,
     pub native_name: String,
@@ -38,23 +47,22 @@ impl RetentionHorizon {
             && self.protects.iter().all(|horizon| protections.insert(*horizon))
             && valid_key(&self.native_name)
             && valid_key(&self.native_value)
-            && self.transactions_behind.as_deref().is_none_or(valid_counter)
+            && self.transactions_behind.as_deref().is_none_or(|value| culprit_model::Counter::parse(value).is_ok())
     }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum RetentionQueryRelationship {
     ExecutingAtObservation,
     PreviousStatement,
 }
 
 /// A statement observed in the retaining session. Neither relationship proves which code opened the transaction.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct RetentionQueryContext {
     pub identity: Option<NativeQueryIdentity>,
     pub started_at: Option<String>,
@@ -68,9 +76,8 @@ impl RetentionQueryContext {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct RetentionTransactionContext {
     pub native_id: Option<String>,
     pub started_at: Option<String>,
@@ -86,9 +93,8 @@ impl RetentionTransactionContext {
 }
 
 /// One current native retainer. Slot names without a creation generation never establish historical continuity.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct RetentionObservation {
     pub source: String,
     pub identity: NativeIdentity,
@@ -128,9 +134,7 @@ impl RetentionObservation {
     }
 
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&self.identity)
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+        self.identity.key()
     }
     pub fn is_valid(&self) -> bool {
         let text = |value: &String| value.len() <= 2048 && !value.chars().any(char::is_control);
@@ -176,14 +180,13 @@ impl RetentionObservation {
             ..Default::default()
         }
     }
-    pub(crate) fn redact_context(&mut self) {
+    pub fn redact_context(&mut self) {
         self.client = None;
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct RetentionSourceCoverage {
     pub source: String,
     pub state: SourceState,
@@ -191,9 +194,8 @@ pub struct RetentionSourceCoverage {
 
 /// Native profile qualification, carried even when no holder rows exist. Read completeness still comes from the
 /// authenticated capture's source outcomes; this metadata alone can never establish a complete boundary.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct RetentionCoverage {
     pub native_sources: Vec<String>,
     pub qualified_horizons: Vec<CleanupHorizon>,
@@ -203,7 +205,7 @@ impl RetentionCoverage {
     pub fn key(&self) -> Result<String> {
         serde_json::to_vec(self)
             .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn is_valid(&self) -> bool {
         let mut sources = BTreeSet::new();
@@ -219,9 +221,8 @@ impl RetentionCoverage {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct RetentionSnapshot {
     pub holders: Vec<RetentionObservation>,
     pub sources: Vec<RetentionSourceCoverage>,
@@ -268,7 +269,7 @@ impl RetentionSnapshot {
 }
 
 /// Age is the engine's XID distance. Equal ages retain each observed holder of the same boundary.
-pub(in crate::telemetry) fn oldest_retention_holders<'a>(
+pub fn oldest_retention_holders<'a>(
     holders: impl IntoIterator<Item = &'a RetentionObservation>,
     kind: CleanupHorizon,
 ) -> Vec<&'a RetentionObservation> {
@@ -288,5 +289,4 @@ pub(in crate::telemetry) fn oldest_retention_holders<'a>(
     result
 }
 
-#[cfg(test)]
-mod tests;
+pub mod read;

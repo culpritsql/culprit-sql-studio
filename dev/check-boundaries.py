@@ -1044,9 +1044,9 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 110
+CORE_HELPER_CALL_CEILING = 109
 SPEC_VARIANT_CEILING = 0
-PORTABLE_FIELD_CEILING = 1
+PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
 
 ENGINE_REFERENCE = re.compile(r"\bEngine\s*::\s*(?!ALL\b|engines_where\b)\w+")
@@ -1081,7 +1081,7 @@ CHECK_DECLARATION_ID = re.compile(r'\bid\s*:\s*(\w+)\.id\.clone\(\)')
 CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
 
 
-def check_info_identity(body, syntax, start, end, qualified_constants=None):
+def check_info_identity(body, syntax, start, end, qualified_constants=None, owner_methods=None):
     if literal := CHECK_INFO_ID.search(body, start, end):
         return literal[1]
     constants = {name: value for first, last, name, value in string_constants(body, syntax)
@@ -1098,9 +1098,12 @@ def check_info_identity(body, syntax, start, end, qualified_constants=None):
     info = syntax[start:end]
     if value := CHECK_DECLARATION_ID.search(info) or re.search(r"\blegacy_info\(\s*&(\w+)\s*,", info):
         declarations = [item for item in CHECK_DECLARATION.finditer(syntax) if item[1] == value[1]]
-    elif value := re.search(r"\b(\w+)\(\)\.info\(", info):
+    elif associated := re.search(rf"\b({PATH.pattern})\s*\(\s*\)\s*\.\s*info\s*\(", info):
+        parts = path_parts(associated[1])
+        if len(parts) > 1:
+            return (owner_methods or {}).get(parts)
         declarations = list(re.finditer(
-            rf"\bfn\s+{value[1]}\s*\(\s*\)\s*->\s*CheckDecl\s*\{{", syntax,
+            rf"\bfn\s+{parts[0]}\s*\(\s*\)\s*->\s*CheckDecl\s*\{{", syntax,
         ))
     else:
         declarations = []
@@ -1116,9 +1119,13 @@ def check_info_identity(body, syntax, start, end, qualified_constants=None):
             return None
         block = declaration.end() + init.end() - 1
         decl_end = after_balanced(syntax, block + 1, PARENTHESES, "(")
+    return declared_check_id(body[block:decl_end], constant_value)
+
+
+def declared_check_id(body, constant_value):
     ids = re.findall(
         rf'\b(?:CheckId::parse|kit::declared|kit::declaration)\(\s*(?:"([a-z0-9_-]+)"|({PATH.pattern}))\s*[,)]',
-        body[block:decl_end],
+        body,
     )
     if len(ids) != 1:
         return None
@@ -1171,8 +1178,44 @@ def check_registrations(path, syntax):
     return registered
 
 
+def native_check_methods(crates, rust):
+    """Index inherent CheckDecl constructors by Cargo crate, module, type and method."""
+    methods = {}
+    for manifest in sorted((crates / "engines").glob("*/knowledge/Cargo.toml")):
+        data = tomllib.loads(manifest.read_text())
+        package = data.get("lib", {}).get("name") or data["package"]["name"].replace("-", "_")
+        for path, code in rust.under(manifest.parent / "src"):
+            if "CheckDecl" not in code:
+                continue
+            for module in rust.modules[path]:
+                for implementation in re.finditer(r"\bimpl\s+(\w+)\s*\{", module.surface):
+                    start = implementation.end()
+                    stop = after_balanced(module.syntax, start, BRACES, "{") - 1
+                    methods_surface = module_surface(module.syntax[start:stop])
+                    for method in re.finditer(r"\bfn\s+(\w+)\s*\(\s*\)\s*->\s*CheckDecl\s*\{", methods_surface):
+                        body = start + method.end()
+                        end = after_balanced(module.syntax, body, BRACES, "{")
+                        constants = {key: value for _, _, key, value in string_constants(module.body, module_item_surface(module.surface))}
+                        identity = declared_check_id(module.body[body:end], constants.get)
+                        key = (package, *module.name, implementation[1], method[1])
+                        methods[key] = identity if key not in methods else None
+    return methods
+
+
+def imported_check_methods(module, methods):
+    resolved = dict(methods)
+    for declaration in USE.finditer(module.surface):
+        start = declaration.end()
+        for path, alias in import_paths(module.syntax[start:module.syntax.index(";", start)]):
+            for method, identity in methods.items():
+                if method[:len(path)] == path:
+                    resolved[(alias, *method[len(path):])] = identity
+    return resolved
+
+
 def check_owners(crates, rust):
     owners = {}
+    methods = native_check_methods(crates, rust)
     for source in analysis_sources(crates):
         files = list(rust.under(source / "checks"))
         # An explicit crate path can name shared check identity data. This still attributes
@@ -1190,7 +1233,11 @@ def check_owners(crates, rust):
                 if info[1] not in registered:
                     continue
                 end = after_balanced(syntax, info.end(), BRACES, "{")
-                identity = check_info_identity(body, syntax, info.end(), end, qualified_constants)
+                module = next((module for module in rust.modules[path]
+                               if module.offset <= info.start() < module.offset + len(module.body)
+                               and CHECK_INFO_FUNCTION.match(module.syntax, info.start() - module.offset)), None)
+                owner_methods = imported_check_methods(module, methods) if module and "::" in body[info.end():end] else {}
+                identity = check_info_identity(body, syntax, info.end(), end, qualified_constants, owner_methods)
                 if not identity:
                     raise RuntimeError(location(path, body, info.start(), f"cannot identify the CheckInfo id of {info[1]}"))
                 owners.setdefault(identity, set()).add(path)
@@ -2773,6 +2820,26 @@ def verify_family_catalog_wire_binding(root, rust):
                                             "family catalog read and decoding belong to Knowledge"))
 
 
+def verify_family_read_ownership(root, rust):
+    # These are native query shapes, not transport or source-registration names.
+    templates = re.compile(
+        r"name\s*=\s*ANY\(\$1::text\[\]\)|"
+        r"SELECT\s+a\.pid::text\s+AS\s+pid,\s*CASE\s+WHEN\s+pg_catalog\.octet_length\(a\.query\)|"
+        r"CASE\s+WHEN\s+pg_catalog\.octet_length\(s\.query\)|"
+        r"to_jsonb\(a\)::text\s+AS\s+sample\s+FROM|"
+        r"row_number\(\)\s+OVER\s*\(ORDER BY total_ms DESC\)|"
+        r"CASE\s+WHEN\s+count\(\*\)=1\s+THEN\s+min\(userid\)", re.IGNORECASE,
+    )
+    for crate in ("culprit-pgwire-host", "engines/postgres/provider", "engines/yugabyte/provider"):
+        directory = root / "crates" / crate / "src"
+        if not (directory / "lib.rs").is_file():
+            continue
+        for path, code in rust.under(directory):
+            if match := templates.search(code):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "family native statement belongs to Knowledge"))
+
+
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
 LOCATOR_MACRO = re.compile(r"\bmacro_rules!\s+locate_error\s*\{")
 LOCATOR_CTOR = re.compile(r"\b__new_code_rule_locator\b")
@@ -3267,6 +3334,19 @@ CAPTURE_TYPE_OWNERS = {
     "IntervalDiscoveryPage": "culprit-protocol",
     "CollectionTarget": "culprit-protocol",
     "CollectionSubject": "culprit-protocol",
+    "NativeIdentity": "culprit-model",
+    "CounterEndpoint": "culprit-protocol",
+    "InnodbWait": "engines/mysql/knowledge",
+    "InnodbWaitReading": "engines/mysql/knowledge",
+    "InnodbWaitInterval": "engines/mysql/knowledge",
+    "InnodbPurgeReading": "engines/mysql/knowledge",
+    "InnodbPurgeBacklog": "engines/mysql/knowledge",
+    "MssqlManagedInstanceResourceHistory": "engines/mssql/knowledge",
+    "MssqlManagedInstanceResourceLayout": "engines/mssql/knowledge",
+    "MssqlManagedInstanceResourceSample": "engines/mssql/knowledge",
+    "ManagedInstanceResourceField": "engines/mssql/knowledge",
+    "ManagedInstanceResourceInterval": "engines/mssql/knowledge",
+    "ManagedInstanceResourceReport": "engines/mssql/knowledge",
     "MssqlReplicationScope": "engines/mssql/knowledge",
     "MssqlHyperscaleReplica": "engines/mssql/knowledge",
 }
@@ -3308,6 +3388,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
     verify_family_catalog_wire_binding(root, rust)
+    verify_family_read_ownership(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)

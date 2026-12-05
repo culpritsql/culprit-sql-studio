@@ -1410,6 +1410,31 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
             BOUNDARIES.verify_ceilings(self.root)
 
+    def test_native_registration_follows_the_imported_type_and_its_own_declaration(self):
+        knowledge = "crates/engines/testdb/knowledge"
+        self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
+        owner = self.write(f"{knowledge}/src/lib.rs", """
+            pub struct Churn;
+            impl Churn {
+                pub fn declaration() -> CheckDecl { kit::declared("connection-churn", Category::Signals) }
+            }
+            pub struct Other;
+            impl Other {
+                pub fn declaration() -> CheckDecl { kit::declared("other-check", Category::Signals) }
+            }
+        """)
+        registered = self.write("crates/culprit-core/src/analysis/checks/native.rs", """
+            use testdb_knowledge::{Churn as Registered, Other};
+            fn native_info() -> CheckInfo { Registered::declaration().info(roster, title, words) }
+            check!(NativeCheck: native_info, kit = run, evidence = &[]);
+        """)
+        def check_owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
+        self.assertEqual(check_owners(), {"connection-churn": {registered}})
+        owner.write_text(owner.read_text().replace('impl Churn', 'impl Missing'))
+        with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
+            check_owners()
+
     def test_round2_typescript_division_and_regex_keep_executable_code(self):
         branch = "engine === 'postgres'"
         for expression in (
@@ -2973,7 +2998,10 @@ class SemanticBoundaryTests(unittest.TestCase):
             permitted = 'pub use culprit_protocol::CollectionTarget; #[cfg(test)] mod fixture { struct CaptureRevision; }'
             core.write_text(permitted)
             BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
-            for declaration in ("pub enum CollectionTarget {}", "pub type SharedResourceKind = u64;", "pub struct MssqlReplicationScope;"):
+            for declaration in (
+                "pub enum CollectionTarget {}", "pub type SharedResourceKind = u64;", "pub struct MssqlReplicationScope;",
+                "pub struct CounterEndpoint;", "pub type InnodbWaitInterval = u64;", "pub struct MssqlManagedInstanceResourceSample;",
+            ):
                 core.write_text(permitted + "\n" + declaration)
                 with self.assertRaisesRegex(RuntimeError, "must be declared once"):
                     BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
@@ -3047,6 +3075,26 @@ class SemanticBoundaryTests(unittest.TestCase):
                     host.write_text(f"fn check() {{ if {condition} {{}} }}")
                     with self.assertRaisesRegex(RuntimeError, "SQLite capture selection"):
                         BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
+
+    def test_wire_and_provider_layers_cannot_restore_family_statements(self):
+        for crate, sql in (
+            ("culprit-pgwire-host", "SELECT name WHERE name=ANY($1::text[])"),
+            ("culprit-pgwire-host", "SELECT a.pid::text AS pid, CASE WHEN pg_catalog.octet_length(a.query)<100 THEN a.query END"),
+            ("engines/postgres/provider", "SELECT row_number() OVER (ORDER BY total_ms DESC)"),
+            ("engines/yugabyte/provider", "SELECT CASE WHEN count(*)=1 THEN min(userid) END"),
+            ("engines/yugabyte/provider", "SELECT CASE WHEN pg_catalog.octet_length(s.query)<100 THEN s.query END"),
+            ("engines/yugabyte/provider", "SELECT to_jsonb(a)::text AS sample FROM pg_stat_activity a"),
+        ):
+            with self.subTest(crate=crate, sql=sql), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "crates" / crate / "src/lib.rs"
+                source.parent.mkdir(parents=True)
+                template = f'fn statement() {{ let _ = "{sql}"; }}'
+                source.write_text("#[cfg(test)] " + template)
+                BOUNDARIES.verify_family_read_ownership(root, BOUNDARIES.RustSources(root))
+                source.write_text(template)
+                with self.assertRaisesRegex(RuntimeError, "family native statement belongs to Knowledge"):
+                    BOUNDARIES.verify_family_read_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_clickhouse_provider_cannot_restore_an_inline_or_included_read(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -117,6 +117,24 @@ pub(crate) trait KitCheck: Send + Sync {
     ) -> crate::Result<Vec<crate::Finding>>;
 }
 
+pub(crate) fn findings_from_diagnosis(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+    check: &dyn culprit_check_kit::Check,
+) -> crate::Result<Vec<crate::Finding>> {
+    Ok(culprit_checks::analyze(scan, source.roster(), &[check])?.into_iter().map(crate::Finding::from).collect())
+}
+
+#[cfg(test)]
+pub(crate) fn test_kit_run(check: &dyn KitCheck, snapshot: &crate::SnapshotDraft) -> Vec<crate::Finding> {
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+    let inputs = super::portable::ScanInputs::new(source).unwrap();
+    let supplied = culprit_check_kit::Contributions::default();
+    let scan = inputs.scan(&supplied).unwrap();
+    check.run(source, &scan).unwrap()
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum BuiltinCheck {
     Legacy(&'static dyn Check),

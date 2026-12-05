@@ -120,17 +120,7 @@ fn planning_share_preserves_measured_work_without_inventing_plan_reuse() {
     q.total_time_ms = 20_000.0;
     q.mean_time_ms = 2.0;
     q.costs = Some(QueryCosts { plan_ms: Some(30_000.0), plans: Some(10_000.0), ..Default::default() });
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &PlanningTimeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].title, "Planning takes 60% of the time of a read from orders");
     assert!(f[0].summary.contains("recorded planning events average 3 ms"));
@@ -160,18 +150,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
         ..Default::default()
     });
     let query_id = query.id.clone();
-    let finding = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &PlanningTimeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
-    .remove(0);
+    let finding = crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &snapshot).remove(0);
     assert!(finding.queries.iter().any(|query| query.id == query_id));
     let memories: Vec<_> = finding.metrics.iter().filter(|metric| metric.unit == Unit::Bytes).collect();
     assert_eq!(memories.len(), 3);
@@ -191,23 +170,28 @@ fn jit_longer_than_the_query() {
     q.total_time_ms = 4_000.0;
     q.mean_time_ms = 40.0;
     q.costs = Some(QueryCosts { jit_ms: Some(2_500.0), jit_functions: Some(800.0), ..Default::default() });
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &JitOverheadCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&JitOverheadCheck, &s);
     assert_eq!(f[0].title, "JIT compilation takes longer than running a read from orders");
     assert!(s.setting("jit_above_cost").is_none());
     assert!(f[0].summary.contains("Culprit did not read jit_above_cost."));
     let sql = f[0].fix.as_ref().unwrap().sql.as_ref().unwrap();
     assert!(sql.contains("ALTER ROLE <app_role> SET jit = off;"), "{sql}");
     assert!(!sql.contains("ALTER SYSTEM"), "an unknown threshold must not be guessed: {sql}");
+}
+
+#[test]
+fn unknown_or_zero_jit_time_cannot_recommend_an_engine_setting() {
+    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    for (time, expected) in [(None, false), (Some(0.0), false), (Some(2_500.0), true)] {
+        let query = first_query(&mut snapshot);
+        query.text = "SELECT count(*) FROM orders WHERE status = $1".into();
+        query.executions = 100.0;
+        query.total_time_ms = 4_000.0;
+        query.mean_time_ms = 40.0;
+        query.costs = Some(QueryCosts { jit_ms: time, ..Default::default() });
+        let findings = crate::analysis::checks::test_kit_run(&JitOverheadCheck, &snapshot);
+        assert_eq!(!findings.is_empty(), expected);
+    }
 }
 
 #[test]
@@ -223,32 +207,12 @@ fn log_volume_per_row_and_share() {
         ..Default::default()
     });
     // Whether wal_compression is on decides both what the image count means and the advice: it was assumed off.
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LogVolumeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s);
     assert_eq!(f[0].title, "An update of orders writes 10.2 KB of WAL per row it changes");
     assert!(f[0].summary.contains("20K of its records are full-page images"), "{}", f[0].summary);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none(), "unknown wal_compression: no setting to change");
     set(&mut s, "wal_compression", "off");
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LogVolumeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s);
     assert!(f[0].summary.contains("Up to 78% of it is full-page images"), "{}", f[0].summary);
     assert_eq!(
         f[0].fix.as_ref().unwrap().sql.as_deref(),
@@ -256,17 +220,7 @@ fn log_volume_per_row_and_share() {
     );
     // Already compressed: the checkpoint interval is the lever, not the setting it already has.
     set(&mut s, "wal_compression", "lz4");
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LogVolumeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none());
     assert!(f[0].fix.as_ref().unwrap().summary.contains("wal_compression already shrinks"));
     // On a managed service the advice is the platform's control.
@@ -277,38 +231,11 @@ fn log_volume_per_row_and_share() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(crate::Platform::AmazonRds), owner).unwrap()
     };
-    let fix = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LogVolumeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }[0]
-    .fix
-    .clone()
-    .unwrap();
+    let fix = crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s)[0].fix.clone().unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
     // Reads are never log findings.
     first_query(&mut s).text = "SELECT 1".into();
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LogVolumeCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s).is_empty());
 }
 
 // A share of the log needs a measured volume a day: 30% of a few quiet minutes is nothing.
@@ -321,73 +248,17 @@ fn a_log_share_needs_a_daily_volume() {
     q.costs = Some(QueryCosts { log_bytes: Some(0.4 * GB), log_share: Some(0.6), ..Default::default() });
     s.workload.as_mut().unwrap().window_hours = Some(0.5);
     assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LogVolumeCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty(),
+        crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s).is_empty(),
         "0.4 GB in half an hour is a gigabyte a day only by stretching it"
     );
     // 2 GB inside half an hour are 2 GB inside that day: nothing is stretched.
     first_query(&mut s).costs.as_mut().unwrap().log_bytes = Some(2.0 * GB);
-    assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LogVolumeCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .len(),
-        1
-    );
+    assert_eq!(crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s).len(), 1);
     s.workload.as_mut().unwrap().window_hours = Some(24.0);
-    assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LogVolumeCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .severity,
-        Severity::Medium
-    );
+    assert_eq!(crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s)[0].severity, Severity::Medium);
     // pg_stat_statements before 14 can't say when its counts began: the window may be days longer.
     s.server.version = "13.16".into();
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LogVolumeCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s).is_empty());
 }
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
@@ -440,18 +311,30 @@ fn big_results_with_bytes_from_the_plan_width() {
     q.executions = 200.0;
     q.rows = Some(200.0 * 80_000.0);
     q.costs = Some(QueryCosts { row_bytes: Some(150.0), ..Default::default() });
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &BigResultCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&BigResultCheck, &s);
     assert_eq!(f[0].title, "A read from orders returns 80K rows (≈ 11.4 MB) per run");
+}
+
+#[test]
+fn result_volume_requires_observed_positive_rows_returned_to_the_client() {
+    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    for (sql, rows, expected) in [
+        ("SELECT id FROM orders WHERE id > $1", None, false),
+        ("SELECT id FROM orders WHERE id > $1", Some(0.0), false),
+        ("SELECT id INTO archived_orders FROM orders", Some(2_000_000.0), false),
+        ("SELECT id FROM orders WHERE id > $1", Some(2_000_000.0), true),
+    ] {
+        let query = first_query(&mut snapshot);
+        query.text = sql.into();
+        query.executions = 100.0;
+        query.rows = rows;
+        let findings = crate::analysis::checks::test_kit_run(&BigResultCheck, &snapshot);
+        assert_eq!(!findings.is_empty(), expected, "{sql} {rows:?}");
+        if let Some(finding) = findings.first() {
+            assert_eq!(finding.facts.cause, Some(crate::FindingCause::ResultVolume));
+            assert!(finding.fix.as_ref().unwrap().sql.is_none());
+        }
+    }
 }
 
 fn with_pressure(engine: crate::EngineId, f: impl FnOnce(&mut Pressure)) -> Snapshot {
@@ -524,56 +407,14 @@ fn churn_thresholds_differ_per_engine() {
     };
     let pg = with_pressure(crate::engine_ids::POSTGRES, |p| p.signals = vec![signal(3.0)]);
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &pg;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &ConnectionChurnCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .title,
+        crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &pg)[0].title,
         "This database recorded 3 new connections a second on average"
     );
     let mssql = with_pressure(crate::engine_ids::MSSQL, |p| p.signals = vec![signal(3.0)]);
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &mssql;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &ConnectionChurnCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &mssql).is_empty());
     let mysql = with_pressure(crate::engine_ids::MYSQL, |p| p.signals = vec![signal(40.0)]);
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &mysql;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &ConnectionChurnCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .fix
-        .as_ref()
-        .unwrap()
-        .sql
-        .as_deref(),
+        crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &mysql)[0].fix.as_ref().unwrap().sql.as_deref(),
         Some("SET PERSIST thread_cache_size = 64;")
     );
 }
@@ -607,17 +448,7 @@ fn hot_rows_and_last_page() {
     assert_eq!(hot[0].title, format!("{table} has 40 recorded historical lock waits"));
     assert_eq!(hot[0].actionability, crate::Actionability::Information);
     assert!(hot[0].summary.contains("escalated"));
-    let page = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LastPageInsertCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let page = crate::analysis::checks::test_kit_run(&LastPageInsertCheck, &s);
     assert_eq!(page[0].title, format!("Page-latch waits on {index}"));
     assert!(page[0].fix.as_ref().unwrap().sql.is_none());
     assert!(page[0].queries.is_empty());
@@ -678,14 +509,19 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
         c.page_latch_waits = 50_000.0;
         c.page_latch_wait_ms = 900_000.0;
     }
-    for check in [&LockEscalationsCheck as &dyn crate::Check, &LastPageInsertCheck] {
-        let findings = {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            check.run_in(snapshot, crate::EngineAccess::admitted(owner), crate::CheckEngines::Admitted(&roster).plans())
-        };
+    let escalations = {
+        let snapshot: &crate::SnapshotDraft = &s;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::Check::run_in(
+            &LockEscalationsCheck,
+            snapshot,
+            crate::EngineAccess::admitted(owner),
+            crate::CheckEngines::Admitted(&roster).plans(),
+        )
+    };
+    let latch = crate::analysis::checks::test_kit_run(&LastPageInsertCheck, &s);
+    for findings in [escalations, latch] {
         assert!(!findings.is_empty());
         assert!(findings.iter().all(|f| f.severity == Severity::Low && !f.is_actionable()));
     }
@@ -1280,57 +1116,21 @@ fn untrusted_constraints_group_per_table() {
         inheritance_child: false,
     };
     s.constraints = vec![c("FK_orders_customers", ConstraintKind::ForeignKey, false)];
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &UntrustedConstraintCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s);
     assert_eq!(f[0].title, "SQL Server doesn't trust the foreign key FK_orders_customers on orders");
     assert_eq!(
         f[0].fix.as_ref().unwrap().sql.as_deref(),
         Some("ALTER TABLE [dbo].[orders] WITH CHECK CHECK CONSTRAINT [FK_orders_customers];")
     );
     s.constraints.push(c("CK_orders_total", ConstraintKind::Check, true));
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &UntrustedConstraintCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].severity, Severity::Medium);
     let mut pg = snapshot_with(crate::engine_ids::POSTGRES);
     pg.constraints =
         vec![ConstraintIssue { schema: "public".into(), ..c("orders_total_check", ConstraintKind::Check, false) }];
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &pg;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &UntrustedConstraintCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .fix
-        .as_ref()
-        .unwrap()
-        .sql
-        .as_deref(),
+        crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &pg)[0].fix.as_ref().unwrap().sql.as_deref(),
         Some("ALTER TABLE public.orders VALIDATE CONSTRAINT orders_total_check;")
     );
 }
@@ -1352,17 +1152,7 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
         default_value: None,
         scope: "YSQL node".into(),
     });
-    let findings = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &UntrustedConstraintCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let findings = crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s);
     assert_eq!(findings.len(), 1);
     let f = &findings[0];
     assert_eq!(f.title, "The foreign key Customer FK on Orders was never validated");
@@ -1396,54 +1186,16 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
         ..s.constraints[0].clone()
     });
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &UntrustedConstraintCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .title,
+        crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s)[0].title,
         "2 constraints on Orders were never validated"
     );
     s.constraints.remove(0);
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &UntrustedConstraintCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .title,
+        crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s)[0].title,
         "The check constraint Positive amount on Orders was never validated"
     );
     s.constraints.clear();
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &UntrustedConstraintCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s).is_empty());
 }
 
 #[test]
@@ -1571,31 +1323,11 @@ fn hot_updates_say_why() {
         ..Default::default()
     });
     let name = t.name.clone();
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &HotUpdatesCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
     assert_eq!(f[0].title, format!("Only 10% of updates to {name} are HOT: the rest rewrite every index"));
     assert!(f[0].fix.as_ref().unwrap().sql.as_ref().unwrap().contains("fillfactor = 85"));
     s.tables[0].storage.as_mut().unwrap().new_page_updates = Some(1_000.0);
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &HotUpdatesCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none());
     assert!(f[0].summary.contains("changed an indexed column"));
 }
@@ -1950,20 +1682,8 @@ fn replicas_lagging_stopped_and_slots() {
             r("old_etl", ReplicaRole::Slot, C::SlotInactive, None, None, Some(14.0 * GB)),
         ];
     });
-    let titles: Vec<String> = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &ReplicaLagCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
-    .into_iter()
-    .map(|f| f.base.title)
-    .collect();
+    let titles: Vec<String> =
+        crate::analysis::checks::test_kit_run(&ReplicaLagCheck, &s).into_iter().map(|f| f.base.title).collect();
     assert_eq!(
         titles,
         vec![
@@ -1973,37 +1693,13 @@ fn replicas_lagging_stopped_and_slots() {
     );
     // What it finds holds in another language: it decides on the conditions, not on their words.
     let ids = |s: &Snapshot| {
-        {
-            let snapshot: &crate::SnapshotDraft = s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &ReplicaLagCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .into_iter()
-        .map(|f| f.base.id)
-        .collect::<Vec<_>>()
+        crate::analysis::checks::test_kit_run(&ReplicaLagCheck, s).into_iter().map(|f| f.base.id).collect::<Vec<_>>()
     };
     assert_eq!(crate::i18n::scope("fr", || ids(&s)), ids(&s));
     let mut stopped = r("from 10.0.0.5", ReplicaRole::ThisServer, C::ApplyingStopped, None, None, None);
     stopped.error = Some("1062 duplicate key".into());
     let s = with_pressure(crate::engine_ids::MYSQL, |p| p.replicas = vec![stopped]);
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &ReplicaLagCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&ReplicaLagCheck, &s);
     assert_eq!(f[0].title, "Replication to this server has stopped (applying stopped (SQL thread))");
     assert!(f[0].summary.contains("1062 duplicate key"));
 }
@@ -2252,17 +1948,7 @@ fn checksum_failures_raise_high_database_attention_while_shared_connection_failu
             before: None,
         },
     ]);
-    let out = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &operational_errors::OperationalErrorsCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let out = crate::analysis::checks::test_kit_run(&operational_errors::OperationalErrorsCheck, &s);
     let checksum = out.iter().find(|f| f.id == "operational-errors:checksum-failures:shop").expect("checksum finding");
     assert_eq!(checksum.severity, Severity::High);
     assert_eq!(checksum.actionability, Actionability::NeedsAttention);
@@ -2331,17 +2017,7 @@ fn postgres_non_hot_updates_on_referenced_parent_escalate_fk_lock_contention() {
     st.hot_updates = Some(10_000.0);
     st.counter_hours = Some(24.0);
 
-    let hot = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &HotUpdatesCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let hot = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
     let f = hot.iter().find(|f| f.id == "hot-updates:public.orders").expect("orders hot-updates finding");
     assert_eq!(f.severity, Severity::Medium, "referencing FKs lower the non-HOT Medium threshold");
     assert!(f.summary.contains("FOR KEY SHARE"), "{}", f.summary);
@@ -2422,17 +2098,7 @@ fn genuine_cumulative_checksum_events_keep_exact_new_counts_and_database_attenti
     assert!(previous.same_database(&current));
     crate::operations::compare(&previous, &mut current);
     assert_eq!(current.counters_mut().next().unwrap().before.as_ref().unwrap().count, 3.0);
-    let findings = {
-        let snapshot: &crate::SnapshotDraft = &current;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &operational_errors::OperationalErrorsCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let findings = crate::analysis::checks::test_kit_run(&operational_errors::OperationalErrorsCheck, &current);
     let [finding] = findings.as_slice() else { panic!("one genuine native checksum event counter") };
     assert_eq!(
         finding.title,
@@ -2457,18 +2123,7 @@ fn checksum_counter_reset_unknown_reset_and_shrink_do_not_manufacture_new_events
         let mut current = checksum_counter_snapshot("2026-10-21T11:00:00Z", count, since);
         crate::operations::compare(&previous, &mut current);
         assert!(current.counters_mut().next().unwrap().before.is_none());
-        let findings = {
-            let snapshot: &crate::SnapshotDraft = &current;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &operational_errors::OperationalErrorsCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        };
+        let findings = crate::analysis::checks::test_kit_run(&operational_errors::OperationalErrorsCheck, &current);
         let [finding] = findings.as_slice() else { panic!("the genuine cumulative total remains visible") };
         assert_eq!(
             finding.title,

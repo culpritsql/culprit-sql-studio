@@ -97,15 +97,6 @@ pub(super) fn writes_rows(text: &str) -> bool {
     first_verb(text).is_some_and(|(_, k)| k != "select")
 }
 
-/// A table's average row and the share of its data in large-value pages, when its rows are mostly large values (the
-/// bar large-rows holds them to, whatever the table's size): an insert or an update that sets them logs them in full.
-pub(super) fn large_values(t: &TableStat) -> Option<(f64, f64)> {
-    let rows = table_rows(t)?;
-    let (size, large) = split_bytes(t)?;
-    let versions = rows + t.dead_rows.unwrap_or(0.0).max(0.0);
-    (size / versions >= LARGE_ROW_BYTES && large / size >= LARGE_VALUE_SHARE).then(|| (size / rows, large / size))
-}
-
 /// The rows a table holds, as far as its size per row goes. PostgreSQL's live-row counter starts again from zero after
 /// a statistics reset, a crash or a failover, while the planner's count (reltuples) doesn't: the larger of the two.
 pub(crate) fn table_rows(t: &TableStat) -> Option<f64> {

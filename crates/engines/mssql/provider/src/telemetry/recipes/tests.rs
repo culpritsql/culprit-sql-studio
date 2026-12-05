@@ -756,7 +756,7 @@ fn pool_governance_settings_are_one_closed_investigation_recipe_with_a_total_inc
 fn managed_instance_history_is_an_explicit_native_profile_with_a_single_total_including_setup() {
     let recipes = declarations();
     let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.managed-instance-resource-history").unwrap();
-    assert_eq!(recipe.version, 1);
+    assert_eq!(recipe.version, 2);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Instance)]);

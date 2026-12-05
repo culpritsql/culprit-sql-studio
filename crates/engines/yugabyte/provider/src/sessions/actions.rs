@@ -1,9 +1,10 @@
-use super::{literal, text};
+use super::literal;
 use crate::{native, probe, read};
 use culprit_core::engine_ids;
+use culprit_core::telemetry::family_activity as activity;
 use culprit_core::{Result, SessionAction, SessionActionOutcome, SessionActionTarget, telemetry::*};
-use culprit_pgwire_host::{Connector, QueryRead, activity};
-use serde_json::Value;
+use culprit_pgwire_host::{Connector, QueryRead};
+use culprit_yugabyte_knowledge::{activity as ysql_activity, family::activity::ActivityRow};
 
 const ACTION_QUERIES: u32 = 9; // Setup, three identity reads at each bound, one exact backend and one signal.
 
@@ -56,14 +57,13 @@ async fn interrupt_from<R: QueryRead>(
     if node != after.node {
         return Err(SessionActionTarget::changed());
     }
-    let frame = activity::observe_rows(
-        reader,
-        &culprit_yugabyte_knowledge::family::activity::target_query(false, pid, "'client backend'", ""),
-        &after.probe.oid.to_string(),
-        budget,
-        culprit_yugabyte_knowledge::family::activity::statement_identity,
-    )
-    .await?;
+    let sql = ysql_activity::target_query(pid);
+    let read_session = &mut *reader;
+    let frame =
+        activity::observe_complete(&after.probe.oid.to_string(), budget.max_snapshot_rows as usize, |cap| async move {
+            read_session.query(&sql, cap).await
+        })
+        .await?;
     let record = frame.records.first().ok_or_else(SessionActionTarget::changed)?;
     let mut original = record.facts.clone().ok_or_else(SessionActionTarget::changed)?;
     if original.client.as_ref().and_then(|client| client.application.as_deref()) == Some("culprit") {
@@ -113,56 +113,20 @@ pub(super) fn qualify(row: &mut ActivityObservation, node: &str) {
     }
 }
 
-/// Native JSON aliases feed the same generation decoder as the metadata baseline. No SQL text or timing estimate
-/// supplies identity, and malformed/unavailable native generations leave the original display row without actions.
-pub(super) fn original(row: &Value, p: &probe::Probe, node: &str) -> Option<ActivityObservation> {
-    let mut fields: Vec<(String, Option<String>)> = [
-        ("pid", "pid"),
-        ("database_oid", "datid"),
-        ("database", "datname"),
-        ("backend_type", "backend_type"),
-        ("username", "usename"),
-        ("application_name", "application_name"),
-        ("host", "client_addr"),
-        ("state", "state"),
-        ("wait_event_type", "wait_event_type"),
-        ("wait_event", "wait_event"),
-    ]
-    .into_iter()
-    .map(|(alias, key)| {
-        let value = row.get(key).and_then(|value| match value {
-            Value::String(value) => Some(value.clone()),
-            Value::Number(value) => Some(value.to_string()),
-            _ => None,
-        });
-        (alias.into(), value)
-    })
-    .collect();
-    for (alias, key) in
-        [("backend_start", "backend_start"), ("query_start", "query_start"), ("transaction_start", "xact_start")]
-    {
-        let value = text(row, key).map(|value| activity::generation_timestamp(&value)).transpose().ok()?;
-        fields.push((alias.into(), value));
-    }
-    let record = activity::decode_row(
-        culprit_pgwire::rows::Row::from_fields(fields),
-        &p.oid.to_string(),
-        culprit_yugabyte_knowledge::family::activity::statement_identity,
-    )
-    .ok()?;
-    let mut original = record.facts?;
+/// A live row uses the same canonical native fields as a selected activity observation.
+pub(super) fn original(actor: ActivityRow, node: &str) -> Option<ActivityObservation> {
+    let mut original = activity::bind_actor(actor).ok()?;
     qualify(&mut original, node);
     Some(original)
 }
 
 pub(super) fn target(
-    row: &Value,
     original: &ActivityObservation,
     context: Option<&NativeReadContext>,
     node: &str,
 ) -> Option<SessionActionTarget> {
     let context = context?;
-    if text(row, "backend_type").as_deref() != Some("client backend")
+    if PostgresSessionContext::client_database_oid(original).is_none()
         || original.scope != ActivityScopeBasis::SessionDatabase
     {
         return None;

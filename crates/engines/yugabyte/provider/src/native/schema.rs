@@ -7,34 +7,6 @@ use culprit_yugabyte_knowledge::family::catalog::DefinitionIdentity as _;
 use culprit_yugabyte_knowledge::family::catalog::{DefinitionRead, DefinitionText};
 use std::collections::BTreeMap;
 
-pub(crate) const SETTINGS: &[&str] = &[
-    "yb_enable_cbo",
-    "yb_enable_optimizer_statistics",
-    "yb_bnl_batch_size",
-    "yb_fetch_row_limit",
-    "yb_fetch_size_limit",
-    "yb_enable_expression_pushdown",
-    "yb_enable_scalar_array_pushdown",
-    "yb_enable_index_aggregate_pushdown",
-    "yb_enable_base_scans_cost_model",
-    "yb_enable_global_views",
-    "yb_enable_pg_locks",
-    "yb_locks_min_txn_age",
-    "yb_enable_pg_stat_statements_docdb_metrics",
-    "yb_enable_pg_stat_statements_rpc_stats",
-    "work_mem",
-    "statement_timeout",
-    "lock_timeout",
-    "default_statistics_target",
-    "idle_in_transaction_session_timeout",
-    "default_transaction_read_only",
-    "max_connections",
-    "plan_cache_mode",
-    "pg_stat_statements.max",
-    "pg_stat_statements.track",
-    "pg_stat_statements.track_planning",
-    "track_activities",
-];
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Tables,
@@ -61,7 +33,7 @@ impl Kind {
     }
     pub(crate) fn query(self, meta: &Metadata, limit: usize) -> String {
         match self {
-            Self::Settings=>culprit_yugabyte_knowledge::family::settings::query(SETTINGS,limit),
+            Self::Settings=>culprit_yugabyte_knowledge::settings::READ.sql(limit),
             Self::Catalog(kind)=>DefinitionRead::new(kind,meta.probe.compatibility,DefinitionText::Withheld,limit).sql(),
             Self::Tables=>format!("SELECT c.oid::text AS native_id,
                 n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
@@ -99,14 +71,8 @@ impl Kind {
     }
     pub(crate) fn decode(self, row: &Row, meta: &Metadata, limit: usize) -> Result<TelemetryRecord> {
         if matches!(self, Self::Settings) {
-            let mut setting = culprit_pgwire_host::settings::decode_native(
-                row,
-                SETTINGS.iter().copied(),
-                MeasurementScope::Node,
-                culprit_yugabyte_knowledge::family::settings::scope,
-            )?;
-            setting.namespace = format!("pg_catalog.pg_settings@{}", meta.node);
-            return Ok(TelemetryRecord::Setting(setting));
+            let row = culprit_yugabyte_knowledge::settings::READ.decode(row)?;
+            return Ok(TelemetryRecord::Setting(SettingObservation::from_family_setting(row, Some(&meta.node))?));
         }
         let mut definition = match self {
             Self::Catalog(kind) => {

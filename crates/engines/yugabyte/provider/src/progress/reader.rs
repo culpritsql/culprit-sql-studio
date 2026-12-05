@@ -1,8 +1,9 @@
 //! One held local YSQL reader brackets actor, progress and native member/process metadata.
 use super::index;
 use crate::native::{self, metadata};
+use culprit_core::telemetry::family_activity as activity;
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_pgwire_host::{NoticeRead, activity};
+use culprit_pgwire_host::NoticeRead;
 
 pub(super) async fn capture(
     reader: &mut impl NoticeRead,
@@ -97,12 +98,12 @@ async fn actor(
     pid: u32,
     budget: &CollectionBudget,
 ) -> Result<Option<ActivityObservation>> {
-    let frame = activity::observe_rows(
-        reader,
-        &culprit_yugabyte_knowledge::family::activity::target_query(false, pid, "'client backend'", ""),
+    let sql = culprit_yugabyte_knowledge::activity::target_query(pid);
+    let read_session = &mut *reader;
+    let frame = activity::observe_complete(
         &metadata.probe.oid.to_string(),
-        budget,
-        culprit_yugabyte_knowledge::family::activity::statement_identity,
+        budget.max_snapshot_rows as usize,
+        |cap| async move { read_session.query(&sql, cap).await },
     )
     .await?;
     let Some(record) = frame.records.first() else { return Ok(None) };

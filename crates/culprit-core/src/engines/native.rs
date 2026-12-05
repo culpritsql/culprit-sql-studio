@@ -4,6 +4,11 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    /// Optional native actions for the replication populations this owner can report.
+    fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+        Default::default()
+    }
+
     /// Create the native projector for one authenticated set of retained catalogs.
     fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
         Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)

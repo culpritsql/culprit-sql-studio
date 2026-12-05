@@ -2,6 +2,9 @@
 
 const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_mssql_portable::ID];
 
+#[cfg(test)]
+mod bindings;
+
 pub mod activity;
 pub mod agent_jobs;
 pub mod backup_history;
@@ -46,6 +49,7 @@ pub mod optimizer_index_fix;
 pub mod optimizer_requests;
 
 pub mod plan_replacement;
+pub mod pressure_checks;
 pub mod workload_advice;
 
 pub mod warehouse_replay;

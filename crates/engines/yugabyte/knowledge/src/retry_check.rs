@@ -16,36 +16,6 @@ use culprit_model::{
 
 static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_yugabyte_portable::ID];
 
-/// Native TServer identity shared by YSQL read contexts and statement-counter qualification. This is a member
-/// identifier, not a process generation, database identity or proof of cluster-wide visibility.
-pub fn node_member(node: &str) -> Option<SharedResourceIdentity> {
-    use culprit_model::identity::{NativeIdentity, SharedResourceKind};
-    (node.len() == 32
-        && node.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        && node.bytes().any(|byte| byte != b'0'))
-    .then(|| SharedResourceIdentity {
-        engine: culprit_yugabyte_portable::ID,
-        kind: SharedResourceKind::Node,
-        namespace: NativeIdentity::new("yugabyte-tserver-uuid"),
-        native: NativeIdentity::new(node),
-    })
-}
-
-pub fn statement_counter_member(identity: &NativeQueryIdentity) -> Option<SharedResourceIdentity> {
-    fn oid(value: &str) -> bool {
-        value.parse::<u32>().ok().is_some_and(|number| number > 0 && number.to_string() == value)
-    }
-    if !identity.is_valid()
-        || !identity.query_id.parse::<i64>().ok().is_some_and(|value| value.to_string() == identity.query_id)
-        || !identity.qualifiers.get("database_oid").is_some_and(|value| oid(value))
-        || !identity.qualifiers.get("userid").is_some_and(|value| oid(value))
-        || identity.qualifiers.get("toplevel").is_some_and(|value| !matches!(value.as_str(), "true" | "false"))
-    {
-        return None;
-    }
-    node_member(identity.qualifiers.get("node")?)
-}
-
 /// The exact native retry counts for one original query position and member.
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -101,7 +71,7 @@ impl Diagnosis for InternalRetriesDiagnosis {
                 || !row.identity.is_valid()
                 || query.native_identity.as_ref() != Some(&row.identity)
                 || query.id != row.identity.query_id
-                || statement_counter_member(&row.identity).as_ref() != Some(&row.member)
+                || crate::statements::counter_member(&row.identity).as_ref() != Some(&row.member)
             {
                 return Err(EngineRefusal::InvalidSource.into());
             }

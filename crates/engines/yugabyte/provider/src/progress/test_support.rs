@@ -137,14 +137,8 @@ pub(crate) fn original_source() -> CollectionDescription {
     }
 }
 pub(crate) fn original_focus() -> ActivityRequestFocus {
-    let mut original = culprit_pgwire_host::activity::decode_row(
-        actor(BACKEND, REQUEST),
-        "16384",
-        culprit_yugabyte_knowledge::family::activity::statement_identity,
-    )
-    .unwrap()
-    .facts
-    .unwrap();
+    let mut original =
+        culprit_core::telemetry::family_activity::decode_row(actor(BACKEND, REQUEST), "16384").unwrap().facts.unwrap();
     original.key.session.id = format!("{NODE}/42");
     original.blocking_status = ActivityBlockingStatus::Unknown;
     original.statement_identity.as_mut().unwrap().qualifiers.insert("node".into(), NODE.into());

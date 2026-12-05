@@ -3,7 +3,7 @@ use crate::{
     instance,
     read::{NativeRead, NativeStreamRead, Parameter, ReadError, invalid_data},
 };
-use culprit_core::{ErrorCode, Result, telemetry::*};
+use culprit_core::{Result, telemetry::*};
 use culprit_mssql_knowledge::resources::managed_instance::{decode_frame_sample, layout, sql};
 pub(crate) use layout::Layout;
 

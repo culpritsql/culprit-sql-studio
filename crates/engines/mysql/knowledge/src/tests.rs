@@ -298,21 +298,25 @@ fn check_verdicts_require_their_native_amount_and_attribution() {
         flow_control_paused: Some(0.0),
         selected: None,
     };
-    assert!(checks::decide_cluster_health(&quiet).is_none());
+    assert!(checks::cluster_check_words(&quiet).is_none());
     let mut busy = quiet.clone();
     busy.flow_control_paused = Some(0.1);
-    let finding = checks::word_cluster_health("orders", checks::decide_cluster_health(&busy).unwrap()).unwrap();
-    assert_eq!(finding.actionability, Actionability::Information);
+    let (words, _, actionability) = checks::cluster_check_words(&busy).unwrap();
+    assert_eq!(actionability, Actionability::Information);
+    assert!(words.fix.unwrap().sql.is_none());
     let mut down = quiet;
     down.ready = Some(false);
     assert_eq!(
-        checks::decide_cluster_health(&down).unwrap().verdict(),
+        {
+            let (_, severity, actionability) = checks::cluster_check_words(&down).unwrap();
+            (severity, actionability)
+        },
         (Severity::Medium, Actionability::NeedsAttention)
     );
 
     let query = checks::LockQuery {
         id: "q".into(),
-        handle: message!("view.mysql_events.unknown"),
+        handle: culprit_check_kit::statement_handle::Handle::Query,
         total_time_ms: 1_000.0,
         lock_time_ms: 900.0,
         eligible: true,

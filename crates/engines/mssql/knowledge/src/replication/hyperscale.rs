@@ -13,7 +13,6 @@ pub const MSSQL_HYPERSCALE_REPLICAS_SOURCE: &str = "hyperscale-replica-topology"
 /// Original held-reader authority. This is never constructed from a returned topology row or a display name.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = culprit_mssql_portable::ID)]
 pub struct MssqlReplicationScope {
@@ -42,7 +41,6 @@ impl MssqlReplicationScope {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct MssqlHyperscaleReplica {

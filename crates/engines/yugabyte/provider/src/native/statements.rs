@@ -2,12 +2,14 @@
 use super::metadata::Metadata;
 use super::*;
 use culprit_core::{Error, ErrorCode, MeasurementScope, ResetMarker};
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_yugabyte_knowledge::family::statements as family;
+use std::collections::BTreeSet;
 mod temporary;
-pub(crate) use temporary::{Projection as TemporaryProjection, projection as temporary_projection, temporary_work};
+use culprit_yugabyte_knowledge::statements::{Projection as TemporaryProjection, projection as temporary_projection};
+pub(crate) use temporary::temporary_work;
 #[cfg(test)]
 mod tests;
-pub(crate) const SOURCE: &str = "ysql-node-pg-stat-statements";
+pub(crate) use culprit_yugabyte_knowledge::statements::SOURCE;
 pub(crate) async fn columns(reader: &mut impl QueryRead, relation: &str) -> Result<BTreeSet<String>> {
     reader.query(&format!("SELECT attname FROM pg_catalog.pg_attribute WHERE attrelid='{}'::regclass AND attnum>0 AND NOT attisdropped",relation.replace('\'',"''")),128)
         .await?.iter().map(|row|text(row,"attname")).collect()
@@ -55,45 +57,25 @@ impl Layout {
         sql_bytes: usize,
         grammar: &culprit_core::dialect::GrammarProfile,
     ) -> Result<String> {
-        if definitions {
-            use culprit_yugabyte_knowledge::family::statements::{Selection, StatementLayout};
+        let mut fields = family::entry_columns(!definitions, self.columns.contains("toplevel"));
+        let (function, user_oid, limit) = if definitions {
             let schema = meta.probe.statement_schema.as_deref().ok_or_else(invalid)?;
-            let layout = StatementLayout {
-                execution_time_columns: self.total == "total_exec_time",
-                top_level: self.columns.contains("toplevel"),
-            };
-            let sql = layout.query(
-                grammar,
-                schema,
-                meta.probe.oid,
-                meta.probe.statement_role,
-                Selection::Definitions { max_sql_bytes: u32::try_from(sql_bytes).unwrap_or(u32::MAX) },
-                u32::try_from(limit).unwrap_or(u32::MAX),
+            fields.extend(
+                family::DefinitionColumn::Sql
+                    .columns(sql_bytes.min(CollectionBudget::upper_limits().max_sql_bytes as usize)),
             );
-            let toplevel = if layout.top_level { ",top_level::text AS toplevel" } else { "" };
-            return Ok(format!(
-                "SELECT user_oid AS userid,database_oid AS dbid,query_id AS queryid,text AS sql,
-                 text_bytes AS source_text_bytes{toplevel} FROM ({sql}) native_definition"
-            ));
-        }
-        let mut fields = vec![
-            "s.userid::text AS userid".into(),
-            "s.dbid::text AS dbid".into(),
-            "s.queryid::text AS queryid".into(),
-            format!("{} AS observed_at", crate::probe::timestamp("pg_catalog.clock_timestamp()")),
-        ];
-        if self.columns.contains("toplevel") {
-            fields.push("s.toplevel::text AS toplevel".into());
-        }
-        fields.extend(metrics(self, meta).iter().map(|metric| format!("s.{0}::text AS {0}", metric.column)));
-        fields.push(temporary_projection(&self.columns, TemporaryProjection::Point));
-        // This capture retains cumulative native counters from one node and never fetches query text.
-        Ok(format!(
-            "SELECT {} FROM {}(false) s WHERE s.dbid={} LIMIT {limit}",
-            fields.join(","),
-            self.function,
-            meta.probe.oid
-        ))
+            (
+                format!("{}.pg_stat_statements", grammar.quote_strict(schema)),
+                meta.probe.statement_role,
+                limit.min(culprit_model::limits::MAX_CAPTURE_ROWS as usize),
+            )
+        } else {
+            fields.extend(metrics(self, meta).iter().map(|metric| format!("s.{0}::text AS {0}", metric.column)));
+            fields.push(temporary_projection(&self.columns, TemporaryProjection::Point));
+            (self.function.clone(), None, limit)
+        };
+        // This capture retains cumulative native counters from one node.
+        Ok(family::point_sql(&function, meta.probe.oid, user_oid, definitions, &fields, limit))
     }
 }
 struct Metric {
@@ -113,9 +95,11 @@ fn metrics(layout: &Layout, meta: &Metadata) -> Vec<Metric> {
             integer: false,
         },
     ];
-    let instruments =
-        crate::statement_metrics::Instruments { storage: meta.probe.metrics, rpc: meta.probe.rpc_metrics };
-    for metric in crate::statement_metrics::METRICS {
+    let instruments = culprit_yugabyte_knowledge::statement_metrics::Instruments {
+        storage: meta.probe.metrics,
+        rpc: meta.probe.rpc_metrics,
+    };
+    for metric in culprit_yugabyte_knowledge::statement_metrics::METRICS {
         if metric.enabled(instruments) && layout.columns.contains(metric.column) {
             let column = metric.column;
             metrics.push(Metric {
@@ -128,32 +112,6 @@ fn metrics(layout: &Layout, meta: &Metadata) -> Vec<Metric> {
     }
     metrics
 }
-fn identity(row: &Row, meta: &Metadata) -> Result<NativeQueryIdentity> {
-    qualified_identity(&culprit_yugabyte_knowledge::family::statements::identity(row)?, meta)
-}
-
-fn qualified_identity(
-    native: &culprit_yugabyte_knowledge::family::statements::StatementIdentity,
-    meta: &Metadata,
-) -> Result<NativeQueryIdentity> {
-    if native.database_oid != meta.probe.oid {
-        return Err(invalid());
-    }
-    let query_id = native.query_id.to_string();
-    let mut qualifiers = BTreeMap::from([
-        ("database_oid".into(), native.database_oid.to_string()),
-        ("node".into(), meta.node.clone()),
-        ("userid".into(), native.user_oid.to_string()),
-    ]);
-    if let Some(top_level) = native.top_level {
-        qualifiers.insert("toplevel".into(), top_level.to_string());
-    }
-    let identity = NativeQueryIdentity { query_id, qualifiers };
-    if culprit_core::native_spec(crate::native_owner()).statement_counter_member(&identity).is_none() {
-        return Err(invalid());
-    }
-    Ok(identity)
-}
 pub(crate) fn counters(row: &Row, layout: &Layout, meta: &Metadata) -> Result<StatementCounterSample> {
     let mut totals = metrics(layout, meta)
         .into_iter()
@@ -162,17 +120,21 @@ pub(crate) fn counters(row: &Row, layout: &Layout, meta: &Metadata) -> Result<St
                 key: spec.key,
                 unit: spec.unit,
                 total: if spec.integer {
-                    MeasurementValue::Integer(integer(row, spec.column)?.to_string())
+                    MeasurementValue::Integer(family::integer(row, spec.column)?.ok_or_else(invalid)?.into())
                 } else {
-                    MeasurementValue::Real(number(row, spec.column)?)
+                    MeasurementValue::Real(family::nonnegative(row, spec.column)?.ok_or_else(invalid)?)
                 },
             })
         })
         .collect::<Result<Vec<_>>>()?;
     totals.extend(temporary::counters(row)?);
     let sample = StatementCounterSample {
-        member: Some(culprit_core::engines::ysql_node_member(&meta.node).ok_or_else(invalid)?),
-        identity: identity(row, meta)?,
+        member: Some(culprit_yugabyte_knowledge::statements::node_member(&meta.node).ok_or_else(invalid)?),
+        identity: culprit_yugabyte_knowledge::statements::local_identity(
+            family::identity(row)?,
+            meta.probe.oid,
+            &meta.node,
+        )?,
         scope: MeasurementScope::Node,
         observed_at: text(row, "observed_at")?,
         reset: ResetMarker::Unknown,
@@ -188,38 +150,8 @@ pub(crate) fn definition(
     sql_bytes: usize,
     grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<QueryDefinition> {
-    let statement = culprit_yugabyte_knowledge::family::statements::identity(row)?;
-    let identity = qualified_identity(&statement, meta)?;
-    let native = culprit_yugabyte_knowledge::family::statements::definition(row, statement, "sql")?;
-    let sql = native.text;
-    let (origin, monitoring_template_id) = sql
-        .as_deref()
-        .map_or((StatementOrigin::Unknown, None), |text| StatementOrigin::from_sql_for_grammar(text, grammar));
-    let source_text_bytes = native.text_bytes.map(String::from);
-    let payload = match sql {
-        Some(sql) if sql.len() <= sql_bytes => DefinitionPayload::sql_with_grammar(&sql, grammar),
-        Some(_) => return Err(invalid()),
-        None => DefinitionPayload::Unavailable {
-            reason: if source_text_bytes
-                .as_deref()
-                .and_then(|value| value.parse::<usize>().ok())
-                .is_some_and(|bytes| bytes > sql_bytes)
-            {
-                PayloadUnavailable::Oversized
-            } else {
-                PayloadUnavailable::Missing
-            },
-        },
-    };
-    Ok(QueryDefinition {
-        variant_family: None,
-        id: identity.definition_id(source)?,
-        identity,
-        origin,
-        monitoring_template_id,
-        context: BTreeMap::new(),
-        context_available: false,
-        source_text_bytes,
-        sql: payload,
-    })
+    let statement = family::identity(row)?;
+    let identity = culprit_yugabyte_knowledge::statements::local_identity(statement, meta.probe.oid, &meta.node)?;
+    let native = family::definition(row, statement, family::DefinitionColumn::Sql.alias())?;
+    QueryDefinition::from_family_statement(identity, native, source, sql_bytes, grammar)
 }

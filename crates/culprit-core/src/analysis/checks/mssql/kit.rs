@@ -7,7 +7,6 @@ use culprit_check_kit::evidence::Requirement;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict, Words,
 };
-use culprit_model::t;
 use culprit_model::{
     Capability, CheckId, EngineId, EngineRefusal, Metric, MetricKey, Result, Unit,
     finding::{Category, Confidence, FindingFacts, Subject, SubjectKind},
@@ -202,37 +201,7 @@ pub(super) fn legacy<C>(declaration: &CheckDecl, decision: Decision<C>, verdict:
     out
 }
 
-// Keep only the measured counter span and the admitted label for wording.
-pub(super) fn uptime(engine: &str, hours: Option<f64>, opening: bool) -> String {
-    match (hours, opening) {
-        (Some(h), opening) if h >= 47.0 => {
-            let n = (h / 24.0).round();
-            if opening {
-                t!("common.since_started.days_opening", engine = engine, n = n, days = format!("{n}"))
-            } else {
-                t!("common.since_started.days", engine = engine, n = n, days = format!("{n}"))
-            }
-        }
-        (Some(h), opening) if h >= 1.5 => {
-            let n = h.round();
-            if opening {
-                t!("common.since_started.hours_opening", engine = engine, n = n, hours = format!("{n}"))
-            } else {
-                t!("common.since_started.hours", engine = engine, n = n, hours = format!("{n}"))
-            }
-        }
-        (Some(h), opening) => {
-            let n = (h * 60.0).round().max(1.0);
-            if opening {
-                t!("common.since_started.minutes_opening", engine = engine, n = n, minutes = format!("{n}"))
-            } else {
-                t!("common.since_started.minutes", engine = engine, n = n, minutes = format!("{n}"))
-            }
-        }
-        (None, false) => t!("common.since_started.unknown", engine = engine),
-        (None, true) => t!("common.since_started.unknown_opening", engine = engine),
-    }
-}
+pub(super) use culprit_mssql::pressure_checks::uptime;
 
 macro_rules! native_diagnosis {
     (

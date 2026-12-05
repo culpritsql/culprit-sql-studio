@@ -4,38 +4,7 @@
 use super::*;
 use culprit_core::StatementTemporaryWork;
 
-const READ_BLOCKS: &str = "temp_blks_read";
-const WRITTEN_BLOCKS: &str = "temp_blks_written";
-const READ_TIME: &str = "temp_blk_read_time";
-const WRITE_TIME: &str = "temp_blk_write_time";
-const BLOCK_BYTES: &str = "temp_block_bytes";
-
-#[derive(Clone, Copy)]
-pub(crate) enum Projection {
-    Point,
-    SingleIdentityGroup,
-}
-
-pub(crate) fn projection(columns: &BTreeSet<String>, projection: Projection) -> String {
-    let mut fields = [READ_BLOCKS, WRITTEN_BLOCKS, READ_TIME, WRITE_TIME]
-        .into_iter()
-        .map(|column| {
-            if !columns.contains(column) {
-                return format!("NULL::text AS {column}");
-            }
-            match projection {
-                Projection::Point => format!("s.{column}::text AS {column}"),
-                // Existing scan query-id groups can combine users or top-level contexts. Preserve only a
-                // single original native row; do not assign pooled work to a representative statement.
-                Projection::SingleIdentityGroup => {
-                    format!("CASE WHEN count(*)=1 THEN min({column})::text END AS {column}")
-                }
-            }
-        })
-        .collect::<Vec<_>>();
-    fields.push(format!("pg_catalog.current_setting('block_size',true)::text AS {BLOCK_BYTES}"));
-    fields.join(",")
-}
+use culprit_yugabyte_knowledge::statements::{BLOCK_BYTES, READ_BLOCKS, READ_TIME, WRITE_TIME, WRITTEN_BLOCKS};
 
 fn read_work(row: &Row) -> Result<StatementTemporaryWork> {
     let block_bytes = row

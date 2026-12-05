@@ -171,7 +171,7 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
 
     snapshot.sources.retain(|source| source.source != crate::source_id::MULTIXACTS);
     snapshot.sources.push(crate::SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::MULTIXACTS).unwrap(),
+        source: culprit_model::SourceId::parse(crate::source_id::MULTIXACTS).expect("a valid source identifier"),
         state: crate::SourceState::Unavailable,
         reason: None,
     });

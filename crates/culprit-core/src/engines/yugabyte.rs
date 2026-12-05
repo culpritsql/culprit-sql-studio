@@ -7,7 +7,7 @@ pub use portable::session_target;
 
 pub(super) struct Yugabyte;
 
-pub use culprit_yugabyte_knowledge::retry_check::node_member;
+pub use culprit_yugabyte_knowledge::statements::node_member;
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TABLES,
@@ -29,6 +29,13 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Yugabyte {
+    fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+        culprit_checks::replica_lag::NativeAdvice {
+            inspect_slot: Some(culprit_postgres_family_knowledge::replica_view::slot_inspection_sql),
+            ..Default::default()
+        }
+    }
+
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(catalogs::PgFamilyCatalog::yugabyte())
     }
@@ -73,7 +80,7 @@ impl NativeEngineSpec for Yugabyte {
     }
 
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
-        super::postgres::postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
+        culprit_yugabyte_knowledge::family::activity::wait_class(self.native_wait_mechanism(native_type), native_type)
     }
 
     fn shares_cluster_catalog_across_nodes(&self) -> bool {
@@ -84,7 +91,7 @@ impl NativeEngineSpec for Yugabyte {
         &self,
         identity: &crate::telemetry::NativeQueryIdentity,
     ) -> Option<crate::telemetry::SharedResourceIdentity> {
-        culprit_yugabyte_knowledge::retry_check::statement_counter_member(identity)
+        culprit_yugabyte_knowledge::statements::counter_member(identity)
     }
 
     fn statement_retries(
@@ -94,7 +101,7 @@ impl NativeEngineSpec for Yugabyte {
     ) -> Option<crate::statement_work_report::StatementRetryCounts> {
         use crate::telemetry::{RuntimeMetricKey, RuntimeMetricUnit};
         if !sample.is_valid()
-            || source != "ysql-node-pg-stat-statements"
+            || source != culprit_yugabyte_knowledge::statements::SOURCE
             || sample.scope != crate::MeasurementScope::Node
             || sample.member.as_ref()? != &self.statement_counter_member(&sample.identity)?
         {
