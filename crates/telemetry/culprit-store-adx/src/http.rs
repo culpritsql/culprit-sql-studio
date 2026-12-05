@@ -213,22 +213,12 @@ pub(crate) fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> Fa
 }
 pub(crate) fn agent(origin: &str) -> &'static ureq::Agent {
     static CLOUD: OnceLock<ureq::Agent> = OnceLock::new();
-    #[cfg(test)]
     static LOOPBACK: OnceLock<ureq::Agent> = OnceLock::new();
-    #[cfg(test)]
-    let secure = !origin.starts_with("http://127.0.0.1:");
-    #[cfg(not(test))]
-    let secure = {
-        let _ = origin;
-        true
-    };
-    #[cfg(test)]
-    let cell = if secure { &CLOUD } else { &LOOPBACK };
-    #[cfg(not(test))]
-    let cell = &CLOUD;
+    let loopback_fixture = cfg!(any(test, feature = "conformance-tests")) && origin.starts_with("http://127.0.0.1:");
+    let cell = if loopback_fixture { &LOOPBACK } else { &CLOUD };
     cell.get_or_init(|| {
         ureq::Agent::config_builder()
-            .https_only(secure)
+            .https_only(!loopback_fixture)
             .proxy(None)
             .max_redirects(0)
             .http_status_as_error(false)

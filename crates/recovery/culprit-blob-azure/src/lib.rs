@@ -212,7 +212,7 @@ fn agent(secure: bool) -> &'static ureq::Agent {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "write"))]
 #[path = "../../../../tests/support/http.rs"]
 mod http_fixture;
 

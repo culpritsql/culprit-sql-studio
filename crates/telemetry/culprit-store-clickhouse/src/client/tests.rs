@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "write")]
+use crate::ingestion::{ClickHouseIngestor, IngestionTransport, WritePolicy};
 use serde_json::json;
 use std::{io::Write, net::TcpListener};
 fn config(endpoint: String) -> ClickHouseConfig {

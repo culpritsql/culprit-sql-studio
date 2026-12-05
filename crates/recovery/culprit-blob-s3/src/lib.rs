@@ -272,7 +272,7 @@ fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "write"))]
 #[path = "../../../../tests/support/http.rs"]
 mod http_fixture;
 

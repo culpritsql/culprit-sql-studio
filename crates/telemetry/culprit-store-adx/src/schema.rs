@@ -1,10 +1,12 @@
 //! One declaration drives typed projection, deployment mappings and exact verification columns.
 use super::projection;
-use super::projection::{KustoType, ScalarType};
+#[cfg(feature = "write")]
+use super::projection::KustoType;
+use super::projection::ScalarType;
 use super::response::Column;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::Value;
-#[cfg(any(test, feature = "write"))]
+#[cfg(feature = "write")]
 use serde_json::json;
 use std::collections::BTreeSet;
 
