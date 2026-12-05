@@ -26,15 +26,7 @@ export type FindingFacts = {
 /**
  * An exact original cached grant entry, independent of workload query references or current ownership.
  */
-statement_grant?: StatementGrantReference, 
-/**
- * The cleanup holder's native identity, independent of the database display subject.
- */
-cleanup_holder?: string, 
-/**
- * The native cleanup horizon selected by the diagnosis; data and catalog holds are independent.
- */
-cleanup_horizon?: CleanupHorizon, cleanup_retention_key?: string, cleanup_visibility_complete?: boolean, cleanup_tied_holders?: number, plan_baseline?: PlanBaseline, 
+statement_grant?: StatementGrantReference, plan_baseline?: PlanBaseline, 
 /**
  * Advice intent selected with the evidence, independent of translated prose or SQL comments.
  */
@@ -63,6 +55,14 @@ runtime_variation?: FindingRuntimeVariation, bloat: FindingBloat | null, log_wri
  * The files a storage finding is about, including each constituent of a merged log.
  */
 storage_files?: Array<FileReference>, 
+/**
+ * The cleanup holder's native identity, independent of the database display subject.
+ */
+cleanup_holder?: string, 
+/**
+ * The native cleanup horizon selected by the diagnosis; data and catalog holds are independent.
+ */
+cleanup_horizon?: CleanupHorizon, cleanup_retention_key?: string, cleanup_visibility_complete?: boolean, cleanup_tied_holders?: number, 
 /**
  * Its first verify step says there is nothing to check for now, and why: refine keeps a check's own such step,
  * and the brief adds no step of its own to it.
