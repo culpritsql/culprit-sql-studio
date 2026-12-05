@@ -236,9 +236,8 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         ]);
     } else if owner == engine_ids::MYSQL {
         result.extend([
-            Box::new(mysql::cluster_health::ClusterHealthDiagnosis::from_snapshot(snapshot, access)?)
+            Box::new(mysql::missing_histogram::MissingHistogramDiagnosis::from_snapshot(snapshot, access, plans)?)
                 as Box<dyn Check + 'a>,
-            Box::new(mysql::missing_histogram::MissingHistogramDiagnosis::from_snapshot(snapshot, access, plans)?),
             Box::new(mysql::row_lock_waits::RowLockWaitsDiagnosis::from_snapshot(snapshot, access)?),
         ]);
     }

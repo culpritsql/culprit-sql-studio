@@ -3,13 +3,17 @@
 
 use std::collections::BTreeMap;
 
-use culprit_check_kit::{Finding, Words};
+use culprit_check_kit::{
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Finding, Scan, Tense, Verdict, Wording,
+    Words,
+    evidence::{RateBasis, Requirement},
+};
 
 use culprit_model::{
     CheckId, FindingId, Fix, HistogramStrategy, Metric, Result, ServerInfo, SettingChange, Severity, Unit,
     catalog::{IndexStat, TableStat},
     catalog_key,
-    finding::{Actionability, Category, Confidence, Impact, QueryRef, Subject, SubjectKind},
+    finding::{Actionability, Category, Confidence, DashboardSignalSlot, Impact, QueryRef, Subject, SubjectKind},
     format,
     i18n::Message,
     t,
@@ -503,25 +507,24 @@ fn restart_change(wording: &ConfigWording<'_>, changes: &[(&str, &str)]) -> Sett
     }
 }
 
-pub struct ClusterReading<'s> {
+#[derive(Clone, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct ClusterReading {
     pub ready: Option<bool>,
     pub connected: Option<bool>,
     pub primary_component: Option<bool>,
-    pub local_state: Option<&'s str>,
+    pub local_state: Option<String>,
     pub flow_control_paused: Option<f64>,
 }
 
-pub struct ClusterNode<'s> {
-    health: ClusterReading<'s>,
+pub struct ClusterNode {
+    health: ClusterReading,
     unavailable: bool,
     paused: Option<f64>,
 }
-impl ClusterNode<'_> {
-    pub fn paused(&self) -> Option<f64> {
-        self.paused
-    }
 
-    pub fn verdict(&self) -> (Severity, Actionability) {
+impl ClusterNode {
+    fn verdict(&self) -> (Severity, Actionability) {
         if self.unavailable {
             (Severity::Medium, Actionability::NeedsAttention)
         } else {
@@ -530,41 +533,99 @@ impl ClusterNode<'_> {
     }
 }
 
-pub fn decide_cluster_health(health: &GaleraRow) -> Option<ClusterNode<'_>> {
-    decide_cluster_reading(ClusterReading {
-        ready: health.ready,
-        connected: health.connected,
-        primary_component: health.primary_component,
-        local_state: health.local_state.as_deref(),
-        flow_control_paused: health.flow_control_paused,
-    })
+impl From<&GaleraRow> for ClusterReading {
+    fn from(health: &GaleraRow) -> Self {
+        Self {
+            ready: health.ready,
+            connected: health.connected,
+            primary_component: health.primary_component,
+            local_state: health.local_state.clone(),
+            flow_control_paused: health.flow_control_paused,
+        }
+    }
 }
 
-pub fn decide_cluster_reading(health: ClusterReading<'_>) -> Option<ClusterNode<'_>> {
+fn decide_cluster_reading(health: ClusterReading) -> Option<ClusterNode> {
     let unavailable =
         health.ready == Some(false) || health.connected == Some(false) || health.primary_component == Some(false);
     let paused = health.flow_control_paused.filter(|ratio| ratio.is_finite() && (0.0..=1.0).contains(ratio));
     (unavailable || paused.is_some_and(|ratio| ratio >= 0.1)).then_some(ClusterNode { health, unavailable, paused })
 }
 
-pub fn word_cluster_health(database: &str, node: ClusterNode<'_>) -> Result<Finding> {
-    let words = cluster_health_words(&node);
-    let mut f = finding("cluster-health", database, Category::Configuration, subject(SubjectKind::Database, database))?;
-    f.title = words.title;
-    f.summary = words.summary;
-    (f.severity, f.actionability) = node.verdict();
-    f.confidence = Confidence::High;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(words.impact_label);
-    if let Some(p) = node.paused {
-        f.metrics.push(Metric::said(catalog_key!("check.cluster_health.metric.paused"), p, Unit::Ratio));
-    }
-    f.fix = words.fix;
-    f.verify = words.verify;
-    Ok(f)
+pub struct ClusterHealthDiagnosis {
+    declaration: CheckDecl,
+    health: Contributed<Option<ClusterReading>>,
 }
 
-pub fn cluster_health_words(node: &ClusterNode<'_>) -> Words {
+impl ClusterHealthDiagnosis {
+    pub fn bind(health: Contributed<Option<ClusterReading>>) -> Self {
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("cluster-health").expect("declared check ID"), Category::Configuration);
+        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+        declaration.requires = &[Requirement::Source(crate::reads::sources::CLUSTER_HEALTH.name)];
+        declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
+        Self { declaration, health }
+    }
+}
+
+impl Diagnosis for ClusterHealthDiagnosis {
+    type Case<'s> = ClusterNode;
+
+    fn declaration(&self) -> &CheckDecl {
+        &self.declaration
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let health = scan.contribution(&self.health)?.clone();
+        let database = &scan.server().database;
+        Ok(health
+            .and_then(decide_cluster_reading)
+            .map(|node| Decision {
+                subject_key: database.clone(),
+                subject: subject(SubjectKind::Database, database),
+                evidence: Evidence {
+                    metrics: node
+                        .paused
+                        .into_iter()
+                        .map(|paused| {
+                            culprit_check_kit::workload_finding::number(
+                                catalog_key!("check.cluster_health.metric.paused"),
+                                paused,
+                                Unit::Ratio,
+                            )
+                        })
+                        .collect(),
+                    ..Evidence::default()
+                },
+                facts: Default::default(),
+                rate_basis: RateBasis::ObservedTotal,
+                tense: Tense::Current,
+                case: node,
+            })
+            .into_iter()
+            .collect())
+    }
+
+    fn verdict(&self, case: &ClusterNode) -> Verdict {
+        let (severity, actionability) = case.verdict();
+        Verdict { severity, actionability, confidence: Confidence::High, category: Category::Configuration }
+    }
+
+    fn word(&self, _: &Wording<'_>, case: &ClusterNode) -> Words {
+        cluster_health_words(case)
+    }
+}
+
+culprit_check_kit::diagnose!(ClusterHealthDiagnosis);
+
+#[cfg(test)]
+pub(crate) fn cluster_check_words(row: &GaleraRow) -> Option<(Words, Severity, Actionability)> {
+    let node = decide_cluster_reading(row.into())?;
+    let (severity, actionability) = node.verdict();
+    Some((cluster_health_words(&node), severity, actionability))
+}
+
+fn cluster_health_words(node: &ClusterNode) -> Words {
     let c = &node.health;
     Words {
         title: if node.unavailable {
@@ -579,7 +640,7 @@ pub fn cluster_health_words(node: &ClusterNode<'_>) -> Words {
                 connected = flag(c.connected),
                 primary = flag(c.primary_component)
             ),
-            match c.local_state {
+            match c.local_state.as_deref() {
                 Some(state) => t!("check.cluster_health.summary.local_state", state = state),
                 None => t!("check.cluster_health.summary.local_state_unknown"),
             },
