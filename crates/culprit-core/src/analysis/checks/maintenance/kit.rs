@@ -1,7 +1,7 @@
 //! The upper registry calls the same Kit diagnosis as a portable consumer.
 
 use culprit_check_kit::{CheckDecl, MetricEvidence, MetricValue, Scan};
-use culprit_model::{Engine, MetricKey, Result, SnapshotBase, Unit};
+use culprit_model::{MetricKey, Result, SnapshotBase, Unit};
 
 /// Evidence projected by the owner from this exact admitted acquisition.
 pub(crate) struct Bound<'a, T> {
@@ -36,11 +36,6 @@ pub(crate) fn legacy_info(
 ) -> crate::CheckInfo {
     let engines = engines.roster().engines();
     declaration.info(engines, title, description)
-}
-
-pub(crate) fn product_label(engine: Engine, server: &culprit_model::ServerInfo) -> &'static str {
-    let profile = engine.spec();
-    profile.product(&server.product).map_or_else(|| profile.label(), |product| product.label)
 }
 
 /// Keep the old registry and assessment contract while the upper pipeline also runs legacy checks.

@@ -56,9 +56,9 @@ impl CounterPeriod {
     }
 }
 
-pub(crate) use culprit_checks::indexes::wording::BetweenScans;
-
-pub(crate) fn between_scans(snapshot: &Snapshot) -> BetweenScans {
+#[cfg(test)]
+pub(crate) fn between_scans(snapshot: &Snapshot) -> culprit_checks::indexes::wording::BetweenScans {
+    use culprit_checks::indexes::wording::BetweenScans;
     BetweenScans::new(snapshot.workload.as_ref().filter(|w| !w.is_windowed()).map(|w| w.source_message()))
 }
 

@@ -405,20 +405,8 @@ pub(crate) fn too_new(snapshot: &Snapshot, i: &IndexStat) -> bool {
     index_age_days(snapshot, i).is_some_and(|d| d < MIN_INDEX_DAYS)
 }
 
-pub(crate) fn definitions(list: &[&IndexStat]) -> Option<String> {
-    let defs: Vec<String> = list.iter().filter_map(|i| i.definition.clone()).collect();
-    (!defs.is_empty()).then(|| defs.join(";\n") + ";")
-}
-
 pub(crate) fn same_keys(a: &IndexStat, b: &IndexStat) -> bool {
     diagnosis::search_index(a).same_keys(&diagnosis::search_index(b))
-}
-
-/// Whether the first `n` keys of `a` and `b` use the same operator class and collation. On the same column,
-/// `text_pattern_ops` (or `COLLATE "C"`) serves `LIKE 'abc%'` and the default serves ORDER BY and range reads: two
-/// indexes that differ there serve different queries, and neither duplicates the other.
-pub(crate) fn same_opclasses(a: &IndexStat, b: &IndexStat, n: usize) -> bool {
-    diagnosis::search_index(a).same_opclasses(&diagnosis::search_index(b), n)
 }
 
 /// Whether the index is a partition's copy of a partitioned index (PostgreSQL). Every partition gets one, and a cold

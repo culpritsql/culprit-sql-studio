@@ -1,6 +1,5 @@
 use super::*;
 use culprit_core::evidence::test_support::{CdcCase, cdc_evidence};
-use culprit_core::telemetry::NativeReadContext;
 use culprit_core::{CdcReport, ChangeCaptureEntry, ChangeFeedReport, Report, SourceState};
 
 fn scan() -> Report {

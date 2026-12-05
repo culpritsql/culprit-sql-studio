@@ -3,7 +3,7 @@ use culprit_core::engine_ids;
 use culprit_core::evidence::test_support::compilation_interval_evidence;
 use culprit_core::{
     BaselinePurpose, CompilationComparisonIssue, Roster, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
-    telemetry::{CompilationSnapshot, NativeIdentity, NativeReadContext, TelemetryRecord},
+    telemetry::{CompilationSnapshot, NativeIdentity, TelemetryRecord},
 };
 
 fn snapshot(point: usize) -> Snapshot {

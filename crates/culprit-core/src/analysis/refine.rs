@@ -121,7 +121,7 @@ fn table_leaf(name: &str) -> String {
 /// A query that stopped running long before the window ended was most likely changed or fixed by a deploy. Its history still
 /// dominates a multi-day window, so without this the top of the list would be yesterday's problem. "Long" is relative to how
 /// often the query ran ([`query_quiet`]: silence of 20 typical intervals, so a daily job is not mistaken for a fixed one),
-/// and "stopped" is said only once that silence covers [`STOPPED_MIN_HOURS`]: a request every two hours, or a batch that
+/// and "stopped" is said only once that silence meets the shared [silence threshold](culprit_check_kit::evidence::silent_long_enough): a request every two hours, or a batch that
 /// ran an hour ago, comes back. Returns how long it has been quiet (seconds) and when it last ran.
 pub(crate) fn query_stopped(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
     let workload = snapshot.workload.as_ref()?;
@@ -135,19 +135,9 @@ pub(crate) fn all_stopped(snapshot: &Snapshot, queries: &[&QueryStat]) -> bool {
     !queries.is_empty() && queries.iter().all(|q| query_stopped(snapshot, q).is_some())
 }
 
-/// Hours of silence before "stopped" is said, of a statement or of the requests a statement made (a missing index):
-/// the same 20 hours a sentence needs to say "a day" ([`culprit_core::PER_DAY_MIN_HOURS`]). Under that, a finding says
-/// how long it has been quiet and stays active.
-pub(crate) const STOPPED_MIN_HOURS: f64 = crate::PER_DAY_MIN_HOURS;
-
-/// Whether a silence of `seconds` before the scan's data ends is long enough to say "stopped" ([`STOPPED_MIN_HOURS`]).
-pub(crate) fn silent_long_enough(seconds: f64) -> bool {
-    seconds >= STOPPED_MIN_HOURS * 3600.0
-}
-
 /// Silence of 20 typical intervals (at least an hour) before the window ends, out of the query's own rhythm (a burst
 /// that began inside the window, a gap it already came back from); how long ([`query_stopped`]) decides what it means.
-/// Under [`STOPPED_MIN_HOURS`], a finding stays active and says how long it has been quiet ([`stopped_running`]).
+/// Below the shared [silence threshold](culprit_check_kit::evidence::silent_long_enough), a finding stays active and says how long it has been quiet ([`stopped_running`]).
 fn query_quiet(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
     const QUIET_INTERVALS: f64 = 20.0;
     const MIN_QUIET_SECONDS: f64 = 3600.0;

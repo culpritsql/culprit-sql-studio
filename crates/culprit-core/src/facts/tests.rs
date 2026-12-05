@@ -158,7 +158,7 @@ fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_hea
             observed_from: "2026-03-01T10:00:00Z".into(),
             observed_until: "2026-03-01T10:00:00Z".into(),
             records: 0,
-            sources: vec![crate::StateSourceCoverage::observed("sqlite-file-metadata".into(), 0, true)],
+            sources: vec![culprit_model::StateSourceCoverage::collected("sqlite-file-metadata".into(), 0)],
         },
         header: None,
         scope: None,
