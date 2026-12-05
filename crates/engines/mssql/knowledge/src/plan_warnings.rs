@@ -10,7 +10,7 @@ use culprit_model::{
     catalog::{StatisticsInfo, TableStat},
     finding::Confidence,
     format, key,
-    plan::{PlanInsight, PlanWarning},
+    plan::{PlanInsight, PlanWarning, PortablePlan},
     t,
 };
 use culprit_mssql_portable::{

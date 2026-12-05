@@ -1,10 +1,15 @@
-use crate::{QueryStat, SnapshotDraft as Snapshot};
-pub(super) use culprit_check_kit::recorded_waits::{LockTotal, RecordedLocks, WaitSource};
+#[cfg(test)]
+use crate::QueryStat;
+use crate::SnapshotDraft as Snapshot;
+pub(super) use culprit_check_kit::recorded_waits::WaitSource;
+#[cfg(test)]
+use culprit_check_kit::recorded_waits::{LockTotal, RecordedLocks};
 
 pub(super) fn wait_source(snapshot: &Snapshot) -> WaitSource {
     WaitSource::from_workload(snapshot.workload.as_ref().and_then(|workload| workload.kind()))
 }
 
+#[cfg(test)]
 pub(super) fn read_locks(snapshot: &Snapshot, query: &QueryStat) -> Option<RecordedLocks> {
     RecordedLocks::from_query(query, snapshot.workload.as_ref().and_then(|workload| workload.kind()))
 }

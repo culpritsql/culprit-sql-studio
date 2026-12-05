@@ -29,7 +29,19 @@ pub trait NativeWarning: EngineOwners<EngineId> + Send + Sync {
 
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct NativeNotice(pub Arc<dyn NativeWarning>);
+pub struct NativeNotice {
+    warning: Arc<dyn NativeWarning>,
+}
+
+impl NativeNotice {
+    pub fn new(warning: Arc<dyn NativeWarning>) -> Self {
+        Self { warning }
+    }
+
+    pub fn warning(&self) -> &dyn NativeWarning {
+        self.warning.as_ref()
+    }
+}
 
 #[derive(Default)]
 pub struct NativeWarnings {

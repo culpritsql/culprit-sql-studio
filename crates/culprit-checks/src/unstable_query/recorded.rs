@@ -1,6 +1,9 @@
-use super::super::recorded_waits::{LockTotal, RecordedLocks, WaitSource};
-use crate::{QueryStat, SnapshotDraft as Snapshot, telemetry::WaitClass};
+use culprit_check_kit::recorded_waits::{LockTotal, RecordedLocks, WaitSource};
 use culprit_model::{format, t};
+use culprit_model::{
+    waits::WaitClass,
+    workload::{QueryStat, Workload},
+};
 
 /// Aggregate waits qualify an observation, not which calls were slow or whether their parameters mattered.
 pub(super) enum Recorded {
@@ -22,14 +25,6 @@ enum Meaning {
     Memory,
 }
 impl Meaning {
-    fn class(self) -> WaitClass {
-        match self {
-            Self::Network => WaitClass::Network,
-            Self::Io => WaitClass::Io,
-            Self::Memory => WaitClass::Memory,
-        }
-    }
-
     fn sentence(self) -> String {
         match self {
             Self::Network => t!("check.unstable_query.meaning.network"),
@@ -42,7 +37,7 @@ impl OtherWait {
     fn read(query: &QueryStat) -> Option<Self> {
         // Select the largest observed non-CPU/non-lock class before choosing wording; a smaller readable class
         // cannot replace a larger class this sentence cannot explain.
-        if query.waits.iter().any(|wait| crate::waits::known_category_key(&wait.category).is_none()) {
+        if query.waits.iter().any(|wait| wait.category.is_none()) {
             return None;
         }
         let (class, ms) = WaitClass::ALL
@@ -59,7 +54,7 @@ impl OtherWait {
         let native_name = query
             .waits
             .iter()
-            .filter(|wait| crate::waits::known_category_key(&wait.category) == Some(class.key()))
+            .filter(|wait| wait.category == Some(class))
             .filter_map(|row| row.wait_ms.map(|duration| (row, duration)))
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(row, _)| row)
@@ -67,16 +62,18 @@ impl OtherWait {
         Some(Self { native_name, ms, meaning })
     }
 
-    fn name(&self, profile: &crate::Profile) -> String {
-        self.native_name
-            .clone()
-            .unwrap_or_else(|| crate::waits::category_info_in(self.meaning.class().key(), profile).0)
+    fn name(&self) -> String {
+        self.native_name.clone().unwrap_or_else(|| match self.meaning {
+            Meaning::Network => t!("core.waits.category.network.label"),
+            Meaning::Io => t!("core.waits.category.io.label"),
+            Meaning::Memory => t!("core.waits.category.memory.label"),
+        })
     }
 }
 
 impl Recorded {
-    pub fn read(snapshot: &Snapshot, query: &QueryStat) -> Self {
-        match super::super::recorded_waits::read_locks(snapshot, query) {
+    pub fn read(workload: &Workload, query: &QueryStat) -> Self {
+        match RecordedLocks::from_query(query, workload.kind()) {
             Some(RecordedLocks { source, total: LockTotal::Measured(lock_ms) }) => {
                 Self::Measured { source, lock_ms, other: OtherWait::read(query) }
             }
@@ -94,7 +91,7 @@ impl Recorded {
         }
     }
 
-    pub fn sentence(&self, server_name: &str, profile: &crate::Profile, excess: f64) -> String {
+    pub fn sentence(&self, server_name: &str, excess: f64, source_label: fn(WaitSource, &str) -> String) -> String {
         let values = t!("check.unstable_query.recorded.compare_values");
         let extra = format::duration(excess);
         match self {
@@ -102,7 +99,7 @@ impl Recorded {
             Self::ObservedLocks { source, lock_ms } => [
                 t!(
                     "check.unstable_query.recorded.locks_observed",
-                    source = super::super::recorded_waits::wait_source_label(source, server_name),
+                    source = source_label(*source, server_name),
                     lock = format::duration(*lock_ms),
                     extra = extra
                 ),
@@ -110,7 +107,7 @@ impl Recorded {
             ]
             .join(" "),
             Self::Measured { source, lock_ms, other } => {
-                let source = super::super::recorded_waits::wait_source_label(source, server_name);
+                let source = source_label(*source, server_name);
                 if *lock_ms >= excess * 0.5 {
                     return [
                         t!(
@@ -128,7 +125,7 @@ impl Recorded {
                     (true, Some(wait)) => t!(
                         "check.unstable_query.recorded.no_locks_other",
                         source = source,
-                        wait = wait.name(profile),
+                        wait = wait.name(),
                         ms = format::duration(wait.ms),
                         meaning = wait.meaning.sentence()
                     ),
@@ -143,7 +140,7 @@ impl Recorded {
                         source = source,
                         lock = format::duration(*lock_ms),
                         extra = extra,
-                        wait = wait.name(profile),
+                        wait = wait.name(),
                         ms = format::duration(wait.ms),
                         meaning = wait.meaning.sentence()
                     ),

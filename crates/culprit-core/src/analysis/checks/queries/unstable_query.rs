@@ -1,16 +1,15 @@
-//! The `unstable-query` check: Queries whose duration swings wildly between runs with the same plan, a sign of parameter sensitivity or blocking.
+//! Bind admitted statement plans and catalog evidence for the run-variation check.
 
 use super::*;
-use crate::ScanSpan;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_model::t;
+use culprit_check_kit::{Contributed, Scan};
+use culprit_checks::unstable_query::{UnstableDiagnosis, WriteReading};
 
-mod recorded;
-use recorded::Recorded;
+const ID: &str = "unstable-query";
 
 pub fn unstable_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse("unstable-query").expect("declared check ID"),
+        id: crate::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.unstable_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),
@@ -20,541 +19,93 @@ pub fn unstable_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 }
 
 check!(
-    UnstableQueryCheck: unstable_query_info, select = roster,
-    decide = unstable_queries_in, policy = plans,
-    render = unstable_query_finding,
-    case<'s> = UnstableQuery<'s>,
+    UnstableQueryCheck: unstable_query_info,
+    kit = run,
     evidence = &[Evidence::Query(QueryMeasure::Variance)],
 );
 
-/// How far a statement's run times spread: the standard deviation over the average, and the slowest run over it.
-pub(super) const UNSTABLE_CV: f64 = 3.0;
-const UNSTABLE_MAX_FACTOR: f64 = 50.0;
-
-/// The slow runs behind a wide spread, when it takes more than one slow run to explain it. One outlier among many fast
-/// runs (a lock wait during a migration, a cold cache after a restart) inflates the standard deviation on its own: the
-/// spread has to stay wide without the slowest run's share of it. Returns the least time the slow runs spent beyond
-/// the average (ms): every slow run is at most the slowest one, so the variance they explain needs at least that much.
-pub(super) fn unstable_excess_ms(q: &QueryStat) -> Option<f64> {
-    let (sd, max, n, mean) = (q.stddev_time_ms?, q.max_time_ms?, q.executions, q.mean_time_ms);
-    if n < 50.0 || mean <= 0.0 || sd / mean < UNSTABLE_CV || max < mean * UNSTABLE_MAX_FACTOR || max < 1000.0 {
-        return None;
-    }
-    let variance = sd * sd;
-    let rest_variance = variance - (max - mean).powi(2) / n;
-    let rest_mean = (mean * n - max) / (n - 1.0);
-    if rest_variance <= 0.0 || rest_mean <= 0.0 || rest_variance.sqrt() / rest_mean < UNSTABLE_CV {
-        return None;
-    }
-    // Σ(x − mean)² over the slow runs ≤ (max − mean)·Σ(x − mean); the fast runs add at most mean² each.
-    let excess = ((variance - mean * mean).max(0.0) * n / (max - mean)).min(q.total_time_ms);
-    // Each slow run is at most the slowest, so it took at least excess / (max − mean) of them: two runs that hit one
-    // blocking incident aren't a statement whose runs swing, however wide they make the spread.
-    (excess > 0.0 && excess / (max - mean) >= crate::analysis::queries::MIN_TAIL_RUNS).then_some(excess)
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBase) -> UnstableDiagnosis {
+    let snapshot = source.wire();
+    let access = crate::EngineAccess::admitted(source.engine());
+    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
+    let readings = crate::analysis::portable::application_query_positions(source)
+        .into_iter()
+        .map(|position| (position, write_reading(snapshot, &snapshot.queries()[position], access, plans)))
+        .collect();
+    UnstableDiagnosis::bind(
+        culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
+        query_handle_of,
+        log_lock_waits,
+        super::recorded_waits::wait_source_label,
+        crate::native_spec(source.engine()).local_wait_words(),
+    )
 }
 
-/// A statement whose run times swing on one plan, and what its numbers establish about why.
-pub struct UnstableQuery<'s> {
-    access: crate::EngineAccess,
-    query: &'s QueryStat,
-    impact: QueryImpact,
-    stddev: f64,
-    max: f64,
-    /// The slow runs' time beyond the average (ms), at least.
-    excess: f64,
-    /// That as a share of the workload, and a day where the window says so.
-    slow_share: f64,
-    time_ms_per_day: Option<f64>,
-    severity: Severity,
-    /// It stopped running: told in the past.
-    stopped: bool,
-    /// What Culprit's scans measured of it, where they did.
-    scans: Option<ScanSpan>,
-    /// A statement that writes the values it is given: what its runs can have waited for.
-    waited: Option<WriteWaits<'s>>,
-    /// What the engine recorded of its waits.
-    recorded: Recorded,
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
-/// The unstable-query findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
-    {
-        let snapshot: &crate::SnapshotDraft = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &UnstableQueryCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
+    crate::analysis::checks::test_kit_run(&UnstableQueryCheck, snapshot)
 }
 
-fn unstable_queries_in<'s>(
-    snapshot: &'s Snapshot,
-    engine: crate::EngineAccess,
+fn write_reading(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    access: crate::EngineAccess,
     plans: crate::CheckPlans<'_>,
-) -> Vec<UnstableQuery<'s>> {
-    let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
-    app_queries_in(snapshot, engine)
-        .filter_map(|q| {
-            if q.workload_plans().len() > 1 {
-                return None;
-            }
-            let (stddev, max) = (q.stddev_time_ms?, q.max_time_ms?);
-            let excess = unstable_excess_ms(q)?;
-            let impact = query_impact(snapshot, &[q])?;
-            let slow_share = workload.share_of(excess, q);
-            if impact.share < 0.01 || slow_share < 0.005 {
-                return None;
-            }
-            // A visible values-only write narrows the diagnostic possibilities. Waits, triggers and constraints
-            // can do work absent from this plan, so it does not prove that every slow run was waiting.
-            let plan = check_query_plan(q, Some(plans)).map(|input| input.wire());
-            let waited = plan
-                .filter(|plan| engine.profile().abilities().sessions && writes_without_reading(plan))
-                .map(|plan| WriteWaits::read(snapshot, q, excess, engine, plan, plans));
-            Some(UnstableQuery {
-                access: engine,
-                query: q,
-                impact,
-                stddev,
-                max,
-                excess,
-                slow_share,
-                // What the slow runs cost, not the whole statement's time: the share and the time a day shown beside
-                // the finding (its row, the dashboard, the digest, an agent's view) are what its label says, and so are
-                // the grade and the rank. The statement's own share is on the statement (a brief's "Queries
-                // involved").
-                time_ms_per_day: workload.per_day_measured(excess).filter(|_| workload.runs_per_day_of(q).is_some()),
-                severity: severity_for_time_of(snapshot, &[q], excess, slow_share),
-                stopped: crate::analysis::all_stopped(snapshot, &[q]),
-                scans: workload.scans_of(q),
-                waited,
-                // Aggregate waits retain observed candidates without assigning them to particular slow calls.
-                recorded: Recorded::read(snapshot, q),
-            })
-        })
-        .collect()
-}
-
-fn unstable_query_finding(snapshot: &Snapshot, case: UnstableQuery<'_>) -> Finding {
-    let q = case.query;
-    let profile = case.access.profile();
-    let workload = snapshot.workload.as_ref().expect("the check needs a workload");
-    let mut f = finding("unstable-query", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));
-    apply_impact(snapshot, &mut f, &case.impact);
-    f.impact.db_time_share = Some(case.slow_share);
-    f.impact.time_ms_per_day = case.time_ms_per_day;
-    f.severity = case.severity;
-    f.impact.score = score_for_share(case.slow_share);
-    f.impact.set_label(if slow_log_only(snapshot) {
-        t!("check.unstable_query.impact.logged", share = format::percent(case.slow_share))
-    } else {
-        t!("check.unstable_query.impact", share = format::percent(case.slow_share))
-    });
-    f.confidence = Confidence::Medium;
-    // A statement that stopped running is told in the past. Its average as every surface states it (over Culprit's
-    // scans where they measured it); the spread below is the source's own, over its totals.
-    let tense = if case.stopped { "past" } else { "present" };
-    f.title = t!(
-        "check.unstable_query.title",
-        query = capitalize(&query_handle(q)),
-        tense = tense,
-        mean = format::duration(workload.statement_mean_ms(q)),
-        max = format::duration(case.max)
-    );
-    // One plan in Query Store backs "same plan"; elsewhere the engine keeps no plan identity per run.
-    let same = if q.workload_plans().len() == 1 { "plan" } else { "statement" };
-    let excess = format::duration(case.excess);
-    // The spread is the source's, over its totals: where the title's average (Culprit's scans') is twice or half
-    // theirs, the one the slow runs are measured against is named; the excess is the totals' otherwise.
-    let spread = match (case.scans.filter(|s| s.mean_differs(q)), crate::analysis::support::totals_basis(snapshot, q)) {
-        (Some(s), _) => t!(
-            "check.unstable_query.summary.spread_scans",
-            same = same,
-            excess = excess,
-            mean = format::duration(q.mean_time_ms),
-            window = workload.window_phrase(),
-            scans_mean = format::duration(s.mean_ms().unwrap_or(q.mean_time_ms)),
-            scans = s.phrase()
-        ),
-        (None, Some(basis)) => {
-            t!("check.unstable_query.summary.spread_basis", same = same, excess = excess, basis = basis)
-        }
-        (None, None) => t!("check.unstable_query.summary.spread", same = same, excess = excess),
-    };
-    let why = if let Some(w) = &case.waited {
-        w.summary(profile)
-    } else if profile.abilities().sessions {
-        case.recorded.sentence(
-            case.access.profile().server_policy(&snapshot.server).name(),
-            case.access.profile(),
-            case.excess,
-        )
-    } else {
-        // SQLite: no server to record waits; a run that waits is waiting for the file's write lock.
-        t!("check.unstable_query.summary.sqlite")
-    };
-    f.summary = [spread, why].join(" ");
-    f.queries = query_refs(&[q]);
-    // As the title states it, named over Culprit's scans where they measured it; where those measured one twice or half
-    // the spread's own (since the totals began), that one beside it.
-    match case.scans {
-        Some(s) => {
-            f.metrics.push(Metric::said(
-                crate::key!("check.unstable_query.metric.average_scans"),
-                workload.statement_mean_ms(q),
-                Unit::Ms,
-            ));
-            if s.mean_differs(q) {
-                f.metrics.push(Metric::new(
-                    t!("check.unstable_query.metric.average_over", window = workload.window_phrase()),
-                    q.mean_time_ms,
-                    Unit::Ms,
-                ));
-            }
-        }
-        None => f.metrics.push(Metric::said(
-            crate::key!("check.unstable_query.metric.average"),
-            workload.statement_mean_ms(q),
-            Unit::Ms,
-        )),
+) -> Option<WriteReading> {
+    let plan = check_query_plan(query, Some(plans)).map(|input| input.wire())?;
+    if !access.profile().abilities().sessions || !writes_without_reading(plan) {
+        return None;
     }
-    f.metrics.push(Metric::said(crate::key!("check.unstable_query.metric.slowest"), case.max, Unit::Ms));
-    f.metrics.push(Metric::said(crate::key!("check.unstable_query.metric.stddev"), case.stddev, Unit::Ms));
-    // A part of its time the source keeps only in its totals: over those, where the average beside it is the scans'.
-    let extra = match crate::analysis::support::totals_basis(snapshot, q) {
-        Some(basis) => t!("check.unstable_query.metric.extra_over", basis = basis),
-        None => t!("check.unstable_query.metric.extra"),
-    };
-    f.metrics.push(Metric::new(extra, case.excess, Unit::Ms));
-    if let Some(io) = case.waited.as_ref().and_then(|w| w.io_ms) {
-        f.metrics.push(Metric::said(crate::key!("check.unstable_query.metric.io"), io, Unit::Ms));
-    }
-    // Parameter comparisons remain an investigation; aggregate waits do not select a cause.
-    let mut fix = match &case.waited {
-        Some(waited) => waited.fix(snapshot, profile),
-        None => crate::analysis::queries::runtime_variation_fix(),
-    };
-    if case.waited.is_none() && case.recorded.has_positive_locks() {
-        // Aggregate lock totals do not identify the slow calls. Preserve both investigations rather than forcing
-        // the lock-only or parameter-only ladder, and do not generate a guessed owner's command.
-        fix.summary =
-            [t!("check.unstable_query.fix.watch"), t!("check.unstable_query.fix.inspect"), fix.summary].join(" ");
-    }
-    f.fix = Some(fix);
-    f.verify = vec![verify_new_runs(snapshot, profile)];
-    if profile.explain_aggregate_run_variation() {
-        // A plan that reads no table has no values to blame: which ones were slow doesn't matter.
-        let unknown = if case.waited.is_some() { "calls" } else { "values" };
-        let engine = profile.label();
-        f.caveats.push(match q.first_seen.as_deref() {
-            Some(at) => t!(
-                "check.unstable_query.caveat.since",
-                engine = engine,
-                since = crate::analysis::queries::short_when(at),
-                unknown = unknown
-            ),
-            None => t!(
-                "check.unstable_query.caveat.window",
-                engine = engine,
-                window = workload.window_phrase(),
-                unknown = unknown
-            ),
-        });
-    }
-    f
-}
-
-/// A spread must be checked on new runs: cumulative extrema and variance cannot isolate the runs after a fix.
-fn verify_new_runs(snapshot: &Snapshot, profile: &crate::Profile) -> String {
-    let workload = snapshot.workload.as_ref().expect("the check needs a workload");
-    let compare = t!("check.unstable_query.verify.compare");
-    match workload.kind() {
-        Some(crate::WorkloadKind::QueryStore) => [t!("check.unstable_query.verify.query_store"), compare].join(" "),
-        Some(crate::WorkloadKind::PlanCache) => [
-            t!("check.unstable_query.verify.plan_cache"),
-            compare,
-            t!("check.unstable_query.verify.plan_cache_totals", source = workload.source_name()),
-        ]
-        .join(" "),
-        Some(crate::WorkloadKind::SlowLog | crate::WorkloadKind::QueryLog) => {
-            [t!("check.unstable_query.verify.log"), compare].join(" ")
-        }
-        _ => {
-            let log = crate::i18n::t(profile.unstable_query_guidance().verify_log_key, &[]);
-            [
-                t!("check.unstable_query.verify.capture", log = log),
-                compare,
-                t!("check.unstable_query.verify.totals", source = workload.source_name()),
-            ]
-            .join(" ")
-        }
-    }
-}
-
-/// What the runs of a statement that writes the values it is given can have waited for, from the catalog and the
-/// statement's own counters: the rows its foreign keys check, its data-file time, and, once it stopped, what writes
-/// the same table now.
-struct WriteWaits<'a> {
-    /// Its foreign keys, when it inserts: each new row is checked against the referenced row, which is read and
-    /// share-locked.
-    keys: Vec<&'a crate::ForeignKey>,
-    /// The unique index whose columns its column list names (the primary key first): every run looks its key up there
-    /// before it writes, a read its plan doesn't show.
-    key_index: Option<&'a str>,
-    /// Whether another transaction can insert the key it inserts: the table has a unique index whose columns its
-    /// column list names (a key the database generates, an identity or a sequence, never repeats). Unknown is true.
-    same_key: bool,
-    /// The share of its runs that inserted nothing: an insert of one row that skips a key already there (`ON CONFLICT
-    /// DO NOTHING`, `INSERT IGNORE`), counted from the rows it inserted.
-    inserted_nothing: Option<f64>,
-    /// Its data-file reads and writes, when the engine timed them and they are a small part of the slow runs' time.
-    io_ms: Option<f64>,
-    /// The slow runs' extra time (ms), at least.
-    excess: f64,
-    /// The fewest slow runs that add up to it: each is at most the slowest run.
-    fewest_slow: Option<f64>,
-    /// The average run (ms), to tell a slow run from the others.
-    mean_ms: f64,
-    /// It stopped running (see `query_stopped`).
-    stopped: bool,
-    /// Once it stopped: a statement still running that writes the same table the same way, what may have replaced it.
-    successor: Option<&'a QueryStat>,
-}
-
-/// A small recorded I/O total is context, not proof that every historical run was timed.
-const SMALL_RECORDED_IO: f64 = 0.1;
-
-impl<'a> WriteWaits<'a> {
-    fn read(
-        snapshot: &'a Snapshot,
-        q: &QueryStat,
-        excess: f64,
-        access: crate::EngineAccess,
-        plan: &Plan,
-        plans: crate::CheckPlans<'_>,
-    ) -> Self {
-        let table = crate::analysis::support::write_targets_with(q, Some(plan), || access.grammar())
-            .into_iter()
-            .find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));
-        let verb = first_verb(main_statement(&q.text)).map(|(_, v)| v);
-        let keys = match table {
-            Some(t) if verb == Some("insert") => snapshot
-                .foreign_keys
-                .iter()
-                .filter(|k| k.schema.eq_ignore_ascii_case(&t.schema) && k.table.eq_ignore_ascii_case(&t.name))
-                .collect(),
-            _ => Vec::new(),
-        };
-        let (same_key, key_index) = match (table, verb) {
-            // No index listed for it at all is no index read, not a table without keys.
-            (Some(t), Some("insert")) if snapshot.indexes_on(&t.schema, &t.name).next().is_some() => {
-                let key = inserted_unique_key(snapshot, q, t);
-                (key.is_some(), key.map(|i| i.name.as_str()))
-            }
-            _ => (true, None),
-        };
-        // One row a run, skipped when its key is there: the rows it inserted say how many runs wrote nothing.
-        let squeezed = squeeze(&q.text);
-        let skips_existing = (squeezed.contains(" on conflict") && squeezed.contains(" do nothing"))
-            || squeezed.starts_with("insert ignore ");
-        let inserted_nothing = q
-            .rows_handled_per_execution()
-            .filter(|rows| skips_existing && values_rows(main_statement(&q.text)) == Some(1) && *rows < 0.5)
-            .map(|rows| 1.0 - rows);
-        let fewest_slow = q.max_time_ms.map(|max| excess / (max - q.mean_time_ms).max(1.0));
-        // Only a time the engine measured: no entry is no measurement, not zero.
-        let io_ms = q
-            .waits
+    let table = write_targets_with(query, Some(plan), || access.grammar())
+        .into_iter()
+        .find_map(|object| snapshot.tables.iter().find(|table| names_table(&object, &table.schema, &table.name)));
+    let verb = first_verb(main_statement(&query.text)).map(|(_, verb)| verb);
+    let keys = match table {
+        Some(table) if verb == Some("insert") => snapshot
+            .foreign_keys
             .iter()
-            .filter(|w| w.category == "IO")
-            .filter_map(|w| w.measured_wait_ms())
-            .reduce(|a, b| a + b)
-            .filter(|io| *io < excess * SMALL_RECORDED_IO);
-        let stopped = crate::analysis::query_stopped(snapshot, q).is_some();
-        let successor = stopped
-            .then(|| crate::analysis::refine::query_successor_in(snapshot, q, access.profile(), Some(plans)))
-            .flatten();
-        WriteWaits {
-            keys,
-            key_index,
-            same_key,
-            inserted_nothing,
-            io_ms,
-            excess,
-            fewest_slow,
-            mean_ms: q.mean_time_ms,
-            stopped,
-            successor,
+            .filter(|key| key.schema.eq_ignore_ascii_case(&table.schema) && key.table.eq_ignore_ascii_case(&table.name))
+            .map(|key| key.clone())
+            .collect(),
+        _ => Vec::new(),
+    };
+    let (same_key, key_index) = match (table, verb) {
+        (Some(table), Some("insert")) if snapshot.indexes_on(&table.schema, &table.name).next().is_some() => {
+            let key = inserted_unique_key(snapshot, query, table);
+            (key.is_some(), key.map(|key| key.name.clone()))
         }
-    }
-
-    /// The tables its foreign keys check, as a sentence names them: "apps", "apps and users".
-    fn parents(&self) -> String {
-        let mut names: Vec<String> = Vec::new();
-        for k in &self.keys {
-            if !names.iter().any(|n| n.eq_ignore_ascii_case(&k.ref_table)) {
-                names.push(k.ref_table.clone());
-            }
-        }
-        format::list(&names)
-    }
-
-    /// Why its runs swing and what they may have waited for: a guess the engine's numbers narrow, said as one.
-    fn summary(&self, profile: &crate::Profile) -> String {
-        // What each run reads that its plan doesn't show: its key in the unique index, and the rows its foreign keys
-        // check.
-        let checks = (!self.keys.is_empty()).then(|| {
-            let columns: Vec<String> = self.keys.iter().map(|k| k.columns.join(", ")).collect();
-            let (columns, parents) = (format::list(&columns), self.parents());
-            match (
-                self.keys.len() == 1,
-                profile.unstable_query_guidance().referenced_lock == crate::engines::ReferencedKeyLockKind::KeyShare,
-            ) {
-                (true, true) => t!("check.unstable_query.checks.one_key_share", columns = columns, parents = parents),
-                (true, false) => t!("check.unstable_query.checks.one", columns = columns, parents = parents),
-                (false, true) => t!("check.unstable_query.checks.many_key_share", columns = columns, parents = parents),
-                (false, false) => t!("check.unstable_query.checks.many", columns = columns, parents = parents),
-            }
-        });
-        let mut said = vec![match (self.key_index, checks) {
-            (None, None) => t!("check.unstable_query.reads.none"),
-            (None, Some(checks)) => t!("check.unstable_query.reads.checks", checks = checks),
-            (Some(index), None) => t!("check.unstable_query.reads.key", index = index),
-            (Some(index), Some(checks)) => t!("check.unstable_query.reads.key_checks", index = index, checks = checks),
-        }];
-        if let Some(nothing) = self.inserted_nothing {
-            said.push(t!("check.unstable_query.inserted_nothing", share = format::percent(nothing)));
-        }
-        if let Some(io) = self.io_ms {
-            said.push(t!(
-                "check.unstable_query.recorded_io",
-                io = format::duration(io),
-                excess = format::duration(self.excess)
-            ));
-        }
-        let mut waits: Vec<String> = Vec::new();
-        if !self.keys.is_empty() {
-            waits.push(t!("check.unstable_query.wait.transaction", referenced = self.referenced(profile)));
-        }
-        if self.same_key {
-            waits.push(t!("check.unstable_query.wait.same_key"));
-        }
-        waits.push(t!("check.unstable_query.wait.table_lock"));
-        waits.push(self.storage(profile));
-        let last = waits.pop().unwrap_or_default();
-        said.push(t!("check.unstable_query.waiting", waits = waits.join(", "), last = last));
-        said.join(" ")
-    }
-
-    /// The storage a run can wait on, as this engine times a statement. PostgreSQL's statement time is the executor's:
-    /// an autocommit statement's commit, and the WAL flush it waits for, come after it. SQL Server's Query Store and
-    /// MySQL's statement events time an autocommit statement's commit with it.
-    fn storage(&self, profile: &crate::Profile) -> String {
-        crate::i18n::t(profile.unstable_query_guidance().storage_wait_key, &[])
-    }
-
-    /// What holds the referenced row a foreign key checks, the same words in the summary and the fix: PostgreSQL's
-    /// FOR KEY SHARE waits only for a row lock, a delete or a change of the key; the others' shared lock waits for any
-    /// change of the row.
-    fn referenced(&self, profile: &crate::Profile) -> String {
-        use crate::engines::ReferencedKeyLockKind;
-        match profile.unstable_query_guidance().referenced_lock {
-            ReferencedKeyLockKind::InspectQuery { wording } => crate::i18n::t(wording, &[]),
-            ReferencedKeyLockKind::KeyShare => {
-                t!("check.unstable_query.referenced.key_share", parents = self.parents())
-            }
-            ReferencedKeyLockKind::Shared => {
-                t!("check.unstable_query.referenced.shared", parents = self.parents())
-            }
-        }
-    }
-
-    /// Where the slow runs are too few to catch while they happen: the fewest that add up to the extra time come less
-    /// than once an hour over the data's window. Their count, and the window as a sentence names it.
-    fn too_rare_to_watch(&self, snapshot: &Snapshot) -> Option<(f64, String)> {
-        let w = snapshot.workload.as_ref()?;
-        let fewest = self.fewest_slow?.ceil();
-        too_rare_to_catch(snapshot, fewest).then(|| (fewest, w.window_phrase()))
-    }
-
-    /// How to see the slow runs Live is unlikely to catch: the engine's log of slow statements and lock waits, set the
-    /// way settings are set on this server (with its SQL, where it runs), or what Query Store already keeps; the one
-    /// way every check that names a wait too rare to catch says it ([`log_next_waits`]).
-    fn record_slow_runs(
-        &self,
-        snapshot: &Snapshot,
-        profile: &crate::Profile,
-        mean_ms: f64,
-    ) -> Option<(String, Option<String>)> {
-        // A run well past the average, and no lower than a tenth of a second: what the log keeps.
-        let bar = [100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0]
-            .into_iter()
-            .find(|b| *b >= mean_ms * 20.0)
-            .unwrap_or(10_000.0);
-        if snapshot.workload.as_ref().and_then(|w| w.kind()) == Some(crate::WorkloadKind::QueryStore) {
-            return Some((t!("check.unstable_query.fix.query_store_waits"), None));
-        }
-        let guidance = profile.unstable_query_guidance();
-        if guidance.query_store_waits_only {
-            Some((t!("check.unstable_query.fix.query_store_waits"), None))
-        } else if guidance.can_log_slow_waits {
-            let LockHolder { lead, sql } = log_next_waits_in(snapshot, Some(bar), profile);
-            Some((lead, sql))
-        } else {
-            None
-        }
-    }
-
-    /// What to do: watch the waits while it runs, have the next slow runs logged where they are too rare to watch,
-    /// or, once it stopped, what took its place.
-    fn fix(&self, snapshot: &Snapshot, profile: &crate::Profile) -> Fix {
-        if self.stopped {
-            let mut summary = vec![t!("check.unstable_query.fix.stopped")];
-            if let Some(q) = self.successor {
-                summary.push(t!("check.unstable_query.fix.successor", query = &q.id, handle = query_handle(q)));
-                if let Some(ms) = q.max_time_ms {
-                    summary.push(t!("check.unstable_query.fix.successor_slowest", slowest = format::duration(ms)));
-                }
-            }
-            summary.push(t!("check.unstable_query.fix.historical"));
-            return Fix { summary: summary.join(" "), sql: None, cost: None };
-        }
-        let rare = self.too_rare_to_watch(snapshot).and_then(|(fewest, window)| {
-            Some((fewest, window, self.record_slow_runs(snapshot, profile, self.mean_ms)?))
-        });
-        let mut sql = None;
-        let mut summary = match rare {
-            Some((fewest, window, (record, record_sql))) => {
-                sql = record_sql;
-                vec![t!("check.unstable_query.fix.too_rare", count = format::count(fewest), window = window), record]
-            }
-            None => vec![t!("check.unstable_query.fix.watch")],
-        };
-        let referenced = self.referenced(profile);
-        summary.push(match (self.same_key, self.keys.is_empty()) {
-            (true, true) => t!("check.unstable_query.fix.blockers.same_key"),
-            (true, false) => t!("check.unstable_query.fix.blockers.same_key_referenced", referenced = referenced),
-            (false, false) => t!("check.unstable_query.fix.blockers.referenced", referenced = referenced),
-            (false, true) => t!("check.unstable_query.fix.blockers.table_lock"),
-        });
-        if self.io_ms.is_none() {
-            use crate::engines::StorageWaitComparison;
-            match profile.unstable_query_guidance().storage_comparison {
-                StorageWaitComparison::None => {}
-                StorageWaitComparison::Checkpoint => summary.push(t!("check.unstable_query.fix.compare_storage")),
-                StorageWaitComparison::LogAndStorage => {
-                    summary.push(t!("check.unstable_query.fix.compare_log_storage"))
-                }
-            }
-        }
-        summary.push(t!("check.unstable_query.fix.inspect"));
-        Fix { summary: summary.join(" "), sql, cost: None }
-    }
+        _ => (true, None),
+    };
+    let squeezed = squeeze(&query.text);
+    let skips_existing = (squeezed.contains(" on conflict") && squeezed.contains(" do nothing"))
+        || squeezed.starts_with("insert ignore ");
+    let io_ms = query
+        .waits
+        .iter()
+        .filter(|wait| wait.category == "IO")
+        .filter_map(|wait| wait.measured_wait_ms())
+        .reduce(|a, b| a + b);
+    let successor = crate::analysis::query_stopped(snapshot, query)
+        .is_some()
+        .then(|| {
+            let successor =
+                crate::analysis::refine::query_successor_in(snapshot, query, access.profile(), Some(plans))?;
+            snapshot.queries().iter().position(|row| std::ptr::eq(row, successor))
+        })
+        .flatten();
+    Some(WriteReading {
+        keys,
+        key_index,
+        same_key,
+        ignores_conflicts_on_one_row: skips_existing && values_rows(main_statement(&query.text)) == Some(1),
+        io_ms,
+        successor,
+    })
 }
 
 /// How many rows an INSERT's VALUES list gives: its parenthesized groups, `None` without a VALUES list.
@@ -607,7 +158,12 @@ mod tests {
         crate::analysis::plan_fixture::edit(queries[0].plan.as_mut().unwrap(), |plan| {
             plan.engine = crate::engine_ids::MYSQL
         });
-        let findings = crate::analysis::assert_refused_plan_is_absent(&mut snapshot, &UnstableQueryCheck, 0);
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let access = crate::EngineAccess::admitted(roster.require(&crate::engine_ids::POSTGRES).unwrap());
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        assert!(write_reading(&snapshot, &snapshot.queries()[0], access, plans).is_none());
+        snapshot.workload.as_mut().unwrap().queries[0].plan = None;
+        let findings = unstable_query(&snapshot);
         assert_eq!(findings.len(), 1);
     }
 
@@ -682,40 +238,46 @@ mod tests {
             (crate::engine_ids::YUGABYTE, "yugabyte-demo.json", true, "YugabyteDB"),
             (crate::engine_ids::MSSQL, "mssql-demo.json", false, "SQL Server"),
         ] {
-            let snapshot = fixture(file);
+            let mut snapshot = fixture(file);
+            let workload = snapshot.workload.as_mut().unwrap();
+            let query = &mut workload.queries[0];
+            query.executions = 10_000.0;
+            query.total_time_ms = 520_000.0;
+            query.mean_time_ms = 52.0;
+            query.stddev_time_ms = Some(490.0);
+            query.max_time_ms = Some(5_000.0);
+            query.plans.truncate(1);
+            workload.total_time_ms = query.total_time_ms;
+            let source_key = snapshot.foreign_keys[0].clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
             let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-            assert_eq!(admitted.engine().id(), engine);
-            let query = &snapshot.queries()[0];
-            // These are wording branches of an already decided case. The captured query and key
-            // retain their real owners, and no plan from another engine supplies a write verdict.
-            let evidence = UnstableQuery {
-                access: crate::EngineAccess::admitted(admitted.engine()),
-                query,
-                impact: QueryImpact { share: 0.1, per_day_ms: None },
-                stddev: 500.0,
-                max: 5_000.0,
-                excess: 20_000.0,
-                slow_share: 0.1,
-                time_ms_per_day: None,
-                severity: Severity::Medium,
-                stopped: false,
-                scans: None,
-                waited: Some(WriteWaits {
-                    keys: vec![&snapshot.foreign_keys[0]],
-                    key_index: None,
-                    same_key: false,
-                    inserted_nothing: None,
-                    io_ms: None,
-                    excess: 20_000.0,
-                    fewest_slow: None,
-                    mean_ms: 10.0,
-                    stopped: false,
-                    successor: None,
-                }),
-                recorded: Recorded::Incomplete,
+            let inputs = crate::analysis::portable::ScanInputs::new(admitted).unwrap();
+            let contributions = culprit_check_kit::Contributions::default();
+            let scan = inputs.scan(&contributions).unwrap();
+            let evidence = WriteReading {
+                keys: vec![source_key],
+                key_index: None,
+                same_key: false,
+                ignores_conflicts_on_one_row: false,
+                io_ms: None,
+                successor: None,
             };
-            let finding = crate::i18n::scope("en", || unstable_query_finding(&snapshot, evidence));
+            let diagnosis = UnstableDiagnosis::bind(
+                culprit_model::CheckId::parse(ID).unwrap(),
+                Contributed::new(
+                    crate::analysis::portable::scan_origin(admitted, scan.base()),
+                    [(0, Some(evidence))].into_iter().collect(),
+                ),
+                query_handle_of,
+                log_lock_waits,
+                super::super::recorded_waits::wait_source_label,
+                crate::native_spec(admitted.engine()).local_wait_words(),
+            );
+            let finding = crate::i18n::scope("en", || {
+                crate::analysis::checks::findings_from_diagnosis(admitted, &scan, &diagnosis)
+            })
+            .unwrap()
+            .remove(0);
             assert!(finding.summary.contains("the referenced row is looked up and share-locked"), "{engine:?}");
             assert_eq!(finding.summary.contains("share-locked (FOR KEY SHARE)"), key_share, "{engine:?}");
             let caveat = finding
@@ -932,14 +494,7 @@ mod tests {
                 wait_ms: Some(1000.0),
                 tasks: None,
             }];
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
-            let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
-            let case = unstable_queries_in(&snapshot, access, crate::CheckEngines::Admitted(&roster).plans())
-                .into_iter()
-                .find(|case| case.query.id == "10")
-                .unwrap();
-            assert!(matches!(&case.recorded, Recorded::Incomplete));
-            let finding = unstable_query_finding(&snapshot, case);
+            let finding = unstable_query(&snapshot).into_iter().find(|f| f.id == "unstable-query:10").unwrap();
             assert!(finding.summary.contains("Wait coverage is incomplete"), "{}", finding.summary);
             assert!(!finding.summary.contains("recorded no lock waits"), "{}", finding.summary);
             assert!(!finding.summary.contains("locks weren't"), "{}", finding.summary);
@@ -966,14 +521,7 @@ mod tests {
                 wait_ms: Some(10_000.0),
                 tasks: None,
             }];
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
-            let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
-            let case = unstable_queries_in(&snapshot, access, crate::CheckEngines::Admitted(&roster).plans())
-                .into_iter()
-                .find(|case| case.query.id == "10")
-                .unwrap();
-            assert!(matches!(&case.recorded, Recorded::ObservedLocks { lock_ms, .. } if *lock_ms == 10_000.0));
-            let finding = unstable_query_finding(&snapshot, case);
+            let finding = unstable_query(&snapshot).into_iter().find(|f| f.id == "unstable-query:10").unwrap();
             assert!(
                 finding.summary.contains("At least 10.0 s of lock waits were recorded by SQL Server"),
                 "{}",
@@ -1008,29 +556,59 @@ mod tests {
     fn verification_uses_new_runs_from_the_sources_own_periods() {
         for engine in ["postgres", "mysql"] {
             let s = fixture(&format!("{engine}-demo.json"));
-            let step = verify_new_runs(&s, crate::analysis::test_engine_access(&s).profile());
+            let step = {
+                let base = s.checked_pair().unwrap();
+                culprit_checks::unstable_query::verify_new_runs(
+                    base.base().fields().workload.as_ref().unwrap(),
+                    crate::analysis::test_engine_access(&s).profile(),
+                )
+            };
             assert!(step.contains("keeps running totals") && step.contains("use the new log samples"), "{step}");
             assert!(step.contains("same logging threshold"), "{step}");
         }
         let mut s = fixture("mssql-demo.json");
-        let step = verify_new_runs(&s, crate::analysis::test_engine_access(&s).profile());
+        let step = {
+            let base = s.checked_pair().unwrap();
+            culprit_checks::unstable_query::verify_new_runs(
+                base.base().fields().workload.as_ref().unwrap(),
+                crate::analysis::test_engine_access(&s).profile(),
+            )
+        };
         assert!(step.contains("equal Query Store windows") && step.contains("only runs after it"), "{step}");
         assert!(step.contains("lock waits per run where recorded"), "{step}");
         let workload = s.workload.as_mut().unwrap();
         workload.kind = Some(crate::WorkloadKind::PlanCache);
         workload.source = "Plan cache".into();
         workload.windowed = false;
-        let step = verify_new_runs(&s, crate::analysis::test_engine_access(&s).profile());
+        let step = {
+            let base = s.checked_pair().unwrap();
+            culprit_checks::unstable_query::verify_new_runs(
+                base.base().fields().workload.as_ref().unwrap(),
+                crate::analysis::test_engine_access(&s).profile(),
+            )
+        };
         assert!(step.contains("actual execution plans") && step.contains("Plan cache keeps running totals"), "{step}");
         let s = fixture("sqlite-demo.json");
-        let step = verify_new_runs(&s, crate::analysis::test_engine_access(&s).profile());
+        let step = {
+            let base = s.checked_pair().unwrap();
+            culprit_checks::unstable_query::verify_new_runs(
+                base.base().fields().workload.as_ref().unwrap(),
+                crate::analysis::test_engine_access(&s).profile(),
+            )
+        };
         assert!(step.contains("equal-length query-log samples") && step.contains("timestamps"), "{step}");
         assert!(!step.contains("server log") && !step.contains("keeps running totals"), "{step}");
         let mut s = fixture("mysql-demo.json");
         s.workload.as_mut().unwrap().kind = Some(crate::WorkloadKind::SlowLog);
         assert!(
-            verify_new_runs(&s, crate::analysis::test_engine_access(&s).profile())
-                .contains("equal-length query-log samples")
+            {
+                let base = s.checked_pair().unwrap();
+                culprit_checks::unstable_query::verify_new_runs(
+                    base.base().fields().workload.as_ref().unwrap(),
+                    crate::analysis::test_engine_access(&s).profile(),
+                )
+            }
+            .contains("equal-length query-log samples")
         );
     }
 }

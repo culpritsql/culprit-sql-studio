@@ -107,7 +107,7 @@ impl Idle {
                 let (cpu_time, wait_time) = (format::duration(*cpu_ms), format::duration(*wait_ms));
                 let wait = wait_name(native_name.as_deref(), *class, profile);
                 let source = super::super::recorded_waits::wait_source_label(
-                    source,
+                    *source,
                     profile.server_policy(&snapshot.server).name(),
                 );
                 match basis {
