@@ -95,9 +95,12 @@ impl NativeEngineSpec for Postgres {
         source: crate::ResolvedSnapshot<'a>,
         base: &'a crate::SnapshotBase,
     ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        use crate::analysis::checks::postgres::{dead_rows, multixact_age, parallel_worker_shortfall, xid_age};
+        use crate::analysis::checks::postgres::{
+            dead_rows, jit_overhead, multixact_age, parallel_worker_shortfall, xid_age,
+        };
         Ok(vec![
             Box::new(xid_age::bind(source, base)),
+            Box::new(jit_overhead::bind(source, base)),
             Box::new(multixact_age::bind(source, base)),
             Box::new(dead_rows::bind(source, base)),
             Box::new(parallel_worker_shortfall::bind(source, base)),

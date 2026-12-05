@@ -191,23 +191,28 @@ fn jit_longer_than_the_query() {
     q.total_time_ms = 4_000.0;
     q.mean_time_ms = 40.0;
     q.costs = Some(QueryCosts { jit_ms: Some(2_500.0), jit_functions: Some(800.0), ..Default::default() });
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &JitOverheadCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&JitOverheadCheck, &s);
     assert_eq!(f[0].title, "JIT compilation takes longer than running a read from orders");
     assert!(s.setting("jit_above_cost").is_none());
     assert!(f[0].summary.contains("Culprit did not read jit_above_cost."));
     let sql = f[0].fix.as_ref().unwrap().sql.as_ref().unwrap();
     assert!(sql.contains("ALTER ROLE <app_role> SET jit = off;"), "{sql}");
     assert!(!sql.contains("ALTER SYSTEM"), "an unknown threshold must not be guessed: {sql}");
+}
+
+#[test]
+fn unknown_or_zero_jit_time_cannot_recommend_an_engine_setting() {
+    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    for (time, expected) in [(None, false), (Some(0.0), false), (Some(2_500.0), true)] {
+        let query = first_query(&mut snapshot);
+        query.text = "SELECT count(*) FROM orders WHERE status = $1".into();
+        query.executions = 100.0;
+        query.total_time_ms = 4_000.0;
+        query.mean_time_ms = 40.0;
+        query.costs = Some(QueryCosts { jit_ms: time, ..Default::default() });
+        let findings = crate::analysis::checks::test_kit_run(&JitOverheadCheck, &snapshot);
+        assert_eq!(!findings.is_empty(), expected);
+    }
 }
 
 #[test]

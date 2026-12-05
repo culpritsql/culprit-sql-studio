@@ -120,3 +120,5 @@ mod tests {
 pub mod cleanup_view;
 
 pub mod incident_history;
+
+pub mod jit_overhead;

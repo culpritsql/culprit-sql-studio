@@ -60,7 +60,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&crate::engines::sqlite::WAL_CHECK),
         Legacy(&FailingQueryCheck),
         Kit(&PlanningTimeCheck),
-        Legacy(&JitOverheadCheck),
+        Kit(&JitOverheadCheck),
         Legacy(&LogVolumeCheck),
         Legacy(&LockTimeCheck),
         Kit(&BigResultCheck),
