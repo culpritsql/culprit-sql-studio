@@ -138,10 +138,7 @@ MssqlAgentHistory.ts MssqlAgentJob.ts MssqlAgentJobActivity.ts MssqlAgentJobsMet
 MssqlAgentJobsSnapshot.ts MssqlAgentMetadataRecheck.ts MssqlAgentObject.ts MssqlAgentService.ts
 MssqlAgentSession.ts MssqlAgentStep.ts MssqlAgentVisibility.ts MssqlAnswer.ts MssqlAzureReplicaState.ts
 MssqlBlockingSessionPoint.ts MssqlCacheEntryMemory.ts MssqlCachedDefinition.ts MssqlCachedPayload.ts
-MssqlCaptureAnalysis.ts MssqlCdcData.ts MssqlCdcError.ts
-MssqlCdcObservation.ts MssqlCdcPermission.ts MssqlCdcScanSession.ts MssqlCdcStatus.ts
-MssqlChangeFeedAvailability.ts MssqlChangeFeedData.ts MssqlChangeFeedError.ts MssqlChangeFeedObservation.ts
-MssqlChangeFeedScanSession.ts MssqlCleanupHorizon.ts MssqlCleanupTransaction.ts
+MssqlCaptureAnalysis.ts
 MssqlCompilationStage.ts MssqlCompilationTimings.ts
 MssqlCurrentExecutionProfilePoint.ts MssqlCurrentPlanUnavailable.ts MssqlCurrentRequestPlan.ts
 MssqlCurrentRequestWork.ts MssqlCurrentRequestWorkObservation.ts MssqlDatabaseFile.ts
@@ -149,8 +146,7 @@ MssqlDatabaseReplicaRole.ts MssqlDatabaseReplicaRoleSource.ts MssqlDatabaseRepli
 MssqlDiagnosticFocus.ts MssqlExecutionOperator.ts MssqlExecutionOperators.ts
 MssqlExecutionOperatorsUnavailable.ts MssqlExecutionProfiles.ts MssqlExecutionProfilesUnavailable.ts
 MssqlExecutionRelationalInputs.ts MssqlFact.ts MssqlFocusedRecipeKind.ts
-MssqlFullTextPopulation.ts MssqlFullTextPopulationMetadata.ts
-MssqlFullTextPopulationTarget.ts MssqlIdleSessionConnection.ts
+MssqlIdleSessionConnection.ts
 MssqlInstanceMemoryPoint.ts MssqlInstanceResourceObservation.ts
 MssqlInstanceSchedulerPoint.ts MssqlIoWaitPoint.ts MssqlLockTransaction.ts
 MssqlModuleParameters.ts
@@ -159,7 +155,7 @@ MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts Ms
 MssqlOperatorThreadProfile.ts MssqlPageTaskHolder.ts MssqlPageTaskHolderPoint.ts
 MssqlPageTaskIdentity.ts MssqlPageTaskWait.ts MssqlPageWriteAccess.ts MssqlPageWritePlanProof.ts
 MssqlParallelExchangeWait.ts MssqlParameterContextProof.ts
-MssqlPendingIoPoint.ts MssqlPersistentVersionStore.ts MssqlPoolCurrentAuthority.ts
+MssqlPendingIoPoint.ts MssqlPoolCurrentAuthority.ts
 MssqlPoolCurrentPoint.ts MssqlPoolNativeAuthority.ts MssqlPoolNativeLimitation.ts MssqlPoolNativeMember.ts
 MssqlPoolNativeScope.ts MssqlPoolOperationalRead.ts MssqlPoolSettingsMembership.ts MssqlPoolSettingsPoint.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts MssqlQueryCompilation.ts
@@ -169,9 +165,8 @@ MssqlReplicaDatabaseProgress.ts MssqlResourceGovernorCounterContext.ts
 MssqlResourceGovernorCounterKind.ts MssqlResourceReplicaRole.ts MssqlRetainedPlanDefinition.ts
 MssqlSelectedWorkerPoint.ts MssqlSessionContext.ts MssqlSessionReadInterval.ts MssqlSessionReadPoint.ts
 MssqlSessionReadWork.ts MssqlSessionTimeTokens.ts
-MssqlStoredTempdbDataLimits.ts MssqlTableMemory.ts
-MssqlTableMemoryMetadata.ts
-MssqlVersionCleanupSweep.ts MssqlWorkerBinding.ts MssqlWorkerRequest.ts
+MssqlStoredTempdbDataLimits.ts
+MssqlWorkerBinding.ts MssqlWorkerRequest.ts
 MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts MssqlWorkloadGroupTempdbObservation.ts
 MysqlAnswer.ts MysqlCaptureAnalysis.ts
 MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
@@ -236,7 +231,7 @@ QueryHistoryPopulationBindingEntry.ts QueryProgress.ts QueryRef.ts QueryRuntimeF
 QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts QueryStoreDefinitionNamespace.ts
 QueryStoreDefinitionRead.ts QueryStoreScope.ts QueryStoreStatementBinding.ts QueryStoreStatementExplanation.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
-QueryWaitFragmentReport.ts QueryWaitSemantics.ts QueueKind.ts QueueSample.ts ReadConnectionAttempt.ts
+QueryWaitFragmentReport.ts QueryWaitSemantics.ts ReadConnectionAttempt.ts
 ReadConnectionOutcome.ts ReadConnectionPhase.ts ReadConnectionStage.ts ReadConnectionUse.ts
 ReadConnectionWork.ts ReadPhaseAccounting.ts ReadQueryMetrics.ts ReadStopCount.ts ReadWorkExplanation.ts
 ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts

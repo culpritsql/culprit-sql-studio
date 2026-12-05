@@ -59,7 +59,7 @@ fn independent_native_kibibytes_preserve_wide_zero_null_and_capture_identity() {
     let point = point();
     let source = source();
     assert!(point.is_valid());
-    assert!(point.fits_source(&source));
+    assert!(table_memory_point_fits_source(&point, &source));
     assert_eq!(serde_json::from_value::<MssqlTableMemory>(serde_json::to_value(&point).unwrap()).unwrap(), point);
     let row = TelemetryRecord::Operational(crate::Observation::sample(
         MSSQL_TABLE_MEMORY_SOURCE,
@@ -172,7 +172,7 @@ fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
                 }
             }
         }
-        assert!(!point().fits_source(&source), "{change}");
+        assert!(!table_memory_point_fits_source(&point(), &source), "{change}");
         let row = TelemetryRecord::Operational(crate::Observation::sample(
             MSSQL_TABLE_MEMORY_SOURCE,
             point().key().unwrap(),
@@ -243,7 +243,7 @@ fn missing_permission_and_unsupported_metadata_preserve_a_valid_unavailable_head
         }
         assert!(table_memory_context(&source).is_ok(), "{flag}");
         assert!(source.partition_is_consistent(), "{flag}");
-        assert!(!point().fits_source(&source), "{flag}");
+        assert!(!table_memory_point_fits_source(&point(), &source), "{flag}");
     }
 }
 

@@ -236,7 +236,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for ChangeCapt
             source: self.family.source().into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: self.family.dataset(),
+                dataset: SnapshotDataset::Mssql(self.family.dataset()),
                 observed_from: read.observed_from,
                 observed_until: until,
                 records: records.len().try_into().map_err(|_| invalid_data())?,

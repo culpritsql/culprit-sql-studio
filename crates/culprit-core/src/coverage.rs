@@ -60,6 +60,13 @@ pub mod source_id {
     pub const MISSING_INDEXES: &str = "missing_indexes";
     pub const FORWARDED_FETCHES: &str = "forwarded_fetches";
     pub const TUNING: &str = "tuning";
+    pub const TABLE_MEMORY: &str = culprit_mssql::read_sources::resources::TABLE_MEMORY.id;
+    pub const FULL_TEXT_POPULATIONS: &str = culprit_mssql::read_sources::resources::FULL_TEXT_POPULATIONS.id;
+    pub const CDC_STATUS: &str = culprit_mssql::read_sources::resources::CDC_STATUS.id;
+    pub const CDC_SCANS: &str = culprit_mssql::read_sources::resources::CDC_SCANS.id;
+    pub const CDC_ERRORS: &str = culprit_mssql::read_sources::resources::CDC_ERRORS.id;
+    pub const CHANGE_FEED_SCANS: &str = culprit_mssql::read_sources::resources::CHANGE_FEED_SCANS.id;
+    pub const CHANGE_FEED_ERRORS: &str = culprit_mssql::read_sources::resources::CHANGE_FEED_ERRORS.id;
     pub const COLUMNSTORE_ROWGROUPS: &str = culprit_mssql::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
     pub const INDEX_OPERATIONS: &str = "index operations";
     pub const INDEX_CONTENTION: &str = "index contention";
@@ -242,15 +249,15 @@ pub mod source_id {
         crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE,
         crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE,
         BACKUP_HISTORY,
-        crate::telemetry::MSSQL_TABLE_MEMORY_SOURCE,
+        TABLE_MEMORY,
         COLUMNSTORE_ROWGROUPS,
-        crate::telemetry::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
+        FULL_TEXT_POPULATIONS,
         crate::telemetry::MSSQL_CHANGE_FEED_STATUS_SOURCE,
-        crate::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE,
-        crate::telemetry::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
-        crate::telemetry::MSSQL_CDC_STATUS_SOURCE,
-        crate::telemetry::MSSQL_CDC_SCANS_SOURCE,
-        crate::telemetry::MSSQL_CDC_ERRORS_SOURCE,
+        CHANGE_FEED_SCANS,
+        CHANGE_FEED_ERRORS,
+        CDC_STATUS,
+        CDC_SCANS,
+        CDC_ERRORS,
         crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
         crate::telemetry::MSSQL_CPU_NODES_SOURCE,
         crate::telemetry::MSSQL_MEMORY_NODES_SOURCE,

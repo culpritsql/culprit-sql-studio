@@ -23,6 +23,7 @@ pub mod index_widening;
 pub mod last_actual_plans;
 pub mod native_failures;
 pub mod operational_sections;
+pub mod operations;
 pub mod page_wait_blocking;
 pub mod plan_cache;
 pub mod platform;

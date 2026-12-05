@@ -16,8 +16,8 @@ pub const BACKUP_HISTORY: Source = Source {
     delivers: &[],
 };
 pub const TABLE_MEMORY: Source = Source {
-    name: culprit_core::telemetry::MSSQL_TABLE_MEMORY_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.table_memory"),
+    name: read_sources::resources::TABLE_MEMORY.id,
+    reads: read_sources::resources::TABLE_MEMORY.reads,
     delivers: &[],
 };
 
@@ -28,8 +28,8 @@ pub const COLUMNSTORE_ROWGROUPS: Source = Source {
 };
 
 pub const FULL_TEXT_POPULATIONS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.full_text_populations"),
+    name: read_sources::resources::FULL_TEXT_POPULATIONS.id,
+    reads: read_sources::resources::FULL_TEXT_POPULATIONS.reads,
     delivers: &[],
 };
 
@@ -39,28 +39,28 @@ pub const CHANGE_FEED_AVAILABILITY: Source = Source {
     delivers: &[],
 };
 pub const CHANGE_FEED_SCANS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE,
-    reads: culprit_core::key!("view.change_feed.source.scans"),
+    name: read_sources::resources::CHANGE_FEED_SCANS.id,
+    reads: read_sources::resources::CHANGE_FEED_SCANS.reads,
     delivers: &[],
 };
 pub const CHANGE_FEED_ERRORS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
-    reads: culprit_core::key!("view.change_feed.source.errors"),
+    name: read_sources::resources::CHANGE_FEED_ERRORS.id,
+    reads: read_sources::resources::CHANGE_FEED_ERRORS.reads,
     delivers: &[],
 };
 pub const CDC_STATUS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_CDC_STATUS_SOURCE,
-    reads: culprit_core::key!("view.cdc.source.status"),
+    name: read_sources::resources::CDC_STATUS.id,
+    reads: read_sources::resources::CDC_STATUS.reads,
     delivers: &[],
 };
 pub const CDC_SCANS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_CDC_SCANS_SOURCE,
-    reads: culprit_core::key!("view.cdc.source.scans"),
+    name: read_sources::resources::CDC_SCANS.id,
+    reads: read_sources::resources::CDC_SCANS.reads,
     delivers: &[],
 };
 pub const CDC_ERRORS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_CDC_ERRORS_SOURCE,
-    reads: culprit_core::key!("view.cdc.source.errors"),
+    name: read_sources::resources::CDC_ERRORS.id,
+    reads: read_sources::resources::CDC_ERRORS.reads,
     delivers: &[],
 };
 pub const AGENT_JOBS: Source = Source {

@@ -1,24 +1,25 @@
 //! Current queue gauges require native request-level database attribution.
-use super::*;
+use super::valid_counter;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum QueueKind {
     MemoryGrants,
     WorkerTasks,
     /// Requests delayed by compiler admission; these are waiters, not execution-grant or compiler-memory owners.
     CompilationRequests,
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct QueueSample {
     pub kind: QueueKind,
     /// Native queue members confirmed in `scope`; grants and tasks are different counting units.
     pub count: String,
-    pub scope: crate::MeasurementScope,
+    pub scope: culprit_model::MeasurementScope,
     /// Members of the shared native queue whose request database is unavailable. Coverage metadata only:
     /// these are not this database's measurements and must not be summed across database captures.
     pub unattributed_count: String,

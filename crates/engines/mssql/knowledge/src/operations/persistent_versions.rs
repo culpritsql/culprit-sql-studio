@@ -1,9 +1,11 @@
 //! SQL Server's ADR statistics describe off-row storage and cleanup watermarks, not total row-version bytes.
-use super::*;
+use super::valid_counter;
+use culprit_model::ids::valid_evidence_key as valid_key;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlVersionCleanupSweep {
     pub started_without_offset: Option<String>,
     pub ended_without_offset: Option<String>,
@@ -17,9 +19,8 @@ impl MssqlVersionCleanupSweep {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlPersistentVersionStore {
     /// Columns present in the native result distinguish unavailable schema fields from native NULL values.
     pub available_columns: Vec<String>,

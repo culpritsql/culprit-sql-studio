@@ -25,9 +25,7 @@ mod indexes;
 mod instance_resources;
 mod memory_failures;
 mod page_waits;
-mod persistent_versions;
 mod pool_current;
-mod queues;
 mod relational_input_proof;
 mod replica_database_progress;
 pub(in crate::telemetry) mod request_resources;
@@ -36,7 +34,6 @@ mod storage;
 mod suspect_pages;
 mod table_memory;
 mod tempdb_metadata_memory;
-mod transactions;
 pub(crate) mod tuning;
 pub(in crate::telemetry) mod worker_starvation;
 
@@ -50,8 +47,7 @@ pub use cached_runtime_read::{
 };
 pub use cdc::*;
 pub use change_capture::{
-    MssqlChangeCaptureFamily, MssqlChangeCapturePoint, RecordedChangeCaptureHistories,
-    change_capture_owner_is_qualified,
+    MssqlChangeCaptureFamily, MssqlChangeCapturePoint, RecordedChangeCaptureHistories, valid_change_capture_header,
 };
 pub use change_feed::*;
 pub use cleanup::*;
@@ -79,6 +75,9 @@ pub use culprit_mssql::catalog::tables::{
     MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration,
 };
 pub use culprit_mssql::catalog::triggers::MssqlDmlTrigger;
+pub use culprit_mssql::operations::persistent_versions::{MssqlPersistentVersionStore, MssqlVersionCleanupSweep};
+pub use culprit_mssql::operations::queues::{QueueKind, QueueSample};
+pub use culprit_mssql::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
 pub use current_execution_profile::*;
 pub use database_properties::{
     DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
@@ -91,9 +90,7 @@ pub use hyperscale_replicas::*;
 pub use instance_resources::*;
 pub use memory_failures::*;
 pub use page_waits::*;
-pub use persistent_versions::*;
 pub use pool_current::*;
-pub use queues::*;
 pub use relational_input_proof::*;
 pub use replica_database_progress::*;
 pub use request_resources::*;
@@ -107,7 +104,6 @@ pub use suspect_pages::{
 };
 pub use table_memory::*;
 pub use tempdb_metadata_memory::*;
-pub use transactions::*;
 pub use tuning::*;
 pub use worker_starvation::*;
 

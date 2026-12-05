@@ -50,7 +50,7 @@ pub fn explain(evidence: FullTextPopulationEvidence<'_>) -> Result<FullTextPopul
             return Err(locate_error!(invalid()));
         };
         if !row.is_valid()
-            || !point.fits_source(evidence.source)
+            || !full_text_point_fits_source(point, evidence.source)
             || !keys.insert(&row.key)
             || !positions.insert(point.position)
             || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)

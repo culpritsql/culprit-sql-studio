@@ -817,7 +817,7 @@ impl MssqlFact {
             },
             Self::TableMemoryScope { .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::MssqlTableMemory(point))) => {
-                    Ok(Some(point.fits_source(source)))
+                    Ok(Some(table_memory_point_fits_source(point, source)))
                 }
                 _ => Ok(Some(false)),
             },
@@ -829,7 +829,7 @@ impl MssqlFact {
             },
             Self::FullTextPopulationsScope { .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::MssqlFullTextPopulation(point))) => {
-                    Ok(Some(point.fits_source(source)))
+                    Ok(Some(full_text_point_fits_source(point, source)))
                 }
                 _ => Ok(Some(false)),
             },
@@ -929,11 +929,11 @@ impl MssqlFact {
             Self::ReadableSecondaryRecovery(point) => point.fits_source(source),
             Self::MssqlWorkerStarvation(point) => point.fits_source(source),
             Self::MssqlCurrentExecutionProfile(point) => point.fits_source(source),
-            Self::MssqlTableMemory(point) => point.fits_source(source),
+            Self::MssqlTableMemory(point) => table_memory_point_fits_source(point, source),
             Self::MssqlColumnstoreRowgroup(point) => columnstore_point_fits_source(point, source),
-            Self::MssqlFullTextPopulation(point) => point.fits_source(source),
-            Self::MssqlCdc(point) => point.fits_source(source),
-            Self::MssqlChangeFeed(point) => point.fits_source(source),
+            Self::MssqlFullTextPopulation(point) => full_text_point_fits_source(point, source),
+            Self::MssqlCdc(point) => cdc_point_fits_source(point, source),
+            Self::MssqlChangeFeed(point) => change_feed_point_fits_source(point, source),
             Self::MssqlBackupHistory(point) => backup_history_point_fits_source(point, source),
             Self::ConfiguredLogRateLimits(point) => {
                 source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)

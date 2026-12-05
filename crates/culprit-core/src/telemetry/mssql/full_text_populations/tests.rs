@@ -199,7 +199,7 @@ fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_o
         if case == "source" {
             changed.source = "tables".into();
         }
-        assert!(!point.fits_source(&changed), "{case}");
+        assert!(!full_text_point_fits_source(&point, &changed), "{case}");
     }
 }
 #[test]

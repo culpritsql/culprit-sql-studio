@@ -81,11 +81,14 @@ pub(crate) fn native_id(id: u32) -> bool {
 }
 
 pub(crate) fn native_guid(value: &str) -> bool {
+    guid_shape(value) && value.bytes().any(|byte| !matches!(byte, b'-' | b'0'))
+}
+
+pub(crate) fn guid_shape(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(index, byte)| {
             if matches!(index, 8 | 13 | 18 | 23) { byte == b'-' } else { byte.is_ascii_hexdigit() }
         })
-        && value.bytes().any(|byte| !matches!(byte, b'-' | b'0'))
 }
 
 /// A native SQL datetime with no offset. Appending Z here checks calendar syntax only.

@@ -1,9 +1,13 @@
 //! SQL Server's oldest qualifying cleanup holder is one current statistic, not a history of all transactions.
-use super::*;
+use super::valid_counter;
+use culprit_model::{
+    NativeActivityIdentity, ids::valid_evidence_key as valid_key, resources::CLEANUP_ATTENTION_AGE_SECONDS,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlCleanupTransaction {
     pub session: NativeActivityIdentity,
     /// The generation is the engine's native begin time, with no invented UTC offset.
@@ -67,9 +71,8 @@ impl MssqlCleanupTransaction {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlCleanupHorizon {
     /// The oldest transaction with logged work or an explicit snapshot in this database.
     /// None establishes no such transaction, rather than proving no cleanup pressure.
