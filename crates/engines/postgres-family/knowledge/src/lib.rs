@@ -2,6 +2,7 @@
 
 mod read_sql;
 pub use read_sql::{activity, catalog, settings};
+pub mod connection_limit_words;
 pub mod foreign_key_words;
 pub mod hypopg;
 pub mod invalid_index;

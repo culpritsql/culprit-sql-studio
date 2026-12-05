@@ -454,6 +454,49 @@ fn forced_checkpoints_name_every_cause() {
     assert!(f[0].summary.contains("a manual CHECKPOINT, a base backup or CREATE DATABASE"));
 }
 
+#[test]
+fn registered_worker_and_checkpoint_findings_share_live_and_replay_assessment() {
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+
+    let mut snapshot = with_signals(
+        crate::engine_ids::POSTGRES,
+        vec![sig("connections", 92.0), sig("checkpoints-requested", 62.0), sig("checkpoints", 50.0)],
+    );
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let contributions = culprit_check_kit::Contributions::default();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let live = |snapshot| pipeline.run_with_contributions(snapshot, &roster, owner, &contributions).unwrap();
+    let replay = |snapshot| {
+        culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &contributions },
+            |input| pipeline.build(input),
+        )
+        .unwrap()
+    };
+    let relevant = |report: &crate::Report| {
+        report
+            .findings
+            .iter()
+            .filter(|finding| matches!(finding.check.as_str(), "worker-pressure" | "checkpoint-pressure"))
+            .map(|finding| serde_json::to_value(finding).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let selected = relevant(&live(snapshot.clone()));
+    assert_eq!(selected.len(), 2);
+    assert_eq!(selected, relevant(&replay(snapshot.clone())));
+
+    snapshot.pressure = None;
+    for report in [live(snapshot.clone()), replay(snapshot)] {
+        assert!(relevant(&report).is_empty());
+        for id in ["worker-pressure", "checkpoint-pressure"] {
+            let assessment = report.assessments.iter().find(|assessment| assessment.check == id).unwrap();
+            assert_eq!(assessment.status, crate::CheckStatus::Unavailable);
+        }
+    }
+}
+
 // C15: 61 waits an hour of half a second each is half a minute an hour: not a finding. What counts is the time,
 // the server's, since startup: at most Medium.
 #[test]

@@ -28,7 +28,7 @@ fn analyze_builtins(
         &checks::signals::replica_lag::ReplicaLagDiagnosis,
         &checks::signals::untrusted_constraint::UntrustedConstraintDiagnosis,
         &checks::pressure::network_wait::NetworkWaitDiagnosis { snapshot: evidence },
-        &checks::postgres::checkpoint_pressure::CheckpointPressureDiagnosis,
+        &*checks::postgres::checkpoint_pressure::CHECKPOINT_DIAGNOSIS,
         &checks::mssql::actual::PortableLastActualPlans,
     ];
     let ordered =
@@ -157,7 +157,7 @@ fn analyze_with_native_signals(
         .as_ref()
         .and_then(|pressure| pressure.native.retention.clone())
         .map(|value| ScanEvidence::new(origin.clone(), value));
-    let threadpool = ScanEvidence::new(origin.clone(), pressure::worker_pressure::worker_queue(snapshot, access));
+    let workers = pressure::worker_pressure::bind(source)?;
     let native = crate::native_spec(engine).bind_scan_checks(snapshot)?;
     let retries = ScanEvidence::new(
         origin.clone(),
@@ -182,7 +182,7 @@ fn analyze_with_native_signals(
         &signals::connection_churn::ConnectionChurnDiagnosis { period: period.as_ref() },
         &signals::operational_errors::OperationalErrorsDiagnosis { counters: &counters },
         &pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() },
-        &pressure::worker_pressure::WorkerPressureDiagnosis { threadpool: Some(&threadpool) },
+        &workers,
         &yugabyte::internal_retries::InternalRetriesDiagnosis { evidence: &retries },
     ];
     let checks = signals

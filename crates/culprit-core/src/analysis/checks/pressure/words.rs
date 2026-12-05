@@ -57,6 +57,11 @@ pub(crate) fn said(check: &dyn Check, s: &Snapshot) -> String {
     findings.iter().map(words).collect::<Vec<_>>().join("\n--\n")
 }
 
+fn said_kit(findings: Vec<Finding>) -> String {
+    assert!(!findings.is_empty(), "expected a pressure finding");
+    findings.iter().map(words).collect::<Vec<_>>().join("\n--\n")
+}
+
 /// Each `(scenario, what it says)` against what it said before its words moved to the catalog.
 pub(crate) fn pin(scenarios: Vec<(&str, String)>, expected: &[(&str, &str)]) {
     assert_eq!(scenarios.len(), expected.len(), "a scenario without its words");
@@ -142,9 +147,9 @@ fn checkpoint_pressure_words() {
         with_signals(crate::engine_ids::POSTGRES, vec![sig("checkpoints-requested", 45.0), sig("checkpoints", 200.0)]);
     pin(
         vec![
-            ("1gb", said(&CheckpointPressureCheck, &gb)),
-            ("5000mb", said(&CheckpointPressureCheck, &mb)),
-            ("unknown", said(&CheckpointPressureCheck, &none)),
+            ("1gb", said_kit(checkpoint_pressure(&gb))),
+            ("5000mb", said_kit(checkpoint_pressure(&mb))),
+            ("unknown", said_kit(checkpoint_pressure(&none))),
         ],
         CHECKPOINT_PRESSURE,
     );
@@ -350,20 +355,20 @@ fn worker_pressure_words() {
     };
     pin(
         vec![
-            ("waiting", said(&WorkerPressureCheck, &threadpool(vec![sig("threadpool-waiting", 2.0)]))),
-            ("one-waiting", said(&WorkerPressureCheck, &threadpool(vec![sig("threadpool-waiting", 1.0)]))),
-            ("history", said(&WorkerPressureCheck, &azure(threadpool(vec![history()])))),
+            ("waiting", said_kit(worker_pressure(&threadpool(vec![sig("threadpool-waiting", 2.0)])))),
+            ("one-waiting", said_kit(worker_pressure(&threadpool(vec![sig("threadpool-waiting", 1.0)])))),
+            ("history", said_kit(worker_pressure(&azure(threadpool(vec![history()]))))),
             (
                 "history-and-queue",
-                said(&WorkerPressureCheck, &azure(threadpool(vec![history(), sig("threadpool-waiting", 6.0)]))),
+                said_kit(worker_pressure(&azure(threadpool(vec![history(), sig("threadpool-waiting", 6.0)])))),
             ),
             (
                 "postgres",
-                said(&WorkerPressureCheck, &with_signals(crate::engine_ids::POSTGRES, vec![sig("connections", 92.0)])),
+                said_kit(worker_pressure(&with_signals(crate::engine_ids::POSTGRES, vec![sig("connections", 92.0)]))),
             ),
-            ("mysql-now", said(&WorkerPressureCheck, &peak(90.0, 100.0, None))),
-            ("lowered", said(&WorkerPressureCheck, &peak(20.0, 104.0, Some(9.0 * 86_400.0)))),
-            ("peak", said(&WorkerPressureCheck, &peak(20.0, 100.0, None))),
+            ("mysql-now", said_kit(worker_pressure(&peak(90.0, 100.0, None)))),
+            ("lowered", said_kit(worker_pressure(&peak(20.0, 104.0, Some(9.0 * 86_400.0))))),
+            ("peak", said_kit(worker_pressure(&peak(20.0, 100.0, None)))),
         ],
         WORKER_PRESSURE,
     );

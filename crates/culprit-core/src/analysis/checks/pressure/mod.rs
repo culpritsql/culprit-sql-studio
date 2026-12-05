@@ -37,20 +37,23 @@ pub use network_wait::*;
 pub use worker_pressure::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[&dyn Check] = &[
-    &MemoryGrantCheck,
-    &MemoryQueueCheck,
-    &CompilePressureCheck,
-    &CompileQueueCheck,
-    &CompilationPolicyCheck,
-    &SyncStatsRefreshCheck,
-    &WorkerPressureCheck,
-    &HeldCleanupCheck,
-    &NetworkWaitCheck,
-    &TierLimitCheck,
-    &CheckpointPressureCheck,
-    &RowLockWaitsCheck,
-];
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
+    use super::BuiltinCheck::{Kit, Legacy};
+    [
+        Legacy(&MemoryGrantCheck),
+        Legacy(&MemoryQueueCheck),
+        Legacy(&CompilePressureCheck),
+        Legacy(&CompileQueueCheck),
+        Legacy(&CompilationPolicyCheck),
+        Legacy(&SyncStatsRefreshCheck),
+        Kit(&WorkerPressureCheck),
+        Legacy(&HeldCleanupCheck),
+        Legacy(&NetworkWaitCheck),
+        Legacy(&TierLimitCheck),
+        Kit(&CheckpointPressureCheck),
+        Legacy(&RowLockWaitsCheck),
+    ]
+};
 
 /// A minute of waiting an hour: below it, a share of waiting is a share of very little.
 pub(crate) const MINUTE_MS: f64 = 60_000.0;
@@ -85,62 +88,9 @@ pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option
     (hours.filter(|h| *h >= crate::RATE_MIN_HOURS), windowed)
 }
 
-/// A single sighting at the moment of the scan, with nothing on record: worth watching, not acting on.
-pub(crate) fn seen_once() -> String {
-    t!(
-        "common.caveat.seen_once",
-        waits = crate::t!("core.dashboard.tile.waits"),
-        now = crate::t!("core.dashboard.tile.now")
-    )
-}
-
-fn uptime_words(hours: Option<f64>, engine: &str, opening: bool) -> String {
-    match (hours, opening) {
-        (Some(h), opening) if h >= 47.0 => {
-            let n = (h / 24.0).round();
-            if opening {
-                t!("common.since_started.days_opening", engine = engine, n = n, days = format!("{n}"))
-            } else {
-                t!("common.since_started.days", engine = engine, n = n, days = format!("{n}"))
-            }
-        }
-        (Some(h), opening) if h >= 1.5 => {
-            let n = h.round();
-            if opening {
-                t!("common.since_started.hours_opening", engine = engine, n = n, hours = format!("{n}"))
-            } else {
-                t!("common.since_started.hours", engine = engine, n = n, hours = format!("{n}"))
-            }
-        }
-        (Some(h), opening) => {
-            let n = (h * 60.0).round().max(1.0);
-            if opening {
-                t!("common.since_started.minutes_opening", engine = engine, n = n, minutes = format!("{n}"))
-            } else {
-                t!("common.since_started.minutes", engine = engine, n = n, minutes = format!("{n}"))
-            }
-        }
-        (None, false) => t!("common.since_started.unknown", engine = engine),
-        (None, true) => t!("common.since_started.unknown_opening", engine = engine),
-    }
-}
+pub(crate) use culprit_check_kit::worker_queue::seen_once;
 
 pub(crate) fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-}
-
-/// A PostgreSQL size setting ("1GB", "512MB", "64kB", or a bare number of MB as `max_wal_size` reports it) in MB.
-pub(crate) fn size_in_mb(text: &str) -> Option<f64> {
-    let text = text.trim();
-    let digits = text.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(text.len());
-    let number: f64 = text[..digits].parse().ok()?;
-    let factor = match text[digits..].trim().to_ascii_lowercase().as_str() {
-        "" | "mb" => 1.0,
-        "kb" => 1.0 / 1024.0,
-        "gb" => 1024.0,
-        "tb" => 1024.0 * 1024.0,
-        _ => return None,
-    };
-    Some(number * factor)
 }

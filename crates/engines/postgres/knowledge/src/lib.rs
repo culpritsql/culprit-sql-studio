@@ -2,6 +2,7 @@
 
 pub use family_knowledge as family;
 
+pub mod checkpoint_pressure;
 pub mod checks;
 pub mod json_columns;
 pub mod maintenance;

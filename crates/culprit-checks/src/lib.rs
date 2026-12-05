@@ -6,5 +6,6 @@ mod plugin_scan;
 pub mod posture;
 pub mod query_family;
 pub mod waits;
+pub mod worker_pressure;
 
 pub use plugin_scan::{analyze, open_scan, rank_by, rank_findings};

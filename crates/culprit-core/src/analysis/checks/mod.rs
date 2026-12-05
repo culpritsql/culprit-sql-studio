@@ -142,7 +142,7 @@ pub(crate) fn builtins() -> Vec<BuiltinCheck> {
         Mixed(config::CHECKS),
         Mixed(posture::CHECKS),
         Mixed(deadlocks::CHECKS),
-        Legacy(pressure::CHECKS),
+        Mixed(pressure::CHECKS),
         Legacy(signals::CHECKS),
         Mixed(mssql::actual::CHECKS),
     ] {
