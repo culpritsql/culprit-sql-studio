@@ -1,6 +1,7 @@
 //! SQL Server catalog identity, reusable across the scan and bounded catalog capture.
 pub mod check_constraints;
 pub mod columns;
+pub mod database_properties;
 pub mod defaults;
 pub mod expression;
 pub mod foreign_keys;

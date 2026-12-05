@@ -33,14 +33,27 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::resources::files::MssqlDatabaseFile::export(&config).unwrap();
+    crate::resources::files::StorageFileSizeBasis::export(&config).unwrap();
+    crate::workload_advice::originals::NativeTuningRecommendation::export(&config).unwrap();
+    crate::workload_advice::originals::NativeForcedPlan::export(&config).unwrap();
+    crate::workload_advice::originals::NativeQueryHint::export(&config).unwrap();
+    crate::workload_advice::originals::TuningPlanStatistics::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertiesObservation::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertiesRead::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertyCode::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertyCodeKind::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertyState::export(&config).unwrap();
+    crate::catalog::database_properties::MssqlDatabaseReplicaRole::export(&config).unwrap();
+    crate::catalog::database_properties::MssqlDatabaseReplicaRoleSource::export(&config).unwrap();
+    crate::catalog::database_properties::MssqlDatabaseReplicaRoleUnavailable::export(&config).unwrap();
+    crate::resources::instance::MssqlInstanceResourceObservation::export(&config).unwrap();
+    crate::resources::instance::MssqlInstanceSchedulerPoint::export(&config).unwrap();
+    crate::resources::instance::MssqlInstanceMemoryPoint::export(&config).unwrap();
+    crate::resources::instance::MssqlPendingIoPoint::export(&config).unwrap();
+    crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
+    crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
     crate::facts::MssqlFact::<
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
         (),
         (),
         (),

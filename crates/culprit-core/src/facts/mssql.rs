@@ -21,15 +21,11 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     MssqlAgentJobsSnapshot,
     CleanupSnapshot,
     StorageRead,
-    DatabasePropertiesRead,
     PageWaitSnapshot,
     TaskSpaceSnapshot,
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlDatabaseFile,
-    DatabasePropertiesObservation,
-    MssqlInstanceResourceObservation,
     MssqlWorkerStarvationPoint,
     MssqlCurrentExecutionProfilePoint,
     MssqlAgentJob,
@@ -49,9 +45,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     FileIoCounters,
     MssqlReadableSecondaryRecoveryPoint,
     MssqlCurrentRequestWorkObservation,
-    NativeTuningRecommendation,
-    NativeForcedPlan,
-    NativeQueryHint,
     MssqlCachedDefinition,
     MssqlRetainedPlanDefinition,
     AvailabilityReplicaSample,
@@ -122,10 +115,6 @@ pub(crate) trait MssqlHostFact {
         _result: &FocusedRequestResult,
     ) -> bool;
     fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity));
-    fn tuning_key(&self) -> String;
-    fn tuning_attribution_is_complete(&self) -> bool;
-    fn is_valid_tuning_fact(&self) -> bool;
-    fn redact_tuning(&mut self, grammar: &crate::dialect::GrammarProfile);
 }
 
 impl MssqlHostFact for MssqlFact {
@@ -650,52 +639,6 @@ impl MssqlHostFact for MssqlFact {
     }
 
     fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity)) {}
-
-    fn tuning_key(&self) -> String {
-        match self {
-            Self::MssqlTuningAutomaticOption(v) => format!("option:{}", v.name),
-            Self::MssqlTuningRecommendation(v) => {
-                tuning_scoped_key(&format!("recommendation:{}", v.name), &v.plan_scope)
-            }
-            Self::MssqlTuningForcedPlan(v) => {
-                tuning_scoped_key(&format!("forced:{}:{}", v.query_id, v.plan_id), &v.plan_scope)
-            }
-            Self::MssqlTuningQueryHint(v) => tuning_scoped_key(&format!("hint:{}", v.hint_id), &v.scope),
-            _ => String::new(),
-        }
-    }
-
-    fn tuning_attribution_is_complete(&self) -> bool {
-        let scope = match self {
-            Self::MssqlTuningAutomaticOption(_) => return true,
-            Self::MssqlTuningRecommendation(value) => &value.plan_scope,
-            Self::MssqlTuningForcedPlan(value) => &value.plan_scope,
-            Self::MssqlTuningQueryHint(value) => &value.scope,
-            _ => return false,
-        };
-        scope.is_valid() && *scope != crate::QueryStoreScope::Unknown
-    }
-
-    fn is_valid_tuning_fact(&self) -> bool {
-        match self {
-            Self::MssqlTuningAutomaticOption(option) => valid_tuning_option(option),
-            Self::MssqlTuningRecommendation(rec) => valid_tuning_recommendation(rec),
-            Self::MssqlTuningForcedPlan(forced) => valid_tuning_forced_plan(forced),
-            Self::MssqlTuningQueryHint(hint) => valid_tuning_query_hint(hint),
-            _ => false,
-        }
-    }
-
-    fn redact_tuning(&mut self, grammar: &crate::dialect::GrammarProfile) {
-        let payload = match self {
-            Self::MssqlTuningRecommendation(v) => &mut v.script,
-            Self::MssqlTuningQueryHint(v) => &mut v.hint,
-            _ => return,
-        };
-        if let DefinitionPayload::Available { text, .. } = payload {
-            *payload = DefinitionPayload::sql_with_grammar(text, grammar);
-        }
-    }
 }
 
 pub(super) fn native_failures_from_observations(

@@ -3,8 +3,8 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlDatabaseReplicaRoleSource {
     HadrDatabaseReplicaStates,
     DatabaseReplicaStates,
@@ -12,8 +12,8 @@ pub enum MssqlDatabaseReplicaRoleSource {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlDatabaseReplicaRoleUnavailable {
     UnsupportedPlatform,
     UnsupportedLayout,
@@ -28,8 +28,8 @@ pub enum MssqlDatabaseReplicaRoleUnavailable {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlDatabaseReplicaRole {
     /// A visible online boxed/MI catalog explicitly reported both membership IDs NULL.
     NotInAvailabilityGroup { observed_at: String },
@@ -66,10 +66,7 @@ impl MssqlDatabaseReplicaRole {
             Self::LocalAvailabilityGroup { source, replica_id, group_database_id, .. } => {
                 (*source != MssqlDatabaseReplicaRoleSource::HadrDatabaseReplicaStates
                     || point.native_database_id == point.catalog_database_id)
-                    && [replica_id, group_database_id].into_iter().all(|id| {
-                        crate::telemetry::replication::native_guid(id)
-                            && id.bytes().any(|byte| byte != b'0' && byte != b'-')
-                    })
+                    && [replica_id, group_database_id].into_iter().all(|id| crate::authority::native_guid(id))
             }
             Self::Unavailable { native_error_number, .. } => {
                 native_error_number.is_none_or(|value| value > 0 && i32::try_from(value).is_ok())

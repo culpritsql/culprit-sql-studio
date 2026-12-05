@@ -960,9 +960,9 @@ impl MssqlCaptureFact for MssqlFact {
                     && source.snapshot_read_context().is_ok_and(|context| point.matches_context(&context))
             }
             Self::HyperscaleLogComponent(point) => crate::telemetry::component_fits_source(point, source),
-            Self::DatabaseProperties(point) => point.fits_source(source),
-            Self::MssqlDatabaseFile(point) => point.fits_source(source),
-            Self::MssqlInstanceResources(point) => point.fits_source(source),
+            Self::DatabaseProperties(point) => database_properties_point_fits_source(point, source),
+            Self::MssqlDatabaseFile(point) => database_file_fits_source(point, source),
+            Self::MssqlInstanceResources(point) => instance_resource_point_fits_source(point, source),
             Self::PageWait(page) => page.fits_source_scope(source),
             Self::ExecutionGrant(point) => point.fits_source(source),
             _ => true,

@@ -60,6 +60,7 @@ pub mod source_id {
     pub const MISSING_INDEXES: &str = "missing_indexes";
     pub const FORWARDED_FETCHES: &str = "forwarded_fetches";
     pub const TUNING: &str = "tuning";
+    pub const INSTANCE_RESOURCES: &str = culprit_mssql::read_sources::resources::INSTANCE_RESOURCES.id;
     pub const TABLE_MEMORY: &str = culprit_mssql::read_sources::resources::TABLE_MEMORY.id;
     pub const FULL_TEXT_POPULATIONS: &str = culprit_mssql::read_sources::resources::FULL_TEXT_POPULATIONS.id;
     pub const CDC_STATUS: &str = culprit_mssql::read_sources::resources::CDC_STATUS.id;
@@ -169,7 +170,7 @@ pub mod source_id {
             ("OPEN_TRANSACTIONS", OPEN_TRANSACTIONS),
             ("PERSISTENT_VERSION_STORE", PERSISTENT_VERSION_STORE),
             ("STATEMENT_RUNTIME_CACHE", crate::telemetry::CACHED_RUNTIME_READ_SOURCE),
-            ("INSTANCE_RESOURCES", crate::telemetry::INSTANCE_RESOURCES_SOURCE),
+            ("INSTANCE_RESOURCES", INSTANCE_RESOURCES),
             ("DATABASE_PROPERTIES", crate::telemetry::DATABASE_PROPERTIES_SOURCE),
             ("HYPERSCALE_LOG_COMPONENTS", crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE),
             ("CONFIGURED_LOG_RATES", crate::telemetry::CONFIGURED_LOG_RATES_SOURCE),
@@ -262,7 +263,7 @@ pub mod source_id {
         crate::telemetry::MSSQL_CPU_NODES_SOURCE,
         crate::telemetry::MSSQL_MEMORY_NODES_SOURCE,
         crate::telemetry::MSSQL_POOL_SETTINGS_SOURCE,
-        crate::telemetry::INSTANCE_RESOURCES_SOURCE,
+        INSTANCE_RESOURCES,
         crate::telemetry::MSSQL_CPU_POOLS_SOURCE,
         crate::telemetry::MSSQL_CPU_HISTORY_SOURCE,
         DOCDB_EPOCHS,

@@ -3,7 +3,6 @@ use super::*;
 mod mssql;
 pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;
-pub(in crate::telemetry) use mssql::mssql_datetime;
 pub use mssql::{MssqlCatalogAvailability, MssqlConstraintIssueFields, MssqlIndexPresentation};
 
 pub use culprit_model::catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};

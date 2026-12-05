@@ -1,9 +1,9 @@
 //! One exact transport projection of the already decoded native point; no native read or admission decision.
+use super::super::*;
 use super::InstancePressurePoint;
-use culprit_core::{Result, telemetry::*};
 
 impl InstancePressurePoint {
-    pub(crate) fn observation(&self) -> Result<MssqlInstanceResourceObservation> {
+    pub fn observation(&self) -> Result<MssqlInstanceResourceObservation> {
         let point = MssqlInstanceResourceObservation {
             observed_at: self.observed_at.clone(),
             schedulers: MssqlInstanceSchedulerPoint {

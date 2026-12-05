@@ -84,6 +84,7 @@ pub use database_properties::{
     DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
     MssqlDatabaseReplicaRoleUnavailable,
 };
+pub(crate) use database_properties::{database_properties_point_fits_source, database_properties_read};
 pub use full_text_populations::*;
 pub use hyperscale_log_components::*;
 pub use hyperscale_replicas::*;
@@ -95,7 +96,8 @@ pub use relational_input_proof::*;
 pub use replica_database_progress::*;
 pub use request_resources::*;
 pub use sources::*;
-pub use storage::{MssqlDatabaseFile, MssqlDatabaseFileProfile};
+pub(crate) use storage::database_file_fits_source;
+pub use storage::{MssqlDatabaseFile, MssqlDatabaseFileProfile, StorageFileSizeBasis};
 pub(in crate::telemetry) use storage::{database_file_observation, is_shared_tempdb_log_owner};
 pub(crate) use suspect_pages::retained_suspect_pages_from_captured;
 pub use suspect_pages::{

@@ -1,8 +1,11 @@
 //! Each bounded DMV population is aggregated once. The cap+1 witness remains visible, and nullable/invalid native
 //! values are counted before the summary. No ordering/sort, SQL text, plan, file path, new sampler or retry.
-use super::{MAX_GRANT_REQUESTS, MAX_PENDING_IOS, MAX_SCHEDULERS, MAX_WAITING_TASKS};
+use crate::resources::instance::{
+    MAX_INSTANCE_RESOURCE_GRANT_REQUESTS as MAX_GRANT_REQUESTS, MAX_INSTANCE_RESOURCE_PENDING_IOS as MAX_PENDING_IOS,
+    MAX_INSTANCE_RESOURCE_SCHEDULERS as MAX_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS as MAX_WAITING_TASKS,
+};
 
-pub(super) fn query() -> String {
+pub fn instance_pressure_sql() -> String {
     format!(
         r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
  s.scheduler_population_rows,s.scheduler_rows,s.scheduler_invalid,s.runnable_tasks,s.worker_queue,s.failed_worker_creations,

@@ -1,4 +1,6 @@
 //! One native field projection per source, shared by scans, admission and retained-history capture.
+pub mod files;
+pub mod instance;
 pub mod log_rates;
 pub mod managed_instance;
 

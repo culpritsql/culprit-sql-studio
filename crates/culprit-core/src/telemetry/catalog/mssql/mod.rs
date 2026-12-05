@@ -1,22 +1,11 @@
 //! SQL Server native catalog availability, datetime parsing, object definitions, and projections.
 use super::*;
-use chrono::{Datelike, NaiveDateTime, Timelike};
 
 mod projection;
 pub use culprit_mssql::catalog::relational_projection::MssqlConstraintIssueFields;
 pub use projection::MssqlIndexPresentation;
 
 pub use culprit_mssql::catalog::MssqlCatalogAvailability;
-
-/// SQL Server datetime facts carry no offset and at most native millisecond text precision.
-/// The caller keeps their source meaning; parsing supplies no UTC instant or physical owner.
-pub(in crate::telemetry) fn mssql_datetime(value: &str) -> Option<NaiveDateTime> {
-    if !(19..=23).contains(&value.len()) || !value.is_ascii() {
-        return None;
-    }
-    let time = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").ok()?;
-    ((1753..=9999).contains(&time.year()) && time.nanosecond() < 1_000_000_000).then_some(time)
-}
 
 pub(crate) trait MssqlDefinitionFact {
     fn definition_key(&self) -> Result<String>;
