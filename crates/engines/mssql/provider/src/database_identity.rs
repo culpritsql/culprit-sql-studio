@@ -78,7 +78,7 @@ impl Context {
 #[derive(Debug)]
 pub(crate) struct GovernanceRead {
     pub context: Context,
-    pub configured_log_rates: Result<Option<culprit_core::telemetry::ConfiguredLogRateLimits>>,
+    pub configured_log_rates: Result<Option<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateLimits>>,
 }
 
 pub(crate) async fn read_azure(reader: &mut impl NativeRead) -> Result<Context> {

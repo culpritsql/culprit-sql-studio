@@ -93,7 +93,7 @@ pub const HYPERSCALE_LOG_COMPONENTS: Source = Source {
     delivers: &[],
 };
 pub const CONFIGURED_LOG_RATES: Source = Source {
-    name: culprit_core::telemetry::CONFIGURED_LOG_RATES_SOURCE,
+    name: culprit_mssql_knowledge::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
     reads: culprit_core::key!("provider.mssql.source.configured_log_rates"),
     delivers: &[],
 };

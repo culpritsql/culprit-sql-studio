@@ -14,7 +14,7 @@ fn report(case: usize) -> ConfiguredLogRateReport {
         }) => Some(*point),
         _ => None,
     });
-    let read = ConfiguredLogRateRead::from_source(&source, point).unwrap();
+    let read = configured_log_rate_read(&source, point).unwrap();
     culprit_core::analysis::configured_log_rates::explain(&read, true).unwrap()
 }
 

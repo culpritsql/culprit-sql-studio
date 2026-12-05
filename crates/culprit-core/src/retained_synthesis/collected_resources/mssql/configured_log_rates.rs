@@ -18,7 +18,7 @@ pub fn configured_log_rates(capture: &EvidenceCapture) -> Result<CollectedConfig
             _ => Err(locate_error!(invalid())),
         })
         .transpose()?;
-    let read = ConfiguredLogRateRead::from_source(capture.source(), point)
+    let read = configured_log_rate_read(capture.source(), point)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let report = culprit_core::analysis::configured_log_rates::explain(&read, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

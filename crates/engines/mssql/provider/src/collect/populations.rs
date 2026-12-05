@@ -12,7 +12,7 @@ pub(super) struct Workloads {
     stop_followup: bool,
     pending_compilation: Option<signals::PendingCompilationRead>,
     compilation: signals::CompilationRead,
-    configured_log_rates: Option<Result<Box<culprit_core::telemetry::ConfiguredLogRateRead>>>,
+    configured_log_rates: Option<Result<Box<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateRead>>>,
 }
 
 impl Workloads {
@@ -31,7 +31,7 @@ impl Workloads {
 
     pub(super) fn take_configured_log_rates(
         &mut self,
-    ) -> Option<Result<Box<culprit_core::telemetry::ConfiguredLogRateRead>>> {
+    ) -> Option<Result<Box<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateRead>>> {
         self.configured_log_rates.take()
     }
 

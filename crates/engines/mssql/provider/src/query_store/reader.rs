@@ -104,7 +104,7 @@ impl<R: NativeRead> Reader<R> {
         shutdown: SourceShutdown,
         host: &str,
         port: u16,
-    ) -> Result<Option<culprit_core::telemetry::ConfiguredLogRateRead>> {
+    ) -> Result<Option<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateRead>> {
         if shutdown != SourceShutdown::Quiescent {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
@@ -120,16 +120,14 @@ impl<R: NativeRead> Reader<R> {
         let Some(window) = &self.window else { return Ok(None) };
         let Some(context) = window.compilation_context(host, port) else { return Ok(None) };
         let Some(point) = window.configured_log_rates.clone()? else { return Ok(None) };
-        let read = culprit_core::telemetry::ConfiguredLogRateRead {
+        use culprit_mssql_knowledge::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
+        ConfiguredLogRateRead::from_original(
             context,
-            source: culprit_core::telemetry::StateSourceCoverage::observed(
-                culprit_core::telemetry::CONFIGURED_LOG_RATES_SOURCE.into(),
-                1,
-                false,
-            ),
-            observation: Some(Box::new(point)),
-        };
-        read.is_valid_read(true).then_some(Some(read)).ok_or_else(invalid_data)
+            culprit_core::telemetry::StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), 1, false),
+            Some(point),
+            true,
+        )
+        .map(Some)
     }
 
     /// Inspect only this reader's already acquired source profile; never perform replacement discovery.

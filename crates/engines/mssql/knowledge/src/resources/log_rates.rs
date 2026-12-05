@@ -1,6 +1,13 @@
 //! Native log-rate projections have a common column roster.
 use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text};
-use culprit_model::{Result, UtcInstant};
+use culprit_model::{
+    EngineId, Error, OwnerVisitor, OwnerWalkResult, Result, SourceState, StateSourceCoverage, locate_error,
+    plan::digest,
+    time::{ObservationBounds, canonical_time},
+};
+use culprit_protocol::{CollectionStop, NativeReadContext};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub const COLUMNS: &str = "database_id AS configured_log_database_id,primary_group_id AS configured_log_group_id,primary_max_log_rate AS configured_log_workload_group,pool_max_log_rate AS configured_log_resource_pool,instance_max_log_rate AS configured_log_instance";
 pub const CLOCK: &str = "CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS configured_log_observed_at";
@@ -28,28 +35,26 @@ pub fn columns() -> &'static str {
     ",@culprit_log_database_id AS configured_log_database_id,@culprit_log_group_id AS configured_log_group_id,@culprit_log_workload_group AS configured_log_workload_group,@culprit_log_resource_pool AS configured_log_resource_pool,@culprit_log_instance AS configured_log_instance"
 }
 
-pub struct LogRatePoint {
-    pub observed_at: Option<UtcInstant>,
-    pub database_id: u32,
-    pub group_id: Option<u32>,
-    pub workload_group: Option<u64>,
-    pub resource_pool: Option<u64>,
-    pub instance: Option<u64>,
-}
-
-impl LogRatePoint {
-    pub fn decode(row: &NativeRow, clock: &str) -> Result<Self> {
+impl ConfiguredLogRateLimits {
+    pub fn decode(row: &NativeRow, database_incarnation: &str, clock: &str) -> Result<Self> {
         let database_id = database_id(integer(row, "configured_log_database_id")?)?;
-        let group_id = optional_integer(row, "configured_log_group_id")?.map(narrow_id).transpose()?;
-        let count = |column| optional_integer(row, column).map(|value| value.map(|count| count as u64));
-        Ok(Self {
-            observed_at: optional_text(row, clock)?.map(|at| UtcInstant::parse(&at)).transpose()?,
-            database_id,
-            group_id,
-            workload_group: count("configured_log_workload_group")?,
-            resource_pool: count("configured_log_resource_pool")?,
-            instance: count("configured_log_instance")?,
-        })
+        let workload_group_id =
+            optional_integer(row, "configured_log_group_id")?.map(narrow_id).transpose()?.map(|id| id.to_string());
+        let counter = |column| -> Result<Option<String>> {
+            optional_integer(row, column)?
+                .map(|value| u64::try_from(value).map(|count| count.to_string()).map_err(|_| invalid_data()))
+                .transpose()
+        };
+        let point = Self {
+            observed_at: optional_text(row, clock)?.map(|at| canonical_time(&at)).transpose()?,
+            database_id: database_id.to_string(),
+            database_incarnation: database_incarnation.to_owned(),
+            workload_group_id,
+            workload_group_bytes_per_second: counter("configured_log_workload_group")?,
+            resource_pool_bytes_per_second: counter("configured_log_resource_pool")?,
+            instance_bytes_per_second: counter("configured_log_instance")?,
+        };
+        point.is_valid().then_some(point).ok_or_else(invalid_data)
     }
 }
 
@@ -59,4 +64,114 @@ fn narrow_id(value: i64) -> Result<u32> {
 
 fn database_id(value: i64) -> Result<u32> {
     narrow_id(value).and_then(|value| if value == 0 { Err(invalid_data()) } else { Ok(value) })
+}
+
+pub const CONFIGURED_LOG_RATES_SOURCE: &str = "configured-log-rates";
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID, validate = Self::validate_admission)]
+pub struct ConfiguredLogRateLimits {
+    pub observed_at: Option<String>,
+    pub database_id: String,
+    /// Original logical database incarnation; an endpoint or a local numeric ID cannot replace it.
+    pub database_incarnation: String,
+    pub workload_group_id: Option<String>,
+    pub workload_group_bytes_per_second: Option<String>,
+    pub resource_pool_bytes_per_second: Option<String>,
+    pub instance_bytes_per_second: Option<String>,
+}
+
+impl ConfiguredLogRateLimits {
+    fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+        visitor.check_integrity(self.is_valid())
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.observed_at.as_deref().is_none_or(|at| canonical_time(at).is_ok_and(|time| time == at))
+            && native_integer(&self.database_id, i32::MAX as u64).is_some_and(|id| id > 0)
+            && !self.database_incarnation.is_empty()
+            && self.database_incarnation.len() <= 256
+            && !self.database_incarnation.chars().any(char::is_control)
+            && self.workload_group_id.as_deref().is_none_or(|id| native_integer(id, i32::MAX as u64).is_some())
+            && [
+                &self.workload_group_bytes_per_second,
+                &self.resource_pool_bytes_per_second,
+                &self.instance_bytes_per_second,
+            ]
+            .into_iter()
+            .all(|value| value.as_deref().is_none_or(|value| native_integer(value, i64::MAX as u64).is_some()))
+    }
+
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(locate_error!(invalid()));
+        }
+        serde_json::to_vec(&(&self.database_incarnation, &self.database_id, &self.observed_at))
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| locate_error!(invalid()))
+    }
+
+    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
+        self.is_valid()
+            && context.is_valid()
+            && context.target.engine() == crate::ID
+            && context
+                .target
+                .database()
+                .is_some_and(|database| database.incarnation.as_deref() == Some(self.database_incarnation.as_str()))
+            && self.observed_at.as_deref().is_none_or(|at| {
+                ObservationBounds::new(&context.observed_from, &context.observed_until)
+                    .is_some_and(|bounds| bounds.contains(at))
+            })
+    }
+}
+
+/// Exactly one current configuration point. Missing archived body retains the original source count.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID, validate = Self::validate_admission)]
+pub struct ConfiguredLogRateRead {
+    pub context: NativeReadContext,
+    pub source: StateSourceCoverage,
+    pub observation: Option<Box<ConfiguredLogRateLimits>>,
+}
+
+impl ConfiguredLogRateRead {
+    fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+        visitor.check_integrity(self.is_valid_read(false))
+    }
+
+    pub fn from_original(
+        context: NativeReadContext,
+        source: StateSourceCoverage,
+        observation: Option<ConfiguredLogRateLimits>,
+        read_complete: bool,
+    ) -> Result<Self> {
+        let read = Self { context, source, observation: observation.map(Box::new) };
+        read.is_valid_read(read_complete).then_some(read).ok_or_else(|| locate_error!(invalid()))
+    }
+
+    pub fn is_valid_read(&self, read_complete: bool) -> bool {
+        let observed = self.observation.is_some() as u32;
+        self.context.is_valid()
+            && self.context.target.engine() == crate::ID
+            && self.context.target.database().is_some()
+            && self.source.is_valid()
+            && self.source.source == CONFIGURED_LOG_RATES_SOURCE
+            && self.source.records <= 1
+            && observed <= self.source.records
+            && (!read_complete || observed == self.source.records)
+            && self.observation.as_deref().is_none_or(|point| {
+                matches!(self.source.state, SourceState::Collected | SourceState::Partial)
+                    && point.matches_context(&self.context)
+            })
+            && (self.context.partition.is_qualified() || !self.source.complete_scope)
+    }
+}
+
+fn native_integer(value: &str, maximum: u64) -> Option<u64> {
+    value.parse::<u64>().ok().filter(|number| *number <= maximum && number.to_string() == value)
+}
+
+fn invalid() -> Error {
+    CollectionStop::InvalidPage.error()
 }

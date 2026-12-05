@@ -1,12 +1,13 @@
 //! Configured limits preserve the measured scope and original integer text.
 
-use culprit_model::{Metric, SourceState, format, t};
+use crate::resources::log_rates::ConfiguredLogRateRead;
+use culprit_model::{Error, Metric, Result, SourceState, format, locate_error, t};
+use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub enum ConfiguredLogRateScope {
@@ -15,9 +16,7 @@ pub enum ConfiguredLogRateScope {
     DatabaseEngineInstance,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct ConfiguredLogRateEntry {
     pub scope: ConfiguredLogRateScope,
@@ -27,42 +26,41 @@ pub struct ConfiguredLogRateEntry {
     pub metric: Metric,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct PointReading<'a> {
-    pub workload_group: Option<&'a str>,
-    pub resource_pool: Option<&'a str>,
-    pub instance: Option<&'a str>,
-    pub workload_group_known: bool,
-    pub clock_known: bool,
-}
-
-pub struct Explanation {
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct ConfiguredLogRateReport {
+    pub context: NativeReadContext,
+    pub source_state: SourceState,
+    pub source_reason: Option<String>,
+    pub read_complete: bool,
+    pub native_rows: u32,
+    pub observed_rows: u32,
+    pub observed_at: Option<String>,
+    pub workload_group_id: Option<String>,
     pub title: String,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<ConfiguredLogRateEntry>,
-    pub source_reason: Option<String>,
 }
 
-pub fn explain(
-    point: Option<PointReading<'_>>,
-    native_rows: u32,
-    state: SourceState,
-    read_complete: bool,
-    qualified_local_owner: bool,
-) -> Explanation {
-    let point = point.as_ref();
+pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<ConfiguredLogRateReport> {
+    if !read.is_valid_read(read_complete) {
+        return Err(locate_error!(Error::invalid(t!("view.configured_log_rates.invalid"))));
+    }
+    let point = read.observation.as_deref();
+    let native_rows = read.source.records;
+    let state = read.source.state;
+    let qualified_local_owner = read.context.has_qualified_local_owner();
     let mut limitations = vec![
         t!("view.configured_log_rates.limit.configuration"),
         t!("view.configured_log_rates.limit.components"),
         t!("view.configured_log_rates.limit.scopes"),
         t!("view.configured_log_rates.limit.history"),
     ];
-    if point.is_some_and(|point| !point.workload_group_known) || !qualified_local_owner {
+    if point.is_some_and(|point| point.workload_group_id.is_none()) || !qualified_local_owner {
         limitations.push(t!("view.configured_log_rates.limit.identity"));
     }
-    if point.is_some_and(|point| !point.clock_known) {
+    if point.is_some_and(|point| point.observed_at.is_none()) {
         limitations.push(t!("view.configured_log_rates.limit.clock"));
     }
     if !read_complete || point.is_none() && native_rows != 0 || state == SourceState::Partial {
@@ -71,14 +69,21 @@ pub fn explain(
     let entries = point
         .map(|point| {
             vec![
-                entry(ConfiguredLogRateScope::UserWorkloadGroup, point.workload_group),
-                entry(ConfiguredLogRateScope::UserResourcePool, point.resource_pool),
-                entry(ConfiguredLogRateScope::DatabaseEngineInstance, point.instance),
+                entry(ConfiguredLogRateScope::UserWorkloadGroup, point.workload_group_bytes_per_second.as_deref()),
+                entry(ConfiguredLogRateScope::UserResourcePool, point.resource_pool_bytes_per_second.as_deref()),
+                entry(ConfiguredLogRateScope::DatabaseEngineInstance, point.instance_bytes_per_second.as_deref()),
             ]
         })
         .unwrap_or_default();
 
-    Explanation {
+    Ok(ConfiguredLogRateReport {
+        context: read.context.clone(),
+        source_state: state,
+        read_complete,
+        native_rows,
+        observed_rows: u32::from(point.is_some()),
+        observed_at: point.and_then(|point| point.observed_at.clone()),
+        workload_group_id: point.and_then(|point| point.workload_group_id.clone()),
         title: t!("view.configured_log_rates.title"),
         summary: if point.is_some() {
             t!("view.configured_log_rates.summary.observed")
@@ -88,7 +93,7 @@ pub fn explain(
         source_reason: (state == SourceState::Unavailable).then(|| t!("view.configured_log_rates.unavailable")),
         limitations,
         entries,
-    }
+    })
 }
 
 fn entry(scope: ConfiguredLogRateScope, value: Option<&str>) -> ConfiguredLogRateEntry {

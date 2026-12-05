@@ -1,3 +1,4 @@
+use super::super::*;
 use super::*;
 
 fn point() -> ConfiguredLogRateLimits {
@@ -90,9 +91,25 @@ fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limi
 }
 
 #[test]
+fn same_logical_incarnation_cannot_bind_a_configuration_point_to_a_foreign_owner() {
+    let source = source();
+    let captured = configured_log_rate_read(&source, Some(point())).unwrap();
+    let mut foreign = captured.context.clone();
+    let CollectionTarget::Database(database) = &mut foreign.target else { panic!("database context") };
+    database.engine = crate::engine_ids::POSTGRES;
+    assert!(foreign.is_valid());
+    assert!(!point().matches_context(&foreign));
+    assert!(ConfiguredLogRateRead::from_original(foreign, captured.source.clone(), Some(point()), true).is_err());
+    let mut wrong_clock = captured;
+    wrong_clock.observation.as_mut().unwrap().observed_at = Some("2020-01-01T12:00:02Z".into());
+    let roster = culprit_portable_roster::builtin_roster();
+    assert!(roster.admit_value(&wrong_clock).is_err());
+}
+
+#[test]
 fn missing_archived_body_keeps_original_count_and_cannot_be_a_complete_empty_read() {
     let source = source();
-    let read = ConfiguredLogRateRead::from_source(&source, None).unwrap();
+    let read = configured_log_rate_read(&source, None).unwrap();
     assert!(read.is_valid_read(false));
     assert!(!read.is_valid_read(true));
     assert_eq!(read.source.records, 1);

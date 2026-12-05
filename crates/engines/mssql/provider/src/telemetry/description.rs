@@ -217,7 +217,7 @@ pub(crate) async fn query_history_identity<R: NativeRead>(
 pub(super) struct DatabaseContext {
     pub database: DatabaseIdentity,
     pub physical_incarnation: String,
-    pub configured_log_rates: Result<Option<culprit_core::telemetry::ConfiguredLogRateLimits>>,
+    pub configured_log_rates: Result<Option<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateLimits>>,
 }
 
 pub(super) async fn identity_detail<R: NativeRead>(
