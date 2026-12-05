@@ -1,9 +1,9 @@
 //! A historical maintenance phase and a later blocking closure keep distinct receipts and owner authority.
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector::capture::SourceFactory;
-use culprit_collector::capture::collect;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::capture::SourceFactory;
+use culprit_collector_host::capture::collect;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::telemetry::ActivityPolicy;
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -12,14 +12,30 @@ const NEW_OWNER_BACKEND: &str = "2026-11-15T09:59:00.000001Z";
 
 struct ProgressFactory(std::sync::Mutex<Option<NativeReader>>);
 #[async_trait::async_trait]
-impl SourceFactory for ProgressFactory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ProgressFactory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(crate::progress::fixture_source(self.0.lock().unwrap().take().unwrap(), request))
     }
 }
 struct ActivityFactory(std::sync::Mutex<Option<NativeReader>>);
 #[async_trait::async_trait]
-impl SourceFactory for ActivityFactory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ActivityFactory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(crate::telemetry::activity::fixture_source(self.0.lock().unwrap().take().unwrap(), request))
     }
@@ -33,11 +49,20 @@ struct Captured {
 
 fn outbox() -> (tempfile::TempDir, Outbox) {
     let directory = tempfile::tempdir().unwrap();
-    let outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let outbox = Outbox::create(
+        culprit_collector_host::capture::test_capture_admission(),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     (directory, outbox)
 }
 
-async fn collected(outbox: &mut Outbox, factory: &dyn SourceFactory, request: CollectionRequest) -> Captured {
+async fn collected(
+    outbox: &mut Outbox,
+    factory: &dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>,
+    request: CollectionRequest,
+) -> Captured {
     let roster = culprit_portable_roster::builtin_roster();
     let mut lease = outbox.reserve("maintenance", &request).await.unwrap();
     let identity = lease.identity().clone();

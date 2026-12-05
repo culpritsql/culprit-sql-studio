@@ -4,11 +4,11 @@ use culprit_model::{
 };
 use std::path::Path;
 
-pub(crate) fn io_failure(error: Error, cause: &std::io::Error) -> Error {
+pub fn io_failure(error: Error, cause: &std::io::Error) -> Error {
     filesystem_failure(error, cause, None)
 }
 
-pub(crate) fn io_failure_at(error: Error, cause: &std::io::Error, path: impl AsRef<Path>) -> Error {
+pub fn io_failure_at(error: Error, cause: &std::io::Error, path: impl AsRef<Path>) -> Error {
     filesystem_failure(error, cause, Some(path.as_ref()))
 }
 
@@ -20,14 +20,14 @@ fn filesystem_failure(error: Error, cause: &std::io::Error, path: Option<&Path>)
         .attach_storage_detail(cause.to_string(), path)
 }
 
-pub(crate) fn ownership_failure(error: Error, cause: &crate::durable_fs::OwnershipError, path: &Path) -> Error {
+pub fn ownership_failure(error: Error, cause: &crate::durable_fs::OwnershipError, path: &Path) -> Error {
     match cause {
         crate::durable_fs::OwnershipError::Io(io) => io_failure_at(error, io, path),
         _ => error,
     }
 }
 
-pub(crate) fn journal_failure(error: Error, cause: &rusqlite::Error) -> Error {
+pub fn journal_failure(error: Error, cause: &rusqlite::Error) -> Error {
     let rusqlite::Error::SqliteFailure(result, message) = cause else { return error };
     let Some((kind, code)) = StorageCode::classify_local_journal(result.extended_code) else { return error };
     error

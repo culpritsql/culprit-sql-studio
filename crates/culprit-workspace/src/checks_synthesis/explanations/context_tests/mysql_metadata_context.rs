@@ -163,7 +163,7 @@ async fn a_replayed_row_receipt_changed_capture_or_foreign_native_owner_cannot_r
 #[tokio::test]
 async fn the_existing_local_capture_owner_seals_the_selected_cohort_and_reopens_it_without_native_queries() {
     let (source, rows) = test_support::metadata_lock_context_evidence(Case::Mysql);
-    let fixture = culprit_collector::analytical::test_support::LocalCaptureFixture::activity(source, rows).await;
+    let fixture = culprit_collector_host::analytical::test_support::LocalCaptureFixture::activity(source, rows).await;
     assert_eq!(fixture.manifest.status, CollectionStatus::Complete);
     assert_eq!(fixture.manifest.source_queries, 0);
     // This canonical-file fixture has no database/provider and adds no synthesis reread.

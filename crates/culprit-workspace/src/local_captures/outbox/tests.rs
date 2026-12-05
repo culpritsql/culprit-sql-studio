@@ -8,13 +8,13 @@ mod table_full_text;
 mod table_memory;
 mod tempdb_metadata_memory;
 use super::*;
-use culprit_collector::analytical::test_support::LocalCaptureFixture;
+use culprit_collector_host::analytical::test_support::LocalCaptureFixture;
 use culprit_core::evidence::test_support::page_server_read_evidence_cases;
 use culprit_core::{ErrorDetail, limits::OperationGuard, query_store_statement_report::QueryStoreStatementBinding};
 mod snapshots;
 
 fn fixture_route(id: &str) -> LocalCaptureRoute<'_> {
-    LocalCaptureRoute { id, generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
+    LocalCaptureRoute { id, generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION }
 }
 
 async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalPageServerReads> {
@@ -267,7 +267,7 @@ mod incident_history;
 
 #[tokio::test]
 async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projection() {
-    use culprit_collector::analytical::test_support::SourceAcquisitionCase;
+    use culprit_collector_host::analytical::test_support::SourceAcquisitionCase;
     use culprit_core::ErrorCode;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -362,7 +362,7 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
 
 #[tokio::test]
 async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_reads_wait() {
-    use culprit_collector::analytical::test_support::SourceAcquisitionCase;
+    use culprit_collector_host::analytical::test_support::SourceAcquisitionCase;
     let home = tempfile::tempdir().unwrap();
     let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     for name in ["first", "second"] {
@@ -424,7 +424,7 @@ async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_re
 
 #[tokio::test]
 async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a_reader() {
-    use culprit_collector::analytical::test_support::SourceAcquisitionCase;
+    use culprit_collector_host::analytical::test_support::SourceAcquisitionCase;
     let home = tempfile::tempdir().unwrap();
     let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     for name in ["original", "substitute"] {
@@ -478,7 +478,7 @@ async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a
 
 #[tokio::test]
 async fn an_observed_revocation_survives_restoring_the_capture_owners_files() {
-    use culprit_collector::analytical::test_support::SourceAcquisitionCase;
+    use culprit_collector_host::analytical::test_support::SourceAcquisitionCase;
     let home = tempfile::tempdir().unwrap();
     let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "capture-owner";

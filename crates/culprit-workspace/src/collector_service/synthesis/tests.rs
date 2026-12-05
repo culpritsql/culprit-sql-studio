@@ -103,7 +103,7 @@ async fn bounded_local_failure_defers_analysis_without_cancelling_the_running_se
             settle(&cancellation, guard, async { Err::<(), _>(CollectionStop::ByteLimit.error()) }).await.unwrap_err();
         assert!(matches!(
             budget_deferral(error).unwrap(),
-            SynthesisTurn::Deferred { reason: culprit_collector::synthesis::SynthesisDeferral::LocalBudget }
+            SynthesisTurn::Deferred { reason: culprit_collector_host::synthesis::SynthesisDeferral::LocalBudget }
         ));
         deferred.notify_one();
         cancellation.cancelled().await;

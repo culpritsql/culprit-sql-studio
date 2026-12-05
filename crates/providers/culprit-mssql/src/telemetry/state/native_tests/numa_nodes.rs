@@ -1,12 +1,20 @@
 use super::*;
 use crate::test_support::{owned_captures::OwnedCaptures, receipt_directory, save_cost_receipt};
-use culprit_collector::capture::SourceFactory;
+use culprit_collector_host::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 struct Factory<'a>(&'a MssqlProvider);
 #[async_trait::async_trait]
-impl SourceFactory for Factory<'_> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_> {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.0.telemetry_source(request)
     }

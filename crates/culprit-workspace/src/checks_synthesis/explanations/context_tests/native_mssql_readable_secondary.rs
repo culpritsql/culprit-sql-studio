@@ -11,7 +11,7 @@
 //!    (`redo_col` visible on secondary) -> ended `ReadableSecondaryRecovery` (`NotObserved`) + post-recovery
 //!    `Activity` -> canonical reopen -> `DiagnosticLifecycle::Resolved` Gold retaining the native culprit and action.
 use super::*;
-use culprit_collector::{
+use culprit_collector_host::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
     outbox::CompletedCaptureBudget,
@@ -26,8 +26,12 @@ use serde_json::json;
 
 struct Factory(SourceEndpoint);
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

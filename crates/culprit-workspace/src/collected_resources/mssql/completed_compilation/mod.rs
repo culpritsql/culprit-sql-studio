@@ -1,6 +1,6 @@
 //! Local original compilation history uses the same pure view, without fabricating an archive capture.
 use super::*;
-use culprit_collector::outbox::CompletedSnapshot;
+use culprit_collector_host::outbox::CompletedSnapshot;
 use culprit_core::CompilationReport;
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_core::telemetry::MssqlDataset;

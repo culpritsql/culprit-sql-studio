@@ -1,6 +1,6 @@
 //! The real automatic queue uses the normal pure synthesizer and canonical zero-native-work writer.
 use super::*;
-use culprit_collector::{
+use culprit_collector_host::{
     analytical::test_support::LocalCaptureFixture,
     outbox::{CompletedCaptureBudget, DiagnosticInput, DiagnosticUpdate, Outbox},
     synthesis::{AutomaticSynthesis, SynthesisTurn},

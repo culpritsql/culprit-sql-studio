@@ -1,8 +1,8 @@
 use super::super::super::*;
 use crate::{connect::Connector, read::NativeRead, rows::quote_ident};
 use culprit_admission::SourceGate;
-use culprit_collector::capture::SourceFactory;
-use culprit_collector::capture::collect_once;
+use culprit_collector_host::capture::SourceFactory;
+use culprit_collector_host::capture::collect_once;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::{ConnectionSpec, Provider, SourceState};
@@ -510,7 +510,15 @@ pub(super) fn request() -> CollectionRequest {
 
 struct Factory<'a>(&'a crate::PostgresProvider);
 #[async_trait::async_trait]
-impl SourceFactory for Factory<'_> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_> {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let source = self.0.telemetry_source(request)?;
         assert_eq!(source.query_count(), 0, "source construction must remain lazy");
@@ -526,7 +534,15 @@ struct ObservedFactory<'a> {
     cancel_after_first_page: bool,
 }
 #[async_trait::async_trait]
-impl SourceFactory for ObservedFactory<'_> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ObservedFactory<'_> {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let inner = self.provider.telemetry_source(request)?;
         assert_eq!(inner.query_count(), 0);

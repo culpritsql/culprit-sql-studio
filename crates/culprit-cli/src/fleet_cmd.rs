@@ -3,9 +3,9 @@ use crate::{
     output::{Format, Out},
 };
 use clap::Args;
-use culprit_collector::fleet::FleetJournal;
-use culprit_collector::fleet::FleetRunner;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::fleet::FleetJournal;
+use culprit_collector_host::fleet::FleetRunner;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::{Error, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::Workspace;

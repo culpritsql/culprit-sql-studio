@@ -1,6 +1,6 @@
 //! Exercise receipt-based diagnostics against the actual file recovery store.
 use super::*;
-use culprit_collector::delivery::{
+use culprit_collector_host::delivery::{
     diagnostic_recovery::load_diagnostic_checkpoint,
     file_store::{FileOwnership, FileRecoveryStore},
     recovery::RecoveryStore,

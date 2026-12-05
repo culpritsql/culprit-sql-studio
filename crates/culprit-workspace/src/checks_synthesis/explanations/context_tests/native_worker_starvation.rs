@@ -9,7 +9,7 @@
 //! 3. Releases the blocker gate and resets `max worker threads = 0` -> captures post-intervention `Snapshot(Operational)`
 //!    (`QueueKind::WorkerTasks == "0"`) -> canonical reopen -> Gold `DerivedDiagnosis` (answered + stopped controls).
 use super::*;
-use culprit_collector::{
+use culprit_collector_host::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
     outbox::CompletedCaptureBudget,
@@ -27,8 +27,12 @@ use serde_json::json;
 
 struct Factory(SourceEndpoint);
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

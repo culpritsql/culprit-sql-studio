@@ -1,9 +1,9 @@
 //! Shared owned-loopback admission and actual collector receipts; fixture-specific writers live elsewhere.
 use super::Factory;
 use culprit_admission::SourceGate;
-use culprit_collector::capture::collect;
-use culprit_collector::capture::collect_once;
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::capture::collect;
+use culprit_collector_host::capture::collect_once;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::{ConnectionSpec, Provider, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -37,7 +37,12 @@ pub(super) async fn capture_parent(
     cancellation: &CollectionCancellation,
 ) -> Captured {
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(
+        culprit_collector_host::capture::test_capture_admission(),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let mut captured = capture_reserved(&mut outbox, specification, request, cancellation).await;
     captured._owner = Some((outbox, directory));
     captured

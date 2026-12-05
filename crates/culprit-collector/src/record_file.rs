@@ -16,26 +16,26 @@ use std::path::Path;
 
 /// The two owners preserve their established error domains; row-validation policy is shared here once.
 #[derive(Clone, Copy)]
-pub(crate) struct RecordFileErrors {
+pub struct RecordFileErrors {
     pub integrity: fn() -> Error,
     pub storage: fn() -> Error,
 }
 
-pub(crate) fn require_source<T>(source: Option<&T>, errors: RecordFileErrors) -> Result<&T> {
+pub fn require_source<T>(source: Option<&T>, errors: RecordFileErrors) -> Result<&T> {
     source.ok_or_else(|| locate_error!((errors.integrity)(), "outbox.record_file.source_exists"))
 }
 
-pub(crate) trait ByteObserver {
+pub trait ByteObserver {
     fn check(&self) -> Result<()>;
     fn allowance(&self, requested: usize) -> Result<usize>;
     fn charged(&mut self, bytes: usize) -> Result<()>;
 }
 
-pub(crate) trait RecordObserver<Row>: ByteObserver {
+pub trait RecordObserver<Row>: ByteObserver {
     fn row(&mut self, row: &ExportedRecord<Row>, ordinal: u32) -> Result<()>;
 }
 
-pub(crate) struct NoRecordObservation;
+pub struct NoRecordObservation;
 
 impl ByteObserver for NoRecordObservation {
     fn check(&self) -> Result<()> {
@@ -57,7 +57,7 @@ impl<Row> RecordObserver<Row> for NoRecordObservation {
     }
 }
 
-pub(crate) struct RecordVerification<Row, References> {
+pub struct RecordVerification<Row, References> {
     owner: culprit_model::ResolvedEngine,
     references: References,
     row: std::marker::PhantomData<fn() -> Row>,
@@ -96,14 +96,14 @@ impl<Row: RetainedRecord, References: RecordReferences<Row> + Default> RecordVer
     }
 }
 
-pub(crate) struct RecordFileContext<'a, Row: CaptureExport> {
+pub struct RecordFileContext<'a, Row: CaptureExport> {
     pub source: &'a Row::Source,
     pub capture: &'a CaptureIdentity,
     pub max_line_bytes: u32,
     pub validate_record: &'a dyn Fn(&Row) -> Result<()>,
 }
 
-pub(crate) fn verify_file<Row, References, Observer>(
+pub fn verify_file<Row, References, Observer>(
     directory: &Path,
     file: &CollectedFile,
     context: RecordFileContext<'_, Row>,
@@ -204,7 +204,7 @@ where
     }
     Ok(())
 }
-pub(crate) struct ObservedFile<'a, O: ByteObserver + ?Sized> {
+pub struct ObservedFile<'a, O: ByteObserver + ?Sized> {
     input: File,
     length: u64,
     remaining: u64,
@@ -250,6 +250,6 @@ impl<O: ByteObserver + ?Sized> Read for ObservedFile<'_, O> {
     }
 }
 
-pub(crate) fn read_error(error: &io::Error, storage_error: impl FnOnce() -> Error) -> Error {
+pub fn read_error(error: &io::Error, storage_error: impl FnOnce() -> Error) -> Error {
     error.get_ref().and_then(|error| error.downcast_ref::<Error>()).cloned().unwrap_or_else(storage_error)
 }

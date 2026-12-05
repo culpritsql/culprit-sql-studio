@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector::capture::CollectionAdmissionWindow;
+use culprit_collector_host::capture::CollectionAdmissionWindow;
 use culprit_core::evidence::test_support::shared_investigation_fixture;
 
 #[tokio::test]
@@ -9,7 +9,7 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let route = fixture_collection_route(&workspace);
     let binding =
-        culprit_collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
+        culprit_collector_host::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
     let fixture = shared_investigation_fixture();
     let CollectionTarget::Shared(member) = &fixture.owner_source.target else { panic!() };
     let (mut outbox, focus, native_calls) =

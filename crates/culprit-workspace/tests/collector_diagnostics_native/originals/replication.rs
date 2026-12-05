@@ -261,7 +261,7 @@ fn delayed_channel(second: u32, lag: u64, upstream: &str) -> Frame {
 
 #[tokio::test]
 async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_recovery() {
-    use culprit_collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    use culprit_collector_host::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
     let directory = tempfile::tempdir().unwrap();
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "file:replication-pressure".into(), digest(b"schema"))
@@ -335,7 +335,7 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
         }
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
         let restored =
-            culprit_collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0])
+            culprit_collector_host::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0])
                 .await
                 .unwrap();
         assert_eq!(restored.checkpoint(), &checkpoint);

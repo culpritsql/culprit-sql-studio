@@ -1,8 +1,9 @@
 //! Process health and expected work, independent of a healthy source or destination. Metrics contain no SQL.
 mod http;
 mod synthesis;
-#[cfg(test)]
-pub(crate) mod tests;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod tests;
 use culprit_model::SourceState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;

@@ -7,7 +7,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, ReadResult, ReadSession, session_work::Observation},
     value::Rec,
 };
-use culprit_collector::capture::SourceFactory;
+use culprit_collector_host::capture::SourceFactory;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
@@ -39,7 +39,15 @@ struct GateFactory {
     pause: Mutex<Option<DispatchPause>>,
 }
 #[async_trait::async_trait]
-impl SourceFactory for GateFactory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for GateFactory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let pause = self
             .pause

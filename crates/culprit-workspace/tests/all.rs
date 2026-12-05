@@ -23,6 +23,8 @@ mod collector_fleet_onboarding;
 #[cfg(feature = "collector")]
 mod collector_outbox_capture;
 #[cfg(feature = "collector")]
+mod collector_outbox_file_custody;
+#[cfg(feature = "collector")]
 mod collector_outbox_manifest;
 #[cfg(feature = "adapter-conformance")]
 mod collector_outbox_recovery;

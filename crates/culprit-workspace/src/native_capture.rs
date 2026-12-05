@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use culprit_collector::capture::CaptureAdmission;
+use culprit_collector_host::capture::CaptureAdmission;
 use culprit_core::telemetry::protocol::CaptureFileAdmission;
 use culprit_core::{
     Engine, EngineId, Result, Roster, engine_ids,
@@ -25,7 +25,7 @@ impl DeclaredCaptures {
 }
 
 impl Workspace {
-    pub(super) fn capture_admission(&self) -> Arc<dyn CaptureAdmission> {
+    pub(super) fn capture_admission(&self) -> Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
         Arc::new(DeclaredCaptures::new(self.shared_roster()))
     }
 }

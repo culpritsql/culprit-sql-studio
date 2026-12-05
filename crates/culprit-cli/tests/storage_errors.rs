@@ -1,6 +1,6 @@
 use super::workspace::{Home, cli, home};
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
-use culprit_collector::outbox::Outbox;
+use culprit_collector_host::outbox::Outbox;
 use culprit_core::{Result, Secret, error::local_operation_error_detail, telemetry::OutboxLimits};
 use culprit_notify::{
     AlertBatchInput, AlertEvaluator, DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore,

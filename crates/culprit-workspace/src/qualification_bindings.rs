@@ -1,5 +1,5 @@
 //! Per-saved-connection installed authority; only the authenticated restoration service can populate it.
-use culprit_collector::outbox::IssuedQualification;
+use culprit_collector_host::outbox::IssuedQualification;
 use culprit_core::{Result, telemetry::*};
 use std::sync::{RwLock, RwLockReadGuard};
 

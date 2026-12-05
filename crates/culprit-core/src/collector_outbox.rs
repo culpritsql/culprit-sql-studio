@@ -1,9 +1,12 @@
 //! The native selection supplies its existing prerequisite captures to the outbox.
+use crate::telemetry::ReadWorkMetrics;
 use crate::telemetry::{BuiltinCaptureFiles, CollectionRead, CollectionRequest, SourceCompletion, TelemetrySource};
 use crate::telemetry::{
     CollectionDescription, CollectionSelection, DiagnosticFocus, ObservationReferences, TelemetryRecord,
 };
-use culprit_model::{CaptureIdentity, Result};
+use crate::telemetry::{DiagnosticInvestigationIntent, DiagnosticInvestigationLineage};
+use culprit_model::{CaptureIdentity, Result, error_detail::CollectionStop, locate_error};
+use culprit_protocol::SourceShutdown;
 use culprit_protocol::{
     PagePrerequisite, ReferenceCoverage, TelemetryStream,
     collector_outbox::{CapturePrerequisites, CaptureReadDomain, CaptureReferences, CaptureSource, RecordReferences},
@@ -47,7 +50,24 @@ impl CaptureReferences<TelemetryRecord> for ObservationReferences {
 }
 
 impl CaptureReadDomain for BuiltinCaptureFiles {
+    type Session = dyn TelemetrySource;
+    type Intent = DiagnosticInvestigationIntent;
     type References = ObservationReferences;
+
+    fn investigation(
+        intent: &DiagnosticInvestigationIntent,
+        request: &CollectionRequest,
+    ) -> Result<DiagnosticInvestigationLineage> {
+        let lineage = DiagnosticInvestigationLineage::from_intent(intent)?;
+        if !lineage.matches_request(request) {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(lineage)
+    }
+
+    fn has_unconfirmed_work(metrics: &ReadWorkMetrics) -> bool {
+        metrics.has_unconfirmed_work()
+    }
 
     fn source_streams(request: &CollectionRequest) -> &'static [TelemetryStream] {
         request.collection().source_streams()
@@ -70,5 +90,17 @@ impl CaptureSource<BuiltinCaptureFiles> for dyn TelemetrySource + '_ {
 
     async fn finish(&mut self) -> Result<SourceCompletion> {
         TelemetrySource::finish(self).await
+    }
+
+    async fn close(&mut self) -> SourceShutdown {
+        TelemetrySource::close(self).await
+    }
+
+    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+        TelemetrySource::read_metrics(self)
+    }
+
+    fn query_count(&self) -> u32 {
+        TelemetrySource::query_count(self)
     }
 }

@@ -6,7 +6,7 @@ use test_support::CounterRatioCase;
 async fn collected(case: CounterRatioCase) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
     let (source, records) = test_support::counter_ratio_evidence(case);
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
-    let recovery = culprit_collector::analytical::test_support::collected_resource_recovery(
+    let recovery = culprit_collector_host::analytical::test_support::collected_resource_recovery(
         "adx:test",
         catalog.digest(),
         source.clone(),

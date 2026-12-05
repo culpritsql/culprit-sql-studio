@@ -1,6 +1,6 @@
 use super::*;
-use culprit_collector::delivery::object_store::ObjectRecoveryStore;
-use culprit_collector::delivery::object_store::memory_fixture::MemoryBlobs;
+use culprit_collector_host::delivery::object_store::ObjectRecoveryStore;
+use culprit_collector_host::delivery::object_store::memory_fixture::MemoryBlobs;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::PayloadObject;

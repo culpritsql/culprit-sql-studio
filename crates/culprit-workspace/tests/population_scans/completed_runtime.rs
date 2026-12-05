@@ -1,11 +1,11 @@
 //! Synthetic native rows pass through the real capture, Outbox, scan and report owners; no database is contacted.
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector::capture;
-use culprit_collector::capture::SourceFactory;
-use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_collector::outbox::Outbox;
-use culprit_collector::outbox::OutboxDelivery;
+use culprit_collector_host::capture;
+use culprit_collector_host::capture::SourceFactory;
+use culprit_collector_host::outbox::CompletedCaptureBudget;
+use culprit_collector_host::outbox::Outbox;
+use culprit_collector_host::outbox::OutboxDelivery;
 use culprit_core::engine_ids;
 use culprit_core::evidence::test_support::cached_runtime_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
@@ -32,7 +32,7 @@ fn workspace_with_mysql_originals(
 fn local_capture_fixture_route(id: &str) -> culprit_workspace::LocalCaptureRoute<'_> {
     culprit_workspace::LocalCaptureRoute {
         id,
-        generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+        generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
     }
 }
 
@@ -43,8 +43,8 @@ struct CapturedRows {
     records: Vec<TelemetryRecord>,
 }
 #[async_trait]
-impl SourceFactory for CapturedRows {
-    fn capture_admission(&self) -> Arc<dyn capture::CaptureAdmission> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for CapturedRows {
+    fn capture_admission(&self) -> Arc<dyn capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
         self.roster.clone()
     }
 
@@ -138,7 +138,7 @@ impl Captured {
             },
             budget: CollectionBudget::default(),
         };
-        let route = culprit_collector::analytical::test_support::fixture_capture_route(connection);
+        let route = culprit_collector_host::analytical::test_support::fixture_capture_route(connection);
         let mut lease = outbox.reserve_saved(connection, &request, route).await.unwrap();
         let directory = lease.directory().to_owned();
         let identity = lease.identity().clone();

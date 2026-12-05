@@ -37,7 +37,7 @@ pub(super) fn retry_delay_ms(id: &str, failures: u32, base_ms: u32, error: &Erro
     (minimum + jitter % (spread + 1)).max(server_delay) as i64
 }
 
-pub(super) async fn finish<D: RangeDomain>(
+pub async fn finish<D: RangeDomain>(
     journal: &DeliveryJournal,
     id: &str,
     mut entry: PendingRange<D>,

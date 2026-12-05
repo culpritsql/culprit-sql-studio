@@ -5,7 +5,7 @@ use crate::{
     output::{Format, Out},
 };
 use clap::{Args, ValueEnum};
-use culprit_collector::fleet::onboarding::OnboardingOptions;
+use culprit_collector_host::fleet::onboarding::OnboardingOptions;
 use culprit_core::{Error, Result, format, t};
 use culprit_workspace::{
     Cloud, DiscoveryResult, Workspace,

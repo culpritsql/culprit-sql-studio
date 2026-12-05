@@ -3,7 +3,7 @@ use culprit_model::locate_error;
 use culprit_model::{Error, Result};
 use std::sync::Arc;
 use tokio::sync::{Mutex, OwnedMutexGuard};
-pub(crate) struct BlockingState<S> {
+pub struct BlockingState<S> {
     state: Arc<Mutex<S>>,
     worker_failure: fn() -> Error,
 }
@@ -30,7 +30,7 @@ impl<S: Send + 'static> BlockingState<S> {
     }
 }
 
-pub(crate) struct BlockingAccess<S> {
+pub struct BlockingAccess<S> {
     state: OwnedMutexGuard<S>,
     worker_failure: fn() -> Error,
 }
@@ -77,9 +77,9 @@ mod tests {
 
     #[tokio::test]
     async fn worker_results_and_errors_inherit_the_scoped_callers_language() {
-        use culprit_core::i18n;
         use culprit_model::ErrorDetail;
         use culprit_model::error_detail::DeliveryProblem;
+        use culprit_model::i18n;
         let state = BlockingState::new((), || DeliveryProblem::Storage.error());
         let language =
             i18n::scope_async("fr", state.run(|| |_: &mut ()| Ok(i18n::current().code.clone()))).await.unwrap();

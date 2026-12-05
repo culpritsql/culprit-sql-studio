@@ -4,11 +4,11 @@ use culprit_protocol::CollectionBudget;
 use std::time::Duration;
 use tokio::time::Instant;
 
-pub(crate) const SOURCE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+pub const SOURCE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 pub const SOURCE_ADMISSION_START_WINDOW: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
-pub(crate) struct CaptureStop {
+pub struct CaptureStop {
     pub reason: CollectionStop,
     error: Box<Error>,
 }

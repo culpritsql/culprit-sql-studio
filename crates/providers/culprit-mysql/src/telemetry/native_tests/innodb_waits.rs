@@ -83,8 +83,12 @@ async fn two_scheduled_metric_reads_explain_a_real_innodb_lock_timeout() {
         budget: CollectionBudget::default(),
     };
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox =
-        culprit_collector::outbox::Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = culprit_collector_host::outbox::Outbox::create(
+        culprit_collector_host::capture::test_capture_admission(),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let before = capture::acquire(&mut outbox, fixture(), request.clone(), "lock-timeout").await;
     holder.query_drop("START TRANSACTION").await.unwrap();
     let locked: Option<u32> = holder.query_first("SELECT id FROM smoke_rows WHERE id=1 FOR UPDATE").await.unwrap();

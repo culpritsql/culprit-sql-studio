@@ -13,8 +13,6 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::{DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream};
 use serde::de::DeserializeOwned;
-#[cfg(test)]
-mod tests;
 #[async_trait]
 pub trait RecoveryStore<D: RangeDomain>: RecoveryWrite<D> {
     async fn checkpoint_head(&self) -> Result<Option<String>>;
@@ -73,13 +71,13 @@ pub async fn stage_and_commit<D: RangeDomain>(
     commit_staged(store, fence, expected_head, prepared.manifest.clone(), &staged).await
 }
 
-pub(super) struct PositionBudget {
+pub struct PositionBudget {
     pub bytes: u64,
     pub rows: usize,
 }
 
 /// Authenticate every selected stream through EOF, including rows the host does not retain.
-pub(super) async fn read_positions<D, Row>(
+pub async fn read_positions<D, Row>(
     store: &dyn RecoveryRead<D>,
     manifest: &RangeManifest<D>,
     only: Option<TelemetryStream>,

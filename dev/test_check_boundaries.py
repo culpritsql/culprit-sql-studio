@@ -638,7 +638,8 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_desktop_can_read_archives_while_ingestion_and_mcp_dependencies_stay_separate(self):
         rules = BOUNDARIES.default_rules()
-        self.assertIn("culprit-collector", rules["culprit-app"])
+        for reader in ("culprit-app", "culprit-mcp", "culprit-archive-web", "culprit-warehouse"):
+            self.assertLessEqual({"culprit-collector", "culprit-collector-host"}, rules[reader])
         self.assertFalse((BOUNDARIES.STORES | BOUNDARIES.RECOVERY) & rules["culprit-app"])
         self.assertTrue(BOUNDARIES.FLEET <= rules["culprit-mcp"])
 
@@ -661,15 +662,15 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_existing_writer_selections_are_distinct_from_the_two_reader_compositions(self):
         selections = dict(BOUNDARIES.engine_compositions())
-        self.assertNotIn("culprit-collector", selections["store-adx,recovery-azure"])
-        self.assertNotIn("culprit-collector", selections["store-clickhouse,recovery-s3"])
+        self.assertFalse(BOUNDARIES.COLLECTION_HOSTS & selections["store-adx,recovery-azure"])
+        self.assertFalse(BOUNDARIES.COLLECTION_HOSTS & selections["store-clickhouse,recovery-s3"])
         for features in ["warehouse-adx,evidence-azure", "warehouse-clickhouse,evidence-s3"]:
-            self.assertIn("culprit-collector", selections[features])
+            self.assertLessEqual(BOUNDARIES.COLLECTION_HOSTS, selections[features])
             self.assertTrue(BOUNDARIES.SOURCES | BOUNDARIES.AUTHENTICATION <= selections[features])
 
     def test_collector_and_builtin_auth_leaks_in_reader_compositions_are_rejected(self):
         for features, forbidden in BOUNDARIES.engine_compositions()[2:]:
-            for leak in ["culprit-collector", "culprit-postgres-provider", "culprit-auth-aws", "culprit-auth-azure", "tempfile", "rusqlite"]:
+            for leak in BOUNDARIES.COLLECTION_HOSTS | {"culprit-postgres-provider", "culprit-auth-aws", "culprit-auth-azure", "tempfile", "rusqlite"}:
                 with self.subTest(features=features, leak=leak), patch.object(BOUNDARIES, "dependencies", return_value={leak}):
                     with self.assertRaisesRegex(RuntimeError, leak):
                         BOUNDARIES.verify("culprit-workspace", features, forbidden)
@@ -734,13 +735,21 @@ class DependencyBoundaryTests(unittest.TestCase):
         run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"],
                                     cwd=BOUNDARIES.ROOT, check=True)
 
-    def test_source_only_keeps_the_retired_feature_guard(self):
+    def test_source_only_runs_final_guards_without_resolved_dependency_checks(self):
         with patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
+                patch.object(BOUNDARIES, "verify_final_manifest_graphs") as manifests, \
+                patch.object(BOUNDARIES, "verify_final_source") as source, \
                 patch.object(BOUNDARIES.subprocess, "run") as run:
             BOUNDARIES.verify_source_only()
         retirement.assert_called_once_with()
         semantic.assert_called_once_with(strict=True)
+        manifests.assert_called_once()
+        _, packages, knowledge = manifests.call_args.args
+        self.assertEqual(packages, BOUNDARIES.FINAL_ROOTS | BOUNDARIES.STORES | BOUNDARIES.RECOVERY)
+        self.assertEqual(len(knowledge), 7)
+        source.assert_called_once()
+        self.assertEqual(source.call_args.args[2], knowledge)
         run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.WAREHOUSE_GUARD],
                                     cwd=BOUNDARIES.ROOT, check=True)
 
@@ -751,11 +760,11 @@ class DependencyBoundaryTests(unittest.TestCase):
             altered = overlay / manifest
             altered.parent.mkdir(parents=True)
             actual = (BOUNDARIES.ROOT / manifest).read_text()
-            altered.write_text(actual.replace('evidence = [', 'evidence = ["dep:culprit-collector", ', 1))
+            altered.write_text(actual.replace('evidence = [', 'evidence = ["dep:culprit-collector-host", ', 1))
             result = subprocess.run([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py",
                                      "--overlay", overlay], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertRegex(result.stderr, r"\('evidence',\): forbidden packages \[[^]]*'culprit-collector'")
+            self.assertRegex(result.stderr, r"\('evidence',\): forbidden packages \[[^]]*'culprit-collector-host'")
 
     def test_portable_target_queries_keep_normal_build_edges_and_one_package(self):
         reply = subprocess.CompletedProcess([], 0, stdout="culprit-wasm v0.5.6\nculprit-plans v0.5.6\n")
@@ -907,7 +916,7 @@ class FinalArchitectureTests(unittest.TestCase):
     def test_final_roots_refuse_core_through_direct_transitive_and_optional_edges(self):
         knowledge = [(tag, f"culprit-{tag}", set(), set())
                      for tag in (*sorted(BOUNDARIES.ENGINE_DIRS), "postgres-family")]
-        for root in sorted(BOUNDARIES.FINAL_ROOTS | {entry[1] for entry in knowledge}):
+        for root in sorted(BOUNDARIES.FINAL_ROOTS | BOUNDARIES.STORES | BOUNDARIES.RECOVERY | {entry[1] for entry in knowledge}):
             for kind in ("direct", "transitive", "optional-build"):
                 with self.subTest(root=root, kind=kind):
                     workspace = self.fixture()

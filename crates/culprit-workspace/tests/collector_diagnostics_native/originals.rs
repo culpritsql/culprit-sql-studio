@@ -374,7 +374,7 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
 #[tokio::test]
 async fn original_source_reports_and_the_complete_cleanup_negative_use_the_existing_archive_authentication_and_recovery_owner()
  {
-    use culprit_collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    use culprit_collector_host::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
     let (mut cleanup_source, cleanup_records) = diagnostic_original_evidence(Case::CleanupEmpty);
     source_at(&mut cleanup_source, 2);
     for (initial, recovered) in [
@@ -423,7 +423,7 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
         assert_eq!(heads.heads.len(), 1);
         let restored =
-            culprit_collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0])
+            culprit_collector_host::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0])
                 .await
                 .unwrap();
         assert_eq!(restored.checkpoint(), &harness.checkpoint().await);
@@ -529,7 +529,7 @@ fn a_shared_process_reset_or_changed_retained_slot_never_establishes_event_conti
 
 #[tokio::test]
 async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_archived_incident_work() {
-    use culprit_collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    use culprit_collector_host::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
     let (source, records) = diagnostic_original_evidence(Case::HistoryUnresolved);
     let archive = tempfile::tempdir().unwrap();
     let contract = Contract::new(
@@ -552,9 +552,12 @@ async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_
     assert!(!original.manifest().reference_coverage.complete);
     assert!(store.pending_diagnostic_inputs(None, 10).await.unwrap().ranges.is_empty());
     assert!(
-        culprit_collector::delivery::diagnostic_recovery::load_diagnostic_input(&store, &committed.manifest().range_id)
-            .await
-            .is_err()
+        culprit_collector_host::delivery::diagnostic_recovery::load_diagnostic_input(
+            &store,
+            &committed.manifest().range_id
+        )
+        .await
+        .is_err()
     );
     let exported = ExportedRecord::new(&source, &identity, records[0].clone()).unwrap();
     assert!(exported.record_id.is_none());

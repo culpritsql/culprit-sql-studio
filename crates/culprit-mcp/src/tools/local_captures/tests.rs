@@ -251,7 +251,7 @@ mod mysql_metadata_context;
 
 #[tokio::test]
 async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_connection() {
-    use culprit_collector::{
+    use culprit_collector_host::{
         analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase},
         outbox::{CaptureRoute, CompletedCaptureBudget},
     };
@@ -332,7 +332,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
 
 #[tokio::test]
 async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
-    use culprit_collector::{
+    use culprit_collector_host::{
         analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase},
         outbox::{CompletedCaptureBudget, Outbox},
     };

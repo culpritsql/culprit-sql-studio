@@ -41,7 +41,7 @@ impl TelemetrySource for ProfileSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
+    use culprit_collector_host::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
     use culprit_core::evidence::test_support::baseline_profile_expectation;
     use std::sync::{
         Arc,

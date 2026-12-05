@@ -1,7 +1,7 @@
 //! Selected trusted native execution, exact local issuance and per-connection restoration share existing owners.
 use super::*;
 use crate::{ProviderRegistration, RecipeQualificationIssuer};
-use culprit_collector::outbox::{
+use culprit_collector_host::outbox::{
     CompletedCaptureBudget, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationRequest,
     NativeQualificationSource, OutboxDelivery,
 };
@@ -81,7 +81,7 @@ impl Workspace {
         delivery: &OutboxDelivery,
         mut budget: CompletedCaptureBudget,
         cancellation: &CollectionCancellation,
-    ) -> Result<Vec<culprit_collector::outbox::IssuedQualification>> {
+    ) -> Result<Vec<culprit_collector_host::outbox::IssuedQualification>> {
         budget.validate()?;
         let deadline = Instant::now() + budget.timeout;
         let issued = delivery.issued_qualifications(budget, cancellation).await?;
@@ -194,7 +194,10 @@ struct LiveIssuer<'a> {
     route: crate::connection::SavedRoute,
 }
 impl NativeQualificationSource for LiveIssuer<'_> {
-    fn source_factory<'a>(&'a self, capture: &'a CaptureIdentity) -> Box<dyn SourceFactory + 'a> {
+    fn source_factory<'a>(
+        &'a self,
+        capture: &'a CaptureIdentity,
+    ) -> Box<dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> + 'a> {
         Box::new(AuthenticatedSource {
             workspace: self.workspace,
             name: self.name,
@@ -204,8 +207,8 @@ impl NativeQualificationSource for LiveIssuer<'_> {
             configured_route: None,
         })
     }
-    fn saved_route(&self) -> Option<culprit_collector::outbox::CaptureRoute<'_>> {
-        Some(culprit_collector::outbox::CaptureRoute {
+    fn saved_route(&self) -> Option<culprit_collector_host::outbox::CaptureRoute<'_>> {
+        Some(culprit_collector_host::outbox::CaptureRoute {
             id: &self.route.stored.id,
             generation: &self.route.stored.generation,
         })

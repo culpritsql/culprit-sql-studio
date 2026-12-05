@@ -1,6 +1,6 @@
-use culprit_collector::diagnostics::test_support::*;
-use culprit_collector::diagnostics::{DiagnosticPolicies, analyze_pending, drain_pending};
-use culprit_collector::outbox::{DiagnosticInput, Outbox};
+use culprit_collector_host::diagnostics::test_support::*;
+use culprit_collector_host::diagnostics::{DiagnosticPolicies, analyze_pending, drain_pending};
+use culprit_collector_host::outbox::{DiagnosticInput, Outbox};
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::*;
@@ -14,8 +14,8 @@ mod recovery;
 mod task_holders;
 mod transition;
 use culprit_admission::SourceGate;
-use culprit_collector::capture::SourceFactory;
-use culprit_collector::capture::collect;
+use culprit_collector_host::capture::SourceFactory;
+use culprit_collector_host::capture::collect;
 use culprit_core::evidence::test_support::activity_evidence_cases;
 use culprit_core::evidence::test_support::activity_observation;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
@@ -28,7 +28,8 @@ use std::{
     },
 };
 
-fn capture_admission() -> Arc<dyn culprit_collector::capture::CaptureAdmission> {
+fn capture_admission()
+-> Arc<dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
     Arc::new(culprit_portable_roster::builtin_roster())
 }
 
@@ -60,8 +61,12 @@ struct Reader {
     queries: u32,
 }
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
-    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         capture_admission()
     }
 

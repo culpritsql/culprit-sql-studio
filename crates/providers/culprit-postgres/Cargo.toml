@@ -12,7 +12,7 @@ doctest = false
 
 [features]
 # Only ignored owned-native acceptance tests opt into this fixture owner. Ordinary builds do not link Collector.
-native-test-support = ["dep:culprit-collector", "culprit-pgwire/native-test-support"]
+native-test-support = ["dep:culprit-collector-host", "culprit-pgwire/native-test-support"]
 
 [dependencies]
 culprit-admission.workspace = true
@@ -23,7 +23,7 @@ culprit-portable-roster = { path = "../../culprit-portable-roster", default-feat
 culprit-postgres-portable = { path = "../../engines/postgres/portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-pgwire.workspace = true
 culprit-plans.workspace = true
-culprit-collector = { workspace = true, optional = true }
+culprit-collector-host = { workspace = true, optional = true, features = ["test-support"] }
 culprit-core.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true
@@ -37,5 +37,5 @@ tokio-postgres.workspace = true
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-pgwire = { workspace = true, features = ["native-test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
-culprit-collector = { workspace = true, features = ["test-support"] }
+culprit-collector-host = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

@@ -26,7 +26,7 @@ impl<D: RangeDomain> Default for CommittedRangeCache<D> {
 }
 
 impl<D: RangeDomain> CommittedRangeCache<D> {
-    pub(crate) async fn get(
+    pub async fn get(
         &mut self,
         store: &dyn RecoveryRead<D>,
         id: &str,

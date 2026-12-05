@@ -10,7 +10,7 @@ use crate::{
     },
     value::Rec,
 };
-use culprit_collector::capture::SourceFactory;
+use culprit_collector_host::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
@@ -27,7 +27,15 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct Factory(MssqlProvider);
 #[async_trait::async_trait]
-impl SourceFactory for Factory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<
+        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_collector_host::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.selector.matches(request)).unwrap();
         let expected_admission =

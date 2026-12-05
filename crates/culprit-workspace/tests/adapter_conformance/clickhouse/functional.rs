@@ -1,11 +1,11 @@
 //! Native correctness against the owned loopback container created by dev/smoke-clickhouse.py.
 mod query_helpers;
-use culprit_collector::analytical::sink::AnalyticalSink;
-use culprit_collector::delivery::sink::DeliveryAttempt;
-use culprit_collector::delivery::sink::TelemetrySink;
-use culprit_collector::delivery::sink::VerificationBudget;
-use culprit_collector::delivery::sink::dispatch_range;
-use culprit_collector::delivery::sink::verify;
+use culprit_collector_host::analytical::sink::AnalyticalSink;
+use culprit_collector_host::delivery::sink::DeliveryAttempt;
+use culprit_collector_host::delivery::sink::TelemetrySink;
+use culprit_collector_host::delivery::sink::VerificationBudget;
+use culprit_collector_host::delivery::sink::dispatch_range;
+use culprit_collector_host::delivery::sink::verify;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::test_support;
 use culprit_core::evidence::test_support::Blobs;
@@ -146,7 +146,7 @@ impl Scenario {
         let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
         let indexes = Arc::new(Blobs::default());
         let scratch = tempfile::tempdir().unwrap();
-        let sink = culprit_collector::analytical::sink::AnalyticalSink::new(
+        let sink = culprit_collector_host::analytical::sink::AnalyticalSink::new(
             range.manifest().contract.clone(),
             recovery.clone(),
             std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(indexes.clone())),
@@ -164,7 +164,7 @@ impl Scenario {
     async fn dispatch(&self) {
         dispatch_range(&self.sink, &self.range, &DeliveryAttempt::new(1).unwrap()).await.unwrap();
     }
-    async fn publish(&self) -> culprit_collector::delivery::sink::Publication {
+    async fn publish(&self) -> culprit_collector_host::delivery::sink::Publication {
         let verified = verify(&self.sink, &self.range, VerificationBudget::default()).await.unwrap();
         let publication = self.sink.publish(&verified, &DeliveryAttempt::new(2).unwrap()).await.unwrap();
         assert!(self.sink.publication_visible(&publication, &self.range).await.unwrap());
@@ -378,7 +378,7 @@ async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
     let Scenario { sink, recovery, range, indexes, scratch } = first;
     drop(sink);
     *recovery.fault.lock().unwrap() = Fault::Stall;
-    let resumed = culprit_collector::analytical::sink::AnalyticalSink::new(
+    let resumed = culprit_collector_host::analytical::sink::AnalyticalSink::new(
         range.manifest().contract.clone(),
         recovery.clone(),
         std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(indexes)),

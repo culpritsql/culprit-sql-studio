@@ -10,8 +10,6 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticRestore;
 use culprit_protocol::RangeDomain;
-#[cfg(test)]
-mod tests;
 
 /// Advance the caller's durable cursor only after success. An interrupted page can be applied again safely.
 pub async fn restore_page<D: RangeDomain + PartialEq>(

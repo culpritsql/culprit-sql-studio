@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector::{capture::CollectionAdmissionWindow, outbox::Outbox};
+use culprit_collector_host::{capture::CollectionAdmissionWindow, outbox::Outbox};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
@@ -36,7 +36,7 @@ impl Fixture {
             config,
             resource,
             route_revision: digest(b"saved-route"),
-            generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+            generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
             connection_id: "postgres".into(),
             id: digest(b"file-feed"),
         };
@@ -213,7 +213,7 @@ async fn mixed_native_generations_and_unbound_inventories_cannot_advance_a_file(
 #[tokio::test]
 async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_original_after_disconnect() {
     use crate::{NewConnection, Workspace};
-    use culprit_collector::fleet::{FleetJournal, FleetRunner};
+    use culprit_collector_host::fleet::{FleetJournal, FleetRunner};
     use culprit_core::{AuthKind, Environment};
     let fixture = Fixture::new();
     let mut config = super::super::tests::config(fixture.dir.path());
@@ -268,12 +268,12 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     assert_eq!(checkpoints.checkpoints[0].input.capture, capture);
     let status = outbox.status(16, None).await.unwrap();
     let diagnosis = status.entries.iter().find(|e| e.request.collection() == TelemetryCollection::Diagnostics).unwrap();
-    let budget = culprit_collector::outbox::CompletedCaptureBudget::default();
+    let budget = culprit_collector_host::outbox::CompletedCaptureBudget::default();
     let operation = culprit_core::limits::OperationGuard::new(budget.timeout).unwrap();
     let reference = outbox
         .delivery()
         .with_completed_diagnostics(
-            culprit_collector::outbox::CompletedCaptureLookup {
+            culprit_collector_host::outbox::CompletedCaptureLookup {
                 connection_id: &connection_id,
                 observation_id: &diagnosis.capture.observation_id,
             },
@@ -394,7 +394,7 @@ async fn a_revoked_route_cannot_publish_the_completed_file_page_or_move_its_posi
         .reserve_saved(
             name,
             &fixture.request,
-            culprit_collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation },
+            culprit_collector_host::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation },
         )
         .await
         .unwrap();

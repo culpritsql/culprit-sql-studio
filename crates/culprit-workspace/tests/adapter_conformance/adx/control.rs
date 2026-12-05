@@ -1,8 +1,8 @@
 use crate::adapter_conformance::adx::test_support::{Blobs, Queries, Recovery, Reply, returned};
-use culprit_collector::delivery::sink::TelemetrySink;
-use culprit_collector::delivery::sink::VerificationBudget;
-use culprit_collector::delivery::sink::verify;
-use culprit_collector::delivery::sink::{DeliveryAttempt, Publication};
+use culprit_collector_host::delivery::sink::TelemetrySink;
+use culprit_collector_host::delivery::sink::VerificationBudget;
+use culprit_collector_host::delivery::sink::verify;
+use culprit_collector_host::delivery::sink::{DeliveryAttempt, Publication};
 use culprit_core::telemetry::digest;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_store_adx::catalog::SchemaCatalog;
@@ -27,7 +27,7 @@ async fn data_readback_precedes_completion_and_publication_waits_for_exact_contr
     )
     .unwrap();
     let attempt = DeliveryAttempt::new(1).unwrap();
-    culprit_collector::delivery::sink::dispatch_range(&sink, &range, &attempt).await.unwrap();
+    culprit_collector_host::delivery::sink::dispatch_range(&sink, &range, &attempt).await.unwrap();
     let values = {
         let objects = blobs.objects.lock().unwrap();
         assert!(!objects.keys().any(|key| key.starts_with("ready/CulpritPublishedRangesV1/")));
@@ -95,7 +95,7 @@ async fn an_empty_successful_capture_has_explicit_coverage_and_no_empty_data_blo
     )
     .unwrap();
     let attempt = DeliveryAttempt::new(1).unwrap();
-    culprit_collector::delivery::sink::dispatch_range(&sink, &range, &attempt).await.unwrap();
+    culprit_collector_host::delivery::sink::dispatch_range(&sink, &range, &attempt).await.unwrap();
     assert!(blobs.objects.lock().unwrap().is_empty());
     let verified = verify(&sink, &range, VerificationBudget::default()).await.unwrap();
     let publication = sink.publish(&verified, &attempt).await.unwrap();

@@ -1,7 +1,7 @@
 use super::*;
 use crate::telemetry::native_tests::capture::{Capture, Factory, read_capture};
 use culprit_admission::SourceGate;
-use culprit_collector::capture::collect_once;
+use culprit_collector_host::capture::collect_once;
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::Path;
 

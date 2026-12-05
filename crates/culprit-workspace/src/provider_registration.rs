@@ -33,8 +33,8 @@ pub type RecipeQualificationFactory = Arc<
 #[cfg(feature = "collector")]
 pub type RecipeQualificationIssuer = Arc<
     dyn for<'a> Fn(
-            culprit_collector::outbox::NativeQualificationEvidence<'a>,
-        ) -> Result<culprit_collector::outbox::NativeQualificationDecision>
+            culprit_collector_host::outbox::NativeQualificationEvidence<'a>,
+        ) -> Result<culprit_collector_host::outbox::NativeQualificationDecision>
         + Send
         + Sync,
 >;

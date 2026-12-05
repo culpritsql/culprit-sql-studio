@@ -128,8 +128,8 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         };
         with_background(cancellation, archive, analytical).await.map_err(Error::without_native_detail)
     }
-    #[cfg(test)]
-    pub(crate) async fn work_once(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn work_once(
         &mut self,
         now: i64,
         cancellation: &CollectionCancellation,
