@@ -1,5 +1,5 @@
 //! Immutable expected projection digests, bounded to one native batch. Receipt paging never rereads its source blob.
-use crate::delivery::{contract::MAX_RANGE_RECORDS, object_store::transport::*, recovery::CommittedRange};
+use crate::delivery::{contract::MAX_RANGE_RECORDS, object_store::transport::*, recovery::RangeProof};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Result, valid_digest};
@@ -42,10 +42,9 @@ pub struct IndexKey {
     rows: usize,
 }
 impl IndexKey {
-    pub fn for_batch(range: &CommittedRange, batch_id: &str, schema_digest: &str) -> Result<Self> {
-        let manifest = range.manifest();
-        let batch = manifest
-            .batches
+    pub fn for_batch(range: &dyn RangeProof, batch_id: &str, schema_digest: &str) -> Result<Self> {
+        let batch = range
+            .batches()
             .iter()
             .find(|batch| batch.batch_id == batch_id)
             .ok_or_else(|| locate_error!(invalid(), "evidence.projection_index.batch"))?;
@@ -56,8 +55,8 @@ impl IndexKey {
             ));
         }
         Self::new(
-            &manifest.contract.id()?,
-            &manifest.range_id,
+            &range.contract().id()?,
+            range.range_id(),
             &batch.batch_id,
             &batch.sha256,
             schema_digest,

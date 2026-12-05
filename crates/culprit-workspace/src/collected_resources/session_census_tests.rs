@@ -2,10 +2,9 @@ use super::*;
 mod tests {
     use super::*;
     use crate::collected_evidence::RetainedEvidenceFixture;
-    use culprit_evidence::analytical::{
-        evidence::{EvidenceFamily, RecoveryPayloadBudget},
-        test_support,
-    };
+    use culprit_core::evidence::test_support;
+    use culprit_evidence::analytical::evidence::EvidenceFamily;
+    use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 
     #[tokio::test]
     async fn canonical_instance_census_keeps_native_server_scope_partial_or_empty_counts_and_source_free_receipts() {

@@ -1,13 +1,14 @@
 //! Native job records enter Gold through the existing pure jobs interpreter and canonical original row references.
 use super::*;
+use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
 pub(super) struct JobExecutionPlan<'a> {
-    original: &'a dyn OriginalProjection,
+    original: &'a dyn OriginalProjection<NativeProjection>,
     projection: JobExecutionProjection,
 }
 impl<'a> JobExecutionPlan<'a> {
-    pub fn select(primary: &'a dyn OriginalProjection) -> Result<Option<Self>> {
+    pub fn select(primary: &'a dyn OriginalProjection<NativeProjection>) -> Result<Option<Self>> {
         if !matches!(&primary.source().observation, SourceObservation::Snapshot { header: None, scope: Some(scope), .. } if scope.is_jobs_scope())
         {
             return Ok(None);

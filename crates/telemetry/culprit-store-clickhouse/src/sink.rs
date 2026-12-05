@@ -8,16 +8,16 @@ use async_trait::async_trait;
 use culprit_collector::analytical::encoding::EncodedBatch;
 use culprit_collector::analytical::sink::AnalyticalSink;
 use culprit_collector::analytical::sink::AnalyticalStore;
+use culprit_collector::analytical::sink::{NativePublication, NativePublicationDomain, NativeRecoveryRead};
 use culprit_collector::delivery::sink::DeliveryAttempt;
 use culprit_collector::delivery::sink::Submission;
+use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::analytical::{ProjectionCatalog, catalog::CatalogBinding};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
-use culprit_evidence::delivery::recovery::CommittedRange;
-use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::Value;
 use std::{path::Path, sync::Arc};
@@ -36,23 +36,23 @@ impl ClickHouseStore {
 }
 pub fn new(
     contract: Contract,
-    recovery: Arc<dyn RecoveryRead>,
+    recovery: Arc<NativeRecoveryRead>,
     validation: Arc<dyn ObjectTransport>,
     ingestion: Arc<dyn IngestionTransport>,
     query: Arc<dyn QueryTransport>,
     scratch: &Path,
 ) -> Result<AnalyticalSink> {
-    new_in(contract, recovery, validation, ingestion, query, scratch, &std::convert::identity)
+    new_in(contract, recovery, validation, ingestion, query, scratch, Arc::new(NativePublication))
 }
 
 pub(crate) fn new_in(
     contract: Contract,
-    recovery: Arc<dyn RecoveryRead>,
+    recovery: Arc<NativeRecoveryRead>,
     validation: Arc<dyn ObjectTransport>,
     ingestion: Arc<dyn IngestionTransport>,
     query: Arc<dyn QueryTransport>,
     scratch: &Path,
-    bind_catalog: &CatalogBinding<'_>,
+    publication: Arc<NativePublicationDomain>,
 ) -> Result<AnalyticalSink> {
     AnalyticalSink::new_in(
         contract,
@@ -60,7 +60,7 @@ pub(crate) fn new_in(
         Arc::new(ProjectionIndexWriter::new(validation)),
         Arc::new(ClickHouseStore::new(query, ingestion)?),
         scratch,
-        bind_catalog,
+        publication,
     )
 }
 #[async_trait]
@@ -78,12 +78,12 @@ impl AnalyticalReadStore for ClickHouseStore {
     ) -> Result<serde_json::Map<String, Value>> {
         self.read.logical_values(stream, row)
     }
-    async fn audit_membership(&self, range: &CommittedRange, byte_limit: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<usize> {
         self.read.audit_membership(range, byte_limit).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -91,7 +91,7 @@ impl AnalyticalReadStore for ClickHouseStore {
     ) -> Result<AnalyticalReadPage> {
         self.read.rows(range, batch, after, until, byte_limit).await
     }
-    async fn publication_rows(&self, range: &CommittedRange, byte_limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<AnalyticalReadPage> {
         self.read.publication_rows(range, byte_limit).await
     }
 }
@@ -100,11 +100,11 @@ impl AnalyticalStore for ClickHouseStore {
     fn polling_mode(&self) -> &'static str {
         "clickhouse-readback-v1"
     }
-    async fn dispatch(&self, _: &CommittedRange, _: &DeliveryAttempt, batch: Arc<EncodedBatch>) -> Result<Submission> {
+    async fn dispatch(&self, _: &dyn RangeProof, _: &DeliveryAttempt, batch: Arc<EncodedBatch>) -> Result<Submission> {
         let table = batch.table.clone();
         self.ingestion.insert(&table, InsertData::Batch(batch)).await
     }
-    async fn publish(&self, _: &CommittedRange, _: &DeliveryAttempt, _: &str, bytes: Vec<u8>) -> Result<()> {
+    async fn publish(&self, _: &dyn RangeProof, _: &DeliveryAttempt, _: &str, bytes: Vec<u8>) -> Result<()> {
         let catalog = self.read.catalog();
         match self.ingestion.insert(catalog.publication().table(), InsertData::Control(bytes)).await? {
             Submission::Accepted | Submission::Unknown => Ok(()),

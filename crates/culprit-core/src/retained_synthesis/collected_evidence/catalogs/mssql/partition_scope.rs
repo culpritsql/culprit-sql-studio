@@ -1,5 +1,6 @@
 //! One complete retained partition population must contain a coherent, dense native boundary roster per index.
 use super::super::*;
+use crate::evidence::NativeProjection;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct Group {
@@ -41,7 +42,7 @@ fn descriptor(value: &MssqlPartitionBoundary, function: &[u8]) -> Option<Vec<u8>
 
 impl CatalogContext {
     pub(in crate::retained_synthesis::collected_evidence::catalogs) fn partition_scope_is_complete(
-        original: &dyn OriginalProjection,
+        original: &dyn OriginalProjection<NativeProjection>,
     ) -> bool {
         let mut groups = BTreeMap::new();
         let mut functions = BTreeMap::new();

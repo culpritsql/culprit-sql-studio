@@ -1,7 +1,8 @@
 use super::*;
-use culprit_evidence::analytical::test_support::{ExecutionProfileCase, current_execution_profile_fixture};
+use culprit_core::evidence::test_support::ExecutionProfileCase;
+use culprit_core::evidence::test_support::current_execution_profile_fixture;
 fn point(
-    fixture: &culprit_evidence::analytical::test_support::ExecutionProfileFixture,
+    fixture: &culprit_core::evidence::test_support::ExecutionProfileFixture,
 ) -> &MssqlCurrentExecutionProfilePoint {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:

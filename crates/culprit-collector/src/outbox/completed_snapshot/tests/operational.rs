@@ -4,8 +4,8 @@ use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 mod hyperscale_log_components;
 use crate::analytical::test_support::LocalCaptureFixture;
-use culprit_evidence::analytical::test_support::MemoryClerkCase;
-use culprit_evidence::analytical::test_support::memory_clerk_evidence;
+use culprit_core::evidence::test_support::MemoryClerkCase;
+use culprit_core::evidence::test_support::memory_clerk_evidence;
 use culprit_model::SourceState;
 use culprit_model::limits::OperationGuard;
 
@@ -225,9 +225,8 @@ async fn cancellation_after_verification_cannot_publish_a_finished_operational_p
 
 #[tokio::test]
 async fn snapshot_lookup_accepts_only_explicit_unique_same_layout_datasets_and_authenticates_the_original_once() {
-    use culprit_evidence::analytical::test_support::{
-        DatabasePerformanceCounterCase, database_performance_counter_evidence,
-    };
+    use culprit_core::evidence::test_support::DatabasePerformanceCounterCase;
+    use culprit_core::evidence::test_support::database_performance_counter_evidence;
     let (source, rows) = database_performance_counter_evidence(DatabasePerformanceCounterCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     for datasets in [

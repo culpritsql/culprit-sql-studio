@@ -99,6 +99,20 @@ impl CollectionTarget {
         }
     }
 
+    /// The canonical target key used in immutable records and checkpoint indexes.
+    pub fn telemetry_id(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(invalid_page());
+        }
+        match self {
+            Self::Database(database) => scoped_id("database-resource-v1", database, "", &()),
+            Self::Shared(resource) => serde_json::to_vec(&("shared-resource-v1", resource))
+                .map(|wire| culprit_model::plan::digest(&wire))
+                .map_err(|_| invalid_page()),
+            Self::ConfiguredConnection(connection) => Ok(connection.id.clone()),
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Database(database) => !database.database.trim().is_empty(),
@@ -292,4 +306,23 @@ fn ordered_bounds(from: &str, until: &str) -> bool {
 
 fn same_time(first: &str, second: &str) -> bool {
     matches!((parse_utc_instant(first), parse_utc_instant(second)), (Ok(first), Ok(second)) if first == second)
+}
+
+pub fn scoped_id(domain: &str, database: &DatabaseIdentity, source: &str, identity: &impl Serialize) -> Result<String> {
+    #[derive(Serialize)]
+    #[serde(untagged)]
+    enum DatabaseScope<'a> {
+        Native { engine: EngineId, incarnation: &'a str },
+        Endpoint(&'a DatabaseIdentity),
+    }
+    let database =
+        match database.incarnation.as_deref().filter(|value| {
+            !value.is_empty() && !matches!(database.location, culprit_model::DatabaseLocation::File { .. })
+        }) {
+            Some(incarnation) => DatabaseScope::Native { engine: database.engine.clone(), incarnation },
+            None => DatabaseScope::Endpoint(database),
+        };
+    let bytes = serde_json::to_vec(&(domain, database, source, identity))
+        .map_err(|_| Error::internal(t!("collection.invalid_source")))?;
+    Ok(culprit_model::plan::digest(&bytes))
 }

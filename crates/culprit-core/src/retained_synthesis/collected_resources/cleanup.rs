@@ -1,4 +1,5 @@
 //! Cleanup explanations use one authenticated capture and the same pure view as native scans.
+use crate::evidence::NativeProjection;
 mod mssql;
 mod postgres;
 use super::*;
@@ -28,7 +29,7 @@ pub fn cleanup(capture: &EvidenceCapture) -> Result<CollectedCleanupAnalysis> {
     })
 }
 
-pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport> {
+pub fn from_original(original: &dyn OriginalProjection<NativeProjection>) -> Result<CleanupReport> {
     let source = original.source();
     let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     if !matches!(native.dataset, SnapshotDataset::Cleanup | SnapshotDataset::Operational)

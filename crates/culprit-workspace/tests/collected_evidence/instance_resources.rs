@@ -1,10 +1,10 @@
 use super::fixture::Fixture;
 use culprit_core::engine_ids;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::InstanceResourceCase;
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
-use culprit_evidence::analytical::test_support;
-use culprit_evidence::analytical::test_support::InstanceResourceCase;
 
 #[tokio::test]
 async fn original_processor_cpu_source_replays_separately_from_the_instance_resource_point_without_requery() {
@@ -264,7 +264,8 @@ async fn modern_scheduler_originals_keep_layout_absence_nulls_and_unqualified_sp
 
 #[tokio::test]
 async fn original_numa_populations_keep_exact_fields_coverage_clocks_and_nulls_without_source_or_recovery() {
-    use culprit_evidence::analytical::test_support::{NumaNodeCase, numa_node_evidence};
+    use culprit_core::evidence::test_support::NumaNodeCase;
+    use culprit_core::evidence::test_support::numa_node_evidence;
     for case in NumaNodeCase::ALL {
         let (source, rows) = numa_node_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
@@ -302,8 +303,8 @@ async fn original_numa_populations_keep_exact_fields_coverage_clocks_and_nulls_w
 }
 #[tokio::test]
 async fn missing_original_numa_body_keeps_native_counts_and_withdraws_complete_read_instead_of_zero() {
-    let (source, rows) = culprit_evidence::analytical::test_support::numa_node_evidence(
-        culprit_evidence::analytical::test_support::NumaNodeCase::Exact,
+    let (source, rows) = culprit_core::evidence::test_support::numa_node_evidence(
+        culprit_core::evidence::test_support::NumaNodeCase::Exact,
     );
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_row(TelemetryStream::OperationalSamples, 1);
@@ -318,7 +319,8 @@ async fn missing_original_numa_body_keeps_native_counts_and_withdraws_complete_r
 }
 #[test]
 fn foreign_or_unknown_native_node_owner_dataset_or_counter_semantics_cannot_export() {
-    use culprit_evidence::analytical::test_support::{NumaNodeCase, numa_node_evidence};
+    use culprit_core::evidence::test_support::NumaNodeCase;
+    use culprit_core::evidence::test_support::numa_node_evidence;
     for change in ["foreign", "unknown", "dataset", "unit"] {
         let (mut source, mut rows) = numa_node_evidence(NumaNodeCase::Exact);
         match change {

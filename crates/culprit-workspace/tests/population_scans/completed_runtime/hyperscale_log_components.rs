@@ -1,7 +1,7 @@
 //! Original component captures use the existing verified local reader and one normal scan owner.
 use super::*;
+use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_evidence::analytical::test_support::hyperscale_log_component_evidence_cases;
 use culprit_workspace::{
     LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalHyperscaleLogComponents,
     OutboxCaptureReader,

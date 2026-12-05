@@ -10,10 +10,10 @@ use culprit_collector::{
     },
     outbox::Outbox,
 };
-use culprit_evidence::delivery::{
-    contract::Contract,
-    recovery::{RecoveryRead, RecoveryRecords, reopen},
-};
+use culprit_core::evidence::RecoveryRecords;
+use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_evidence::delivery::recovery::reopen;
 use serde::Serialize;
 
 const OUTBOX_CAPTURE_LIMIT: u32 = 2;

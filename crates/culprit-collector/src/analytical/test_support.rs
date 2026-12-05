@@ -4,7 +4,7 @@ use std::path::Path;
 /// Wait for native completion to release the scratch lock, including destructors on another worker thread.
 pub async fn released_spool(
     catalog: std::sync::Arc<dyn ProjectionCatalog>,
-    recovery: std::sync::Arc<dyn RecoveryRead>,
+    recovery: std::sync::Arc<dyn RecoveryRead<NativeRange>>,
     scratch: &Path,
 ) -> super::encoding::BatchEncoder {
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
@@ -19,8 +19,8 @@ pub async fn released_spool(
     .expect("native completion did not release its spool owner")
 }
 
+use culprit_core::evidence::test_support::*;
 use culprit_core::telemetry::*;
-use culprit_evidence::analytical::test_support::*;
 mod local_capture;
 pub use local_capture::{
     FIXTURE_ROUTE_GENERATION, LocalCaptureFixture, LocalSnapshotCase, SourceAcquisitionCase, fixture_capture_route,

@@ -1,9 +1,10 @@
 use super::*;
+use crate::evidence::NativeProjection;
 use crate::telemetry::PostgresDataset;
 use culprit_model::locate_error;
 
 pub(super) fn slru_inputs<'a>(
-    originals: &[&'a dyn OriginalProjection],
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
 ) -> Result<Vec<culprit_checks::transaction_metadata::SlruOriginal<'a>>> {
     let mut inputs = Vec::new();
     for original in originals.iter().copied().filter(|original| {
@@ -40,7 +41,7 @@ pub(super) fn slru_inputs<'a>(
 }
 
 pub(super) fn resolved_point<'a>(
-    originals: &[&'a dyn OriginalProjection],
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
     answer: &TransactionMetadataAnswer,
 ) -> Result<Option<&'a PostgresTransactionMetadata>> {
     let selected = answer.observation.as_ref().map(|reference| resolve(originals, reference)).transpose()?.flatten();

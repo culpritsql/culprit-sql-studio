@@ -1,6 +1,6 @@
 //! Bounded process-local capabilities. Every cache miss reopens the authoritative recovery store.
 use super::recovery::RecoveryStore;
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_core::evidence::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;

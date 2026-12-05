@@ -1,3 +1,4 @@
+use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
 mod cleanup;
 mod commit_log;
@@ -6,10 +7,13 @@ mod retained_failures;
 mod transaction_metadata;
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
-use culprit_evidence::analytical::{
-    evidence::{EvidenceCapture, EvidenceFamily, RecoveryPayloadBudget},
-    test_support::{self, GrantOutputCase, PageTaskHolderCase, PageWriterCase},
-};
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::GrantOutputCase;
+use culprit_core::evidence::test_support::PageTaskHolderCase;
+use culprit_core::evidence::test_support::PageWriterCase;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 
 fn native_caller(request: &mut ActivityObservation) {
     request.client = Some(ActivityClient {
@@ -106,7 +110,8 @@ fn project_at(
     recorded_at: &str,
 ) -> Result<DerivedDiagnosis> {
     let originals = captures.iter().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-    let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
+    let borrowed =
+        originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "incident-context-policy-1",

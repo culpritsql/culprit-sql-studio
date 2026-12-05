@@ -1,10 +1,10 @@
 use super::fixture::Fixture;
 use culprit_checks::performance_counters::PerformanceCounterEvidence;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::PerformanceCounterCase;
 use culprit_core::{MeasurementScope, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
-use culprit_evidence::analytical::test_support;
-use culprit_evidence::analytical::test_support::PerformanceCounterCase;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]

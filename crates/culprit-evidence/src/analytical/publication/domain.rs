@@ -4,9 +4,12 @@ use culprit_protocol::TelemetryStream;
 use std::{cmp::Ordering, collections::BTreeMap};
 
 pub struct PublicationSource<'a, S> {
-    pub(super) source: &'a S,
+    source: &'a S,
 }
 impl<'a, S> PublicationSource<'a, S> {
+    pub fn new(source: &'a S) -> Self {
+        Self { source }
+    }
     pub fn source(&self) -> &'a S {
         self.source
     }

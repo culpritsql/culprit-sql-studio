@@ -5,7 +5,7 @@ use culprit_collector::analytical::sink::AnalyticalSink;
 use culprit_collector::delivery::driver::DeliveryPolicy;
 use culprit_collector::delivery::recovery::RecoveryStore;
 use culprit_core::Result;
-use culprit_evidence::analytical::catalog::CatalogBinding;
+use culprit_core::evidence::NativePublicationDomain;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
 use std::{path::Path, sync::Arc};
@@ -24,7 +24,7 @@ pub(super) trait SinkFactory: Send + Sync {
         contract: Contract,
         recovery: Arc<dyn RecoveryStore>,
         scratch: &Path,
-        bind_catalog: &CatalogBinding<'_>,
+        publication: Arc<NativePublicationDomain>,
     ) -> Result<AnalyticalSink>;
 }
 pub(super) fn configure(
@@ -77,9 +77,9 @@ impl SinkFactory for culprit_store_adx::write::WriteDestination {
         contract: Contract,
         recovery: Arc<dyn RecoveryStore>,
         scratch: &Path,
-        bind_catalog: &CatalogBinding<'_>,
+        publication: Arc<NativePublicationDomain>,
     ) -> Result<AnalyticalSink> {
-        (*self).open(contract, recovery, scratch, bind_catalog)
+        (*self).open(contract, recovery, scratch, publication)
     }
 }
 
@@ -96,9 +96,9 @@ impl SinkFactory for culprit_store_clickhouse::write::WriteDestination {
         contract: Contract,
         recovery: Arc<dyn RecoveryStore>,
         scratch: &Path,
-        bind_catalog: &CatalogBinding<'_>,
+        publication: Arc<NativePublicationDomain>,
     ) -> Result<AnalyticalSink> {
-        (*self).open(contract, recovery, scratch, bind_catalog)
+        (*self).open(contract, recovery, scratch, publication)
     }
 }
 

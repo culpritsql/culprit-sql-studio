@@ -1,11 +1,11 @@
 //! The actual controller, journal and bounded source pipeline over controlled native-shaped originals.
 use super::*;
+use culprit_core::evidence::test_support::ExecutionProfileCase;
+use culprit_core::evidence::test_support::current_execution_profile_basis;
+use culprit_core::evidence::test_support::current_execution_profile_result;
+use culprit_core::evidence::test_support::current_execution_profile_work;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_evidence::analytical::test_support::{
-    ExecutionProfileCase, current_execution_profile_basis, current_execution_profile_result,
-    current_execution_profile_work,
-};
 async fn prepared(qualified: bool) -> Runtime {
     let (source, records) = current_execution_profile_basis();
     let mut harness = fixture_for(Frame { source, records }).await;

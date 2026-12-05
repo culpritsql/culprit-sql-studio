@@ -1,6 +1,7 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::test_support::CleanupCase;
 use culprit_core::source_id;
-use culprit_evidence::analytical::test_support::CleanupCase;
 
 fn local_resource(
     (mut source, records): (CollectionDescription, Vec<TelemetryRecord>),

@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::evidence::NativeProjection;
 use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
 fn memory_failures_target(
@@ -51,13 +52,13 @@ fn memory_failures_with(
 }
 
 pub fn memory_failures_from_original(
-    original: &dyn culprit_evidence::original_projection::OriginalProjection,
+    original: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
 ) -> Result<crate::RetainedFailureReport> {
     memory_failures_from_original_with(original, None)
 }
 
 fn memory_failures_from_original_with(
-    original: &dyn culprit_evidence::original_projection::OriginalProjection,
+    original: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
     roster: Option<&crate::Roster>,
 ) -> Result<crate::RetainedFailureReport> {
     let source = original.source();

@@ -1,9 +1,10 @@
 //! Select only checked actors from the retained native worker point. SQL and caller labels remain context.
 use super::super::*;
+use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 
 pub fn append(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &WorkerStarvationAnswer,
     explanation: &mut Explanation,
 ) -> Result<()> {

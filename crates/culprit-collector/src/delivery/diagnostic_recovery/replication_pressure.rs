@@ -1,9 +1,11 @@
 //! Rebuild all three opening measurements from the original capture bodies, including their scopes and clocks.
 use super::*;
+use culprit_core::evidence::NativeRange;
+use culprit_core::evidence::RangeManifest;
 use culprit_model::locate_error;
 
 pub(super) async fn authenticate_opening(
-    store: &dyn RecoveryRead,
+    store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
     trigger: &ReplicationPressureTrigger,
     originals: &mut BTreeMap<String, DiagnosticOriginalEvidence>,

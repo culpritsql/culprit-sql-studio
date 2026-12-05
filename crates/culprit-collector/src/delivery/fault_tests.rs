@@ -9,7 +9,9 @@ use super::tests::contract;
 use super::tests::prepared;
 use super::tests::problem;
 use async_trait::async_trait;
-use culprit_evidence::delivery::evidence::RangeManifest;
+use culprit_core::evidence::NativeRange;
+use culprit_core::evidence::RangeManifest;
+use culprit_core::evidence::{CommittedRange, RecoveryPage};
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::Result;
@@ -80,11 +82,11 @@ impl RecoveryStore for CrashStore {
 }
 
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::recovery::RecoveryRead for CrashStore {
+impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for CrashStore {
     fn id(&self) -> &str {
         self.inner.id()
     }
-    async fn load(&self, id: &str) -> Result<culprit_evidence::delivery::evidence::RangeManifest> {
+    async fn load(&self, id: &str) -> Result<culprit_core::evidence::RangeManifest> {
         self.inner.load(id).await
     }
     async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest> {
@@ -98,7 +100,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for CrashStore {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::mutations::RecoveryWrite for CrashStore {
+impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for CrashStore {
     async fn stage(
         &self,
         batch: &culprit_evidence::delivery::recovery::PayloadObject,
@@ -112,7 +114,7 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite for CrashStore {
         &self,
         fence: &Fence,
         head: Option<&str>,
-        manifest: &culprit_evidence::delivery::evidence::RangeManifest,
+        manifest: &culprit_core::evidence::RangeManifest,
         staged: &[StagedBatch],
     ) -> Result<CommitReceipt> {
         let result = self.inner.commit(fence, head, manifest, staged).await?;

@@ -18,6 +18,7 @@ fn publication_and_initial_analysis_have_distinct_views_of_one_atomic_index() {
                 &native.manifest().reference_coverage,
             )
             .unwrap(),
+            culprit_core::evidence::settled_diagnostic_parent(&native.manifest().source),
         )
         .unwrap();
     pending.retire(&native.manifest().range_id);
@@ -33,6 +34,7 @@ fn publication_and_initial_analysis_have_distinct_views_of_one_atomic_index() {
                 &derived.manifest().reference_coverage,
             )
             .unwrap(),
+            culprit_core::evidence::settled_diagnostic_parent(&derived.manifest().source),
         )
         .unwrap();
     assert!(pending.diagnostic_page(None, 1, &store, 2).unwrap().0.is_empty());
@@ -67,6 +69,7 @@ fn another_controller_version_cannot_acknowledge_the_current_native_obligation()
                 &native.manifest().reference_coverage,
             )
             .unwrap(),
+            culprit_core::evidence::settled_diagnostic_parent(&native.manifest().source),
         )
         .unwrap();
     pending
@@ -79,6 +82,7 @@ fn another_controller_version_cannot_acknowledge_the_current_native_obligation()
                 &other_version.manifest().reference_coverage,
             )
             .unwrap(),
+            culprit_core::evidence::settled_diagnostic_parent(&other_version.manifest().source),
         )
         .unwrap();
     assert!(pending.diagnostic_input_pending(&reference).unwrap());
@@ -94,6 +98,7 @@ fn another_controller_version_cannot_acknowledge_the_current_native_obligation()
                 &current.manifest().reference_coverage,
             )
             .unwrap(),
+            culprit_core::evidence::settled_diagnostic_parent(&current.manifest().source),
         )
         .unwrap();
     assert!(!pending.diagnostic_input_pending(&reference).unwrap());

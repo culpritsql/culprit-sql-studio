@@ -4,10 +4,10 @@ use super::sink::*;
 use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use async_trait::async_trait;
+use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::receipts::ReceiptPage;
-use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -120,8 +120,7 @@ impl TelemetrySink for FileTelemetrySink {
             .iter()
             .find(|batch| batch.batch_id == batch_id && batch.delivery_required)
             .ok_or_else(|| locate_error!(integrity(), "delivery.file_sink.dispatch.batch_exists"))?;
-        let mut records =
-            culprit_evidence::delivery::object::RecoveryRecords::open(self.recovery.as_ref(), batch).await?;
+        let mut records = culprit_core::evidence::RecoveryRecords::open(self.recovery.as_ref(), batch).await?;
         while let Some(row) = records.next().await? {
             let receipt =
                 batch.validate_row(&range.manifest().source, &range.manifest().capture, receipts.len() + 1, &row)?;

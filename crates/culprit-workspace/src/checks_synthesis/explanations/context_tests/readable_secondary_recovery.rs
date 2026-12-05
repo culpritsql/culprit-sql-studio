@@ -1,11 +1,9 @@
 use super::*;
-use culprit_evidence::analytical::{
-    evidence::EvidenceGapReason,
-    test_support::{
-        ReadableSecondaryCase as Case, readable_secondary_answer, readable_secondary_original,
-        readable_secondary_result,
-    },
-};
+use culprit_core::evidence::test_support::ReadableSecondaryCase as Case;
+use culprit_core::evidence::test_support::readable_secondary_answer;
+use culprit_core::evidence::test_support::readable_secondary_original;
+use culprit_core::evidence::test_support::readable_secondary_result;
+use culprit_evidence::analytical::evidence::EvidenceGapReason;
 
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {
     let input = readable_secondary_original(case.engine());
@@ -154,7 +152,7 @@ fn exact_reset_counter_windows_keep_zero_large_values_and_every_comparability_ga
 #[tokio::test]
 async fn public_projection_withholds_native_authority_and_only_paid_exact_eof_recovery_restores_it() {
     for (index, case) in [Case::PostgresRelation, Case::MssqlRedo].into_iter().enumerate() {
-        let (source, records) = culprit_evidence::analytical::test_support::readable_secondary_evidence(case);
+        let (source, records) = culprit_core::evidence::test_support::readable_secondary_evidence(case);
         let fixture = Fixture::with_sequence(source, records, 952_000 + index as u64 * 10).await;
         let projection = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(!projection.is_read_complete());

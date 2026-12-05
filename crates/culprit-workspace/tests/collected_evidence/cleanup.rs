@@ -1,11 +1,11 @@
 use super::*;
+use culprit_core::evidence::test_support::CleanupCase;
+use culprit_core::evidence::test_support::assert_cleanup_capture;
+use culprit_core::evidence::test_support::cleanup_evidence;
+use culprit_core::evidence::test_support::cleanup_evidence_cases;
 use culprit_core::{
     CleanupMechanism, CleanupReport, SourceState, collected_resource_analysis::CollectedCleanupAnalysis, source_id,
 };
-use culprit_evidence::analytical::test_support::CleanupCase;
-use culprit_evidence::analytical::test_support::assert_cleanup_capture;
-use culprit_evidence::analytical::test_support::cleanup_evidence;
-use culprit_evidence::analytical::test_support::cleanup_evidence_cases;
 use culprit_workspace::collected_resources;
 
 async fn analyze_case(case: CleanupCase) -> CollectedCleanupAnalysis {
@@ -432,7 +432,7 @@ async fn losing_the_pg_metadata_row_in_the_warehouse_keeps_holder_prose_without_
 
 #[tokio::test]
 async fn cleanup_rejects_unrelated_datasets_and_operational_populations_without_a_declared_cleanup_family() {
-    let (source, records) = culprit_evidence::analytical::test_support::query_evidence();
+    let (source, records) = culprit_core::evidence::test_support::query_evidence();
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
     assert_eq!(

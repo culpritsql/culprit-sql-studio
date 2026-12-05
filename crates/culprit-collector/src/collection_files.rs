@@ -9,11 +9,11 @@ use crate::{
     durable_fs,
 };
 use chrono::Utc;
+use culprit_core::telemetry::ObservationReferences;
 use culprit_core::telemetry::{
     CollectionDescription, CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage, ExportedRecord,
     TelemetryRecord,
 };
-use culprit_evidence::collection_references::ObservationReferences;
 use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
@@ -512,7 +512,7 @@ mod tests {
     fn a_valid_header_cannot_fall_back_to_a_builtin_outside_the_supplied_roster() {
         use culprit_core::telemetry::*;
 
-        let (source, _) = culprit_evidence::analytical::test_support::runtime_distribution_evidence_cases().remove(2);
+        let (source, _) = culprit_core::evidence::test_support::runtime_distribution_evidence_cases().remove(2);
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
@@ -536,7 +536,7 @@ mod tests {
     fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
         use culprit_core::telemetry::*;
 
-        let (owned, rows) = culprit_evidence::analytical::test_support::runtime_distribution_evidence_cases().remove(2);
+        let (owned, rows) = culprit_core::evidence::test_support::runtime_distribution_evidence_cases().remove(2);
         assert!(rows.is_empty());
         let mut foreign = owned.clone();
         let CollectionTarget::Database(database) = &mut foreign.target else { unreachable!() };
@@ -567,10 +567,9 @@ mod tests {
 
     #[test]
     fn foreign_rows_are_refused_during_append_and_record_reopen() {
+        use culprit_core::evidence::test_support::node_statement_work_evidence_cases;
+        use culprit_core::evidence::test_support::runtime_distribution_evidence_cases;
         use culprit_core::telemetry::*;
-        use culprit_evidence::analytical::test_support::{
-            node_statement_work_evidence_cases, runtime_distribution_evidence_cases,
-        };
 
         let (source, rows) = runtime_distribution_evidence_cases().remove(0);
         let (_, mut other) = node_statement_work_evidence_cases().remove(0);
@@ -661,7 +660,7 @@ mod tests {
             let temporary = tempfile::tempdir().unwrap();
             let directory = temporary.path().join("observation");
             let (completed, records) =
-                culprit_evidence::analytical::test_support::node_statement_work_evidence_cases().remove(0);
+                culprit_core::evidence::test_support::node_statement_work_evidence_cases().remove(0);
             let snapshot = completed.observation.snapshot().unwrap().clone();
             let mut provisional = completed.clone();
             provisional.observation = SourceObservation::paged(PagedSnapshotDescription {

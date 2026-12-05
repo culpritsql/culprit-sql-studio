@@ -1,4 +1,6 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::StorageRead;
 use culprit_core::{
     CommitPipelineCounterKind, CommitPipelineFact, CommitPipelineIncrease, CommitPipelineReport, CommitPipelineStage,
@@ -15,7 +17,8 @@ async fn captures(case: Case, sequence: u64) -> Vec<EvidenceCapture> {
 }
 fn explain(captures: &[EvidenceCapture]) -> CommitPipelineReport {
     let originals = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
-    let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
+    let borrowed =
+        originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
     let inputs = super::super::commit_pipeline::inputs(&borrowed, originals[0].original()).unwrap();
     let owner = crate::fixture_admission::fixture_engine(originals[0].source().target.engine());
     culprit_checks::commit_pipeline::explain_in(
@@ -247,7 +250,8 @@ async fn postgres_wal_points_keep_zero_unknown_reset_and_mysql_totals_do_not_inv
 async fn missing_body_and_altered_exact_row_reference_cannot_supply_complete_context_or_current_cause() {
     let captures = captures(Case::Exact, 1_184_000).await;
     let originals = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
-    let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
+    let borrowed =
+        originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
     let mut inputs = super::super::commit_pipeline::inputs(&borrowed, originals[0].original()).unwrap();
     let reference = originals[0].reference(0).unwrap();
     inputs[2].read_complete = false;

@@ -132,6 +132,7 @@ mod diagnostic_ancestry;
 pub mod digest;
 pub mod drift;
 pub mod events;
+pub mod evidence;
 pub mod facts;
 pub mod finding_facts;
 mod incident_read;

@@ -1,5 +1,6 @@
 //! One pure host adapter reuses the existing diagnosis pipeline and original-evidence interpreters.
 //! Native acquisition, durable scheduling, authentication and publication stay with their existing owners.
+use crate::evidence::NativeProjection;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::{
     AnalysisOrigin, Blocking, BlockingReport, ChangeEvent, CheckAssessment, CheckStatus, ComponentVersion,
@@ -11,7 +12,7 @@ use crate::{
 };
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 
-use culprit_evidence::analytical::evidence::EvidenceCapture;
+use crate::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::sync::Arc;
 mod catalog_findings;
@@ -83,7 +84,8 @@ impl ChecksSynthesizer {
             MAX_DERIVED_CAPTURES,
             EvidenceCapture::verified_original,
         )?;
-        let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
+        let borrowed =
+            originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
         self.analyze_originals_in(&borrowed, recorded_at, display, vec![], roster)
     }
     pub fn analyzer(&self) -> ComponentVersion {
@@ -104,7 +106,7 @@ impl ChecksSynthesizer {
     }
     pub fn analyze_originals_in(
         &self,
-        originals: &[&dyn OriginalProjection],
+        originals: &[&dyn OriginalProjection<NativeProjection>],
         recorded_at: &str,
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
@@ -115,7 +117,7 @@ impl ChecksSynthesizer {
 
     fn project_originals(
         &self,
-        originals: &[&dyn OriginalProjection],
+        originals: &[&dyn OriginalProjection<NativeProjection>],
         recorded_at: &str,
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
@@ -243,8 +245,11 @@ impl ChecksSynthesizer {
     }
 }
 impl<'original>
-    culprit_protocol::SynthesisBackend<dyn OriginalProjection + 'original, DerivedDisplayContext, DerivedContextIssue>
-    for ChecksSynthesizer
+    culprit_protocol::SynthesisBackend<
+        dyn OriginalProjection<NativeProjection> + 'original,
+        DerivedDisplayContext,
+        DerivedContextIssue,
+    > for ChecksSynthesizer
 {
     type Reply = DerivedDiagnosis;
 
@@ -252,7 +257,7 @@ impl<'original>
         &self,
         request: culprit_protocol::SynthesisRequest<
             '_,
-            dyn OriginalProjection + 'original,
+            dyn OriginalProjection<NativeProjection> + 'original,
             DerivedDisplayContext,
             DerivedContextIssue,
         >,
@@ -268,7 +273,7 @@ impl<'original>
 }
 
 fn description(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     recorded_at: &str,
     analyzer: ComponentVersion,
     rules_version: &str,

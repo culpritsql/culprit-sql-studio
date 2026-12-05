@@ -12,10 +12,10 @@ mod transition;
 use crate::capture::SourceFactory;
 use crate::capture::collect;
 use culprit_admission::SourceGate;
+use culprit_core::evidence::test_support::activity_evidence_cases;
+use culprit_core::evidence::test_support::activity_observation;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{ObservedWaitResource, WaitResourceKind};
-use culprit_evidence::analytical::test_support::activity_evidence_cases;
-use culprit_evidence::analytical::test_support::activity_observation;
 use std::{
     path::{Path, PathBuf},
     sync::{

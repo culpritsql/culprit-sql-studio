@@ -5,13 +5,13 @@ use super::{
 };
 use crate::delivery::sink::*;
 use async_trait::async_trait;
+use culprit_core::evidence::CommittedRange;
+pub use culprit_core::evidence::{NativePublication, NativePublicationDomain, NativeRecoveryRead};
 use culprit_evidence::analytical::{
-    catalog::CatalogBinding, indexes::ProjectionIndexWriter, read_store::AnalyticalReadStore, receipts::ReceiptReader,
+    indexes::ProjectionIndexWriter, read_store::AnalyticalReadStore, receipts::ReceiptReader,
 };
-use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::receipts::ReceiptPage;
-use culprit_evidence::delivery::recovery::CommittedRange;
-use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_evidence::delivery::{contract::Contract, recovery::RangeProof};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -23,11 +23,11 @@ pub trait AnalyticalStore: AnalyticalReadStore {
     fn polling_mode(&self) -> &'static str;
     async fn dispatch(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         attempt: &DeliveryAttempt,
         batch: Arc<EncodedBatch>,
     ) -> Result<Submission>;
-    async fn publish(&self, range: &CommittedRange, attempt: &DeliveryAttempt, id: &str, bytes: Vec<u8>) -> Result<()>;
+    async fn publish(&self, range: &dyn RangeProof, attempt: &DeliveryAttempt, id: &str, bytes: Vec<u8>) -> Result<()>;
 }
 
 pub struct AnalyticalSink {
@@ -42,24 +42,24 @@ pub struct AnalyticalSink {
 impl AnalyticalSink {
     pub fn new(
         contract: Contract,
-        recovery: Arc<dyn RecoveryRead>,
+        recovery: Arc<NativeRecoveryRead>,
         indexes: Arc<ProjectionIndexWriter>,
         store: Arc<dyn AnalyticalStore>,
         scratch: &Path,
     ) -> Result<Self> {
-        Self::new_in(contract, recovery, indexes, store, scratch, &std::convert::identity)
+        Self::new_in(contract, recovery, indexes, store, scratch, Arc::new(NativePublication))
     }
 
     pub fn new_in(
         contract: Contract,
-        recovery: Arc<dyn RecoveryRead>,
+        recovery: Arc<NativeRecoveryRead>,
         indexes: Arc<ProjectionIndexWriter>,
         store: Arc<dyn AnalyticalStore>,
         scratch: &Path,
-        bind_catalog: &CatalogBinding<'_>,
+        publication: Arc<NativePublicationDomain>,
     ) -> Result<Self> {
         contract.validate()?;
-        let catalog = bind_catalog(store.catalog());
+        let catalog = store.catalog();
         if contract.destination() != store.destination() {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
@@ -70,9 +70,9 @@ impl AnalyticalSink {
         Ok(Self {
             contract,
             recovery_id,
-            encoder: BatchEncoder::new(catalog.clone(), recovery, scratch)?,
+            encoder: BatchEncoder::new_in(catalog.clone(), recovery, scratch, publication.clone())?,
             receipts: ReceiptReader::new(store.clone(), catalog.clone(), indexes.reader()),
-            control: ControlPublisher::new(catalog, store.clone()),
+            control: ControlPublisher::new_in(catalog, store.clone(), publication),
             store,
             indexes,
         })

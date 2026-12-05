@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::GroupReplicationCase;
-use culprit_evidence::analytical::test_support::group_replication_evidence;
+use culprit_core::evidence::test_support::GroupReplicationCase;
+use culprit_core::evidence::test_support::group_replication_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
 #[tokio::test]
 async fn actual_local_mcp_group_replication_route_keeps_native_values_and_authenticated_references_without_original_proof_exposure()

@@ -75,7 +75,7 @@ pub(super) fn pin(files: &Files, owner: &str) -> bool {
 pub(super) fn admitted_intent(input: &DiagnosticInput) -> DiagnosticInvestigationIntent {
     let question = focus(input);
     let episode = page_episode(input, &question);
-    let mut intent = culprit_evidence::analytical::test_support::investigation_fixture().intent;
+    let mut intent = culprit_core::evidence::test_support::investigation_fixture().intent;
     intent.focus = question.into();
     intent.episode_id = episode.id;
     intent.episode_revision = episode.revision;

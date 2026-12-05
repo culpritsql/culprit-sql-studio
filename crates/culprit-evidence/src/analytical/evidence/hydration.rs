@@ -2,7 +2,7 @@
 use super::*;
 use crate::delivery::{
     evidence::BatchManifest,
-    recovery::{CommittedRange, RecoveryRead, RecoveryRecords},
+    recovery::{CommittedRange, RecoveryRead, TypedRecoveryRecords},
 };
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -14,11 +14,12 @@ struct SelectedBatch<'a> {
     ordinals: BTreeSet<usize>,
 }
 
-pub(super) async fn restore(
-    range: &CommittedRange,
-    recovery: &dyn RecoveryRead,
+#[doc(hidden)]
+pub async fn restore<D: EvidenceDomain>(
+    range: &CommittedRange<D>,
+    recovery: &dyn RecoveryRead<D>,
     budget: RecoveryPayloadBudget,
-    records: &mut Vec<VerifiedEvidenceRecord>,
+    records: &mut Vec<VerifiedEvidenceRecord<D::Row>>,
     gaps: &mut Vec<EvidenceGap>,
     metrics: &mut EvidenceReadMetrics,
 ) -> Result<()> {
@@ -58,7 +59,10 @@ pub(super) async fn restore(
     Ok(())
 }
 
-fn selected_batches<'a>(range: &'a CommittedRange, gaps: &[EvidenceGap]) -> Result<Vec<SelectedBatch<'a>>> {
+fn selected_batches<'a, D: EvidenceDomain>(
+    range: &'a CommittedRange<D>,
+    gaps: &[EvidenceGap],
+) -> Result<Vec<SelectedBatch<'a>>> {
     let mut selected = BTreeMap::<&str, SelectedBatch<'_>>::new();
     for gap in gaps.iter().filter(|gap| eligible(gap.reason)) {
         let id = gap.batch_id.as_deref().ok_or_else(|| locate_error!(invalid()))?;
@@ -99,14 +103,14 @@ fn preflight(selected: &[SelectedBatch<'_>], budget: RecoveryPayloadBudget) -> R
     Ok(())
 }
 
-async fn read_batch(
-    range: &CommittedRange,
-    recovery: &dyn RecoveryRead,
+async fn read_batch<D: EvidenceDomain>(
+    range: &CommittedRange<D>,
+    recovery: &dyn RecoveryRead<D>,
     selected: &SelectedBatch<'_>,
-) -> Result<Vec<VerifiedEvidenceRecord>> {
+) -> Result<Vec<VerifiedEvidenceRecord<D::Row>>> {
     let manifest = range.manifest();
     let batch = selected.batch;
-    let mut stream = RecoveryRecords::open(recovery, batch).await?;
+    let mut stream = TypedRecoveryRecords::<culprit_protocol::ExportedRecord<D::Row>>::open(recovery, batch).await?;
     let mut ordinal = 0usize;
     let mut wanted = Vec::with_capacity(selected.ordinals.len());
     while let Some(row) = stream.next().await? {
@@ -139,6 +143,3 @@ fn capacity() -> culprit_model::Error {
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-
-#[cfg(test)]
-mod tests;

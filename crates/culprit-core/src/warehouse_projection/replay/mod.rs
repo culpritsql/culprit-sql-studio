@@ -10,7 +10,7 @@ mod session;
 use crate::warehouse_projection::BuiltinWarehouseProjection;
 pub use session::{EvidenceMetadataLookup, EvidenceReadPermit, EvidenceSession, ReadFence};
 
-use culprit_evidence::analytical::evidence::EvidenceCapture;
+use crate::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;

@@ -57,15 +57,14 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
                 crate::progress::test_support::original_focus(),
             ),
             Route::ReadableSecondaryRecovery => {
-                let original =
-                    culprit_evidence::analytical::test_support::readable_secondary_original(engine_ids::POSTGRES);
+                let original = culprit_core::evidence::test_support::readable_secondary_original(engine_ids::POSTGRES);
                 CollectionSelection::SourceRead {
                     focus: Box::new(original.focus),
                     execution: Box::new(original.execution),
                 }
             }
             Route::TransactionMetadata => {
-                let original = culprit_evidence::analytical::test_support::transaction_metadata_original(
+                let original = culprit_core::evidence::test_support::transaction_metadata_original(
                     TransactionMetadataWait::Subtransaction,
                 );
                 CollectionSelection::SourceRead {

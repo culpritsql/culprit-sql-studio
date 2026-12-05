@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::NativeCaptureRows;
 const GOLD: [EvidenceFamily; 3] =
     [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
 

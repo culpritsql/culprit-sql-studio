@@ -54,7 +54,8 @@ impl OperationalMeaning<OperationalFacts> for Projection {
             .iter()
             .map(|row| validated(row, &read.description).cloned())
             .collect::<Result<Vec<_>>>()?;
-        snapshot.workload = ClickHouseObservation::captured_workload(&observations)?;
+        let (workload, native) = super::split_workload(ClickHouseObservation::captured_workload(&observations)?)?;
+        snapshot.set_portable_workload(workload, native)?;
         if snapshot.workload.is_some() {
             snapshot.server.capabilities.push(Capability::ClickHouseQueryLog);
         }
@@ -67,7 +68,7 @@ impl OperationalMeaning<OperationalFacts> for Projection {
             && row
                 .clickhouse_observation()
                 .and_then(ClickHouseObservation::incident_subject)
-                .is_some_and(|subject| finding.id.strip_prefix("clickhouse-health:") == Some(&subject))
+                .is_some_and(|subject| finding.id.strip_prefix("clickhouse-health:") == Some(subject.as_str()))
     }
 
     /// A representative belongs to a single recorded family and its own capture interval.

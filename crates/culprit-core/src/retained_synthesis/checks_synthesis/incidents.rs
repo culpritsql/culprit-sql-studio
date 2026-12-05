@@ -1,9 +1,10 @@
 use super::*;
+use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
 use std::collections::BTreeSet;
 
-fn revision_rows(original: &dyn OriginalProjection) -> Vec<(&ExportedRecord, u32)> {
+fn revision_rows(original: &dyn OriginalProjection<NativeProjection>) -> Vec<(&ExportedRecord, u32)> {
     original
         .records()
         .iter()
@@ -13,8 +14,8 @@ fn revision_rows(original: &dyn OriginalProjection) -> Vec<(&ExportedRecord, u32
 }
 
 pub(super) fn validate_contributing_originals(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
 ) -> Result<()> {
     let rows = revision_rows(primary);
     let revisions = crate::retained_synthesis::incident_history::bind_original(
@@ -56,7 +57,7 @@ fn contributes_to_episode(
     reference: &DiagnosticEvidenceRef,
     source: &CollectionDescription,
     row: &ExportedRecord,
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
 ) -> Result<bool> {
     let scope = &episode.scope;
     if source.target.engine() != scope.target.engine() {
@@ -103,7 +104,7 @@ fn contributes_to_episode(
 }
 
 pub(super) fn project(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     description: &DerivedDiagnosisDescription,
     engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,
@@ -203,7 +204,10 @@ pub(super) fn project(
     Ok(output)
 }
 
-fn affected(originals: &[&dyn OriginalProjection], episode: &DiagnosticEpisode) -> Result<Vec<DerivedIncidentQuery>> {
+fn affected(
+    originals: &[&dyn OriginalProjection<NativeProjection>],
+    episode: &DiagnosticEpisode,
+) -> Result<Vec<DerivedIncidentQuery>> {
     // A task-point episode starts at the page receipt. Its explicit Activity parent owns the affected
     // historical statement; no later request or SQL-by-name join can substitute for that parent.
     let reference = match &episode.signal {
@@ -223,9 +227,9 @@ fn affected(originals: &[&dyn OriginalProjection], episode: &DiagnosticEpisode) 
 }
 
 pub fn resolve<'a>(
-    originals: &[&'a dyn OriginalProjection],
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
     reference: &DiagnosticEvidenceRef,
-) -> Result<Option<(&'a dyn OriginalProjection, usize)>> {
+) -> Result<Option<(&'a dyn OriginalProjection<NativeProjection>, usize)>> {
     if !reference.is_valid() {
         return Err(locate_error!(invalid()));
     }
@@ -269,7 +273,7 @@ pub(super) fn distinct(queries: Vec<DerivedIncidentQuery>) -> Result<Vec<Derived
 mod redaction_tests {
     use super::*;
 
-    use culprit_evidence::analytical::test_support;
+    use crate::evidence::test_support;
 
     #[test]
     fn the_incident_row_masks_dollar_quotes_with_the_supplied_grammar() {

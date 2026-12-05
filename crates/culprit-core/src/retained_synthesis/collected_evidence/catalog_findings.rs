@@ -1,6 +1,7 @@
 //! Standalone database catalog, index, constraint, sequence, and statistics captures feed pure schema/maintenance
 //! checks without requiring a QueryHistory or StatementCounters capture.
 use super::*;
+use crate::evidence::NativeProjection;
 use crate::{Capability, CatalogObjectRef, DerivedContextIssue, Report, locate_error, telemetry::*};
 use std::collections::BTreeMap;
 
@@ -21,7 +22,7 @@ pub struct RetainedCatalogAnalysis {
     pub provenance: CatalogProvenance,
 }
 
-pub fn supports_catalog_findings(original: &dyn OriginalProjection) -> bool {
+pub fn supports_catalog_findings(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     original.source().target.database().is_some()
         && original.source().observation.snapshot().is_some_and(|snapshot| {
             matches!(
@@ -41,8 +42,8 @@ pub fn supports_catalog_findings(original: &dyn OriginalProjection) -> bool {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn analyze_catalog_originals(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
 ) -> Result<RetainedCatalogAnalysis> {
     let roster = culprit_portable_roster::builtin_roster();
@@ -51,8 +52,8 @@ pub fn analyze_catalog_originals(
 }
 
 pub fn analyze_catalog_originals_in(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
     owner: crate::ResolvedEngine,
@@ -61,8 +62,8 @@ pub fn analyze_catalog_originals_in(
 }
 
 fn analyze_catalog_originals_impl(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     admitted: Option<(&Roster, crate::ResolvedEngine)>,
 ) -> Result<RetainedCatalogAnalysis> {

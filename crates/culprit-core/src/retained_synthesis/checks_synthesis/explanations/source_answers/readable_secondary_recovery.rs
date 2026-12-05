@@ -1,8 +1,9 @@
 //! Exact native recovery blocking identifies a session role; the observed SQL remains a separate candidate.
 use super::*;
+use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 pub fn append(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &ReadableSecondaryRecoveryAnswer,
     explanation: &mut Explanation,
 ) -> Result<()> {

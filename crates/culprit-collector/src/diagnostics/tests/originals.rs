@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::DiagnosticOriginalCase as Case;
-use culprit_evidence::analytical::test_support::diagnostic_original_evidence;
+use culprit_core::evidence::test_support::DiagnosticOriginalCase as Case;
+use culprit_core::evidence::test_support::diagnostic_original_evidence;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_read::cancellation::CollectionCancellation;
@@ -566,7 +566,7 @@ async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_
 #[test]
 fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_missing_or_tampered_coverage() {
     let (source, rows) = diagnostic_original_evidence(Case::HistoryException);
-    let mut references = culprit_evidence::collection_references::ObservationReferences::default();
+    let mut references = culprit_core::telemetry::ObservationReferences::default();
     for row in &rows {
         references.record(row);
     }
@@ -576,7 +576,7 @@ fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_mis
         if matches!(plan.plan, DefinitionPayload::Unavailable { .. }))));
     assert!(crate::outbox::diagnostic_manifest_eligible(&source, None, &complete).unwrap());
     let (unresolved, rows) = diagnostic_original_evidence(Case::HistoryUnresolved);
-    let mut references = culprit_evidence::collection_references::ObservationReferences::default();
+    let mut references = culprit_core::telemetry::ObservationReferences::default();
     for row in &rows {
         references.record(row);
     }
@@ -715,7 +715,7 @@ mod thread_pool;
 
 #[test]
 fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conflict_evidence() {
-    let (source, rows) = culprit_evidence::analytical::test_support::ysql_storage_wait_evidence();
+    let (source, rows) = culprit_core::evidence::test_support::ysql_storage_wait_evidence();
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
     let evidence = YsqlStorageWaitEvidence::from_original(&source, row).unwrap();
     let first = observe(&source, &rows, None, "ysql-storage");
@@ -760,7 +760,8 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
 
 #[test]
 fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline() {
-    use culprit_evidence::analytical::test_support::{JobsCase, jobs_evidence};
+    use culprit_core::evidence::test_support::JobsCase;
+    use culprit_core::evidence::test_support::jobs_evidence;
     let sample = |second: u32, boundary: &str, mat_id: u32, minutes: u32| {
         let (mut source, mut rows) = jobs_evidence(JobsCase::AggregateConfiguration);
         let SourceObservation::Snapshot {

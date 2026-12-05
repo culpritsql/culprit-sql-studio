@@ -1,5 +1,7 @@
 use super::*;
-use culprit_evidence::analytical::test_support::{DiagnosticOriginalCase as Case, diagnostic_original_evidence};
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::test_support::DiagnosticOriginalCase as Case;
+use culprit_core::evidence::test_support::diagnostic_original_evidence;
 
 fn observe_all(capture: &EvidenceCapture, at: &str) -> Vec<DiagnosticEpisode> {
     let original = capture.verified_original().unwrap();

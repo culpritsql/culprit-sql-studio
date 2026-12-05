@@ -123,8 +123,9 @@ impl QueryTransport for AdxClient {
     }
 }
 
-#[cfg(test)]
-pub(super) fn emulator_query(port: u16, request: QueryRequest) -> Result<QueryTable> {
+#[cfg(feature = "conformance-tests")]
+#[doc(hidden)]
+pub fn emulator_query(port: u16, request: QueryRequest) -> Result<QueryTable> {
     let id = http::request_id()?;
     let body = request.encode("CulpritFixture", &id)?;
     http::query(

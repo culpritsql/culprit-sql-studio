@@ -7,9 +7,11 @@ mod budget;
 mod capture;
 mod custody;
 mod delivery;
+mod file_feed;
 mod incident_read;
 mod outbox;
 mod published_resources;
+mod range_domain;
 mod request;
 mod session;
 mod stream;
@@ -24,7 +26,9 @@ mod warehouse_projection;
 mod warehouse_window;
 
 pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
-pub use archive_metrics::{CollectedEvidenceMetrics, EvidenceGap, EvidenceGapReason};
+pub use archive_metrics::{
+    CollectedEvidenceMetrics, DecodedProjection, EvidenceGap, EvidenceGapReason, MAX_DERIVED_OUTPUT_BYTES,
+};
 pub use archive_selector::{IncidentDatabaseSelector, IncidentTarget};
 pub use budget::CollectionBudget;
 pub use capture::{
@@ -33,16 +37,20 @@ pub use capture::{
 };
 pub use custody::*;
 pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
+pub use file_feed::{FileFeedPosition, FileFeedRange};
 pub use incident_read::*;
 pub use outbox::*;
 pub use published_resources::*;
+pub use range_domain::{RangeDomain, StreamAdvance};
 pub use request::{
     CollectionRequest, CollectionRequestFields, Dataset, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, Selection,
     SelectionFields,
 };
 pub use session::{SettledSession, SourceShutdown, confirm_shutdown};
 pub use stream::{TelemetrySemantics, TelemetryStream};
-pub use subject::{CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
+pub use subject::{
+    CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition, scoped_id,
+};
 pub use synthesis_catalog::{CatalogCandidate, CatalogHeads};
 pub use synthesis_contract::{
     CollectedAnalysisRecord, CollectedEvidenceContext, MAX_SYNTHESIS_CAPTURES, MeaningKey, OperationalDomain,

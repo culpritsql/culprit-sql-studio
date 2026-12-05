@@ -1,6 +1,7 @@
 //! Whole compatible native intervals feed the existing comparison rules. Missing query populations are not zero.
 use super::*;
 use crate::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
+use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 
 const COMPARISON_RULES_VERSION: &str = "native-interval-comparison-1";
@@ -9,7 +10,7 @@ const COMPARISON_RULES_VERSION: &str = "native-interval-comparison-1";
 /// the whole selected section; no second pipeline, source, row decoder or cross-population scan is introduced.
 pub(super) fn prepare(
     mut parts: Vec<Part<'_>>,
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     observed: &PublishedResourceWindow,
     engine: RetainedAccess<'_>,
     check: &dyn Fn() -> Result<()>,

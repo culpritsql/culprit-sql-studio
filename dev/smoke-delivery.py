@@ -14,7 +14,7 @@ IMAGE = "mcr.microsoft.com/azure-storage/azurite@sha256:830430c1da1a2d537e08f3e6
 OWNER_LABEL = "dev.culprit.delivery"
 ACCOUNT = "culprittest"
 KEY = bytes([42]) * 32  # Synthetic emulator account only.
-TEST = "tests::azurite_conditional_checkpoint_and_streamed_payload_roundtrip"
+TEST = "adapter_conformance::azure::azurite_conditional_checkpoint_and_streamed_payload_roundtrip"
 
 
 def create_container(port):
@@ -36,7 +36,7 @@ def create_container(port):
 
 
 def main():
-    binary = test_binary("culprit-blob-azure")  # Compile before starting the disposable service.
+    binary = test_binary("culprit-workspace", integration="all", features=("adapter-conformance",))  # Compile before starting the disposable service.
     container = command(["docker", "run", "--detach", "--rm", "--label", OWNER_LABEL,
                          "--memory", "512m", "--cpus", "1", "--publish", "127.0.0.1::10000",
                          "--env", f"AZURITE_ACCOUNTS={ACCOUNT}:{base64.b64encode(KEY).decode()}",

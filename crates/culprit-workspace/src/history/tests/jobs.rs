@@ -1,7 +1,8 @@
 use super::*;
 use crate::trends;
+use culprit_core::evidence::test_support::JobExecutionCase;
+use culprit_core::evidence::test_support::job_execution_evidence;
 use culprit_core::telemetry::TelemetryRecord;
-use culprit_evidence::analytical::test_support::{JobExecutionCase, job_execution_evidence};
 
 #[test]
 fn a_late_native_job_record_keeps_its_original_time_and_completion_in_retained_scan_history() {

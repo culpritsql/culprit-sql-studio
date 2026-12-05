@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 use std::sync::atomic::Ordering;
 

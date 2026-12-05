@@ -4,6 +4,7 @@ use crate::delivery::evidence::PreparedRange;
 use crate::delivery::object_store::ObjectRecoveryStore;
 use crate::delivery::object_store::tests::MemoryBlobs;
 use crate::delivery::recovery::stage_and_commit;
+use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RecoveryRead;

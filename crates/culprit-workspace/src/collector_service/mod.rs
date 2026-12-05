@@ -252,7 +252,7 @@ async fn run_configured(
         adapters.contract.clone(),
         adapters.recovery.clone(),
         &config.state.join("scratch"),
-        &|catalog| super::native_capture::publication_catalog(catalog, adapters.workspace.shared_roster()),
+        super::native_capture::publication_domain(adapters.workspace.shared_roster()),
     )?;
     let mut delivery = DeliveryWorker::new(
         outbox.delivery(),

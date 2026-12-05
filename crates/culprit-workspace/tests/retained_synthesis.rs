@@ -1,14 +1,13 @@
 //! Controlled canonical source/rows are sealed before the existing warehouse proof reader opens them.
 //! These are source-free interpretation controls, not native cost/readiness qualification.
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::test_support;
 use culprit_core::retained_synthesis::collected_evidence::{
     analyze, analyze_window,
     window_fixture::{capture_selected, case, move_interval, rebind, window},
 };
 use culprit_core::{collected_analysis::*, telemetry::*, *};
-use culprit_evidence::analytical::{
-    evidence::{EvidenceCapture, EvidenceFamily},
-    test_support,
-};
+use culprit_evidence::analytical::evidence::EvidenceFamily;
 
 async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
     capture_selected(

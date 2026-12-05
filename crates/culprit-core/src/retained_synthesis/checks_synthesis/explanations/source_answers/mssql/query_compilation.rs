@@ -1,12 +1,13 @@
 //! Retained Query Store compilation totals supply bounded per-query compiler context and limitations,
 //! never a historical execution's caller, runtime inputs or a harmful plan-reuse verdict.
 use super::super::*;
+use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use culprit_checks::compilation::CompilationEvidence;
 use culprit_model::locate_error;
 
 pub fn append(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &QueryCompilationAnswer,
     roster: Option<&Roster>,
     explanation: &mut Explanation,

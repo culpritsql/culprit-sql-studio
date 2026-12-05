@@ -132,8 +132,9 @@ async fn delegated_window_is_source_free_and_returns_bound_continuation_and_unkn
 
 #[tokio::test]
 async fn window_without_workload_refuses_a_typed_excluded_blocking_context() {
+    use culprit_core::evidence::test_support::OutputBlockingCaseFixture;
+    use culprit_core::evidence::test_support::output_blocking_fixture;
     use culprit_core::telemetry::{ActivityFrameRow, DiagnosticCaptureRef, TelemetryRecord};
-    use culprit_evidence::analytical::test_support::{OutputBlockingCaseFixture, output_blocking_fixture};
 
     let host = Host::new();
     let reader = reader(&host, false, false);

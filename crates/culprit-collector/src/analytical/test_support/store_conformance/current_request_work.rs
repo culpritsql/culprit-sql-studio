@@ -1,4 +1,6 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeRange;
 use std::sync::atomic::Ordering;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -167,7 +169,9 @@ async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::Result<Eviden
                 recovery_payloads: recovery.then(RecoveryPayloadBudget::default),
                 ..Default::default()
             },
-            recovery.then_some(fixture.recovery.as_ref() as &dyn culprit_evidence::delivery::recovery::RecoveryRead),
+            recovery.then_some(
+                fixture.recovery.as_ref() as &dyn culprit_evidence::delivery::recovery::RecoveryRead<NativeRange>
+            ),
         )
         .await
 }

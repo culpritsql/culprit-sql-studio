@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::engine_ids;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::test_support::activity_evidence_cases;
 use culprit_core::{PageWaitActivityEvidence, PageWaitBlockingIssue};
-use culprit_evidence::analytical::evidence::EvidenceCapture;
-use culprit_evidence::analytical::test_support::activity_evidence_cases;
 
 const PARENT_SEQUENCE: u64 = 910_001;
 const PAGE_SEQUENCE: u64 = 910_002;
@@ -126,11 +126,10 @@ fn local_partition() -> SourcePartition {
 fn owner_context(index: u32) -> ActivityObservation {
     let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
-    let mut owner =
-        culprit_evidence::analytical::test_support::activity_observation(DefinitionPayload::sql_with_grammar(
-            "UPDATE dbo.original_owner_context_canary SET field = 17 WHERE field = 19",
-            mssql_payload_owner.grammar(),
-        ));
+    let mut owner = culprit_core::evidence::test_support::activity_observation(DefinitionPayload::sql_with_grammar(
+        "UPDATE dbo.original_owner_context_canary SET field = 17 WHERE field = 19",
+        mssql_payload_owner.grammar(),
+    ));
     owner.key.session = NativeActivityIdentity { id: "57".into(), generation: "original-owner-login".into() };
     owner.key.request =
         Some(NativeActivityIdentity { id: index.to_string(), generation: format!("original-owner-request-{index}") });
@@ -142,10 +141,7 @@ fn owner_context(index: u32) -> ActivityObservation {
     owner
 }
 
-fn reference(
-    capture: &EvidenceCapture,
-    row: &culprit_evidence::analytical::evidence::VerifiedEvidenceRecord,
-) -> DiagnosticEvidenceRef {
+fn reference(capture: &EvidenceCapture, row: &culprit_core::evidence::VerifiedEvidenceRecord) -> DiagnosticEvidenceRef {
     DiagnosticEvidenceRef::from_export(
         capture.source(),
         capture.capture_manifest_sha256(),

@@ -1,7 +1,8 @@
 //! Genuine canonical reopening exercises the existing common queue proof and Gold actor roles.
 use super::*;
 use culprit_core::blocking::{MetadataQueueResource, NativeLockEvidence};
-use culprit_evidence::analytical::test_support::{MssqlMetadataQueueCase as Case, mssql_metadata_queue_evidence};
+use culprit_core::evidence::test_support::MssqlMetadataQueueCase as Case;
+use culprit_core::evidence::test_support::mssql_metadata_queue_evidence;
 #[tokio::test]
 async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_causes_separate_without_a_global_incarnation()
  {

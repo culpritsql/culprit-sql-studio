@@ -1,10 +1,11 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
 use super::super::*;
+use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 
 pub fn append(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &RelationalInputAnswer,
     roster: Option<&Roster>,
     explanation: &mut Explanation,

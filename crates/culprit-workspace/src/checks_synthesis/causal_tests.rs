@@ -1,9 +1,10 @@
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
-use culprit_evidence::analytical::{
-    evidence::EvidenceFamily,
-    test_support::{self, BlockingCase, GrantOutputCase, PageTaskHolderCase},
-};
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::BlockingCase;
+use culprit_core::evidence::test_support::GrantOutputCase;
+use culprit_core::evidence::test_support::PageTaskHolderCase;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
 
 #[tokio::test]
 async fn exact_native_blocking_owner_is_established_while_its_current_sql_remains_separate_context() {

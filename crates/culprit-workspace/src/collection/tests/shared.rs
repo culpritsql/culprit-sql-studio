@@ -1,6 +1,6 @@
 use super::*;
 use culprit_collector::capture::CollectionAdmissionWindow;
-use culprit_evidence::analytical::test_support::shared_investigation_fixture;
+use culprit_core::evidence::test_support::shared_investigation_fixture;
 
 #[tokio::test]
 async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_credentials_or_allocation() {

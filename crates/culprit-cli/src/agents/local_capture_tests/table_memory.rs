@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::TableMemoryCase;
-use culprit_evidence::analytical::test_support::table_memory_evidence;
+use culprit_core::evidence::test_support::TableMemoryCase;
+use culprit_core::evidence::test_support::table_memory_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
 #[tokio::test]
 async fn actual_local_mcp_table_memory_route_preserves_canonical_values_and_qualification_without_source_work() {

@@ -1,6 +1,7 @@
 //! Whole compatible native intervals become one real workload through the existing preparation/rules owner.
 //! Incompatible/unknown generations, overlapping intervals and ambiguous revisions never become one total.
 use super::*;
+use crate::evidence::NativeProjection;
 use crate::{
     Changes, CollectedComparisonGap, CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowGap,
     CollectedWindowInput, CollectedWindowSection, CollectedWindowSupersession, MAX_COLLECTED_WINDOW_INPUT_BYTES,
@@ -76,12 +77,13 @@ fn analyze_window_impl(
         }
     }
     let originals = captures.iter().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-    let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
+    let borrowed =
+        originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
     analyze_originals(&borrowed, window, pipeline, roster, check)
 }
 
 fn analyze_originals(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     window: &PublishedResourceWindow,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
@@ -168,7 +170,7 @@ fn analyze_originals(
     Ok(output)
 }
 struct Part<'a> {
-    original: &'a dyn OriginalProjection,
+    original: &'a dyn OriginalProjection<NativeProjection>,
     prepared: PreparedPopulation,
     input: CollectedWindowInput,
     catalog_inputs: Vec<DerivedInputReference>,
@@ -240,7 +242,7 @@ fn section(
         comparison,
     })
 }
-fn catalog_input(original: &dyn OriginalProjection) -> Result<DerivedInputReference> {
+fn catalog_input(original: &dyn OriginalProjection<NativeProjection>) -> Result<DerivedInputReference> {
     let snapshot = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     Ok(DerivedInputReference {
         capture: original.original().clone(),

@@ -1,8 +1,8 @@
 use super::fixture::Fixture;
 use super::*;
+use culprit_core::evidence::test_support::PoolSettingsCase;
+use culprit_core::evidence::test_support::pool_settings_evidence;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_evidence::analytical::test_support::PoolSettingsCase;
-use culprit_evidence::analytical::test_support::pool_settings_evidence;
 use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::SettingObservations];
 #[tokio::test]
@@ -73,8 +73,8 @@ async fn absent_archive_row_keeps_original_pool_population_and_current_point_wit
 }
 #[tokio::test]
 async fn unrelated_operational_capture_cannot_supply_a_pool_settings_header_or_body() {
-    let (source, rows) = culprit_evidence::analytical::test_support::database_properties_evidence(
-        culprit_evidence::analytical::test_support::DatabasePropertiesCase::Exact,
+    let (source, rows) = culprit_core::evidence::test_support::database_properties_evidence(
+        culprit_core::evidence::test_support::DatabasePropertiesCase::Exact,
     );
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

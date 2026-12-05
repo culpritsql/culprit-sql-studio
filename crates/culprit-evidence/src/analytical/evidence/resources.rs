@@ -1,6 +1,6 @@
 //! Publication search yields opaque hints. Only the existing committed-manifest/publication verifier grants labels.
 use super::{EvidenceReadBudget, EvidenceReadMetrics};
-use crate::delivery::{contract::Contract, recovery::CommittedRange};
+use crate::delivery::contract::Contract;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
@@ -45,13 +45,8 @@ impl PublishedResourceContent {
             Self::DerivedDiagnosis => Some("derived-diagnosis"),
         }
     }
-    pub fn accepts_source(self, source: &culprit_core::telemetry::CollectionDescription) -> bool {
-        match self {
-            Self::All => true,
-            Self::DerivedDiagnosis => {
-                matches!(&source.observation, culprit_core::telemetry::SourceObservation::DerivedDiagnosis(_))
-            }
-        }
+    pub fn accepts_observation_kind(self, kind: &str) -> bool {
+        self.observation_kind().is_none_or(|required| kind == required)
     }
     pub fn accepts_publication(self, values: &Map<String, Value>) -> bool {
         self.observation_kind().is_none_or(|kind| {
@@ -186,19 +181,6 @@ impl PublishedResourceHint {
             return Err(locate_error!(invalid()));
         }
         Ok(hint)
-    }
-    /// Candidate fields must agree with independently reopened immutable metadata. This comparison does not replace
-    /// read_metadata's exact canonical publication proof or authorize any current database operation.
-    pub fn matches_original(&self, range: &CommittedRange) -> Result<bool> {
-        let manifest = range.manifest();
-        Ok(manifest.source.target.database().is_some()
-            && self.database
-                == manifest.source.target.database().map(IncidentDatabaseSelector::from_route).transpose()?
-            && self.position.range_id == manifest.range_id
-            && self.manifest_sha256 == range.manifest_digest()
-            && self.position.resource_id == manifest.source.target.telemetry_id()?
-            && self.position.source_id == manifest.source.captured_range()?.scope_id
-            && self.logical_source_id == manifest.source.logical_source_id()?)
     }
 }
 

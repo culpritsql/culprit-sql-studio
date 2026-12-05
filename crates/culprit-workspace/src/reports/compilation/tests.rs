@@ -1,10 +1,10 @@
 use super::*;
 use culprit_core::engine_ids;
+use culprit_core::evidence::test_support::compilation_interval_evidence;
 use culprit_core::{
     BaselinePurpose, CompilationComparisonIssue, Roster, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
     telemetry::{CompilationSnapshot, NativeIdentity, NativeReadContext, TelemetryRecord},
 };
-use culprit_evidence::analytical::test_support::compilation_interval_evidence;
 
 fn snapshot(point: usize) -> Snapshot {
     let (source, records) = compilation_interval_evidence().into_iter().nth(point).unwrap();
@@ -167,7 +167,8 @@ fn scan_locator_order_preserves_subsecond_precision_without_supplying_native_cou
 
 #[test]
 fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
-    use culprit_evidence::analytical::test_support::{ReadableSecondaryCase, readable_secondary_evidence};
+    use culprit_core::evidence::test_support::ReadableSecondaryCase;
+    use culprit_core::evidence::test_support::readable_secondary_evidence;
 
     let directory = tempfile::tempdir().unwrap();
     let previous = snapshot(0);

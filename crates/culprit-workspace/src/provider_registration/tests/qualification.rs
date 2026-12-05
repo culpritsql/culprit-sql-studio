@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::InvestigationFixture;
-use culprit_evidence::analytical::test_support::investigation_fixture;
+use culprit_core::evidence::test_support::InvestigationFixture;
+use culprit_core::evidence::test_support::investigation_fixture;
 
 /// This is a fixture-specific native-work policy, not production qualification or common counter-name inference.
 fn native_verifier(calls: Arc<AtomicUsize>) -> RecipeCostVerifier {

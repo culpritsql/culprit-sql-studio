@@ -49,6 +49,11 @@ notify-teams = ["notify", "dep:culprit-notify-teams"]
 notify-pagerduty = ["notify", "dep:culprit-notify-pagerduty"]
 notify-webhook = ["notify", "dep:culprit-notify-webhook"]
 notify-github = ["notify", "dep:culprit-notify-github"]
+adapter-conformance = [
+    "store-adx", "store-clickhouse", "recovery-azure", "recovery-s3",
+    "culprit-store-adx/conformance-tests", "culprit-blob-azure/conformance-tests", "culprit-blob-s3/conformance-tests",
+    "dep:ureq",
+]
 notify-all = ["notify-slack", "notify-teams", "notify-pagerduty", "notify-webhook", "notify-github"]
 
 # All of tests/ in one binary: each test binary is linked, and scanned on its first run, on its own.

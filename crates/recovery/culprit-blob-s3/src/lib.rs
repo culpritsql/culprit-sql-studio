@@ -92,12 +92,11 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
         bridge::download(self.requests.clone(), move || {
             let headers =
                 signing::sign("GET", &path, &endpoint, &credentials, &signing::sha256(b""), None, chrono::Utc::now())?;
-            let mut request = agent(endpoint.origin.starts_with("https://"))
-                .get(format!("{}{path}", endpoint.origin))
-                .header("accept-encoding", "identity");
-            for (key, value) in &headers.headers {
-                request = request.header(key, value.expose_secret());
-            }
+            let request = headers.apply(
+                agent(endpoint.origin.starts_with("https://"))
+                    .get(format!("{}{path}", endpoint.origin))
+                    .header("accept-encoding", "identity"),
+            );
             let response = request.call().map_err(|_| transport())?;
             match response.status().as_u16() {
                 404 => Ok(None),
@@ -186,13 +185,12 @@ fn write(
     };
     let headers =
         signing::sign("PUT", path, endpoint, &credentials, &body.sha256()?, Some(precondition), chrono::Utc::now())?;
-    let mut request = agent(endpoint.origin.starts_with("https://"))
-        .put(format!("{}{path}", endpoint.origin))
-        .header("content-length", body.len().to_string())
-        .header("content-type", "application/octet-stream");
-    for (key, value) in &headers.headers {
-        request = request.header(key, value.expose_secret());
-    }
+    let request = headers.apply(
+        agent(endpoint.origin.starts_with("https://"))
+            .put(format!("{}{path}", endpoint.origin))
+            .header("content-length", body.len().to_string())
+            .header("content-type", "application/octet-stream"),
+    );
     let response = match body {
         Upload::Bytes(bytes) => request.send(bytes),
         Upload::File { file, bytes } => request.send(ureq::SendBody::from_owned_reader(file.take(bytes))),
@@ -301,4 +299,41 @@ fn configure(
         transport: Arc::new(S3Transport::new(config, credentials.access_keys(profile)?)?),
         access_scope,
     })
+}
+
+#[cfg(feature = "conformance-tests")]
+#[doc(hidden)]
+pub async fn fixture_transport(settings: S3Config, credentials: Arc<dyn AccessKeyProvider>) -> Arc<S3Transport> {
+    let endpoint = settings.endpoint().unwrap();
+    assert!(
+        endpoint
+            .origin
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|port| port.parse::<u16>().ok())
+            .is_some_and(|port| port > 0),
+        "the owned fixture must listen on loopback"
+    );
+    let keys = credentials.access_keys().await.unwrap();
+    let path = format!("/{}", settings.bucket);
+    tokio::task::spawn_blocking(move || {
+        // RustFS answers /health before its S3 bucket metadata layer finishes initializing (HTTP 503).
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let headers =
+                signing::sign("PUT", &path, &endpoint, &keys, &signing::sha256(b""), None, chrono::Utc::now()).unwrap();
+            let request = headers.apply(agent(false).put(format!("{}{path}", endpoint.origin)));
+            let status = request.send_empty().unwrap().status().as_u16();
+            if status == 200 {
+                break;
+            }
+            assert!(
+                status == 503 && std::time::Instant::now() < deadline,
+                "owned S3 fixture bucket creation failed with HTTP {status}"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    })
+    .await
+    .unwrap();
+    Arc::new(S3Transport::new(settings, credentials).unwrap())
 }

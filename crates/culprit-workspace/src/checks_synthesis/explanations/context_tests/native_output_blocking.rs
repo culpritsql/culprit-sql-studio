@@ -8,6 +8,7 @@ use culprit_collector::{
     synthesis::{SynthesisInput, SynthesisRequest},
 };
 use culprit_core::TelemetryProvider;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     blocking::{OutputBlockingDependency, OutputBlockingEvidence, OutputBlockingStatus},
     limits::OperationGuard,
@@ -322,8 +323,8 @@ async fn gold(input: &SynthesisInput, revision: &DiagnosticRevision, sequence: u
     let history = history_revision(revision.clone(), sequence).await;
     let history_original = history.verified_original().unwrap();
     let native = input.captures().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>().unwrap();
-    let originals = std::iter::once(&history_original as &dyn OriginalProjection)
-        .chain(native.iter().map(|capture| capture as &dyn OriginalProjection))
+    let originals = std::iter::once(&history_original as &dyn OriginalProjection<NativeProjection>)
+        .chain(native.iter().map(|capture| capture as &dyn OriginalProjection<NativeProjection>))
         .collect::<Vec<_>>();
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),

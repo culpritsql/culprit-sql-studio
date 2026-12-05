@@ -1,4 +1,5 @@
 use super::{super::EvidenceSession, lifecycle::fixture::Fixture};
+use culprit_core::evidence::test_support;
 use culprit_core::{
     ErrorDetail, t,
     telemetry::{CollectionStatus, CollectionStop, DeliveryProblem, ReadWorkMetrics},
@@ -6,7 +7,6 @@ use culprit_core::{
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
-use culprit_evidence::analytical::test_support;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::atomic::Ordering, time::Duration};
 
@@ -27,7 +27,7 @@ fn payload_reads(fixture: &Fixture) -> usize {
 async fn metadata(
     session: &mut EvidenceSession<'_>,
     fixture: &Fixture,
-) -> culprit_evidence::analytical::evidence::EvidenceCaptureMetadata {
+) -> culprit_core::evidence::EvidenceCaptureMetadata {
     session.read_metadata(&fixture.request.range_id).await.unwrap()
 }
 

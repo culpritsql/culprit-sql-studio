@@ -1,7 +1,7 @@
 use super::*;
 use crate::evidence::EvidenceRecoveryProvider;
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
-use culprit_evidence::analytical::test_support::Blobs;
+use culprit_core::evidence::test_support::Blobs;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Mutex};

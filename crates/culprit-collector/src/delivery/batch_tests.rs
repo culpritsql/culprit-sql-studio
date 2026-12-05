@@ -12,6 +12,7 @@ use crate::collection_files::ObservationFiles;
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
 use culprit_core::engine_ids;
+use culprit_core::evidence::{CommittedRange, RangeManifest, RecoveryPage};
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::*;
@@ -82,7 +83,7 @@ impl RecoveryStore for Transfers {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::recovery::RecoveryRead for Transfers {
+impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for Transfers {
     fn id(&self) -> &str {
         self.store.id()
     }
@@ -97,7 +98,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for Transfers {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::mutations::RecoveryWrite for Transfers {
+impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Transfers {
     async fn stage(&self, batch: &PayloadObject, path: &Path) -> Result<StagedBatch> {
         self.staged.lock().unwrap().push(path.file_name().unwrap().to_string_lossy().into());
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -218,14 +219,14 @@ fn empty_query_history(root: &Path) -> PreparedRange {
 }
 pub(super) fn empty_diagnostics(
     root: &Path,
-    parent: &culprit_evidence::delivery::evidence::RangeManifest,
+    parent: &culprit_core::evidence::RangeManifest,
     sequence: u64,
 ) -> PreparedRange {
     empty_diagnostics_for_version(root, parent, sequence, DIAGNOSTIC_CONTROLLER_VERSION)
 }
 pub(super) fn empty_diagnostics_for_version(
     root: &Path,
-    parent: &culprit_evidence::delivery::evidence::RangeManifest,
+    parent: &culprit_core::evidence::RangeManifest,
     sequence: u64,
     controller_version: u32,
 ) -> PreparedRange {

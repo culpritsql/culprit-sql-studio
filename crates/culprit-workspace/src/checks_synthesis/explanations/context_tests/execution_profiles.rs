@@ -1,5 +1,6 @@
 //! The existing neutral EOF/proof reader authenticates all inputs before shared source-free synthesis.
 use super::*;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
 use test_support::{ExecutionProfileCase, current_execution_profile_fixture, current_execution_profile_result};
 async fn captures(
@@ -217,7 +218,7 @@ async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
         profile.verified_original().unwrap(),
         history.verified_original().unwrap(),
     ];
-    let refs = originals.iter().map(|input| input as &dyn OriginalProjection).collect::<Vec<_>>();
+    let refs = originals.iter().map(|input| input as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
     if let Ok(stages) = SourceReadStages::from_stages(stages) {
         episode.source_reads = stages;
         assert!(IncidentExplanations::new(&refs).for_episode(&episode).is_err());

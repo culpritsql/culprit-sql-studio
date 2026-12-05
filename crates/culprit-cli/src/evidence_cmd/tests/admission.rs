@@ -1,13 +1,10 @@
 use super::*;
 use culprit_admission::recovery_config::RecoveryConfig;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_core::{Roster, telemetry::*};
-use culprit_evidence::{
-    analytical::{
-        read_store::AnalyticalReadStore,
-        test_support::{self, ReadOnlyFixture},
-    },
-    delivery::object_store::transport::ObjectReadTransport,
-};
+use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_workspace::{
     credentials::CredentialProfile,
     evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider},

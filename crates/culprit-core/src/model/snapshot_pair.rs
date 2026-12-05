@@ -159,6 +159,17 @@ impl Snapshot {
     }
 }
 
+impl SnapshotDraft {
+    pub(crate) fn set_portable_workload(
+        &mut self,
+        workload: Option<portable_workload::Workload>,
+        native: WorkloadNative,
+    ) -> Result<()> {
+        self.workload = workload_rows::join(workload, native)?;
+        Ok(())
+    }
+}
+
 impl TryFrom<SnapshotDraft> for Snapshot {
     type Error = crate::Error;
 

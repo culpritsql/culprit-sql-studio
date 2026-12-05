@@ -1,5 +1,5 @@
 use super::*;
-use culprit_evidence::analytical::test_support::hyperscale_log_component_evidence_cases;
+use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
 use culprit_workspace::LocalCaptureAnalysisKind;
 
 fn component_originals(count: usize) -> (CollectionDescription, Vec<TelemetryRecord>) {

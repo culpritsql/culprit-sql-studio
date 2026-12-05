@@ -1,12 +1,13 @@
 //! Native identity and exact interval membership decide selection; arrival time never decides a cause or revision.
 use super::*;
+use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 use std::collections::BTreeSet;
 
 type DefinitionKey = (u8, String);
 type EncodedDefinition = (DefinitionKey, Vec<u8>);
 
-pub(super) fn qualified(original: &dyn OriginalProjection) -> bool {
+pub(super) fn qualified(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     original.source().is_partition_qualified()
         && (original.source().target.database().is_some_and(|database| database.incarnation.is_some())
             || matches!(
@@ -15,7 +16,7 @@ pub(super) fn qualified(original: &dyn OriginalProjection) -> bool {
             ))
 }
 pub(super) fn originals(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     window: &PublishedResourceWindow,
     output: &mut CollectedQueryWindowAnalysis,
 ) -> Result<Vec<usize>> {
@@ -67,7 +68,7 @@ pub(super) fn originals(
     Ok(selected)
 }
 fn select_revision(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     group: &[usize],
     selected: &mut Vec<usize>,
     output: &mut CollectedQueryWindowAnalysis,
@@ -114,11 +115,15 @@ fn select_revision(
     }
     Ok(())
 }
-fn rank(original: &dyn OriginalProjection) -> Option<(&str, u64, u64)> {
+fn rank(original: &dyn OriginalProjection<NativeProjection>) -> Option<(&str, u64, u64)> {
     let revision = original.capture().revision.as_ref()?;
     Some((&revision.outbox_id, revision.owner_epoch.parse().ok()?, revision.sequence.parse().ok()?))
 }
-fn ambiguous(originals: &[&dyn OriginalProjection], group: &[usize], output: &mut CollectedQueryWindowAnalysis) {
+fn ambiguous(
+    originals: &[&dyn OriginalProjection<NativeProjection>],
+    group: &[usize],
+    output: &mut CollectedQueryWindowAnalysis,
+) {
     output.gaps.push(CollectedWindowGap::AmbiguousRevision {
         originals: group.iter().map(|&index| originals[index].original().clone()).collect(),
     });
@@ -172,7 +177,10 @@ pub(super) fn chains<'a>(
     }
     Ok(chains)
 }
-fn definition_conflict(original: &dyn OriginalProjection, known: &BTreeMap<DefinitionKey, Vec<u8>>) -> Result<bool> {
+fn definition_conflict(
+    original: &dyn OriginalProjection<NativeProjection>,
+    known: &BTreeMap<DefinitionKey, Vec<u8>>,
+) -> Result<bool> {
     for (key, value) in definition_values(original)? {
         if known.get(&key).is_some_and(|previous| previous != &value) {
             return Ok(true);
@@ -180,11 +188,14 @@ fn definition_conflict(original: &dyn OriginalProjection, known: &BTreeMap<Defin
     }
     Ok(false)
 }
-fn remember_definitions(original: &dyn OriginalProjection, known: &mut BTreeMap<DefinitionKey, Vec<u8>>) -> Result<()> {
+fn remember_definitions(
+    original: &dyn OriginalProjection<NativeProjection>,
+    known: &mut BTreeMap<DefinitionKey, Vec<u8>>,
+) -> Result<()> {
     known.extend(definition_values(original)?);
     Ok(())
 }
-fn definition_values(original: &dyn OriginalProjection) -> Result<Vec<EncodedDefinition>> {
+fn definition_values(original: &dyn OriginalProjection<NativeProjection>) -> Result<Vec<EncodedDefinition>> {
     original
         .records()
         .iter()

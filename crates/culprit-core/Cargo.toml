@@ -37,7 +37,7 @@ serde_json.workspace = true
 sha2.workspace = true
 ts-rs.workspace = true
 
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]
 culprit-evidence = { workspace = true, features = ["test-support"] }

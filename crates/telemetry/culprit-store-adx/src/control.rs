@@ -8,7 +8,7 @@ use crate::{
 #[cfg(feature = "write")]
 use culprit_collector::delivery::sink::DeliveryAttempt;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -26,7 +26,7 @@ impl AdxPublication {
     }
     pub async fn publish(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         attempt: &DeliveryAttempt,
         id: &str,
         bytes: Vec<u8>,
@@ -38,7 +38,7 @@ impl AdxPublication {
 pub(crate) async fn read_rows(
     catalog: &SchemaCatalog,
     query: &dyn QueryTransport,
-    range: &CommittedRange,
+    range: &dyn RangeProof,
     byte_limit: usize,
 ) -> Result<AnalyticalReadPage> {
     let schema = catalog.publication();
@@ -53,7 +53,7 @@ pub(crate) async fn read_rows(
     let table = query
         .query(QueryRequest {
             text,
-            parameters: BTreeMap::from([("pRange".into(), json!(range.manifest().range_id))]),
+            parameters: BTreeMap::from([("pRange".into(), json!(range.range_id()))]),
             columns: columns.clone(),
             row_limit: 2,
             byte_limit,
@@ -68,5 +68,3 @@ pub(crate) async fn read_rows(
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-#[cfg(all(test, feature = "write"))]
-mod tests;
