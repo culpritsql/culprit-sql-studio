@@ -1,6 +1,7 @@
 //! SQL Server native facts (`MssqlFact`).
 
 mod investigations;
+mod replication;
 pub use investigations::PageWaitTargetCapture;
 mod snapshot;
 mod telemetry;

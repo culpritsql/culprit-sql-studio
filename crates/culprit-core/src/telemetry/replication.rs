@@ -1,11 +1,10 @@
 //! Native replication observations retain direction, identity and unknown values before any UI projection.
 use super::*;
 
-mod mssql;
-pub(in crate::telemetry) use mssql::mssql_fact_fits_snapshot_read;
-pub use mssql::{
+pub use culprit_mssql::replication::samples::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
 };
+use culprit_mssql::replication::samples::{Sample, is_topology_source};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
@@ -44,42 +43,26 @@ pub enum ReplicationFact {
     Engine(crate::facts::EngineFact),
 }
 impl ReplicationFact {
+    pub(crate) fn owner_sample(&self) -> Option<Sample<'_>> {
+        let Self::Engine(fact) = self else { return None };
+        fact.replication_sample()
+    }
+
     pub fn key(&self) -> String {
         match self {
             Self::Native(row) => row.key.clone(),
-            Self::Engine(fact) => mssql::engine_replication_key(fact),
+            Self::Engine(_) => self.owner_sample().map(Sample::key).unwrap_or_default(),
         }
     }
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Native(row) => row.is_valid(),
-            Self::Engine(fact) => mssql::engine_replication_is_valid(fact),
+            Self::Engine(_) => self.owner_sample().is_some_and(Sample::is_valid),
         }
     }
 }
 
-pub(in crate::telemetry) fn native_name(value: &str) -> bool {
-    value.len() <= 2048 && !value.chars().any(char::is_control)
-}
-pub(in crate::telemetry) fn log_position(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 25
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && (value == "0" || !value.starts_with('0'))
-}
-pub(in crate::telemetry) fn local_time(value: &str) -> bool {
-    use chrono::{Datelike, Timelike};
-    value.len() <= 27
-        && chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
-            .is_ok_and(|at| (1753..=9999).contains(&at.year()) && at.nanosecond().is_multiple_of(100))
-}
-pub(in crate::telemetry) fn native_guid(id: &str) -> bool {
-    id.len() == 36
-        && id
-            .bytes()
-            .enumerate()
-            .all(|(index, byte)| if [8, 13, 18, 23].contains(&index) { byte == b'-' } else { byte.is_ascii_hexdigit() })
-}
+pub(in crate::telemetry) use culprit_model::identity::native_guid;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
@@ -92,9 +75,20 @@ impl ReplicationObservation {
     pub fn is_valid(&self) -> bool {
         valid_key(&self.source)
             && self.fact.is_valid()
-            && mssql::observation_source_matches_fact(&self.source, &self.fact)
+            && self
+                .fact
+                .owner_sample()
+                .and_then(Sample::topology_source)
+                .map_or_else(|| !is_topology_source(&self.source), |source| source == self.source)
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        self.is_valid() && mssql::fact_fits_source(&self.fact, source)
+        if !self.is_valid() {
+            return false;
+        }
+        let Some(sample) = self.fact.owner_sample().filter(|sample| sample.topology_source().is_some()) else {
+            return true;
+        };
+        let Ok(Some(scope)) = source.replication_topology_scope() else { return false };
+        source.snapshot_read_context().is_ok_and(|context| sample.matches_topology_read(scope, &context))
     }
 }

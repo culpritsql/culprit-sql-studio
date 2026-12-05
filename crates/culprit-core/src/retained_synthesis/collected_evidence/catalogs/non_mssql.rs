@@ -5,11 +5,12 @@ use crate::{
     CatalogObjectRef, ColumnInfo, ConstraintKind, DerivedContextIssue as Issue, ForeignKey, IndexStat, LocalizedText,
     StatisticsInfo, TableStat, TableStorage,
     catalog_projection::{
-        apply_mysql_mixed_collations, counter_number, mysql_delete_rule, mysql_index_key_part, mysql_integer_bounds,
-        mysql_sequence_capacity, push_unique_constraint_issue,
+        apply_mysql_mixed_collations, counter_number, mysql_delete_rule, mysql_index_key_part,
+        push_unique_constraint_issue,
     },
     source_id,
 };
+use culprit_mysql_knowledge::auto_increment;
 use culprit_postgres_knowledge::family::catalog as family_catalog;
 use std::collections::BTreeMap;
 
@@ -515,7 +516,7 @@ impl CatalogContext {
                     };
                     let props = &native.catalog.properties;
                     let col_type = props.get("column_type").map_or("", String::as_str);
-                    if mysql_integer_bounds(col_type).is_none() {
+                    if auto_increment::integer_bounds(col_type).is_none() {
                         ok = false;
                         continue;
                     }
@@ -530,9 +531,13 @@ impl CatalogContext {
                         ok = false;
                         continue;
                     };
-                    if let Some(seq) =
-                        mysql_sequence_capacity(name.clone(), props.get("table_name").cloned(), col_type, current, step)
-                    {
+                    if let Some(seq) = auto_increment::capacity(
+                        name.clone(),
+                        props.get("table_name").cloned(),
+                        col_type,
+                        current,
+                        step,
+                    ) {
                         super::super::record_provenance(
                             &mut self.provenance,
                             CatalogObjectRef::Sequence { name },

@@ -6,7 +6,8 @@ use culprit_check_kit::{
     Wording, Words, evidence::Requirement, statement_handle::Handle,
 };
 use culprit_model::finding::{
-    Actionability, Category, Confidence, FindingPlanChange, FindingRole, NothingToCheck, QueryRef, SubjectKind,
+    Actionability, Category, Confidence, FindingPlanChange, FindingRole, NothingToCheck, PlanTimelineWording, QueryRef,
+    SubjectKind,
 };
 use culprit_model::{EngineRefusal, Fix, Result, Severity, SnapshotBase, Unit, format, key, t};
 
@@ -192,8 +193,10 @@ fn evaluate<'a>(input: &Measurement<'a>, correcting: bool, manage: Option<&Query
     })
 }
 
-pub fn timeline(input: &Measurement<'_>, named: bool) -> Option<String> {
-    evaluate(input, false, None).map(|regression| plan_change_sentence(&regression, Some(named)))
+impl Regression<'_> {
+    fn plan_change(&self) -> FindingPlanChange {
+        FindingPlanChange { from: self.best.id.into(), to: self.latest.id.into() }
+    }
 }
 
 fn finding(case: Regression<'_>) -> Decision<Regression<'_>> {
@@ -204,7 +207,7 @@ fn finding(case: Regression<'_>) -> Decision<Regression<'_>> {
     if case.gone.is_none() && case.manage.as_ref().is_some_and(|scope| scope.can_target_plan(query, case.best.id)) {
         decided.facts.fix_kind = Some(culprit_model::finding::FixActionKind::PinPlan);
     }
-    decided.facts.plan_change = Some(FindingPlanChange { from: case.best.id.into(), to: case.latest.id.into() });
+    decided.facts.plan_change = Some(case.plan_change());
     if case.gone.is_some() {
         decided.facts.nothing_to_check = Some(NothingToCheck::UntilItReturns);
         decided.tense = Tense::Historical;
@@ -249,6 +252,12 @@ fn words(regression: &Regression<'_>) -> Words {
     f.impact_label = t!("common.impact.times_slower", factor = factor.clone());
     f.title = t!("check.plan_regression.title", query = capitalize(&regression.handle.words()), factor = factor);
     f.summary = plan_change_sentence(regression, None);
+    f.plan_timeline = Some(PlanTimelineWording {
+        query: q.into(),
+        change: regression.plan_change(),
+        single_query: plan_change_sentence(regression, Some(false)),
+        named_query: plan_change_sentence(regression, Some(true)),
+    });
     // A plan forced onto a table that is gone can't apply: there is nothing to force.
     if let Some(gone) = &regression.gone {
         f.fix = Some(Fix {

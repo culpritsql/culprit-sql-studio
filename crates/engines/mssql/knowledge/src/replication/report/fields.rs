@@ -1,10 +1,7 @@
 //! Native field projection only; all state eligibility lives in the parent decision helpers.
 use super::*;
 
-pub(super) fn database_fields(
-    sample: &MssqlReplicaDatabaseProgress,
-    is_local: Option<bool>,
-) -> Vec<crate::ReplicationField> {
+pub(super) fn database_fields(sample: &MssqlReplicaDatabaseProgress, is_local: Option<bool>) -> Vec<ReplicationField> {
     let suspended = sample.is_suspended == Some(true);
     vec![
         native("is_local", t!("view.replication.mssql.field.local"), is_local.map(u8::from)),
@@ -48,7 +45,7 @@ pub(super) fn database_fields(
     ]
 }
 
-pub(super) fn movement_fields(sample: &MssqlReplicaDatabaseProgress) -> Vec<crate::ReplicationField> {
+pub(super) fn movement_fields(sample: &MssqlReplicaDatabaseProgress) -> Vec<ReplicationField> {
     vec![
         number("log_send_queue_kb", t!("view.replication.mssql.field.send_queue"), sample.log_send_queue_kb.as_deref()),
         number("redo_queue_kb", t!("view.replication.mssql.field.redo_queue"), sample.redo_queue_kb.as_deref()),
@@ -80,7 +77,7 @@ pub(super) fn movement_fields(sample: &MssqlReplicaDatabaseProgress) -> Vec<crat
     ]
 }
 
-pub(super) fn position_fields(sample: &MssqlReplicaDatabaseProgress) -> Vec<crate::ReplicationField> {
+pub(super) fn position_fields(sample: &MssqlReplicaDatabaseProgress) -> Vec<ReplicationField> {
     vec![
         native("recovery_lsn", t!("view.replication.mssql.field.recovery_position"), sample.recovery_lsn.as_deref()),
         native(
@@ -105,7 +102,7 @@ pub(super) fn position_fields(sample: &MssqlReplicaDatabaseProgress) -> Vec<crat
     ]
 }
 
-pub(super) fn clock_fields(sample: &MssqlReplicaDatabaseProgress) -> Vec<crate::ReplicationField> {
+pub(super) fn clock_fields(sample: &MssqlReplicaDatabaseProgress) -> Vec<ReplicationField> {
     vec![
         native(
             "last_sent_without_offset",
@@ -135,7 +132,7 @@ pub(super) fn clock_fields(sample: &MssqlReplicaDatabaseProgress) -> Vec<crate::
     ]
 }
 
-pub(super) fn group_fields(sample: Option<&AvailabilityGroupContext>) -> Vec<crate::ReplicationField> {
+pub(super) fn group_fields(sample: Option<&AvailabilityGroupContext>) -> Vec<ReplicationField> {
     let mut fields = vec![
         native(
             "group.catalog_observed",
@@ -243,7 +240,7 @@ pub(super) fn group_fields(sample: Option<&AvailabilityGroupContext>) -> Vec<cra
     fields
 }
 
-pub(super) fn replica_fields(sample: Option<&AvailabilityReplicaContext>) -> Vec<crate::ReplicationField> {
+pub(super) fn replica_fields(sample: Option<&AvailabilityReplicaContext>) -> Vec<ReplicationField> {
     let mut fields = vec![
         native(
             "replica.catalog_observed",

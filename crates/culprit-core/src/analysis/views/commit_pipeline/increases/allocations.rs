@@ -3,7 +3,9 @@ use super::*;
 struct Point<'a> {
     original: &'a Original<'a>,
     context: NativeReadContext,
-    summary: Box<StorageFileSummary>,
+    observed_at: String,
+    database_id: String,
+    log_allocated_bytes: String,
 }
 pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineReport) -> Result<()> {
     let points = points(originals, &report.context)?;
@@ -14,13 +16,7 @@ pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineRepo
         let Some(before) = last_before(&points, after, &report.observed_at) else {
             continue;
         };
-        let (Some(a), Some(b)) = (
-            after.summary.log_catalog_allocated_bytes.as_deref(),
-            before.summary.log_catalog_allocated_bytes.as_deref(),
-        ) else {
-            continue;
-        };
-        if let Some(bytes) = increase(a, b) {
+        if let Some(bytes) = increase(&after.log_allocated_bytes, &before.log_allocated_bytes) {
             report.increases.push(CommitPipelineIncrease::CatalogLogAllocationBytes {
                 before: before.original.original.clone(),
                 after: after.original.original.clone(),
@@ -47,17 +43,17 @@ fn points<'a>(originals: &'a [Original<'a>], primary: &NativeReadContext) -> Res
         }
         let read = original.operational()?;
         let storage = StorageRead::from_source(original.source, read.observations, true)?;
-        let Some(summary) = super::super::super::storage::explain(&storage)?.file_summary else {
+        let Some(totals) = storage.file_census().and_then(|read| read.totals()) else {
             continue;
         };
-        if summary.source_state == SourceState::Collected
-            && summary.log_file_count.is_some()
-            && summary.log_catalog_allocated_bytes.is_some()
-            && summary.native_database_id.is_some()
-            && summary.observed_at.as_deref().is_some_and(|at| instant(at).is_some())
-        {
-            points.push(Point { original, context, summary });
-        }
+        let Some(log_allocated_bytes) = totals.log_catalog_allocated_bytes else { continue };
+        points.push(Point {
+            original,
+            context,
+            observed_at: totals.observed_at,
+            database_id: totals.database_id.into(),
+            log_allocated_bytes,
+        });
     }
     Ok(points)
 }
@@ -94,10 +90,10 @@ fn last_before<'p, 'o>(points: &'p [Point<'o>], after: &Point<'_>, at: &str) -> 
             before.original.original != after.original.original
                 && owner_matches(&before.context, &after.context)
                 && ObservationBounds::new(&before.context.observed_until, at).is_some()
-                && before.summary.native_database_id == after.summary.native_database_id
-                && before.summary.observed_at.as_deref().zip(after.summary.observed_at.as_deref()).is_some_and(
-                    |(before, after)| instant(before).zip(instant(after)).is_some_and(|(before, after)| before < after),
-                )
+                && before.database_id == after.database_id
+                && instant(&before.observed_at)
+                    .zip(instant(&after.observed_at))
+                    .is_some_and(|(before, after)| before < after)
         })
         .collect::<Vec<_>>();
     let last = candidates

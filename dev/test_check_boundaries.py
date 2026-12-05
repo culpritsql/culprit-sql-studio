@@ -2112,6 +2112,25 @@ class ArchitectureCeilingTests(unittest.TestCase):
             shared.write_text(shared.read_text().replace("                admitted(target);", ""))
             BOUNDARIES.verify_ceilings(self.root)
 
+    def test_zero_core_helper_ceiling_allows_qualified_results_but_refuses_a_native_callback(self):
+        prefix = "crates/culprit-core/src/"
+        self.write(prefix + "lib.rs", "mod mssql; mod report; struct Qualified { measured: u64 }")
+        self.write(prefix + "mssql.rs", """
+            pub fn interpret(value: u64) -> crate::Qualified { crate::Qualified { measured: value } }
+            fn local(value: u64) -> crate::Qualified { interpret(value) }
+        """)
+        report = self.write(prefix + "report.rs", """
+            pub fn present(value: crate::Qualified) -> u64 { value.measured }
+        """)
+        with patch.object(BOUNDARIES, "CORE_HELPER_CALL_CEILING", 0):
+            BOUNDARIES.verify_ceilings(self.root)
+            report.write_text(report.read_text() + """
+                use crate::mssql::interpret as normalize;
+                fn compose(value: Option<u64>) -> Option<crate::Qualified> { value.map(normalize) }
+            """)
+            with self.assertRaisesRegex(RuntimeError, r"(?s)1 engine helper call.*report.rs.*normalize \(callback\)"):
+                BOUNDARIES.verify_ceilings(self.root)
+
     def test_spec_variants_follow_returned_records_and_aliases_only(self):
         self.write("crates/culprit-core/src/lib.rs", "mod engines; mod model; pub use model::policy::*;")
         self.write("crates/culprit-core/src/model/mod.rs", "pub mod policy;")

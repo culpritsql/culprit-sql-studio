@@ -15,7 +15,6 @@ impl SnapshotDataset {
             self,
             Self::Tables
                 | Self::Indexes
-                | Self::Mssql(MssqlDataset::IndexOperations)
                 | Self::Partitions
                 | Self::Columns
                 | Self::Statistics
@@ -23,8 +22,7 @@ impl SnapshotDataset {
                 | Self::CheckConstraints
                 | Self::Objects
                 | Self::Triggers
-                | Self::Mssql(MssqlDataset::MissingIndexes)
-        )
+        ) || matches!(self, Self::Mssql(dataset) if dataset.is_local_catalog())
     }
 }
 

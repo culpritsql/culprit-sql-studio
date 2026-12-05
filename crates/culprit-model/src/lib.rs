@@ -58,6 +58,7 @@ pub mod snapshot;
 pub mod span;
 pub mod sql;
 pub mod statement_metrics;
+pub mod storage_summary;
 pub mod time;
 #[cfg(not(culprit_browser_catalog))]
 pub mod ts_exports;

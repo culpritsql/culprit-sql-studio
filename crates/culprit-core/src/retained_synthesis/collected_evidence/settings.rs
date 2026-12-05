@@ -1,7 +1,8 @@
 //! One native Settings original feeds the installed pure pipeline without query-history or current catalog claims.
 use super::*;
 use crate::evidence::NativeProjection;
-use crate::{MeasurementScope, Report, locate_error, telemetry::*};
+use crate::{Report, locate_error, telemetry::*};
+use culprit_postgres::settings::cohort::RecordedConfigurationCoverage;
 use std::collections::BTreeSet;
 
 pub struct RetainedSettingsAnalysis {
@@ -130,22 +131,12 @@ fn project_settings(original: &dyn OriginalProjection<NativeProjection>) -> Resu
     match context.format {
         NativeSettingsFormat::PostgresSettings => {
             let read = settings_read(original)?;
-            let advice = read.configuration(original.source().target.database());
-            let complete = advice.is_complete();
-            let recovery_limited =
-                advice.limitations.contains(&PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive);
-            // Keep the original PG cohort. ConfigCheck alone applies its same-read recovery policy.
-            let settings = read
-                .observations
-                .iter()
-                .filter(|setting| setting.scope == MeasurementScope::Server)
-                .filter_map(|setting| read.settings_context.project(setting))
-                .collect();
+            let recorded = read.recorded_configuration(original.source().target.database());
             Ok(SettingsProjection {
-                settings,
-                native: Some(crate::facts::recorded_settings_read(read)),
-                complete,
-                recovery_limited,
+                settings: recorded.settings,
+                native: Some(read.into()),
+                complete: recorded.coverage == RecordedConfigurationCoverage::Complete,
+                recovery_limited: recorded.coverage == RecordedConfigurationCoverage::RecoveryLimited,
             })
         }
         NativeSettingsFormat::MysqlGlobalVariables | NativeSettingsFormat::MariaDbGlobalVariables => {
