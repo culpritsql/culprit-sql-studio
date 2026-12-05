@@ -1624,12 +1624,14 @@ dependencies = [
 name = "culprit-postgres-knowledge"
 version = "0.6.5"
 dependencies = [
+ "chrono",
  "culprit-check-kit",
  "culprit-model",
  "culprit-postgres-family-knowledge",
  "culprit-postgres-portable",
  "culprit-protocol",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 

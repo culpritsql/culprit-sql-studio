@@ -18,17 +18,17 @@ fn native(code: &str) -> Value {
 fn json_batch(records: &[Value]) -> ParsedLogBatch {
     parse(
         &records.iter().map(Value::to_string).collect::<Vec<_>>().join("\n").into_bytes(),
-        LogFormat::Json,
+        PostgresLogFormat::Json,
         NativeLogLimits::default(),
     )
     .expect("bounded JSON payload")
 }
 
 fn csv_record(value: &Value) -> String {
-    csv_record_for(value, LogFormat::Csv)
+    csv_record_for(value, PostgresLogFormat::Csv)
 }
 
-fn csv_record_for(value: &Value, format: LogFormat) -> String {
+fn csv_record_for(value: &Value, format: PostgresLogFormat) -> String {
     record::csv_fields(format)
         .iter()
         .map(|field| {
@@ -70,7 +70,7 @@ fn native_codes_drive_condition_meaning_in_both_formats_without_reading_english_
     ] {
         let value = native(code);
         let json = json_batch(std::slice::from_ref(&value));
-        let csv = parse(csv_record(&value).as_bytes(), LogFormat::Csv, NativeLogLimits::default()).unwrap();
+        let csv = parse(csv_record(&value).as_bytes(), PostgresLogFormat::Csv, NativeLogLimits::default()).unwrap();
         for parsed in [&json, &csv] {
             assert!(parsed.input_complete(), "{code}: {:?}", parsed.issues);
             assert_eq!(parsed.records.len(), 1);
@@ -194,7 +194,7 @@ fn json_omits_successful_completion_on_informational_messages() {
 fn malformed_duplicate_and_out_of_range_fields_are_explicit_issues_not_healthy_zeros() {
     let original = native("53200").to_string();
     let duplicate = original.replacen('{', "{\"state_code\":\"00000\",", 1);
-    let batch = parse(duplicate.as_bytes(), LogFormat::Json, NativeLogLimits::default()).unwrap();
+    let batch = parse(duplicate.as_bytes(), PostgresLogFormat::Json, NativeLogLimits::default()).unwrap();
     assert!(batch.records.is_empty());
     assert_eq!(batch.issues[0].problem, NativeLogProblem::DuplicateField);
     for (field, value) in [
@@ -221,7 +221,7 @@ fn malformed_duplicate_and_out_of_range_fields_are_explicit_issues_not_healthy_z
 fn json_rejection_keeps_earlier_and_later_valid_observations_without_resolving_bad_native_identity() {
     let one = native("53200").to_string();
     let input = format!("{one}\n{{broken\n{one}");
-    let batch = parse(input.as_bytes(), LogFormat::Json, NativeLogLimits::default()).unwrap();
+    let batch = parse(input.as_bytes(), PostgresLogFormat::Json, NativeLogLimits::default()).unwrap();
     assert_eq!(batch.records.iter().map(|record| record.position).collect::<Vec<_>>(), [0, 2]);
     assert_eq!(batch.issues.len(), 1);
     assert_eq!(batch.issues[0].position, 1);
@@ -235,7 +235,7 @@ fn csv_quoted_multiline_and_quotes_are_framed_as_one_native_record() {
     value["detail"] = json!("native detail\r\nsecond line");
     value["connection_from"] = json!("[2001:db8::1]:54320");
     let input = format!("{}\r\n{}\n", csv_record(&value), csv_record(&value));
-    let batch = parse(input.as_bytes(), LogFormat::Csv, NativeLogLimits::default()).unwrap();
+    let batch = parse(input.as_bytes(), PostgresLogFormat::Csv, NativeLogLimits::default()).unwrap();
     assert!(batch.input_complete());
     assert_eq!(batch.records.len(), 2);
     assert_eq!(batch.records[0].statement.as_deref(), value["statement"].as_str());
@@ -248,12 +248,12 @@ fn csv_quoted_multiline_and_quotes_are_framed_as_one_native_record() {
 fn malformed_csv_stops_without_guessing_a_newline_boundary_inside_quoted_sql() {
     let valid = csv_record(&native("53200"));
     let input = format!("{valid}\n\"unterminated\n{valid}");
-    let batch = parse(input.as_bytes(), LogFormat::Csv, NativeLogLimits::default()).unwrap();
+    let batch = parse(input.as_bytes(), PostgresLogFormat::Csv, NativeLogLimits::default()).unwrap();
     assert_eq!(batch.records.len(), 1);
     assert!(!batch.input_complete());
     assert_eq!(batch.issues[0].problem, NativeLogProblem::MalformedRecord);
     let wrong_layout = valid.split(',').take(24).collect::<Vec<_>>().join(",");
-    let batch = parse(wrong_layout.as_bytes(), LogFormat::Csv, NativeLogLimits::default()).unwrap();
+    let batch = parse(wrong_layout.as_bytes(), PostgresLogFormat::Csv, NativeLogLimits::default()).unwrap();
     assert_eq!(batch.issues[0].problem, NativeLogProblem::CsvColumnCount);
 }
 
@@ -262,14 +262,21 @@ fn input_record_field_and_record_count_budgets_fail_without_truncating_native_ev
     let native = native("53200");
     let input = native.to_string();
     assert_eq!(
-        parse(input.as_bytes(), LogFormat::Json, NativeLogLimits { input_bytes: 1, ..NativeLogLimits::default() }),
+        parse(
+            input.as_bytes(),
+            PostgresLogFormat::Json,
+            NativeLogLimits { input_bytes: 1, ..NativeLogLimits::default() }
+        ),
         Err(NativeLogProblem::InvalidLimits)
     );
-    assert_eq!(parse(&[0xff], LogFormat::Json, NativeLogLimits::default()), Err(NativeLogProblem::InvalidUtf8));
+    assert_eq!(parse(&[0xff], PostgresLogFormat::Json, NativeLogLimits::default()), Err(NativeLogProblem::InvalidUtf8));
     let oversized = vec![b'x'; NativeLogLimits::default().input_bytes + 1];
-    assert_eq!(parse(&oversized, LogFormat::Json, NativeLogLimits::default()), Err(NativeLogProblem::InputLimit));
-    for format in [LogFormat::Json, LogFormat::Csv] {
-        let encoded = if format == LogFormat::Json { input.clone() } else { csv_record(&native) };
+    assert_eq!(
+        parse(&oversized, PostgresLogFormat::Json, NativeLogLimits::default()),
+        Err(NativeLogProblem::InputLimit)
+    );
+    for format in [PostgresLogFormat::Json, PostgresLogFormat::Csv] {
+        let encoded = if format == PostgresLogFormat::Json { input.clone() } else { csv_record(&native) };
         let two = format!("{encoded}\n{encoded}\n");
         let batch =
             parse(two.as_bytes(), format, NativeLogLimits { records: 1, ..NativeLogLimits::default() }).unwrap();
@@ -333,8 +340,8 @@ fn scheduled_projection_retains_the_deadlock_edges_and_omits_all_participant_sql
     let captured = json_batch(&[value]).records.pop().unwrap().into_feed_observation().unwrap();
     assert!(matches!(
         captured.statement,
-        culprit_core::telemetry::DefinitionPayload::Unavailable {
-            reason: culprit_core::telemetry::PayloadUnavailable::NotCollected
+        culprit_model::plan::DefinitionPayload::Unavailable {
+            reason: culprit_model::plan::PayloadUnavailable::NotCollected
         }
     ));
     let graph = captured.deadlock.unwrap();
@@ -360,8 +367,10 @@ fn unqualified_cycles_and_unknown_modes_preserve_the_native_condition_without_a_
         assert!(safe.deadlock.is_none());
         assert!(safe.statement.is_available());
         assert!(
-            crate::native_plan::deadlocks::parse_deadlock_log(&format!("ERROR: deadlock detected\nDETAIL: {detail}"))
-                .is_empty()
+            culprit_postgres_portable::plan::deadlocks::parse_deadlock_log(&format!(
+                "ERROR: deadlock detected\nDETAIL: {detail}"
+            ))
+            .is_empty()
         );
     }
     let mut value = native("40P01");
@@ -395,7 +404,7 @@ fn unsupported_graph_tail_is_not_silently_replaced_by_a_valid_cycle_prefix() {
     let pasted = format!(
         "2026-11-13 12:00:00 UTC [539] ERROR: deadlock detected\nDETAIL: {cycle}\nHINT: See server log\nCONTEXT: while updating tuple (0,1) in relation \"customers\""
     );
-    let pasted = crate::native_plan::deadlocks::parse_deadlock_log(&pasted);
+    let pasted = culprit_postgres_portable::plan::deadlocks::parse_deadlock_log(&pasted);
     assert_eq!(pasted.len(), 1, "pasted log headers are separated before native DETAIL parsing");
 }
 
@@ -410,8 +419,8 @@ fn success_and_warning_records_remain_non_failure_context_without_an_absence_cla
 #[test]
 fn native_csv_layout_is_declared_and_never_inferred_from_a_truncated_newer_record() {
     let value = native("53200");
-    let old_layout = csv_record_for(&value, LogFormat::Csv13);
-    let old = parse(old_layout.as_bytes(), LogFormat::Csv13, NativeLogLimits::default()).unwrap();
+    let old_layout = csv_record_for(&value, PostgresLogFormat::Csv13);
+    let old = parse(old_layout.as_bytes(), PostgresLogFormat::Csv13, NativeLogLimits::default()).unwrap();
     assert!(old.input_complete());
     let record = &old.records[0];
     assert_eq!(record.sql_state, "53200");
@@ -419,10 +428,11 @@ fn native_csv_layout_is_declared_and_never_inferred_from_a_truncated_newer_recor
     assert_eq!(record.query_id, None, "the native PG13 layout does not keep this column");
     assert_eq!(record.leader_process_id, None);
     assert!(record.clone().into_observation().unwrap().is_valid());
-    let truncated_newer = parse(old_layout.as_bytes(), LogFormat::Csv, NativeLogLimits::default()).unwrap();
+    let truncated_newer = parse(old_layout.as_bytes(), PostgresLogFormat::Csv, NativeLogLimits::default()).unwrap();
     assert_eq!(truncated_newer.issues[0].problem, NativeLogProblem::CsvColumnCount);
     assert!(truncated_newer.records.is_empty());
-    let undeclared_newer = parse(csv_record(&value).as_bytes(), LogFormat::Csv13, NativeLogLimits::default()).unwrap();
+    let undeclared_newer =
+        parse(csv_record(&value).as_bytes(), PostgresLogFormat::Csv13, NativeLogLimits::default()).unwrap();
     assert!(!undeclared_newer.input_complete());
     assert!(undeclared_newer.records.is_empty());
 }
@@ -466,9 +476,9 @@ fn safe_export_preserves_native_ids_and_graph_without_raw_diagnostics_client_lab
 fn growing_file_pages_resume_at_native_record_boundaries_for_every_byte_split() {
     let mut row = native("53200");
     row["detail"] = json!("worker naïve\r\nreported \"memory\" pressure");
-    for format in [LogFormat::Json, LogFormat::Csv, LogFormat::Csv13] {
+    for format in [PostgresLogFormat::Json, PostgresLogFormat::Csv, PostgresLogFormat::Csv13] {
         let encoded = match format {
-            LogFormat::Json => row.to_string(),
+            PostgresLogFormat::Json => row.to_string(),
             _ => csv_record_for(&row, format),
         };
         let first = format!("{encoded}\r\n");
@@ -492,11 +502,11 @@ fn byte_cursor_preserves_a_complete_earlier_record_at_invalid_encoding_and_recor
     let line = format!("{}\n", native("40001"));
     let limits = NativeLogLimits { records: 1, ..NativeLogLimits::default() };
     let lines = [line.as_bytes(), line.as_bytes()].concat();
-    let page = parse_prefix(&lines, LogFormat::Json, limits).unwrap();
+    let page = parse_prefix(&lines, PostgresLogFormat::Json, limits).unwrap();
     assert_eq!(page.consumed_bytes, line.len());
     assert_eq!(page.batch.stopped, Some(NativeLogProblem::RecordLimit));
     let damaged = [line.as_bytes(), &[0xff]].concat();
-    let page = parse_prefix(&damaged, LogFormat::Json, limits).unwrap();
+    let page = parse_prefix(&damaged, PostgresLogFormat::Json, limits).unwrap();
     assert_eq!(page.consumed_bytes, line.len());
     assert_eq!(page.batch.records.len(), 1);
     assert_eq!(page.batch.stopped, Some(NativeLogProblem::InvalidUtf8));

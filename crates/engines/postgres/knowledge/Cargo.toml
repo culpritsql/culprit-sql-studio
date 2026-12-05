@@ -10,10 +10,12 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+chrono.workspace = true
 culprit-check-kit.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-protocol = { path = "../../../culprit-protocol" }
-culprit-postgres-portable = { path = "../portable", default-features = false }
+culprit-postgres-portable = { path = "../portable", default-features = false, features = ["plan-codecs"] }
 serde.workspace = true
+serde_json.workspace = true
 ts-rs.workspace = true
 family-knowledge = { package = "culprit-postgres-family-knowledge", path = "../../postgres-family/knowledge" }

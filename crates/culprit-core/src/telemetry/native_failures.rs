@@ -68,9 +68,8 @@ macro_rules! native_failure_snapshot {
 mod mssql;
 pub use mssql::*;
 mod mysql;
+pub use culprit_postgres_knowledge::native_failures::log::*;
 pub use mysql::*;
-mod postgres;
-pub use postgres::*;
 
 fn bounded_label(value: &str, max_characters: usize) -> bool {
     value.len() <= max_characters * 4

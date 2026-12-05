@@ -5,8 +5,8 @@ pub use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const MAX_NATIVE_FAILURE_OBSERVATIONS: usize = 4096;
 pub use crate::engines::TIMESCALE_FRESHNESS_OPTION;
+pub use culprit_model::plan::MAX_NATIVE_FAILURE_OBSERVATIONS;
 
 pub use culprit_model::plan::digest;
 pub use culprit_model::valid_digest;
@@ -38,15 +38,6 @@ pub(crate) fn valid_reset(reset: &crate::ResetMarker) -> bool {
 
 pub(crate) fn valid_local_time(at: &str) -> bool {
     at.len() <= 64 && chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-}
-
-pub(crate) fn position_key(native: &str, position: u32) -> Result<String> {
-    if position as usize >= MAX_NATIVE_FAILURE_OBSERVATIONS {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    serde_json::to_vec(&(native, position))
-        .map(|bytes| digest(&bytes))
-        .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 pub(crate) fn unsigned_decimal(value: &str) -> bool {

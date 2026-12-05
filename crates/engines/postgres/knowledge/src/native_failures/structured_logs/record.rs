@@ -1,10 +1,18 @@
-use super::NativeLogProblem;
-use culprit_core::Deadlock;
-pub use culprit_core::telemetry::PostgresFailureKind;
-use culprit_core::telemetry::{
-    ActivityClient, CollectionStop, DefinitionPayload, PayloadUnavailable, PostgresLogDeadlock,
-    PostgresLogDeadlockProcess, PostgresLogDeadlockResource, PostgresLogFailureObservation,
+pub use super::super::log::PostgresFailureKind;
+use super::super::log::{
+    PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource, PostgresLogFailureObservation,
 };
+use super::NativeLogProblem;
+use culprit_model::{
+    Deadlock, GrammarProfile, Result,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    sql::redact_sql_for_grammar,
+};
+use culprit_postgres_portable::{
+    PROFILE,
+    plan::deadlocks::{DeadlockLogContext, parse_deadlock_details},
+};
+use culprit_protocol::CollectionStop;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -37,8 +45,8 @@ pub(super) const CSV_FIELDS: [&str; 26] = [
     "query_id",
 ];
 
-pub(super) fn csv_fields(format: super::LogFormat) -> &'static [&'static str] {
-    if format == super::LogFormat::Csv13 { &CSV_FIELDS[..24] } else { &CSV_FIELDS }
+pub(super) fn csv_fields(format: super::PostgresLogFormat) -> &'static [&'static str] {
+    if format == super::PostgresLogFormat::Csv13 { &CSV_FIELDS[..24] } else { &CSV_FIELDS }
 }
 
 pub(super) fn known_field(name: &str) -> bool {
@@ -97,15 +105,14 @@ impl PostgresLogRecord {
 
     /// Consume private parser output into the safe export contract. Free-form diagnostics and client labels are
     /// deliberately omitted, and retained SQL uses the same redaction boundary as ordinary collected definitions.
-    pub fn into_observation(self) -> culprit_core::Result<PostgresLogFailureObservation> {
-        let owner = crate::native_owner();
-        let grammar = owner.grammar();
+    pub fn into_observation(self) -> Result<PostgresLogFailureObservation> {
+        let grammar = PROFILE.grammar();
         let statement = statement_payload(self.statement.as_deref(), grammar);
-        self.export(statement, |sql| Some(culprit_core::redact::redact_sql_for_grammar(sql, grammar)))
+        self.export(statement, |sql| Some(redact_sql_for_grammar(sql, grammar)))
     }
 
     /// The scheduled reader retains native lock edges and SQLSTATE, with SQL omitted at both locations.
-    pub fn into_feed_observation(self) -> culprit_core::Result<PostgresLogFailureObservation> {
+    pub fn into_feed_observation(self) -> Result<PostgresLogFailureObservation> {
         self.export(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, |_| None)
     }
 
@@ -113,7 +120,7 @@ impl PostgresLogRecord {
         self,
         statement: DefinitionPayload,
         redact_statement: impl Fn(&str) -> Option<String>,
-    ) -> culprit_core::Result<PostgresLogFailureObservation> {
+    ) -> Result<PostgresLogFailureObservation> {
         let mut observation = PostgresLogFailureObservation {
             position: self.position,
             timestamp: self.timestamp,
@@ -146,16 +153,13 @@ impl PostgresLogRecord {
     }
 }
 
-fn statement_payload(statement: Option<&str>, grammar: &culprit_core::dialect::GrammarProfile) -> DefinitionPayload {
+fn statement_payload(statement: Option<&str>, grammar: &GrammarProfile) -> DefinitionPayload {
     statement.map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }, |statement| {
         DefinitionPayload::sql_with_grammar(statement, grammar)
     })
 }
 
-fn safe_graph(
-    graph: Deadlock,
-    redact_statement: impl Fn(&str) -> Option<String>,
-) -> culprit_core::Result<PostgresLogDeadlock> {
+fn safe_graph(graph: Deadlock, redact_statement: impl Fn(&str) -> Option<String>) -> Result<PostgresLogDeadlock> {
     let mut resources = Vec::with_capacity(graph.resources.len());
     for resource in graph.resources {
         let ([holder], [waiter]) = (resource.holders.as_slice(), resource.waiters.as_slice()) else {
@@ -260,9 +264,9 @@ pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRe
     let statement = optional_text(&fields, "statement")?;
     let deadlock = if kind == PostgresFailureKind::Deadlock {
         detail.as_deref().and_then(|detail| {
-            crate::native_plan::deadlocks::parse_deadlock_details(
+            parse_deadlock_details(
                 detail,
-                crate::native_plan::deadlocks::DeadlockLogContext {
+                DeadlockLogContext {
                     context: context.as_deref(),
                     reporter: process_id.as_deref(),
                     statement: statement.as_deref(),

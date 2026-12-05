@@ -2,14 +2,14 @@
 #[cfg(feature = "postgres")]
 use super::*;
 #[cfg(feature = "postgres")]
-use culprit_postgres_provider::structured_logs::{self, LogFormat, ParsedLogBatch};
+use culprit_postgres_provider::structured_logs::{self, ParsedLogBatch, PostgresLogFormat};
 
 #[cfg(feature = "postgres")]
 pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLimits, complete: bool) -> DecodedLog {
     let format = match format {
-        NativeLogFormat::PostgresJson => LogFormat::Json,
-        NativeLogFormat::PostgresCsv13 => LogFormat::Csv13,
-        NativeLogFormat::PostgresCsv => LogFormat::Csv,
+        NativeLogFormat::PostgresJson => PostgresLogFormat::Json,
+        NativeLogFormat::PostgresCsv13 => PostgresLogFormat::Csv13,
+        NativeLogFormat::PostgresCsv => PostgresLogFormat::Csv,
         NativeLogFormat::MssqlExtendedEventsXml | NativeLogFormat::MssqlExtendedEventsXel => {
             unreachable!("closed MSSQL Extended Events dispatch")
         }

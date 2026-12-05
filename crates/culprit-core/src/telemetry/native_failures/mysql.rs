@@ -32,7 +32,7 @@ impl MysqlErrorLogObservation {
     }
 
     pub fn key(&self) -> Result<String> {
-        position_key("mysql-error-log-position-v1", self.position)
+        culprit_model::plan::failure_position_key("mysql-error-log-position-v1", self.position)
     }
 
     pub fn is_valid(&self) -> bool {
