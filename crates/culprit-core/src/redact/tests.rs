@@ -1202,11 +1202,11 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
     let mysql = include_str!("../../../../fixtures/mysql-demo.json");
     let postgres = include_str!("../../../../fixtures/postgres-demo.json");
     let roster = culprit_portable_roster::builtin_roster();
-    let redact = |snapshot: &Snapshot| {
+    let redact = |snapshot: &SnapshotDraft| {
         let checked = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         redact_snapshot_in(&checked).unwrap()
     };
-    let set_bound = |snapshot: &mut Snapshot| {
+    let set_bound = |snapshot: &mut SnapshotDraft| {
         snapshot.settings.retain(|setting| setting.name != "sql_mode");
         snapshot.settings.push(crate::Setting {
             name: "sql_mode".into(),
@@ -1459,7 +1459,7 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
         observed_until: "2020-01-01T00:00:00Z".into(),
     });
 
-    let masked = |finding: &Finding, snapshot: &Snapshot| {
+    let masked = |finding: &Finding, snapshot: &SnapshotDraft| {
         let checked = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let shared = redact_finding_in(finding, &checked).unwrap();
         assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
