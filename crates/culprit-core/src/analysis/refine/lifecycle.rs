@@ -326,6 +326,9 @@ impl Decision {
             }
             Change::Quiet { .. } | Change::Verification | Change::MissingQueries(_) => {}
         }
+        if f.fix.as_ref().is_none_or(|fix| fix.sql.is_none()) {
+            f.facts.fix_kind = None;
+        }
     }
 
     fn render(&self, s: &Snapshot, f: &mut Finding) {

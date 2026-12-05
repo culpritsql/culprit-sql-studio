@@ -88,6 +88,13 @@ impl Provider for NativeFailure {
         let mut coverage = Coverage::default();
         let failure = self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err();
         coverage.read::<()>(&Source::QUERY_LOG, Err(failure));
+        if snapshot.server.engine == culprit_core::engine_ids::CLICKHOUSE {
+            let mut fields = snapshot.checked_pair()?.base().clone().into_fields();
+            fields.workload = None;
+            let base = culprit_model::SnapshotBase::assemble(fields, coverage)?;
+            let capture = culprit_clickhouse_knowledge::evidence::ClickHouseAcquisition::new(base, None, Vec::new())?;
+            return Ok(culprit_core::SnapshotAcquisition::from_clickhouse(capture));
+        }
         coverage.append_to(&mut snapshot);
         culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }

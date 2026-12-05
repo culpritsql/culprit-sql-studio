@@ -24,7 +24,7 @@ test("retained page history disclosure preserves local clock, no fake health and
   const section = page.getByRole("region", { name: english["view.suspect_pages.title"] });
   const disclosure = section.locator("details");
   await expect(disclosure).not.toHaveAttribute("open", "");
-  await section.getByText(english["view.suspect_pages.details"], { exact: true }).click();
+  await section.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
   await expect(disclosure).toHaveAttribute("open", "");
   await expect(section.getByText("<img src=x onerror=alert(1)>🧪", { exact: true })).toBeVisible();
   await expect(section.locator("img")).toHaveCount(0);
