@@ -10,7 +10,7 @@ pub type MysqlFact =
     culprit_mysql_knowledge::facts::MysqlFact<Observation, RecordedOperationalRead, ActivityBlockingFocusResult>;
 
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
-pub(super) trait MysqlRecords {
+pub(super) trait MysqlRecords: Sized {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
     fn jobs_from_source(

@@ -48,27 +48,26 @@ fn source(evidence: &MemoryFailureSnapshot, state: SourceState) -> SourceOutcome
 #[test]
 fn every_native_cause_selects_its_own_bounded_investigation_from_the_code_only() {
     let expected = [
-        NativeMemoryCause::Unknown,
-        NativeMemoryCause::InMemoryOltp,
-        NativeMemoryCause::EngineMemory,
-        NativeMemoryCause::OperatingSystem,
-        NativeMemoryCause::OtherInstances,
-        NativeMemoryCause::NonSosLeak,
-        NativeMemoryCause::ServerlessReclamation,
-        NativeMemoryCause::SosLeak,
-        NativeMemoryCause::BufferPoolShrink,
-        NativeMemoryCause::InternalPool,
-        NativeMemoryCause::SystemPool,
-        NativeMemoryCause::QueryGrants,
-        NativeMemoryCause::ReplicaWorkload,
+        crate::t!("view.memory_failures.cause.unknown.title"),
+        crate::t!("view.memory_failures.cause.in_memory.title"),
+        crate::t!("view.memory_failures.cause.engine.title"),
+        crate::t!("view.memory_failures.cause.os.title"),
+        crate::t!("view.memory_failures.cause.other_instances.title"),
+        crate::t!("view.memory_failures.cause.non_sos.title"),
+        crate::t!("view.memory_failures.cause.serverless.title"),
+        crate::t!("view.memory_failures.cause.sos.title"),
+        crate::t!("view.memory_failures.cause.shrink.title"),
+        crate::t!("view.memory_failures.cause.internal.title"),
+        crate::t!("view.memory_failures.cause.system.title"),
+        crate::t!("view.memory_failures.cause.grants.title"),
+        crate::t!("view.memory_failures.cause.replicas.title"),
     ];
     let evidence = evidence((0..=12).map(|code| observation(u32::from(code), code)).collect());
     let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).expect("native observations");
     assert_eq!(report.entries.len(), expected.len());
     for (code, (entry, expected)) in report.entries.iter().zip(expected).enumerate() {
-        assert_eq!(NativeMemoryCause::of(code as u8), expected);
         assert_eq!(entry.position, code as u32);
-        assert_eq!(entry.title, crate::i18n::t(expected.messages().0, &[]));
+        assert_eq!(entry.title, expected);
         assert!(!entry.explanation.is_empty());
         assert!(!entry.investigation.is_empty());
         assert!(!entry.verify.is_empty());
@@ -92,7 +91,6 @@ fn unknown_and_future_codes_cannot_inherit_a_cause_from_native_text_values_or_in
     let future = evidence(vec![observation(0, 255)]);
     let report = explain(&future, None).expect("unrecognized native code is retained");
     assert_eq!(report.entries[0].title, t!("view.memory_failures.cause.unrecognized.title"));
-    assert_eq!(NativeMemoryCause::of(255), NativeMemoryCause::Unrecognized);
 }
 
 #[test]

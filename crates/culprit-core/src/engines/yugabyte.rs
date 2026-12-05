@@ -304,7 +304,7 @@ pub(crate) fn retry_diagnosis(
     use culprit_check_kit::Contributed;
     use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
 
-    let rows = crate::analysis::portable::application_query_positions(source)
+    let rows = crate::analysis::application_query_positions(source)
         .into_iter()
         .filter_map(|query_position| {
             let (identity, member, counts) = qualified_query_retries(&source.wire().queries()[query_position])?;
@@ -312,7 +312,7 @@ pub(crate) fn retry_diagnosis(
         })
         .collect();
     InternalRetriesDiagnosis::bind(
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), rows),
+        Contributed::new(crate::analysis::scan_origin(source, base), rows),
         crate::analysis::support::query_handle_of,
     )
 }

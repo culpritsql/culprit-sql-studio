@@ -65,6 +65,7 @@ pub use digest::{digest_in, digest_since_in};
 pub use drift::drift_in;
 pub use pipeline::{Pipeline, Prepare, Refine};
 pub use portable::{analyze_portable_snapshot, grade_portable_dashboard};
+pub(crate) use portable::{application_query_positions, scan_origin};
 pub use query_ranking::QueryOrder;
 pub(crate) use refine::{all_stopped, query_is_history, query_stopped, ran_once, without_database};
 pub use registry::RegisteredCheck;

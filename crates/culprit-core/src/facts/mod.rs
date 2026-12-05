@@ -18,6 +18,7 @@ pub use clickhouse::ClickhouseFact;
 pub(crate) use clickhouse::{
     ClickHouseInvestigationSelection, validation::checked_observation as checked_columnar_observation,
 };
+use culprit_protocol::CollectionStop;
 pub use mssql::MssqlFact;
 pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
