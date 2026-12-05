@@ -203,10 +203,8 @@ async fn run_configured(
         return Ok(FleetSummary::default());
     }
     health.synthesis_registered()?;
-    // Inspect the independent native admission journal before acquiring a new remote write epoch.
-    let source_paused = mode == SourceMode::Collect
-        && (recovered.source_debts > 0
-            || adapters.workspace.collection_admission_status().await?.source_quiescence_required);
+    // Outbox recovery still owns its native epoch. Each selected route checks its own independent journal.
+    let source_paused = mode == SourceMode::Collect && recovered.source_debts > 0;
     let mut journal = open_journal(&config.state.join("delivery"), &adapters.contract)?;
     let mut archive = open_journal(&config.state.join("archive"), &adapters.contract)?;
     use culprit_collector_host::service::{DeliveryJournalRole, report_saved_quarantines};

@@ -361,7 +361,6 @@ fn native_route_revision_reads_only_saved_metadata_with_hostile_authentication_a
     assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
     assert_no_source(&state);
     assert!(!workspace.collection_admission_path().exists());
-    assert!(!workspace.source_gate.is_closed());
 }
 
 #[tokio::test(start_paused = true)]
@@ -545,7 +544,6 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
     assert_no_source(&state);
     assert!(!serde_json::to_string(&manifest).unwrap().contains("admission-fixture-private-token"));
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
-    assert!(!workspace.source_gate.is_closed());
     let expired = workspace
         .collect_into_outbox_admitted(
             "pilot",
@@ -596,7 +594,6 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
     assert_eq!(state.closes.load(Ordering::SeqCst), 1);
     assert_eq!(state.secret_accesses.load(Ordering::SeqCst), 0);
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
-    assert!(!workspace.source_gate.is_closed());
 }
 
 #[tokio::test]
@@ -660,7 +657,6 @@ async fn invalid_manifest_receipt_cannot_erase_allocated_identity_or_unconfirmed
     assert_eq!((status.captures, status.source_debts, status.ready), (1, 1, 0));
     assert_eq!(status.entries[0].capture, receipt.capture);
     assert_eq!(status.entries[0].source_work, SourceWorkState::Unconfirmed);
-    assert!(workspace.source_gate.is_closed());
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 

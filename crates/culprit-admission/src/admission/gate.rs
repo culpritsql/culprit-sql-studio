@@ -1,10 +1,7 @@
-//! One native-work permit is shared by report scans and telemetry captures.
+//! An owned native-work permit retains the exact gate generation it can fence.
 use culprit_model::{Result, error_detail::CollectionStop};
 use culprit_protocol::SourceShutdown;
-use std::{
-    marker::PhantomData,
-    sync::{Arc, Mutex, MutexGuard},
-};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub struct SourceGate {
@@ -25,10 +22,10 @@ impl SourceGate {
             *generation = Arc::new(Semaphore::new(1));
         }
     }
-    pub async fn acquire(&self) -> Result<SourcePermit<'_>> {
+    pub async fn acquire(&self) -> Result<SourcePermit> {
         let generation = self.generation().clone();
         let permit = generation.acquire_owned().await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
-        Ok(SourcePermit { permit, state: State::Ready, owner: PhantomData })
+        Ok(SourcePermit { permit, state: State::Ready })
     }
     pub fn is_closed(&self) -> bool {
         self.generation().is_closed()
@@ -41,13 +38,11 @@ enum State {
     Settled,
 }
 #[must_use]
-pub struct SourcePermit<'gate> {
-    // Keep the public permit scoped to its gate while owning the exact semaphore generation it can close.
-    owner: PhantomData<&'gate SourceGate>,
+pub struct SourcePermit {
     permit: OwnedSemaphorePermit,
     state: State,
 }
-impl SourcePermit<'_> {
+impl SourcePermit {
     /// Call before native work may start; cancellation after this point retains the uncertainty.
     pub fn begin(&mut self) -> Result<()> {
         if self.state != State::Ready {
@@ -67,7 +62,7 @@ impl SourcePermit<'_> {
         Ok(())
     }
 }
-impl Drop for SourcePermit<'_> {
+impl Drop for SourcePermit {
     fn drop(&mut self) {
         if self.state == State::InFlight {
             self.permit.semaphore().close();

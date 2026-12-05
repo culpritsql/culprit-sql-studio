@@ -435,7 +435,13 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
             auth: Some(AuthKind::AwsIam),
             ..Default::default()
         };
-        async move { workspace.provider_for(&new).await.err().expect("refused before the AWS CLI") }
+        async move {
+            observe_provider(workspace, culprit_core::ProviderReadKind::Probe, async |operation| {
+                workspace.test_connection(&new, operation).await
+            })
+            .await
+            .unwrap_err()
+        }
     };
     assert_eq!(
         refused("postgres://db.example/shop").await.message,
@@ -457,7 +463,11 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         ..Default::default()
     })
     .unwrap();
-    let e = ws.provider("from-env").await.err().expect("no password to read");
+    let e = observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+        ws.probe("from-env", operation).await
+    })
+    .await
+    .unwrap_err();
     assert_eq!(e.message, format!("Environment variable {variable} is not set"));
     assert_eq!(e.hint, Some(format!("Connection 'from-env' reads its password from {variable}")));
 

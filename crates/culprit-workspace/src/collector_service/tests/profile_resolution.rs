@@ -65,7 +65,7 @@ fn generic_resolver_receives_each_roles_own_profile_without_acquiring_credential
     .unwrap();
     assert_eq!(*profiles.0.lock().unwrap(), ["bearer:recovery", "bearer:analytics", "bearer:staging"]);
     assert!(!config.state.exists());
-    assert!(!config.workspace.join("collection-admission").exists());
+    assert!(!config.workspace.join("source-admission").exists());
 }
 
 #[test]

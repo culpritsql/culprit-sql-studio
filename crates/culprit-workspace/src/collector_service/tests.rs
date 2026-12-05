@@ -102,7 +102,7 @@ fn offline_validation_configures_all_adapters_without_tokens_connections_or_runt
     assert_eq!(policy.visibility_delay_ms, 60_000);
     assert_eq!(policy.visibility_timeout_ms, Some(360_000));
     assert!(!config.state.exists());
-    assert!(!config.workspace.join("collection-admission").exists());
+    assert!(!config.workspace.join("source-admission").exists());
     let path = root.path().join("collector.json");
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
     CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
@@ -420,7 +420,7 @@ fn an_unexportable_source_budget_is_rejected_before_any_source_work_or_runtime_s
             .is_err()
     );
     assert!(!config.state.exists());
-    assert!(!config.workspace.join("collection-admission").exists());
+    assert!(!config.workspace.join("source-admission").exists());
 }
 
 #[test]

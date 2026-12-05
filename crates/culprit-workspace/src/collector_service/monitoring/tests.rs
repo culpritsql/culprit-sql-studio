@@ -405,7 +405,7 @@ async fn revoked_or_retired_original_approval_cannot_dispatch_an_enrolled_profil
     assert!(events[0].capture.is_none());
     assert_eq!(native.factories.load(Ordering::SeqCst), 0);
     assert_eq!(native.source_queries.load(Ordering::SeqCst), 0);
-    assert!(!workspace.source_gate.is_closed());
+    assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 
 #[tokio::test]
@@ -464,7 +464,6 @@ async fn unconfirmed_profile_shutdown_fences_future_work_and_cancelled_start_ope
     let error = runner.run(&CollectionCancellation::default(), Some(1), |_| Ok(())).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
-    assert!(workspace.source_gate.is_closed());
 }
 
 #[tokio::test]

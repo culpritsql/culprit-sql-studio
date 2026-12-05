@@ -6,7 +6,7 @@
   },
   "collection.admission.about": "Inspect or acknowledge the workspace's collection safety state.",
   "collection.admission.acknowledge": "Acknowledge verified database quiescence for one observation.",
-  "collection.admission.busy": "Another collection owns this workspace. Wait for it to finish before starting another.",
+  "collection.admission.busy": "Another source operation must finish before this one can start.",
   "collection.admission.pending": "Collection is blocked by observation {observation} on {connection}.",
   "collection.admission.pending_test": "Collection is blocked by observation {observation} from an unsaved connection test.",
   "collection.admission.quiet": "No unresolved database work is recorded for this workspace.",

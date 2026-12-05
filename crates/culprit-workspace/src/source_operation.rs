@@ -1,20 +1,95 @@
-//! Workspace-wide native ownership, shared by scans and the capture controller.
-use crate::{connection::Connections, store::Paths};
-use culprit_admission::{SourceAdmission, SourcePermit};
+//! Route-scoped native ownership, shared by scans and the capture controller.
+use crate::{
+    connection::{CachedRouteRetirement, Connections, SavedRoute},
+    store::Paths,
+};
+use culprit_admission::{SourceAdmission, SourceAdmissionScope, SourceGate, SourcePermit};
 use culprit_core::{
     ProviderCall, ProviderOperationObservation, ProviderReadDisposition, Result, Roster,
-    telemetry::{CollectionStop, SourceAdmissionRoute, SourceShutdown},
+    telemetry::{CollectionStop, ConnectionTestKind, SourceAdmissionRoute, SourceShutdown},
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, Weak},
 };
 
 pub(crate) struct SourceOperation<'a> {
     // Retire the native permit before releasing the durable owner on cancellation.
-    permit: SourcePermit<'a>,
-    journal: SourceAdmission,
+    permit: SourcePermit,
+    admission: RouteAdmission<'a>,
     observation: ProviderOperationObservation,
     native_started: bool,
 }
 pub(crate) fn admission_path(paths: &Paths) -> std::path::PathBuf {
-    paths.data.join("collection-admission")
+    paths.data.join("source-admission")
+}
+
+/// Only live route owners need a semaphore. The journal remains authoritative after they drop.
+#[derive(Default)]
+pub(crate) struct SourceGates(Mutex<BTreeMap<SourceAdmissionScope, Weak<SourceGate>>>);
+
+impl SourceGates {
+    fn get(&self, scope: SourceAdmissionScope) -> Arc<SourceGate> {
+        let mut gates = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        gates.retain(|_, gate| gate.strong_count() != 0);
+        if let Some(gate) = gates.get(&scope).and_then(Weak::upgrade) {
+            return gate;
+        }
+        let gate = Arc::new(SourceGate::default());
+        gates.insert(scope, Arc::downgrade(&gate));
+        gate
+    }
+}
+
+pub(crate) struct RouteAdmission<'a> {
+    pub(crate) journal: SourceAdmission,
+    pub(crate) gate: Arc<SourceGate>,
+    cached: Option<CachedRouteRetirement<'a>>,
+}
+
+impl Drop for RouteAdmission<'_> {
+    fn drop(&mut self) {
+        // Another Workspace can acknowledge the durable record. Never leave a local cached native
+        // owner available for reuse after an uncertain or cancelled operation.
+        if self.gate.is_closed()
+            && let Some(cached) = &self.cached
+        {
+            cached.retire();
+        }
+    }
+}
+
+pub(crate) enum OperationRoute<'a> {
+    Saved(&'a SavedRoute, Option<ConnectionTestKind>),
+    Draft { invocation_id: String },
+}
+
+impl OperationRoute<'_> {
+    fn scope(&self) -> SourceAdmissionScope {
+        match self {
+            Self::Saved(route, _) => SourceAdmissionScope::saved(&route.stored.id),
+            Self::Draft { .. } => SourceAdmissionScope::unsaved(),
+        }
+    }
+
+    fn association(&self) -> SourceAdmissionRoute {
+        match self {
+            Self::Saved(route, Some(test)) => {
+                SourceAdmissionRoute::SavedConnectionTest { name: route.name.clone(), test: *test }
+            }
+            Self::Saved(route, None) => SourceAdmissionRoute::SavedConnection { name: route.name.clone() },
+            Self::Draft { invocation_id } => {
+                SourceAdmissionRoute::UnsavedConnectionTest { invocation_id: invocation_id.clone() }
+            }
+        }
+    }
+
+    pub(crate) fn require_current(&self, connections: &Connections<'_>) -> Result<()> {
+        match self {
+            Self::Saved(route, _) => connections.require_current_route(route),
+            Self::Draft { .. } => Ok(()),
+        }
+    }
 }
 
 impl crate::Workspace {
@@ -31,15 +106,19 @@ impl crate::Workspace {
         &self,
         observation_id: &str,
     ) -> Result<culprit_core::telemetry::CollectionAdmissionStatus> {
-        SourceAdmission::acknowledge_and_resume(
-            self.collection_admission_path(),
-            observation_id,
-            self.source_gate.clone(),
-            || {
-                self.connection_service().clear_cached_providers();
-            },
-        )
+        SourceAdmission::acknowledge(self.collection_admission_path(), observation_id, |scope, _| {
+            Some(self.source_gates.get(scope.clone()))
+        })
         .await
+    }
+    #[cfg(test)]
+    pub(crate) fn source_gate_for(&self, name: &str) -> Arc<SourceGate> {
+        self.source_gates.get(SourceAdmissionScope::saved(&self.store.get(name).unwrap().id))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn route_admission_path(&self, name: &str) -> std::path::PathBuf {
+        SourceAdmissionScope::saved(&self.store.get(name).unwrap().id).directory(&self.collection_admission_path())
     }
 }
 
@@ -95,11 +174,9 @@ impl<'a> Connections<'a> {
     ) -> Result<ObservedProvider<'a>> {
         admission.window.check_start()?;
         let route = self.saved_route(name)?.for_collection();
-        let association = SourceAdmissionRoute::SavedConnection { name: route.name.clone() };
         let operation = self
             .begin_source_operation(
-                association,
-                Some(&route),
+                &OperationRoute::Saved(&route, None),
                 Some(admission.window.start_before()),
                 ProviderOperationObservation::unobserved(),
             )
@@ -120,44 +197,53 @@ impl<'a> Connections<'a> {
         }
     }
 
-    pub(crate) async fn source_operation_at(
-        &self,
-        route: SourceAdmissionRoute,
-        admitted_start_before: Option<tokio::time::Instant>,
-        observation: ProviderOperationObservation,
-    ) -> Result<SourceOperation<'a>> {
-        self.begin_source_operation(route, None, admitted_start_before, observation).await
-    }
-
     pub(crate) async fn source_operation_on(
         &self,
-        route: &crate::connection::SavedRoute,
+        route: &SavedRoute,
         observation: ProviderOperationObservation,
     ) -> Result<SourceOperation<'a>> {
-        let association = SourceAdmissionRoute::SavedConnection { name: route.name.clone() };
-        self.begin_source_operation(association, Some(route), None, observation).await
+        self.begin_source_operation(&OperationRoute::Saved(route, None), None, observation).await
     }
 
-    async fn begin_source_operation(
+    #[cfg(feature = "collector")]
+    pub(crate) async fn acquire_saved_source(&self, route: &SavedRoute, scheduled: bool) -> Result<RouteAdmission<'a>> {
+        self.acquire_source(&OperationRoute::Saved(route, None), scheduled).await
+    }
+
+    async fn acquire_source(&self, route: &OperationRoute<'_>, scheduled: bool) -> Result<RouteAdmission<'a>> {
+        route.require_current(self)?;
+        let scope = route.scope();
+        let journal = SourceAdmission::acquire(admission_path(self.paths), scope.clone()).await;
+        route.require_current(self)?;
+        let journal = journal.map_err(|error| {
+            // A scheduled route fenced by an earlier owner is unavailable before dispatch. The
+            // fleet still treats an uncertain shutdown of work it actually started as fatal.
+            if scheduled && CollectionStop::from_error(&error) == CollectionStop::CancellationUnconfirmed {
+                error.with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable))
+            } else {
+                error
+            }
+        })?;
+        let gate = self.source_gates.get(scope);
+        let cached = match route {
+            OperationRoute::Saved(saved, _) => Some(self.cached_route_retirement(saved)),
+            OperationRoute::Draft { .. } => None,
+        };
+        Ok(RouteAdmission { journal, gate, cached })
+    }
+
+    pub(crate) async fn begin_source_operation(
         &self,
-        route: SourceAdmissionRoute,
-        saved_route: Option<&crate::connection::SavedRoute>,
+        route: &OperationRoute<'_>,
         admitted_start_before: Option<tokio::time::Instant>,
         observation: ProviderOperationObservation,
     ) -> Result<SourceOperation<'a>> {
-        if !route.is_valid() {
+        let association = route.association();
+        if !association.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
-        if let Some(saved) = saved_route {
-            self.require_current_route(saved)?;
-        } else if let Some(name) = route.saved_connection() {
-            self.store.get(name)?;
-        }
         observation.require_open()?;
-        if saved_route.is_none() {
-            observation.bind_route(route.clone());
-        }
-        let journal = SourceAdmission::acquire(admission_path(self.paths)).await?;
+        let admission = self.acquire_source(route, admitted_start_before.is_some()).await?;
         #[cfg(test)]
         BEFORE_SOURCE_GATE.with(|hook| {
             if let Some(notify) = hook.take() {
@@ -165,35 +251,36 @@ impl<'a> Connections<'a> {
             }
         });
         let mut permit = match admitted_start_before {
-            Some(deadline) => tokio::time::timeout_at(deadline, self.source_gate.acquire())
+            Some(deadline) => tokio::time::timeout_at(deadline, admission.gate.acquire())
                 .await
                 .map_err(|_| CollectionStop::TimedOut.error())??,
-            None => self.source_gate.acquire().await?,
+            None => admission.gate.acquire().await?,
         };
         if admitted_start_before.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
             return Err(CollectionStop::TimedOut.error());
         }
         observation.require_open()?;
-        if let Some(saved) = saved_route {
-            self.require_current_route(saved)?;
-            observation.bind_route(route.clone());
-        }
+        route.require_current(self)?;
+        observation.bind_route(association.clone());
         let id = match observation.observation_id() {
             Some(id) => id,
             None => culprit_admission::observation_identity()?.observation_id,
         };
-        journal.started(id, route.clone()).await?;
-        // A start record is internal bookkeeping. A queued journal write can settle after
-        // revocation, but it may authorize neither the permit nor a native provider.
-        if let Some(saved) = saved_route
-            && let Err(error) = self.require_current_route(saved)
-        {
-            journal.confirmed_quiet().await?;
+        admission.journal.started(id, association).await?;
+        // A start record is bookkeeping until the exact saved revision is checked again after the write.
+        let authorized = route.require_current(self).and_then(|_| observation.require_open()).and_then(|()| {
+            if admitted_start_before.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+                return Err(CollectionStop::TimedOut.error());
+            }
+            Ok(())
+        });
+        if let Err(error) = authorized {
+            admission.journal.confirmed_quiet().await?;
             return Err(error);
         }
         permit.begin()?;
         observation.admitted();
-        Ok(SourceOperation { journal, permit, observation, native_started: false })
+        Ok(SourceOperation { permit, admission, observation, native_started: false })
     }
 }
 
@@ -208,8 +295,7 @@ impl<'a> SourceOperation<'a> {
             Err(error) => self.finish(Err(error), SourceShutdown::Quiescent).await,
         }
     }
-}
-impl SourceOperation<'_> {
+
     pub(crate) fn observation(&self) -> &ProviderOperationObservation {
         &self.observation
     }
@@ -242,7 +328,7 @@ impl SourceOperation<'_> {
         if shutdown == SourceShutdown::Unconfirmed {
             return (shutdown, Err(CollectionStop::CancellationUnconfirmed.error()));
         }
-        (shutdown, self.journal.confirmed_quiet().await)
+        (shutdown, self.admission.journal.confirmed_quiet().await)
     }
 }
 

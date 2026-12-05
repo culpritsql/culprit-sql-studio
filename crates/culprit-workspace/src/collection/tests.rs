@@ -177,7 +177,6 @@ fn fixture_collection_route(workspace: &Workspace) -> crate::connection::SavedRo
 
 fn assert_no_workspace_work(workspace: &Workspace, directory: &Path) {
     assert!(!workspace.collection_admission_path().exists(), "native admission must not begin");
-    assert!(!workspace.source_gate.is_closed(), "refusing a focus must not fence unrelated future work");
     assert!(!directory.exists(), "route and trust validation must not create output artifacts");
 }
 
@@ -213,7 +212,6 @@ async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before
             "{changed}: {error:?}"
         );
         assert!(!workspace.collection_admission_path().exists());
-        assert!(!workspace.source_gate.is_closed());
         assert_eq!(outbox.status(10, None).await.unwrap().captures, 1, "{changed} must not reserve a capture");
         assert_eq!(native_calls.load(Ordering::SeqCst), 2);
     }

@@ -33,13 +33,13 @@ impl Workspace {
             .ok_or_else(invalid)?;
         let issuer = registration.native_issuer().ok_or_else(invalid)?;
         request.budget = request.budget.intersection(&recipe.budget);
-        let admission = SourceAdmission::acquire(self.collection_admission_path()).await?;
+        let admission = connections.acquire_saved_source(&route, false).await?;
         // The existing AuthenticatedSource records the actual allocated identity when native work starts.
         // Outbox supplies that identity; no request/capture is manufactured by an imported approval.
-        let selected = LiveIssuer { workspace: self, name, admission: &admission, registration, issuer, route };
+        let selected = LiveIssuer { workspace: self, admission: &admission.journal, registration, issuer, route };
         let result = outbox
             .qualify_native(
-                &self.source_gate,
+                &admission.gate,
                 &selected,
                 NativeQualificationRequest {
                     connection: name,
@@ -187,7 +187,6 @@ impl Workspace {
 /// The capture owner supplies the exact allocation; the original authenticated source owns native execution.
 struct LiveIssuer<'a> {
     workspace: &'a Workspace,
-    name: &'a str,
     admission: &'a SourceAdmission,
     registration: ProviderRegistration,
     issuer: RecipeQualificationIssuer,
@@ -200,11 +199,10 @@ impl NativeQualificationSource for LiveIssuer<'_> {
     ) -> Box<dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> + 'a> {
         Box::new(AuthenticatedSource {
             workspace: self.workspace,
-            name: self.name,
             admission: self.admission,
             observation_id: &capture.observation_id,
-            selection: SourceSelection::Qualification { route: &self.route, registration: &self.registration },
-            configured_route: None,
+            selection: SourceSelection::Qualification { registration: &self.registration },
+            route: &self.route,
         })
     }
     fn saved_route(&self) -> Option<culprit_collector_host::outbox::CaptureRoute<'_>> {

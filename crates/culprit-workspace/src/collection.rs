@@ -6,7 +6,7 @@ mod qualification;
 pub use overhead::inspect_source_overhead;
 #[cfg(test)]
 mod tests;
-use crate::Workspace;
+use crate::{Workspace, connection::SavedRoute, source_operation::RouteAdmission};
 use culprit_admission::SourceAdmission;
 use culprit_collector_host::capture;
 use culprit_collector_host::capture::SourceFactory;
@@ -25,15 +25,14 @@ use std::path::Path;
 
 struct AuthenticatedSource<'a> {
     workspace: &'a Workspace,
-    name: &'a str,
     admission: &'a SourceAdmission,
     observation_id: &'a str,
     selection: SourceSelection<'a>,
-    configured_route: Option<&'a crate::connection::SavedRoute>,
+    route: &'a SavedRoute,
 }
 enum SourceSelection<'a> {
     Ordinary { admitted: Option<&'a FleetSourceAdmission> },
-    Qualification { route: &'a crate::connection::SavedRoute, registration: &'a crate::ProviderRegistration },
+    Qualification { registration: &'a crate::ProviderRegistration },
 }
 impl SourceSelection<'_> {
     fn admission(&self) -> Option<&FleetSourceAdmission> {
@@ -58,10 +57,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
         self.selection.admission().and_then(|admitted| admitted.investigation.as_ref())
     }
     fn authorize_observation(&self) -> Result<()> {
-        if let Some(route) = self.configured_route {
-            self.workspace.connection_service().require_current_route(route)?;
-        }
-        Ok(())
+        self.workspace.connection_service().require_current_route(self.route)
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
@@ -69,35 +65,27 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
         if let Some(admitted) = admitted {
             admitted.window.check_start()?;
         }
+        let route = self.route;
+        let connections = self.workspace.connection_service();
+        connections.require_current_route(route)?;
         self.admission
             .started(
                 self.observation_id.to_owned(),
-                culprit_core::telemetry::SourceAdmissionRoute::SavedConnection { name: self.name.to_owned() },
+                culprit_core::telemetry::SourceAdmissionRoute::SavedConnection { name: route.name.clone() },
             )
             .await?;
-        let connections = self.workspace.connection_service();
-        if let Some(route) = self.configured_route {
-            connections.require_current_route(route)?;
-        }
+        connections.require_current_route(route)?;
         let profile_registration = admitted
             .and_then(|value| value.profile.as_ref())
-            .map(|profile| connections.profile_registration_in(self.name, request, profile, self.workspace.roster()))
+            .map(|profile| connections.profile_registration_in(&route.name, request, profile, self.workspace.roster()))
             .transpose()?;
         let builtin = if let Some(intent) = admitted.and_then(|admitted| admitted.investigation.as_ref()) {
             if let RecipeExecutionAdmission::BuiltinSafety { policy, scope, .. } = &intent.qualification {
                 if !DiagnosticInvestigationLineage::from_intent(intent)?.matches_request(request) {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                let captured;
-                let route = match self.configured_route {
-                    Some(route) => route,
-                    None => {
-                        captured = connections.saved_route(self.name)?;
-                        &captured
-                    }
-                };
                 if !connections
-                    .connection_registration_at_in(self.name, &route.stored, Some(self.workspace.roster()))?
+                    .connection_registration_at_in(&route.name, &route.stored, Some(self.workspace.roster()))?
                     .verify_builtin_safety(policy)?
                 {
                     return Err(CollectionStop::SourceChanged.error());
@@ -116,37 +104,26 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
             None
         };
         let provider = match &self.selection {
-            SourceSelection::Qualification { route, registration } => {
+            SourceSelection::Qualification { registration } => {
                 return connections
                     .qualification_source_at_route(route, registration, request, self.workspace.roster())
                     .await;
             }
             SourceSelection::Ordinary { admitted: Some(admitted) } => {
-                if let Some(route) = self.configured_route {
-                    connections.provider_admitted_on(route, admitted, self.workspace.roster()).await?
-                } else {
-                    connections.provider_admitted_in(self.name, admitted, self.workspace.roster()).await?
-                }
+                connections.provider_admitted_on(route, admitted, self.workspace.roster()).await?
             }
             SourceSelection::Ordinary { admitted: None } => {
-                let provider = if let Some(route) = self.configured_route {
-                    connections.provider_at_route_in(route, self.workspace.roster()).await?
-                } else {
-                    connections.provider_in(self.name, self.workspace.roster()).await?
-                };
-                std::sync::Arc::from(provider)
+                std::sync::Arc::from(connections.provider_at_route_in(route, self.workspace.roster()).await?)
             }
         };
         if let Some(admitted) = admitted {
             admitted.window.check_start()?;
         }
-        if let Some(route) = self.configured_route {
-            connections.require_current_route(route)?;
-        }
+        connections.require_current_route(route)?;
         if let (Some(registration), Some(profile)) =
             (profile_registration, admitted.and_then(|value| value.profile.as_ref()))
         {
-            let bound = connections.bound_profile_in(self.name, request, profile, self.workspace.roster())?;
+            let bound = connections.bound_profile_in(&route.name, request, profile, self.workspace.roster())?;
             registration.profile_source(provider.as_ref(), request, &bound)
         } else if let Some(profile) = builtin {
             provider.telemetry()?.telemetry_source_for_safety(request, &profile)
@@ -228,11 +205,11 @@ impl Workspace {
         });
         observed.finish(result).await
     }
-    async fn settle_collection(&self, admission: &SourceAdmission) -> Result<()> {
+    async fn settle_collection(&self, admission: &RouteAdmission<'_>) -> Result<()> {
         // Returning with admission open means the controller either never started native work or confirmed closure.
         // Dropped callers and uncertain native shutdown poison this same controller semaphore and retain disk debt.
-        if !self.source_gate.is_closed() {
-            admission.confirmed_quiet().await?;
+        if !admission.gate.is_closed() {
+            admission.journal.confirmed_quiet().await?;
         }
         Ok(())
     }
@@ -251,19 +228,19 @@ impl Workspace {
             // Retained parents require the outbox/recovery owner before route lookup or native admission.
             return Err(CollectionStop::InvalidPage.error());
         }
-        self.connection(name)?;
-        let admission = SourceAdmission::acquire(self.collection_admission_path()).await?;
+        let connections = self.connection_service();
+        let route = connections.saved_route(name)?.for_collection();
+        let admission = connections.acquire_saved_source(&route, false).await?;
         let identity = culprit_admission::observation_identity()?;
         let source = AuthenticatedSource {
             workspace: self,
-            name,
-            admission: &admission,
+            admission: &admission.journal,
             observation_id: &identity.observation_id,
             selection: SourceSelection::Ordinary { admitted: None },
-            configured_route: None,
+            route: &route,
         };
         let result =
-            capture::collect(&self.source_gate, &source, request, output, identity.clone(), cancellation, None).await;
+            capture::collect(&admission.gate, &source, request, output, identity.clone(), cancellation, None).await;
         self.settle_collection(&admission).await?;
         result
     }
@@ -348,8 +325,9 @@ impl Workspace {
                     return Err(CollectionStop::InvalidPage.error());
                 }
             }
-            let admission = SourceAdmission::acquire(self.collection_admission_path()).await?;
-            self.connection_service().require_current_route(&route)?;
+            let connections = self.connection_service();
+            let admission = connections.acquire_saved_source(&route, admitted.is_some()).await?;
+            connections.require_current_route(&route)?;
             let observe_connection = admitted.is_some_and(|admission| admission.investigation.is_none())
                 && !request.collection().is_local_output()
                 && !request.selection.requires_authenticated_parent();
@@ -369,15 +347,14 @@ impl Workspace {
             attempt = Some(DiagnosticAttemptReceipt { capture: identity.clone(), manifest_sha256: None });
             let source = AuthenticatedSource {
                 workspace: self,
-                name,
-                admission: &admission,
+                admission: &admission.journal,
                 observation_id: &identity.observation_id,
                 selection: SourceSelection::Ordinary { admitted },
-                configured_route: Some(&route),
+                route: &route,
             };
             let capture_started = std::time::Instant::now();
             let result = capture::collect_diagnosed(
-                &self.source_gate,
+                &admission.gate,
                 &source,
                 request,
                 &directory,
@@ -389,7 +366,7 @@ impl Workspace {
             // Observe settlement while this same durable source owner is still held. A new workspace's open gate
             // cannot prove an older journal debt quiet, and another operation cannot race this receipt.
             source_work =
-                if self.source_gate.is_closed() { SourceWorkState::Unconfirmed } else { SourceWorkState::Quiescent };
+                if admission.gate.is_closed() { SourceWorkState::Unconfirmed } else { SourceWorkState::Quiescent };
             let settlement = self.settle_collection(&admission).await;
             let outcome = match &result {
                 Ok(_) => culprit_core::telemetry::CollectorCaptureOutcome::Returned,

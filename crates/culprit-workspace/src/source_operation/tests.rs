@@ -232,7 +232,8 @@ async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_
     ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let token = ws.prepare_run_approval("pilot", &[sql.into()]).unwrap().unwrap();
-    let permit = ws.source_gate.acquire().await.unwrap();
+    let gate = ws.source_gate_for("pilot");
+    let permit = gate.acquire().await.unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
     BEFORE_SOURCE_GATE.set(Some(entered.clone()));
     let mut run = Box::pin(tokio::time::timeout(
@@ -498,7 +499,8 @@ async fn replacing_a_development_alias_while_waiting_to_write_refuses_the_change
     let workspace = configured(home.path(), &state);
     workspace.store.update("pilot", |row| row.environment = culprit_core::Environment::Development).unwrap();
     let original = workspace.store.get("pilot").unwrap();
-    let occupied = workspace.source_gate.acquire().await.unwrap();
+    let gate = workspace.source_gate_for("pilot");
+    let occupied = gate.acquire().await.unwrap();
     let write = workspace.run("pilot", "DELETE FROM orders", 1, false);
     tokio::pin!(write);
     poll_fn(|cx| match write.as_mut().poll(cx) {
@@ -569,7 +571,8 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
             stored.host = "fixture.postgres.database.azure.com".into();
         })
         .unwrap();
-    let mut occupied = workspace.source_gate.acquire().await.unwrap();
+    let gate = workspace.source_gate_for("pilot");
+    let mut occupied = gate.acquire().await.unwrap();
     occupied.begin().unwrap();
     let admitted = culprit_collector_host::fleet::FleetSourceAdmission {
         window: culprit_collector_host::capture::CollectionAdmissionWindow::new(
@@ -586,20 +589,22 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     assert!(tokio::time::Instant::now() >= admitted.window.start_before());
     assert_eq!(authentication.0.load(Ordering::SeqCst), 0);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert!(
-        !workspace.source_gate.is_closed(),
-        "timing out a ready permit waiter cannot settle or fence its current owner"
-    );
+    assert!(!gate.is_closed(), "timing out a ready permit waiter cannot settle or fence its current owner");
     assert!(
         !workspace.collection_admission_status().await.unwrap().source_quiescence_required,
         "the waiter did not start native admission"
     );
     occupied.settle(SourceShutdown::Quiescent).unwrap();
     drop(occupied);
-    drop(workspace.source_gate.acquire().await.unwrap());
+    drop(gate.acquire().await.unwrap());
 
     // A separate persisted debt is refused, never cleared by a new admitted operation's setup failure.
-    let journal = SourceAdmission::acquire(workspace.collection_admission_path()).await.unwrap();
+    let journal = SourceAdmission::acquire(
+        workspace.collection_admission_path(),
+        SourceAdmissionScope::saved(&workspace.store.get("pilot").unwrap().id),
+    )
+    .await
+    .unwrap();
     let original = culprit_admission::observation_identity().unwrap();
     journal
         .started(
@@ -620,7 +625,8 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
         profile: None,
     };
     let error = workspace.discover_intervals_admitted("pilot", &discovery_request(), &fresh).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+    assert_eq!(error.message, CollectionStop::CancellationUnconfirmed.error().message);
     let debt = workspace.collection_admission_status().await.unwrap();
     assert!(debt.source_quiescence_required);
     assert_eq!(debt.observation_id.as_deref(), Some(original.observation_id.as_str()));
@@ -713,6 +719,7 @@ async fn retiring_a_scan_future_retains_native_debt_and_blocks_a_replacement_fac
     let state = Arc::new(State::default());
     state.stop_snapshot.store(true, Ordering::Relaxed);
     let ws = Arc::new(configured(home.path(), &state));
+    let gate = ws.source_gate_for("pilot");
     let task_ws = ws.clone();
     let task = tokio::spawn(async move {
         crate::tests::observe_provider(&task_ws, culprit_core::ProviderReadKind::Scan, async |operation| {
@@ -723,7 +730,7 @@ async fn retiring_a_scan_future_retains_native_debt_and_blocks_a_replacement_fac
     tokio::time::timeout(std::time::Duration::from_secs(2), state.entered.notified()).await.unwrap();
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
-    assert!(ws.source_gate.is_closed());
+    assert!(gate.is_closed());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(
         crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| ws
@@ -736,7 +743,7 @@ async fn retiring_a_scan_future_retains_native_debt_and_blocks_a_replacement_fac
     let pending = ws.collection_admission_status().await.unwrap();
     let id = pending.observation_id.unwrap();
     assert!(ws.acknowledge_collection_quiescence("wrong").await.is_err());
-    assert!(ws.source_gate.is_closed());
+    assert!(gate.is_closed());
     state.stop_snapshot.store(false, Ordering::Relaxed);
     ws.acknowledge_collection_quiescence(&id).await.unwrap();
     let report = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
@@ -753,6 +760,7 @@ async fn a_failed_optional_read_keeps_the_rest_of_the_report_and_leaves_scanning
     let state = Arc::new(State::default());
     state.changes_denied.store(true, Ordering::Relaxed);
     let ws = configured(home.path(), &state);
+    let gate = ws.source_gate_for("pilot");
     let report = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("pilot", &SnapshotOptions::default(), operation).await
     })
@@ -762,7 +770,7 @@ async fn a_failed_optional_read_keeps_the_rest_of_the_report_and_leaves_scanning
     assert!(!report.findings.is_empty());
     assert_eq!(ws.latest_report("pilot", None).unwrap().unwrap().snapshot.id, report.snapshot.id);
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
-    assert!(!ws.source_gate.is_closed());
+    assert!(!gate.is_closed());
 }
 
 #[tokio::test]
@@ -786,13 +794,14 @@ async fn a_confirmed_scan_releases_admission_before_offline_report_work() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
+    let gate = ws.source_gate_for("pilot");
     let result = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("pilot", &SnapshotOptions::default(), operation).await
     })
     .await
     .unwrap();
     assert!(!result.snapshot.tables.is_empty());
-    assert!(!ws.source_gate.is_closed());
+    assert!(!gate.is_closed());
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
     crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("pilot", &SnapshotOptions::default(), operation).await
@@ -911,7 +920,7 @@ async fn an_untyped_observation_timeout_cannot_clear_native_ownership() {
 }
 
 #[tokio::test]
-async fn all_normal_probe_route_kinds_use_the_same_original_journal_and_gate() {
+async fn admission_preserves_the_original_route_of_each_probe_kind() {
     use culprit_core::{
         ProviderReadKind, ProviderReadObservation,
         telemetry::{ConnectionTestKind, SourceAdmissionRoute},
@@ -928,11 +937,16 @@ async fn all_normal_probe_route_kinds_use_the_same_original_journal_and_gate() {
             2 => SourceAdmissionRoute::SavedConnectionTest { name: "pilot".into(), test: ConnectionTestKind::Settings },
             _ => SourceAdmissionRoute::SavedConnectionTest { name: "pilot".into(), test: ConnectionTestKind::Ssh },
         };
-        let operation = ws
-            .connection_service()
-            .source_operation_at(association.clone(), None, owner.operation().unwrap())
-            .await
-            .unwrap();
+        let connections = ws.connection_service();
+        let saved = connections.saved_route("pilot").unwrap();
+        let route = match &association {
+            SourceAdmissionRoute::SavedConnection { .. } => OperationRoute::Saved(&saved, None),
+            SourceAdmissionRoute::SavedConnectionTest { test, .. } => OperationRoute::Saved(&saved, Some(*test)),
+            SourceAdmissionRoute::UnsavedConnectionTest { invocation_id } => {
+                OperationRoute::Draft { invocation_id: invocation_id.clone() }
+            }
+        };
+        let operation = connections.begin_source_operation(&route, None, owner.operation().unwrap()).await.unwrap();
         let started = ws.collection_admission_status().await.unwrap();
         assert_eq!(started.route, Some(association.clone()));
         assert_eq!(started.observation_id, Some(id));
@@ -950,29 +964,24 @@ async fn all_normal_probe_route_kinds_use_the_same_original_journal_and_gate() {
 }
 #[tokio::test]
 async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_snapshot() {
-    use culprit_core::{ProviderReadKind, ProviderReadObservation, telemetry::SourceAdmissionRoute};
+    use culprit_core::{ProviderReadKind, ProviderReadObservation};
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
+    let gate = ws.source_gate_for("pilot");
     let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
     let context = owner.context();
-    let mut operation = ws
-        .connection_service()
-        .source_operation_at(
-            SourceAdmissionRoute::SavedConnection { name: "pilot".into() },
-            None,
-            owner.operation().unwrap(),
-        )
-        .await
-        .unwrap();
+    let connections = ws.connection_service();
+    let saved = connections.saved_route("pilot").unwrap();
+    let mut operation = connections.source_operation_on(&saved, owner.operation().unwrap()).await.unwrap();
     operation.native_started();
     let reader = context.reader(engine_ids::POSTGRES);
     reader.finish(SourceShutdown::Quiescent);
     drop(operation);
     let attempt = owner.finish::<()>(Err(CollectionStop::Cancelled.error()));
     assert_eq!(attempt.acquisition().unwrap().native_disposition, culprit_core::ProviderReadDisposition::Unconfirmed);
-    assert!(ws.source_gate.is_closed());
+    assert!(gate.is_closed());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(
         CollectionStop::from_error(&attempt.into_result().unwrap_err()),
@@ -981,21 +990,16 @@ async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_s
 }
 #[tokio::test]
 async fn normal_probe_retains_original_failure_when_the_real_owner_refuses_shutdown() {
-    use culprit_core::{ProviderReadKind, ProviderReadObservation, telemetry::SourceAdmissionRoute};
+    use culprit_core::{ProviderReadKind, ProviderReadObservation};
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
+    let gate = ws.source_gate_for("pilot");
     let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
-    let mut operation = ws
-        .connection_service()
-        .source_operation_at(
-            SourceAdmissionRoute::SavedConnection { name: "pilot".into() },
-            None,
-            owner.operation().unwrap(),
-        )
-        .await
-        .unwrap();
+    let connections = ws.connection_service();
+    let saved = connections.saved_route("pilot").unwrap();
+    let mut operation = connections.source_operation_on(&saved, owner.operation().unwrap()).await.unwrap();
     operation.native_started();
     let original = CollectionStop::ByteLimit.error().with_hint("private original error hint");
     let expected = serde_json::to_value(&original).unwrap();
@@ -1009,28 +1013,23 @@ async fn normal_probe_retains_original_failure_when_the_real_owner_refuses_shutd
         attempt.acquisition().unwrap().finalization_failure.as_ref().unwrap().stop,
         Some(CollectionStop::CancellationUnconfirmed)
     );
-    assert!(ws.source_gate.is_closed());
+    assert!(gate.is_closed());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 #[tokio::test]
 async fn successful_native_probe_value_is_retained_when_durable_finalization_fails() {
-    use culprit_core::{ProviderReadKind, ProviderReadObservation, telemetry::SourceAdmissionRoute};
+    use culprit_core::{ProviderReadKind, ProviderReadObservation};
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
+    let gate = ws.source_gate_for("pilot");
     let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
-    let mut operation = ws
-        .connection_service()
-        .source_operation_at(
-            SourceAdmissionRoute::SavedConnection { name: "pilot".into() },
-            None,
-            owner.operation().unwrap(),
-        )
-        .await
-        .unwrap();
+    let connections = ws.connection_service();
+    let saved = connections.saved_route("pilot").unwrap();
+    let mut operation = connections.source_operation_on(&saved, owner.operation().unwrap()).await.unwrap();
     operation.native_started();
-    std::fs::create_dir(ws.collection_admission_path().join(".state.json.new")).unwrap();
+    std::fs::create_dir(ws.route_admission_path("pilot").join(".state.json.new")).unwrap();
     let attempt = owner.finish_call(Ok(operation.finish_call(Ok(42), SourceShutdown::Quiescent).await));
     assert_eq!(attempt.original().expect("materialized original result").as_ref().unwrap(), &42);
     assert_eq!(attempt.acquisition().unwrap().native_disposition, culprit_core::ProviderReadDisposition::Quiescent);
@@ -1039,7 +1038,7 @@ async fn successful_native_probe_value_is_retained_when_durable_finalization_fai
         attempt.acquisition().unwrap().finalization_failure.as_ref().unwrap().stop,
         Some(CollectionStop::StorageFailed)
     );
-    assert!(!ws.source_gate.is_closed());
+    assert!(!gate.is_closed());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(CollectionStop::from_error(&attempt.into_result().unwrap_err()), CollectionStop::StorageFailed);
 }
@@ -1053,7 +1052,8 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    let permit = ws.source_gate.acquire().await.unwrap();
+    let gate = ws.source_gate_for("pilot");
+    let permit = gate.acquire().await.unwrap();
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
     let options = SnapshotOptions::default();
     let scan = ws.scan("pilot", &options, observation.operation().unwrap());
@@ -1084,7 +1084,8 @@ async fn a_queued_saved_read_cannot_open_an_alias_replacement() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    let permit = ws.source_gate.acquire().await.unwrap();
+    let gate = ws.source_gate_for("pilot");
+    let permit = gate.acquire().await.unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
     BEFORE_SOURCE_GATE.set(Some(entered.clone()));
     let connections = ws.connection_service();
@@ -1111,7 +1112,8 @@ async fn a_scoped_scan_held_at_the_source_gate_cannot_start_after_revocation() {
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
     let read = ws.agent_read("pilot").unwrap();
-    let permit = ws.source_gate.acquire().await.unwrap();
+    let gate = ws.source_gate_for("pilot");
+    let permit = gate.acquire().await.unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
     BEFORE_SOURCE_GATE.set(Some(entered.clone()));
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
@@ -1367,7 +1369,8 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
         let log = home.path().join("orders.jsonl");
         std::fs::write(&log, br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
         let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
-        let permit = ws.source_gate.acquire().await.unwrap();
+        let gate = ws.source_gate_for("orders");
+        let permit = gate.acquire().await.unwrap();
         let options = SnapshotOptions::default();
         let scan = ws.scan_on(&route, &options, observation.operation().unwrap());
         tokio::pin!(scan);
@@ -1804,4 +1807,164 @@ fn report_structure_is_identical_before_roster_admission() {
             assert_eq!(crate::agent::REPORT_SELECTIONS.get(), 0);
         }
     }
+}
+
+#[tokio::test]
+async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_route() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    state.stop_snapshot.store(true, Ordering::SeqCst);
+    *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
+    let ws = Arc::new(configured(home.path(), &state));
+    ws.add_connection(NewConnection {
+        name: "other".into(),
+        input: "postgres://reader@other.example.test/shop".into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let original = ws.store.get("pilot").unwrap();
+    let scanning = ws.clone();
+    let task = tokio::spawn(async move {
+        crate::tests::observe_provider(&scanning, culprit_core::ProviderReadKind::Scan, async |operation| {
+            scanning.scan("pilot", &SnapshotOptions::default(), operation).await
+        })
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(60), state.entered.notified()).await.unwrap();
+
+    let peer = workspace(home.path(), &state);
+    let busy = peer.wait_sample("pilot", 1).await.unwrap_err();
+    assert_eq!(busy.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
+    let busy_preview = peer
+        .preview_table(
+            "pilot",
+            &culprit_core::TablePreviewOptions {
+                schema: "public".into(),
+                table: "orders".into(),
+                filter: None,
+                order: None,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(busy_preview.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
+    assert_eq!(peer.wait_sample("other", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    let observation = ws.collection_admission_status().await.unwrap().observation_id.unwrap();
+    assert!(peer.acknowledge_collection_quiescence(&observation).await.is_err());
+    assert_eq!(state.factories.load(Ordering::SeqCst), 2);
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+
+    ws.set_environment("pilot", culprit_core::Environment::Staging).unwrap();
+    let edited = ws.wait_sample("pilot", 1).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&edited), CollectionStop::CancellationUnconfirmed);
+    ws.rename_connection("pilot", "moved").unwrap();
+    assert_eq!(ws.store.get("moved").unwrap().id, original.id);
+    add_pilot(&ws);
+    assert_ne!(ws.store.get("pilot").unwrap().id, original.id);
+    drop(ws);
+    drop(peer);
+    let restarted = workspace(home.path(), &state);
+    let fenced = restarted.wait_sample("moved", 1).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&fenced), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(restarted.wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    let pending = restarted.collection_admission_status().await.unwrap();
+    assert_eq!(pending.observation_id.as_deref(), Some(observation.as_str()));
+    assert_eq!(pending.route.as_ref().and_then(SourceAdmissionRoute::saved_connection), Some("pilot"));
+    restarted.acknowledge_collection_quiescence(&observation).await.unwrap();
+    assert_eq!(restarted.wait_sample("moved", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert!(!restarted.collection_admission_status().await.unwrap().source_quiescence_required);
+}
+
+#[tokio::test]
+async fn a_fenced_saved_route_cannot_run_scheduled_discovery_but_another_route_can() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    ws.add_connection(NewConnection {
+        name: "other".into(),
+        input: "postgres://reader@other.example.test/shop".into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let connections = ws.connection_service();
+    let route = connections.saved_route("pilot").unwrap();
+    let operation = connections.source_operation_on(&route, ProviderOperationObservation::unobserved()).await.unwrap();
+    drop(operation);
+
+    let admission = |name| culprit_collector_host::fleet::FleetSourceAdmission {
+        window: culprit_collector_host::capture::CollectionAdmissionWindow::new(
+            tokio::time::Instant::now(),
+            &Default::default(),
+        )
+        .unwrap(),
+        route_revision: Some(connections.route_revision(name).unwrap()),
+        investigation: None,
+        profile: None,
+    };
+    let blocked = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission("pilot")).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&blocked), CollectionStop::SourceUnavailable);
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+    let other = ws.discover_intervals_admitted("other", &discovery_request(), &admission("other")).await.unwrap();
+    assert_eq!(other.intervals.len(), 1);
+    assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
+}
+
+#[tokio::test]
+async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
+    let ws = configured(home.path(), &state);
+    let owner = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    let observation = owner.operation().unwrap();
+    let invocation_id = observation.observation_id().unwrap();
+    let operation = ws
+        .connection_service()
+        .begin_source_operation(&OperationRoute::Draft { invocation_id }, None, observation)
+        .await
+        .unwrap();
+    drop(operation);
+    let next = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    let draft = NewConnection {
+        name: "draft".into(),
+        input: "postgres://reader@draft.example.test/shop".into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    };
+    let error = ws.test_connection_in(&draft, next.operation().unwrap()).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+    assert_eq!(ws.wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+}
+
+#[tokio::test]
+async fn a_peer_acknowledgement_cannot_reuse_a_cached_provider_with_uncertain_shutdown() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let admission = || culprit_collector_host::fleet::FleetSourceAdmission {
+        window: culprit_collector_host::capture::CollectionAdmissionWindow::new(
+            tokio::time::Instant::now(),
+            &Default::default(),
+        )
+        .unwrap(),
+        route_revision: Some(ws.connection_service().route_revision("pilot").unwrap()),
+        investigation: None,
+        profile: None,
+    };
+    ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap();
+    state.uncertain.store(true, Ordering::SeqCst);
+    let error = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(state.factories.load(Ordering::SeqCst), 1, "quiet work reused its cached provider");
+    let id = ws.collection_admission_status().await.unwrap().observation_id.unwrap();
+    let peer = workspace(home.path(), &state);
+    peer.acknowledge_collection_quiescence(&id).await.unwrap();
+    state.uncertain.store(false, Ordering::SeqCst);
+    ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap();
+    assert_eq!(state.factories.load(Ordering::SeqCst), 2, "uncertain work must retire its cached provider");
 }

@@ -67,6 +67,20 @@ impl Provider for Probe {
     }
 }
 
+async fn probe_draft(workspace: &Workspace, draft: &NewConnection) -> Result<ServerInfo> {
+    crate::observed::run(workspace, culprit_core::ProviderReadKind::Probe, async |operation| {
+        workspace.test_connection_in(draft, operation).await
+    })
+    .await
+}
+
+async fn probe_saved(workspace: &Workspace, name: &str) -> Result<ServerInfo> {
+    crate::observed::run(workspace, culprit_core::ProviderReadKind::Probe, async |operation| {
+        workspace.probe_in(name, operation).await
+    })
+    .await
+}
+
 #[test]
 fn structured_security_replaces_raw_options_before_validation() {
     let home = tempfile::tempdir().unwrap();
@@ -461,9 +475,9 @@ async fn postgres_family_system_ca_refuses_weak_settings_and_raw_routes() {
         let error = ws.set_connection_settings_in("legacy", &settings).unwrap_err();
         assert_unsupported_certificates(error);
 
-        let error = ws.provider_for(&legacy()).await.err().expect("raw input must fail before opening a provider");
+        let error = probe_draft(&ws, &legacy()).await.err().expect("raw input must fail before opening a provider");
         assert_unsupported_certificates(error);
-        let error = ws.provider_in("legacy").await.err().expect("the stored row must fail before opening a provider");
+        let error = probe_saved(&ws, "legacy").await.err().expect("the stored row must fail before opening a provider");
         assert_unsupported_certificates(error);
         assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
     }
@@ -492,9 +506,9 @@ async fn sql_server_ca_and_trust_override_are_refused_in_settings_and_at_open() 
         }),
     };
     assert_unsupported_certificates(ws.set_connection_settings_in("legacy", &settings).unwrap_err());
-    let error = ws.provider_for(&legacy()).await.err().expect("raw input must fail before opening a provider");
+    let error = probe_draft(&ws, &legacy()).await.err().expect("raw input must fail before opening a provider");
     assert_unsupported_certificates(error);
-    let error = ws.provider_in("legacy").await.err().expect("the stored row must fail before opening a provider");
+    let error = probe_saved(&ws, "legacy").await.err().expect("the stored row must fail before opening a provider");
     assert_unsupported_certificates(error);
     assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
 }
@@ -645,13 +659,32 @@ async fn stored_sql_server_strict_with_trust_override_fails_at_connector() {
     let opened = culprit_mssql_provider::MssqlProvider::new(&persisted.spec());
     let error = opened.err().expect("native provider accepted a legacy Strict route with certificate bypass");
     assert_unsupported_certificates(error);
-    assert_unsupported_certificates(ws.provider_in("legacy").await.err().unwrap());
+    assert_unsupported_certificates(probe_saved(&ws, "legacy").await.err().unwrap());
 }
 
 #[tokio::test]
 async fn supported_raw_tls_options_parse_save_and_reach_the_connector() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
+    let mut ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
+    for id in [engine_ids::POSTGRES, engine_ids::MSSQL] {
+        ws = ws.with_provider(
+            id,
+            culprit_workspace::ProviderRegistration::new(
+                Arc::new(|spec, _| {
+                    // Validate the real connector's configuration before returning a local probe result.
+                    let connector = culprit_workspace::registry::provider(spec)?;
+                    Ok(Box::new(Probe {
+                        engine: connector.engine().id(),
+                        started: None,
+                        released: Arc::new(AtomicUsize::new(0)),
+                    }))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
+    }
     let ca = concat!(env!("CARGO_MANIFEST_DIR"), "/../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
     for (name, input, mode, trust_override, ca) in [
         (
@@ -675,10 +708,10 @@ async fn supported_raw_tls_options_parse_save_and_reach_the_connector() {
         assert_eq!(parsed.settings.trust_server_certificate, trust_override);
         assert_eq!(parsed.settings.ca_certificate.as_deref(), ca);
         let new = NewConnection { name: name.into(), input: input.as_str().into(), ..Default::default() };
-        assert!(ws.provider_for(&new).await.is_ok(), "{name}");
+        assert!(probe_draft(&ws, &new).await.is_ok(), "{name}");
         let saved = ws.add_connection_in(new).unwrap().security.unwrap();
         assert_eq!(saved, parsed);
-        assert!(ws.provider_in(name).await.is_ok(), "{name}");
+        assert!(probe_saved(&ws, name).await.is_ok(), "{name}");
     }
 }
 
@@ -724,7 +757,7 @@ async fn legacy_sql_server_tls_spellings_parse_test_save_and_reopen_with_the_ove
         assert_eq!(saved.unwrap().security.unwrap(), policy);
         let stored = Store::new(ws.paths()).get(spelling).unwrap();
         assert_eq!(stored.options.get("encrypt").map(String::as_str), Some(spelling));
-        assert!(ws.provider_in(spelling).await.is_ok());
+        assert!(probe_saved(&ws, spelling).await.is_ok());
     }
 }
 
@@ -902,7 +935,7 @@ async fn unlisted_mode_in_a_legacy_sql_server_row_is_refused_at_open_and_setting
         "encrypt",
         "false, true, strict",
     );
-    assert_unknown_raw_tls(ws.provider_in("legacy").await.err().unwrap(), "encrypt", "false, true, strict");
+    assert_unknown_raw_tls(probe_saved(&ws, "legacy").await.err().unwrap(), "encrypt", "false, true, strict");
     assert_eq!(std::fs::read(file).unwrap(), before);
 }
 

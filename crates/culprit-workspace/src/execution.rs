@@ -30,7 +30,6 @@ thread_local! {
 pub struct Execution<'a> {
     pub(crate) connections: Connections<'a>,
     pub(crate) reports: Reports<'a>,
-    pub(crate) previews: &'a tokio::sync::Semaphore,
 }
 
 pub(crate) struct QueryPlanSelection {
@@ -78,10 +77,6 @@ impl Execution<'_> {
         name: &str,
         options: &culprit_core::TablePreviewOptions,
     ) -> Result<culprit_core::TablePreview> {
-        let _permit = self.previews.try_acquire().map_err(|_| {
-            Error::new(ErrorCode::QueryFailed, t!("engine.execution.preview_running"))
-                .with_hint(t!("engine.execution.preview_running_hint"))
-        })?;
         let route = self.connections.saved_route(name)?;
         let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
         let sql = culprit_core::sql::table_preview_sql_for_grammar(engine.grammar(), options)?;
@@ -1328,24 +1323,6 @@ fn guard_execution(info: &ConnectionInfo, sql: &str, executes: bool, _confirmed:
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn one_preview_per_workspace_is_enforced_before_opening_another_connection() {
-        let home = std::env::temp_dir().join(format!("culprit-preview-gate-{}", std::process::id()));
-        let ws = crate::Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        let options = culprit_core::TablePreviewOptions {
-            schema: "public".into(),
-            table: "orders".into(),
-            filter: None,
-            order: None,
-            limit: 100,
-        };
-        let permit = ws.previews.try_acquire().unwrap();
-        let error = ws.preview_table("missing", &options).await.unwrap_err();
-        assert_eq!(error.message, "A table preview is already running");
-        drop(permit);
-        assert_eq!(ws.preview_table("missing", &options).await.unwrap_err().code, ErrorCode::NotFound);
-        let _ = std::fs::remove_dir_all(home);
-    }
     use culprit_core::{AuthKind, EngineId, Environment, ServerStatement};
 
     fn info(engine: EngineId, environment: Environment) -> ConnectionInfo {

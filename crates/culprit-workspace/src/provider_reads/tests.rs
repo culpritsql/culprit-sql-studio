@@ -219,7 +219,11 @@ async fn foreign_probe_payload_never_replaces_the_native_finalization_or_escapes
             let mut ws = workspace(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork);
             ws.roster = roster.clone();
             if mode == 7 {
-                *state.fail_finalization.lock().unwrap() = Some(ws.collection_admission_path().join(".state.json.new"));
+                *state.fail_finalization.lock().unwrap() = Some(
+                    culprit_admission::SourceAdmissionScope::unsaved()
+                        .directory(&ws.collection_admission_path())
+                        .join(".state.json.new"),
+                );
             }
             let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
             let operation = owner.operation().unwrap();
@@ -1265,7 +1269,8 @@ async fn successful_scan_acquisition_with_failed_journal_finalization_has_no_ori
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = saved(home.path(), &state);
-    *state.fail_finalization.lock().unwrap() = Some(ws.collection_admission_path().join(".state.json.new"));
+    let gate = ws.source_gate_for("pilot");
+    *state.fail_finalization.lock().unwrap() = Some(ws.route_admission_path("pilot").join(".state.json.new"));
     let owner = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
     let result = ws.scan("pilot", &SnapshotOptions::default(), owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
@@ -1278,7 +1283,7 @@ async fn successful_scan_acquisition_with_failed_journal_finalization_has_no_ori
         attempt.acquisition().unwrap().finalization_failure.as_ref().unwrap().stop,
         Some(CollectionStop::StorageFailed)
     );
-    assert!(!ws.source_gate.is_closed(), "actual native owner is quiet");
+    assert!(!gate.is_closed(), "actual native owner is quiet");
     assert!(
         ws.collection_admission_status().await.unwrap().source_quiescence_required,
         "failed journal confirmation retains durable debt"

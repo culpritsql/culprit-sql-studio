@@ -1915,10 +1915,14 @@ culprit collect service run --config collector.json --source-quiescent
 ```
 
 The flag asserts source quiescence for this activation; a Blob epoch or a missing local volume does not prove it.
-Existing unconfirmed native work in either journal still blocks collection; archive delivery and probes remain alive
-with the source fenced. Finite `--max-work` runs return that error. Do not force-delete an owner, delete its
-journals, or treat an expired storage lease as permission to resume SQL. Follow the explicit admission/outbox
-acknowledgement commands in the [guide](guide.md#collect-native-telemetry-to-files) after verifying native quiescence.
+The workspace's source journal fences the saved connection ID. A rename or settings edit keeps the same fence.
+Other saved routes and draft connection tests have separate admission. An unconfirmed outbox capture still blocks
+activation of that outbox's native epoch, while archive delivery and health probes remain available. Finite
+`--max-work` runs return that outbox error. A workspace route with an existing fence is unavailable to the scheduler
+before source work starts. Do not force-delete an owner, delete its journals, or treat an expired storage lease as
+permission to resume SQL. Admission status shows the oldest pending observation, including a removed connection.
+Each acknowledgement applies to the observation shown. Follow the explicit admission/outbox acknowledgement
+commands in the [guide](guide.md#collect-native-telemetry-to-files) after verifying native quiescence.
 
 To recover and deliver data without source credentials or a source-quiescence assertion, run:
 
