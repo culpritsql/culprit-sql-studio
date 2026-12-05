@@ -16,6 +16,7 @@ import type { Plan } from "../gen/Plan";
 import type { Report } from "../gen/Report";
 import { api, operationError, type ApiError } from "../lib/api";
 import { canOpenQueryInEditor, prepareQueryForEditor } from "../lib/editor-sql";
+import { regressedQueryIds } from "../lib/findings";
 import { count, duration, oneLine, percent, when } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t } from "../lib/i18n";
@@ -136,7 +137,7 @@ export function Queries({ report }: { report: Report }) {
   const current = rows[currentIndex] ?? null;
   const pageStart = Math.floor(currentIndex / PAGE_SIZE) * PAGE_SIZE;
   const pageRows = rows.slice(pageStart, pageStart + PAGE_SIZE);
-  const regressed = useMemo(() => new Set(report.findings.filter((f) => f.check === "regression").flatMap((f) => f.queries.map((r) => r.id))), [report.findings]);
+  const regressed = useMemo(() => regressedQueryIds(report.findings), [report.findings]);
 
   const select = (index: number) => {
     const next = rows[Math.min(rows.length - 1, Math.max(0, index))];

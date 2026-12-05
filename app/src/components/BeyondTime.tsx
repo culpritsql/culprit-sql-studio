@@ -31,6 +31,15 @@ type Row = { key: string; label: string; value: string; note: string; status: St
 
 const RANK: Record<Status, number> = { bad: 0, watch: 1, good: 2, info: 3 };
 
+const COST_FINDINGS: Record<string, (finding: Finding) => boolean> = {
+  unfinished: (finding) => finding.facts?.signal_slot === "failing-query",
+  planning: (finding) => finding.check === "planning-time",
+  jit: (finding) => finding.check === "jit-overhead",
+  lock: (finding) => finding.facts?.refine_role === "lock-time",
+  log: (finding) => finding.facts?.refine_role === "log-volume",
+  result: (finding) => finding.check === "big-result",
+};
+
 function engineName(report: Report): string {
   return serverName(report.snapshot.server.engine, report.snapshot.server.product);
 }
@@ -180,11 +189,10 @@ function costRows(report: Report, q: QueryStat): Row[] {
       takeaway: width ? t("ui.beyond_time.takeaway.result_size", { rows: rowCount(perRun), size: bytes(perRun * width) }) : t("ui.beyond_time.takeaway.result", { rows: rowCount(perRun) }),
     });
   }
-  const checks: Record<string, string[]> = {
-    unfinished: ["failing-query"], planning: ["planning-time"], jit: ["jit-overhead"],
-    lock: ["lock-time"], log: ["log-volume"], result: ["big-result"],
-  };
-  return rows.map((row) => ({ ...row, status: querySignalStatus(report, q, checks[row.key] ?? []) }));
+  return rows.map((row) => {
+    const matches = COST_FINDINGS[row.key];
+    return matches ? { ...row, status: querySignalStatus(report, q, matches) } : row;
+  });
 }
 
 function notKept(report: Report, q: QueryStat): string | null {
@@ -254,7 +262,7 @@ function storageLead(files: FileIo[], engine: Engine, report: Report): { text: s
   const slow = [...files].map((f) => ({ f, s: storageStatus(report, f) })).sort((a, b) => RANK[a.s] - RANK[b.s])[0];
   if (slow && (slow.s === "bad" || slow.s === "watch")) {
     const f = slow.f;
-    const finding = worstFinding(report, (f) => f.check === "slow-storage");
+    const finding = worstFinding(report, (f) => f.facts?.signal_slot === "slow-storage");
     return { text: finding ? t("ui.beyond_time.finding_lead", { title: finding.title }) : t("ui.beyond_time.storage.recorded", { file: fileName(f) }), status: slow.s };
   }
   const reads = storageAverage(files.filter((file) => file.kind === "data" || file.kind === "temp"), false);
@@ -359,7 +367,7 @@ export function Replication({ replicas, report }: { replicas: Replica[]; report:
   if (replicas.length === 0) return report.replication ? <ReplicationEvidence key={report.snapshot.id} report={report.replication} /> : null;
   const worst = [...replicas].sort((a, b) => RANK[replicaStatus(report, a)] - RANK[replicaStatus(report, b)])[0]!;
   const ws = replicaStatus(report, worst);
-  const finding = worstFinding(report, (f) => f.check === "replica-lag");
+  const finding = worstFinding(report, (f) => f.facts?.signal_slot === "replica-lag");
   const lead = finding ? t("ui.beyond_time.finding_lead", { title: finding.title }) : t("ui.beyond_time.replication.recorded");
   return (
     <section className="io-panel">
@@ -424,7 +432,7 @@ const CHURN = ["new-connections", "session-length", "sessions-abandoned", "poole
 export function SignalEvidence({ report, finding, nativeEvidence }: FindingEvidenceProps & { nativeEvidence?: ReactNode }) {
   const { snapshot } = report;
   const p = snapshot.pressure ?? null;
-  switch (finding.check) {
+  switch (finding.facts?.signal_slot) {
     case "slow-storage":
       return p?.files?.length ? (
         <section>

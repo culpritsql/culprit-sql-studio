@@ -1,13 +1,14 @@
-import { test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import demo from "../../../fixtures/pg-demo.report.json";
+import type { Finding } from "../gen/Finding";
 import type { Report } from "../gen/Report";
 import { QueryCostsPanel } from "../components/BeyondTime";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { ENGINES, engineLabel, statementMetrics } from "./engines";
 import { t } from "./i18n";
-import { fromRust } from "../test/fixtures";
+import { fromRust, partial } from "../test/fixtures";
 
 function check(ok: boolean, message: string) {
   if (!ok) throw new Error(message);
@@ -52,6 +53,33 @@ test(`Query cost rendering follows shared statement metrics for all ${profiles.l
     if (product.startsWith("MariaDB")) {
       check(io.includes("MariaDB keeps no planning time or redo bytes"), "MariaDB was described as MySQL");
     }
+  }
+});
+
+test("query cost warnings require a typed finding for the displayed statement", () => {
+  const report = fromRust<Report>(demo);
+  report.snapshot.server.engine = "mssql";
+  const query = report.snapshot.workload!.queries[0]!;
+  query.text = "UPDATE sales.orders SET pending = 0";
+  query.costs = partial<NonNullable<typeof query.costs>>({ failed: 1, log_bytes: 102400 });
+  query.waits = [{ category: "Lock", wait_type: null, mechanism: null, wait_ms: 1000, tasks: null }];
+  const render = () => renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
+  for (const [check, facts] of [
+    ["failing-query", { signal_slot: "failing-query" }],
+    ["lock-time", { refine_role: "lock-time" }],
+    ["log-volume", { refine_role: "log-volume" }],
+  ] as const) {
+    const finding = partial<Finding>({
+      check: "plugin.query-pressure", facts, severity: "high", actionability: "needs-attention", queries: [{ id: query.id }],
+    });
+    report.findings = [finding];
+    expect(render(), check).toContain('class="beyond-lead bad"');
+    finding.queries[0]!.id = "another-query";
+    expect(render(), check).toContain('class="beyond-lead info"');
+    finding.queries[0]!.id = query.id;
+    finding.check = check;
+    delete finding.facts;
+    expect(render(), check).toContain('class="beyond-lead info"');
   }
 });
 

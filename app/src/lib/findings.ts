@@ -1,6 +1,12 @@
 import type { Finding } from "../gen/Finding";
 import { t } from "./i18n";
 
+export function regressedQueryIds(findings: readonly Finding[]): Set<string> {
+  return new Set(findings
+    .filter((finding) => finding.facts?.refine_role === "regression")
+    .flatMap((finding) => finding.queries.map((query) => query.id)));
+}
+
 /** What a person can do with a finding: an inactive one is history, whatever its classification. */
 export function actionability(f: Finding): Finding["actionability"] {
   return f.inactive ? "history" : f.actionability;

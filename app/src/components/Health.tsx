@@ -218,7 +218,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
       {report.snapshot.server?.platform === "azure-sql-database" && !signals.some((s) => s.key === "cpu-use") && (
         <p className="muted">{t("ui.health.cpu_unmeasured")}</p>
       )}
-      {pressure?.oldest_transaction && <OpenTransactionCard txn={pressure.oldest_transaction} status={findingStatus(worstFinding(report, (f) => f.check === "held-cleanup"))} />}
+      {pressure?.oldest_transaction && <OpenTransactionCard txn={pressure.oldest_transaction} status={findingStatus(worstFinding(report, (f) => f.facts?.signal_slot === "held-cleanup"))} />}
       {engine && <StorageLatency files={pressure?.files ?? []} engine={engine} report={report} />}
       <Replication replicas={pressure?.replicas ?? []} report={report} />
       <OperationalHealth report={report} panels={presentation.operational} />

@@ -9,6 +9,15 @@ import { t } from "./i18n";
 
 export const tableKey = (t: { schema: string; name: string }) => `${t.schema}.${t.name}`;
 
+/** A table-level recommendation contributes one index to the advisor entry's add count. */
+export function isIndexAddition(finding: Finding): boolean {
+  return finding.subject.kind === "table" && (
+    finding.facts?.refine_role === "missing-index" ||
+    finding.facts?.refine_role === "filtered-scan" ||
+    finding.facts?.refine_role === "unindexed-foreign-key"
+  );
+}
+
 const bare = (column: string) =>
   column
     .replace(/\s+(ASC|DESC)$/i, "")

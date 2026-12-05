@@ -21,13 +21,13 @@ export function worstFinding(report: Report, matches: (f: Finding) => boolean): 
   return report.findings.filter((f) => isActionable(f) && matches(f)).sort((a, b) => rank[b.severity] - rank[a.severity])[0];
 }
 
-export function querySignalStatus(report: Report, query: QueryStat, checks: string[]): SignalStatus {
-  return findingStatus(worstFinding(report, (f) => checks.includes(f.check) && f.queries.some((q) => q.id === query.id)));
+export function querySignalStatus(report: Report, query: QueryStat, matches: (finding: Finding) => boolean): SignalStatus {
+  return findingStatus(worstFinding(report, (f) => matches(f) && f.queries.some((q) => q.id === query.id)));
 }
 
-export function tableSignalWarning(report: Report, table: TableStat, checks: string[]): boolean {
+export function tableSignalWarning(report: Report, table: TableStat, matches: (finding: Finding) => boolean): boolean {
   const name = `${table.schema}.${table.name}`.toLowerCase();
-  const status = findingStatus(worstFinding(report, (f) => checks.includes(f.check) &&
+  const status = findingStatus(worstFinding(report, (f) => matches(f) &&
     (f.subject.name.toLowerCase() === name || f.subject.name.toLowerCase().startsWith(`${name}.`))));
   return status === "watch" || status === "bad";
 }
@@ -41,7 +41,7 @@ export function storageStatus(report: Report, file: FileIo): SignalStatus {
 }
 
 export function replicaStatus(report: Report, replica: Replica): SignalStatus {
-  return findingStatus(worstFinding(report, (f) => f.check === "replica-lag" && f.subject.name === replica.name));
+  return findingStatus(worstFinding(report, (f) => f.facts?.signal_slot === "replica-lag" && f.subject.name === replica.name));
 }
 
 /**

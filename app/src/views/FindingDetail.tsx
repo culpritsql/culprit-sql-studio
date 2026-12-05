@@ -133,7 +133,7 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
                   plan={firstWithPlan.query.plan}
                   query={firstWithPlan.query}
                   focus={firstWithPlan.ref.plan_node}
-                  aboutThePlan={aboutThePlan(firstWithPlan.query.plan, finding.check)}
+                  aboutThePlan={aboutThePlan(finding)}
                   weighed={can(firstWithPlan.query.plan.engine, "plan_estimates") || firstWithPlan.query.plan.kind === "actual"}
                 />
                 <button type="button" className="btn ghost" style={{ marginTop: 8 }} onClick={() => setShowPlan((v) => !v)}>

@@ -15,7 +15,7 @@ export function TableSignalFacts({ report, table }: TableSignalProps) {
       <TableFact
         label={t("ui.beyond_time.hot.label")}
         value={percent(storage.hot_updates / updates)}
-        warn={tableSignalWarning(report, table, ["hot-updates"])}
+        warn={tableSignalWarning(report, table, (f) => f.facts?.cause === "hot-updates")}
         detail={storage.new_page_updates != null
           ? t("ui.beyond_time.hot.fillfactor_moved", { fillfactor: String(storage.fillfactor ?? 100), moved: count(storage.new_page_updates) })
           : t("ui.beyond_time.hot.fillfactor", { fillfactor: String(storage.fillfactor ?? 100) })}
@@ -26,7 +26,7 @@ export function TableSignalFacts({ report, table }: TableSignalProps) {
       <TableFact
         label={t("ui.beyond_time.bloat.label")}
         value={`≈ ${bytes(bloat)}`}
-        warn={tableSignalWarning(report, table, ["table-bloat"])}
+        warn={tableSignalWarning(report, table, (f) => f.facts?.refine_role === "table-bloat")}
         detail={t("ui.beyond_time.bloat.share", { share: percent(size > 0 ? bloat / size : 0) })}
         title={t("ui.beyond_time.bloat.hint")}
       />

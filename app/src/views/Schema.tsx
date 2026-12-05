@@ -5,7 +5,7 @@ import type { TableStat } from "../gen/TableStat";
 import { bytes, count, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
-import { fuzzy, tableFindings, tableKey } from "../lib/schema-model";
+import { fuzzy, isIndexAddition, tableFindings, tableKey } from "../lib/schema-model";
 import { getState, setState, useStore } from "../lib/store";
 import { DriftPanel } from "../components/DriftPanel";
 import { SchemaTable } from "./SchemaTable";
@@ -13,8 +13,7 @@ import { remember, rememberedAs } from "../lib/prefs";
 
 const IndexAdvisor = lazy(() => import("../components/IndexAdvisor"));
 
-/** Findings the advisor turns into "add" and "clean up" items, for the list entry's counts. */
-const ADD_CHECKS = ["missing-index", "filtered-scan", "unindexed-fk"];
+/** Findings the advisor turns into "clean up" items, for the list entry's count. */
 const CLEANUP_CHECKS = ["duplicate-index", "unused-index", "overlapping-index"];
 
 type SortKey = "size" | "rows" | "name" | "findings";
@@ -78,7 +77,7 @@ export function Schema({ report }: { report: Report }) {
     setState({ schemaTable: null });
   }, [wanted]);
   // One index each: the schema-wide foreign-key finding lists many and is counted in the advisor instead.
-  const toAdd = report.findings.filter((f) => ADD_CHECKS.includes(f.check) && f.subject.kind === "table").length;
+  const toAdd = report.findings.filter(isIndexAddition).length;
   const toClean = report.findings.filter((f) => CLEANUP_CHECKS.includes(f.check)).length;
   const [width, setWidth] = useState(() => rememberedAs(WIDTH_KEY, (v) => Math.min(MAX_W, Math.max(MIN_W, Number(v) || DEFAULT_W)), DEFAULT_W));
   const [collapsed, setCollapsed] = useState(() => rememberedAs(COLLAPSED_KEY, (v) => v === "1", false));

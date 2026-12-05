@@ -20,48 +20,48 @@ function escalationsSince(previousScan: string | undefined, finding: Finding): s
 
 export function FindingEvidence({ report, finding }: FindingEvidenceProps) {
   const { snapshot } = report;
+  if (finding.facts?.refine_role === "lock-escalations") {
+    const indexes = snapshot.indexes.filter((i) => {
+      const c = i.contention;
+      return `${i.schema}.${i.table}` === finding.subject.name && c && c.lock_escalations > 0;
+    });
+    if (!indexes.length) return null;
+    const table = indexes[0]!.table;
+    return (
+      <section>
+        <h3>{t("ui.beyond_time.evidence")}</h3>
+        <div className="io-table" role="table" aria-label={t("ui.beyond_time.escalations.label", { table })}>
+          <IoRow className="io-th">
+            <IoHeader>{t("ui.beyond_time.on", { object: table })}</IoHeader>
+            <IoHeader>{t("ui.beyond_time.escalations.table_locks")}</IoHeader>
+            <IoHeader>{t("ui.beyond_time.lock_waits")}</IoHeader>
+          </IoRow>
+          {indexes.map((i) => {
+            const c = i.contention!;
+            const waits = c.row_lock_waits + c.page_lock_waits;
+            return (
+              <IoRow key={i.name}>
+                <span className="io-name" role="cell">
+                  {i.name}
+                </span>
+                <span className="io-cell" role="cell">
+                  {c.lock_escalations > 0 ? <b>{count(c.lock_escalations)}</b> : t("ui.beyond_time.none")}
+                </span>
+                <span className="io-cell" role="cell">
+                  {waits > 0 ? `${count(waits)}, ${duration(c.row_lock_wait_ms + c.page_lock_wait_ms)}` : t("ui.beyond_time.none")}
+                </span>
+              </IoRow>
+            );
+          })}
+        </div>
+        <p className="beyond-foot">
+          {t("ui.beyond_time.escalations.explain")}{" "}
+          {escalationsSince(snapshot.escalations_before?.taken_at, finding)}
+        </p>
+      </section>
+    );
+  }
   switch (finding.check) {
-    case "lock-escalations": {
-      const indexes = snapshot.indexes.filter((i) => {
-        const c = i.contention;
-        return `${i.schema}.${i.table}` === finding.subject.name && c && c.lock_escalations > 0;
-      });
-      if (!indexes.length) return null;
-      const table = indexes[0]!.table;
-      return (
-        <section>
-          <h3>{t("ui.beyond_time.evidence")}</h3>
-          <div className="io-table" role="table" aria-label={t("ui.beyond_time.escalations.label", { table })}>
-            <IoRow className="io-th">
-              <IoHeader>{t("ui.beyond_time.on", { object: table })}</IoHeader>
-              <IoHeader>{t("ui.beyond_time.escalations.table_locks")}</IoHeader>
-              <IoHeader>{t("ui.beyond_time.lock_waits")}</IoHeader>
-            </IoRow>
-            {indexes.map((i) => {
-              const c = i.contention!;
-              const waits = c.row_lock_waits + c.page_lock_waits;
-              return (
-                <IoRow key={i.name}>
-                  <span className="io-name" role="cell">
-                    {i.name}
-                  </span>
-                  <span className="io-cell" role="cell">
-                    {c.lock_escalations > 0 ? <b>{count(c.lock_escalations)}</b> : t("ui.beyond_time.none")}
-                  </span>
-                  <span className="io-cell" role="cell">
-                    {waits > 0 ? `${count(waits)}, ${duration(c.row_lock_wait_ms + c.page_lock_wait_ms)}` : t("ui.beyond_time.none")}
-                  </span>
-                </IoRow>
-              );
-            })}
-          </div>
-          <p className="beyond-foot">
-            {t("ui.beyond_time.escalations.explain")}{" "}
-            {escalationsSince(snapshot.escalations_before?.taken_at, finding)}
-          </p>
-        </section>
-      );
-    }
     case "hot-rows":
     case "last-page-insert": {
       const index = snapshot.indexes.find((i) => `${i.schema}.${i.table}.${i.name}` === finding.subject.name);

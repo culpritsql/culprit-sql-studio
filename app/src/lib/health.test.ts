@@ -31,9 +31,16 @@ function reference(file: FileIo): FileReference {
 test("Health warnings follow measured evidence", () => {
   // A tiny query can spend nearly all its time planning or in JIT without costing a meaningful amount of time.
   const tiny = { id: "tiny", executions: 1000, total_time_ms: 1, costs: { jit_ms: 0.9, plan_ms: 10 } } as QueryStat;
-  check(querySignalStatus(report([]), tiny, ["jit-overhead"]) === "info", "A large ratio alone cannot warn");
-  check(querySignalStatus(report([finding({ check: "planning-time", severity: "high", inactive: true, queries: [{ id: "tiny", plan_node: null, note: null }] })]), tiny, ["planning-time"]) === "info", "Stopped findings cannot alarm current health");
-  check(querySignalStatus(report([finding({ check: "jit-overhead", severity: "medium", queries: [{ id: "tiny", plan_node: null, note: null }] })]), tiny, ["jit-overhead"]) === "watch", "A supported warning must remain visible");
+  const lockWait = (f: Finding) => f.facts?.refine_role === "lock-time";
+  const locks = finding({
+    check: "plugin.lock-pressure", severity: "medium",
+    queries: [{ id: "tiny", plan_node: null, note: null }],
+    facts: partial<FindingFacts>({ refine_role: "lock-time" }),
+  });
+  check(querySignalStatus(report([]), tiny, lockWait) === "info", "A large ratio alone cannot warn");
+  check(querySignalStatus(report([{ ...locks, inactive: true }]), tiny, lockWait) === "info", "Stopped findings cannot alarm current health");
+  check(querySignalStatus(report([locks]), tiny, lockWait) === "watch", "A supported warning must remain visible");
+  check(querySignalStatus(report([{ ...locks, check: "lock-time", facts: undefined }]), tiny, lockWait) === "info", "A check ID cannot establish the row's role");
 
   // Bulk reads are a Low context finding; a file with the same name in another database is separate evidence.
   const context = { read: "storage-operation", write: "storage-operation", replica_id: null } as const;
@@ -61,7 +68,14 @@ test("Health warnings follow measured evidence", () => {
   // An inactive slot may be between syncs or bounded by a WAL cap; inactivity and byte count alone do not grade it.
   const slot = { name: "batch_consumer", role: "slot", condition: "slot_inactive", state: null, lag_bytes: 2 * 1024 ** 3 } as const;
   check(replicaStatus(report([]), slot as Replica) === "info", "An inactive slot alone cannot become an incident");
-  check(replicaStatus(report([finding({ check: "replica-lag", subject: { kind: "database", name: slot.name } })]), slot as Replica) === "info", "A bounded slot's Low finding stays informational");
+  const lag = finding({
+    check: "plugin.replication-delay", subject: { kind: "database", name: slot.name },
+    facts: partial<FindingFacts>({ signal_slot: "replica-lag" }),
+  });
+  check(replicaStatus(report([lag]), slot as Replica) === "info", "A bounded slot's Low finding stays informational");
+  check(replicaStatus(report([{ ...lag, severity: "high" }]), slot as Replica) === "bad", "The matching slot has an assessed warning");
+  check(replicaStatus(report([{ ...lag, severity: "high" }]), { ...slot, name: "another" } as Replica) === "info", "A different replica keeps its own status");
+  check(replicaStatus(report([{ ...lag, severity: "high", check: "replica-lag", facts: undefined }]), slot as Replica) === "info", "A familiar check ID cannot grade a replica");
   check(findingStatus(finding({ severity: "high" })) === "bad", "Confirmed incidents retain their warning");
 });
 

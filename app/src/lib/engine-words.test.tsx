@@ -4,20 +4,29 @@ import { renderToStaticMarkup } from "react-dom/server";
 import demo from "../../../fixtures/pg-demo.report.json";
 import type { Engine } from "../gen/Engine";
 import type { Report } from "../gen/Report";
+import type { Finding } from "../gen/Finding";
 import { QueryCostsPanel } from "../components/BeyondTime";
 import { TableSignalFacts } from "../views/report-evidence";
 import { PlanCatalog } from "../components/PlanCatalog";
 import { WaitsVital } from "../components/Waits";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { engineLimitations, refusal } from "./engines";
-import { fromRust } from "../test/fixtures";
+import { fromRust, partial } from "../test/fixtures";
 
 function check(ok: boolean, message: string) {
   if (!ok) throw new Error(message);
 }
 
+function costFinding(id: "planning-time" | "log-volume", queryId: string): Finding {
+  return partial<Finding>({
+    check: id, severity: "high", actionability: "needs-attention",
+    facts: id === "log-volume" ? { refine_role: "log-volume" } : {},
+    queries: [{ id: queryId }],
+  });
+}
+
 /** The query costs panel for `engine`, with a finding of `check` on the query so its row leads with its takeaway. */
-function costs(engine: Engine, product: string, finding: string | null): string {
+function costs(engine: Engine, product: string, finding: "planning-time" | "log-volume" | null): string {
   const report = fromRust<Report>(demo);
   report.snapshot.server.engine = engine;
   report.snapshot.server.product = product;
@@ -29,7 +38,7 @@ function costs(engine: Engine, product: string, finding: string | null): string 
     top_error: null, jit_ms: null, jit_functions: null, log_bytes: 2_000_000_000, log_share: 0.4,
     log_full_pages: null, row_bytes: null, compile_history: null,
   };
-  report.findings = finding ? [{ ...report.findings[0]!, check: finding, severity: "high" }] : [];
+  report.findings = finding ? [costFinding(finding, query.id)] : [];
   return renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
 }
 
@@ -69,7 +78,7 @@ test("A small log share reads as the log's share in each engine's words", () => 
       top_error: null, jit_ms: null, jit_functions: null, log_bytes: 2_000_000, log_share: 0.4,
       log_full_pages: null, row_bytes: null, compile_history: null,
     };
-    report.findings = [{ ...report.findings[0]!, check: "log-volume", severity: "high" }];
+    report.findings = [costFinding("log-volume", query.id)];
     const html = renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
     check(html.includes(`<p class="beyond-lead bad">${lead}</p>`), html);
   }

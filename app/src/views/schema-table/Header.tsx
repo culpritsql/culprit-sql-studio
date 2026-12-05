@@ -96,7 +96,7 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
           <Fact
             label={t("ui.table_header.average_row")}
             value={bytes(averageRow)}
-            warn={tableSignalWarning(report, table, ["large-rows"])}
+            warn={tableSignalWarning(report, table, (f) => f.facts?.cause === "large-rows")}
             detail={<span title={t("ui.table_header.large_values_title")}>{t("ui.table_header.large_values", { percent: percent(large / own) })}</span>}
           />
         )}
@@ -104,7 +104,7 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
           <Fact
             label={t("ui.table_header.statistics")}
             value={analyzed ? ago(analyzed) : t("ui.table_header.no_update")}
-            warn={tableSignalWarning(report, table, ["stale-stats"])}
+            warn={tableSignalWarning(report, table, (f) => f.facts?.refine_role === "stale-stats")}
             detail={
               table.modifications_since_analyze
                 ? t("ui.table_header.changes_since", { n: table.modifications_since_analyze, count: count(table.modifications_since_analyze) })

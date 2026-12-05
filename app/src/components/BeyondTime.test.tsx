@@ -77,7 +77,10 @@ test("column statistics follow shared constraints and distinguish a missing read
 
 test("native finding evidence keeps index scope and requires the recorded comparison before showing a delta", () => {
   const report = reportFor("mssql");
-  const finding = partial<Finding>({ check: "lock-escalations", subject: { name: "sales.orders" }, metrics: [] });
+  const finding = partial<Finding>({
+    check: "plugin.escalation-pressure", facts: { refine_role: "lock-escalations" },
+    subject: { name: "sales.orders" }, metrics: [],
+  });
   const render = () => renderToStaticMarkup(<SignalEvidence report={report} finding={finding} />);
   expect(render()).toContain('aria-label="Lock escalations on orders"');
   expect(render()).not.toContain("other_index");
@@ -89,6 +92,10 @@ test("native finding evidence keeps index scope and requires the recorded compar
   finding.metrics[0]!.value = 2;
   expect(render()).toContain("2 since the previous scan");
 
+  finding.check = "lock-escalations";
+  delete finding.facts;
+  expect(render()).toBe("");
+
   finding.subject.name = "sales.orders.orders_by_id";
   for (const check of ["hot-rows", "last-page-insert"]) {
     finding.check = check;
@@ -97,6 +104,20 @@ test("native finding evidence keeps index scope and requires the recorded compar
   }
   finding.subject.name = "sales.orders.missing";
   expect(render()).toBe("");
+});
+
+test("server evidence panels use the finding's signal slot", () => {
+  const report = reportFor("mysql");
+  report.snapshot.pressure = partial<NonNullable<Report["snapshot"]["pressure"]>>({
+    replicas: [],
+    signals: [{ key: "new-connections", label: "Connection rate", value: 12, unit: "per-second", status: "info", scope: "since-startup" }],
+  });
+  const finding = partial<Finding>({ check: "plugin.connection-load", facts: { signal_slot: "connection-churn" } });
+  const render = () => renderToStaticMarkup(<SignalEvidence report={report} finding={finding} />);
+  expect(render()).toContain("Connection rate");
+  finding.check = "connection-churn";
+  delete finding.facts;
+  expect(render()).not.toContain("Connection rate");
 });
 
 test("a profile without native slots retains portable constraints and omits native evidence", () => {
