@@ -1,5 +1,5 @@
 //! A dialect-neutral JSON physical layout for proof-reader fixtures, never a shipped warehouse adapter.
-use crate::analytical::{
+use super::super::{
     RowProjection, projection,
     schema::{LogicalSchema, OutputColumn},
 };

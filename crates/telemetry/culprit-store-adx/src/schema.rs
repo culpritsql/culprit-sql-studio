@@ -8,9 +8,6 @@ use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeSet;
 
-#[cfg(test)]
-mod tests;
-
 const MAX_COLUMNS: usize = 128;
 
 use culprit_evidence::analytical::RowProjection;

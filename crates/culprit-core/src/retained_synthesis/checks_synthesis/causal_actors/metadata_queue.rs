@@ -1,8 +1,9 @@
 //! Consume the one typed native proof. A holder's current SQL is never relabeled as acquiring SQL.
 use super::*;
+use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 
-pub(super) fn blocking(original: &dyn OriginalProjection, report: &BlockingReport) -> Result<Actors> {
+pub(super) fn blocking(original: &dyn OriginalProjection<NativeProjection>, report: &BlockingReport) -> Result<Actors> {
     let Some((_, result)) = original.source().observation.focused_blocking_result() else {
         return Err(locate_error!(invalid()));
     };
@@ -62,7 +63,7 @@ pub(super) fn already_qualified_gate(actors: &Actors, owner: &ActivityWaitOwner)
             && matches!(&query.identity,Some(DerivedQueryIdentity::Activity{actor,..}) if actor.session==session)
     })
 }
-fn position(original: &dyn OriginalProjection, key: &ActivityKey) -> Result<usize> {
+fn position(original: &dyn OriginalProjection<NativeProjection>, key: &ActivityKey) -> Result<usize> {
     original
         .records()
         .iter()

@@ -1,4 +1,5 @@
 //! ADX write registration. The host supplies independent query, ingestion and recovery credentials.
+use culprit_collector::analytical::sink::{NativePublicationDomain, NativeRecoveryRead};
 
 use crate::{
     READ,
@@ -12,10 +13,8 @@ use crate::{
 };
 use culprit_auth::BearerTokenProvider;
 use culprit_collector::{analytical::sink::AnalyticalSink, delivery::driver::DeliveryPolicy};
-use culprit_evidence::analytical::catalog::CatalogBinding;
-use culprit_evidence::delivery::{
-    contract::Contract, object_store::transport::ObjectTransport, recovery::RecoveryRead,
-};
+
+use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectTransport};
 use culprit_model::Result;
 use std::{path::Path, sync::Arc};
 
@@ -91,10 +90,10 @@ impl WriteDestination {
     pub fn open(
         self,
         contract: Contract,
-        recovery: Arc<dyn RecoveryRead>,
+        recovery: Arc<NativeRecoveryRead>,
         scratch: &Path,
-        bind_catalog: &CatalogBinding<'_>,
+        publication: Arc<NativePublicationDomain>,
     ) -> Result<AnalyticalSink> {
-        sink::new_in(contract, recovery, self.validation, self.ingestion, self.query, scratch, bind_catalog)
+        sink::new_in(contract, recovery, self.validation, self.ingestion, self.query, scratch, publication)
     }
 }

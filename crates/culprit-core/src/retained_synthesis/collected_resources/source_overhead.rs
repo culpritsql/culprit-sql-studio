@@ -1,6 +1,6 @@
 //! Source-read overhead is already in the authenticated capture manifest; native records need not be reread.
+use crate::evidence::EvidenceCaptureMetadata;
 use crate::{CollectedSourceOverheadAnalysis, Result, SourceOverheadEvidence, t, telemetry::CollectionStatus};
-use culprit_evidence::analytical::evidence::EvidenceCaptureMetadata;
 
 pub fn source_overhead(metadata: &EvidenceCaptureMetadata) -> Result<CollectedSourceOverheadAnalysis> {
     source_overhead_impl(metadata, None)

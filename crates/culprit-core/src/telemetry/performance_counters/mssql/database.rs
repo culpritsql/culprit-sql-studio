@@ -4,7 +4,7 @@ use crate::telemetry::MssqlDataset;
 use crate::{MeasurementScope, ResetMarker, SourceState};
 use std::collections::BTreeSet;
 
-pub const DATABASE_PERFORMANCE_COUNTER_PROFILE: &str = "sqlserver-database-performance-counters-v1";
+pub use culprit_mssql::publication_references::DATABASE_PERFORMANCE_COUNTER_PROFILE;
 pub const DATABASE_PERFORMANCE_NAME_PROPERTY: &str = "native_database_name";
 /// Conservative admission below the published nchar(128) counter-instance capacity, not a truncation algorithm.
 pub const DATABASE_PERFORMANCE_NAME_UNITS: usize = 128;
@@ -16,29 +16,13 @@ pub fn database_performance_name_is_admissible(name: &str) -> bool {
         && !name.eq_ignore_ascii_case("_Total")
 }
 pub fn database_performance_candidate(sample: &NativeCounterSet) -> bool {
-    sample
-        .properties
-        .get(PERFORMANCE_COUNTER_PROFILE_PROPERTY)
-        .is_some_and(|value| value == DATABASE_PERFORMANCE_COUNTER_PROFILE)
+    culprit_mssql::publication_references::uses_database_performance_identity(
+        sample.properties.get(PERFORMANCE_COUNTER_PROFILE_PROPERTY).map(String::as_str),
+    )
 }
 
 pub fn validate_database_performance_identity(identity: &NativeIdentity) -> bool {
-    identity.is_valid()
-        && identity.id.parse::<u32>().is_ok_and(|id| id > 0 && id <= i32::MAX as u32 && id.to_string() == identity.id)
-        && identity.qualifiers.get("kind").map(String::as_str) == Some("sql-server-local-database-recovery-epoch")
-        && identity
-            .qualifiers
-            .get("database_created_without_offset")
-            .is_some_and(|at| at.len() <= 27 && crate::telemetry::catalog::local_time(at))
-        && [
-            "database_created_without_offset",
-            "database_file_guid",
-            "database_guid",
-            "recovery_fork_guid",
-            "instance_epoch",
-        ]
-        .iter()
-        .all(|name| identity.qualifiers.contains_key(*name))
+    culprit_mssql::publication_references::database_identity_is_valid(identity, crate::telemetry::catalog::local_time)
 }
 
 pub(in crate::telemetry) fn validate_database_performance_sample(

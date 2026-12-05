@@ -1,9 +1,9 @@
 use super::*;
 use culprit_core::SourceState;
+use culprit_core::evidence::test_support::BackupHistoryCase;
+use culprit_core::evidence::test_support::assert_backup_history_capture;
+use culprit_core::evidence::test_support::backup_history_evidence;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_evidence::analytical::test_support::BackupHistoryCase;
-use culprit_evidence::analytical::test_support::assert_backup_history_capture;
-use culprit_evidence::analytical::test_support::backup_history_evidence;
 #[tokio::test]
 async fn original_backup_profiles_keep_native_fields_retention_gaps_and_one_canonical_interpretation_without_recovery()
 {

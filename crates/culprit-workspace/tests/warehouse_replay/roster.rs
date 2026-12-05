@@ -1,14 +1,15 @@
 use super::*;
+use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_core::evidence::RangeManifest;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
+use culprit_core::evidence::test_support::ReadOnlyStore;
 use culprit_core::{collected_analysis::CollectedAnalysisLimit, telemetry::*, *};
-use culprit_evidence::{
-    analytical::{
-        ProjectionCatalog,
-        evidence::{IncidentDiscoveryRequest, PublishedResourceQuery},
-        read_store::{AnalyticalReadPage, AnalyticalReadStore},
-        test_support::{ReadOnlyFixture, ReadOnlyStore},
-    },
-    delivery::{evidence::RangeManifest, object_store::ObjectRecoveryReader, recovery::CommittedRange},
-};
+use culprit_evidence::analytical::ProjectionCatalog;
+use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
+use culprit_evidence::analytical::evidence::PublishedResourceQuery;
+use culprit_evidence::analytical::read_store::AnalyticalReadPage;
+use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::delivery::recovery::RangeProof;
 use serde_json::{Map, Value};
 
 const SHOWPLAN: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM orders"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1"><TableScan><Object Schema="[dbo]" Table="[orders]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -31,12 +32,12 @@ impl AnalyticalReadStore for PublishedFixture {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.originals.logical_values(stream, row)
     }
-    async fn audit_membership(&self, range: &CommittedRange, limit: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, limit: usize) -> Result<usize> {
         self.originals.audit_membership(range, limit).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -44,7 +45,7 @@ impl AnalyticalReadStore for PublishedFixture {
     ) -> Result<AnalyticalReadPage> {
         self.originals.rows(range, batch, after, until, limit).await
     }
-    async fn publication_rows(&self, range: &CommittedRange, limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, limit: usize) -> Result<AnalyticalReadPage> {
         self.originals.publication_rows(range, limit).await
     }
     async fn resource_candidates(
@@ -108,7 +109,7 @@ async fn service_for(fixture: ReadOnlyFixture) -> (EvidenceService, RangeManifes
 async fn queries(
     service: &EvidenceService,
     manifest: &RangeManifest,
-) -> (WarehouseArtifactQuery, WarehouseWindowQuery, culprit_evidence::analytical::evidence::EvidenceCapture) {
+) -> (WarehouseArtifactQuery, WarehouseWindowQuery, culprit_core::evidence::EvidenceCapture) {
     use culprit_core::retained_synthesis::{collected_evidence::window_fixture, collected_resources::references};
     let token = CollectionCancellation::default();
     let window = window_fixture::window(6, 7);
@@ -315,7 +316,7 @@ async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record()
 
 #[tokio::test]
 async fn published_only_window_admits_the_authenticated_analysis_owner() {
-    let (source, records) = culprit_evidence::analytical::test_support::derived_diagnosis_evidence_cases().remove(0);
+    let (source, records) = culprit_core::evidence::test_support::derived_diagnosis_evidence_cases().remove(0);
     let engine = source.target.engine();
     let (mut service, _) = service_for(ReadOnlyFixture::capture(source, records).await).await;
     let token = CollectionCancellation::default();
@@ -342,7 +343,7 @@ async fn published_only_window_admits_the_authenticated_analysis_owner() {
 #[tokio::test]
 async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_counts() {
     for foreign in [false, true] {
-        let (source, mut rows) = culprit_evidence::analytical::test_support::blocking_evidence_with_backend_context();
+        let (source, mut rows) = culprit_core::evidence::test_support::blocking_evidence_with_backend_context();
         if foreign {
             let [TelemetryRecord::Activity(waiter), TelemetryRecord::Activity(blocker)] = rows.as_mut_slice() else {
                 panic!()
@@ -469,7 +470,8 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
 
 #[tokio::test]
 async fn publication_ancestry_is_admitted_before_native_clock_placement() {
-    use culprit_evidence::analytical::test_support::{self, BlockingCase};
+    use culprit_core::evidence::test_support;
+    use culprit_core::evidence::test_support::BlockingCase;
     let (parent, records) = test_support::blocking_evidence(BlockingCase::Matched);
     let original =
         ReadOnlyFixture::capture_at(parent.clone(), records, 770_031, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z")

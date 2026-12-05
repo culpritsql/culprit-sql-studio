@@ -1,7 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::{
-    ExecutionRelationalCase as Case, current_execution_profile_relational_fixture,
-};
+use culprit_core::evidence::test_support::ExecutionRelationalCase as Case;
+use culprit_core::evidence::test_support::current_execution_profile_relational_fixture;
 #[test]
 fn serial_tvp_and_table_variable_use_same_execution_counts_with_conditional_action_and_no_cause_verdict() {
     for case in [Case::TableValuedParameter, Case::LocalTableVariable, Case::Spill] {

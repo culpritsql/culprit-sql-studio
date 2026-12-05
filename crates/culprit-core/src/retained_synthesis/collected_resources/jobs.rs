@@ -1,5 +1,6 @@
 //! Jobs use the original native descriptor and retained rows; no current definition or worker is consulted.
 use super::*;
+use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::{collected_resource_analysis::CollectedJobsAnalysis, facts::EngineFact, locate_error};
 use culprit_evidence::original_projection::OriginalProjection;
@@ -18,11 +19,14 @@ fn jobs_impl(capture: &EvidenceCapture, roster: Option<&crate::Roster>) -> Resul
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedJobsAnalysis { context: crate::retained_synthesis::collected_context::from_capture(capture), report })
 }
-pub fn from_original(original: &dyn OriginalProjection) -> Result<EngineFact> {
+pub fn from_original(original: &dyn OriginalProjection<NativeProjection>) -> Result<EngineFact> {
     from_original_impl(original, None)
 }
 
-fn from_original_impl(original: &dyn OriginalProjection, roster: Option<&crate::Roster>) -> Result<EngineFact> {
+fn from_original_impl(
+    original: &dyn OriginalProjection<NativeProjection>,
+    roster: Option<&crate::Roster>,
+) -> Result<EngineFact> {
     if original.source().observation.snapshot().is_none_or(|snapshot| snapshot.dataset != SnapshotDataset::Jobs) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }

@@ -3,6 +3,9 @@ use super::recovery::*;
 use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use async_trait::async_trait;
+use culprit_core::evidence::NativeRange;
+use culprit_core::evidence::RangeManifest;
+use culprit_core::evidence::RecoveryPage;
 use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::{contract::*, coverage::coverage_key};
 use culprit_evidence::delivery::{mutations::*, recovery::*};
@@ -401,6 +404,7 @@ impl RecoveryFiles {
                 manifest.investigation.as_ref(),
                 &manifest.reference_coverage,
             )?,
+            culprit_core::evidence::settled_diagnostic_parent(&manifest.source),
         )?;
         let diagnostics: String = tx
             .query_row("SELECT diagnostic_heads FROM identity", [], |row| row.get(0))
@@ -408,7 +412,7 @@ impl RecoveryFiles {
         let mut diagnostics: culprit_evidence::delivery::heads::DiagnosticHeads = serde_json::from_str(&diagnostics)
             .map_err(|_| locate_error!(integrity(), "delivery.file_store.commit.diagnostic_heads_decode"))?;
         diagnostics.validate()?;
-        diagnostics.observe(manifest, &sha)?;
+        diagnostics.observe(manifest, &sha, culprit_core::evidence::diagnostic_completion(&manifest.source))?;
         let original_json: String = tx
             .query_row("SELECT original_groups FROM identity", [], |row| row.get(0))
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
@@ -820,7 +824,7 @@ impl RecoveryStore for FileRecoveryStore {
 #[async_trait::async_trait]
 #[async_trait::async_trait]
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::recovery::RecoveryRead for FileRecoveryStore {
+impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for FileRecoveryStore {
     fn id(&self) -> &str {
         &self.id
     }
@@ -862,7 +866,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for FileRecoveryStore {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::mutations::RecoveryWrite for FileRecoveryStore {
+impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for FileRecoveryStore {
     async fn stage(&self, batch: &PayloadObject, path: &Path) -> Result<StagedBatch> {
         self.files
             .run(|| {

@@ -23,7 +23,6 @@ use super::{SnapshotDraft, scan_request::RecordedScanRequest};
 
 mod catalog_rows;
 mod workload_rows;
-pub(crate) use workload_rows::join as join_workload;
 
 /// Native facts as received from one snapshot owner. Indexed companions address original row positions.
 #[derive(Clone, Debug, crate::EngineOwners)]
@@ -176,6 +175,17 @@ impl Snapshot {
     pub fn plan_at(&self, query: usize, slot: WorkloadPlanSlot) -> Result<Option<Plan>> {
         let workload = self.base.fields().workload.as_ref().ok_or_else(invalid_pair)?;
         self.native.workload.plan_at(workload, query, slot)
+    }
+}
+
+impl SnapshotDraft {
+    pub(crate) fn set_portable_workload(
+        &mut self,
+        workload: Option<portable_workload::Workload>,
+        native: WorkloadNative,
+    ) -> Result<()> {
+        self.workload = workload_rows::join(workload, native)?;
+        Ok(())
     }
 }
 

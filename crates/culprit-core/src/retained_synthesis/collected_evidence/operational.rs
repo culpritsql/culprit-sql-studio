@@ -1,4 +1,5 @@
 //! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, and DeadlockHistory captures feed pure checks without a connection.
+use crate::evidence::NativeProjection;
 mod mssql;
 use super::*;
 use crate::{
@@ -12,7 +13,7 @@ pub struct RetainedOperationalAnalysis {
     pub limitations: Vec<CollectedAnalysisLimitation>,
 }
 
-pub fn supports_operational(original: &dyn OriginalProjection) -> bool {
+pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     original.source().target.database().is_some()
         && (original.source().observation.events().is_some()
             || original.source().observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
@@ -24,7 +25,7 @@ pub fn supports_operational(original: &dyn OriginalProjection) -> bool {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn analyze_operational_original(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
 ) -> Result<RetainedOperationalAnalysis> {
@@ -34,7 +35,7 @@ pub fn analyze_operational_original(
 }
 
 pub fn analyze_operational_original_in(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
@@ -44,7 +45,7 @@ pub fn analyze_operational_original_in(
 }
 
 pub(crate) fn analyze_operational_original_registered(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
@@ -163,7 +164,7 @@ fn populate_projection(
     projection.populate(read, snapshot)
 }
 
-fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
+fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, snapshot: &mut Snapshot) -> Result<()> {
     let read = crate::retained_synthesis::original_projection::operational_read(original)?;
     if let Some(projection) = super::native_operations::for_source(&read.description) {
         return populate_projection(&projection, &read, snapshot);
@@ -232,7 +233,7 @@ fn record_posture_collected(snapshot: &mut Snapshot) {
     }
 }
 
-fn populate_cleanup(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
+fn populate_cleanup(original: &dyn OriginalProjection<NativeProjection>, snapshot: &mut Snapshot) -> Result<()> {
     let read = crate::retained_synthesis::original_projection::operational_read(original)?;
     for name in [source_id::OPEN_TRANSACTIONS, source_id::VERSION_STORE, source_id::PERSISTENT_VERSION_STORE] {
         if let Some(coverage) = read.source_coverage(name) {
@@ -244,7 +245,7 @@ fn populate_cleanup(original: &dyn OriginalProjection, snapshot: &mut Snapshot) 
 }
 
 fn populate_deadlocks(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     events: &EventHistoryDescription,
     snapshot: &mut Snapshot,
     engine: RetainedAccess<'_>,

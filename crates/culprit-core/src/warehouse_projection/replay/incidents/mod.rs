@@ -1,5 +1,6 @@
 //! Database/time is candidate discovery only. Every relationship comes from an authenticated immutable receipt.
 use super::{EvidenceService, EvidenceSession};
+use crate::evidence::{EvidenceCapture, EvidenceCaptureMetadata, SelectedEvidenceRecords, VerifiedEvidenceRecord};
 use crate::retained_synthesis::collected_resources::references;
 use crate::{telemetry::*, *};
 use culprit_core::analysis::incident_history::{HistoryRevision, explain};

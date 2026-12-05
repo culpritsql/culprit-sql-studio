@@ -1,5 +1,6 @@
 //! Candidate times only bound discovery. Exact immutable native clocks select workload; older catalogs remain context.
 use super::*;
+use crate::evidence::NativeCaptureRows;
 use culprit_evidence::analytical::evidence::PublishedResourceContent;
 
 pub(super) async fn discover(

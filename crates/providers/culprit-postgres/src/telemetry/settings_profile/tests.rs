@@ -2,7 +2,7 @@
 use super::*;
 use crate::{progress::test_support, read::QueryRead};
 use culprit_core::TelemetryProvider;
-use culprit_evidence::analytical::test_support::baseline_profile_expectation;
+use culprit_core::evidence::test_support::baseline_profile_expectation;
 use std::{
     collections::VecDeque,
     sync::{

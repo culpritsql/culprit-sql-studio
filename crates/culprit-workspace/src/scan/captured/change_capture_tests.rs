@@ -11,11 +11,11 @@ use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
 #[cfg(test)]
 use culprit_core::engine_ids;
+use culprit_core::evidence::test_support::CdcCase;
+use culprit_core::evidence::test_support::ChangeFeedCase;
+use culprit_core::evidence::test_support::cdc_evidence;
+use culprit_core::evidence::test_support::change_feed_evidence;
 use culprit_core::{ResolvedSnapshot, SourceState, limits::OperationGuard, telemetry::*};
-use culprit_evidence::analytical::test_support::CdcCase;
-use culprit_evidence::analytical::test_support::ChangeFeedCase;
-use culprit_evidence::analytical::test_support::cdc_evidence;
-use culprit_evidence::analytical::test_support::change_feed_evidence;
 async fn original(family: MssqlChangeCaptureFamily) -> LocalSnapshotAnalysis {
     let (source, rows) = match family {
         MssqlChangeCaptureFamily::Cdc => cdc_evidence(CdcCase::ErrorAndProgress),

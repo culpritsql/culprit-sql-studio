@@ -1,5 +1,6 @@
 use super::*;
 use crate::collected_analysis::CollectedQueryAnalysisResult;
+use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
 use std::collections::BTreeSet;
@@ -10,7 +11,7 @@ pub(super) struct FindingProjection {
 }
 
 pub(super) fn findings(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     description: &DerivedDiagnosisDescription,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &crate::retained_synthesis::collected_evidence::catalogs::CatalogContext,
@@ -72,7 +73,7 @@ pub(super) fn findings(
     Ok(FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })
 }
 fn finding_query(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     analysis: &CollectedQueryAnalysisResult,
     finding: &Finding,
 ) -> Result<Option<DerivedQuery>> {
@@ -99,7 +100,7 @@ fn finding_query(
 }
 
 fn finding_references(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     analysis: &CollectedQueryAnalysisResult,
     finding: &Finding,
 ) -> Result<Vec<DiagnosticEvidenceRef>> {
@@ -130,7 +131,10 @@ fn finding_references(
     Ok(references)
 }
 
-pub fn from_record(original: &dyn OriginalProjection, position: usize) -> Result<Option<DerivedIncidentQuery>> {
+pub fn from_record(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+) -> Result<Option<DerivedIncidentQuery>> {
     let record = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
     let reference = original.reference(position)?;
     match &record.row().record {

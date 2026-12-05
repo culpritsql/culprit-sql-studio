@@ -1,11 +1,11 @@
 //! Private conformance export from the existing typed corpus through original recovery and shared projection.
 //! No provider opens, SQL, source qualification, replacement model definitions or runtime registry.
 use culprit_core::engine_ids;
+use culprit_core::evidence::Envelope;
+use culprit_core::evidence::RecoveryRecords;
+use culprit_core::evidence::test_support as corpus;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::catalog::LogicalCatalog;
-use culprit_evidence::analytical::envelope::Envelope;
-use culprit_evidence::analytical::test_support as corpus;
-use culprit_evidence::delivery::recovery::RecoveryRecords;
 use serde_json::{Value, json};
 use std::{fs::OpenOptions, io::Write, path::PathBuf};
 

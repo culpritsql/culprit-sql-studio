@@ -1,17 +1,16 @@
 use super::*;
 use culprit_collector::analytical::test_support::local_snapshot_evidence_cases;
-use culprit_evidence::analytical::test_support::DatabasePropertiesCase;
-use culprit_evidence::analytical::test_support::PerformanceCounterCase;
-use culprit_evidence::analytical::test_support::compilation_definition_evidence_cases;
-use culprit_evidence::analytical::test_support::database_properties_evidence;
-use culprit_evidence::analytical::test_support::performance_counter_evidence;
+use culprit_core::evidence::test_support::DatabasePropertiesCase;
+use culprit_core::evidence::test_support::PerformanceCounterCase;
+use culprit_core::evidence::test_support::compilation_definition_evidence_cases;
+use culprit_core::evidence::test_support::database_properties_evidence;
+use culprit_core::evidence::test_support::performance_counter_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
 
 #[tokio::test]
 async fn original_governor_context_reaches_bounded_mcp_without_native_labels_new_reads_or_reset_claims() {
-    use culprit_evidence::analytical::test_support::{
-        ResourceGovernorCounterCase as Case, resource_governor_counter_evidence,
-    };
+    use culprit_core::evidence::test_support::ResourceGovernorCounterCase as Case;
+    use culprit_core::evidence::test_support::resource_governor_counter_evidence;
     for case in Case::ALL {
         let (source, rows) = resource_governor_counter_evidence(case);
         let expected = source.observation.snapshot().unwrap().sources[0].state;
@@ -250,7 +249,7 @@ async fn compiled_native_integer_counts_remain_exact_and_independent_from_bounde
 #[tokio::test]
 async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_without_private_receipts() {
     for payload in ["available", "restricted", "unknown-namespace"] {
-        let (mut source, mut rows) = culprit_evidence::analytical::test_support::query_compilation_evidence();
+        let (mut source, mut rows) = culprit_core::evidence::test_support::query_compilation_evidence();
         if payload == "unknown-namespace" {
             let CollectionTarget::Database(database) = &mut source.target else { panic!() };
             database.incarnation = None;
@@ -345,7 +344,7 @@ async fn failed_or_unconfirmed_completed_snapshots_never_fall_back_to_a_saved_de
 
 #[tokio::test]
 async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_execution_inference() {
-    use culprit_evidence::analytical::test_support::mysql_events_evidence_cases;
+    use culprit_core::evidence::test_support::mysql_events_evidence_cases;
     for (source, rows) in mysql_events_evidence_cases() {
         let native = source.observation.snapshot().unwrap().clone();
         let coverage = native.sources[0].clone();
@@ -437,9 +436,8 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
 
 #[tokio::test]
 async fn selected_database_counters_reach_the_existing_mcp_analysis_without_native_work_or_proof_disclosure() {
-    use culprit_evidence::analytical::test_support::{
-        DatabasePerformanceCounterCase as Case, database_performance_counter_evidence,
-    };
+    use culprit_core::evidence::test_support::DatabasePerformanceCounterCase as Case;
+    use culprit_core::evidence::test_support::database_performance_counter_evidence;
     for case in Case::ALL {
         let (source, rows) = database_performance_counter_evidence(case);
         let expected = source.observation.snapshot().unwrap().sources[0].state;
@@ -493,7 +491,8 @@ async fn selected_database_counters_reach_the_existing_mcp_analysis_without_nati
 
 #[tokio::test]
 async fn canonical_file_census_summary_reaches_bounded_local_mcp_with_no_native_factory_or_extra_original_read() {
-    use culprit_evidence::analytical::test_support::{StorageCase, storage_evidence};
+    use culprit_core::evidence::test_support::StorageCase;
+    use culprit_core::evidence::test_support::storage_evidence;
     for case in [
         StorageCase::FileCensusLarge,
         StorageCase::FileCensusPartial,

@@ -7,6 +7,7 @@ use culprit_collector::{
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisInput, SynthesisRequest},
 };
+use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{limits::OperationGuard, plan_facts::RelationalInputKind};
 use culprit_evidence::original_projection::OriginalProjection;
@@ -378,8 +379,8 @@ async fn gold(
     let history = history_revision(revision, sequence).await;
     let history_original = history.verified_original()?;
     let native = input.captures().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-    let originals = std::iter::once(&history_original as &dyn OriginalProjection)
-        .chain(native.iter().map(|capture| capture as &dyn OriginalProjection))
+    let originals = std::iter::once(&history_original as &dyn OriginalProjection<NativeProjection>)
+        .chain(native.iter().map(|capture| capture as &dyn OriginalProjection<NativeProjection>))
         .collect::<Vec<_>>();
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),

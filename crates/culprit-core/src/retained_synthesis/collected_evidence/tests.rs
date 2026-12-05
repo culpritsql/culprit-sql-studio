@@ -1,9 +1,10 @@
 use super::*;
+use crate::evidence::EvidenceCapture;
+use crate::evidence::NativeProjection;
+use crate::evidence::test_support;
+use crate::evidence::test_support::ReadOnlyFixture;
 use crate::{EngineId, telemetry::*};
-use culprit_evidence::analytical::{
-    evidence::*,
-    test_support::{self, ReadOnlyFixture},
-};
+use culprit_evidence::analytical::evidence::*;
 use std::sync::Arc;
 
 use super::window_fixture::{capture_selected, capture_selected_with_budget, fixture_until, read_selected_fixture};
@@ -534,7 +535,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
     for (roster, matches_saved_catalog) in [(&full, true), (&narrow, false)] {
         let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
         let primary_only = analyze_catalog_originals_in(&tables, &[&tables], &pipeline, roster, owner).unwrap();
-        let originals: [&dyn OriginalProjection; 2] = [&tables, &partial];
+        let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&tables, &partial];
         let context = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).unwrap();
         assert_eq!(context.issues(), [crate::DerivedContextIssue::UnqualifiedCatalogScope]);
         assert_eq!(context.inputs(), [0]);
@@ -548,7 +549,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
             assert_eq!(report, expected_report);
         }
 
-        let originals: [&dyn OriginalProjection; 2] = [&tables, &qualified];
+        let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&tables, &qualified];
         let context = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).unwrap();
         assert_eq!(context.inputs(), [0, 1]);
         assert!(context.issues().is_empty());
@@ -556,7 +557,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
         assert_eq!(analysis.companion_inputs, [1]);
         assert_eq!(analysis.report.snapshot.columns[0].name, "order_id");
 
-        let originals: [&dyn OriginalProjection; 2] = [&tables, &inconsistent];
+        let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&tables, &inconsistent];
         let expected = Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity));
         let error = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).err().unwrap();
         assert_eq!(error.detail, expected);
@@ -831,7 +832,7 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
         )
         .unwrap();
     episode.report = None;
-    let originals: [&dyn OriginalProjection; 1] = [&original];
+    let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
     let explanations = IncidentExplanations::new(&originals);
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     assert!(explanations.for_episode_in(&episode, &roster).unwrap().mechanism.is_some());
@@ -938,9 +939,9 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     assert!(calls.iter().all(|scope| scope.as_deref() == Some(&[crate::engine_ids::POSTGRES][..])), "{calls:?}");
 }
 
-struct HeaderOnlyOriginal<'a>(&'a dyn OriginalProjection, Option<&'a CollectionDescription>);
+struct HeaderOnlyOriginal<'a>(&'a dyn OriginalProjection<NativeProjection>, Option<&'a CollectionDescription>);
 
-impl OriginalProjection for HeaderOnlyOriginal<'_> {
+impl OriginalProjection<NativeProjection> for HeaderOnlyOriginal<'_> {
     fn source(&self) -> &CollectionDescription {
         self.1.unwrap_or_else(|| self.0.source())
     }
@@ -949,7 +950,7 @@ impl OriginalProjection for HeaderOnlyOriginal<'_> {
         self.0.original()
     }
 
-    fn records(&self) -> &[culprit_evidence::original_projection::OriginalProjectionRecord<'_>] {
+    fn records(&self) -> &[crate::evidence::OriginalProjectionRecord<'_>] {
         panic!("catalog projection read an unrelated activity body");
     }
 
@@ -1109,7 +1110,7 @@ async fn standalone_catalog_requires_companion_ownership_before_reporting_qualif
     let companion = foreign_column_catalog().await;
     let primary = primary.verified_original().unwrap();
     let companion = companion.verified_original().unwrap();
-    let originals: [&dyn OriginalProjection; 2] = [&primary, &companion];
+    let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&primary, &companion];
     let narrow = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let full = culprit_portable_roster::builtin_roster();
     let owner = full.require(&crate::engine_ids::POSTGRES).unwrap();
@@ -1456,7 +1457,7 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
         }
         fn representative(
             &self,
-            _: &dyn OriginalProjection,
+            _: &dyn OriginalProjection<NativeProjection>,
             _: &crate::Finding,
         ) -> Result<Option<crate::DerivedQuery>> {
             Ok(None)

@@ -1,8 +1,8 @@
 //! The actual shared Operational acquisition shape reaches a normal saved report through the existing owners.
 use super::*;
 use culprit_core::Report;
-use culprit_evidence::analytical::test_support::MemoryClerkCase;
-use culprit_evidence::analytical::test_support::memory_clerk_evidence;
+use culprit_core::evidence::test_support::MemoryClerkCase;
+use culprit_core::evidence::test_support::memory_clerk_evidence;
 use culprit_workspace::{
     LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalMemoryClerks, OutboxCaptureReader,
 };

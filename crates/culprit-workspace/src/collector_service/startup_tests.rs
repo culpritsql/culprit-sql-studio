@@ -6,14 +6,17 @@ use culprit_collector::delivery::evidence::PreparedRange;
 use culprit_collector::delivery::file_store::FileRecoveryStore;
 use culprit_collector::delivery::recovery::*;
 use culprit_collector::outbox::DiagnosticUpdate;
+use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::NativeRange;
+use culprit_core::evidence::RangeManifest;
+use culprit_core::evidence::RecoveryPage;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::mutations::{CommitReceipt, Fence, StagedBatch};
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
-use culprit_evidence::delivery::recovery::{
-    CommittedRange, PayloadObject, RecoveryOrder, RecoveryPage, RecoveryReader,
-};
+use culprit_evidence::delivery::recovery::PayloadObject;
+use culprit_evidence::delivery::recovery::RecoveryOrder;
+use culprit_evidence::delivery::recovery::RecoveryReader;
 use std::{collections::VecDeque, sync::Mutex};
 
 struct NativeFrame {
@@ -115,7 +118,7 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
             .unwrap();
     original.recover().await.unwrap();
     original.begin_remote_epoch(owner.fence(), 0).await.unwrap();
-    let (source, rows) = culprit_evidence::analytical::test_support::activity_evidence_cases().remove(0);
+    let (source, rows) = culprit_core::evidence::test_support::activity_evidence_cases().remove(0);
     let first = capture_frame(&mut original, NativeFrame { source: source.clone(), rows }).await;
     archive(&store, owner.fence(), &original, &first.capture, &contract).await;
     let input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
@@ -273,7 +276,7 @@ impl RecoveryStore for ScriptedStore {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::recovery::RecoveryRead for ScriptedStore {
+impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for ScriptedStore {
     fn id(&self) -> &str {
         &self.id
     }
@@ -288,7 +291,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for ScriptedStore {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::mutations::RecoveryWrite for ScriptedStore {
+impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for ScriptedStore {
     async fn stage(&self, _: &PayloadObject, _: &Path) -> Result<StagedBatch> {
         panic!("no staging")
     }

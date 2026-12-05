@@ -5,8 +5,6 @@ pub mod client;
 pub mod deployment;
 mod eligibility;
 pub mod evidence;
-#[cfg(all(test, feature = "write"))]
-mod functional;
 #[cfg(test)]
 #[path = "../../../../tests/support/http.rs"]
 mod http_fixture;

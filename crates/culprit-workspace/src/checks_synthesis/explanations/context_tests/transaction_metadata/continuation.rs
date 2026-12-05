@@ -1,5 +1,6 @@
 //! Authenticated warehouse handles feed the unchanged pure owner; second points never replace first actor context.
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::PostgresQuestion;
 use test_support::{TransactionMetadataContinuationCase as Continued, TransactionMetadataObservation as Observation};
 struct Captures {

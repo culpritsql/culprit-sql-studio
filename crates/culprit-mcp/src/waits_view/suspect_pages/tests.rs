@@ -1,6 +1,6 @@
 use super::*;
+use culprit_core::evidence::test_support::{SuspectPageHistoryCase, suspect_page_history_evidence};
 use culprit_core::telemetry::TelemetryRecord;
-use culprit_evidence::analytical::test_support::{SuspectPageHistoryCase, suspect_page_history_evidence};
 
 fn original(case: SuspectPageHistoryCase) -> GenericSection {
     let (source, rows) = suspect_page_history_evidence(case);

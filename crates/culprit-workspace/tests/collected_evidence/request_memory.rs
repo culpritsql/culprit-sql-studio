@@ -1,13 +1,13 @@
 use super::fixture::Fixture;
 use culprit_core::engine_ids;
+use culprit_core::evidence::test_support::focused_request_memory_evidence_with_peers;
+use culprit_core::evidence::test_support::maintenance_memory_evidence_cases;
+use culprit_core::evidence::test_support::request_memory_evidence;
+use culprit_core::evidence::test_support::request_memory_evidence_cases;
+use culprit_core::evidence::test_support::reservation_demand_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
-use culprit_evidence::analytical::test_support::focused_request_memory_evidence_with_peers;
-use culprit_evidence::analytical::test_support::maintenance_memory_evidence_cases;
-use culprit_evidence::analytical::test_support::request_memory_evidence;
-use culprit_evidence::analytical::test_support::request_memory_evidence_cases;
-use culprit_evidence::analytical::test_support::reservation_demand_evidence_cases;
 use culprit_workspace::collected_resources;
 
 fn observations(rows: &[TelemetryRecord]) -> Vec<&ExecutionGrantObservation> {

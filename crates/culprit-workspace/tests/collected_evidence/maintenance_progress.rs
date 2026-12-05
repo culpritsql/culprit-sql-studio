@@ -1,8 +1,8 @@
 use super::fixture::Fixture;
+use culprit_core::evidence::test_support::maintenance_progress_evidence_cases;
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
-use culprit_evidence::analytical::test_support::maintenance_progress_evidence_cases;
 use culprit_workspace::collected_resources;
 mod non_index;
 

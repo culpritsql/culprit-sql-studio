@@ -346,7 +346,7 @@ async fn question_request() -> CollectionRequest {
     };
     let context = crate::local_source::Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
     let execution = context.completed(&context).unwrap();
-    let (mut source, records) = culprit_evidence::analytical::test_support::temporary_resource_basis();
+    let (mut source, records) = culprit_core::evidence::test_support::temporary_resource_basis();
     source.target = execution.target.clone();
     source.partition = execution.partition.clone();
     let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), .. } =

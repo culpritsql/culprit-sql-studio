@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::TableMemoryCase;
-use culprit_evidence::analytical::test_support::table_memory_evidence;
+use culprit_core::evidence::test_support::TableMemoryCase;
+use culprit_core::evidence::test_support::table_memory_evidence;
 async fn analyze(
     reader: &OutboxCaptureReader,
     connection: &str,

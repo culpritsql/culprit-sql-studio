@@ -5,7 +5,7 @@ use culprit_collector::delivery::sink::DeliveryAttempt;
 use culprit_evidence::adapter_registration::sha256_digest as digest;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
 use culprit_evidence::delivery::object_store::transport::valid_object_key;
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{Result, error_detail::DeliveryProblem, valid_digest};
 use std::{
     io::{Cursor, Read},
@@ -30,12 +30,12 @@ pub(crate) enum Payload {
     Publication(Arc<[u8]>),
 }
 impl IngestionBatch {
-    pub fn encoded(range: &CommittedRange, attempt: &DeliveryAttempt, batch: Arc<EncodedBatch>) -> Result<Self> {
+    pub fn encoded(range: &dyn RangeProof, attempt: &DeliveryAttempt, batch: Arc<EncodedBatch>) -> Result<Self> {
         Self::new(&batch.table, range, &batch.batch_id, attempt, Payload::Encoded(batch.clone()))
     }
     pub fn publication(
         table: &str,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         id: &str,
         attempt: &DeliveryAttempt,
         bytes: Vec<u8>,
@@ -44,7 +44,7 @@ impl IngestionBatch {
     }
     fn new(
         table: &str,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         attempt: &DeliveryAttempt,
         payload: Payload,
@@ -62,7 +62,7 @@ impl IngestionBatch {
         {
             return Err(DeliveryProblem::InvalidContract.error());
         }
-        let key = format!("ready/{table}/{}/{batch}/{}-{sha256}.ndjson", range.manifest().range_id, attempt.id);
+        let key = format!("ready/{table}/{}/{batch}/{}-{sha256}.ndjson", range.range_id(), attempt.id);
         if !valid_object_key(&key) {
             return Err(DeliveryProblem::InvalidContract.error());
         }

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::GroupReplicationCase;
-use culprit_evidence::analytical::test_support::group_replication_evidence;
+use culprit_core::evidence::test_support::GroupReplicationCase;
+use culprit_core::evidence::test_support::group_replication_evidence;
 async fn analyze(
     reader: &OutboxCaptureReader,
     connection: &str,

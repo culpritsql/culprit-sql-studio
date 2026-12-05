@@ -8,7 +8,7 @@ use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::Result;
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
@@ -69,12 +69,12 @@ impl AnalyticalReadStore for AdxReadStore {
     ) -> Result<AnalyticalReadPage> {
         fleet::read(self, contract, request, byte_limit).await
     }
-    async fn audit_membership(&self, range: &CommittedRange, byte_limit: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<usize> {
         self.readback.audit_membership(range, byte_limit).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -82,7 +82,7 @@ impl AnalyticalReadStore for AdxReadStore {
     ) -> Result<AnalyticalReadPage> {
         self.readback.rows(range, batch, after, until, byte_limit).await
     }
-    async fn publication_rows(&self, range: &CommittedRange, byte_limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<AnalyticalReadPage> {
         crate::control::read_rows(self.catalog.as_ref(), self.query.as_ref(), range, byte_limit).await
     }
 }
@@ -91,5 +91,25 @@ mod fleet;
 mod incidents;
 mod resources;
 
-#[cfg(all(test, feature = "write"))]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::evidence::Envelope;
+    use culprit_core::evidence::test_support::FixtureRecovery;
+    use culprit_evidence::delivery::recovery::reopen;
+
+    #[tokio::test]
+    async fn physical_reader_accepts_a_typed_original_without_native_capture_types() {
+        let catalog = SchemaCatalog::new().unwrap();
+        let recovery = FixtureRecovery::new("fixture:test", &catalog).unwrap();
+        let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
+        let batch = &range.manifest().batches[0];
+        let schema = catalog.get(batch.stream).unwrap();
+        let envelope = Envelope::committed(&range, &batch.batch_id).unwrap();
+        let input = envelope.input(1, &recovery.row).unwrap();
+        let projected = schema.project(&input).unwrap();
+        let ordinal = schema.columns().iter().position(|column| column.name == "RowOrdinal").unwrap();
+        assert_eq!(projected[ordinal], serde_json::json!(1));
+        assert!(envelope.input(2, &recovery.row).is_err());
+    }
+}

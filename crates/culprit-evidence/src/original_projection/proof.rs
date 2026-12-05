@@ -93,7 +93,7 @@ where
     Ok(())
 }
 
-pub struct OriginalProjectionRecord<'a, Row = super::ExportedRecord> {
+pub struct OriginalProjectionRecord<'a, Row> {
     row: &'a Row,
     original_ordinal: u32,
     payload_sha256: String,
@@ -148,7 +148,7 @@ impl<Row: culprit_protocol::CaptureExport> OriginalProjectionTypes for ExportPro
 }
 
 /// Borrowed pure-analysis input. Only the existing custody carriers establish original-read authority.
-pub trait OriginalProjection<D: OriginalProjectionTypes = super::LegacyProjection> {
+pub trait OriginalProjection<D: OriginalProjectionTypes> {
     fn source(&self) -> &D::Source;
     fn original(&self) -> &DiagnosticCaptureRef;
     fn records(&self) -> &[OriginalProjectionRecord<'_, D::Row>];

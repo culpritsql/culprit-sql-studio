@@ -68,6 +68,7 @@ pub use cleanup::*;
 pub use columns::*;
 pub use columnstore_rowgroups::*;
 pub use compilation::*;
+pub use compiler_admission::CompilerAdmissionReferences;
 pub use compiler_admission::*;
 pub use configured_log_rates::*;
 pub use current_execution_profile::*;

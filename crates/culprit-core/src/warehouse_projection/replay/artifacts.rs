@@ -1,8 +1,10 @@
 //! Explicit artifact reads keep the existing namespace, selected-row, EOF, session and owned CPU boundaries.
 use super::{EvidenceMetadataLookup, EvidenceReadPermit, EvidenceService, EvidenceSession, session::ReadFence};
+use crate::evidence::SelectedEvidenceRecords;
 use crate::warehouse_projection::BuiltinWarehouseProjection;
 use crate::{telemetry::*, *};
-use culprit_evidence::analytical::evidence::{EvidenceReadBudget, RecoveryPayloadBudget, SelectedEvidenceRecords};
+use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_protocol::WarehouseProjection;
 use culprit_read::cancellation::CollectionCancellation;

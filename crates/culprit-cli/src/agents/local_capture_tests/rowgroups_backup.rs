@@ -1,8 +1,8 @@
 use super::*;
-use culprit_evidence::analytical::test_support::BackupHistoryCase;
-use culprit_evidence::analytical::test_support::ColumnstoreRowgroupCase;
-use culprit_evidence::analytical::test_support::backup_history_evidence;
-use culprit_evidence::analytical::test_support::columnstore_rowgroup_evidence;
+use culprit_core::evidence::test_support::BackupHistoryCase;
+use culprit_core::evidence::test_support::ColumnstoreRowgroupCase;
+use culprit_core::evidence::test_support::backup_history_evidence;
+use culprit_core::evidence::test_support::columnstore_rowgroup_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use serde_json::Value;
 

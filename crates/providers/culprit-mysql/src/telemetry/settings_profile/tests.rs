@@ -4,7 +4,7 @@ use crate::{
     read::{OwnedRead, QueryRead, test_support::Read},
     rows::Rec,
 };
-use culprit_evidence::analytical::test_support::baseline_profile_expectation;
+use culprit_core::evidence::test_support::baseline_profile_expectation;
 use mysql_async::Value;
 use std::{
     collections::VecDeque,

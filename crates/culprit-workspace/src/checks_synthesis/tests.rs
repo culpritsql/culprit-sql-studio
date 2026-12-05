@@ -5,8 +5,9 @@ use culprit_collector::outbox::CompletedCaptureBudget;
 use culprit_collector::synthesis::SynthesisRequest;
 #[cfg(test)]
 use culprit_core::engine_ids;
+use culprit_core::evidence::NativeProjection;
+use culprit_core::evidence::test_support;
 use culprit_core::limits::OperationGuard;
-use culprit_evidence::analytical::test_support;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn synthesizer() -> ChecksSynthesizer {
@@ -331,7 +332,10 @@ async fn missing_context_adds_plain_reasons_without_changing_native_lifecycle_or
             move |input| {
                 let originals =
                     input.captures().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-                let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
+                let borrowed = originals
+                    .iter()
+                    .map(|original| original as &dyn OriginalProjection<NativeProjection>)
+                    .collect::<Vec<_>>();
                 let output = synthesizer().analyze_originals(
                     &borrowed,
                     input.recorded_at(),

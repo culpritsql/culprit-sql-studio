@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::SessionCensusCase;
-use culprit_evidence::analytical::test_support::session_census_evidence;
+use culprit_core::evidence::test_support::SessionCensusCase;
+use culprit_core::evidence::test_support::session_census_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
 
 #[tokio::test]
@@ -180,7 +180,8 @@ async fn compact_census_keeps_original_counts_when_entry_display_is_bounded() {
 
 #[tokio::test]
 async fn recent_client_mcp_projection_reuses_one_local_canonical_read_without_source_work_or_false_population_counts() {
-    use culprit_evidence::analytical::test_support::{RecentClientCase, recent_client_evidence};
+    use culprit_core::evidence::test_support::RecentClientCase;
+    use culprit_core::evidence::test_support::recent_client_evidence;
     for case in RecentClientCase::ALL {
         let (source, rows) = recent_client_evidence(case);
         let mut fixture = LocalCaptureFixture::activity(source, rows).await;
@@ -216,7 +217,8 @@ async fn recent_client_mcp_projection_reuses_one_local_canonical_read_without_so
 
 #[tokio::test]
 async fn recent_client_group_omission_counts_use_the_existing_response_cap_without_loading_or_querying_again() {
-    use culprit_evidence::analytical::test_support::{RecentClientCase, recent_client_evidence};
+    use culprit_core::evidence::test_support::RecentClientCase;
+    use culprit_core::evidence::test_support::recent_client_evidence;
     let (mut source, rows) = recent_client_evidence(RecentClientCase::IdlePool);
     let TelemetryRecord::Activity(first) = &rows[0] else { unreachable!() };
     let records = (0..8)

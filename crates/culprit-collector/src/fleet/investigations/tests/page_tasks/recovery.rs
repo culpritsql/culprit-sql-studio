@@ -3,8 +3,10 @@ use super::*;
 use crate::delivery::file_store::FileRecoveryStore;
 use crate::delivery::recovery::*;
 use crate::delivery::sink::PublishedRange;
+use culprit_core::evidence::NativeRange;
+use culprit_core::evidence::RangeManifest;
+use culprit_core::evidence::RecoveryPage;
 use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::{ErrorDetail, Result};
@@ -60,7 +62,7 @@ impl RecoveryStore for ReadProbe<'_> {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::recovery::RecoveryRead for ReadProbe<'_> {
+impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for ReadProbe<'_> {
     fn id(&self) -> &str {
         self.store.id()
     }
@@ -78,7 +80,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for ReadProbe<'_> {
     }
 }
 #[async_trait::async_trait]
-impl culprit_evidence::delivery::mutations::RecoveryWrite for ReadProbe<'_> {
+impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for ReadProbe<'_> {
     async fn stage(&self, _: &PayloadObject, _: &Path) -> Result<StagedBatch> {
         panic!("planning is read only")
     }

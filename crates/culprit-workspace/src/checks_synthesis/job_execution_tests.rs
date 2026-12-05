@@ -1,10 +1,10 @@
 //! Existing canonical corpus/proof owners exercise job interpretation without a live provider or a second decoder.
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
-use culprit_evidence::analytical::{
-    evidence::{EvidenceCapture, EvidenceFamily},
-    test_support::{self, JobExecutionCase as Case},
-};
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::JobExecutionCase as Case;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
 fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),

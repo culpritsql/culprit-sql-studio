@@ -17,6 +17,8 @@ use culprit_collector::{
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
 use culprit_core::limits::OperationGuard;
 use culprit_mssql_provider::native_test_support::{self, AG_REDO_STREAM_ROWS, AgRedoBlockingFixture, SourceEndpoint};
 use culprit_read::cancellation::CollectionCancellation;
@@ -185,9 +187,9 @@ fn synthesize(
 ) -> Result<DerivedDiagnosis> {
     let hist_origs = histories.iter().map(|h| h.verified_original()).collect::<Result<Vec<_>>>()?;
     let cap_origs = captures.iter().map(|c| c.verified_original()).collect::<Result<Vec<_>>>()?;
-    let mut originals: Vec<&dyn OriginalProjection> = Vec::new();
-    originals.extend(hist_origs.iter().map(|o| o as &dyn OriginalProjection));
-    originals.extend(cap_origs.iter().map(|o| o as &dyn OriginalProjection));
+    let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = Vec::new();
+    originals.extend(hist_origs.iter().map(|o| o as &dyn OriginalProjection<NativeProjection>));
+    originals.extend(cap_origs.iter().map(|o| o as &dyn OriginalProjection<NativeProjection>));
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "native-mssql-ag-secondary-1",

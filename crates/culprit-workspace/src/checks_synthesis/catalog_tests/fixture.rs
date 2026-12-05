@@ -1,4 +1,6 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
 
 pub(super) fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
@@ -48,7 +50,7 @@ pub(super) fn set_native_clock(source: &mut CollectionDescription, at: &str) {
         (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
 }
 fn source(
-    primary: &dyn OriginalProjection,
+    primary: &dyn OriginalProjection<NativeProjection>,
     dataset: SnapshotDataset,
     name: &str,
     at: &str,
@@ -83,7 +85,7 @@ fn native_table() -> MssqlTableSnapshot {
     *table
 }
 pub(super) fn table_rows(
-    primary: &dyn OriginalProjection,
+    primary: &dyn OriginalProjection<NativeProjection>,
     at: &str,
     partial: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -97,12 +99,17 @@ pub(super) fn table_rows(
     ))];
     (source(primary, SnapshotDataset::Tables, source_id::TABLES, at, records.len(), partial), records)
 }
-pub(super) async fn table(primary: &dyn OriginalProjection, at: &str, sequence: u64, partial: bool) -> EvidenceCapture {
+pub(super) async fn table(
+    primary: &dyn OriginalProjection<NativeProjection>,
+    at: &str,
+    sequence: u64,
+    partial: bool,
+) -> EvidenceCapture {
     let (source, rows) = table_rows(primary, at, partial);
     capture(source, rows, sequence, at, EvidenceFamily::OperationalSamples).await
 }
 pub(super) async fn index(
-    primary: &dyn OriginalProjection,
+    primary: &dyn OriginalProjection<NativeProjection>,
     at: &str,
     sequence: u64,
     other_literal: bool,
@@ -143,7 +150,10 @@ pub(super) async fn index(
     let source = source(primary, SnapshotDataset::Indexes, source_id::INDEXES, at, rows.len(), false);
     capture(source, rows, sequence, at, EvidenceFamily::OperationalSamples).await
 }
-pub(super) fn column_rows(primary: &dyn OriginalProjection, at: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
+pub(super) fn column_rows(
+    primary: &dyn OriginalProjection<NativeProjection>,
+    at: &str,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let table = native_table();
     let column = MssqlColumnDefinition {
         table: table.identity,
@@ -177,11 +187,19 @@ pub(super) fn column_rows(primary: &dyn OriginalProjection, at: &str) -> (Collec
     let source = source(primary, SnapshotDataset::Columns, source_id::COLUMNS, at, rows.len(), false);
     (source, rows)
 }
-pub(super) async fn columns(primary: &dyn OriginalProjection, at: &str, sequence: u64) -> EvidenceCapture {
+pub(super) async fn columns(
+    primary: &dyn OriginalProjection<NativeProjection>,
+    at: &str,
+    sequence: u64,
+) -> EvidenceCapture {
     let (source, rows) = column_rows(primary, at);
     capture(source, rows, sequence, at, EvidenceFamily::ObjectDefinitions).await
 }
-pub(super) async fn statistics(primary: &dyn OriginalProjection, at: &str, sequence: u64) -> EvidenceCapture {
+pub(super) async fn statistics(
+    primary: &dyn OriginalProjection<NativeProjection>,
+    at: &str,
+    sequence: u64,
+) -> EvidenceCapture {
     let table = native_table();
     let statistic = MssqlStatisticsSnapshot {
         table: table.identity,
@@ -214,7 +232,7 @@ pub(super) async fn statistics(primary: &dyn OriginalProjection, at: &str, seque
     capture(source, rows, sequence, &collected_at, EvidenceFamily::OperationalSamples).await
 }
 pub(super) fn settings_rows(
-    primary: &dyn OriginalProjection,
+    primary: &dyn OriginalProjection<NativeProjection>,
     at: &str,
     value: Option<&str>,
     partial: bool,
@@ -239,7 +257,7 @@ pub(super) fn settings_rows(
     (source(primary, SnapshotDataset::Settings, source_id::SETTINGS, at, rows.len(), partial), rows)
 }
 pub(super) async fn settings(
-    primary: &dyn OriginalProjection,
+    primary: &dyn OriginalProjection<NativeProjection>,
     at: &str,
     sequence: u64,
     value: Option<&str>,

@@ -362,7 +362,7 @@ async fn an_interrupted_receipt_inventory_walk_never_turns_an_unvisited_head_int
 
 #[test]
 fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_intent_lineage() {
-    let mut intent = culprit_evidence::analytical::test_support::investigation_fixture().intent;
+    let mut intent = culprit_core::evidence::test_support::investigation_fixture().intent;
     intent.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms = 0.0;
     let mut changed = intent.clone();
     changed.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms = -0.0;

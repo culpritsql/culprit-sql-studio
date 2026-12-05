@@ -3,10 +3,11 @@ use super::*;
 use crate::analytical::encoding::EncodedBatch;
 use crate::analytical::sink::AnalyticalStore;
 use crate::delivery::sink::Submission;
+use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::{analytical::ProjectionCatalog, delivery::recovery::CommittedRange};
+use culprit_evidence::delivery::recovery::RangeProof;
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, sync::Mutex};
 
@@ -41,18 +42,18 @@ impl AnalyticalReadStore for Warehouse {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.catalog.get(stream)?.logical_values(row)
     }
-    async fn audit_membership(&self, _: &CommittedRange, _: usize) -> Result<usize> {
+    async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         Ok(1)
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch_id: &str,
         after: usize,
         until: usize,
         limit: usize,
     ) -> Result<AnalyticalReadPage> {
-        let batch = range.manifest().batches.iter().find(|batch| batch.batch_id == batch_id).unwrap();
+        let batch = range.batches().iter().find(|batch| batch.batch_id == batch_id).unwrap();
         let schema = self.catalog.get(batch.stream)?;
         let ordinal = schema.columns().iter().position(|column| column.name == "RowOrdinal").unwrap();
         let rows = self.rows.lock().unwrap();
@@ -65,7 +66,7 @@ impl AnalyticalReadStore for Warehouse {
             .collect();
         Self::page(selected, limit)
     }
-    async fn publication_rows(&self, _: &CommittedRange, limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, _: &dyn RangeProof, limit: usize) -> Result<AnalyticalReadPage> {
         Self::page(self.publication.lock().unwrap().clone().into_iter().collect(), limit)
     }
 }
@@ -76,11 +77,11 @@ impl AnalyticalStore for Warehouse {
     }
     async fn dispatch(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         _: &DeliveryAttempt,
         encoded: Arc<EncodedBatch>,
     ) -> Result<Submission> {
-        let batch = range.manifest().batches.iter().find(|batch| batch.batch_id == encoded.batch_id).unwrap();
+        let batch = range.batches().iter().find(|batch| batch.batch_id == encoded.batch_id).unwrap();
         let schema = self.catalog.get(batch.stream)?;
         let rows = std::fs::read_to_string(encoded.path())
             .unwrap()
@@ -93,7 +94,7 @@ impl AnalyticalStore for Warehouse {
         self.rows.lock().unwrap().insert(batch.batch_id.clone(), rows);
         Ok(Submission::Accepted)
     }
-    async fn publish(&self, _: &CommittedRange, _: &DeliveryAttempt, _: &str, bytes: Vec<u8>) -> Result<()> {
+    async fn publish(&self, _: &dyn RangeProof, _: &DeliveryAttempt, _: &str, bytes: Vec<u8>) -> Result<()> {
         let fields: Map<String, Value> = serde_json::from_slice(&bytes).unwrap();
         *self.publication.lock().unwrap() =
             Some(self.catalog.publication().columns().iter().map(|column| fields[&column.name].clone()).collect());

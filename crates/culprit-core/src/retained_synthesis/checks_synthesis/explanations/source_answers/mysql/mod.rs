@@ -1,4 +1,5 @@
 use super::*;
+use crate::evidence::NativeProjection;
 mod metadata_locks;
 
 fn note_missing(explanation: &mut Explanation) {
@@ -8,7 +9,7 @@ fn note_missing(explanation: &mut Explanation) {
 impl MysqlAnswer {
     pub(super) fn append_retained(
         &self,
-        original: &dyn OriginalProjection,
+        original: &dyn OriginalProjection<NativeProjection>,
         roster: Option<&Roster>,
         followup: &mut Explanation,
     ) -> Result<()> {

@@ -1,10 +1,11 @@
 use super::*;
+use crate::evidence::NativeProjection;
 mod transaction_metadata;
 
 impl PostgresAnswer {
     pub(super) fn append_retained(
         &self,
-        originals: &[&dyn OriginalProjection],
+        originals: &[&dyn OriginalProjection<NativeProjection>],
         episode: &DiagnosticEpisode,
         followup: &mut Explanation,
     ) -> Result<()> {

@@ -10,6 +10,12 @@ use zeroize::Zeroizing;
 pub(super) struct SignedHeaders {
     pub headers: BTreeMap<String, Secret>,
 }
+impl SignedHeaders {
+    pub(super) fn apply<B>(&self, request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+        self.headers.iter().fold(request, |request, (key, value)| request.header(key, value.expose_secret()))
+    }
+}
+
 pub(super) fn sign(
     method: &str,
     path: &str,

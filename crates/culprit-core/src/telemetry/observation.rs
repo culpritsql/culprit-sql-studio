@@ -1134,7 +1134,9 @@ impl SourceObservation {
             Self::DerivedDiagnosis(description) => description.is_valid(),
             Self::CollectorConnection(description) => description.is_valid(),
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FileFeed(range)), scope: None } => {
-                range.covers(snapshot)
+                snapshot.is_valid()
+                    && snapshot.sources.iter().all(|source| source.complete_scope)
+                    && range.bytes_read().is_some_and(|bytes| u64::from(snapshot.records) <= bytes)
             }
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None } => {
                 local_resource_header_is_valid(snapshot)

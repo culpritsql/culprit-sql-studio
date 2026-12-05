@@ -1,24 +1,23 @@
 use super::*;
+use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::Blobs;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_core::{telemetry::*, *};
+use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::evidence::{PublishedResourceHint, PublishedResourceQuery, resource_namespace_id};
-use culprit_evidence::{
-    analytical::{
-        ProjectionCatalog,
-        indexes::ProjectionIndexes,
-        publication,
-        read_store::{AnalyticalReadPage, AnalyticalReadStore},
-        test_support::{self, Blobs, ReadOnlyFixture},
-    },
-    delivery::{
-        contract::Contract,
-        object_store::ObjectRecoveryReader,
-        object_store::{
-            state::{CommitIndex, Root},
-            transport::{ObjectRead, ObjectReadTransport},
-        },
-        recovery::{CommittedRange, RecoveryRead, reopen},
-    },
-};
+use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_evidence::analytical::publication;
+use culprit_evidence::analytical::read_store::AnalyticalReadPage;
+use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::object_store::state::CommitIndex;
+use culprit_evidence::delivery::object_store::state::Root;
+use culprit_evidence::delivery::object_store::transport::ObjectRead;
+use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_evidence::delivery::recovery::RangeProof;
+use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_evidence::delivery::recovery::reopen;
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
@@ -75,10 +74,10 @@ impl AnalyticalReadStore for Publications {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.catalog.schema(stream)?.logical_values(row)
     }
-    async fn audit_membership(&self, _: &CommittedRange, _: usize) -> Result<usize> {
+    async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         panic!("discovery cannot read native bodies")
     }
-    async fn rows(&self, _: &CommittedRange, _: &str, _: usize, _: usize, _: usize) -> Result<AnalyticalReadPage> {
+    async fn rows(&self, _: &dyn RangeProof, _: &str, _: usize, _: usize, _: usize) -> Result<AnalyticalReadPage> {
         panic!("discovery cannot read native bodies")
     }
     async fn resource_candidates(
@@ -135,7 +134,7 @@ impl AnalyticalReadStore for Publications {
         self.requests.fetch_add(1, Ordering::SeqCst);
         Ok(Self::page(vec![]))
     }
-    async fn publication_rows(&self, range: &CommittedRange, _: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, _: usize) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         let fault = *self.fault.lock().unwrap();
         if matches!(fault, Fault::LateFinal) {
@@ -147,7 +146,7 @@ impl AnalyticalReadStore for Publications {
         Ok(Self::page(if matches!(fault, Fault::NoPublication) {
             vec![]
         } else {
-            vec![self.rows[&range.manifest().range_id].clone()]
+            vec![self.rows[range.range_id()].clone()]
         }))
     }
 }
@@ -155,7 +154,7 @@ struct Archive {
     service: EvidenceService,
     store: Arc<Publications>,
     objects: Arc<Blobs>,
-    manifests: Vec<culprit_evidence::delivery::evidence::RangeManifest>,
+    manifests: Vec<culprit_core::evidence::RangeManifest>,
 }
 impl Archive {
     /// All originals are canonical fixture captures. Only committed root/index ownership is assembled here,

@@ -8,8 +8,8 @@ use crate::fleet::journal::FocusedStage;
 use crate::fleet::scheduler::Outcome;
 use crate::outbox::DiagnosticInputState;
 use crate::outbox::Outbox;
+use culprit_core::evidence::test_support::request_memory_evidence;
 use culprit_core::telemetry::*;
-use culprit_evidence::analytical::test_support::request_memory_evidence;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 

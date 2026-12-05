@@ -3,7 +3,7 @@ use super::{
     ProjectionCatalog,
     evidence::{FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceQuery},
 };
-use crate::delivery::{contract::Contract, recovery::CommittedRange};
+use crate::delivery::{contract::Contract, recovery::RangeProof};
 use async_trait::async_trait;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -26,16 +26,16 @@ pub trait AnalyticalReadStore: Send + Sync {
     fn catalog(&self) -> Arc<dyn ProjectionCatalog>;
     /// Restore logical nulls, timestamp units and JSON containers using the native physical schema.
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>>;
-    async fn audit_membership(&self, range: &CommittedRange, byte_limit: usize) -> Result<usize>;
+    async fn audit_membership(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<usize>;
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch_id: &str,
         after: usize,
         until: usize,
         byte_limit: usize,
     ) -> Result<AnalyticalReadPage>;
-    async fn publication_rows(&self, range: &CommittedRange, byte_limit: usize) -> Result<AnalyticalReadPage>;
+    async fn publication_rows(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<AnalyticalReadPage>;
     /// Optional source-free publication discovery. The common reader authenticates each selected original separately.
     async fn resource_candidates(
         &self,

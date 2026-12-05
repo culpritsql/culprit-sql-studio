@@ -1,8 +1,8 @@
 use super::*;
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_evidence::analytical::test_support::ManagedInstanceResourceCase;
-use culprit_evidence::analytical::test_support::managed_instance_resource_case;
+use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
+use culprit_core::evidence::test_support::managed_instance_resource_case;
 use culprit_workspace::OutboxCaptureReader;
 #[tokio::test]
 async fn selected_local_history_uses_canonical_values_and_preserves_all_three_clock_scopes() {

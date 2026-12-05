@@ -1,8 +1,13 @@
 //! Bounded database/time discovery returns hints only; original manifests and rows remain the proof owner.
 use super::{EvidenceReadBudget, EvidenceReadMetrics};
-use culprit_core::{IncidentDatabaseSelector, telemetry::*};
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{
+    plan::digest,
+    time::{ObservationBounds, TelemetryInterval},
+    valid_digest,
+};
+use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 

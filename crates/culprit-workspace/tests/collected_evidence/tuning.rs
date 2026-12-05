@@ -1,9 +1,9 @@
 use super::*;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::TuningCase;
 use culprit_core::{ErrorDetail, SourceState};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
-use culprit_evidence::analytical::test_support;
-use culprit_evidence::analytical::test_support::TuningCase;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]
@@ -104,7 +104,8 @@ async fn wrong_dataset_family_or_shared_subject_cannot_be_reinterpreted_as_tunin
 
 #[tokio::test]
 async fn original_local_forcing_and_scalar_work_replay_as_independent_context_after_recovery() {
-    use culprit_evidence::analytical::test_support::{ParameterEvidenceCase, parameter_evidence};
+    use culprit_core::evidence::test_support::ParameterEvidenceCase;
+    use culprit_core::evidence::test_support::parameter_evidence;
     let (source, records) = test_support::tuning_evidence(TuningCase::LocalForcedRecovery);
     assert_eq!(source.target.database().unwrap().incarnation, None);
     let fixture = Fixture::new(source.clone(), records.clone()).await;

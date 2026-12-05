@@ -1,7 +1,7 @@
 use super::*;
-use culprit_evidence::analytical::test_support::CdcCase;
-use culprit_evidence::analytical::test_support::assert_operational_capture;
-use culprit_evidence::analytical::test_support::cdc_evidence;
+use culprit_core::evidence::test_support::CdcCase;
+use culprit_core::evidence::test_support::assert_operational_capture;
+use culprit_core::evidence::test_support::cdc_evidence;
 use culprit_workspace::collected_resources;
 #[tokio::test]
 async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_without_recovery() {

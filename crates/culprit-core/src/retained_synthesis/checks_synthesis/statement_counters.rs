@@ -2,6 +2,7 @@
 //! When qualified same-owner SQL definitions accompany a guarded PostgreSQL counter roster, the shared pipeline
 //! evaluates ordinary performance checks without inventing intervals, origins or executable schema SQL.
 use super::*;
+use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{
     catalogs::CatalogContext,
     statement_counters::{StatementCounterOutcome, StatementFindingEvidence, analyze_statement_counters_in},
@@ -14,13 +15,13 @@ pub(super) struct StatementCounterProjection {
     pub evaluated: bool,
 }
 
-pub(super) fn supports(original: &dyn OriginalProjection) -> bool {
+pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     original.source().observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::StatementCounters)
 }
 
 pub(super) fn project(
-    primary: &dyn OriginalProjection,
-    originals: &[&dyn OriginalProjection],
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     description: &DerivedDiagnosisDescription,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &CatalogContext,

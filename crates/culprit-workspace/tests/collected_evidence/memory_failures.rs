@@ -1,10 +1,11 @@
 use super::fixture::Fixture;
 use culprit_core::engine_ids;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::memory_failure_evidence;
 use culprit_core::{
     SnapshotDraft as Snapshot, SourceOutcome, SourceState, operations::MemoryFailureSnapshot, source_id, telemetry::*,
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_evidence::analytical::test_support::{self, memory_failure_evidence};
 use culprit_workspace::collected_resources;
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {
@@ -301,7 +302,8 @@ fn relabeling_pool_failures_as_operational_cannot_mint_the_required_native_pool_
 #[tokio::test]
 async fn original_instance_qualification_and_missing_pool_process_authority_are_visible_without_hiding_failure_rows_or_recovery()
  {
-    use culprit_evidence::analytical::test_support::{DiagnosticOriginalCase, diagnostic_original_evidence};
+    use culprit_core::evidence::test_support::DiagnosticOriginalCase;
+    use culprit_core::evidence::test_support::diagnostic_original_evidence;
     for case in [DiagnosticOriginalCase::Memory, DiagnosticOriginalCase::MemoryAmbiguousPool] {
         let (source, records) = diagnostic_original_evidence(case);
         let fixture = Fixture::new(source.clone(), records).await;

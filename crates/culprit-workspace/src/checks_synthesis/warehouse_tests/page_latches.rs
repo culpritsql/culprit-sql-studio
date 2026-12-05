@@ -10,6 +10,7 @@ use super::*;
 use culprit_core::WaitResourceKind;
 #[cfg(test)]
 use culprit_core::engine_ids;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
 use test_support::{
     PageTaskHolderCase, PageWriterCase, page_task_holder_fixture, page_writer_fixture, shared_page_wait_evidence_cases,

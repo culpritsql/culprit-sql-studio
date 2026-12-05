@@ -1,14 +1,14 @@
 use super::*;
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::InstanceResourceCase;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_core::telemetry::CollectionStop;
-use culprit_evidence::{
-    analytical::{
-        ProjectionCatalog,
-        read_store::{AnalyticalReadPage, AnalyticalReadStore},
-        test_support::{self, InstanceResourceCase, ReadOnlyFixture},
-    },
-    delivery::{object_store::transport::ObjectReadTransport, recovery::CommittedRange},
-};
+use culprit_evidence::analytical::ProjectionCatalog;
+use culprit_evidence::analytical::read_store::AnalyticalReadPage;
+use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_warehouse::recovery_config::RecoveryConfig;
 use std::{
     collections::BTreeMap,
@@ -178,13 +178,13 @@ impl AnalyticalReadStore for CancelFinalRows {
     ) -> Result<serde_json::Map<String, serde_json::Value>> {
         self.inner.logical_values(stream, row)
     }
-    async fn audit_membership(&self, range: &CommittedRange, byte_limit: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<usize> {
         self.queries.fetch_add(1, Ordering::SeqCst);
         self.inner.audit_membership(range, byte_limit).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -203,7 +203,7 @@ impl AnalyticalReadStore for CancelFinalRows {
         }
         Ok(page)
     }
-    async fn publication_rows(&self, range: &CommittedRange, byte_limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<AnalyticalReadPage> {
         self.queries.fetch_add(1, Ordering::SeqCst);
         self.inner.publication_rows(range, byte_limit).await
     }

@@ -44,6 +44,7 @@ ureq.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
 culprit-collector = { workspace = true, features = ["test-support"] }

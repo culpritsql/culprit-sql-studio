@@ -1,11 +1,12 @@
-use super::evidence::RangeManifest;
-use culprit_core::telemetry::*;
+use super::range::{RangeDomain, RangeManifest};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_model::valid_digest;
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{
+    DiagnosticEvidenceRef, ExportedRecord, MAX_DIAGNOSTIC_EPISODES, OriginalHistoryRow, TelemetryStream,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS: usize = MAX_DIAGNOSTIC_EPISODES;
@@ -83,14 +84,13 @@ pub struct OriginalHistoryPointer {
     pub reference: DiagnosticEvidenceRef,
 }
 impl OriginalHistoryPointer {
-    pub fn from_record(
-        manifest: &RangeManifest,
-        row: &ExportedRecord,
+    pub fn from_record<D: RangeDomain, Row: OriginalHistoryRow<Source = D::Source>>(
+        manifest: &RangeManifest<D>,
+        row: &ExportedRecord<Row>,
         ordinal: u32,
         owner: culprit_model::ResolvedEngine,
     ) -> Result<Option<Self>> {
-        let Some(revision) = original_revision(&row.record) else { return Ok(None) };
-        let Some(group_key) = revision.episode.original_group_key()? else { return Ok(None) };
+        let Some(group_key) = row.record.original_group_key()? else { return Ok(None) };
         if ExportedRecord::new_in(&manifest.source, &manifest.capture, row.record.clone(), owner)? != *row {
             return Err(locate_error!(invalid(), "evidence.original_pointer.canonical_row"));
         }
@@ -164,23 +164,6 @@ impl OriginalGroupHeads {
         self.0.insert(pointer.group_key.clone(), hash.clone());
         Ok(hash)
     }
-}
-
-pub fn original_revision(record: &TelemetryRecord) -> Option<&DiagnosticRevision> {
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        source,
-        key,
-        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
-        ..
-    }) = record
-    else {
-        return None;
-    };
-    (source == DIAGNOSTICS_SOURCE
-        && key == &revision.id
-        && revision.is_valid()
-        && matches!(revision.episode.signal, DiagnosticSignal::OriginalObservation { .. }))
-    .then_some(revision.as_ref())
 }
 
 fn invalid() -> culprit_model::Error {

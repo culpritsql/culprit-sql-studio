@@ -1,5 +1,6 @@
 //! Resolve only original rows from the same bounded node/database capture.
 use super::*;
+use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 
 const MAX_CONTEXT_REFERENCES: usize = 6;
@@ -100,12 +101,18 @@ fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation)
 }
 
 pub(super) trait RetainedOperationalCondition {
-    fn explain_retained_original(original: &dyn OriginalProjection, position: usize) -> Result<Explanation>;
+    fn explain_retained_original(
+        original: &dyn OriginalProjection<NativeProjection>,
+        position: usize,
+    ) -> Result<Explanation>;
     fn accepts_retained_observation(source: &CollectionDescription, record: &TelemetryRecord) -> bool;
 }
 
 impl RetainedOperationalCondition for ClickHouseObservation {
-    fn explain_retained_original(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    fn explain_retained_original(
+        original: &dyn OriginalProjection<NativeProjection>,
+        position: usize,
+    ) -> Result<Explanation> {
         let record = &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record;
         let Some(DiagnosticOriginalCondition::ClickHouse { incident, .. }) =
             DiagnosticOriginalCondition::from_record(original.source(), record)

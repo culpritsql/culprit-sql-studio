@@ -1,6 +1,7 @@
 use super::*;
 use culprit_collector::{analytical::test_support::LocalCaptureFixture, outbox::CompletedCaptureBudget};
-use culprit_evidence::analytical::test_support::{MetadataLockContextCase, metadata_lock_context_evidence};
+use culprit_core::evidence::test_support::MetadataLockContextCase;
+use culprit_core::evidence::test_support::metadata_lock_context_evidence;
 use culprit_workspace::OutboxCaptureReader;
 #[tokio::test]
 async fn authenticated_ticket_context_uses_the_existing_local_tool_and_preserves_candidate_only_roles() {

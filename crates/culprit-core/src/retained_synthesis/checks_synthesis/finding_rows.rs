@@ -73,7 +73,7 @@ pub(super) fn redact_links(projected: &mut DerivedFinding, grammar: &crate::dial
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_evidence::analytical::test_support::derived_diagnosis_output;
+    use crate::evidence::test_support::derived_diagnosis_output;
     use serde_json::json;
 
     #[test]

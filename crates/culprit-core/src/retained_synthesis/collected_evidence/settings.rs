@@ -1,5 +1,6 @@
 //! One native Settings original feeds the installed pure pipeline without query-history or current catalog claims.
 use super::*;
+use crate::evidence::NativeProjection;
 mod postgres;
 use crate::{MeasurementScope, Report, locate_error, telemetry::*};
 use std::collections::BTreeSet;
@@ -11,7 +12,7 @@ pub struct RetainedSettingsAnalysis {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn analyze_settings_original(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
 ) -> Result<RetainedSettingsAnalysis> {
     let fixture_roster = culprit_portable_roster::builtin_roster();
@@ -23,7 +24,7 @@ pub fn analyze_settings_original(
 }
 
 pub(crate) fn analyze_settings_original_impl(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,
 ) -> Result<RetainedSettingsAnalysis> {
@@ -78,7 +79,7 @@ pub(crate) fn analyze_settings_original_impl(
     Ok(RetainedSettingsAnalysis { report, limitations })
 }
 
-fn validate_original(original: &dyn OriginalProjection) -> Result<&StateSnapshotDescription> {
+fn validate_original(original: &dyn OriginalProjection<NativeProjection>) -> Result<&StateSnapshotDescription> {
     let source = original.source();
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let execution = source.observation.snapshot_acquisition_context().ok_or_else(|| locate_error!(invalid()))?;
@@ -102,7 +103,7 @@ fn validate_original(original: &dyn OriginalProjection) -> Result<&StateSnapshot
     Ok(header)
 }
 /// The proof reader still authenticates each row. This attaches those same native facts, not a new source.
-pub fn settings_read(original: &dyn OriginalProjection) -> Result<PostgresSettingsRead> {
+pub fn settings_read(original: &dyn OriginalProjection<NativeProjection>) -> Result<PostgresSettingsRead> {
     validate_original(original)?;
     let source = original.source();
     let observations = observations(original)?;
@@ -132,7 +133,7 @@ struct SettingsProjection {
     complete: bool,
     recovery_limited: bool,
 }
-fn project_settings(original: &dyn OriginalProjection) -> Result<SettingsProjection> {
+fn project_settings(original: &dyn OriginalProjection<NativeProjection>) -> Result<SettingsProjection> {
     let context = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
     match context.format {
         NativeSettingsFormat::PostgresSettings => {
@@ -166,7 +167,7 @@ fn project_settings(original: &dyn OriginalProjection) -> Result<SettingsProject
         }
     }
 }
-fn observations(original: &dyn OriginalProjection) -> Result<Vec<SettingObservation>> {
+fn observations(original: &dyn OriginalProjection<NativeProjection>) -> Result<Vec<SettingObservation>> {
     let source = original.source();
     let mut keys = BTreeSet::new();
     let mut observations = Vec::new();

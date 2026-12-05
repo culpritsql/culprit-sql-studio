@@ -1,5 +1,10 @@
 use super::fixture::Fixture;
 use culprit_core::engine_ids;
+use culprit_core::evidence::test_support::memory_failure_evidence;
+use culprit_core::evidence::test_support::object_definition_bound_join_evidence;
+use culprit_core::evidence::test_support::object_definition_evidence_cases;
+use culprit_core::evidence::test_support::object_definition_hydration_evidence;
+use culprit_core::evidence::test_support::object_definition_retained_input_evidence;
 use culprit_core::plan_facts::RelationalInputKind;
 use culprit_core::{
     CachedPlanIdentity, CachedPlanLimit, CachedPlanPayload, MeasurementScope, PlanKind, SourceState, telemetry::*,
@@ -7,11 +12,6 @@ use culprit_core::{
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
-use culprit_evidence::analytical::test_support::memory_failure_evidence;
-use culprit_evidence::analytical::test_support::object_definition_bound_join_evidence;
-use culprit_evidence::analytical::test_support::object_definition_evidence_cases;
-use culprit_evidence::analytical::test_support::object_definition_hydration_evidence;
-use culprit_evidence::analytical::test_support::object_definition_retained_input_evidence;
 use culprit_workspace::collected_resources;
 
 mod memory_feedback;

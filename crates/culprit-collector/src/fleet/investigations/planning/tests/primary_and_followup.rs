@@ -1,6 +1,7 @@
 //! Exercise the actual finite roster with a genuine existing question and its original receipts.
 use super::*;
-use culprit_evidence::analytical::test_support::{ExecutionProfileCase, current_execution_profile_fixture};
+use culprit_core::evidence::test_support::ExecutionProfileCase;
+use culprit_core::evidence::test_support::current_execution_profile_fixture;
 
 #[test]
 fn declared_child_refusals_never_remove_the_existing_primary_roster() {

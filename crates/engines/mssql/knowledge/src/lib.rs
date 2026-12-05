@@ -13,6 +13,7 @@ pub mod last_actual_plans;
 pub mod native_failures;
 pub mod operational_sections;
 pub mod platform;
+pub mod publication_references;
 pub mod query_store;
 pub mod read_sources;
 pub mod replica;

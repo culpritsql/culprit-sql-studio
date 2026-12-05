@@ -12,6 +12,7 @@ doctest = false
 [features]
 default = ["write"]
 write = ["dep:culprit-collector"]
+conformance-tests = ["write"]
 
 [dependencies]
 culprit-evidence.workspace = true
@@ -29,8 +30,5 @@ ureq.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-culprit-core.workspace = true
 culprit-evidence = { workspace = true, features = ["test-support"] }
-culprit-store-clickhouse = { workspace = true, features = ["write"] }
 tempfile.workspace = true
-culprit-collector = { workspace = true, features = ["test-support"] }

@@ -1,5 +1,6 @@
 //! Compare qualified retained configuration reads through the existing history owner, never a timestamp detector.
 use super::*;
+use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
@@ -7,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Configurations = BTreeMap<Vec<u8>, Setting>;
 pub(super) struct SettingsComparison<'a> {
-    previous: &'a dyn OriginalProjection,
-    current: &'a dyn OriginalProjection,
+    previous: &'a dyn OriginalProjection<NativeProjection>,
+    current: &'a dyn OriginalProjection<NativeProjection>,
     before: Configurations,
     after: Configurations,
     evaluation: DerivedChangeEvaluation,
@@ -19,8 +20,8 @@ pub(super) struct ComparisonPlan<'a> {
 }
 impl<'a> ComparisonPlan<'a> {
     pub fn select(
-        primary: &dyn OriginalProjection,
-        originals: &[&'a dyn OriginalProjection],
+        primary: &dyn OriginalProjection<NativeProjection>,
+        originals: &[&'a dyn OriginalProjection<NativeProjection>],
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
         let mut plan = Self { comparison: None, issues: vec![] };
@@ -148,13 +149,16 @@ impl<'a> ComparisonPlan<'a> {
 fn time(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>> {
     chrono::DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()))
 }
-fn native_ordered(previous: &dyn OriginalProjection, current: &dyn OriginalProjection) -> Result<bool> {
+fn native_ordered(
+    previous: &dyn OriginalProjection<NativeProjection>,
+    current: &dyn OriginalProjection<NativeProjection>,
+) -> Result<bool> {
     let before = previous.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let after = current.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     Ok(time(&before.observed_until)? <= time(&after.observed_from)?)
 }
 fn configurations(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     engine: EngineId,
 ) -> std::result::Result<Configurations, DerivedContextIssue> {
     if !catalogs::complete(original) {

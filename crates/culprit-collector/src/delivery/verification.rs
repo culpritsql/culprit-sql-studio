@@ -1,9 +1,9 @@
 //! Durable, bounded verification pages. A private progress record is never an externally deserializable proof.
 use super::sink::TelemetrySink;
 use super::sink::VerificationBudget;
+use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::MAX_RANGE_RECORDS;
 use culprit_evidence::delivery::receipts::ReceiptPage;
-use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;

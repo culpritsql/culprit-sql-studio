@@ -1,12 +1,16 @@
 //! One bounded native-row index per compatible window/population; no per-query scans of every capture.
 use super::*;
+use crate::evidence::NativeProjection;
 
 pub(super) struct NativeInputs<'a> {
     runtime: BTreeMap<String, Vec<&'a RuntimeMeasurement>>,
     plans: BTreeMap<&'a str, &'a PlanDefinition>,
 }
 impl<'a> NativeInputs<'a> {
-    pub fn new(originals: &[&'a dyn OriginalProjection], population: &CollectedQueryPopulation) -> Result<Self> {
+    pub fn new(
+        originals: &[&'a dyn OriginalProjection<NativeProjection>],
+        population: &CollectedQueryPopulation,
+    ) -> Result<Self> {
         let mut index = Self { runtime: BTreeMap::new(), plans: BTreeMap::new() };
         let requested = match population {
             CollectedQueryPopulation::Population { identity } => Some(identity),

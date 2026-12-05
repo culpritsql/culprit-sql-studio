@@ -4,13 +4,13 @@ use culprit_admission::SourceGate;
 use culprit_collector::capture;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::outbox::Outbox;
+use culprit_core::evidence::test_support::compiler_admission_evidence;
+use culprit_core::evidence::test_support::compiler_admission_investigation_fixture;
+use culprit_core::evidence::test_support::query_compilation_evidence;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{ErrorDetail, SourceState};
-use culprit_evidence::analytical::test_support::compiler_admission_evidence;
-use culprit_evidence::analytical::test_support::compiler_admission_investigation_fixture;
-use culprit_evidence::analytical::test_support::query_compilation_evidence;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
@@ -194,7 +194,7 @@ impl Fixture {
         let (mut source, mut rows) = if dataset == SnapshotDataset::Mssql(MssqlDataset::QueryCompilation) {
             query_compilation_evidence()
         } else {
-            culprit_evidence::analytical::test_support::cached_runtime_evidence_cases().pop().unwrap()
+            culprit_core::evidence::test_support::cached_runtime_evidence_cases().pop().unwrap()
         };
         let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
         else {

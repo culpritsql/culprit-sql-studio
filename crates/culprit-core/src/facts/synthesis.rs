@@ -1,5 +1,6 @@
 //! Dispatch retained reads through the concrete variant authenticated in the original.
 use super::EngineFact;
+use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
 use crate::{
     Engine, Result,
@@ -11,7 +12,7 @@ impl EngineFact {
     pub(crate) fn retained_focused_explanation(
         &self,
         report: &DiagnosticReport,
-        original: &dyn OriginalProjection,
+        original: &dyn OriginalProjection<NativeProjection>,
         position: usize,
         admitted_owner: impl FnOnce() -> Result<Engine>,
     ) -> Result<Explanation> {

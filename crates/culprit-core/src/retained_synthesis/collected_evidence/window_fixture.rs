@@ -1,14 +1,15 @@
 //! Deterministic query-cohort window fixture shared by pure synthesis and engine window tests.
+use crate::evidence::EvidenceCapture;
+use crate::evidence::ObjectRecoveryReader;
+use crate::evidence::test_support;
+use crate::evidence::test_support::QueryCohortCase;
+use crate::evidence::test_support::ReadOnlyFixture;
 use crate::{PublishedResourceWindow, RuntimePopulationMembership, telemetry::*};
-use culprit_evidence::analytical::test_support::{self, QueryCohortCase};
-use culprit_evidence::{
-    analytical::{
-        evidence::{EvidenceCapture, EvidenceFamily, EvidenceReadBudget, EvidenceReader},
-        indexes::ProjectionIndexes,
-        test_support::ReadOnlyFixture,
-    },
-    delivery::{object_store::ObjectRecoveryReader, recovery::reopen},
-};
+use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_evidence::analytical::evidence::EvidenceReader;
+use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_evidence::delivery::recovery::reopen;
 use std::sync::Arc;
 
 pub fn window(from: u32, until: u32) -> PublishedResourceWindow {

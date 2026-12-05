@@ -1,13 +1,14 @@
 //! Native answers select already verified context for an incident explanation.
 use super::*;
+use crate::evidence::NativeProjection;
 mod mssql;
 mod mysql;
 mod postgres;
 mod readable_secondary_recovery;
 
 struct AnswerOriginals<'a> {
-    result: &'a dyn OriginalProjection,
-    basis: Option<(&'a dyn OriginalProjection, usize)>,
+    result: &'a dyn OriginalProjection<NativeProjection>,
+    basis: Option<(&'a dyn OriginalProjection<NativeProjection>, usize)>,
 }
 
 pub(in crate::retained_synthesis::checks_synthesis) fn selected(
@@ -31,7 +32,7 @@ pub(in crate::retained_synthesis::checks_synthesis) fn answered_stages(
 }
 
 pub fn append(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     episode: &DiagnosticEpisode,
     roster: Option<&Roster>,
     explanation: &mut Explanation,
@@ -73,7 +74,7 @@ pub fn append(
 }
 
 pub(in crate::retained_synthesis::checks_synthesis) fn has_original(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     focus: &SourceReadFocus,
     answer: &SourceReadAnswer,
 ) -> Result<bool> {
@@ -81,7 +82,7 @@ pub(in crate::retained_synthesis::checks_synthesis) fn has_original(
 }
 
 fn select_originals<'a>(
-    originals: &[&'a dyn OriginalProjection],
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
     focus: &SourceReadFocus,
     answer: &SourceReadAnswer,
 ) -> Result<Option<AnswerOriginals<'a>>> {
@@ -135,14 +136,16 @@ pub(in crate::retained_synthesis::checks_synthesis) fn matches_result(
 mod tests {
     use super::*;
 
-    use culprit_evidence::{
-        analytical::{
-            evidence::{EvidenceCapture, EvidenceFamily, EvidenceReadBudget, EvidenceReader, RecoveryPayloadBudget},
-            indexes::ProjectionIndexes,
-            test_support::{self, ReadOnlyFixture},
-        },
-        delivery::{object_store::ObjectRecoveryReader, recovery::reopen},
-    };
+    use crate::evidence::EvidenceCapture;
+    use crate::evidence::ObjectRecoveryReader;
+    use crate::evidence::test_support;
+    use crate::evidence::test_support::ReadOnlyFixture;
+    use culprit_evidence::analytical::evidence::EvidenceFamily;
+    use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+    use culprit_evidence::analytical::evidence::EvidenceReader;
+    use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+    use culprit_evidence::analytical::indexes::ProjectionIndexes;
+    use culprit_evidence::delivery::recovery::reopen;
     use std::sync::Arc;
 
     async fn retained(
@@ -306,7 +309,7 @@ mod tests {
             &focus,
             SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(Box::new(answer))),
         );
-        let originals: [&dyn OriginalProjection; 2] = [&original, &result];
+        let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&original, &result];
         let explanations = IncidentExplanations::new(&originals);
         let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
         let output = explanations.for_episode_in(&episode, &roster).unwrap();
@@ -375,7 +378,7 @@ mod tests {
         assert!(explained.mechanism.is_none());
         assert!(explained.context_evidence.is_empty());
 
-        let originals: [&dyn OriginalProjection; 1] = [&original];
+        let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
         let explanations = IncidentExplanations::new(&originals);
         let saved = explanations.for_episode(&episode).unwrap();
         let admitted = explanations

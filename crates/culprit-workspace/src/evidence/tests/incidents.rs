@@ -1,10 +1,10 @@
 //! Genuine canonical stage/commit/projection proofs feed the actual database/time service. No native source runs.
 use super::{super::IncidentRequest, lifecycle::fixture::Fixture};
 use crate::collected_resources::references;
+use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::test_support;
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::*;
-use culprit_evidence::analytical::test_support;
-use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 
@@ -336,7 +336,7 @@ async fn cancellation_during_archive_ancestry_releases_the_existing_pending_owne
 async fn injected_incident_capability_uses_the_same_canonical_assembler_and_default_request_policy() {
     let scenario = scenario().await;
     let database = scenario.gold.manifest().source.target.database().unwrap();
-    let recovery = culprit_evidence::delivery::object_store::ObjectRecoveryReader::open(
+    let recovery = culprit_core::evidence::ObjectRecoveryReader::open(
         scenario.fixture.objects.clone(),
         scenario.fixture.service.contract().clone(),
     )

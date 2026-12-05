@@ -3,18 +3,19 @@ use super::{
     EvidenceReadPermit, EvidenceService, EvidenceSession,
     session::{MetadataAccounting, ReadFence, SessionUsage, add_metrics, deduct},
 };
+use crate::evidence::EvidenceCapture;
+use crate::evidence::EvidenceCaptureMetadata;
+use crate::evidence::NativeCaptureRows;
+use crate::evidence::ObjectRecoveryReader;
 use crate::{collected_analysis::EvidenceGapReason, serialization::JsonSizeError, telemetry::*, *};
+use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_evidence::analytical::evidence::FleetResourceQuery;
+use culprit_evidence::analytical::evidence::PublishedResourceHint;
+use culprit_evidence::analytical::evidence::resource_namespace_id;
+use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::reader_contract::{FleetReadFailure, FleetRequestTask};
-use culprit_evidence::{
-    analytical::evidence::{
-        EvidenceCapture, EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, FleetResourceQuery,
-        PublishedResourceHint, resource_namespace_id,
-    },
-    delivery::{
-        object_store::ObjectRecoveryReader,
-        recovery::{RecoveryRead, reopen},
-    },
-};
 use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeMap;
 
@@ -147,7 +148,7 @@ async fn evaluate_fleet(
             }
             Err(error) => return Err(error.into()),
         };
-        if !hint.matches_original(&range)? {
+        if !crate::evidence::matches_resource_hint(&hint, &range)? {
             return Err(DeliveryProblem::Integrity.error().into());
         }
         if !selection.accepts_acquisition(&range.manifest().collected_from, &range.manifest().collected_until) {

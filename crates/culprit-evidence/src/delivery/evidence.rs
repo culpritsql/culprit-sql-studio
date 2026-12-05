@@ -1,7 +1,6 @@
 //! The delivery manifest carries exact row membership, independently from physical submission attempts.
 use super::contract::*;
 use crate::original_projection::{CaptureDomain, ExportCapture, RecordBinding, authenticate_row};
-use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -126,99 +125,4 @@ impl BatchManifest {
         )
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct StreamAdvance {
-    pub stream_key: String,
-    pub previous: Option<String>,
-    pub next: String,
-}
-impl StreamAdvance {
-    pub fn file_feed_key(feed_id: &str) -> Result<String> {
-        if !valid_digest(feed_id) {
-            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.file_feed_advance.feed_id"));
-        }
-        Ok(format!("file-feed/{feed_id}"))
-    }
-
-    pub fn from_file_range(range: &FileFeedRange) -> Result<Self> {
-        if range.bytes_read().is_none() {
-            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.file_feed_advance.range"));
-        }
-        let encode = |position: &FileFeedPosition| {
-            serde_json::to_string(position).map_err(|_| {
-                locate_error!(DeliveryProblem::Integrity.error(), "evidence.file_feed_advance.position_serialize")
-            })
-        };
-        Ok(Self {
-            stream_key: Self::file_feed_key(&range.feed_id)?,
-            previous: range.previous.as_ref().map(encode).transpose()?,
-            next: encode(&range.end)?,
-        })
-    }
-
-    pub(super) fn is_file_feed(&self) -> bool {
-        self.stream_key.strip_prefix("file-feed/").is_some_and(valid_digest)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct NativeRange;
-
-impl super::range::RangeDomain for NativeRange {
-    type Source = CollectionDescription;
-    type Investigation = DiagnosticInvestigationLineage;
-    type ReadMetrics = ReadWorkMetrics;
-
-    fn streams(source: &CollectionDescription) -> &[TelemetryStream] {
-        source.observation.collection().streams()
-    }
-
-    fn source_is_complete(source: &CollectionDescription) -> bool {
-        source.observation.covers_request() && source.partition_is_consistent()
-    }
-
-    fn captured_range(source: &CollectionDescription) -> Result<culprit_protocol::CapturedRange> {
-        source.captured_range()
-    }
-
-    fn read_work_is_settled(metrics: &ReadWorkMetrics) -> bool {
-        metrics.is_valid() && !metrics.has_unconfirmed_work()
-    }
-
-    fn file_feed_advance(source: &CollectionDescription) -> Result<Option<StreamAdvance>> {
-        source.observation.file_feed_range().map(StreamAdvance::from_file_range).transpose()
-    }
-
-    fn validate_investigation(source: &CollectionDescription, owner: &DiagnosticInvestigationLineage) -> Result<()> {
-        let intent = owner.intent_for_source(source).map_err(|_| {
-            locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.investigation_intent")
-        })?;
-        let request = CollectionRequest {
-            subject: match &source.target {
-                CollectionTarget::Database(_) => CollectionSubject::Database,
-                CollectionTarget::ConfiguredConnection(_) => {
-                    return Err(locate_error!(
-                        DeliveryProblem::UnsupportedSchema.error(),
-                        "evidence.range_manifest.investigation_target"
-                    ));
-                }
-                CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
-            },
-            selection: intent.selection()?,
-            budget: intent.budget.clone(),
-        };
-        let invalid_binding =
-            || locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.investigation_binding");
-        if !owner.matches_request(&request) {
-            return Err(invalid_binding());
-        }
-        source.matches_request(&request).map_err(|mismatch| invalid_binding().with_diagnostic_from(&mismatch))?;
-        if !intent.matches_result_source(source) {
-            return Err(invalid_binding());
-        }
-        Ok(())
-    }
-}
-
-pub type RangeManifest = super::range::RangeManifest<NativeRange>;
+pub use culprit_protocol::StreamAdvance;

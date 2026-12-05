@@ -1,5 +1,6 @@
 //! Execution-population membership comes only from the authenticated source's native bindings.
 use super::*;
+use crate::evidence::NativeProjection;
 use crate::telemetry::{
     ExportedRecord, NativeIdentity, QueryExecutionPopulation, QueryHistoryPopulationBinding, RuntimeMeasurement,
     TelemetryRecord, WaitMeasurement,
@@ -21,7 +22,10 @@ pub(super) struct PopulationIndex<'a> {
 }
 
 impl<'a> PopulationIndex<'a> {
-    pub fn new(capture: &'a dyn OriginalProjection, requested: Option<&NativeIdentity>) -> Result<Self> {
+    pub fn new(
+        capture: &'a dyn OriginalProjection<NativeProjection>,
+        requested: Option<&NativeIdentity>,
+    ) -> Result<Self> {
         let selected = selected(capture, requested)?;
         let history = capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
         let partitioned = history
@@ -72,7 +76,7 @@ impl<'a> PopulationIndex<'a> {
 }
 
 fn selected(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     requested: Option<&NativeIdentity>,
 ) -> Result<Vec<CollectedQueryPopulation>> {
     let history = capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?;

@@ -20,6 +20,7 @@ use culprit_collector::{
 };
 use culprit_core::Provider;
 use culprit_core::TelemetryProvider;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::PostgresQuestion;
 use culprit_postgres_provider::{
     PostgresProvider,

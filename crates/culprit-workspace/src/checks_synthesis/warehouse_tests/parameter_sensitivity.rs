@@ -2,6 +2,7 @@
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
 use super::*;
 use culprit_core::engine_ids;
+use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{
     Actionability, FindingRuntimeVariation, Severity,

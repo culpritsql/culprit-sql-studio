@@ -1,4 +1,6 @@
 use super::*;
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeRange;
 use std::sync::atomic::Ordering;
 use test_support::{PageTaskHolderCase, page_task_holder_evidence};
 
@@ -201,7 +203,9 @@ async fn read(fixture: &Fixture, recovery: Option<RecoveryPayloadBudget>) -> cul
             &fixture.range,
             FAMILY,
             EvidenceReadBudget { recovery_payloads: recovery, ..budget() },
-            enabled.then_some(fixture.recovery.as_ref() as &dyn culprit_evidence::delivery::recovery::RecoveryRead),
+            enabled.then_some(
+                fixture.recovery.as_ref() as &dyn culprit_evidence::delivery::recovery::RecoveryRead<NativeRange>
+            ),
         )
         .await
 }

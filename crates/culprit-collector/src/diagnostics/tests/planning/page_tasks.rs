@@ -1,6 +1,6 @@
 use super::*;
-use culprit_evidence::analytical::test_support::PageTaskHolderCase;
-use culprit_evidence::analytical::test_support::page_task_holder_fixture;
+use culprit_core::evidence::test_support::PageTaskHolderCase;
+use culprit_core::evidence::test_support::page_task_holder_fixture;
 
 fn population_recipe() -> RecipeDescriptor {
     RecipeDescriptor {

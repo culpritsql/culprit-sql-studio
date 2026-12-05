@@ -1,5 +1,6 @@
 //! Numeric object generations and exact local ticks establish agreement; display names never repair it.
 use super::super::*;
+use crate::evidence::NativeProjection;
 use std::collections::{BTreeMap, BTreeSet};
 type ObjectId = (u32, u32);
 struct Subject<'a> {
@@ -25,7 +26,7 @@ struct Subjects<'a> {
     databases: BTreeSet<u32>,
 }
 
-fn has(originals: &[(u16, &dyn OriginalProjection)], dataset: SnapshotDataset) -> bool {
+fn has(originals: &[(u16, &dyn OriginalProjection<NativeProjection>)], dataset: SnapshotDataset) -> bool {
     originals.iter().any(|(_, original)| selection::dataset(*original) == Some(dataset))
 }
 impl<'a> Subjects<'a> {
@@ -292,7 +293,7 @@ pub(in crate::retained_synthesis::collected_evidence::catalogs) fn local(value: 
 
 impl CatalogContext {
     pub(in crate::retained_synthesis::collected_evidence::catalogs) fn relational_subjects_are_coherent(
-        originals: &[(u16, &dyn OriginalProjection)],
+        originals: &[(u16, &dyn OriginalProjection<NativeProjection>)],
     ) -> bool {
         let mut subjects = Subjects::default();
         for (_, original) in originals {

@@ -2,6 +2,7 @@
 //! These are source-free interpretation controls, not native cost/readiness qualification.
 use super::super::window_fixture::{capture_selected, case, window};
 use super::*;
+use crate::evidence::NativeProjection;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 
 async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
@@ -29,7 +30,7 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
     use std::cell::Cell;
     let capture = standard(6, 1).await;
     let original = capture.verified_original().unwrap();
-    let originals: [&dyn OriginalProjection; 1] = [&original];
+    let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
     let calls = Cell::new(0);
     let error = analyze_originals(
         &originals,

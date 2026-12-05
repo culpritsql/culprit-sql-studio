@@ -1,9 +1,9 @@
 //! Actual controller/scheduler/Outbox ownership with controlled native facts; no test approves native source cost.
 use super::*;
 use crate::fleet::investigations::tests::support::capture_frame;
+use culprit_core::evidence::test_support::temporary_resource_basis;
+use culprit_core::evidence::test_support::temporary_resource_result;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_evidence::analytical::test_support::temporary_resource_basis;
-use culprit_evidence::analytical::test_support::temporary_resource_result;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(in crate::fleet::investigations) fn frame(focus: &SourceReadFocus, execution: &SourceReadExecutionScope) -> Frame {

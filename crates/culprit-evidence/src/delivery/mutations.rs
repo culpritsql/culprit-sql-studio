@@ -1,5 +1,10 @@
 //! Explicit recovery mutation capability; read-only callers receive only RecoveryRead.
-use super::{contract::*, evidence::*, recovery::*};
+use super::{
+    contract::*,
+    evidence::BatchManifest,
+    range::{RangeDomain, RangeManifest},
+    recovery::*,
+};
 use async_trait::async_trait;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -45,17 +50,21 @@ pub struct CommitReceipt {
 }
 
 #[async_trait]
-pub trait RecoveryWrite: RecoveryRead {
+pub trait RecoveryWrite<D: RangeDomain>: RecoveryRead<D> {
     async fn stage(&self, batch: &PayloadObject, path: &Path) -> Result<StagedBatch>;
     async fn commit(
         &self,
         fence: &Fence,
         expected_head: Option<&str>,
-        manifest: &RangeManifest,
+        manifest: &RangeManifest<D>,
         staged: &[StagedBatch],
     ) -> Result<CommitReceipt>;
 }
-pub async fn stage_batch(store: &dyn RecoveryWrite, batch: &BatchManifest, path: &Path) -> Result<StagedBatch> {
+pub async fn stage_batch<D: RangeDomain>(
+    store: &dyn RecoveryWrite<D>,
+    batch: &BatchManifest,
+    path: &Path,
+) -> Result<StagedBatch> {
     let receipt = store.stage(&PayloadObject::from(batch), path).await?;
     check_staged(store.id(), batch, &receipt)?;
     Ok(receipt)
@@ -70,13 +79,13 @@ fn check_staged(store: &str, batch: &BatchManifest, receipt: &StagedBatch) -> Re
     }
     Ok(())
 }
-pub async fn commit_staged(
-    store: &dyn RecoveryWrite,
+pub async fn commit_staged<D: RangeDomain>(
+    store: &dyn RecoveryWrite<D>,
     fence: &Fence,
     expected_head: Option<&str>,
-    manifest: Arc<RangeManifest>,
+    manifest: Arc<RangeManifest<D>>,
     staged: &[StagedBatch],
-) -> Result<CommittedRange> {
+) -> Result<CommittedRange<D>> {
     manifest.validate()?;
     if store.id() != fence.store_id() {
         return Err(locate_error!(DeliveryProblem::Fenced.error()));

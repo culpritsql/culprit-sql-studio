@@ -1,9 +1,9 @@
 use super::*;
-use culprit_evidence::analytical::test_support::current_request_work_evidence_cases;
-use culprit_evidence::analytical::test_support::focused_request_memory_evidence;
-use culprit_evidence::analytical::test_support::request_memory_evidence_cases;
-use culprit_evidence::analytical::test_support::reservation_demand_evidence_cases;
-use culprit_evidence::analytical::test_support::task_space_evidence_cases;
+use culprit_core::evidence::test_support::current_request_work_evidence_cases;
+use culprit_core::evidence::test_support::focused_request_memory_evidence;
+use culprit_core::evidence::test_support::request_memory_evidence_cases;
+use culprit_core::evidence::test_support::reservation_demand_evidence_cases;
+use culprit_core::evidence::test_support::task_space_evidence_cases;
 use culprit_workspace::LocalCaptureAnalysisKind;
 
 #[tokio::test]
@@ -371,7 +371,7 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
 
 #[tokio::test]
 async fn mssql_current_request_work_mcp_uses_canonical_words_and_no_database_reader_or_native_plan_authority() {
-    for (source, rows) in culprit_evidence::analytical::test_support::mssql_current_work_evidence_cases() {
+    for (source, rows) in culprit_core::evidence::test_support::mssql_current_work_evidence_cases() {
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));

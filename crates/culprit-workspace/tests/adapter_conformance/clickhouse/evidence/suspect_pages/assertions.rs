@@ -1,0 +1,149 @@
+use culprit_core::{
+    ErrorCode, SourceState,
+    facts::{EngineFact, MssqlFact},
+    telemetry::*,
+};
+use culprit_evidence::analytical::{
+    RowProjection,
+    evidence::{EvidenceFamily, EvidenceReadBudget},
+    indexes::IndexKey,
+};
+
+use culprit_core::evidence::{CommittedRange, EvidenceCapture, test_support};
+use culprit_store_clickhouse::catalog::SchemaCatalog;
+
+pub(super) use test_support::SuspectPageHistoryCase as Case;
+pub(super) const STREAM: TelemetryStream = TelemetryStream::OperationalSamples;
+pub(super) const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
+const ACQUIRED_AT: &str = "2020-01-01T12:00:00.500000001Z";
+pub(super) const ACTIVE_RETAINED_ROWS: &str = "9007199254740993";
+
+pub(super) fn budget() -> EvidenceReadBudget {
+    EvidenceReadBudget { page_rows: 1, ..Default::default() }
+}
+
+pub(super) fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (source, mut records) = test_support::suspect_page_history_evidence(case);
+    if let Some(TelemetryRecord::Operational(row)) = records.first_mut() {
+        let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPageHistory(point))) = &mut row.body else {
+            panic!("expected a retained history point");
+        };
+        point.observed_at = ACQUIRED_AT.into();
+        if case == Case::Active {
+            point.retained_rows = ACTIVE_RETAINED_ROWS.into();
+        }
+        row.key = point.key().unwrap();
+    }
+    (source, records)
+}
+
+pub(super) fn assert_readback(
+    case: Case,
+    capture: &EvidenceCapture,
+    source: &CollectionDescription,
+    records: &[TelemetryRecord],
+    range: &CommittedRange,
+    catalog: &SchemaCatalog,
+) {
+    test_support::assert_suspect_page_history_capture(capture, source, records);
+    let manifest = range.manifest();
+    let schema = catalog.get(STREAM).unwrap();
+    let batch = manifest.batches.iter().find(|batch| batch.stream == STREAM).unwrap();
+    assert_eq!(schema.table(), "CulpritOperationalV1");
+    assert_eq!(catalog.publication().table(), "CulpritPublishedRangesV1");
+    assert_eq!(manifest.contract.schema_digest(), catalog.digest());
+    assert_eq!(capture.range_id(), manifest.range_id);
+    assert_eq!(capture.recovery_manifest_sha256(), range.manifest_digest());
+    assert_eq!(capture.capture_manifest_sha256(), manifest.capture_manifest_sha256);
+    assert_eq!(capture.capture(), &manifest.capture);
+    assert_eq!(capture.families(), FAMILY);
+
+    let header = capture.source().observation.snapshot().unwrap();
+    assert_eq!(capture.source().source, "suspect-page-history-state");
+    assert_eq!(header.dataset.qualified_name().unwrap(), "mssql.suspect-pages");
+    assert_eq!(header.observed_from, "2020-01-01T12:00:00.000000000Z");
+    assert_eq!(header.observed_until, "2020-01-01T12:00:01.000000000Z");
+    let context = suspect_page_context(capture.source()).unwrap();
+    assert!(context.has_qualified_local_owner());
+    assert_eq!(context.target.engine(), culprit_core::engine_ids::MSSQL);
+    assert_eq!(context.target.database().unwrap().database, "shop");
+    assert_eq!(context.database_writable, Some(true));
+
+    let error = match case {
+        Case::Denied => Some(ErrorCode::PermissionDenied),
+        Case::Unsupported => Some(ErrorCode::Unsupported),
+        _ => None,
+    };
+    let expected_rows = u32::from(error.is_none());
+    let state = match case {
+        Case::Denied | Case::Unsupported => SourceState::Unavailable,
+        Case::Partial => SourceState::Partial,
+        _ => SourceState::Collected,
+    };
+    assert_eq!(header.records, expected_rows);
+    assert_eq!(header.sources[0].source, "suspect_pages");
+    assert_eq!(header.sources[0].records, expected_rows);
+    assert_eq!(header.sources[0].state, state);
+    assert_eq!(header.sources[0].error_code, error);
+    assert_eq!(header.sources[0].complete_scope, state == SourceState::Collected);
+    assert_eq!(capture.captured_rows(STREAM), Some(expected_rows));
+    assert_eq!(capture.records().len(), expected_rows as usize);
+    assert_eq!(capture.metrics().queries, 2 + expected_rows);
+    assert_eq!(capture.metrics().selected_rows, expected_rows);
+    assert_eq!(capture.metrics().returned_rows, expected_rows);
+    assert_eq!(capture.metrics().pages, expected_rows);
+    assert_eq!(capture.metrics().recovery_objects, 0);
+
+    let observations: Vec<_> = capture
+        .records()
+        .iter()
+        .map(|record| {
+            let TelemetryRecord::Operational(row) = &record.row().record else { panic!("expected operational row") };
+            row
+        })
+        .collect();
+    let read =
+        SuspectPageHistoryRead::from_source(capture.source(), &observations, capture.is_read_complete()).unwrap();
+    assert!(read.read_complete);
+    let Some(point) = read.observation else {
+        assert!(error.is_some(), "{case:?} must have one measured point");
+        assert_eq!(capture.metrics().proof_bytes, 0);
+        return;
+    };
+
+    let (active, retained, native_at) = match case {
+        Case::Empty => ("0", "0", None),
+        Case::RepairedOnly => ("0", "3", None),
+        Case::Active => ("2", ACTIVE_RETAINED_ROWS, Some("2019-12-30T15:00:00.123")),
+        Case::NativeTimeUnknown => ("2", "4", None),
+        Case::Partial => ("2", "4", Some("2019-12-30T15:00:00.123")),
+        Case::Denied | Case::Unsupported => panic!("{case:?} must have no point"),
+    };
+    assert_eq!(point.count, active);
+    assert_eq!(point.retained_rows, retained);
+    assert_eq!(point.native_database_id, "7");
+    assert_eq!(point.observed_at, ACQUIRED_AT);
+    assert_eq!(point.last_reported_time_without_offset.as_deref(), native_at);
+    assert_eq!(observations[0].key, point.key().unwrap());
+    assert_eq!(observations[0].source, culprit_core::source_id::SUSPECT_PAGES);
+
+    let row = &capture.records()[0];
+    let receipt = &batch.rows[0];
+    let proof = IndexKey::for_batch(range, &batch.batch_id, schema.digest()).unwrap();
+    assert_eq!(proof.rows(), 1);
+    assert_eq!(capture.metrics().proof_bytes, proof.encoded_bytes() as u64);
+    assert_eq!(row.row_ordinal(), 1);
+    assert_eq!(row.row_ordinal(), receipt.key.row_ordinal);
+    assert_eq!(row.batch_id(), receipt.key.batch_id);
+    assert_eq!(row.native_payload_sha256(), receipt.payload_digest);
+    assert_eq!(row.row().payload_sha256().unwrap(), receipt.payload_digest);
+    let reference = row.reference(capture.source(), capture.capture_manifest_sha256()).unwrap();
+    assert_eq!(reference.row_ordinal, 0);
+    assert_eq!(reference.batch_id, batch.batch_id);
+    assert_eq!(reference.capture, manifest.capture);
+    assert_eq!(reference.manifest_sha256, manifest.capture_manifest_sha256);
+    assert_eq!(reference.source_scope_id, source.captured_range().unwrap().scope_id);
+    assert_eq!(reference.native_key, receipt.native_key);
+    assert_eq!(reference.payload_sha256, receipt.payload_digest);
+    assert_eq!(reference.stream, STREAM);
+}

@@ -1,9 +1,9 @@
 use super::shared::seal;
 use super::*;
+use culprit_core::evidence::test_support::PageWriterCase;
+use culprit_core::evidence::test_support::investigation_fixture;
+use culprit_core::evidence::test_support::page_writer_fixture;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_evidence::analytical::test_support::PageWriterCase;
-use culprit_evidence::analytical::test_support::investigation_fixture;
-use culprit_evidence::analytical::test_support::page_writer_fixture;
 use culprit_evidence::delivery::contract::Contract;
 
 pub(super) struct WriterInvestigation {

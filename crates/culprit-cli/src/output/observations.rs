@@ -1349,8 +1349,9 @@ pub(crate) use group_replication::{compact as compact_group_replication, group_r
 #[cfg(test)]
 mod hyperscale_replication_tests {
     use super::*;
+    use culprit_core::evidence::test_support::ReplicationCase;
+    use culprit_core::evidence::test_support::replication_evidence;
     use culprit_core::telemetry::*;
-    use culprit_evidence::analytical::test_support::{ReplicationCase, replication_evidence};
     #[test]
     fn canonical_replication_text_keeps_hyperscale_roles_nullable_parents_and_bounded_next_steps() {
         let (source, records) = replication_evidence(ReplicationCase::MssqlHyperscale);
@@ -1408,8 +1409,8 @@ mod mssql_current_request_work_tests {
     use culprit_core::telemetry::*;
     #[test]
     fn canonical_mssql_current_work_text_keeps_request_scope_exact_counts_and_unavailable_cache_context() {
-        let (source, records) = culprit_evidence::analytical::test_support::mssql_current_work_evidence(
-            culprit_evidence::analytical::test_support::MssqlWorkCase::CacheChanged,
+        let (source, records) = culprit_core::evidence::test_support::mssql_current_work_evidence(
+            culprit_core::evidence::test_support::MssqlWorkCase::CacheChanged,
         );
         let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
         let observations = records

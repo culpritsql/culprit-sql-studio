@@ -2,13 +2,12 @@ use super::*;
 use crate::collected_evidence::{RetainedEvidenceFixture as Fixture, catalogs::CatalogContext};
 #[cfg(test)]
 use culprit_core::engine_ids;
-use culprit_evidence::{
-    analytical::{
-        evidence::{EvidenceCapture, EvidenceFamily, RecoveryPayloadBudget},
-        test_support,
-    },
-    original_projection::OriginalProjection,
-};
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::NativeProjection;
+use culprit_core::evidence::test_support;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_evidence::original_projection::OriginalProjection;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod fixture;
@@ -67,8 +66,8 @@ async fn retained_catalogs_feed_the_installed_pipeline_once_without_current_sche
     let stats = statistics(&primary, "2020-01-01T10:03:00Z", 13).await;
     let settings = settings(&primary, "2020-01-01T10:04:00Z", 14, Some("8"), false).await;
     let catalogs = [&table, &index, &columns, &stats, &settings].map(|capture| capture.verified_original().unwrap());
-    let mut originals: Vec<&dyn OriginalProjection> = vec![&primary];
-    originals.extend(catalogs.iter().map(|catalog| catalog as &dyn OriginalProjection));
+    let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary];
+    originals.extend(catalogs.iter().map(|catalog| catalog as &dyn OriginalProjection<NativeProjection>));
     let entered = Arc::new(AtomicBool::new(false));
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_prepare(Arc::new(CatalogWitness(entered.clone())));
     let policy = ChecksSynthesizer::new_in(
@@ -168,7 +167,7 @@ async fn foreign_scope_future_partial_and_changed_generation_catalogs_remain_raw
         let table = table.verified_original().unwrap();
         let index = index(&primary, "2020-01-01T10:01:00Z", 21, false, false).await;
         let index = index.verified_original().unwrap();
-        let originals: Vec<&dyn OriginalProjection> = vec![&primary, &table, &index];
+        let originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary, &table, &index];
         let context = CatalogContext::from_originals(&primary, &originals).unwrap();
         let mut snapshot = crate::collected_evidence::settings_snapshot(
             &primary,

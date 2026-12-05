@@ -1,7 +1,8 @@
 use culprit_core::analysis::focused_blocking::*;
 use culprit_core::blocking::*;
+use culprit_core::evidence::test_support::MetadataLockContextCase as Case;
+use culprit_core::evidence::test_support::metadata_lock_context_evidence;
 use culprit_core::{SourceState, t, telemetry::*};
-use culprit_evidence::analytical::test_support::{MetadataLockContextCase as Case, metadata_lock_context_evidence};
 fn inspect(case: Case, complete: bool) -> BlockingReport {
     let (source, records) = metadata_lock_context_evidence(case);
     let rows = records

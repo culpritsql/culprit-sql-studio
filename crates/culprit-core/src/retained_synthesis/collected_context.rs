@@ -1,16 +1,18 @@
 //! Both archived-analysis views retain the same authenticated capture and native-row identity.
-use culprit_evidence::analytical::evidence::EvidenceCapture;
+use crate::evidence::EvidenceCapture;
+use crate::evidence::NativeProjection;
+use crate::evidence::VerifiedOriginal;
 use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
-use culprit_evidence::original_projection::{
-    LegacyProjection, OriginalProjection, OriginalProjectionTypes, VerifiedOriginal, admit_records_in,
-    validate_native_records,
-};
+use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::OriginalProjectionTypes;
+use culprit_evidence::original_projection::admit_records_in;
+use culprit_evidence::original_projection::validate_native_records;
 use culprit_model::{Result, Roster};
 use culprit_protocol::{CollectedAnalysisRecord, CollectedEvidenceContext, CollectedEvidenceMetrics};
 
 type Context = CollectedEvidenceContext<
-    <LegacyProjection as OriginalProjectionTypes>::Source,
-    <LegacyProjection as OriginalProjectionTypes>::Row,
+    <NativeProjection as OriginalProjectionTypes>::Source,
+    <NativeProjection as OriginalProjectionTypes>::Row,
 >;
 
 /// Use the same verified original for context and native interpretation. A read gap stays in the context

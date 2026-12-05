@@ -4,9 +4,9 @@ use crate::delivery::file_store::FileOwnership;
 use crate::delivery::file_store::FileRecoveryStore;
 use crate::delivery::recovery::stage_and_commit;
 use crate::outbox::investigations::{RestoredInput, retirement};
+use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::capture_reference;
-use culprit_evidence::delivery::recovery::CommittedRange;
 
 struct ArchivedFocus {
     root: tempfile::TempDir,

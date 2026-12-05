@@ -1,6 +1,7 @@
 use culprit_core::analysis::transaction_metadata::{SlruOriginal, compare_slru as compare};
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::TransactionMetadataSlruCase as Case;
 use culprit_core::{MeasurementScope, SourceState, telemetry::*};
-use culprit_evidence::analytical::test_support::{self, TransactionMetadataSlruCase as Case};
 struct Original {
     source: CollectionDescription,
     row: ExportedRecord,

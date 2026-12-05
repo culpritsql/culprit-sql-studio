@@ -1,9 +1,9 @@
 //! Transport acknowledgement is a hint; publication requires exact distinct row membership and valid projections.
 pub use super::verification::{VerifiedRange, verify};
 use async_trait::async_trait;
+use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::receipts::ReceiptPage;
-use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;

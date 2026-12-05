@@ -26,6 +26,7 @@ serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+culprit-core = { workspace = true, features = ["test-support"] }
 culprit-admission.workspace = true
 culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
 culprit-cloud.workspace = true

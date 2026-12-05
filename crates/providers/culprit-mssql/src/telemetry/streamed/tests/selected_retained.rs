@@ -1,8 +1,9 @@
 //! Drive the actual shared native reader: no duplicate SQL builder, source or decoder.
 use super::*;
 use crate::telemetry::retained_definitions::{RetainedPlans, bounded_budget};
+use culprit_core::evidence::test_support::TvpLoopCase;
+use culprit_core::evidence::test_support::relational_input_question_fixture_for_owner;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_evidence::analytical::test_support::{TvpLoopCase, relational_input_question_fixture_for_owner};
 
 fn authority(at: &str, writable: bool) -> Rec {
     replace(

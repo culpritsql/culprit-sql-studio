@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::evidence::NativeRange;
 use culprit_model::locate_error;
 
 use culprit_core::telemetry::MssqlDiagnosticFocus;
@@ -23,7 +24,7 @@ impl<'a> RecoveryFocus<'a> {
     }
     pub(super) async fn authenticate(
         self,
-        store: &dyn RecoveryRead,
+        store: &dyn RecoveryRead<NativeRange>,
         contract: &culprit_evidence::delivery::contract::Contract,
         intent: &DiagnosticInvestigationIntent,
     ) -> Result<()> {

@@ -1,11 +1,13 @@
 //! Native projections of a sealed operational capture for snapshot analysis, finding references and archive windows.
+use crate::evidence::EvidenceCapture;
+use crate::evidence::NativeProjection;
 use crate::synthesis_operational::OperationalProjector;
 use crate::{
     DerivedQuery, Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, SnapshotDraft as Snapshot, WindowTelemetry,
     telemetry::*,
 };
 use culprit_check_kit::Contributions;
-use culprit_evidence::{analytical::evidence::EvidenceCapture, original_projection::OriginalProjection};
+use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{Engine, Result, SourceId};
 use culprit_protocol::{OperationalRows, OperationalWindow};
 use std::sync::Arc;
@@ -26,7 +28,11 @@ pub trait OperationalProjection: Send + Sync {
     }
     fn populate(&self, read: &CapturedOperationalRead, snapshot: &mut Snapshot) -> Result<()>;
     fn includes(&self, row: &TelemetryRecord, finding: &Finding) -> bool;
-    fn representative(&self, original: &dyn OriginalProjection, finding: &Finding) -> Result<Option<DerivedQuery>>;
+    fn representative(
+        &self,
+        original: &dyn OriginalProjection<NativeProjection>,
+        finding: &Finding,
+    ) -> Result<Option<DerivedQuery>>;
     fn append_window(
         &self,
         capture: &EvidenceCapture,
@@ -83,7 +89,7 @@ pub fn for_source(source: &CollectionDescription) -> Option<Projection<&'static 
 
 pub struct Projection<P>(P);
 
-struct OriginalRows<'a>(&'a dyn OriginalProjection);
+struct OriginalRows<'a>(&'a dyn OriginalProjection<NativeProjection>);
 
 impl OperationalRows<TelemetryRecord> for OriginalRows<'_> {
     fn rows(&self) -> Box<dyn Iterator<Item = &TelemetryRecord> + '_> {
@@ -123,7 +129,11 @@ impl<P: std::ops::Deref<Target = OperationalProjector> + Send + Sync> Operationa
         self.0.includes(row, finding)
     }
 
-    fn representative(&self, original: &dyn OriginalProjection, finding: &Finding) -> Result<Option<DerivedQuery>> {
+    fn representative(
+        &self,
+        original: &dyn OriginalProjection<NativeProjection>,
+        finding: &Finding,
+    ) -> Result<Option<DerivedQuery>> {
         self.0.representative(&OriginalRows(original), finding)
     }
 

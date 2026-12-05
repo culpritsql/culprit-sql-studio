@@ -2,7 +2,7 @@ use super::*;
 mod change_feed;
 use culprit_collector::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_core::SourceState;
-use culprit_evidence::analytical::test_support::*;
+use culprit_core::evidence::test_support::*;
 
 pub(super) fn originals(kind: LocalCaptureAnalysisKind) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let name = serde_json::to_value(kind).unwrap();

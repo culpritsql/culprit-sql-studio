@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::analysis::memory_clerks::MemoryClerkEvidence;
+use culprit_core::evidence::test_support::MemoryClerkCase;
+use culprit_core::evidence::test_support::memory_clerk_evidence;
 use culprit_core::telemetry::*;
-use culprit_evidence::analytical::test_support::MemoryClerkCase;
-use culprit_evidence::analytical::test_support::memory_clerk_evidence;
 
 fn report(case: MemoryClerkCase, missing: bool) -> MemoryClerkReport {
     let (source, records) = memory_clerk_evidence(case);

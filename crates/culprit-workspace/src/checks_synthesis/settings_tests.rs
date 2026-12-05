@@ -1,13 +1,15 @@
 //! Authenticated native Settings inputs use the same pure and canonical Gold path without a provider feature.
 use super::*;
-use culprit_evidence::{
-    analytical::{
-        evidence::{EvidenceFamily, EvidenceReadBudget, EvidenceReader},
-        indexes::ProjectionIndexes,
-        test_support::{self, ReadOnlyFixture, SettingsFindingCase as Case},
-    },
-    delivery::{object_store::ObjectRecoveryReader, recovery::reopen},
-};
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
+use culprit_core::evidence::test_support::SettingsFindingCase as Case;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_evidence::analytical::evidence::EvidenceReader;
+use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_evidence::delivery::recovery::reopen;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const RECORDED_AT: &str = "2020-01-01T12:02:00Z";

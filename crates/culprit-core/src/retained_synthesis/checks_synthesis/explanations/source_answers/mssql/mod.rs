@@ -1,3 +1,4 @@
+use crate::evidence::NativeProjection;
 mod execution_profiles;
 mod output_grant;
 mod query_compilation;
@@ -9,7 +10,7 @@ use super::*;
 use culprit_model::locate_error;
 
 fn temporary(
-    originals: &[&dyn OriginalProjection],
+    originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &TemporaryResourceAnswer,
     roster: Option<&Roster>,
     explanation: &mut Explanation,
@@ -89,7 +90,7 @@ fn temporary(
 impl MssqlAnswer {
     pub(super) fn append_retained(
         &self,
-        originals: &[&dyn OriginalProjection],
+        originals: &[&dyn OriginalProjection<NativeProjection>],
         roster: Option<&Roster>,
         followup: &mut Explanation,
     ) -> Result<()> {

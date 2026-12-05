@@ -9,7 +9,7 @@ use fixture::Fixture;
 
 #[tokio::test]
 async fn committed_request_memory_investigation_keeps_participants_and_native_source_qualification() {
-    for (source, records) in culprit_evidence::analytical::test_support::request_memory_evidence_cases() {
+    for (source, records) in culprit_core::evidence::test_support::request_memory_evidence_cases() {
         let expected_state = source.observation.snapshot().unwrap().sources[0].state;
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
@@ -29,7 +29,7 @@ async fn committed_request_memory_investigation_keeps_participants_and_native_so
 
 #[tokio::test]
 async fn committed_session_memory_investigation_keeps_instance_scope_and_tracking_unknowns() {
-    for (source, records) in culprit_evidence::analytical::test_support::session_memory_evidence_cases() {
+    for (source, records) in culprit_core::evidence::test_support::session_memory_evidence_cases() {
         let expected_state = source.observation.snapshot().unwrap().sources[0].state;
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
@@ -46,7 +46,7 @@ async fn committed_session_memory_investigation_keeps_instance_scope_and_trackin
 
 #[tokio::test]
 async fn committed_page_wait_investigation_reads_only_authenticated_original_waiters_and_targets() {
-    for (source, records) in culprit_evidence::analytical::test_support::page_wait_evidence_cases() {
+    for (source, records) in culprit_core::evidence::test_support::page_wait_evidence_cases() {
         let expected_state = source.observation.snapshot().unwrap().sources[0].state;
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
@@ -64,7 +64,7 @@ async fn committed_page_wait_investigation_reads_only_authenticated_original_wai
 
 #[tokio::test]
 async fn committed_query_capture_reaches_the_existing_offline_analysis_with_exact_native_references() {
-    let (source, mut records) = culprit_evidence::analytical::test_support::query_evidence();
+    let (source, mut records) = culprit_core::evidence::test_support::query_evidence();
     for record in &mut records {
         if let TelemetryRecord::QueryRuntime(runtime) = record {
             runtime.executions = "2".into();
@@ -118,7 +118,7 @@ async fn archive_read_uses_committed_proofs_and_existing_analysis_without_source
 
 #[tokio::test]
 async fn explicit_recovery_payload_reads_restore_exact_native_details_and_report_their_cost_without_writes() {
-    let (source, records) = culprit_evidence::analytical::test_support::object_definition_recovery_only_evidence();
+    let (source, records) = culprit_core::evidence::test_support::object_definition_recovery_only_evidence();
     let original = records[0].clone();
     let mut fixture = Fixture::capture(source.clone(), records).await;
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
@@ -292,7 +292,7 @@ async fn caller_cancellation_and_deadline_drop_owned_recovery_reads_without_chan
 
 #[tokio::test(start_paused = true)]
 async fn cancellation_and_deadline_drop_the_raw_payload_body_without_changing_history() {
-    let (source, records) = culprit_evidence::analytical::test_support::object_definition_recovery_only_evidence();
+    let (source, records) = culprit_core::evidence::test_support::object_definition_recovery_only_evidence();
     let mut fixture = Fixture::capture(source, records).await;
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());

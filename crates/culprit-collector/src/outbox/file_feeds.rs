@@ -415,7 +415,9 @@ mod tests {
         assert!(detached.validate().is_err());
         let committed = stage_and_commit(&store, &fence, None, &prepared).await.unwrap();
         assert_eq!(committed.manifest().capture, manifest.capture);
-        use culprit_evidence::analytical::{catalog::PhysicalCatalog, publication, test_support::JsonProjection};
+        use culprit_core::evidence::test_support::JsonProjection;
+        use culprit_evidence::analytical::catalog::PhysicalCatalog;
+        use culprit_evidence::analytical::publication;
         let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
         let public = publication::input(&catalog, &committed).unwrap();
         let context = &public["source"]["observation"];

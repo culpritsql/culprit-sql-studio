@@ -1,10 +1,10 @@
 use super::*;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
+use culprit_core::evidence::test_support::derived_diagnosis_evidence_cases;
+use culprit_core::evidence::test_support::waits;
 use culprit_core::{telemetry::*, *};
-use culprit_evidence::analytical::{
-    evidence::EvidenceReader,
-    indexes::ProjectionIndexes,
-    test_support::{ReadOnlyFixture, derived_diagnosis_evidence_cases, waits},
-};
+use culprit_evidence::analytical::evidence::EvidenceReader;
+use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use std::sync::Arc;
 
 fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {

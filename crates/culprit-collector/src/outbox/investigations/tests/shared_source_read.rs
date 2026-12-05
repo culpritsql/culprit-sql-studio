@@ -1,10 +1,10 @@
 //! Structural retained-result eligibility only. Controlled receipts confer no native cost approval.
 use super::*;
+use culprit_core::evidence::test_support::investigation_fixture;
+use culprit_core::evidence::test_support::worker_starvation_basis;
+use culprit_core::evidence::test_support::worker_starvation_result;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_evidence::analytical::test_support::{
-    investigation_fixture, worker_starvation_basis, worker_starvation_result,
-};
 fn fixture() -> (CollectionDescription, DiagnosticInvestigationLineage) {
     let (source, rows) = worker_starvation_basis(true);
     let capture = CaptureIdentity {

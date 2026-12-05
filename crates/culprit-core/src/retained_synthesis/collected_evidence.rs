@@ -1,4 +1,6 @@
 //! A verified historical query capture can feed the existing pure checks without a database provider or credentials.
+use crate::evidence::EvidenceCapture;
+use crate::evidence::NativeProjection;
 use crate::{
     AnalysisOrigin, CollectorNote, Environment, SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
     Workload,
@@ -7,7 +9,6 @@ use crate::{
     serialization::{JsonSizeError, json_size},
     source_id,
 };
-use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{MissingCapability, Result, Roster, ServerInfo, error_detail::DeliveryProblem};
 
@@ -110,7 +111,7 @@ pub fn analyze_with_limit_in(
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn analyze_original_with_catalogs(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     analysis_key: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
@@ -126,7 +127,7 @@ pub fn analyze_original_with_catalogs(
 }
 
 pub fn analyze_original_with_catalogs_in(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     analysis_key: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
@@ -137,7 +138,7 @@ pub fn analyze_original_with_catalogs_in(
 
 /// Inspect each admitted report before its snapshot is projected away.
 pub fn analyze_original_for_findings(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     analysis_key: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
@@ -148,7 +149,7 @@ pub fn analyze_original_for_findings(
 }
 
 fn analyze_original_with_catalogs_impl(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     analysis_key: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
@@ -167,7 +168,7 @@ fn analyze_original_with_catalogs_impl(
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
 #[cfg(any(test, feature = "test-support"))]
 pub fn settings_snapshot(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     settings: Vec<crate::Setting>,
     taken_at: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
@@ -176,7 +177,7 @@ pub fn settings_snapshot(
 }
 
 pub(crate) fn settings_snapshot_with(
-    original: &dyn OriginalProjection,
+    original: &dyn OriginalProjection<NativeProjection>,
     settings: Vec<crate::Setting>,
     taken_at: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
@@ -198,7 +199,7 @@ pub(crate) fn settings_snapshot_with(
     Ok(snapshot)
 }
 fn analyze_original_with_limit(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     population: Option<&crate::telemetry::NativeIdentity>,
     limit: usize,
     policy: &AnalysisPolicy<'_>,
@@ -246,7 +247,7 @@ struct PreparedPopulation {
     limitations: Vec<CollectedAnalysisLimitation>,
 }
 fn prepare_population(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     definitions: &validation::Definitions<'_>,
     population: CollectedQueryPopulation,
     rows: &populations::NativeRows<'_>,
@@ -286,7 +287,7 @@ fn prepare_population(
     })
 }
 fn finish_population(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     database: &crate::DatabaseIdentity,
     prepared: PreparedPopulation,
     policy: &AnalysisPolicy<'_>,
@@ -316,7 +317,7 @@ fn finish_population(
 }
 
 fn workload(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     population: &CollectedQueryPopulation,
     totals: Option<&groups::CapturedTotals>,
     queries: Vec<crate::QueryStat>,
@@ -364,7 +365,7 @@ fn workload(
 }
 
 fn snapshot(
-    capture: &dyn OriginalProjection,
+    capture: &dyn OriginalProjection<NativeProjection>,
     database: crate::DatabaseIdentity,
     workload: Option<Workload>,
     partial: bool,
@@ -534,7 +535,7 @@ pub(super) fn invalid() -> crate::Error {
 
 /// Reuse the same exact native definition join for a developer-facing original query.
 pub fn original_query<'a>(
-    capture: &'a dyn OriginalProjection,
+    capture: &'a dyn OriginalProjection<NativeProjection>,
     references: &crate::telemetry::StatementReferences,
 ) -> Result<Option<&'a crate::telemetry::QueryDefinition>> {
     Ok(validation::Definitions::new(capture)?.join(references)?.query)

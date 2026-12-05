@@ -342,7 +342,8 @@ async fn an_overflowing_episode_stage_inventory_fails_closed_without_partial_pru
 
 #[tokio::test]
 async fn a_closed_source_question_keeps_its_stage_and_all_sibling_receipts_across_restart() {
-    use culprit_evidence::analytical::test_support::{ExecutionProfileCase, current_execution_profile_fixture};
+    use culprit_core::evidence::test_support::ExecutionProfileCase;
+    use culprit_core::evidence::test_support::current_execution_profile_fixture;
 
     // These are canonical controlled originals and structural journal admission, not native cost qualification.
     let original = current_execution_profile_fixture(ExecutionProfileCase::Observed);

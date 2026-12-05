@@ -1,7 +1,7 @@
 use super::*;
+use culprit_core::evidence::test_support::SessionCensusCase;
+use culprit_core::evidence::test_support::session_census_evidence;
 use culprit_core::telemetry::*;
-use culprit_evidence::analytical::test_support::SessionCensusCase;
-use culprit_evidence::analytical::test_support::session_census_evidence;
 
 fn report(case: SessionCensusCase) -> SessionCensusReport {
     let (source, rows) = session_census_evidence(case);
@@ -204,7 +204,8 @@ fn idle_connection_disclosure_does_not_fabricate_request_identity_for_unavailabl
 
 #[test]
 fn recent_client_text_keeps_named_selection_native_clocks_partialness_and_reported_labels_explicit() {
-    use culprit_evidence::analytical::test_support::{RecentClientCase, recent_client_evidence};
+    use culprit_core::evidence::test_support::RecentClientCase;
+    use culprit_core::evidence::test_support::recent_client_evidence;
     for case in RecentClientCase::ALL {
         let (source, rows) = recent_client_evidence(case);
         let report = report_original(source, rows);

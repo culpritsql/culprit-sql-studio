@@ -1,6 +1,8 @@
 use super::*;
+use culprit_core::evidence::test_support::OutputGrantCase as Case;
+use culprit_core::evidence::test_support::output_grant_original;
+use culprit_core::evidence::test_support::output_grant_result;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_evidence::analytical::test_support::{OutputGrantCase as Case, output_grant_original, output_grant_result};
 async fn scenario(
     case: Case,
     sequence: u64,
