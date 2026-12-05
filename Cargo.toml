@@ -68,10 +68,7 @@ culprit-checks = { path = "crates/culprit-checks" }
 culprit-clickhouse-knowledge = { path = "crates/engines/clickhouse/knowledge" }
 culprit-mssql = { path = "crates/engines/mssql/knowledge" }
 culprit-mysql-knowledge = { path = "crates/engines/mysql/knowledge" }
-culprit-postgres-knowledge = { path = "crates/engines/postgres/knowledge" }
-culprit-postgres-family-knowledge = { path = "crates/engines/postgres-family/knowledge" }
 culprit-sqlite-knowledge = { path = "crates/engines/sqlite/knowledge" }
-culprit-yugabyte-knowledge = { path = "crates/engines/yugabyte/knowledge" }
 culprit-mssql-provider = { path = "crates/providers/culprit-mssql" }
 culprit-pgwire = { path = "crates/culprit-pgwire" }
 culprit-postgres-provider = { path = "crates/providers/culprit-postgres" }
