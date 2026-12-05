@@ -132,3 +132,5 @@ pub fn instance_resources(report: &Report) -> Result<Option<&InstanceResourceRep
         Ok(None)
     }
 }
+
+pub mod yugabyte;

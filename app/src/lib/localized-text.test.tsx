@@ -9,7 +9,8 @@ import { Columns } from "../views/schema-table/Columns";
 import type { TableRelations } from "./schema-model";
 import { NodeResourcesView } from "../views/yugabyte/NodeResources";
 import { TerminationHistoryView } from "../views/yugabyte/TerminationHistory";
-import { healthReportFixture } from "../test/health-report";
+import { NativeOperationalHealthLeadCards, hasNativeTerminationHistory } from "../views/engine-registry";
+import { healthReportFixture, observationFixture } from "../test/health-report";
 import { partial } from "../test/fixtures";
 import { workloadSource } from "./rates";
 
@@ -51,6 +52,23 @@ test("termination source visibility and mixed notes remain explicit saved text",
   expect(html).toContain("provider.yugabyte.activity.weights");
   expect(html).not.toContain("[object Object]");
   expect(html).not.toContain("<script>");
+});
+
+test("cluster health shows a measured empty buffer only under its report owner", () => {
+  const history: TerminationHistory = {
+    source: { text: "Native termination buffer" }, visibility: { text: "Observed login" }, notes: [],
+    requested_start: "2026-11-10T00:00:00Z", requested_end: "2026-11-10T00:00:01Z",
+    scope: "node", nodes: [], events: [], partial: false,
+  };
+  const observations = [observationFixture({
+    kind: "engine", data: { engine: "yugabyte", fact: { kind: "termination-history", data: history } },
+  })];
+  const own = healthReportFixture({ snapshot: { server: { engine: "yugabyte" }, observations } });
+  const foreign = healthReportFixture({ snapshot: { server: { engine: "postgres" }, observations } });
+  expect(hasNativeTerminationHistory(own.snapshot)).toBe(true);
+  expect(hasNativeTerminationHistory(foreign.snapshot)).toBe(false);
+  expect(renderToStaticMarkup(<NativeOperationalHealthLeadCards report={own} />)).toContain(history.requested_end);
+  expect(renderToStaticMarkup(<NativeOperationalHealthLeadCards report={foreign} />)).toBe("");
 });
 
 test("workload display labels never replace stable native counter identity or interpret raw keys", () => {

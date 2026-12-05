@@ -327,33 +327,13 @@ pub fn report_in(
             }
         }
     }
-    if let Some(resources) = culprit_core::facts::yugabyte::node_resources(snapshot) {
-        response["node_resources"] = json!({
-            "source":resources.source,"observed_from":resources.observed_from,"observed_until":resources.observed_until,
-            "nodes_expected":resources.nodes_expected,"nodes_retained":resources.nodes.len(),"nodes_available":resources.nodes.iter().filter(|n|n.available).count(),
-            "partial":resources.partial,"notes":resources.notes,"nodes":resources.nodes.iter().filter(|n|!n.available).chain(resources.nodes.iter().filter(|n|n.available)).take(12).collect::<Vec<_>>()
-        });
-    } else if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::DOCDB_NODE_RESOURCES]) {
-        response["node_resources_unavailable"] = json!(reason);
-    }
-    if let Some(history) = culprit_core::facts::yugabyte::termination_history(snapshot) {
-        let mut by_reason = std::collections::BTreeMap::<String, usize>::new();
-        for event in &history.events {
-            *by_reason.entry(culprit_core::wire_name(&event.reason)).or_default() += 1;
-        }
-        response["terminations"] = json!({
-            "source":history.source,"requested_start":history.requested_start,"requested_end":history.requested_end,
-            "scope":history.scope,"nodes":history.nodes,"visibility":history.visibility,"partial":history.partial,"notes":history.notes,
-            "records_retained":history.events.len(),"by_reason":by_reason,"events":history.events.iter().take(12).collect::<Vec<_>>()
-        });
-    } else if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::DOCDB_TERMINATIONS]) {
-        response["terminations_unavailable"] = json!(reason);
-    }
+    waits::yugabyte::ClusterWaits::from_snapshot(admitted.snapshot()).write_json(&mut response);
     Ok(response)
 }
 
 pub fn sample_in(s: &WaitSample, profile: &culprit_core::Profile) -> Value {
     json!({
+        "taken_at": s.taken_at,
         "seconds": s.seconds.round(),
         "method": s.method,
         "categories": s.categories_in(profile).map(|category| json!({
@@ -400,6 +380,7 @@ mod tests {
             notes: vec![],
         };
         let reply = sample_in(&sample, profile);
+        assert_eq!(reply["taken_at"], sample.taken_at);
         let categories = reply["categories"].as_array().unwrap();
         assert_eq!(categories.len(), 3);
         assert_eq!(categories[0].get("time"), Some(&Value::Null));

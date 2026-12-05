@@ -24,45 +24,42 @@ export function yugabyteActivityHistory(snapshot: HasObservations): ActivityHist
   return null;
 }
 
-export function yugabyteTerminationHistory(snapshot: HasObservations): TerminationHistory | null {
-  for (const obs of snapshot.observations ?? []) {
-    if (obs.body.kind === "engine" && obs.body.data.engine === "yugabyte" && obs.body.data.fact.kind === "termination-history") {
-      return obs.body.data.fact.data;
-    }
-  }
-  return null;
-}
+type WaitEvidenceSnapshot = Pick<Snapshot, "server" | "observations" | "sources">;
 
-export function yugabyteNodeResources(snapshot: HasObservations): NodeResources | null {
-  for (const obs of snapshot.observations ?? []) {
-    if (obs.body.kind === "engine" && obs.body.data.engine === "yugabyte" && obs.body.data.fact.kind === "node-resources") {
-      return obs.body.data.fact.data;
-    }
+function clusterWaits(snapshot: WaitEvidenceSnapshot) {
+  let resources: NodeResources | null = null;
+  let terminations: TerminationHistory | null = null;
+  if (snapshot.server?.engine !== "yugabyte") return { resources, terminations, nodeIssue: null, terminationIssue: null };
+  for (const { body } of snapshot.observations ?? []) {
+    if (body.kind !== "engine" || body.data.engine !== "yugabyte") continue;
+    const fact = body.data.fact;
+    if (fact.kind === "node-resources") resources ??= fact.data;
+    if (fact.kind === "termination-history") terminations ??= fact.data;
   }
-  return null;
+  const problem = (source: string) => snapshot.sources?.find((row) =>
+    row.source === source && (row.state === "unavailable" || row.state === "partial")) ?? null;
+  return {
+    resources, terminations,
+    nodeIssue: resources ? null : problem("docdb-node-resources"),
+    terminationIssue: terminations ? null : problem("docdb-terminations"),
+  };
 }
 
 function YugabyteOperationalHealthLeadCards({ report }: { report: Report }) {
-  const s = report.snapshot;
-  const resources = yugabyteNodeResources(s);
-  const terminations = yugabyteTerminationHistory(s);
+  const { resources, terminations, nodeIssue, terminationIssue } = clusterWaits(report.snapshot);
   return <>
     {resources
       ? <NodeResourcesView key={resources.observed_until} resources={resources} />
-      : s.sources?.filter((src) => src.source === "docdb-node-resources" && src.state === "unavailable").map((src) => (
-        <div className="operational-card" key={src.source}>
+      : nodeIssue && <div className="operational-card">
           <h4>{t("ui.operational_health.node_resources_unavailable")}</h4>
-          <p>{src.reason?.text}</p>
-        </div>
-      ))}
+          <p>{nodeIssue.reason?.text}</p>
+        </div>}
     {terminations
       ? <TerminationHistoryView key={terminations.requested_end} history={terminations} report={report} />
-      : s.sources?.filter((src) => src.source === "docdb-terminations" && src.state === "unavailable").map((src) => (
-        <div className="operational-card" key={src.source}>
+      : terminationIssue && <div className="operational-card">
           <h4>{t("ui.operational_health.terminations_unavailable")}</h4>
-          <p>{src.reason?.text}</p>
-        </div>
-      ))}
+          <p>{terminationIssue.reason?.text}</p>
+        </div>}
   </>;
 }
 
@@ -85,20 +82,17 @@ export const yugabyteViews: NativeEngineViews = {
   SchemaTableFacts: TableSignalFacts,
   SchemaIndexKeyDetail: IndexKeyDetail,
   hasOperationalHealth: (report: Report) => {
-    const s = report.snapshot;
-    return Boolean(yugabyteTerminationHistory(s))
-      || Boolean(yugabyteNodeResources(s))
-      || Boolean(s.sources?.some((src) => ["docdb-terminations", "docdb-node-resources"].includes(src.source) && src.state === "unavailable"));
+    const { resources, terminations, nodeIssue, terminationIssue } = clusterWaits(report.snapshot);
+    return Boolean(resources || terminations || nodeIssue || terminationIssue);
   },
   OperationalHealthLeadCards: YugabyteOperationalHealthLeadCards,
   QueryWork: YugabyteQueryWork,
   queryStorageEntries: measuredStorageEntries,
   extractActivityHistory: yugabyteActivityHistory,
-  hasTerminationHistory: (snapshot) => Boolean(yugabyteTerminationHistory(snapshot)),
+  hasTerminationHistory: (snapshot) => Boolean(clusterWaits(snapshot).terminations),
   resolveNodeHealthSummary: (snapshot) => {
-    const resources = yugabyteNodeResources(snapshot);
-    const resourceMissing = snapshot.sources?.some((s) => s.source === "docdb-node-resources" && s.state === "unavailable") ?? false;
-    if (!resources && !resourceMissing) return null;
+    const { resources, nodeIssue } = clusterWaits(snapshot);
+    if (!resources && !nodeIssue) return null;
     return resources?.nodes.some((n) => n.available) ? "available" : "unavailable";
   },
 };

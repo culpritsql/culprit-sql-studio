@@ -545,6 +545,105 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     assert_eq!(query["sections"], mcp["sections"]);
 }
 
+#[tokio::test]
+async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
+    use culprit_core::{AuthKind, NodeResource, NodeResources, SnapshotDraft, TerminationHistory, engine_ids};
+    use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    let h = home("waits-cluster-evidence");
+    let ws = Arc::new(Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster())));
+    let name = "saved-cluster";
+    ws.add_connection(NewConnection {
+        name: name.into(),
+        input: "postgres://reader@cluster.example:5433/yugabyte".into(),
+        engine: Some(engine_ids::YUGABYTE),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    ws.set_agent_access(name, AgentAccess::Stats).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
+    snapshot.identity = None;
+    culprit_core::facts::yugabyte::set_node_resources(
+        &mut snapshot,
+        Some(NodeResources {
+            source: culprit_core::LocalizedText::raw("Native cluster measurements"),
+            observed_from: "2026-10-01T10:00:00.001Z".into(),
+            observed_until: "2026-10-01T10:00:01.999Z".into(),
+            nodes_expected: Some(13),
+            partial: true,
+            notes: vec![],
+            nodes: (0..13)
+                .map(|id| NodeResource {
+                    node: format!("{id:032x}"),
+                    available: id < 12,
+                    cpu_user_fraction: (id < 12).then_some(0.0),
+                    cpu_system_fraction: None,
+                    host_memory_total_bytes: None,
+                    host_memory_available_bytes: None,
+                    host_memory_free_bytes: None,
+                    process_memory: None,
+                })
+                .collect(),
+        }),
+    );
+    let owner = ws.roster().require(&snapshot.server.engine).unwrap();
+    let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
+    for available in [true, false] {
+        culprit_core::facts::yugabyte::set_termination_history(
+            &mut snapshot,
+            available.then(|| TerminationHistory {
+                source: culprit_core::LocalizedText::raw("Native termination buffer"),
+                requested_start: "2026-09-30T10:00:00Z".into(),
+                requested_end: "2026-10-01T10:00:00Z".into(),
+                scope: culprit_core::CounterScope::Node,
+                nodes: vec![],
+                visibility: culprit_core::LocalizedText::raw("Login scope"),
+                partial: false,
+                notes: vec![],
+                events: vec![],
+            }),
+        );
+        snapshot.sources.retain(|source| source.source != culprit_core::source_id::DOCDB_TERMINATIONS);
+        if !available {
+            snapshot.record_unavailable_evidence(
+                culprit_core::source_id::DOCDB_TERMINATIONS,
+                culprit_core::i18n::Message::Text { text: "Native termination history unavailable.".into() },
+            );
+        }
+        let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], ws.roster(), owner).unwrap();
+        reports::save_for_connection(&ws, name, &report).unwrap();
+        let cli = execute(&h, &["--format", "json", "waits", name], None);
+        assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
+        let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
+        let args = json!({ "connection": name, "report_id": report.snapshot.id }).as_object().unwrap().clone();
+        let reply = server.handle("contract", "waits", args).await;
+        let mcp: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+        assert_ne!(reply.is_error, Some(true), "{mcp}");
+        for key in ["node_resources", "terminations", "terminations_unavailable"] {
+            assert_eq!(cli.get(key), mcp.get(key), "{key}");
+        }
+        let resources = &cli["node_resources"];
+        assert_eq!(resources["observed_until"], "2026-10-01T10:00:01.999Z");
+        assert_eq!(resources["nodes_retained"], 13);
+        assert_eq!(resources["nodes_presented"], 12);
+        assert_eq!(resources["nodes"][0]["available"], false);
+        assert_eq!(resources["nodes"][0]["cpu_user_fraction"], Value::Null);
+        assert_eq!(resources["nodes"][1]["cpu_user_fraction"], 0.0);
+        if available {
+            assert_eq!(cli["terminations"]["records_retained"], 0);
+            assert_eq!(cli["terminations"]["requested_end"], "2026-10-01T10:00:00Z");
+            assert!(cli.get("terminations_unavailable").is_none());
+        } else {
+            assert_eq!(cli["terminations_unavailable"], "Native termination history unavailable.");
+            assert!(cli.get("terminations").is_none());
+        }
+    }
+}
+
 #[test]
 fn raw_add_refuses_a_ca_the_native_mode_ignores() {
     let h = home("tls-ca-applicability");
