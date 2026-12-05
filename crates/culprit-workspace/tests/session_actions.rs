@@ -9,7 +9,6 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use culprit_admission::SourceAdmission;
 use culprit_core::{
     AuthKind, ConnectionSpec, Environment, Error, ErrorCode, ErrorDetail, ExplainMode, LiveState, Plan, Provider,
     Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionRequest, SessionActionTarget,
@@ -158,7 +157,7 @@ async fn request(workspace: &Workspace, action: SessionAction) -> SessionActionR
         .unwrap()
 }
 async fn debt(workspace: &Workspace) -> culprit_core::telemetry::CollectionAdmissionStatus {
-    SourceAdmission::inspect(workspace.paths().data.join("collection-admission")).await.unwrap()
+    workspace.collection_admission_status().await.unwrap()
 }
 
 #[derive(Default)]
@@ -218,7 +217,7 @@ async fn invalid_or_unbound_requests_do_not_construct_a_provider_or_start_source
     assert_eq!(changed.detail, Some(ErrorDetail::SessionActionChanged));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert!(state.received.lock().unwrap().is_empty());
-    assert!(!workspace.paths().data.join("collection-admission").exists());
+    assert!(!workspace.paths().data.join("source-admission").exists());
 }
 
 #[tokio::test]
@@ -234,7 +233,7 @@ async fn production_refuses_before_target_validation_or_any_factory_work() {
     assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert!(error.message.contains("pilot"));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert!(!workspace.paths().data.join("collection-admission").exists());
+    assert!(!workspace.paths().data.join("source-admission").exists());
 }
 
 #[tokio::test]

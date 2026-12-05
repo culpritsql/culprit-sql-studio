@@ -1,4 +1,4 @@
-//! Durable workspace admission. Authentication may be cancelled; native work stays blocked until explicitly settled.
+//! Durable source admission scoped to a saved connection or to draft probes. Authentication may be cancelled; native work stays blocked until explicitly settled.
 mod gate;
 use crate::durable_fs;
 use culprit_model::{Error, ErrorCode, Result, error_detail::CollectionStop, identity::CaptureIdentity};
@@ -18,10 +18,44 @@ pub fn observation_identity() -> Result<CaptureIdentity> {
     Ok(CaptureIdentity { observation_id: durable_fs::random_id()?, revision: None })
 }
 
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 const MAX_STATE_BYTES: usize = 16 * 1024;
 const STATE_FILE: &str = "state.json";
 const LOCK_FILE: &str = "owner.lock";
+
+/// Saved scopes use the stable connection ID, independently of aliases or route revisions.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SourceAdmissionScope(String);
+
+impl SourceAdmissionScope {
+    pub fn saved(id: &str) -> Self {
+        Self(format!("saved-{}", culprit_model::plan::digest(id.as_bytes())))
+    }
+
+    pub fn unsaved() -> Self {
+        Self("unsaved".into())
+    }
+
+    pub fn directory(&self, root: &Path) -> PathBuf {
+        root.join(&self.0)
+    }
+
+    fn from_directory(entry: &fs::DirEntry) -> Result<Self> {
+        let name = entry.file_name().into_string().map_err(|_| storage())?;
+        if !entry.file_type().map_err(|_| storage())?.is_dir()
+            || (name != "unsaved" && !name.strip_prefix("saved-").is_some_and(culprit_model::valid_digest))
+        {
+            return Err(storage());
+        }
+        Ok(Self(name))
+    }
+
+    fn matches(&self, route: &SourceAdmissionRoute, observation_id: &str) -> bool {
+        valid_observation(observation_id)
+            && route.matches_observation(observation_id)
+            && (self.0 == "unsaved") == route.saved_connection().is_none()
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
@@ -33,6 +67,7 @@ enum Work {
 #[serde(deny_unknown_fields)]
 struct Stored {
     format: u32,
+    scope: String,
     work: Work,
 }
 struct Record {
@@ -41,6 +76,7 @@ struct Record {
 }
 struct Journal {
     root: PathBuf,
+    scope: SourceAdmissionScope,
     work: Work,
     _owner: durable_fs::ExclusiveFile,
 }
@@ -50,22 +86,23 @@ pub struct SourceAdmission {
 }
 
 impl SourceAdmission {
-    pub async fn acquire(root: PathBuf) -> Result<Self> {
-        let guard = Self::open(root).await?;
+    pub async fn acquire(root: PathBuf, scope: SourceAdmissionScope) -> Result<Self> {
+        let guard = Self::open(root, scope).await?;
         if guard.status().await.source_quiescence_required {
             return Err(unconfirmed());
         }
         Ok(guard)
     }
-    async fn open(root: PathBuf) -> Result<Self> {
-        let journal = tokio::task::spawn_blocking(move || Journal::open(root)).await.map_err(|_| storage())??;
+    async fn open(root: PathBuf, scope: SourceAdmissionScope) -> Result<Self> {
+        let journal =
+            tokio::task::spawn_blocking(move || Journal::open(&root, scope)).await.map_err(|_| storage())??;
         Ok(Self { journal: Arc::new(Mutex::new(journal)) })
     }
     pub async fn started(&self, observation_id: String, route: SourceAdmissionRoute) -> Result<()> {
-        if !valid_observation(&observation_id) || !route.matches_observation(&observation_id) {
+        let mut journal = self.journal.clone().lock_owned().await;
+        if !journal.scope.matches(&route, &observation_id) {
             return Err(storage());
         }
-        let mut journal = self.journal.clone().lock_owned().await;
         tokio::task::spawn_blocking(move || {
             if matches!(journal.work, Work::Started { .. }) {
                 return Err(unconfirmed());
@@ -90,46 +127,54 @@ impl SourceAdmission {
     pub async fn inspect(root: PathBuf) -> Result<CollectionAdmissionStatus> {
         Ok(Self::inspect_record(root).await?.status)
     }
+    /// The status surface shows the oldest pending observation, including removed routes.
     pub async fn inspect_record(root: PathBuf) -> Result<CollectionAdmissionRecord> {
         tokio::task::spawn_blocking(move || {
-            let record = read(&root)?;
-            let status = status(&record.work);
+            let oldest = pending(&root)?.into_iter().min_by_key(|(_, record)| record.written_at);
+            let record = oldest.map_or(Record { work: Work::Quiet {}, written_at: None }, |(_, record)| record);
             let recorded_at_unix_seconds = record
                 .written_at
-                .filter(|_| status.source_quiescence_required)
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|duration| duration.as_secs());
-            Ok(CollectionAdmissionRecord { status, recorded_at_unix_seconds })
+            Ok(CollectionAdmissionRecord { status: status(&record.work), recorded_at_unix_seconds })
         })
         .await
         .map_err(|_| storage())?
     }
-    /// An operator must verify the named observation's native work has stopped. This performs no database queries.
-    pub async fn acknowledge(root: PathBuf, observation_id: &str) -> Result<CollectionAdmissionStatus> {
-        Self::acknowledge_record(root, observation_id, None, || {}).await
-    }
-    /// Retire the old providers under exclusive ownership before admitting any new native work.
-    pub async fn acknowledge_and_resume(
+
+    /// The operator has verified this observation. Select its journal, then check it again under its owner lock.
+    pub async fn acknowledge(
         root: PathBuf,
         observation_id: &str,
-        gate: Arc<SourceGate>,
-        retire_providers: impl FnOnce(),
+        gate_for_scope: impl FnOnce(&SourceAdmissionScope, &SourceAdmissionRoute) -> Option<Arc<SourceGate>>,
     ) -> Result<CollectionAdmissionStatus> {
-        Self::acknowledge_record(root, observation_id, Some(gate), retire_providers).await
-    }
-    async fn acknowledge_record(
-        root: PathBuf,
-        observation_id: &str,
-        gate: Option<Arc<SourceGate>>,
-        retire_providers: impl FnOnce(),
-    ) -> Result<CollectionAdmissionStatus> {
-        let owner = Self::open(root).await?;
-        let mut journal = owner.journal.lock_owned().await;
-        if !matches!(&journal.work, Work::Started { observation_id: pending, .. } if pending == observation_id) {
-            return Err(Error::invalid(culprit_model::t!("collection.admission.wrong_observation")));
+        if !valid_observation(observation_id) {
+            return Err(wrong_observation());
         }
-        retire_providers();
-        // One worker owns both transitions even if the command is dropped during the filesystem write.
+        let id = observation_id.to_owned();
+        let root_for_search = root.clone();
+        let scope = tokio::task::spawn_blocking(move || {
+            let mut matching = pending(&root_for_search)?.into_iter().filter(
+                |(_, record)| matches!(&record.work, Work::Started { observation_id, .. } if observation_id == &id),
+            );
+            let (scope, _) = matching.next().ok_or_else(wrong_observation)?;
+            if matching.next().is_some() {
+                return Err(storage());
+            }
+            Ok(scope)
+        })
+        .await
+        .map_err(|_| storage())??;
+        let owner = Self::open(root, scope).await?;
+        let mut journal = owner.journal.lock_owned().await;
+        let Work::Started { observation_id: pending, route } = &journal.work else {
+            return Err(wrong_observation());
+        };
+        if pending != observation_id {
+            return Err(wrong_observation());
+        }
+        let gate = gate_for_scope(&journal.scope, route);
+        // One worker owns both transitions even if the command is dropped during publication.
         tokio::task::spawn_blocking(move || {
             journal.write(Work::Quiet {})?;
             if let Some(gate) = gate {
@@ -141,24 +186,52 @@ impl SourceAdmission {
         .map_err(|_| storage())?
     }
 }
+
+fn pending(root: &Path) -> Result<Vec<(SourceAdmissionScope, Record)>> {
+    match fs::symlink_metadata(root) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Ok(metadata) if metadata.is_dir() => {}
+        _ => return Err(storage()),
+    }
+    let mut records = Vec::new();
+    for entry in fs::read_dir(root).map_err(|_| storage())? {
+        let scope = SourceAdmissionScope::from_directory(&entry.map_err(|_| storage())?)?;
+        let record = read(root, &scope)?;
+        if matches!(record.work, Work::Started { .. }) {
+            records.push((scope, record));
+        }
+    }
+    records.sort_by(|(left, _), (right, _)| left.cmp(right));
+    Ok(records)
+}
+
+fn wrong_observation() -> Error {
+    Error::invalid(culprit_model::t!("collection.admission.wrong_observation"))
+}
+
 impl Journal {
-    fn open(root: PathBuf) -> Result<Self> {
-        create_directory(&root)?;
-        match durable_fs::create_file(&root.join(LOCK_FILE)) {
+    fn open(root: &Path, scope: SourceAdmissionScope) -> Result<Self> {
+        create_directory(root)?;
+        let directory = scope.directory(root);
+        create_directory(&directory)?;
+        // A concurrent first owner may have created either directory before syncing its parent.
+        durable_fs::sync_directory(parent_directory(root)).map_err(|_| storage())?;
+        durable_fs::sync_directory(root).map_err(|_| storage())?;
+        match durable_fs::create_file(&directory.join(LOCK_FILE)) {
             Ok(file) => file.sync_all().map_err(|_| storage())?,
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
             Err(_) => return Err(storage()),
         }
-        durable_fs::sync_directory(&root).map_err(|_| storage())?;
-        let owner = durable_fs::own_file(&root.join(LOCK_FILE)).map_err(|error| match error {
+        durable_fs::sync_directory(&directory).map_err(|_| storage())?;
+        let owner = durable_fs::own_file(&directory.join(LOCK_FILE)).map_err(|error| match error {
             durable_fs::OwnershipError::Contended => {
                 Error::new(ErrorCode::QueryFailed, culprit_model::t!("collection.admission.busy"))
                     .with_detail(culprit_model::ErrorDetail::SourceAdmissionBusy)
             }
             _ => storage(),
         })?;
-        let work = read(&root)?.work;
-        Ok(Self { root, work, _owner: owner })
+        let work = read(root, &scope)?.work;
+        Ok(Self { root: directory, scope, work, _owner: owner })
     }
     fn write(&mut self, work: Work) -> Result<()> {
         let path = self.root.join(STATE_FILE);
@@ -170,15 +243,18 @@ impl Journal {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(_) => return Err(storage()),
         }
-        let bytes = durable_fs::json_bytes(&Stored { format: FORMAT, work: work.clone() }, MAX_STATE_BYTES)
-            .map_err(|_| storage())?;
+        let bytes = durable_fs::json_bytes(
+            &Stored { format: FORMAT, scope: self.scope.0.clone(), work: work.clone() },
+            MAX_STATE_BYTES,
+        )
+        .map_err(|_| storage())?;
         durable_fs::publish(&path, &bytes).map_err(|_| storage())?;
         self.work = work;
         Ok(())
     }
 }
-fn read(root: &Path) -> Result<Record> {
-    let path = root.join(STATE_FILE);
+fn read(root: &Path, scope: &SourceAdmissionScope) -> Result<Record> {
+    let path = scope.directory(root).join(STATE_FILE);
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == ErrorKind::NotFound => {
             return Ok(Record { work: Work::Quiet {}, written_at: None });
@@ -193,12 +269,12 @@ fn read(root: &Path) -> Result<Record> {
     if bytes.len() > MAX_STATE_BYTES {
         return Err(storage());
     }
-    let Stored { format, work } = serde_json::from_slice(&bytes).map_err(|_| storage())?;
-    if format != FORMAT {
+    let Stored { format, scope: bound, work } = serde_json::from_slice(&bytes).map_err(|_| storage())?;
+    if format != FORMAT || bound != scope.0 {
         return Err(storage());
     }
     if let Work::Started { observation_id, route } = &work
-        && (!valid_observation(observation_id) || !route.matches_observation(observation_id))
+        && !scope.matches(route, observation_id)
     {
         return Err(storage());
     }
@@ -210,8 +286,7 @@ fn create_directory(path: &Path) -> Result<()> {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         _ => return Err(storage()),
     }
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    create_directory(parent)?;
+    create_directory(parent_directory(path))?;
     match durable_fs::create_directory(path) {
         Ok(()) => Ok(()),
         Err(error)
@@ -222,6 +297,9 @@ fn create_directory(path: &Path) -> Result<()> {
         }
         Err(_) => Err(storage()),
     }
+}
+fn parent_directory(path: &Path) -> &Path {
+    path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."))
 }
 fn status(work: &Work) -> CollectionAdmissionStatus {
     match work {

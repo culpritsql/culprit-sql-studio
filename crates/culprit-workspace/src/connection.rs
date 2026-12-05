@@ -46,20 +46,39 @@ pub(crate) struct CachedProvider {
     provider: std::sync::Arc<dyn Provider>,
 }
 
+pub(crate) struct CachedRouteRetirement<'a> {
+    pool: &'a std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
+    name: String,
+    revision: String,
+}
+
+impl CachedRouteRetirement<'_> {
+    pub(crate) fn retire(&self) {
+        evict_cached_revision(self.pool, &self.name, &self.revision);
+    }
+}
+
+fn evict_cached_revision(
+    pool: &std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
+    name: &str,
+    revision: &str,
+) {
+    if let Ok(mut pool) = pool.lock()
+        && pool.get(name).is_some_and(|entry| entry.route_revision == revision)
+    {
+        pool.remove(name);
+    }
+}
+
 struct ProbePreparation {
     spec: ConnectionSpec,
     admitted: Option<ResolvedEngine>,
-    route: Option<SavedRoute>,
 }
 
-impl ProbePreparation {
-    fn draft(spec: ConnectionSpec, admitted: Option<ResolvedEngine>) -> Self {
-        Self { spec, admitted, route: None }
-    }
-
-    fn saved(spec: ConnectionSpec, admitted: Option<ResolvedEngine>, route: SavedRoute) -> Self {
-        Self { spec, admitted, route: Some(route) }
-    }
+enum SavedProbe<'a> {
+    Current,
+    Settings(&'a ConnectionSettings),
+    Ssh(Option<culprit_core::SshConfig>),
 }
 
 pub struct Connections<'a> {
@@ -75,9 +94,15 @@ pub struct Connections<'a> {
     pub(crate) providers: &'a [(EngineId, ProviderRegistration)],
     pub(crate) provider_pool: &'a std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
     pub(crate) ssh: &'a crate::ssh::Manager,
-    pub(crate) source_gate: &'a culprit_admission::SourceGate,
+    pub(crate) source_gates: &'a crate::source_operation::SourceGates,
     #[cfg(feature = "collector")]
     pub(crate) qualification_bindings: &'a std::sync::Arc<crate::qualification_bindings::QualificationBindings>,
+}
+
+impl<'a> Connections<'a> {
+    pub(crate) fn cached_route_retirement(&self, route: &SavedRoute) -> CachedRouteRetirement<'a> {
+        CachedRouteRetirement { pool: self.provider_pool, name: route.name.clone(), revision: route.revision.clone() }
+    }
 }
 
 impl Connections<'_> {
@@ -109,6 +134,7 @@ impl Connections<'_> {
         self.authentication.sign_out_connections(&connections, self.secrets)
     }
 
+    #[cfg(any(feature = "collector", test))]
     fn open_provider(&self, spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
         self.selected_registration(registry::engine(spec)?).and_then(|registration| registration.open(spec))
     }
@@ -494,22 +520,15 @@ impl Connections<'_> {
         settings: &ConnectionSettings,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        let association = culprit_core::telemetry::SourceAdmissionRoute::SavedConnectionTest {
-            name: name.into(),
-            test: culprit_core::telemetry::ConnectionTestKind::Settings,
-        };
-        let selected = self.saved_route(name);
-        self.probe_with_scope(association, observation, async { self.settings_spec(selected?, settings, None).await })
-            .await
+        self.probe_saved_route(self.saved_route(name), SavedProbe::Settings(settings), observation, None).await
     }
+
     async fn settings_spec(
         &self,
-        mut route: SavedRoute,
+        route: &SavedRoute,
         settings: &ConnectionSettings,
         roster: Option<&Roster>,
     ) -> Result<ProbePreparation> {
-        route.changed = store::connection_not_found;
-        self.require_current_route(&route)?;
         let mut spec = route.stored.spec();
         let engine = Some(roster.unwrap_or(self.roster).require(&route.stored.engine)?);
         let security = security_for_route(engine);
@@ -518,8 +537,7 @@ impl Connections<'_> {
         self.materialize_certificates_with_security(&mut spec, security.as_ref())?;
         self.ssh.attach_in(&mut spec, engine)?;
         self.resolve_secrets_in(&route.name, &route.stored, &mut spec, engine).await?;
-        self.require_current_route(&route)?;
-        Ok(ProbePreparation::saved(spec, engine, route))
+        Ok(ProbePreparation { spec, admitted: engine })
     }
 
     pub(crate) fn add_connection(&self, new: NewConnection) -> Result<ConnectionInfo> {
@@ -959,11 +977,13 @@ impl Connections<'_> {
     }
 
     /// Open a provider for a saved connection, resolving the password from the keychain or a fresh Entra token.
+    #[cfg(test)]
     pub(crate) async fn provider(&self, name: &str) -> Result<Box<dyn Provider>> {
         let stored = self.store.get(name)?;
         self.provider_from_saved(name, &stored, stored.ssh.clone()).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn provider_in(&self, name: &str, roster: &Roster) -> Result<Box<dyn Provider>> {
         let stored = self.store.get(name)?;
         let engine = roster.require(&stored.engine)?;
@@ -1165,33 +1185,9 @@ impl Connections<'_> {
         name: &str,
         admission: &culprit_collector_host::fleet::FleetSourceAdmission,
     ) -> Result<std::sync::Arc<dyn Provider>> {
-        self.provider_admitted_in(name, admission, &culprit_portable_roster::builtin_roster()).await
-    }
-
-    #[cfg(feature = "collector")]
-    pub(crate) async fn provider_admitted_in(
-        &self,
-        name: &str,
-        admission: &culprit_collector_host::fleet::FleetSourceAdmission,
-        roster: &Roster,
-    ) -> Result<std::sync::Arc<dyn Provider>> {
         admission.window.check_start()?;
-        let stored = self.store.get(name)?;
-        #[cfg(test)]
-        route_change_test::after_snapshot();
-        let current = self.route_revision(name)?;
-        let revision = self.revision_for(name, &stored)?;
-        if current != revision {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
-        }
-        let route = SavedRoute {
-            name: name.into(),
-            stored,
-            revision,
-            changed: |_| culprit_core::telemetry::CollectionStop::SourceChanged.error(),
-            required_access: None,
-        };
-        self.provider_admitted_on(&route, admission, roster).await
+        let route = self.saved_route(name)?.for_collection();
+        self.provider_admitted_on(&route, admission, &culprit_portable_roster::builtin_roster()).await
     }
 
     #[cfg(feature = "collector")]
@@ -1217,6 +1213,7 @@ impl Connections<'_> {
         self.open_or_reuse_provider(&route.name, &route.revision, &spec, Some(engine))
     }
 
+    #[cfg(test)]
     async fn provider_from_saved(
         &self,
         name: &str,
@@ -1265,23 +1262,7 @@ impl Connections<'_> {
         ssh: Option<culprit_core::SshConfig>,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        let association = culprit_core::telemetry::SourceAdmissionRoute::SavedConnectionTest {
-            name: name.into(),
-            test: culprit_core::telemetry::ConnectionTestKind::Ssh,
-        };
-        let selected = self.saved_route(name);
-        self.probe_with_scope(association, observation, async {
-            self.prepare_saved_probe(selected?, Some(ssh), None).await
-        })
-        .await
-    }
-
-    /// Open a provider for an unsaved connection without normal probe/scan observation.
-    pub(crate) async fn provider_for(&self, new: &NewConnection) -> Result<Box<dyn Provider>> {
-        self.open_provider(&self.spec_for(new).await?)
-    }
-    async fn spec_for(&self, new: &NewConnection) -> Result<ConnectionSpec> {
-        self.spec_for_with_roster(new, None).await.map(|(spec, _)| spec)
+        self.probe_saved_route(self.saved_route(name), SavedProbe::Ssh(ssh), observation, None).await
     }
 
     async fn spec_for_with_roster(
@@ -1302,37 +1283,44 @@ impl Connections<'_> {
         name: &str,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        let selected = self.saved_route(name);
-        self.probe_saved_route(name, selected, observation, None).await
+        self.probe_saved_route(self.saved_route(name), SavedProbe::Current, observation, None).await
     }
 
     async fn probe_saved_route(
         &self,
-        name: &str,
         selected: Result<SavedRoute>,
+        probe: SavedProbe<'_>,
         observation: culprit_core::ProviderOperationObservation,
         roster: Option<&Roster>,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        let association = culprit_core::telemetry::SourceAdmissionRoute::SavedConnection { name: name.into() };
-        self.probe_with_scope(association, observation, async {
-            self.prepare_saved_probe(selected?, None, roster).await
+        use culprit_core::telemetry::ConnectionTestKind;
+        observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
+        let mut route = selected?;
+        route.changed = store::connection_not_found;
+        let test = match &probe {
+            SavedProbe::Current => None,
+            SavedProbe::Settings(_) => Some(ConnectionTestKind::Settings),
+            SavedProbe::Ssh(_) => Some(ConnectionTestKind::Ssh),
+        };
+        self.probe_with_scope(crate::source_operation::OperationRoute::Saved(&route, test), observation, async {
+            match probe {
+                SavedProbe::Current => self.prepare_saved_probe(&route, route.stored.ssh.clone(), roster).await,
+                SavedProbe::Settings(settings) => self.settings_spec(&route, settings, roster).await,
+                SavedProbe::Ssh(ssh) => self.prepare_saved_probe(&route, ssh, roster).await,
+            }
         })
         .await
     }
 
     async fn prepare_saved_probe(
         &self,
-        mut route: SavedRoute,
-        ssh_override: Option<Option<culprit_core::SshConfig>>,
+        route: &SavedRoute,
+        ssh: Option<culprit_core::SshConfig>,
         roster: Option<&Roster>,
     ) -> Result<ProbePreparation> {
-        route.changed = store::connection_not_found;
-        self.require_current_route(&route)?;
         let admitted = roster.map(|roster| roster.require(&route.stored.engine)).transpose()?;
-        let ssh = ssh_override.unwrap_or_else(|| route.stored.ssh.clone());
         let spec = self.saved_spec_in(&route.name, &route.stored, ssh, admitted).await?;
-        self.require_current_route(&route)?;
-        Ok(ProbePreparation::saved(spec, admitted, route))
+        Ok(ProbePreparation { spec, admitted })
     }
 
     pub(crate) async fn test_connection(
@@ -1340,24 +1328,37 @@ impl Connections<'_> {
         new: &NewConnection,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
+        self.probe_draft(new, observation, None).await
+    }
+
+    async fn probe_draft(
+        &self,
+        draft: &NewConnection,
+        observation: culprit_core::ProviderOperationObservation,
+        roster: Option<&Roster>,
+    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
         let invocation_id =
             observation.observation_id().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
-        self.probe_with_scope(
-            culprit_core::telemetry::SourceAdmissionRoute::UnsavedConnectionTest { invocation_id },
-            observation,
-            async { Ok(ProbePreparation::draft(self.spec_for(new).await?, None)) },
-        )
+        self.probe_with_scope(crate::source_operation::OperationRoute::Draft { invocation_id }, observation, async {
+            let (spec, admitted) = self.spec_for_with_roster(draft, roster).await?;
+            Ok(ProbePreparation { spec, admitted: roster.and(admitted) })
+        })
         .await
     }
+
     async fn probe_with_scope(
         &self,
-        association: culprit_core::telemetry::SourceAdmissionRoute,
+        route: crate::source_operation::OperationRoute<'_>,
         observation: culprit_core::ProviderOperationObservation,
         preparation: impl std::future::Future<Output = Result<ProbePreparation>>,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
         observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
-        let mut operation = self.source_operation_at(association, None, observation).await?;
-        let ProbePreparation { spec, admitted, route } = match preparation.await {
+        let mut operation = self.begin_source_operation(&route, None, observation).await?;
+        let prepared = preparation.await.and_then(|prepared| {
+            route.require_current(self)?;
+            Ok(prepared)
+        });
+        let ProbePreparation { spec, admitted } = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
                 return Ok(operation.finish_call(Err(error), culprit_core::telemetry::SourceShutdown::Quiescent).await);
@@ -1375,15 +1376,20 @@ impl Connections<'_> {
                 return Ok(operation.finish_call(Err(error), culprit_core::telemetry::SourceShutdown::Quiescent).await);
             }
         };
+        if let Err(error) = route.require_current(self) {
+            return Ok(operation.finish_call(Err(error), provider.source_shutdown()).await);
+        }
         operation.native_started();
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, provider.probe()).await;
         let result = match &route {
-            Some(route) => self.forget_rejected_on(&route.name, Some(route), result),
-            None => result,
+            crate::source_operation::OperationRoute::Saved(route, _) => {
+                self.forget_rejected_on(&route.name, Some(route), result)
+            }
+            crate::source_operation::OperationRoute::Draft { .. } => result,
         };
         let call = operation.finish_call(result, provider.source_shutdown()).await;
-        let current = route.as_ref().map_or(Ok(()), |route| self.require_current_route(route));
-        Ok(crate::provider_reads::bind_probe_owner(call, spec.engine).with_publication_check(current))
+        Ok(crate::provider_reads::bind_probe_owner(call, spec.engine)
+            .with_publication_check(route.require_current(self)))
     }
 
     /// A rejected password may have been changed elsewhere since this process read it: forget the copy so the next
@@ -1406,11 +1412,7 @@ impl Connections<'_> {
             if let Some(account) = route.stored.password_account.as_deref() {
                 self.secrets.forget(account);
             }
-            if let Ok(mut pool) = self.provider_pool.lock()
-                && pool.get(name).is_some_and(|entry| entry.route_revision == route.revision)
-            {
-                pool.remove(name);
-            }
+            evict_cached_revision(self.provider_pool, name, &route.revision);
         }
         result
     }
@@ -1520,21 +1522,9 @@ impl crate::Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
         let connections = self.connection_service();
-        let selected = connections.saved_route(name);
         connections
-            .probe_with_scope(
-                culprit_core::telemetry::SourceAdmissionRoute::SavedConnectionTest {
-                    name: name.into(),
-                    test: culprit_core::telemetry::ConnectionTestKind::Ssh,
-                },
-                observation,
-                async { connections.prepare_saved_probe(selected?, Some(ssh), Some(self.roster())).await },
-            )
+            .probe_saved_route(connections.saved_route(name), SavedProbe::Ssh(ssh), observation, Some(self.roster()))
             .await
-    }
-
-    pub async fn provider_in(&self, name: &str) -> Result<Box<dyn Provider>> {
-        self.connection_service().provider_in(name, self.roster()).await
     }
 
     pub async fn probe_in(
@@ -1544,7 +1534,7 @@ impl crate::Workspace {
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
         let connections = self.connection_service();
         let selected = connections.saved_route(name);
-        connections.probe_saved_route(name, selected, observation, Some(self.roster())).await
+        connections.probe_saved_route(selected, SavedProbe::Current, observation, Some(self.roster())).await
     }
 
     /// Keep the presentation metadata and the probe on the same captured connection.
@@ -1557,7 +1547,8 @@ impl crate::Workspace {
         let connections = self.connection_service();
         let route = connections.saved_route(name)?;
         let (info, _) = connections.connection_at_route_in(&route, self.roster())?;
-        let call = connections.probe_saved_route(name, Ok(route), observation, Some(self.roster())).await?;
+        let call =
+            connections.probe_saved_route(Ok(route), SavedProbe::Current, observation, Some(self.roster())).await?;
         Ok((info, call))
     }
 
@@ -1619,19 +1610,7 @@ impl crate::Workspace {
         draft: &NewConnection,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        let invocation_id =
-            observation.observation_id().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
-        let connections = self.connection_service();
-        connections
-            .probe_with_scope(
-                culprit_core::telemetry::SourceAdmissionRoute::UnsavedConnectionTest { invocation_id },
-                observation,
-                async {
-                    let (spec, admitted) = connections.spec_for_with_roster(draft, Some(self.roster())).await?;
-                    Ok(ProbePreparation::draft(spec, admitted))
-                },
-            )
-            .await
+        self.connection_service().probe_draft(draft, observation, Some(self.roster())).await
     }
 
     pub async fn test_connection_settings_in(
@@ -1640,17 +1619,13 @@ impl crate::Workspace {
         settings: &ConnectionSettings,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
         let connections = self.connection_service();
-        let selected = connections.saved_route(name)?;
         connections
-            .probe_with_scope(
-                culprit_core::telemetry::SourceAdmissionRoute::SavedConnectionTest {
-                    name: name.into(),
-                    test: culprit_core::telemetry::ConnectionTestKind::Settings,
-                },
+            .probe_saved_route(
+                connections.saved_route(name),
+                SavedProbe::Settings(settings),
                 observation,
-                async { connections.settings_spec(selected, settings, Some(self.roster())).await },
+                Some(self.roster()),
             )
             .await
     }

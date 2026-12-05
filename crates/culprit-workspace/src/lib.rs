@@ -170,10 +170,9 @@ pub struct Workspace {
     provider_pool: std::sync::Mutex<std::collections::BTreeMap<String, connection::CachedProvider>>,
     lint_cache: std::sync::Mutex<Option<LintSnapshot>>,
     ssh: ssh::Manager,
-    previews: tokio::sync::Semaphore,
     run_approvals: execution::approval::Approvals,
     dashboard_bindings: execution::dashboard_binding::DashboardBindings,
-    source_gate: Arc<culprit_admission::SourceGate>,
+    source_gates: source_operation::SourceGates,
     #[cfg(feature = "collector")]
     qualification_bindings: Arc<qualification_bindings::QualificationBindings>,
 }
@@ -244,10 +243,9 @@ impl Workspace {
             provider_pool: Default::default(),
             lint_cache: Default::default(),
             ssh: ssh::Manager::default(),
-            previews: tokio::sync::Semaphore::new(1),
             run_approvals: Default::default(),
             dashboard_bindings: Default::default(),
-            source_gate: Default::default(),
+            source_gates: Default::default(),
             #[cfg(feature = "collector")]
             qualification_bindings: Default::default(),
         }
@@ -266,7 +264,7 @@ impl Workspace {
             providers: &self.providers,
             provider_pool: &self.provider_pool,
             ssh: &self.ssh,
-            source_gate: &self.source_gate,
+            source_gates: &self.source_gates,
             #[cfg(feature = "collector")]
             qualification_bindings: &self.qualification_bindings,
         }
@@ -277,11 +275,7 @@ impl Workspace {
     }
 
     pub fn execution_service(&self) -> Execution<'_> {
-        execution::Execution {
-            connections: self.connection_service(),
-            reports: self.report_service(),
-            previews: &self.previews,
-        }
+        execution::Execution { connections: self.connection_service(), reports: self.report_service() }
     }
 
     fn event_service(&self) -> event_context::Events<'_> {
@@ -649,16 +643,6 @@ impl Workspace {
     /// Save only data issued in the desktop preview, with the user's alias and environment choices.
     pub fn import_reviewed_connections(&self, requests: &[ImportRequest]) -> Result<Vec<ConnectionInfo>> {
         self.pending_imports.save(requests, |rows, retire| self.connection_service().save_reviewed_rows(rows, retire))
-    }
-
-    /// Open a provider for a saved connection, resolving the password from the keychain or a fresh Entra token.
-    pub async fn provider(&self, name: &str) -> Result<Box<dyn Provider>> {
-        self.connection_service().provider(name).await
-    }
-
-    /// Open a provider for an unsaved connection (used by "Test" before saving).
-    pub async fn provider_for(&self, new: &NewConnection) -> Result<Box<dyn Provider>> {
-        self.connection_service().provider_for(new).await
     }
 
     pub fn begin_provider_read(

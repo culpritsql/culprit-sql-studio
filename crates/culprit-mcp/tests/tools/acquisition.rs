@@ -72,7 +72,9 @@ fn observed_fixture_with_finalization(tag: &str, unconfirmed: bool, fail: bool) 
     });
     let fixture = fixture_with_factory(tag, Some(factory));
     if fail {
-        *failure.lock().unwrap() = Some(fixture.dir.join("collection-admission").join(".state.json.new"));
+        let stored = culprit_workspace::store::Store::new(fixture.ws.paths()).get("replay-demo").unwrap();
+        let scope = culprit_admission::SourceAdmissionScope::saved(&stored.id);
+        *failure.lock().unwrap() = Some(scope.directory(&fixture.dir.join("source-admission")).join(".state.json.new"));
     }
     fixture
 }

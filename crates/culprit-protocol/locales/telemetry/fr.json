@@ -3,7 +3,6 @@
     "source_hashes": {
       "collection.admission.about": "83ec563b8e202965934a0a448509582f905fdda9bfcf2cc4521e41bc92ccd464",
       "collection.admission.acknowledge": "fa23be36aeb5a81847b94fe487cfa6ffdc5e4b1b889b6ac6856f0465763357f3",
-      "collection.admission.busy": "640ea5f8562e9fc033454da68dbf333472033b1e92a0bcce8a3f283a42a2eebb",
       "collection.admission.pending": "f992e52720e1ce1afddf4b331129891093f8c3668f4187e8a5e191df24612bd8",
       "collection.admission.pending_test": "c69531600f739c9e1683eabaefcb2f956bfc988e549c6604cfc58b542b827df0",
       "collection.admission.quiet": "df3fcba69a40dc3d141c9bf4ab873827328b17539fed62b96aa6daafd995faaf",
@@ -91,7 +90,6 @@
   },
   "collection.admission.about": "Inspecte ou confirme l’état de sécurité de la collecte de l’espace de travail.",
   "collection.admission.acknowledge": "Confirme l’arrêt vérifié du travail sur la base de données pour une observation.",
-  "collection.admission.busy": "Une autre collecte détient cet espace de travail. Attendez qu’elle se termine avant d’en lancer une autre.",
   "collection.admission.pending": "La collecte est bloquée par l’observation {observation} sur {connection}.",
   "collection.admission.pending_test": "La collecte est bloquée par l’observation {observation} issue d’un test de connexion non enregistrée.",
   "collection.admission.quiet": "Aucun travail non résolu sur la base de données n’est enregistré pour cet espace de travail.",

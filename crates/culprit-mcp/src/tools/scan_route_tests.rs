@@ -266,14 +266,18 @@ async fn verify_publishes_only_the_exact_successor_that_linked_its_query_log() {
 
 #[tokio::test]
 async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
-    use culprit_admission::{SourceAdmission, observation_identity};
+    use culprit_admission::{SourceAdmission, SourceAdmissionScope, observation_identity};
     use culprit_core::telemetry::{CollectionStop, SourceAdmissionRoute};
 
     for tool in ["scan", "verify"] {
         let fixture = Fixture::new(false);
         fixture.seed_baseline();
         let before = fixture.server.ws.report_history(ALIAS).unwrap().len();
-        let journal = SourceAdmission::acquire(fixture.dir.join("collection-admission")).await.unwrap();
+        let stored = culprit_workspace::store::Store::new(fixture.server.ws.paths()).get(ALIAS).unwrap();
+        let journal =
+            SourceAdmission::acquire(fixture.dir.join("source-admission"), SourceAdmissionScope::saved(&stored.id))
+                .await
+                .unwrap();
         journal
             .started(
                 observation_identity().unwrap().observation_id,

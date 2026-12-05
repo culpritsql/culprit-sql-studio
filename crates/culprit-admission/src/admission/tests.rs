@@ -3,39 +3,43 @@ use super::*;
 const FIRST: &str = "0123456789abcdef0123456789abcdef";
 const SECOND: &str = "1123456789abcdef0123456789abcdef";
 
+fn saved() -> SourceAdmissionScope {
+    SourceAdmissionScope::saved("orders-id")
+}
+
 #[tokio::test]
 async fn dropping_unsettled_work_preserves_debt_and_requires_the_exact_observation() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
-    let guard = SourceAdmission::acquire(root.clone()).await.unwrap();
+    let guard = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
     guard.started(FIRST.into(), SourceAdmissionRoute::SavedConnection { name: "production".into() }).await.unwrap();
     assert!(
         guard.started(SECOND.into(), SourceAdmissionRoute::SavedConnection { name: "another".into() }).await.is_err()
     );
     drop(guard);
-    assert!(SourceAdmission::acquire(root.clone()).await.is_err());
+    assert!(SourceAdmission::acquire(root.clone(), saved()).await.is_err());
     let pending = SourceAdmission::inspect(root.clone()).await.unwrap();
     assert_eq!(pending.observation_id.as_deref(), Some(FIRST));
     assert_eq!(pending.route.as_ref().and_then(SourceAdmissionRoute::saved_connection), Some("production"));
-    assert!(SourceAdmission::acknowledge(root.clone(), SECOND).await.is_err());
+    assert!(SourceAdmission::acknowledge(root.clone(), SECOND, |_, _| None).await.is_err());
     assert!(SourceAdmission::inspect(root.clone()).await.unwrap().source_quiescence_required);
-    assert!(!SourceAdmission::acknowledge(root.clone(), FIRST).await.unwrap().source_quiescence_required);
-    assert!(SourceAdmission::acquire(root).await.is_ok());
+    assert!(!SourceAdmission::acknowledge(root.clone(), FIRST, |_, _| None).await.unwrap().source_quiescence_required);
+    assert!(SourceAdmission::acquire(root, saved()).await.is_ok());
 }
 
 #[tokio::test]
 async fn a_live_owner_prevents_replacement_and_operator_acknowledgement() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
-    let owner = SourceAdmission::acquire(root.clone()).await.unwrap();
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
     owner.started(FIRST.into(), SourceAdmissionRoute::SavedConnection { name: "production".into() }).await.unwrap();
-    let busy = SourceAdmission::acquire(root.clone()).await.err().unwrap();
+    let busy = SourceAdmission::acquire(root.clone(), saved()).await.err().unwrap();
     assert_eq!(busy.detail, Some(culprit_model::ErrorDetail::SourceAdmissionBusy));
-    assert!(SourceAdmission::acknowledge(root.clone(), FIRST).await.is_err());
+    assert!(SourceAdmission::acknowledge(root.clone(), FIRST, |_, _| None).await.is_err());
     owner.confirmed_quiet().await.unwrap();
-    assert!(SourceAdmission::acquire(root.clone()).await.is_err());
+    assert!(SourceAdmission::acquire(root.clone(), saved()).await.is_err());
     drop(owner);
-    assert!(SourceAdmission::acquire(root).await.is_ok());
+    assert!(SourceAdmission::acquire(root, saved()).await.is_ok());
 }
 
 #[tokio::test]
@@ -44,17 +48,17 @@ async fn corrupt_or_unsupported_safety_state_never_admits_new_work() {
         b"".to_vec(),
         b"not-json".to_vec(),
         br#"{"format":1,"work":{"state":"quiet","connection":"unexpected"}}"#.to_vec(),
-        br#"{"format":2,"work":{"state":"quiet","observation_id":"unexpected"}}"#.to_vec(),
-        serde_json::to_vec(&serde_json::json!({"format":FORMAT+1,"work":{"state":"quiet"}})).unwrap(),
+        serde_json::to_vec(&serde_json::json!({"format":FORMAT,"scope":saved().0,"work":{"state":"quiet","observation_id":"unexpected"}})).unwrap(),
+        serde_json::to_vec(&serde_json::json!({"format":FORMAT+1,"scope":saved().0,"work":{"state":"quiet"}})).unwrap(),
         br#"{"format":1,"work":{"state":"started","observation_id":"invalid","connection":"production"}}"#.to_vec(),
         vec![b' '; MAX_STATE_BYTES + 1],
     ];
     for bytes in cases {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("admission");
-        drop(SourceAdmission::acquire(root.clone()).await.unwrap());
-        fs::write(root.join(STATE_FILE), bytes).unwrap();
-        assert!(SourceAdmission::acquire(root.clone()).await.is_err());
+        drop(SourceAdmission::acquire(root.clone(), saved()).await.unwrap());
+        fs::write(saved().directory(&root).join(STATE_FILE), bytes).unwrap();
+        assert!(SourceAdmission::acquire(root.clone(), saved()).await.is_err());
         assert!(SourceAdmission::inspect(root).await.is_err());
     }
 }
@@ -67,12 +71,13 @@ async fn refusing_older_journals_leaves_their_bytes_intact() {
     ] {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_owned();
-        let state = root.join(STATE_FILE);
+        let state = saved().directory(&root).join(STATE_FILE);
+        fs::create_dir(state.parent().unwrap()).unwrap();
         let bytes = serde_json::to_vec(&serde_json::json!({"format":1,"work":work})).unwrap();
         fs::write(&state, &bytes).unwrap();
-        assert!(SourceAdmission::acquire(root.clone()).await.is_err());
+        assert!(SourceAdmission::acquire(root.clone(), saved()).await.is_err());
         assert!(SourceAdmission::inspect(root.clone()).await.is_err());
-        assert!(SourceAdmission::acknowledge(root, FIRST).await.is_err());
+        assert!(SourceAdmission::acknowledge(root, FIRST, |_, _| None).await.is_err());
         assert_eq!(fs::read(state).unwrap(), bytes);
     }
 }
@@ -81,14 +86,15 @@ async fn refusing_older_journals_leaves_their_bytes_intact() {
 async fn an_abandoned_temporary_cannot_erase_or_replace_committed_debt() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
-    let owner = SourceAdmission::acquire(root.clone()).await.unwrap();
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
     owner.started(FIRST.into(), SourceAdmissionRoute::SavedConnection { name: "production".into() }).await.unwrap();
     drop(owner);
-    fs::write(root.join(format!(".{STATE_FILE}.new")), br#"{"format":1,"work":{"state":"quiet"}}"#).unwrap();
-    assert!(SourceAdmission::acquire(root.clone()).await.is_err());
+    fs::write(saved().directory(&root).join(format!(".{STATE_FILE}.new")), br#"{"format":1,"work":{"state":"quiet"}}"#)
+        .unwrap();
+    assert!(SourceAdmission::acquire(root.clone(), saved()).await.is_err());
     assert_eq!(SourceAdmission::inspect(root.clone()).await.unwrap().observation_id.as_deref(), Some(FIRST));
-    assert!(SourceAdmission::acknowledge(root.clone(), FIRST).await.is_ok());
-    assert!(SourceAdmission::acquire(root).await.is_ok());
+    assert!(SourceAdmission::acknowledge(root.clone(), FIRST, |_, _| None).await.is_ok());
+    assert!(SourceAdmission::acquire(root, saved()).await.is_ok());
 }
 
 #[cfg(unix)]
@@ -96,9 +102,9 @@ async fn an_abandoned_temporary_cannot_erase_or_replace_committed_debt() {
 async fn dangling_state_symlinks_are_errors_rather_than_missing_state() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
-    drop(SourceAdmission::acquire(root.clone()).await.unwrap());
-    std::os::unix::fs::symlink(root.join("missing"), root.join(STATE_FILE)).unwrap();
-    assert!(SourceAdmission::acquire(root.clone()).await.is_err());
+    drop(SourceAdmission::acquire(root.clone(), saved()).await.unwrap());
+    std::os::unix::fs::symlink(root.join("missing"), saved().directory(&root).join(STATE_FILE)).unwrap();
+    assert!(SourceAdmission::acquire(root.clone(), saved()).await.is_err());
     assert!(SourceAdmission::inspect(root).await.is_err());
 }
 
@@ -106,9 +112,9 @@ async fn dangling_state_symlinks_are_errors_rather_than_missing_state() {
 async fn failed_publication_does_not_claim_to_have_settled_work() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
-    let owner = SourceAdmission::acquire(root.clone()).await.unwrap();
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
     owner.started(FIRST.into(), SourceAdmissionRoute::SavedConnection { name: "production".into() }).await.unwrap();
-    fs::create_dir(root.join(format!(".{STATE_FILE}.new"))).unwrap();
+    fs::create_dir(saved().directory(&root).join(format!(".{STATE_FILE}.new"))).unwrap();
     assert!(owner.confirmed_quiet().await.is_err());
     assert!(owner.status().await.source_quiescence_required);
     assert!(SourceAdmission::inspect(root).await.unwrap().source_quiescence_required);
@@ -118,25 +124,21 @@ async fn failed_publication_does_not_claim_to_have_settled_work() {
 async fn the_gate_stays_closed_until_the_verified_acknowledgement_is_durable() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().to_owned();
-    let owner = SourceAdmission::acquire(root.clone()).await.unwrap();
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
     owner.started(FIRST.into(), SourceAdmissionRoute::SavedConnection { name: "production".into() }).await.unwrap();
     let gate = Arc::new(SourceGate::default());
     let mut permit = gate.acquire().await.unwrap();
     permit.begin().unwrap();
     drop(permit);
-    assert!(
-        SourceAdmission::acknowledge_and_resume(root.clone(), FIRST, gate.clone(), || panic!("live owner"))
-            .await
-            .is_err()
-    );
+    assert!(SourceAdmission::acknowledge(root.clone(), FIRST, |_, _| panic!("live owner")).await.is_err());
     drop(owner);
-    let abandoned = root.join(format!(".{STATE_FILE}.new"));
+    let abandoned = saved().directory(&root).join(format!(".{STATE_FILE}.new"));
     fs::create_dir(&abandoned).unwrap();
-    assert!(SourceAdmission::acknowledge_and_resume(root.clone(), FIRST, gate.clone(), || {}).await.is_err());
+    assert!(SourceAdmission::acknowledge(root.clone(), FIRST, |_, _| Some(gate.clone())).await.is_err());
     assert!(gate.is_closed());
     assert_eq!(SourceAdmission::inspect(root.clone()).await.unwrap().observation_id.as_deref(), Some(FIRST));
     fs::remove_dir(abandoned).unwrap();
-    SourceAdmission::acknowledge_and_resume(root, FIRST, gate.clone(), || {}).await.unwrap();
+    SourceAdmission::acknowledge(root, FIRST, |_, _| Some(gate.clone())).await.unwrap();
     assert!(gate.acquire().await.is_ok());
 }
 
@@ -144,7 +146,7 @@ async fn the_gate_stays_closed_until_the_verified_acknowledgement_is_durable() {
 async fn unsaved_test_debt_retains_only_its_exact_invocation_route() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
-    let owner = SourceAdmission::acquire(root.clone()).await.unwrap();
+    let owner = SourceAdmission::acquire(root.clone(), SourceAdmissionScope::unsaved()).await.unwrap();
     let route = SourceAdmissionRoute::UnsavedConnectionTest { invocation_id: FIRST.into() };
     owner.started(FIRST.into(), route.clone()).await.unwrap();
     drop(owner);
@@ -152,16 +154,16 @@ async fn unsaved_test_debt_retains_only_its_exact_invocation_route() {
     assert_eq!(status.route, Some(route));
     assert!(status.route.as_ref().unwrap().saved_connection().is_none());
     assert!(status.source_quiescence_required);
-    assert!(SourceAdmission::acknowledge(root.clone(), SECOND).await.is_err());
-    assert!(SourceAdmission::acquire(root.clone()).await.is_err());
-    assert!(!SourceAdmission::acknowledge(root, FIRST).await.unwrap().source_quiescence_required);
+    assert!(SourceAdmission::acknowledge(root.clone(), SECOND, |_, _| None).await.is_err());
+    assert!(SourceAdmission::acquire(root.clone(), SourceAdmissionScope::unsaved()).await.is_err());
+    assert!(!SourceAdmission::acknowledge(root, FIRST, |_, _| None).await.unwrap().source_quiescence_required);
 }
 
 #[tokio::test]
 async fn contradictory_or_invalid_test_routes_cannot_start_or_replace_the_original_route() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
-    let owner = SourceAdmission::acquire(root.clone()).await.unwrap();
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
     for route in [
         SourceAdmissionRoute::UnsavedConnectionTest { invocation_id: SECOND.into() },
         SourceAdmissionRoute::SavedConnection { name: "".into() },
@@ -189,4 +191,43 @@ async fn contradictory_or_invalid_test_routes_cannot_start_or_replace_the_origin
     assert_eq!(retained.route, Some(route));
     assert_eq!(retained.observation_id.as_deref(), Some(FIRST));
     assert!(retained.source_quiescence_required);
+}
+
+#[tokio::test]
+async fn route_owners_and_acknowledgements_are_independent() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let other = SourceAdmissionScope::saved("customers-id");
+    let orders = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
+    let customers = SourceAdmission::acquire(root.clone(), other.clone()).await.unwrap();
+    orders.started(FIRST.into(), SourceAdmissionRoute::SavedConnection { name: "orders".into() }).await.unwrap();
+    customers.started(SECOND.into(), SourceAdmissionRoute::SavedConnection { name: "customers".into() }).await.unwrap();
+    drop(orders);
+    SourceAdmission::acknowledge(root.clone(), FIRST, |scope, route| {
+        assert_eq!(scope, &saved());
+        assert_eq!(route.saved_connection(), Some("orders"));
+        None
+    })
+    .await
+    .unwrap();
+    let busy = SourceAdmission::acquire(root.clone(), other.clone()).await.err().unwrap();
+    assert_eq!(busy.detail, Some(culprit_model::ErrorDetail::SourceAdmissionBusy));
+    drop(customers);
+    assert!(SourceAdmission::acquire(root.clone(), saved()).await.is_ok());
+    assert!(SourceAdmission::acquire(root.clone(), other).await.is_err());
+    assert_eq!(SourceAdmission::inspect(root).await.unwrap().observation_id.as_deref(), Some(SECOND));
+}
+
+#[tokio::test]
+async fn a_saved_record_copied_into_another_scope_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let other = SourceAdmissionScope::saved("customers-id");
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
+    owner.started(FIRST.into(), SourceAdmissionRoute::SavedConnection { name: "orders".into() }).await.unwrap();
+    drop(owner);
+    drop(SourceAdmission::acquire(root.clone(), other.clone()).await.unwrap());
+    fs::copy(saved().directory(&root).join(STATE_FILE), other.directory(&root).join(STATE_FILE)).unwrap();
+    let error = SourceAdmission::acquire(root, other).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::StorageFailed);
 }

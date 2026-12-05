@@ -166,7 +166,7 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
     assert_eq!(factories.load(Ordering::SeqCst), 0);
     assert_eq!(ssh_calls.load(Ordering::SeqCst), 0);
     assert!(workspace.ssh.routes.lock().unwrap().is_empty());
-    assert!(!workspace.source_gate.is_closed());
+    assert!(!workspace.collection_admission_path().exists());
 }
 
 #[test]

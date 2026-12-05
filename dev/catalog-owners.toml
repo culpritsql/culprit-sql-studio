@@ -2712,8 +2712,6 @@ keys = [
     "engine.execution.not_an_index",
     "engine.execution.one_at_a_time_hint",
     "engine.execution.one_statement",
-    "engine.execution.preview_running",
-    "engine.execution.preview_running_hint",
     "engine.execution.preview_timeout",
     "engine.execution.preview_timeout_editor",
     "engine.execution.production_sessions",

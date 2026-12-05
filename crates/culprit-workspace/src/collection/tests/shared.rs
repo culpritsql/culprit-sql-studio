@@ -72,7 +72,6 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     assert_eq!(outcome.source_work, SourceWorkState::NotStarted);
     assert!(outcome.attempt.is_none());
     assert!(!workspace.collection_admission_path().exists());
-    assert!(!workspace.source_gate.is_closed());
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 1);
     assert_eq!(native_calls.load(Ordering::SeqCst), 2);
 
@@ -84,5 +83,4 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
     assert!(!output.exists());
     assert!(!workspace.collection_admission_path().exists());
-    assert!(!workspace.source_gate.is_closed());
 }

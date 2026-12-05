@@ -85,8 +85,6 @@
   "engine.execution.not_an_index": "`--with-index` expects a `CREATE INDEX` statement",
   "engine.execution.one_at_a_time_hint": "Run one statement at a time: select it in the editor first, or split the script.",
   "engine.execution.one_statement": "Explain Analyze measures one statement at a time",
-  "engine.execution.preview_running": "A table preview is already running",
-  "engine.execution.preview_running_hint": "Wait for the current preview to finish, then retry",
   "engine.execution.preview_timeout": "Try a more selective filter or an indexed sort column.",
   "engine.execution.preview_timeout_editor": "Open the query in the editor to investigate further.",
   "engine.execution.production_sessions": "Production connection: Culprit doesn't cancel or end sessions here.",

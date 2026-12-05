@@ -3,7 +3,6 @@
     "source_hashes": {
       "collection.admission.about": "83ec563b8e202965934a0a448509582f905fdda9bfcf2cc4521e41bc92ccd464",
       "collection.admission.acknowledge": "fa23be36aeb5a81847b94fe487cfa6ffdc5e4b1b889b6ac6856f0465763357f3",
-      "collection.admission.busy": "640ea5f8562e9fc033454da68dbf333472033b1e92a0bcce8a3f283a42a2eebb",
       "collection.admission.pending": "f992e52720e1ce1afddf4b331129891093f8c3668f4187e8a5e191df24612bd8",
       "collection.admission.pending_test": "c69531600f739c9e1683eabaefcb2f956bfc988e549c6604cfc58b542b827df0",
       "collection.admission.quiet": "df3fcba69a40dc3d141c9bf4ab873827328b17539fed62b96aa6daafd995faaf",
@@ -91,7 +90,6 @@
   },
   "collection.admission.about": "Inspecciona o confirma el estado de seguridad de la recopilación del espacio de trabajo.",
   "collection.admission.acknowledge": "Confirma que se ha verificado el fin del trabajo en la base de datos de una observación.",
-  "collection.admission.busy": "Otra recopilación tiene el control de este espacio de trabajo. Espera a que termine antes de iniciar otra.",
   "collection.admission.pending": "La observación {observation} en {connection} bloquea la recopilación.",
   "collection.admission.pending_test": "La observación {observation} de una prueba de conexión sin guardar bloquea la recopilación.",
   "collection.admission.quiet": "No hay trabajo pendiente en la base de datos registrado para este espacio de trabajo.",
