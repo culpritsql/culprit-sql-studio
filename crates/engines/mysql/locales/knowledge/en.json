@@ -1,5 +1,9 @@
 {
-  "_meta": {},
+  "_meta": {
+    "source_hashes": {
+      "view.metadata_queue.candidate.recorded": "d5b81450481355b7d7636d6bde2e35ac7f8d5340c0f5c52bc8ad9f8623f7d157"
+    }
+  },
   "check.chatty_query.sequence.mariadb": "a SEQUENCE (`NEXT VALUE FOR`) or an AUTO_INCREMENT column",
   "check.chatty_query.sequence.mysql": "an AUTO_INCREMENT column",
   "check.cluster_health.fix": "Inspect cluster membership, node logs and state transfer with the cluster owner. Check network and capacity, and route traffic only to suitable nodes. Do not bootstrap a component, disable flow control or force quorum from this observation alone.",
@@ -294,6 +298,7 @@
   "view.group_replication.totals": "Recorded totals; reset history unknown",
   "view.group_replication.unavailable": "The native feature, layout or SELECT visibility was unavailable for this source; absence is not zero.",
   "view.group_replication.verify": "Capture the same native observer and group again. Confirm the current membership and queue trajectory; cumulative totals need independent reset evidence before a delta or rate is meaningful.",
+  "view.metadata_queue.candidate.recorded": "A selected metadata-lock context read was recorded. Native pending-blocker ownership remains unproved.",
   "view.mysql_events.event.disabled": "The event is recorded as disabled. Earlier executions and their outcomes are not established.",
   "view.mysql_events.event.enabled": "The event is recorded as enabled. This does not establish that it ran or succeeded.",
   "view.mysql_events.event.replica_disabled": "The native catalog marks the event as disabled on this replica. This does not identify a current worker or a failed execution.",
