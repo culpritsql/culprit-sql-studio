@@ -1,6 +1,7 @@
 //! Selected SQL Server Hyperscale topology and its independent original reader authority.
 use crate::authority::{native_guid, native_id};
 use culprit_model::{
+    StateSourceCoverage,
     identity::SharedResourceKind,
     time::{ObservationBounds, canonical_time},
 };
@@ -36,6 +37,13 @@ impl MssqlReplicationScope {
                         && member.native.qualifiers.get("kind").map(String::as_str) == Some("azure-sql-hyperscale-replica")
                         && member.namespace.qualifiers.get("kind").map(String::as_str) == Some("azure-sql-logical-database")
                         && context.target.database().and_then(|database| database.incarnation.as_deref()) == Some(member.namespace.id.as_str()))
+    }
+
+    pub fn validates_original(&self, context: &NativeReadContext, coverage: &[StateSourceCoverage]) -> bool {
+        self.is_valid_for(context)
+            && coverage
+                .iter()
+                .all(|source| !super::samples::is_topology_source(&source.source) || !source.complete_scope)
     }
 }
 

@@ -220,6 +220,8 @@ def binding_owners():
             ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
             MssqlCatalogAvailability MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
             MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
+            AvailabilityGroupContext AvailabilityReplicaContext AvailabilityReplicaSample GeoReplicationSample
+            MssqlAzureReplicaState MssqlReplicaDatabaseProgress
         """.split()),
         "mysql-knowledge": frozenset(name + ".ts" for name in """
             MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork

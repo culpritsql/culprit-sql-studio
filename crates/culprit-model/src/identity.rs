@@ -12,6 +12,15 @@ use crate::{
     wire_leaves::{Counter, valid_digest},
 };
 
+/// A GUID encoded as 8-4-4-4-12 hexadecimal digits.
+pub fn native_guid(id: &str) -> bool {
+    id.len() == 36
+        && id
+            .bytes()
+            .enumerate()
+            .all(|(index, byte)| if [8, 13, 18, 23].contains(&index) { byte == b'-' } else { byte.is_ascii_hexdigit() })
+}
+
 /// Result of rechecking the captured request after a focused read.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]

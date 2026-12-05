@@ -26,8 +26,8 @@ impl MssqlRedoRequest {
     fn is_valid(&self) -> bool {
         (1..=i16::MAX as u32).contains(&self.session_id)
             && self.request_id <= i32::MAX as u32
-            && super::super::replication::local_time(&self.session_generation_without_offset)
-            && self.started_without_offset.as_deref().is_none_or(super::super::replication::local_time)
+            && culprit_mssql::replication::samples::local_time(&self.session_generation_without_offset)
+            && self.started_without_offset.as_deref().is_none_or(culprit_mssql::replication::samples::local_time)
             && matches!(self.command.as_str(), "DB STARTUP" | "PARALLEL REDO TASK" | "PARALLEL REDO HELP TASK")
             && self.wait_type.as_deref().is_none_or(|value| bounded_name(value, 128))
             && self
