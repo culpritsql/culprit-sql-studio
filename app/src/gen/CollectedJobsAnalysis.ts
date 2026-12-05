@@ -2,7 +2,9 @@
 import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { ExportedRecord } from "./ExportedRecord";
+import type { JobEntryRow } from "./JobEntryRow";
 import type { JobsReport } from "./JobsReport";
+import type { JobsSection } from "./JobsSection";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
-export type CollectedJobsAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: JobsReport, };
+export type CollectedJobsAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: JobsReport, section: JobsSection<JobEntryRow>, };
