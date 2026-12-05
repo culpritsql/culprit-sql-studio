@@ -144,7 +144,7 @@ fn compilation_directive_requires_compiling_history_and_visible_sql() {
         (crate::engine_ids::YUGABYTE, text, "generic or custom plans"),
     ] {
         let finding = diagnose(&measured(engine.clone(), Some(10.0), text));
-        let fix = finding.fix.unwrap();
+        let fix = finding.fix.as_ref().unwrap();
         assert!(fix.summary.contains(advice), "{engine:?} · {text} · {}", fix.summary);
         assert!(fix.sql.is_none());
     }

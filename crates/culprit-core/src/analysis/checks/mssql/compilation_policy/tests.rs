@@ -88,18 +88,8 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     workload.queries = vec![query];
     snapshot.workload = Some(workload);
     assert!(crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).is_empty());
-    let finding = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &crate::analysis::signals::PlanningTimeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
-    .remove(0);
+    let finding =
+        crate::analysis::checks::test_kit_run(&crate::analysis::signals::PlanningTimeCheck, &snapshot).remove(0);
     assert_eq!(finding.severity, Severity::Medium);
     assert!(finding.metrics.iter().any(|metric| metric.unit == Unit::Ratio && metric.value > 0.9));
     assert!(finding.fix.as_ref().unwrap().summary.contains("keep the hint if"));
