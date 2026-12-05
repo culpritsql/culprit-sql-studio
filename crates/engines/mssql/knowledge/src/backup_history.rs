@@ -366,7 +366,7 @@ impl MssqlBackupHistoryObservation {
 
     pub fn is_valid(&self) -> bool {
         self.scope.matches_context(&self.context)
-            && (1..=MAX_MSSQL_BACKUP_HISTORY_ROWS).contains(&self.position)
+            && (1..=MAX_ROWS).contains(&self.position)
             && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))
             && self.record.is_valid_for(&self.scope, &self.context)
