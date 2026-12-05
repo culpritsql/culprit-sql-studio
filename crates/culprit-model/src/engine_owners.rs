@@ -32,6 +32,37 @@ pub trait EngineOwners<Id> {
     fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, Id>) -> OwnerWalkResult;
 }
 
+mod erased {
+    pub trait Sealed<Id> {}
+    impl<Id, T: super::EngineOwners<Id>> Sealed<Id> for T {}
+}
+
+/// Object-safe traversal for evidence whose concrete owner is selected at runtime.
+pub trait ErasedEngineOwners<Id>: erased::Sealed<Id> {
+    fn visit_erased_owners(&self, visitor: &mut OwnerVisitor<'_, Id>) -> OwnerWalkResult;
+}
+
+impl<Id, T: EngineOwners<Id>> ErasedEngineOwners<Id> for T {
+    fn visit_erased_owners(&self, visitor: &mut OwnerVisitor<'_, Id>) -> OwnerWalkResult {
+        self.visit_engine_owners(visitor)
+    }
+}
+
+/// A shared trait object traverses its concrete fields on every admission.
+pub struct SharedEvidence<T: ?Sized>(pub Arc<T>);
+
+impl<T: ?Sized> Clone for SharedEvidence<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<Id, T: ErasedEngineOwners<Id> + ?Sized> EngineOwners<Id> for SharedEvidence<T> {
+    fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, Id>) -> OwnerWalkResult {
+        self.0.visit_erased_owners(visitor)
+    }
+}
+
 /// A deferred source policy's static identity and callback travel together.
 pub struct SourceCheck<Id> {
     pub name: &'static str,
@@ -351,6 +382,17 @@ tuples!(A:0; A:0, B:1; A:0, B:1, C:2; A:0, B:1, C:2, D:3);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn erased_evidence_preserves_every_nested_owner() {
+        let evidence: Arc<dyn ErasedEngineOwners<FixtureId>> = Arc::new((FixtureId::First, FixtureId::Second));
+        let shared = SharedEvidence(evidence);
+        assert!(OwnerVisitor::walk(&shared, &mut |_| true).is_ok());
+        assert_eq!(
+            OwnerVisitor::walk(&shared.clone(), &mut |id| *id == FixtureId::First),
+            Err(OwnerWalkError::Refused)
+        );
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum FixtureId {

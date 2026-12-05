@@ -1,4 +1,5 @@
 //! Owner-supplied meaning for an admitted plan warning.
+use culprit_model::engine_owners::{ErasedEngineOwners, SharedEvidence};
 
 use culprit_model::{
     EngineId, EngineOwners,
@@ -18,7 +19,7 @@ pub struct WarningAuthority {
     pub confidence: Confidence,
 }
 
-pub trait NativeWarning: EngineOwners<EngineId> + Send + Sync {
+pub trait NativeWarning: ErasedEngineOwners<EngineId> + Send + Sync {
     fn meaning(&self) -> WarningAuthority;
     fn metrics(&self) -> Vec<MetricEvidence>;
     fn alternate_title(&self, _subject: &str) -> Option<String> {
@@ -30,16 +31,16 @@ pub trait NativeWarning: EngineOwners<EngineId> + Send + Sync {
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct NativeNotice {
-    warning: Arc<dyn NativeWarning>,
+    warning: SharedEvidence<dyn NativeWarning>,
 }
 
 impl NativeNotice {
     pub fn new(warning: Arc<dyn NativeWarning>) -> Self {
-        Self { warning }
+        Self { warning: SharedEvidence(warning) }
     }
 
     pub fn warning(&self) -> &dyn NativeWarning {
-        self.warning.as_ref()
+        self.warning.0.as_ref()
     }
 }
 
