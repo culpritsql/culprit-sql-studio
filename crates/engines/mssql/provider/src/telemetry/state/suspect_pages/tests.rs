@@ -57,7 +57,10 @@ async fn selected_history_uses_existing_one_native_aggregate_and_original_final_
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
     let point = suspect_page_sample(row).unwrap();
     assert_eq!((point.row.active_rows.get(), point.row.retained_rows.get()), (0, 3));
-    assert_eq!(retained_suspect_pages(&description, &[row], true).unwrap().rows, [point.clone()]);
+    assert_eq!(
+        retained_suspect_pages(&description, &[row], true).unwrap().rows.as_slice(),
+        std::slice::from_ref(point)
+    );
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -180,7 +183,10 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
                 panic!("{change}: exactly one original provisional fact must be retained");
             };
             let point = suspect_page_sample(row).unwrap();
-            assert_eq!(retained_suspect_pages(&description, &[row], true).unwrap().rows, [point.clone()]);
+            assert_eq!(
+                retained_suspect_pages(&description, &[row], true).unwrap().rows.as_slice(),
+                std::slice::from_ref(point)
+            );
             // A successful recheck can observe a different owner. Changed is the explicit nonverified
             // completion; the coordinator refuses publication of this provisional page.
             let completion = source.finish().await.unwrap_or_else(|error| {

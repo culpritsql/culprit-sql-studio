@@ -297,28 +297,31 @@ async fn detect_platform(
 }
 
 #[cfg(test)]
+pub(crate) fn fixture(flavor: Flavor, performance_schema: bool) -> Probe {
+    Probe {
+        version: "10.11.6-MariaDB".into(),
+        comment: String::new(),
+        database: "shop".into(),
+        size_bytes: None,
+        started_at: None,
+        now: "2026-10-11T12:00:00Z".into(),
+        user: "app@%".into(),
+        platform: None,
+        performance_schema,
+        flavor,
+        log_output: "FILE".into(),
+        slow_query_log: false,
+        long_query_time: Some(10.0),
+        userstat: (flavor == Flavor::Mariadb).then_some(false),
+        read_only: false,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn probe(flavor: Flavor, performance_schema: bool) -> Probe {
-        Probe {
-            version: "10.11.6-MariaDB".into(),
-            comment: String::new(),
-            database: "shop".into(),
-            size_bytes: None,
-            started_at: None,
-            now: "2026-10-11T12:00:00Z".into(),
-            user: "app@%".into(),
-            platform: None,
-            performance_schema,
-            flavor,
-            log_output: "FILE".into(),
-            slow_query_log: false,
-            long_query_time: Some(10.0),
-            userstat: (flavor == Flavor::Mariadb).then_some(false),
-            read_only: false,
-        }
-    }
+    use super::fixture as probe;
 
     #[test]
     fn unlock_advice_requires_recognized_log_destinations() {

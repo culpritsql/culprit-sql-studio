@@ -550,22 +550,38 @@ mod tests {
 
     #[tokio::test]
     async fn a_planner_cannot_use_another_owners_open_session() {
+        use crate::executor::{SqlExecutor, VirtualIndexes};
         use tokio::io::AsyncReadExt;
 
         let (raw, driver, mut peer) = culprit_pgwire::wire_fixture::connected_peer().await;
         let observed = ObservedSession::fixture(raw, None, driver, culprit_read::ReadFence::default());
-        let policy = crate::policy::fixture(engine_ids::POSTGRES);
-        let session = AdmittedSession { wire: SettledClient::from_observed(observed), policy };
-        assert!(session.client_for(policy).is_ok());
-        assert!(session.client_for(crate::policy::fixture(engine_ids::YUGABYTE)).is_err());
-
+        let session = AdmittedSession {
+            wire: SettledClient::from_observed(observed),
+            policy: crate::policy::fixture(engine_ids::POSTGRES),
+        };
+        let mut specification = spec(None);
+        specification.engine = Some(engine_ids::YUGABYTE);
+        let owner = culprit_portable_roster::builtin_roster().require(&engine_ids::YUGABYTE).unwrap();
+        let connector = admitted_connector(ResolvedConnection::open(&specification, owner).unwrap()).unwrap();
+        let executor = SqlExecutor::with_connector(&specification, connector);
+        let experiment = VirtualIndexes {
+            namespace_sql: "SELECT 'owned' AS schema",
+            statements: |_| unreachable!("a foreign planner cannot inspect the namespace"),
+            candidate: |_, _| unreachable!(),
+            created: |_, _| unreachable!(),
+        };
+        let planner = async {
+            let error = executor.virtual_indexes(&session, "SELECT 1", &[], &experiment).await.unwrap_err();
+            let expected = culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource);
+            assert_eq!((error.code, error.message), (expected.code, expected.message));
+            session.finish(Ok(())).await.unwrap();
+        };
         let server = async move {
             let mut frame = [0; 5];
             peer.read_exact(&mut frame).await.unwrap();
             assert_eq!(frame, [b'X', 0, 0, 0, 4], "closing is the only permitted wire operation");
         };
-        let (settled, ()) = tokio::join!(session.finish(Ok(())), server);
-        settled.unwrap();
+        tokio::join!(planner, server);
     }
 
     #[test]

@@ -276,7 +276,7 @@ pub fn assert_suspect_page_history_capture(
         assert_eq!((exported.format_version, exported.representation_version), (94, 6));
         let TelemetryRecord::Operational(row) = &exported.record else { panic!() };
         let point = suspect_page_sample(row).unwrap();
-        assert_eq!(retained_suspect_pages(source, &[row], true).unwrap().rows, [point.clone()]);
+        assert_eq!(retained_suspect_pages(source, &[row], true).unwrap().rows.as_slice(), std::slice::from_ref(point));
         assert_eq!(point.observed_at.as_str(), ACQUISITION_TIME);
         assert_eq!(row.source, crate::source_id::SUSPECT_PAGES);
         assert_eq!(row.key, point.key);

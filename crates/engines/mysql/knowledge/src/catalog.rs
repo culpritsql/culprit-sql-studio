@@ -6,6 +6,9 @@ use ts_rs::TS;
 
 use crate::{label, reads::Flavor};
 
+mod index_pages;
+pub use index_pages::IndexPages;
+
 /// Storage evidence for the tables in one database catalog read. Native table names
 /// can differ only by case. An ambiguous observation cannot prove a clustered key.
 #[derive(Default)]
@@ -93,9 +96,11 @@ impl Kind {
 pub fn tables_query() -> String {
     "SELECT t.TABLE_NAME AS name, t.TABLE_ROWS AS row_estimate, t.DATA_LENGTH AS data_bytes, t.INDEX_LENGTH AS index_bytes,
         t.ENGINE AS engine, t.TABLE_TYPE AS table_type,
-        CAST(EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS c
-            WHERE c.TABLE_SCHEMA=t.TABLE_SCHEMA AND c.TABLE_NAME=t.TABLE_NAME AND c.CONSTRAINT_TYPE='PRIMARY KEY') AS CHAR) AS has_pk
-        FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA=? AND t.TABLE_TYPE='BASE TABLE'".into()
+        CAST(c.CONSTRAINT_NAME IS NOT NULL AS CHAR) AS has_pk
+        FROM information_schema.TABLES t LEFT JOIN information_schema.TABLE_CONSTRAINTS c
+          ON c.TABLE_SCHEMA=CAST(t.TABLE_SCHEMA AS BINARY) AND c.TABLE_NAME=CAST(t.TABLE_NAME AS BINARY)
+         AND c.CONSTRAINT_TYPE='PRIMARY KEY'
+        WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.TABLE_TYPE='BASE TABLE'".into()
 }
 pub fn columns_query(defaults: bool) -> String {
     let default = if defaults { "COLUMN_DEFAULT" } else { "NULL" };
@@ -124,7 +129,7 @@ pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String
         "SELECT TABLE_NAME AS table_name, INDEX_NAME AS index_name, CAST(NON_UNIQUE AS CHAR) AS non_unique,
         CAST(SEQ_IN_INDEX AS CHAR) AS seq, COLUMN_NAME AS column_name, COLLATION AS collation,
         CAST(SUB_PART AS CHAR) AS sub_part, INDEX_TYPE AS index_type, {visible} AS visible,
-        CARDINALITY AS cardinality, {expression} AS expression FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=?
+        CARDINALITY AS cardinality, {expression} AS expression FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=CAST(? AS BINARY)
         ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX"
     )
 }

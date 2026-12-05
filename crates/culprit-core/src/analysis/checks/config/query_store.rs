@@ -189,10 +189,10 @@ pub(in crate::analysis::checks) fn words(case: &CaptureCase<'_>, db: &str) -> Wo
     };
     let requires_primary = case.configure_on_primary && !case.is_operation_mode();
     // A contributed case without the observed state can describe the problem but cannot establish a DDL target.
-    if !case.state_observed || requires_primary {
-        if let Some(fix) = words.fix.as_mut() {
-            fix.sql = None;
-        }
+    if (!case.state_observed || requires_primary)
+        && let Some(fix) = words.fix.as_mut()
+    {
+        fix.sql = None;
     }
     if requires_primary {
         words.caveats.push(t!("common.query_store.primary_configuration"));
