@@ -124,8 +124,8 @@ IncidentEvidenceRelationship.ts IncidentHistoryEntry.ts IncidentHistoryEvidence.
 IncidentHistoryReport.ts IncidentReadGap.ts IncidentReadReport.ts IndexAdvice.ts IndexCandidate.ts
 IndexCleanup.ts IndexConfigurationEntry.ts IndexConfigurationField.ts IndexConfigurationReport.ts
 IndexContention.ts IndexEscalationCounts.ts IndexFilterFacts.ts IndexLockCounts.ts IndexNote.ts IndexStat.ts
-IndexUsageScope.ts IndexedViewIndexEntry.ts IndexedViewsReport.ts InnodbPurgeBacklog.ts InnodbPurgeReading.ts
-InnodbWait.ts InnodbWaitInterval.ts InnodbWaitReading.ts InstanceResourceField.ts InstanceResourceGroup.ts
+IndexUsageScope.ts IndexedViewIndexEntry.ts IndexedViewsReport.ts
+InstanceResourceField.ts InstanceResourceGroup.ts
 InstanceResourceRead.ts InstanceResourceReport.ts ItemKind.ts JobAcquisitionReference.ts JobEntry.ts
 JobEntryKind.ts JobExecution.ts JobExecutionAssessment.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
 JobExecutionIdentity.ts JobExecutionKind.ts JobExecutionLabel.ts JobExecutionLabelOrigin.ts

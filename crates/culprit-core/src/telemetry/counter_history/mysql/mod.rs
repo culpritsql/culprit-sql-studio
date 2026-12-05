@@ -1,5 +1,6 @@
 //! Independent measurements in the same operational capture retain their own continuity requirements.
-use super::{innodb::InnodbWaitReadings, *};
+use super::*;
+use culprit_mysql_knowledge::innodb_waits::InnodbWaitReadings;
 
 mod mysql_admission;
 mod mysql_digest;
@@ -26,8 +27,8 @@ impl MysqlOperationalFrame {
     ) -> Result<Self> {
         Ok(Self {
             source: source.clone(),
-            innodb: InnodbWaitReadings::from_verified(source, rows)?,
-            purge: InnodbPurgeReading::in_capture(source, rows)?.map(Box::new),
+            innodb: innodb::from_verified(source, rows)?,
+            purge: innodb_purge::in_capture(source, rows)?.map(Box::new),
             admission: MysqlAdmissionFrame::read(source, rows)?.map(Box::new),
         })
     }

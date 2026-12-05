@@ -31,5 +31,7 @@ fn label(value: &str) -> bool {
 mod tests;
 
 pub mod incident_history;
+pub mod innodb_purge;
+pub mod innodb_waits;
 
 pub mod warehouse_replay;

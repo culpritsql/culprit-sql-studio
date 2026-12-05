@@ -13,7 +13,7 @@ impl<'a> InnodbMetric<'a> {
         let TelemetryRecord::Operational(observation) = record else { return None };
         let crate::ObservationBody::CounterSet(set) = &observation.body else { return None };
         let header = source.observation.snapshot()?;
-        if observation.source != INNODB_METRICS_SOURCE
+        if observation.source != INNODB_METRICS
             || set.scope != crate::MeasurementScope::Server
             || !set.identity.qualifiers.is_empty()
             || observation.key != set.key().ok()?

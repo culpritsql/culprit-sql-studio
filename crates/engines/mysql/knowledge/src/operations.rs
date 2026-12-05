@@ -14,6 +14,7 @@ pub const TABLE_IO: &str = "performance_schema.table_io_waits_summary_by_table";
 pub const WAITS: &str = "performance_schema.events_waits_summary_global_by_event_name";
 pub const FILES: &str = "performance_schema.file_summary_by_instance";
 pub const TRANSACTIONS: &str = "information_schema.innodb_trx";
+pub const INNODB_PURGE_LIMIT: &str = "innodb_max_purge_lag";
 pub const INNODB_HISTORY_LENGTH: &str = "trx_rseg_history_len";
 #[derive(Clone, Copy)]
 enum ProductDefault {
@@ -178,7 +179,7 @@ pub fn innodb_query(flavor: Flavor, version: &str, limit: usize) -> String {
             COUNT_RESET AS count_reset, DATE_FORMAT(TIME_ENABLED,'%Y-%m-%dT%H:%i:%sZ') AS enabled_at,
             DATE_FORMAT(TIME_RESET,'%Y-%m-%dT%H:%i:%sZ') AS reset_at,
             DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at, {member} AS member,
-            CASE WHEN NAME='{INNODB_HISTORY_LENGTH}' THEN @@GLOBAL.innodb_max_purge_lag END AS purge_limit
+            CASE WHEN NAME='{INNODB_HISTORY_LENGTH}' THEN @@GLOBAL.{INNODB_PURGE_LIMIT} END AS purge_limit
          FROM information_schema.INNODB_METRICS WHERE NAME IN
             ('lock_deadlocks','lock_timeouts','trx_rseg_history_len','log_waits','buffer_pool_wait_free') LIMIT {limit}"
     )

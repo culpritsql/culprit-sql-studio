@@ -5,9 +5,10 @@ mod innodb;
 mod innodb_metric;
 mod innodb_purge;
 mod mysql;
+use culprit_mysql_knowledge::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading};
+use culprit_mysql_knowledge::innodb_waits::{InnodbWaitInterval, InnodbWaitReading};
+use culprit_mysql_knowledge::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT};
 pub use history::{counter_history_predecessor, counter_history_predecessors};
-pub use innodb::{INNODB_METRICS_SOURCE, InnodbWait, InnodbWaitInterval, InnodbWaitReading};
-pub use innodb_purge::{INNODB_HISTORY_LENGTH, INNODB_PURGE_LIMIT, InnodbPurgeBacklog, InnodbPurgeReading};
 pub(in crate::telemetry) use mysql::MYSQL_DIGEST_CAPTURE;
 use mysql::is_mysql_digest_capture;
 pub use mysql::{
@@ -198,9 +199,9 @@ impl<'a> CounterIncidentInterval<'a> {
         match self {
             Self::ReplicationMember(i) => i.matches_after(source, row),
             Self::Postgres(i) => i.matches_after(source, row),
-            Self::Innodb(i) => i.matches_after(source, row),
+            Self::Innodb(i) => innodb::matches_after(i, source, row),
             Self::ConnectionRefusals(i) => i.matches_after(source, row),
-            Self::PurgeBacklog(i) => i.matches_after(source, row),
+            Self::PurgeBacklog(i) => innodb_purge::matches_after(i, source, row),
             Self::MysqlDigest(i) => i.matches_after(source, row),
         }
     }

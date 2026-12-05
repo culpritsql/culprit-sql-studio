@@ -562,6 +562,7 @@ prefixes = [
     "core.engines.mysql.unused_index.",
     "core.engines.mysql.wait_not_per_statement.",
     "incident.galera.",
+    "incident.innodb.",
     "incident.mariadb.",
     "incident.mysql.",
     "incident.native.auto.",
@@ -1954,7 +1955,6 @@ prefixes = [
 fragment = "crates/culprit-synthesis/locales/incidents"
 prefixes = [
     "incident.group.",
-    "incident.innodb.",
     "incident.native.channel.",
     "incident.native.group.",
     "incident.native.tserver.",

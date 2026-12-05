@@ -1,7 +1,8 @@
 use super::*;
+use culprit_mysql_knowledge::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT};
 
 fn history_length(second: u32, length: u64, limit: Option<u64>, instance: &str, complete: bool) -> Frame {
-    let source_name = INNODB_METRICS_SOURCE;
+    let source_name = INNODB_METRICS;
     let mut header = source(culprit_core::engine_ids::MYSQL, "mysql-global-status", source_name, second, 1);
     let snapshot = header.observation.snapshot().unwrap().clone();
     let at = snapshot.observed_from.clone();

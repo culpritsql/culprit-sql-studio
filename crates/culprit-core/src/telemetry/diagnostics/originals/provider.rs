@@ -8,6 +8,9 @@ mod sequences;
 mod yugabyte;
 use super::*;
 use crate::{EngineId, MeasurementScope, TerminationReason};
+use culprit_mysql_knowledge::{
+    innodb_purge::InnodbPurgeBacklog, innodb_waits::InnodbWaitInterval, operations::INNODB_METRICS,
+};
 pub use postgres::PostgresCleanupPin;
 pub(in crate::telemetry) use postgres::PostgresCleanupRoster;
 pub use replication::{MysqlPurgedGtids, ReplicationIncident};
@@ -255,7 +258,7 @@ impl ProviderIncident {
                 Self::ThreadPoolGroupStalled { .. } => MARIADB_THREAD_POOL_GROUPS,
                 Self::ChecksumFailure { .. } => "pg_stat_database",
                 Self::PostgresCleanupHorizon { pin } => pin.native_source(),
-                Self::InnodbWaits { .. } | Self::InnodbPurgeBacklog { .. } => INNODB_METRICS_SOURCE,
+                Self::InnodbWaits { .. } | Self::InnodbPurgeBacklog { .. } => INNODB_METRICS,
                 Self::ReplicationMemberChange { interval } => interval.native_source(),
                 Self::ConnectionRefusals { .. } => "global-status",
                 Self::PostgresReplicationErrors { interval } => interval.error.native_source(),

@@ -1,6 +1,7 @@
 //! Verify that the ordinary operational capture exports the server's own counter windows.
 use super::*;
 use crate::connect::Flavor;
+use culprit_mysql_knowledge::{innodb_waits::InnodbWait, operations::INNODB_METRICS};
 use mysql_async::prelude::Queryable;
 
 #[tokio::test]
@@ -40,7 +41,7 @@ async fn operational_capture_owns_the_innodb_wait_counters_and_the_native_window
             .find_map(|row| {
                 let TelemetryRecord::Operational(row) = row else { return None };
                 let culprit_core::ObservationBody::CounterSet(set) = &row.body else { return None };
-                (row.source == INNODB_METRICS_SOURCE && set.identity.id == name).then_some(set)
+                (row.source == INNODB_METRICS && set.identity.id == name).then_some(set)
             })
             .expect("mapped metric");
         assert_eq!(set.scope, culprit_core::MeasurementScope::Server);

@@ -1,6 +1,10 @@
 //! Metric windows come from the same InnoDB row as the value. The session uses UTC.
 use super::*;
 use crate::native::instance;
+use culprit_mysql_knowledge::{
+    innodb_waits::InnodbWait,
+    operations::{INNODB_HISTORY_LENGTH, INNODB_PURGE_LIMIT},
+};
 
 pub(super) fn observation(row: &Rec, flavor: Flavor) -> Result<culprit_core::Observation> {
     let name = text(row, "name")?;

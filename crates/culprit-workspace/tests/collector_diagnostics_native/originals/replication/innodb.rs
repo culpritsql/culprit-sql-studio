@@ -1,12 +1,13 @@
 //! Scheduled InnoDB counters belong to an instance and to one native metric window.
 use super::*;
 use culprit_model::ResetMarker;
+use culprit_mysql_knowledge::{innodb_waits::InnodbWait, operations::INNODB_METRICS};
 
 const ENABLED: &str = "2020-01-01T08:00:00Z";
 const RESET: &str = "2020-01-01T09:00:00Z";
 
 fn metrics(second: u32, count: u64, member: &str, enabled: &str, reset: Option<&str>) -> Frame {
-    let mut header = source(culprit_core::engine_ids::MYSQL, "mysql-global-status", INNODB_METRICS_SOURCE, second, 3);
+    let mut header = source(culprit_core::engine_ids::MYSQL, "mysql-global-status", INNODB_METRICS, second, 3);
     header.partition = SourcePartition::Target;
     let previous = header.observation.snapshot().unwrap().clone();
     let at = previous.observed_from.clone();
@@ -23,7 +24,7 @@ fn metrics(second: u32, count: u64, member: &str, enabled: &str, reset: Option<&
                 count,
                 CounterUnit::Count,
                 scope,
-                INNODB_METRICS_SOURCE,
+                INNODB_METRICS,
                 "count_reset",
             );
             sample.reset = ResetMarker::At(reset.unwrap_or(enabled).into());
@@ -47,7 +48,7 @@ fn metrics(second: u32, count: u64, member: &str, enabled: &str, reset: Option<&
                 ratios: vec![],
                 ratio_gaps: vec![],
             };
-            TelemetryRecord::Operational(culprit_core::Observation::from_counters(INNODB_METRICS_SOURCE, set).unwrap())
+            TelemetryRecord::Operational(culprit_core::Observation::from_counters(INNODB_METRICS, set).unwrap())
         })
         .collect();
     Frame { source: header, records }
