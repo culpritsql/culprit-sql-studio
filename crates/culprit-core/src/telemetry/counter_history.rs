@@ -202,7 +202,7 @@ impl<'a> CounterIncidentInterval<'a> {
             Self::Innodb(i) => innodb::matches_after(i, source, row),
             Self::ConnectionRefusals(i) => mysql::matches_admission_after(i, source, row),
             Self::PurgeBacklog(i) => innodb_purge::matches_after(i, source, row),
-            Self::MysqlDigest(i) => i.matches_after(source, row),
+            Self::MysqlDigest(i) => mysql::matches_digest_after(i, source, row),
         }
     }
 }

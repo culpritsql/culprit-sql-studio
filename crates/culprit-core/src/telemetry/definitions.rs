@@ -1,6 +1,6 @@
 //! Source identity is separate from payload availability and redacted representation.
 use super::valid_digest;
-use super::{CollectionDescription, CollectionStop, digest};
+use super::{CollectionDescription, CollectionStop};
 use crate::Result;
 pub use culprit_protocol::{DefinitionCoverage, ReferenceCoverage};
 use serde::{Deserialize, Serialize};
@@ -21,16 +21,10 @@ pub use mssql::{
 pub use culprit_model::identity::{NativePlanIdentity, NativeQueryIdentity};
 
 pub trait NativeQueryIdentityExt {
-    fn statement_counter_key(&self) -> Result<String>;
     fn definition_id(&self, source: &CollectionDescription) -> Result<String>;
 }
 
 impl NativeQueryIdentityExt for NativeQueryIdentity {
-    fn statement_counter_key(&self) -> Result<String> {
-        serde_json::to_vec(self)
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
-    }
     fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));

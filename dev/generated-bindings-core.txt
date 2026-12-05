@@ -180,7 +180,7 @@ MssqlTableMemoryMetadata.ts MssqlTableSizeSource.ts MssqlTableSnapshot.ts MssqlT
 MssqlTableTemporalConfiguration.ts MssqlVersionCleanupSweep.ts MssqlWorkerBinding.ts MssqlWorkerRequest.ts
 MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts MssqlWorkloadGroupTempdbObservation.ts
 MysqlAnswer.ts MysqlCaptureAnalysis.ts
-MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
+MysqlDataset.ts
 MysqlPrerequisite.ts
 MysqlQuestion.ts
 NamedRule.ts NativeBlockingOwnerContext.ts
