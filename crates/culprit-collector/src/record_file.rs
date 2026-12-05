@@ -3,10 +3,7 @@ use crate::durable_fs;
 use crate::failure::{io_failure, io_failure_at};
 use culprit_model::{CaptureIdentity, Error, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::collector_outbox::RecordReferences;
-use culprit_protocol::{
-    CaptureExport, CollectedFile, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION,
-    RetainedRecord,
-};
+use culprit_protocol::{CaptureExport, CollectedFile, ExportedRecord, NativeRecordIdentity, RetainedRecord};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -159,17 +156,15 @@ where
         if bytes > u64::from(file.bytes) || count > file.rows {
             return Err(locate_error!((errors.integrity)(), "outbox.record_file.row.within_descriptor_bounds"));
         }
+        let row = ExportedRecord::<Row>::decode_current(&line)
+            .map_err(|cause| (errors.integrity)().with_diagnostic_from(&cause))?;
         let value: serde_json::Value = serde_json::from_slice(&line)
             .map_err(|_| locate_error!((errors.integrity)(), "outbox.record_file.row.json_decodes"))?;
-        let row: ExportedRecord<Row> = serde_json::from_value(value.clone())
-            .map_err(|_| locate_error!((errors.integrity)(), "outbox.record_file.row.shape_decodes"))?;
         let descriptor_mismatch = || locate_error!((errors.integrity)(), "outbox.record_file.row.matches_descriptor");
         if serde_json::to_value(&row)
             .map_err(|_| locate_error!((errors.integrity)(), "outbox.record_file.row.shape_encodes"))?
             != value
             || row.capture != *context.capture
-            || row.format_version != EXPORT_FORMAT_VERSION
-            || row.representation_version != REPRESENTATION_VERSION
             || row.batch_id != file.batch_id
             || row.record.stream() != file.stream
         {

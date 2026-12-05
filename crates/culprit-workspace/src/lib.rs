@@ -772,16 +772,16 @@ impl Workspace {
             }
             operation.native_started();
             let result = async {
-                let snapshots = connections.forget_rejected_on(
+                let acquisition = connections.forget_rejected_on(
                     name,
                     Some(route),
-                    provider.snapshot_populations(name, options).await,
+                    provider.acquire_populations(name, options).await,
                 )?;
                 ensure_source_quiet(provider.as_ref())?;
                 let log = query_log.map(|path| scan::QueryLog { path, discovered: found.is_some() });
                 let authorize = || connections.require_current_route(route);
                 authorize()?;
-                scan.collect_inputs(provider.as_ref(), snapshots, name, options, log, &authorize).await
+                scan.collect_inputs(provider.as_ref(), acquisition, name, options, log, &authorize).await
             }
             .await;
             let call = operation.finish_call(result, provider.source_shutdown()).await;

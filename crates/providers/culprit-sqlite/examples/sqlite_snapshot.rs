@@ -17,7 +17,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let command = args.next();
     let rest = args.collect::<Vec<_>>().join(" ");
     let json = match command.as_deref() {
-        None => serde_json::to_string_pretty(&provider.snapshot("sqlite-demo", &SnapshotOptions::default()).await?)?,
+        None => serde_json::to_string_pretty(
+            &provider
+                .acquire("sqlite-demo", &SnapshotOptions::default())
+                .await
+                .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))?,
+        )?,
         Some("probe") => serde_json::to_string_pretty(&provider.probe().await?)?,
         Some("explain") => serde_json::to_string_pretty(&provider.explain(&rest, ExplainMode::Estimated).await?)?,
         Some("run") => serde_json::to_string_pretty(&provider.run(&rest, 50).await?)?,

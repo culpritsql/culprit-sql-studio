@@ -98,18 +98,21 @@ pub(crate) fn check_capture(
     records: &[TelemetryRecord],
     roster: &crate::Roster,
 ) -> Result<()> {
-    captured_observations(source, records, true, roster).map(drop)
+    checked_rows(source, operational_rows(records)?, true, roster).map(drop)
 }
 
-pub(crate) fn captured_observations<'a>(
+pub(crate) fn qualify_captured_observations<'a>(
     source: &CollectionDescription,
     records: impl IntoIterator<Item = &'a TelemetryRecord>,
     read_complete: bool,
-    roster: &crate::Roster,
 ) -> Result<Vec<ClickHouseObservation>> {
-    let rows =
-        records.into_iter().map(|record| record.operational().ok_or_else(invalid)).collect::<Result<Vec<_>>>()?;
-    checked_rows(source, rows, read_complete, roster)
+    let read = capture_read(source, operational_rows(records)?, read_complete)?;
+    reads::qualify_operational(&read, &read.description.target, &read.description.partition)?;
+    Ok(read.rows.into_iter().map(|sample| sample.row).collect())
+}
+
+fn operational_rows<'a>(records: impl IntoIterator<Item = &'a TelemetryRecord>) -> Result<Vec<&'a crate::Observation>> {
+    records.into_iter().map(|record| record.operational().ok_or_else(invalid)).collect()
 }
 
 pub(crate) fn checked_rows<'a>(
@@ -118,6 +121,16 @@ pub(crate) fn checked_rows<'a>(
     read_complete: bool,
     roster: &crate::Roster,
 ) -> Result<Vec<ClickHouseObservation>> {
+    let read = capture_read(source, observations, read_complete)?;
+    reads::check_operational(&read, &read.description.target, &read.description.partition, roster)?;
+    Ok(read.rows.into_iter().map(|sample| sample.row).collect())
+}
+
+fn capture_read<'a>(
+    source: &CollectionDescription,
+    observations: impl IntoIterator<Item = &'a crate::Observation>,
+    read_complete: bool,
+) -> Result<CapturedRead<Operational>> {
     let description = description(source)?;
     let ObservationFrame::Snapshot { observed_until, .. } = &description.observation else {
         return Err(invalid());
@@ -133,7 +146,5 @@ pub(crate) fn checked_rows<'a>(
             row: observation(row)?.clone(),
         });
     }
-    let read = CapturedRead::<Operational> { description, rows, read_complete };
-    reads::check_operational(&read, &read.description.target, &read.description.partition, roster)?;
-    Ok(read.rows.into_iter().map(|sample| sample.row).collect())
+    Ok(CapturedRead::<Operational> { description, rows, read_complete })
 }

@@ -149,15 +149,7 @@ pub(super) fn legacy<C>(declaration: &CheckDecl, decision: Decision<C>, verdict:
     out.confidence = verdict.confidence;
     out.actionability = verdict.actionability;
     out.facts.base = decision.facts;
-    if let Some(role) = declaration.refine_role {
-        out.facts.refine_role = Some(role);
-    }
-    if let Some(slot) = declaration.dashboard_slot {
-        out.facts.signal_slot = Some(slot);
-    }
-    if let Some(explanation) = declaration.explains_elapsed_time {
-        out.facts.explains_elapsed_time = Some(explanation);
-    }
+    declaration.apply_facts(&mut out.facts.base);
     out.impact.score = match evidence.impact.score {
         ScoreBasis::Severity => crate::analysis::support::base_score(verdict.severity),
         ScoreBasis::DatabaseTimeShare(share) => share.clamp(0.0, 1.0).sqrt() * 100.0,

@@ -1,6 +1,7 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
 //! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
 use super::*;
+use crate::retained_synthesis::collected_evidence::native_operations::{NativeMeaning, QualifiedWindowProjection};
 use crate::warehouse_projection::BuiltinWarehouseProjection;
 
 use crate::{
@@ -13,14 +14,33 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_WAIT_DELTAS_PER_INTERVAL: usize = 32;
 
+pub(in crate::warehouse_projection::replay) type OperationalWindows = BTreeMap<String, QualifiedWindowProjection>;
+
+pub(in crate::warehouse_projection::replay) fn qualify_operational_windows(
+    captures: &[&EvidenceCapture],
+    check_cancelled: &dyn Fn() -> Result<()>,
+) -> Result<OperationalWindows> {
+    let meaning = NativeMeaning::default();
+    let mut windows = BTreeMap::new();
+    for capture in captures {
+        check_cancelled()?;
+        if let Some(projection) = meaning.for_original(capture.source())?
+            && let Some(window) = projection.qualify_window(capture, super::reference(capture)?)?
+        {
+            windows.insert(capture.range_id().to_owned(), window);
+        }
+    }
+    Ok(windows)
+}
+
 pub(in crate::warehouse_projection::replay) fn project(
     captures: &[&EvidenceCapture],
+    mut operational: OperationalWindows,
     roster: &culprit_model::Roster,
     projection: &BuiltinWarehouseProjection,
     check_cancelled: &dyn Fn() -> Result<()>,
 ) -> Result<Option<WindowTelemetry>> {
     let mut telemetry = WindowTelemetry::default();
-    let meaning = crate::retained_synthesis::collected_evidence::native_operations::NativeMeaning::default();
     let mut seen_deadlocks = BTreeSet::new();
 
     type WaitPoint<'a> = (
@@ -49,8 +69,8 @@ pub(in crate::warehouse_projection::replay) fn project(
         let owner = roster.require(&source.target.engine())?;
         let native_clock = projection.native_clock(source);
 
-        if let Some(projection) = meaning.for_original(source)? {
-            projection.append_window(capture, super::reference(capture)?, &mut telemetry, roster)?;
+        if let Some(project) = operational.remove(capture.range_id()) {
+            project(&mut telemetry);
         }
         if capture.is_read_complete()
             && let Some(snap) = source.observation.snapshot()

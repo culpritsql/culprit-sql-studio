@@ -19,7 +19,7 @@ export function TableSignalFacts({ report, table }: TableSignalProps) {
       <TableFact
         label={t("ui.beyond_time.lock_waits")}
         value={duration(lockMs)}
-        warn={tableSignalWarning(report, table, (f) => f.check === "hot-rows" || f.facts?.refine_role === "lock-escalations")}
+        warn={tableSignalWarning(report, table, (f) => f.facts?.cause === "row-lock-contention" || f.facts?.refine_role === "lock-escalations")}
         detail={t("ui.beyond_time.locks.detail", { n: waits, waits: count(waits), index: worst.name })}
         title={t("ui.beyond_time.locks.hint")}
       />
@@ -28,7 +28,7 @@ export function TableSignalFacts({ report, table }: TableSignalProps) {
       <TableFact
         label={t("ui.beyond_time.latch.label")}
         value={duration(latch)}
-        warn={tableSignalWarning(report, table, (f) => f.check === "last-page-insert")}
+        warn={tableSignalWarning(report, table, (f) => f.facts?.cause === "index-page-latch-contention")}
         detail={sequential ? t("ui.beyond_time.latch.last_page", { index: sequential.name }) : t("ui.beyond_time.latch.hot_pages")}
       />
     )}

@@ -3,7 +3,8 @@
 use crate::tools::response::reference;
 #[cfg(test)]
 use culprit_core::Report;
-use culprit_core::{FileIo, Signal, WaitSample, format};
+use culprit_core::{FileIo, Signal, SnapshotDraft, WaitSample, WaitsReport, format};
+use culprit_model::disclosure::SqlDisclosure;
 use serde_json::{Value, json};
 
 const COMPILATION_ENTRIES: usize = 5;
@@ -12,6 +13,9 @@ const CLEANUP_ENTRIES: usize = 5;
 const CLEANUP_BOUNDARY_REFERENCES: usize = 5;
 const PARTICIPANT_ENTRIES: usize = 5;
 const REPLICATION_ENTRIES: usize = 16;
+const QUERY_ENTRIES: usize = 5;
+const RECORDED_QUERY_TEXT: usize = 140;
+const ACTIVITY_QUERY_TEXT: usize = 200;
 
 mod completed_spills;
 mod configured_log_rates;
@@ -89,19 +93,44 @@ fn attach_fragments<T>(
     Ok(())
 }
 
-pub fn report_in(report: &culprit_core::ResolvedReport<'_>) -> culprit_core::Result<Value> {
-    report_with(report, culprit_workspace::explain_waits_in(report.snapshot()))
+/// Keep the original display preview for Query. For Stats, project the complete
+/// statement before the preview can cut through a literal or flatten a comment.
+fn query_preview(
+    snapshot: &SnapshotDraft,
+    id: &str,
+    preview: Option<&str>,
+    limit: usize,
+    policy: SqlDisclosure,
+) -> Option<String> {
+    let preview = preview?;
+    if policy.allows_original() {
+        return Some(preview.chars().take(limit).collect());
+    }
+
+    let query = snapshot.workload.as_ref()?.query(id)?;
+    let sql = policy.sql(&query.text);
+    let mut preview: String =
+        sql.split_whitespace().flat_map(|word| word.chars().chain(std::iter::once(' '))).take(limit).collect();
+    preview.truncate(preview.trim_end().len());
+    Some(preview)
 }
 
 #[cfg(test)]
 fn render_fixture_report(report: &Report) -> culprit_core::Result<Value> {
     let roster = culprit_portable_roster::builtin_roster();
-    report_in(&culprit_workspace::resolve_report(report, &roster)?)
+    let report = culprit_workspace::resolve_report(report, &roster)?;
+    let snapshot = report.snapshot();
+    report_in(
+        &report,
+        culprit_workspace::explain_waits_in(snapshot),
+        SqlDisclosure::redacted(snapshot.engine().grammar()),
+    )
 }
 
-fn report_with(
+pub fn report_in(
     admitted: &culprit_core::ResolvedReport<'_>,
-    waits: Option<culprit_core::WaitsReport>,
+    waits: Option<WaitsReport>,
+    policy: SqlDisclosure,
 ) -> culprit_core::Result<Value> {
     let report = admitted.wire();
     let snapshot = &report.snapshot;
@@ -112,7 +141,13 @@ fn report_with(
                 "key":c.key,"label":c.label,"share_of_sample_weight":c.share,
                 "observations":c.observations,"weighted_observations":c.weighted_observations,
                 "events":c.events.iter().take(8).collect::<Vec<_>>(),
-                "events_retained":c.events.len(),"queries":c.queries.iter().take(5).collect::<Vec<_>>()
+                "events_retained":c.events.len(),"queries":c.queries.iter().take(QUERY_ENTRIES).map(|q| json!({
+                    "id": q.id,
+                    "text": query_preview(snapshot, &q.id, q.text.as_deref(), ACTIVITY_QUERY_TEXT, policy),
+                    "observations": q.observations,
+                    "weighted_observations": q.weighted_observations,
+                    "share_of_category": q.share_of_category,
+                })).collect::<Vec<_>>()
             })).collect::<Vec<_>>()
         })
     });
@@ -130,11 +165,11 @@ fn report_with(
                         "top_wait": c.top_wait,
                         "meaning": c.meaning,
                         "detail": c.detail,
-                        "queries": c.queries.iter().take(5).map(|q| json!({
+                        "queries": c.queries.iter().take(QUERY_ENTRIES).map(|q| json!({
                             "id": q.id,
                             "recorded_ms": q.wait_ms,
                             "mean_recorded_ms": q.mean_recorded_ms,
-                            "text": q.text.chars().take(140).collect::<String>(),
+                            "text": query_preview(snapshot, &q.id, Some(&q.text), RECORDED_QUERY_TEXT, policy),
                         })).collect::<Vec<_>>(),
                         "not_attributed": c.attribution,
                     })
@@ -374,9 +409,12 @@ mod tests {
         let saved: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = culprit_workspace::resolve_report(&saved, &roster).unwrap();
-        let reply = report_in(&admitted).unwrap();
+        let snapshot = admitted.snapshot();
+        let waits = culprit_workspace::explain_waits_in(snapshot).unwrap();
+        let source = waits.source.clone();
+        let reply = report_in(&admitted, Some(waits), SqlDisclosure::redacted(snapshot.engine().grammar())).unwrap();
         assert_eq!(reply["connection"], "mssql-demo");
-        assert_eq!(reply["source"], culprit_workspace::explain_waits_in(admitted.snapshot()).unwrap().source);
+        assert_eq!(reply["source"], source);
         assert!(reply["categories"].is_array());
     }
 

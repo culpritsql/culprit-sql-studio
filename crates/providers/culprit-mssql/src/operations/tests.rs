@@ -119,6 +119,15 @@ async fn scan_retained_history(active: i64, retained: i64, at: &str) -> Snapshot
 
 pub(crate) async fn scan_suspect_pages(row: Rec, taken_at: &str, target: CollectionTarget) -> Snapshot {
     let mut responses = replies();
+    let database = &target.database().expect("database-scoped scan").database;
+    for response in &mut responses[..2] {
+        for point in response.as_mut().expect("scripted database storage rows") {
+            *point = crate::resources::test_support::replace(
+                point,
+                &[("database_name", crate::value::Val::Text(database.clone()))],
+            );
+        }
+    }
     responses[4] = Ok(vec![row]);
     let mut io = FakeRead::new(responses);
     let mut snapshot = fresh_snapshot();

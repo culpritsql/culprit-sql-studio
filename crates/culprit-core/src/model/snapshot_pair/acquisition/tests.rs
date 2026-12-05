@@ -1,0 +1,106 @@
+use super::*;
+use crate::facts::clickhouse::observations;
+use culprit_model::{DatabaseLocation, snapshot::SnapshotBase};
+
+fn clickhouse_demo() -> SnapshotDraft {
+    serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap()
+}
+
+#[test]
+fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() {
+    let mut draft = clickhouse_demo();
+    let query = &mut draft.workload.as_mut().unwrap().queries[0];
+    query.costs.as_mut().unwrap().clickhouse =
+        Some(Box::new(crate::telemetry::ClickHouseQueryResources { bytes_read: 4_096, ..Default::default() }));
+    let expected = serde_json::to_value(&draft).unwrap();
+    let sealed = || {
+        let points = observations(&draft).cloned().collect();
+        let checked = draft.checked_pair().unwrap();
+        let mut fields = checked.base().clone().into_fields();
+        let workload = fields.workload.take().map(|workload| {
+            let resources = checked
+                .native()
+                .workload
+                .queries
+                .iter()
+                .filter_map(|(&position, native)| {
+                    let costs = native.costs.as_ref()?.clickhouse.as_deref()?;
+                    Some((workload.queries[position].id.clone(), costs.clone()))
+                })
+                .collect();
+            culprit_clickhouse_knowledge::evidence::CapturedWorkload { workload, resources }
+        });
+        let base = SnapshotBase::assemble(fields, Default::default()).unwrap();
+        SnapshotAcquisition::from_clickhouse(ClickHouseAcquisition::new(base, workload, points).unwrap())
+    };
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::CLICKHOUSE, engine_ids::SQLITE]).unwrap();
+    let owner = roster.require(&engine_ids::CLICKHOUSE).unwrap();
+    let other = roster.require(&engine_ids::SQLITE).unwrap();
+    let error = sealed().compose(other, &roster).unwrap_err();
+    assert_eq!(error.message_source(), ResolvedServer::open(&draft.server, other).err().unwrap().message_source());
+    let reopened = sealed().compose(owner, &roster).unwrap();
+    assert_eq!(serde_json::to_value(&reopened).unwrap(), expected);
+    assert!(SnapshotAcquisition::from_snapshot(draft).is_err());
+}
+
+#[test]
+fn clickhouse_acquisition_refuses_another_node_of_the_same_database() {
+    let draft = clickhouse_demo();
+    let points = observations(&draft).cloned().collect();
+    let mut fields = draft.checked_pair().unwrap().base().clone().into_fields();
+    fields.workload = None;
+    let DatabaseLocation::Server { instance, .. } = &mut fields.identity.as_mut().unwrap().location else {
+        panic!("expected a server identity");
+    };
+    *instance = Some("different-node".into());
+    let base = SnapshotBase::assemble(fields, Default::default()).unwrap();
+    let error = ClickHouseAcquisition::new(base, None, points).err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+}
+
+#[test]
+fn portable_input_cannot_smuggle_another_engines_native_observation() {
+    let mut draft: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
+    draft.observations.push(clickhouse_demo().observations.remove(0));
+    assert!(draft.checked_pair().is_ok(), "an archived value may name multiple independently admitted owners");
+    let error = SnapshotAcquisition::from_snapshot(draft).err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+}
+
+#[test]
+fn an_attached_plan_is_opened_under_its_own_admitted_owner() {
+    let mut draft: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
+    let plan = crate::Plan::from_parts(
+        crate::plan::plan_fixture(engine_ids::MSSQL),
+        Some(crate::AnyNativePlan::Mssql(Box::new(crate::MssqlPlanFacts {
+            page_server_io: std::collections::BTreeMap::from([(
+                1,
+                crate::PlanPageServerIo {
+                    threads_observed: 1,
+                    reads: Some("1".into()),
+                    read_aheads: None,
+                    lob_reads: None,
+                    lob_read_aheads: None,
+                    issues: vec![],
+                },
+            )]),
+            ..Default::default()
+        }))),
+    )
+    .unwrap();
+    draft.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
+    let excluding = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let accepting = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES, engine_ids::MSSQL]).unwrap();
+    let error = SnapshotAcquisition::from_snapshot(draft.clone())
+        .unwrap()
+        .compose(excluding.require(&engine_ids::POSTGRES).unwrap(), &excluding)
+        .unwrap_err();
+    assert_eq!(error.message, excluding.require(&engine_ids::MSSQL).unwrap_err().message);
+    let composed = SnapshotAcquisition::from_snapshot(draft)
+        .unwrap()
+        .compose(accepting.require(&engine_ids::POSTGRES).unwrap(), &accepting)
+        .unwrap();
+    assert_eq!(composed.queries()[0].plan.as_ref().unwrap().encode_wire().unwrap(), plan.encode_wire().unwrap());
+}

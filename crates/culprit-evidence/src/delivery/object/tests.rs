@@ -93,7 +93,7 @@ async fn retiring_a_recovery_read_cannot_resume_as_if_no_bytes_were_lost() {
 async fn oversized_record_is_rejected_before_its_line_buffer_exceeds_policy() {
     let bytes = vec![b'x'; MAX_RECORD_BYTES + 1];
     let (reader, _) = reader(bytes.clone(), &bytes, false, false);
-    let mut records = TypedRecoveryRecords::<serde_json::Value> {
+    let mut records = TypedRecoveryRecords::<ExportedRecord<serde_json::Value>> {
         reader,
         buffer: vec![0; RECOVERY_CHUNK_BYTES],
         offset: 0,

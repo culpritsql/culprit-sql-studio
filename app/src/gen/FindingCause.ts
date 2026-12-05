@@ -3,4 +3,4 @@
 /**
  * Evidence used to relate findings, independent of a check's public naming convention.
  */
-export type FindingCause = "predicate-rewrite" | "sort" | "spill" | "index-request" | "automatic-index" | "forced-plan-scan" | "table-statistics" | "dead-rows" | "large-rows" | "hot-updates" | "plan-cache" | "statistics-capture" | "table-rewrite" | "volatile-default" | "required-column" | "constraint-validation" | "foreign-key-index";
+export type FindingCause = "predicate-rewrite" | "sort" | "spill" | "index-request" | "automatic-index" | "forced-plan-scan" | "table-statistics" | "dead-rows" | "large-rows" | "hot-updates" | "plan-cache" | "statistics-capture" | "table-rewrite" | "volatile-default" | "required-column" | "constraint-validation" | "foreign-key-index" | "planning-overhead" | "jit-compilation" | "result-volume" | "row-lock-contention" | "index-page-latch-contention";

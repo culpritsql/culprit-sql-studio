@@ -136,6 +136,7 @@ fn evidence(case: JitOverhead<'_>) -> Decision<JitOverhead<'_>> {
     decision.evidence.impact.db_time_share = impact.map(|(share, _)| share);
     decision.evidence.impact.time_ms_per_day = impact.and_then(|(_, per_day)| per_day);
     decision.evidence.metrics = metrics;
+    decision.facts.cause = Some(crate::FindingCause::JitCompilation);
     decision.facts.advice.running_totals_explained = explained;
     decision.tense = if historical { Tense::Historical } else { Tense::Current };
     decision

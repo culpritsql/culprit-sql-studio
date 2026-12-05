@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 mod snapshots;
-pub use snapshots::PopulationSnapshots;
+pub use snapshots::{PopulationAcquisition, PopulationSnapshots};
 
 pub use culprit_model::workload::{
     MAX_RUNTIME_POPULATIONS, RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership,

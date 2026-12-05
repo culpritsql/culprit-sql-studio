@@ -15,6 +15,10 @@ async fn suspect_pages_page_one_replays_only_the_committed_range_and_ordinal() {
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let capture = replay(&fixture, &fixture.reader).await.unwrap();
         assert_readback(case, &capture, &source, &records, &fixture.range, &fixture.catalog);
+        let selected = culprit_core::retained_synthesis::collected_resources::suspect_pages(&capture).unwrap();
+        assert_eq!(selected.context.source, source);
+        let expected_clock = (!records.is_empty()).then_some(assertions::ACQUIRED_AT);
+        assert_eq!(selected.report.text("observed_at").map(|text| text.text()), expected_clock);
 
         let requests = fixture.query.requests.lock().unwrap();
         let manifest = fixture.range.manifest();
@@ -39,11 +43,26 @@ async fn suspect_pages_page_one_replays_only_the_committed_range_and_ordinal() {
             let row = &fixture.rows[0];
             assert_eq!(row[column(schema, "FactKind")], json!("mssql:suspect-page-history"));
             assert_eq!(row[column(schema, "NativeSource")], json!("suspect_pages"));
+            let projected = schema.logical_values(row).unwrap();
+            assert_eq!(projected["FormatVersion"], json!(93));
+            assert_eq!(projected["RepresentationVersion"], json!(5));
             assert_eq!(row[column(schema, "RangeId")], json!(manifest.range_id));
             assert_eq!(row[column(schema, "Dataset")], json!("mssql.suspect-pages"));
             assert_eq!(row[column(schema, "NativePayloadDigest")], json!(capture.records()[0].native_payload_sha256()));
         }
     }
+}
+
+#[tokio::test]
+async fn suspect_pages_with_an_unrecognized_preparation_header_refuses_before_clickhouse_query() {
+    let fixture = active_fixture().await;
+    let (source, rows) = evidence(Case::Active);
+    let recovery = Recovery::capture("clickhouse:test", &"1".repeat(64), source, rows, 140_000);
+    let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
+    let error = fixture.reader.read_capture(&range, FAMILY, budget(), None).await.unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+    assert!(fixture.query.requests.lock().unwrap().is_empty());
+    assert_eq!(recovery.object_reads.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

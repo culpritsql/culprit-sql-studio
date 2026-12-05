@@ -42,8 +42,8 @@ impl Provider for LiveReplay {
     async fn probe(&self) -> Result<ServerInfo> {
         self.inner.probe().await
     }
-    async fn snapshot(&self, name: &str, options: &SnapshotOptions) -> Result<Snapshot> {
-        self.inner.snapshot(name, options).await
+    async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        self.inner.acquire(name, options).await
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.inner.run(sql, limit).await

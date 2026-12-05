@@ -275,8 +275,11 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
         "observing a pooled worker must leave its empty COPY intact"
     );
     assert!(query_one(&pool, "SELECT 1 AS still_connected").await.unwrap().is_some());
-    let snapshot =
-        provider.snapshot("cluster-verification", &SnapshotOptions { plans: 0, ..Default::default() }).await.unwrap();
+    let snapshot = provider
+        .acquire("cluster-verification", &SnapshotOptions { plans: 0, ..Default::default() })
+        .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .unwrap();
     assert_eq!(snapshot.server.engine, engine_ids::YUGABYTE);
     assert!(snapshot.server.database_size_bytes.is_none());
     assert!(snapshot.tables.iter().all(|t| t.dead_rows.is_none() && t.xid_age.is_none()));
@@ -398,8 +401,9 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
     assert!(healthy.counter_set.as_ref().unwrap().epochs_known());
     let provider = YugabyteProvider::new(&spec(Endpoint::First, "culprit_cluster_monitor")).unwrap();
     let mut snapshot = provider
-        .snapshot("cluster-failure-verification", &SnapshotOptions { plans: 0, ..Default::default() })
+        .acquire("cluster-failure-verification", &SnapshotOptions { plans: 0, ..Default::default() })
         .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
         .unwrap();
     let paused = pause_fixture_node();
     let observed = crate::read::substep_deadline(std::time::Duration::from_secs(45), async {

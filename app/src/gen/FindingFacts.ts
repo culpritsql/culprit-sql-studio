@@ -15,6 +15,7 @@ import type { FindingPlanRecommendation } from "./FindingPlanRecommendation";
 import type { FindingRole } from "./FindingRole";
 import type { FindingRuntimeVariation } from "./FindingRuntimeVariation";
 import type { FixActionKind } from "./FixActionKind";
+import type { IndexAdviceRole } from "./IndexAdviceRole";
 import type { NothingToCheck } from "./NothingToCheck";
 import type { PlanBaseline } from "./PlanBaseline";
 import type { StatementEvidence } from "./StatementEvidence";
@@ -80,6 +81,10 @@ refine_role?: FindingRole,
  * Typed action class of `fix.sql`, eliminating ad-hoc SQL string tokenization where the producer knows its action.
  */
 fix_kind?: FixActionKind, 
+/**
+ * Which index advisor group this finding belongs to, even when it offers no executable SQL.
+ */
+index_advice?: IndexAdviceRole, 
 /**
  * Dashboard tile signal slot this finding headlines, eliminating check-ID string switches in `views/dashboard/`.
  */

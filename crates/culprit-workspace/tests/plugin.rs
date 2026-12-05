@@ -193,8 +193,12 @@ impl Provider for Replay {
         Ok(recorded().server)
     }
 
-    async fn snapshot(&self, _connection: &str, _options: &SnapshotOptions) -> Result<Snapshot> {
-        Ok(recorded())
+    async fn acquire(
+        &self,
+        _connection: &str,
+        _options: &SnapshotOptions,
+    ) -> Result<culprit_core::SnapshotAcquisition> {
+        culprit_core::SnapshotAcquisition::from_snapshot(recorded())
     }
 
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
@@ -250,8 +254,8 @@ impl Provider for Explains {
         Replay.probe().await
     }
 
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
-        Replay.snapshot(connection, options).await
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        Replay.acquire(connection, options).await
     }
 
     async fn explain(&self, sql: &str, _: ExplainMode) -> Result<Plan> {
@@ -320,8 +324,8 @@ impl Provider for NativeText {
         Replay.probe().await
     }
 
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
-        Replay.snapshot(connection, options).await
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        Replay.acquire(connection, options).await
     }
 
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
@@ -404,7 +408,7 @@ impl Provider for SharedResourceReplay {
         unreachable!("the scan does not require a separate probe")
     }
 
-    async fn snapshot(&self, _: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         assert!(options.collect_shared_resources);
         let file = fixture().with_file_name(format!("{}-demo.json", culprit_core::wire_name(&self.engine)));
         let mut snapshot: Snapshot = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
@@ -419,7 +423,7 @@ impl Provider for SharedResourceReplay {
             }
             SharedResourceEvidence::None => {}
         }
-        Ok(snapshot)
+        culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
 
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
@@ -864,8 +868,12 @@ impl Provider for RecordedRequestProvider {
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await
     }
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
-        let mut snapshot = Replay.snapshot(connection, options).await?;
+    async fn acquire(
+        &self,
+        _connection: &str,
+        _options: &SnapshotOptions,
+    ) -> Result<culprit_core::SnapshotAcquisition> {
+        let mut snapshot = recorded();
         let workload = snapshot.workload.as_mut().unwrap();
         workload.kind = Some(if self.query_log {
             culprit_core::WorkloadKind::QueryLog
@@ -888,7 +896,7 @@ impl Provider for RecordedRequestProvider {
                 ("stats_since".into(), "2026-11-21T00:00:00.000002Z".into()),
             ]),
         });
-        Ok(snapshot)
+        culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         Explains.explain(sql, mode).await
@@ -994,14 +1002,18 @@ impl Provider for DbPostureReplay {
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await
     }
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
-        let mut s = Replay.snapshot(connection, options).await?;
+    async fn acquire(
+        &self,
+        _connection: &str,
+        _options: &SnapshotOptions,
+    ) -> Result<culprit_core::SnapshotAcquisition> {
+        let mut s = recorded();
         s.environment = Environment::Production;
         s.set_posture(Some(Box::new(culprit_core::PostureSnapshot {
             unencrypted_sessions: Some(3),
             ..Default::default()
         })));
-        Ok(s)
+        culprit_core::SnapshotAcquisition::from_snapshot(s)
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         Replay.explain(sql, mode).await

@@ -52,7 +52,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         snapshot.identity = None;
         snapshot.runtime_populations = None;
         // An unidentified scan cannot assert that separate native populations share its database.
-        let current = PopulationSnapshots::single(snapshot, &options()).unwrap();
+        let current = PopulationSnapshots { requested: snapshot, populations: vec![], catalog: None };
         let (_home, workspace, state) = workspace(current, SourceShutdown::Quiescent);
         let captured = read("shop", &fixture).await;
         let expected = captured.original().unwrap().clone();

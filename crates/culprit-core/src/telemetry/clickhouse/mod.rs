@@ -22,7 +22,7 @@ pub use culprit_clickhouse_knowledge::evidence::{
 mod validation;
 
 pub(crate) use validation::{
-    captured_observations, check_capture, checked_observation, checked_rows, point_fits, protocol_partition,
+    check_capture, checked_observation, checked_rows, point_fits, protocol_partition, qualify_captured_observations,
 };
 pub(crate) use validation::{check_header as clickhouse_capture_header, check_record as clickhouse_capture_record};
 

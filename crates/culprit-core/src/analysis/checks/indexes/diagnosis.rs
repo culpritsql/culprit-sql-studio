@@ -157,10 +157,7 @@ pub(crate) fn legacy_finding<C>(
     let verdict = decision.case.verdict;
     let evidence = decision.evidence;
     let mut facts = decision.facts;
-    // The old report route predates these per-fix roles. Kit consumers use the typed annotation.
-    facts.fix_kind = None;
-    facts.refine_role = declaration.refine_role.or(facts.refine_role);
-    facts.explains_elapsed_time = declaration.explains_elapsed_time.or(facts.explains_elapsed_time);
+    declaration.apply_facts(&mut facts);
     let mut finding = crate::analysis::support::finding_with_facts(
         &declaration.id,
         &decision.subject_key,
@@ -364,18 +361,34 @@ mod tests {
             let original = legacy.run_in(&snapshot, access, plans);
             assert_eq!(findings.len(), original.len(), "{:?}", check.declaration().id);
             for (finding, original) in findings.into_iter().zip(original) {
-                let mut portable = serde_json::to_value(finding).unwrap();
-                // The kit reports the selected DDL role. The old wire route omits it.
-                if let Some(facts) = portable.get_mut("facts").and_then(serde_json::Value::as_object_mut) {
-                    facts.remove("fix_kind");
-                }
-                assert_eq!(portable, serde_json::to_value(original).unwrap());
+                assert_eq!(serde_json::to_value(finding).unwrap(), serde_json::to_value(original).unwrap());
             }
         }
         let duplicate = &duplicate as &dyn kit::Check;
         let findings = duplicate.run(&scan).unwrap();
         assert!(!findings.is_empty(), "the fixture has duplicate index evidence");
         assert_eq!(findings[0].facts.fix_kind, Some(crate::FixActionKind::DropIndex));
+        assert_eq!(findings[0].facts.index_advice, Some(crate::IndexAdviceRole::Cleanup));
         assert!(duplicate.run(&another).is_err(), "even equal portable rows cannot borrow another capture's evidence");
+    }
+
+    #[test]
+    fn advisor_add_membership_does_not_require_executable_sql() {
+        let snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../../../fixtures/yugabyte-demo.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&snapshot.server.engine).unwrap();
+        let findings = crate::Check::run_in(
+            &indexes::FilteredScanCheck,
+            &snapshot,
+            EngineAccess::admitted(engine),
+            CheckEngines::Admitted(&roster).plans(),
+        );
+        let advice = findings
+            .iter()
+            .find(|f| f.fix.as_ref().is_none_or(|fix| fix.sql.is_none()))
+            .expect("the fixture shows a filtered scan without a script");
+        assert_eq!(advice.facts.index_advice, Some(crate::IndexAdviceRole::Add));
+        assert_eq!(advice.facts.fix_kind, None);
     }
 }

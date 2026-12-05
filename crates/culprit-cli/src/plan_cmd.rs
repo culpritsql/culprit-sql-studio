@@ -198,7 +198,11 @@ mod tests {
             panic!("comparison must not probe")
         }
 
-        async fn snapshot(&self, _: &str, _: &culprit_core::SnapshotOptions) -> Result<culprit_core::SnapshotDraft> {
+        async fn acquire(
+            &self,
+            _: &str,
+            _: &culprit_core::SnapshotOptions,
+        ) -> Result<culprit_core::SnapshotAcquisition> {
             panic!("comparison must not scan")
         }
 

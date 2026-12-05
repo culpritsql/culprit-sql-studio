@@ -3,7 +3,7 @@ use culprit_model::{
     UtcInstant,
     finding::{
         Actionability, Category, CheckInfo, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding,
-        FindingFacts, FindingRole, Impact, QueryRef, Subject, VerificationBasis,
+        FindingFacts, FindingRole, Impact, IndexAdviceRole, QueryRef, Subject, VerificationBasis,
     },
 };
 
@@ -33,6 +33,7 @@ pub struct CheckDecl {
     pub refine_role: Option<FindingRole>,
     pub dashboard_slot: Option<DashboardSignalSlot>,
     pub explains_elapsed_time: Option<ElapsedTimeExplanation>,
+    pub index_advice: Option<IndexAdviceRole>,
     pub graded_signal: Option<GradedSignal>,
 }
 
@@ -47,8 +48,16 @@ impl CheckDecl {
             refine_role: None,
             dashboard_slot: None,
             explains_elapsed_time: None,
+            index_advice: None,
             graded_signal: None,
         }
+    }
+
+    pub fn apply_facts(&self, facts: &mut FindingFacts) {
+        facts.refine_role = self.refine_role.or(facts.refine_role);
+        facts.signal_slot = self.dashboard_slot.or(facts.signal_slot);
+        facts.explains_elapsed_time = self.explains_elapsed_time.or(facts.explains_elapsed_time);
+        facts.index_advice = self.index_advice.or(facts.index_advice);
     }
 
     pub fn applies(&self, engine: Engine) -> bool {
@@ -232,15 +241,7 @@ fn build_finding<Case>(
         subject.name = name;
     }
     let mut facts = decision.facts;
-    if let Some(role) = declaration.refine_role {
-        facts.refine_role = Some(role);
-    }
-    if let Some(slot) = declaration.dashboard_slot {
-        facts.signal_slot = Some(slot);
-    }
-    if let Some(explanation) = declaration.explains_elapsed_time {
-        facts.explains_elapsed_time = Some(explanation);
-    }
+    declaration.apply_facts(&mut facts);
     let metrics = evidence
         .metrics
         .into_iter()

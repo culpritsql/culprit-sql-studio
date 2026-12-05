@@ -168,6 +168,7 @@ fn decision(case: BigResult<'_>) -> Decision<BigResult<'_>> {
         evidence.metrics.push(kit::number(BYTES, width * case.rows, Unit::Bytes));
     }
     let mut facts = FindingFacts::default();
+    facts.cause = Some(crate::FindingCause::ResultVolume);
     facts.advice.running_totals_explained = !case.workload.is_windowed();
     Decision {
         subject_key: q.id.clone(),

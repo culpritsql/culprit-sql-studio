@@ -7,7 +7,7 @@ use culprit_core::telemetry::{
 };
 use culprit_core::{
     AuthKind, DatabaseIdentity, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
-    ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
+    ServerInfo, SnapshotOptions,
     telemetry::{
         CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionStatus, CollectionStop,
         DefinitionPayload, NativeMeasurementKey, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
@@ -594,7 +594,7 @@ impl Provider for TestProvider {
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("telemetry must not trigger a report probe")
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         unreachable!("telemetry must not trigger a scan")
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

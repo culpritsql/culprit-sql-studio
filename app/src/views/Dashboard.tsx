@@ -1,7 +1,7 @@
 import { GitCompareArrows, Radio } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { chartEvents } from "../components/ChangeTimeline";
-import { DashboardSkeleton } from "../components/DashboardSkeleton";
+import { DashboardSkeleton, DEADLOCKS_TILE } from "../components/DashboardSkeleton";
 import { MarkButton } from "../components/MarkButton";
 import { planFlags, Sparkline, trendNote, WorkloadTrend } from "../components/Trends";
 import type { WaitsTab } from "../components/Waits";
@@ -152,7 +152,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
         <WaitsTile tile={tile("waits")} onOpen={openWaits} sample={can(connection.engine, "wait_sample")} />
         <NowTile tile={tile("now")} live={live} sessions={!!selected?.[1] && can(connection.engine, "sessions")} />
         <HealthTile tile={tile("health")} onOpen={() => openWaits("health")} />
-        <DeadlocksTile tile={tile("deadlocks")} report={report} />
+        <DeadlocksTile tile={tile(DEADLOCKS_TILE)} report={report} />
         <IndexesTile tile={tile("indexes")} />
         <PlansTile tile={tile("plans")} report={report} />
         <SignalsTile tile={tile("storage")} action={t("ui.dashboard.action.storage")} onOpen={() => openWaits("health")} />

@@ -24,7 +24,10 @@ async fn main() {
         let mut spec = parse_ado(ado.expose_secret())?;
         spec.environment = environment;
         let provider = MssqlProvider::new(&spec)?;
-        provider.snapshot(&connection, &SnapshotOptions::default()).await
+        provider
+            .acquire(&connection, &SnapshotOptions::default())
+            .await
+            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
     }
     .await;
     match result {

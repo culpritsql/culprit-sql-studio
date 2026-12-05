@@ -152,8 +152,8 @@ impl Provider for ReplicaReplay {
     async fn probe(&self) -> Result<culprit_core::ServerInfo> {
         Ok(replica().server)
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
-        Ok(replica())
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        culprit_core::SnapshotAcquisition::from_snapshot(replica())
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("replay does not explain"))

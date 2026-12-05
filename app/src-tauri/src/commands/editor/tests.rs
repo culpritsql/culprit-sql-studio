@@ -1,8 +1,5 @@
 use super::*;
-use culprit_core::{
-    AuthKind, Environment, Error, ExplainMode, LiveState, Plan, Provider, ServerInfo, SnapshotDraft as Snapshot,
-    SnapshotOptions,
-};
+use culprit_core::{AuthKind, Environment, Error, ExplainMode, LiveState, Plan, Provider, ServerInfo, SnapshotOptions};
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::sync::{
     Arc,
@@ -23,7 +20,7 @@ impl Provider for Writer {
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("Unexpected probe"))
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("Unexpected snapshot"))
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

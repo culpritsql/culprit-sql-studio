@@ -6,6 +6,7 @@ import type { JobExecutionTime } from "../../gen/JobExecutionTime";
 import type { MysqlErrorLogObservation } from "../../gen/MysqlErrorLogObservation";
 import type { MysqlErrorLogSnapshot } from "../../gen/MysqlErrorLogSnapshot";
 import type { MysqlEventsSnapshot } from "../../gen/MysqlEventsSnapshot";
+import type { MysqlFact } from "../../gen/MysqlFact";
 import type { ObservationBody } from "../../gen/ObservationBody";
 import type { Report } from "../../gen/Report";
 import type { SessionMemorySnapshot } from "../../gen/SessionMemorySnapshot";
@@ -20,10 +21,11 @@ import { Galera } from "./Galera";
 import { GroupReplication } from "./GroupReplication";
 
 export const MYSQL_EVENTS_SOURCE = SOURCE_IDS.MYSQL_SCHEDULED_EVENTS;
+const CLUSTER_HEALTH = "cluster-health" satisfies MysqlFact["kind"];
 
 export function mysqlClusterHealth(snapshot: Pick<Snapshot, "observations">): ClusterHealth | null {
   for (const obs of snapshot.observations ?? []) {
-    if (obs.body.kind === "engine" && obs.body.data.engine === "mysql" && obs.body.data.fact.kind === "cluster-health") {
+    if (obs.body.kind === "engine" && obs.body.data.engine === "mysql" && obs.body.data.fact.kind === CLUSTER_HEALTH) {
       return obs.body.data.fact.data;
     }
   }

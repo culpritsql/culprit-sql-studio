@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
-    SnapshotOptions,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet, ServerInfo, SnapshotOptions,
 };
 use culprit_mcp::{CulpritMcp, Options};
 use culprit_workspace::{AgentAccess, AuditOutcome, NewConnection, Workspace, reports};
@@ -70,8 +69,8 @@ impl Provider for Replay {
         Ok(self.report.snapshot.server.clone())
     }
 
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
-        Ok(self.report.snapshot.clone())
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        culprit_core::SnapshotAcquisition::from_snapshot(self.report.snapshot.clone())
     }
 
     async fn explain(&self, _: &str, mode: ExplainMode) -> Result<Plan> {

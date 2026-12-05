@@ -21,6 +21,8 @@ use crate::{
 
 use super::{SnapshotDraft, scan_request::RecordedScanRequest};
 
+mod acquisition;
+pub use acquisition::SnapshotAcquisition;
 mod catalog_rows;
 mod workload_rows;
 

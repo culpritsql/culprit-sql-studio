@@ -266,6 +266,7 @@ fn decision(case: PlanningTime<'_>) -> Decision<PlanningTime<'_>> {
     let mut evidence = kit::statement_evidence(case.workload, q, case.severity);
     evidence.metrics = metrics(&case);
     let mut facts = FindingFacts::default();
+    facts.cause = Some(crate::FindingCause::PlanningOverhead);
     facts.advice.running_totals_explained = !case.workload.is_windowed();
     Decision {
         subject_key: q.id.clone(),

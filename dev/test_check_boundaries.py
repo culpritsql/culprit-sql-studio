@@ -1847,12 +1847,14 @@ class ArchitectureCeilingTests(unittest.TestCase):
                           'fn link() { FindingId::parse("owned-check:table"); }')
         with self.assertRaisesRegex(RuntimeError, r"(?s)1 other check-ID or rule operation.*views/example.rs"):
             BOUNDARIES.verify_ceilings(self.root)
-        view.write_text('''fn link() {
-            let check = culprit_model::CheckId::parse("owned-check").unwrap();
-            let id = FindingId::new(&check, table);
-        }''')
-        with self.assertRaisesRegex(RuntimeError, r"(?s)1 other check-ID or rule operation.*views/example.rs"):
-            BOUNDARIES.verify_ceilings(self.root)
+        for constructor in ('parse("owned-check")', 'try_from("owned-check".to_owned())'):
+            with self.subTest(constructor=constructor):
+                view.write_text(f'''fn link() {{
+                    let check = culprit_model::CheckId::{constructor}.unwrap();
+                    let id = FindingId::new(&check, table);
+                }}''')
+                with self.assertRaisesRegex(RuntimeError, r"(?s)1 other check-ID or rule operation.*views/example.rs"):
+                    BOUNDARIES.verify_ceilings(self.root)
         view.write_text("fn link() { typed_finding_id(table); }")
         BOUNDARIES.verify_ceilings(self.root)
 

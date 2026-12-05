@@ -54,11 +54,12 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 fixture.admitted.password().expose_secret(),
             );
             let scan = db_provider
-                .snapshot(
+                .acquire(
                     "native-failures-relative",
                     &SnapshotOptions { collect_native_failures: true, ..Default::default() },
                 )
-                .await?;
+                .await
+                .and_then(|input| input.compose(db_provider.engine(), &culprit_portable_roster::builtin_roster()))?;
             assert!(culprit_core::facts::mssql::extended_events(&scan).is_none());
             let outcome = scan.sources.iter().find(|entry| entry.source == sources::NATIVE_FAILURES.name).unwrap();
             assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
@@ -92,11 +93,12 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
             );
 
             let scan = db_provider
-                .snapshot(
+                .acquire(
                     "native-failures-fixture",
                     &SnapshotOptions { collect_native_failures: true, ..Default::default() },
                 )
-                .await?;
+                .await
+                .and_then(|input| input.compose(db_provider.engine(), &culprit_portable_roster::builtin_roster()))?;
             let scan_failures =
                 culprit_core::facts::mssql::extended_events(&scan).expect("system_health native failures snapshot");
             assert_eq!(scan_failures.resource.as_ref(), Some(&instance));

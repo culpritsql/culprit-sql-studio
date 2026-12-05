@@ -1,6 +1,70 @@
 //! One native acquisition can supply independent workloads without making the populations interchangeable.
 use super::*;
-use crate::{Result, SnapshotDraft as Snapshot, SnapshotOptions, telemetry::CollectionStop};
+use crate::{
+    ResolvedEngine, Result, Roster, SnapshotAcquisition, SnapshotDraft as Snapshot, SnapshotOptions,
+    telemetry::CollectionStop,
+};
+
+/// One settled driver acquisition, possibly with several exact population results.
+pub struct PopulationAcquisition {
+    requested: SnapshotAcquisition,
+    selected: Option<SelectedPopulations>,
+}
+
+struct SelectedPopulations {
+    acquisitions: Vec<SnapshotAcquisition>,
+    catalog: Option<RuntimePopulationCatalog>,
+}
+
+impl PopulationAcquisition {
+    pub fn single(requested: SnapshotAcquisition) -> Self {
+        Self { requested, selected: None }
+    }
+
+    pub fn with_populations(
+        requested: SnapshotAcquisition,
+        acquisitions: Vec<SnapshotAcquisition>,
+        catalog: Option<RuntimePopulationCatalog>,
+    ) -> Result<Self> {
+        if acquisitions.len() > MAX_RUNTIME_POPULATIONS {
+            return Err(invalid());
+        }
+        Ok(Self { requested, selected: Some(SelectedPopulations { acquisitions, catalog }) })
+    }
+
+    /// Admit each source before the host attaches other evidence or publishes any result.
+    pub fn compose(
+        self,
+        owner: ResolvedEngine,
+        roster: &Roster,
+        options: &SnapshotOptions,
+    ) -> Result<PopulationSnapshots> {
+        let requested = self.requested.compose(owner, roster)?;
+        let Some(selected) = self.selected else { return PopulationSnapshots::single(requested, options) };
+        let populations = selected
+            .acquisitions
+            .into_iter()
+            .map(|acquisition| acquisition.compose(owner, roster))
+            .collect::<Result<_>>()?;
+        let batch = PopulationSnapshots { requested, populations, catalog: selected.catalog };
+        batch.validate(options)?;
+        Ok(batch)
+    }
+}
+
+impl TryFrom<PopulationSnapshots> for PopulationAcquisition {
+    type Error = crate::Error;
+
+    fn try_from(batch: PopulationSnapshots) -> Result<Self> {
+        if batch.populations.len() > MAX_RUNTIME_POPULATIONS {
+            return Err(invalid());
+        }
+        let requested = SnapshotAcquisition::from_snapshot(batch.requested)?;
+        let populations =
+            batch.populations.into_iter().map(SnapshotAcquisition::from_snapshot).collect::<Result<_>>()?;
+        Self::with_populations(requested, populations, batch.catalog)
+    }
+}
 
 /// An exact requested snapshot and separately selected snapshots from the same native acquisition.
 /// Providers acquire shared sources once; each returned snapshot remains an independently replayable pure input.
@@ -14,7 +78,7 @@ pub struct PopulationSnapshots {
 
 impl PopulationSnapshots {
     /// A provider without a population dimension performs its existing single native acquisition.
-    pub fn single(mut snapshot: Snapshot, options: &SnapshotOptions) -> Result<Self> {
+    fn single(mut snapshot: Snapshot, options: &SnapshotOptions) -> Result<Self> {
         snapshot.options.get_or_insert_with(|| options.clone());
         let catalog = snapshot
             .runtime_populations

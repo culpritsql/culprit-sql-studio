@@ -105,7 +105,7 @@ impl Provider for PlanReader {
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("not needed"))
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("not needed"))
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

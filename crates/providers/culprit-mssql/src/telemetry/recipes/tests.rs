@@ -25,7 +25,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.full-text-populations", 2),
             ("mssql.table-memory", 2),
             ("mssql.database-performance-counters", 3),
-            ("mssql.suspect-pages", 3),
+            ("mssql.suspect-pages", 4),
             ("mssql.agent-jobs", 2),
             ("mssql.hyperscale-log-components", 4),
             ("mssql.query-history", 8),
@@ -679,7 +679,7 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
 #[test]
 fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operational_expansion() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.suspect-pages").unwrap();
-    assert_eq!(recipe.version, 3);
+    assert_eq!(recipe.version, 4);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);

@@ -191,8 +191,8 @@ impl Provider for PausedRead {
     async fn probe(&self) -> Result<ServerInfo> {
         self.replay.probe().await
     }
-    async fn snapshot(&self, name: &str, options: &SnapshotOptions) -> Result<Snapshot> {
-        self.replay.snapshot(name, options).await
+    async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        self.replay.acquire(name, options).await
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         self.replay.explain(sql, mode).await

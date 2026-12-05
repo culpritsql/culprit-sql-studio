@@ -23,7 +23,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     let provider = MysqlProvider::new(&spec)?;
-    let snapshot = provider.snapshot("mysql-demo", &SnapshotOptions::default()).await?;
+    let snapshot = provider
+        .acquire("mysql-demo", &SnapshotOptions::default())
+        .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))?;
     println!("{}", serde_json::to_string_pretty(&snapshot)?);
     Ok(())
 }

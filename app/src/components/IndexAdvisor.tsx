@@ -7,6 +7,7 @@ import type { IndexCandidate } from "../gen/IndexCandidate";
 import type { IndexCleanup } from "../gen/IndexCleanup";
 import type { Report } from "../gen/Report";
 import type { TableAdvice } from "../gen/TableAdvice";
+import type { TableAdviceKind } from "../gen/TableAdviceKind";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { ago, bytes, count, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
@@ -53,14 +54,17 @@ function cleanupKind(kind: CleanupKind): { label: string; tone: string } {
   }
 }
 
+const TABLE_SCAN_HEAVY = "scan-heavy" satisfies TableAdviceKind;
+const TABLE_OVER_INDEXED = "over-indexed" satisfies TableAdviceKind;
+
 /** What a table's shape costs, in words, with its icon. */
 function tableKind(kind: TableAdvice["kind"]): { label: string; icon: ReactNode } {
   switch (kind) {
-    case "scan-heavy":
+    case TABLE_SCAN_HEAVY:
       return { label: t("ui.index_advisor.table.scan_heavy"), icon: <Rows3 size={14} /> };
     case "forwarded-fetches":
       return { label: t("ui.index_advisor.table.forwarded_fetches"), icon: <Layers size={14} /> };
-    case "over-indexed":
+    case TABLE_OVER_INDEXED:
       return { label: t("ui.index_advisor.table.over_indexed"), icon: <Table2 size={14} /> };
   }
 }
@@ -530,7 +534,7 @@ function TableRow({ table, focused, onFocus, expanded, onToggle, onCopy, onFindi
   if (table.full_scans_per_day != null) facts.push(t("ui.index_advisor.full_reads_per_day", { count: count(table.full_scans_per_day) }));
   if (table.rows_scanned_per_day != null) facts.push(t("ui.index_advisor.rows_per_day", { n: table.rows_scanned_per_day, count: count(table.rows_scanned_per_day) }));
   if (table.forwarded_per_day != null) facts.push(t("ui.index_advisor.forwarded_per_day", { count: count(table.forwarded_per_day) }));
-  if (table.indexes != null && table.kind === "over-indexed") facts.push(t("ui.index_advisor.indexes", { n: table.indexes, count: count(table.indexes) }));
+  if (table.indexes != null && table.kind === TABLE_OVER_INDEXED) facts.push(t("ui.index_advisor.indexes", { n: table.indexes, count: count(table.indexes) }));
   if (table.writes_per_day != null) facts.push(t("ui.index_advisor.writes_per_day", { n: table.writes_per_day, count: count(table.writes_per_day) }));
   return (
     <div className={`ia-item ${focused ? "focus" : ""} ${expanded ? "expanded" : ""}`}>

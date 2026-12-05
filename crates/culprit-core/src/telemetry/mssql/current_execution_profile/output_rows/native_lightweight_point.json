@@ -140,38 +140,6 @@
       "waiting_on_lock": true
     },
     "original_observed_at": "2026-11-22T20:45:37.218180500Z",
-    "parent": {
-      "batch_id": "a8c157e377834d5280170937250ee92f6667cb5bf62353025f71ed84c18aa255",
-      "capture": {
-        "observation_id": "d66422864d6cd9d3d9a184817296dcaa",
-        "revision": {
-          "outbox_id": "6518614747b8cd902fece3f8df339e6c",
-          "owner_epoch": "1",
-          "sequence": "1"
-        }
-      },
-      "manifest_sha256": "975fbc670b74274f1ea8e98b40bd0aab07756ea9c8f65ebabdd9013eb15ecf87",
-      "native_key": {
-        "data": {
-          "request": {
-            "generation": "2026-11-22T20:45:35.7200000",
-            "id": "0"
-          },
-          "session": {
-            "generation": "2026-11-22T20:45:35.6666667",
-            "id": "70"
-          },
-          "transaction": null
-        },
-        "kind": "activity"
-      },
-      "payload_sha256": "2f0fc43bfb002b5763cd684bce09a384e81c4b23f6f08c91f99514fbc697c2c2",
-      "record_id": "f256a82bb57cba608f598fec303830230c240f6f5c46f2a656299e2f4c823ebc",
-      "representation_version": 4,
-      "row_ordinal": 0,
-      "source_scope_id": "f8081bcf131d58b7e374375430d557a5163c073e38d45d13561af90a55f7426a",
-      "stream": "activity-observations"
-    },
     "partition": {
       "epoch": "2f29c97134d06c001bfb557ef3c12e4cda57d438c824ea0fb6eff5dfdfc33eb9",
       "kind": "instance-local",
