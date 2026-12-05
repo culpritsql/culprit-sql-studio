@@ -76,9 +76,8 @@ fn terminal_native_labels_and_compact_intervals_are_bounded_escaped_and_leave_or
     assert!(output.contains("\\n"));
     assert!(!output.contains('�'));
     assert_eq!(serde_json::to_value(&report).unwrap(), original);
-    let unavailable = culprit_core::analysis::managed_instance_resources::unavailable(&culprit_core::message!(
-        "view.mi_resources.sharing_withheld"
-    ));
+    let unavailable =
+        ManagedInstanceResourceReport::unavailable(&culprit_core::message!("view.mi_resources.sharing_withheld"));
     let value = super::compact(&unavailable);
     assert!(value["native_rows"].is_null());
     assert!(value["recorded_rows"].is_null());

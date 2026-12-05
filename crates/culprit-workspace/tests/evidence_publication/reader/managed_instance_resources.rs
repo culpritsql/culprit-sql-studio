@@ -43,6 +43,9 @@ async fn managed_instance_interval_projection_keeps_exact_totals_and_authenticat
         forged["Metrics"][0][field] = value;
         assert!(decode::record(&range, batch.stream, &forged, &batch.rows[0]).is_err(), "{field}");
     }
+    let mut portable = values.clone();
+    portable["NativeSample"] = serde_json::Value::Null;
+    assert!(decode::record(&range, batch.stream, &portable, &batch.rows[0]).is_err());
     let mut altered = values;
     altered["NativeSample"]["sample"]["io_bytes_written"] = serde_json::json!("1");
     assert!(matches!(

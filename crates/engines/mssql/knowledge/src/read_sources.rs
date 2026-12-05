@@ -118,6 +118,10 @@ pub mod resources {
 
     pub const RESOURCES: super::SourceDeclaration =
         source!("resources", culprit_model::catalog_key!("provider.mssql.source.resources"));
+    pub const MANAGED_INSTANCE_RESOURCES: super::SourceDeclaration = source!(
+        "managed-instance-resource-history",
+        culprit_model::catalog_key!("provider.mssql.source.managed_instance_resources")
+    );
     pub const POOL_RESOURCES: super::SourceDeclaration =
         source!("pool resources", culprit_model::catalog_key!("provider.mssql.source.pool_resources"));
     pub const INSTANCE_RESOURCES: super::SourceDeclaration =

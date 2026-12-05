@@ -163,6 +163,10 @@ def shared_source_values(root, core_coverage, core_ids, descriptors):
     values = set()
     for reference in core_ids:
         value = constants.get(reference, "")
+        if value.startswith("culprit_mssql::read_sources::"):
+            owner = root / "crates/engines/mssql/knowledge/src"
+            values.add(owner_id(value.removeprefix("culprit_mssql::"), "", owner))
+            continue
         value = constants.get(value, value)
         if ID_LITERAL.fullmatch(value):
             values.add(value)

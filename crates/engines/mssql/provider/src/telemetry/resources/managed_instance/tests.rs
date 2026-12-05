@@ -288,12 +288,12 @@ fn bounded_window_and_native_frame_reserve_lookahead_and_keep_the_total_includin
     assert_eq!(crate::read::ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 11);
     assert_eq!(budget.statement_timeout_ms, 1_000);
     assert_eq!(budget.total_timeout_ms, 5_000);
-    assert_eq!(native_limit(&budget), 512);
+    assert_eq!(row_limit(&budget), 512);
     let mut tiny = budget.clone();
     tiny.page_bytes = 1024;
-    assert_eq!(native_limit(&tiny), 512, "native total_bytes and delivery page_bytes have separate owners");
+    assert_eq!(row_limit(&tiny), 512, "native total_bytes and delivery page_bytes have separate owners");
     tiny.max_pages = 1;
-    assert_eq!(native_limit(&tiny), 64, "retain the caller's explicit total delivery-row ceiling");
+    assert_eq!(row_limit(&tiny), 64, "retain the caller's explicit total delivery-row ceiling");
     let mut request = request();
     request.selection = CollectionSelection::ResourceHistory {
         from: "2020-01-01T06:00:00Z".into(),

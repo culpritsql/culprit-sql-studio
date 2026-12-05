@@ -1,20 +1,20 @@
 //! Native MI intervals belong to the service history, independently of the reader's current process.
 use crate::{
     catalog::MssqlCatalogAvailability,
-    row::{NativeRow, invalid_data, optional_text, text},
+    row::{NativeRow, invalid_data, optional_integer, optional_text, text},
 };
 use culprit_model::{
     Result, SharedResourceKind, SourceState, StateSourceCoverage,
     time::{ObservationBounds, canonical_time},
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod layout;
+pub mod report;
 pub mod sql;
 
-pub const MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE: &str = "managed-instance-resource-history";
 pub const MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS: u32 = 512;
 pub const MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS: u32 = 15_000;
 pub const MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS: i64 = 2 * 60 * 60;
@@ -162,12 +162,12 @@ impl MssqlManagedInstanceResourceHistory {
             ))
             && ObservationBounds::new(&self.until, &self.observed_at).is_some()
             && self.coverage.is_valid()
-            && self.coverage.source == MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE
+            && self.coverage.source == crate::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id
             && self.coverage.records <= MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS
             && self.native_rows <= MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS + 1
             && (self.coverage.records == 0
                 || known
-                    && self.native_engine_edition == 8
+                    && supported_edition(self.native_engine_edition)
                     && self.layout.interval == MssqlCatalogAvailability::Available)
             && (known || matches!(self.coverage.state, SourceState::Unavailable | SourceState::NotApplicable))
             && self.coverage.state != SourceState::Empty
@@ -196,7 +196,7 @@ impl MssqlManagedInstanceResourceHistory {
         }
         let mut previous = None;
         for row in rows {
-            if !self.accepts(row) || previous.is_some_and(|at: &str| at >= row.ended_at.as_str()) {
+            if !self.accepts_interval(row) || previous.is_some_and(|at: &str| at >= row.ended_at.as_str()) {
                 return Err(invalid_data());
             }
             previous = Some(row.ended_at.as_str());
@@ -211,14 +211,42 @@ impl MssqlManagedInstanceResourceHistory {
     }
 
     pub fn accepts(&self, sample: &MssqlManagedInstanceResourceSample) -> bool {
-        self.is_valid()
-            && self.current_reader.is_some()
+        self.is_valid() && self.accepts_interval(sample)
+    }
+
+    fn accepts_interval(&self, sample: &MssqlManagedInstanceResourceSample) -> bool {
+        self.current_reader.is_some()
             && matches!(self.coverage.state, SourceState::Collected | SourceState::Partial)
             && sample.is_valid()
             && sample.fits_layout(&self.layout)
             && ObservationBounds::new(&self.from, &sample.ended_at).is_some()
             && ObservationBounds::new(&sample.ended_at, &self.until)
                 .is_some_and(|bounds| bounds.has_positive_duration())
+    }
+}
+
+pub const fn supported_edition(edition: i64) -> bool {
+    edition == 8
+}
+
+pub fn row_limit(budget: &CollectionBudget) -> u32 {
+    budget
+        .max_snapshot_rows
+        .min(MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS)
+        .min(budget.page_rows.saturating_mul(budget.max_pages))
+}
+
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    CollectionBudget {
+        max_queries: requested.max_queries.min(12),
+        max_snapshot_rows: requested.max_snapshot_rows.min(MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS),
+        page_rows: requested.page_rows.min(64),
+        page_bytes: requested.page_bytes.min(128 * 1024),
+        total_bytes: requested.total_bytes.min(2 * 1024 * 1024),
+        max_pages: requested.max_pages.min(64),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
+        total_timeout_ms: requested.total_timeout_ms.min(5_000),
+        ..requested.clone()
     }
 }
 
@@ -244,7 +272,7 @@ fn decimal(value: &str, precision: usize, scale: usize) -> bool {
 }
 
 /// Decode the selected native cells without passing any totals through a floating-point value.
-pub fn decode_sample(row: &NativeRow) -> Result<MssqlManagedInstanceResourceSample> {
+fn decode_sample(row: &NativeRow) -> Result<MssqlManagedInstanceResourceSample> {
     let sample = MssqlManagedInstanceResourceSample {
         started_at: canonical_time(&text(row, "start_time")?)?,
         ended_at: canonical_time(&text(row, "end_time")?)?,
@@ -261,4 +289,20 @@ pub fn decode_sample(row: &NativeRow) -> Result<MssqlManagedInstanceResourceSamp
         hardware_generation: optional_text(row, "hardware_generation")?,
     };
     sample.is_valid().then_some(sample).ok_or_else(invalid_data)
+}
+
+/// The reader's OUTER APPLY returns one observer-only row when the selected source supplied no sample.
+pub fn decode_frame_sample(row: &NativeRow) -> Result<Option<MssqlManagedInstanceResourceSample>> {
+    match optional_integer(row, "present")? {
+        Some(1) => decode_sample(row).map(Some),
+        None => {
+            for field in layout::Field::ALL {
+                if optional_text(row, field.name())?.is_some() {
+                    return Err(invalid_data());
+                }
+            }
+            Ok(None)
+        }
+        Some(_) => Err(invalid_data()),
+    }
 }

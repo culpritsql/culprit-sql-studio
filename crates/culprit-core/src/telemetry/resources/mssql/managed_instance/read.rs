@@ -1,7 +1,7 @@
 //! One selected original resource-history read; native history never becomes an Operational snapshot.
 use super::*;
 
-fn managed_instance_history(source: &CollectionDescription) -> Result<&MssqlManagedInstanceResourceHistory> {
+pub(crate) fn managed_instance_history(source: &CollectionDescription) -> Result<&MssqlManagedInstanceResourceHistory> {
     let SourceObservation::SampleHistory {
         header: SampleHistoryHeader::BoundedSource { .. },
         scope:
@@ -20,7 +20,7 @@ pub(crate) fn validate_managed_instance_sample(
     managed_instance_history(source)?.accepts(sample).then_some(()).ok_or_else(|| crate::locate_error!(invalid()))
 }
 
-pub fn validate_managed_instance_resource_rows<'a>(
+fn validate_managed_instance_resource_rows<'a>(
     source: &'a CollectionDescription,
     rows: &[MssqlManagedInstanceResourceSample],
     read_complete: bool,

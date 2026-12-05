@@ -6,8 +6,8 @@
 use culprit_core::{Capability, Coverage, ErrorCode, Source, source_id};
 use culprit_mssql_knowledge::read_sources;
 pub const MANAGED_INSTANCE_RESOURCES: Source = Source {
-    name: culprit_core::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.managed_instance_resources"),
+    name: read_sources::resources::MANAGED_INSTANCE_RESOURCES.id,
+    reads: read_sources::resources::MANAGED_INSTANCE_RESOURCES.reads,
     delivers: &[],
 };
 pub const BACKUP_HISTORY: Source = Source {

@@ -107,6 +107,20 @@ fn native_interval_totals_and_wide_storage_decimals_are_distinct_from_the_cpu_me
         assert!(!changed.is_valid(), "{malformed}");
     }
 }
+
+#[test]
+fn native_interval_claims_its_owner_after_structural_validation() {
+    use culprit_model::roster::ValueAdmissionError;
+    let mssql = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let postgres = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let mut row = measurement();
+    assert_eq!(mssql.admit_value(&row), Ok(()));
+    assert!(matches!(postgres.admit_value(&row), Err(ValueAdmissionError::Refused(_))));
+    row.ended_at = row.started_at.clone();
+    for roster in [mssql, postgres] {
+        assert_eq!(roster.admit_value(&row), Err(ValueAdmissionError::InvalidValue));
+    }
+}
 #[test]
 fn optional_layout_and_native_null_do_not_supply_an_observed_zero_or_a_denominator() {
     let mut row = measurement();

@@ -1,10 +1,10 @@
 //! Documented MI service history uses one bounded selected-window read. Native labels do not identify a host.
 use crate::{
     instance,
-    read::{NativeRead, NativeStreamRead, Parameter, ReadError, invalid_data, optional_integer, optional_text},
+    read::{NativeRead, NativeStreamRead, Parameter, ReadError, invalid_data},
 };
 use culprit_core::{ErrorCode, Result, telemetry::*};
-use culprit_mssql_knowledge::resources::managed_instance::{decode_sample, layout, sql};
+use culprit_mssql_knowledge::resources::managed_instance::{decode_frame_sample, layout, sql};
 pub(crate) use layout::Layout;
 
 pub(crate) async fn layout<R: NativeRead>(reader: &mut R, major: u32) -> Result<Layout> {
@@ -73,30 +73,18 @@ pub(crate) async fn read<R: NativeStreamRead>(
             return Err(CollectionStop::SourceChanged.error());
         }
         observed = Some(at);
-        match optional_integer(row, "present")? {
-            None => {
-                if rows.len() != 1 {
-                    return Err(invalid_data());
-                }
-                for field in layout::Field::ALL {
-                    if optional_text(row, field.name())?.is_some() {
-                        return Err(invalid_data());
-                    }
-                }
+        if let Some(native) = decode_frame_sample(row)? {
+            let at = &native.ended_at;
+            if !window.contains(at)?
+                || previous.as_ref().is_some_and(|last| last >= at)
+                || !native.fits_layout(&layout.native)
+            {
+                return Err(invalid_data());
             }
-            Some(1) => {
-                let native = decode_sample(row)?;
-                let at = canonical_time(&native.ended_at)?;
-                if !window.contains(&at)? || previous.as_ref().is_some_and(|last| last >= &at) {
-                    return Err(invalid_data());
-                }
-                previous = Some(at.clone());
-                if !native.fits_layout(&layout.native) {
-                    return Err(invalid_data());
-                }
-                records.push(native);
-            }
-            _ => return Err(invalid_data()),
+            previous = Some(at.clone());
+            records.push(native);
+        } else if rows.len() != 1 {
+            return Err(invalid_data());
         }
     }
     let native_rows = records.len() as u32;

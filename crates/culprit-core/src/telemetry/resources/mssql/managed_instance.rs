@@ -3,9 +3,12 @@ use super::*;
 
 pub use culprit_mssql::resources::managed_instance::{
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS,
-    MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
+    MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS, MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout,
+    MssqlManagedInstanceResourceSample,
 };
+
+pub const MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE: &str =
+    culprit_mssql::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id;
 
 pub(crate) fn managed_instance_history_matches(
     history: &MssqlManagedInstanceResourceHistory,
