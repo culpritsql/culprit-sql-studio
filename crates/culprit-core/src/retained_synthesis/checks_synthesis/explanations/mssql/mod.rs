@@ -11,16 +11,19 @@ pub fn request_memory(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     owner: ResolvedEngine,
+    roster: &Roster,
 ) -> Result<Explanation> {
     let read = native_rows(original)?;
     let TelemetryRecord::Operational(point) = &original.records()[position].row().record else {
         return Err(locate_error!(invalid()));
     };
     let LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(report)) =
-        crate::retained_synthesis::operational_reports::explain(
+        crate::retained_synthesis::operational_reports::explain_in(
             Kind::Mssql(MssqlCaptureAnalysis::RequestMemory),
             &read,
             owner,
+            roster,
+            &Default::default(),
         )?
     else {
         return Err(locate_error!(invalid()));
@@ -332,9 +335,9 @@ pub(super) fn memory_failure_observation(
 pub(super) fn task_space_observation(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
-    owner: ResolvedEngine,
+    access: RetainedAccess<'_>,
 ) -> Result<Explanation> {
-    let report = task_space_report(original, owner)?;
+    let report = task_space_report(original, access)?;
     let point = match &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record {
         TelemetryRecord::Operational(point) => point,
         _ => return Err(locate_error!(invalid())),
@@ -352,14 +355,16 @@ pub(super) fn task_space_observation(
 
 pub(super) fn task_space_report(
     original: &dyn OriginalProjection<NativeProjection>,
-    owner: ResolvedEngine,
+    access: RetainedAccess<'_>,
 ) -> Result<Box<TaskSpaceReport>> {
     let read = native_rows(original)?;
     let LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(report)) =
-        crate::retained_synthesis::operational_reports::explain(
+        crate::retained_synthesis::operational_reports::explain_in(
             Kind::Mssql(MssqlCaptureAnalysis::TaskSpace),
             &read,
-            owner,
+            access.owner(),
+            access.roster(),
+            &Default::default(),
         )?
     else {
         return Err(locate_error!(invalid()));
@@ -392,7 +397,7 @@ pub(super) fn task_space_request(
 
 struct DatasetObserver {
     accepts: fn(&crate::facts::MssqlFact) -> bool,
-    explain: fn(&dyn OriginalProjection<NativeProjection>, usize, ResolvedEngine) -> Result<Explanation>,
+    explain: fn(&dyn OriginalProjection<NativeProjection>, usize, RetainedAccess<'_>) -> Result<Explanation>,
 }
 
 fn dataset_observer(dataset: MssqlDataset) -> Option<DatasetObserver> {
@@ -429,11 +434,12 @@ impl crate::facts::MssqlFact {
         original: &dyn OriginalProjection<NativeProjection>,
         position: usize,
         owner: ResolvedEngine,
+        roster: &Roster,
     ) -> Result<Explanation> {
         use crate::facts::MssqlFact;
         match (self, report) {
             (MssqlFact::FocusedRequestMemoryScope { .. }, DiagnosticReport::RequestMemory { .. }) => {
-                request_memory(original, position, owner)
+                request_memory(original, position, owner, roster)
             }
             (MssqlFact::FocusedCompilationAdmissionScope { .. }, DiagnosticReport::CompilationAdmission { .. }) => {
                 compilation(original, position)
@@ -517,10 +523,10 @@ impl MssqlDataset {
         self,
         original: &dyn OriginalProjection<NativeProjection>,
         position: usize,
-        owner: ResolvedEngine,
+        access: RetainedAccess<'_>,
     ) -> Result<Explanation> {
         match dataset_observer(self) {
-            Some(observer) => (observer.explain)(original, position, owner),
+            Some(observer) => (observer.explain)(original, position, access),
             None => Ok(Explanation::default()),
         }
     }

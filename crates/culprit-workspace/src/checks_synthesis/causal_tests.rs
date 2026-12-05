@@ -101,10 +101,12 @@ async fn canonical_same_resource_reservation_is_an_explicit_contributor_and_unre
             if grant.state == ExecutionGrantState::Waiting)
             })
             .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
         let explanation = explanations::mssql::request_memory(
             &original,
             waiter,
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            &roster,
         )
         .unwrap();
         assert_eq!(explanation.culprits.len(), expected, "{case:?}");

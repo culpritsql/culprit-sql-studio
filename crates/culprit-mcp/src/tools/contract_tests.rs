@@ -351,6 +351,92 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
     host.assert_source_free();
 }
 
+fn save_postgres_waits(host: &Host, report: &Report) -> (CulpritMcp, JsonObject) {
+    let server = CulpritMcp::new(host.server.ws.clone(), Default::default());
+    let name = "saved-waits";
+    server
+        .ws
+        .add_connection(NewConnection {
+            name: name.into(),
+            input: "postgres://reader@fixture.invalid:55432/demo".into(),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    server.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
+    let args = json!({"connection": name, "report_id": report.snapshot.id}).as_object().unwrap().clone();
+    culprit_workspace::reports::save_for_connection(&server.ws, name, report).unwrap();
+    (server, args)
+}
+
+#[tokio::test]
+async fn saved_waits_publishes_measured_waits_with_unavailable_jobs() {
+    let host = Host::new();
+    let mut report = culprit_core::evidence::test_support::saved_waits_with_unavailable_jobs();
+    let (server, args) = save_postgres_waits(&host, &report);
+    let reply = server.handle("contract", "waits", args.clone()).await;
+    let available_waits = body(&reply);
+    assert_ne!(reply.is_error, Some(true), "{available_waits}");
+    let wait = &available_waits["categories"][0];
+    assert_eq!(wait["top_wait"], "data file reads and writes");
+    let original_ms = report.snapshot.waits[0].wait_ms.unwrap();
+    assert_eq!(wait["time"], culprit_core::format::duration(original_ms));
+    let jobs = &available_waits["job_section"];
+    assert_eq!(jobs["header"]["status"], "unavailable");
+    assert_eq!(jobs["header"]["unavailable_reasons"][0]["message"]["text"], culprit_core::t!("view.jobs.invalid"));
+    assert!(jobs["header"]["observed_rows"].is_null());
+    assert_eq!(jobs["rows"], json!([]));
+
+    report.snapshot.set_jobs_fact(None);
+    culprit_workspace::reports::save_for_connection(&server.ws, "saved-waits", &report).unwrap();
+    let source_only = server.handle("contract", "waits", args).await;
+    assert_ne!(source_only.is_error, Some(true), "{}", body(&source_only));
+    assert_eq!(body(&source_only), available_waits);
+    host.assert_source_free();
+}
+
+#[tokio::test]
+async fn saved_waits_rechecks_grant_and_route_after_projection() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    for revoke_grant in [true, false] {
+        let host = Host::new();
+        let report = culprit_core::evidence::test_support::saved_waits_with_unavailable_jobs();
+        let (mut server, args) = save_postgres_waits(&host, &report);
+        let connection = args["connection"].as_str().unwrap();
+        let visible = server.handle("contract", "waits", args.clone()).await;
+        assert_ne!(visible.is_error, Some(true), "{}", body(&visible));
+        assert_eq!(body(&visible)["categories"][0]["top_wait"], "data file reads and writes");
+
+        let entered = Arc::new(AtomicBool::new(false));
+        let observe = entered.clone();
+        let workspace = server.ws.clone();
+        let name = connection.to_owned();
+        server.saved_report_probe = Some(Arc::new(move || {
+            assert!(!observe.swap(true, Ordering::SeqCst));
+            if revoke_grant {
+                workspace.set_agent_access(&name, AgentAccess::Off).unwrap();
+            } else {
+                workspace.set_environment(&name, culprit_core::Environment::Production).unwrap();
+            }
+        }));
+        let refused = server.handle("contract", "waits", args.clone()).await;
+        assert!(entered.load(Ordering::SeqCst), "the report was projected");
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(body(&refused)["error"], json!(hidden_connection(connection)));
+
+        server.saved_report_probe = None;
+        server.ws.set_agent_access(connection, AgentAccess::Off).unwrap();
+        let hidden = server.handle("contract", "waits", args).await;
+        assert_eq!(body(&refused), body(&hidden));
+        host.assert_source_free();
+    }
+}
+
 #[tokio::test]
 async fn dashboard_capability_action_sql_is_query_only() {
     let host = Host::new();

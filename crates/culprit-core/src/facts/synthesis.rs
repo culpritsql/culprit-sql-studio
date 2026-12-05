@@ -3,7 +3,7 @@ use super::EngineFact;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
 use crate::{
-    Engine, Result,
+    Engine, Result, Roster,
     telemetry::{ActivityClient, DefinitionPayload, DiagnosticReport},
 };
 use culprit_evidence::original_projection::OriginalProjection;
@@ -15,9 +15,10 @@ impl EngineFact {
         original: &dyn OriginalProjection<NativeProjection>,
         position: usize,
         owner: Engine,
+        roster: &Roster,
     ) -> Result<Explanation> {
         match self {
-            Self::Mssql(fact) => fact.focused_report(report, original, position, owner),
+            Self::Mssql(fact) => fact.focused_report(report, original, position, owner, roster),
             _ => Err(crate::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())),
         }
     }

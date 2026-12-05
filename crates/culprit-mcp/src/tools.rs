@@ -976,12 +976,13 @@ impl CulpritMcp {
                     let report = server.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                     let report = culprit_workspace::resolve_report(&report, server.roster())?;
                     let waits = culprit_workspace::explain_waits_in(report.snapshot());
+                    let policy = server.publication_sql(&source, &a.connection)?;
+                    let projected = crate::waits_view::report_in(&report, waits, policy);
                     #[cfg(test)]
                     if let Some(probe) = &server.saved_report_probe {
                         probe();
                     }
-                    let policy = server.publication_sql(&source, &a.connection)?;
-                    crate::waits_view::report_in(&report, waits, policy)
+                    server.authorized_result(&source, &a.connection, projected)
                 })
                 .await
                 .map_err(Into::into)
