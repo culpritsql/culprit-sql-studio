@@ -643,7 +643,9 @@
             "table": "orders"
           }
         ],
+        "fix_kind": "drop-index",
         "histogram_columns": [],
+        "index_advice": "cleanup",
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,
@@ -725,7 +727,9 @@
             "table": "products"
           }
         ],
+        "fix_kind": "drop-index",
         "histogram_columns": [],
+        "index_advice": "cleanup",
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,

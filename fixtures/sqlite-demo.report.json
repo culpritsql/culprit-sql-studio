@@ -132,7 +132,9 @@
           }
         ],
         "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
         "histogram_columns": [],
+        "index_advice": "add",
         "index_keys": [
           "customer_id"
         ],
@@ -244,7 +246,9 @@
           }
         ],
         "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
         "histogram_columns": [],
+        "index_advice": "add",
         "index_keys": [
           "product_id"
         ],
@@ -334,7 +338,9 @@
             "table": "orders"
           }
         ],
+        "fix_kind": "drop-index",
         "histogram_columns": [],
+        "index_advice": "cleanup",
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,

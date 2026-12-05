@@ -427,6 +427,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "cause": "result-volume",
         "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
@@ -510,8 +511,10 @@
         },
         "bloat": null,
         "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
         "focuses_plan_view": true,
         "histogram_columns": [],
+        "index_advice": "add",
         "index_keys": [
           "customer_id"
         ],
@@ -600,6 +603,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "cause": "planning-overhead",
         "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
@@ -858,8 +862,10 @@
         },
         "bloat": null,
         "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
         "focuses_plan_view": true,
         "histogram_columns": [],
+        "index_advice": "add",
         "index_keys": [
           "product_id"
         ],
@@ -946,6 +952,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "cause": "jit-compilation",
         "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
@@ -1131,7 +1138,9 @@
           }
         ],
         "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
         "histogram_columns": [],
+        "index_advice": "add",
         "index_keys": [
           "order_id"
         ],
@@ -1223,7 +1232,9 @@
             "table": "orders"
           }
         ],
+        "fix_kind": "drop-index",
         "histogram_columns": [],
+        "index_advice": "cleanup",
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,
@@ -1305,7 +1316,9 @@
             "table": "products"
           }
         ],
+        "fix_kind": "drop-index",
         "histogram_columns": [],
+        "index_advice": "cleanup",
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,

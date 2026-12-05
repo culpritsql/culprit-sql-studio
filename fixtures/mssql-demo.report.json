@@ -1249,6 +1249,7 @@
         "explains_elapsed_time": "direct",
         "focuses_plan_view": true,
         "histogram_columns": [],
+        "index_advice": "add",
         "index_keys": [
           "order_id"
         ],
@@ -1503,7 +1504,9 @@
           }
         ],
         "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
         "histogram_columns": [],
+        "index_advice": "add",
         "index_keys": [
           "ticket_id"
         ],
@@ -1570,6 +1573,7 @@
         "explains_elapsed_time": "direct",
         "focuses_plan_view": true,
         "histogram_columns": [],
+        "index_advice": "add",
         "index_keys": [
           "shipped_at"
         ],
@@ -1684,7 +1688,9 @@
             "table": "orders"
           }
         ],
+        "fix_kind": "drop-index",
         "histogram_columns": [],
+        "index_advice": "cleanup",
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,
@@ -1766,7 +1772,9 @@
             "table": "products"
           }
         ],
+        "fix_kind": "drop-index",
         "histogram_columns": [],
+        "index_advice": "cleanup",
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,
@@ -1820,6 +1828,7 @@
       "confidence": "medium",
       "facts": {
         "bloat": null,
+        "cause": "result-volume",
         "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
@@ -2130,6 +2139,7 @@
       "confidence": "high",
       "facts": {
         "bloat": null,
+        "cause": "row-lock-contention",
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -2335,7 +2345,18 @@
       "verify": [
         "Confirm that current PAGELATCH wait resources map to this index; distinguish them from PAGEIOLATCH storage waits and PFS/GAM/SGAM allocation pages.",
         "After fixing the confirmed cause, compare completed statements per second and their time under comparable load. Compare the increase in page-latch wait time over equal intervals; cumulative totals need not stop growing."
-      ]
+      ],
+      "facts": {
+        "bloat": null,
+        "cause": "index-page-latch-contention",
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null
+      }
     },
     {
       "actionability": "history",

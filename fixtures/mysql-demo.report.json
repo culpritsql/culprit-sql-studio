@@ -1001,7 +1001,9 @@
             "table": "orders"
           }
         ],
+        "fix_kind": "drop-index",
         "histogram_columns": [],
+        "index_advice": "cleanup",
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,
@@ -1083,7 +1085,9 @@
             "table": "products"
           }
         ],
+        "fix_kind": "drop-index",
         "histogram_columns": [],
+        "index_advice": "cleanup",
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,
@@ -1210,6 +1214,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "cause": "result-volume",
         "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],

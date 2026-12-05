@@ -287,7 +287,9 @@
           }
         ],
         "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
         "histogram_columns": [],
+        "index_advice": "add",
         "index_keys": [
           "customer_id"
         ],
@@ -523,8 +525,10 @@
       "facts": {
         "bloat": null,
         "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
         "focuses_plan_view": true,
         "histogram_columns": [],
+        "index_advice": "add",
         "index_keys": [
           "customer_id"
         ],
