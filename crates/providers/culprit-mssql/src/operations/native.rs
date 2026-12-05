@@ -74,7 +74,7 @@ pub(crate) struct SequenceFact {
     pub key: String,
     pub capacity: SequenceCapacity,
 }
-type SuspectPages = culprit_core::telemetry::MssqlSuspectPageHistory;
+type SuspectPages = culprit_core::telemetry::SuspectPagePoint;
 #[derive(Clone)]
 pub(crate) enum Facts {
     Spaces(Vec<SpaceFact>),
@@ -113,12 +113,8 @@ impl Facts {
                 .into_iter()
                 .map(|fact| wrap(fact.key, culprit_core::ObservationBody::Sequence(fact.capacity)))
                 .collect(),
-            Self::SuspectPages(fact) => vec![wrap(
-                fact.key()?,
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::SuspectPageHistory(Box::new(fact)),
-                )),
-            )],
+            // The scan retains this read directly. Only selected capture needs a custody row.
+            Self::SuspectPages(_) => Vec::new(),
         })
     }
 }

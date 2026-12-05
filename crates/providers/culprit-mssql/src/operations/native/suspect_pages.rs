@@ -24,18 +24,12 @@ pub(super) fn decode(rows: &[crate::value::Rec]) -> Result<SuspectPages> {
     } else {
         None
     };
-    let point = SuspectPageRow::from_batch(code, point).map_err(|error| {
+    let row_value = SuspectPageRow::from_batch(code, point).map_err(|error| {
         if CollectionStop::from_error(&error) == CollectionStop::InvalidPage { invalid_data() } else { error }
     })?;
-    Ok(MssqlSuspectPageHistory {
-        database: point.database,
-        native_database_id: point.native_database_id.to_string(),
-        observed_at: canonical_time(&text(row, "observed_at")?)?,
-        database_writable: point.database_writable,
-        count: point.active_rows.get().to_string(),
-        retained_rows: point.retained_rows.get().to_string(),
-        last_reported_time_without_offset: point.last_reported_time_without_offset,
-        reset: culprit_core::ResetMarker::Unknown,
+    Ok(SuspectPages {
+        row: row_value,
+        observed_at: culprit_model::UtcInstant::try_from(canonical_time(&text(row, "observed_at")?)?)?,
     })
 }
 

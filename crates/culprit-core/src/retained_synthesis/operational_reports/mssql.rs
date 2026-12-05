@@ -138,7 +138,9 @@ impl MssqlCaptureAnalysis {
                 Box::new(crate::retained_synthesis::collected_resources::table_full_text_from_read(read)?),
             ))),
             MssqlCaptureAnalysis::SuspectPages => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::SuspectPages(
-                Box::new(crate::reports::suspect_pages::from_captured(read)?),
+                Box::new(crate::reports::suspect_pages::from_retained(
+                    &crate::telemetry::retained_suspect_pages_from_captured(read)?,
+                )?),
             ))),
             MssqlCaptureAnalysis::DatabaseProperties => {
                 required_source(read, DATABASE_PROPERTIES_SOURCE)?;

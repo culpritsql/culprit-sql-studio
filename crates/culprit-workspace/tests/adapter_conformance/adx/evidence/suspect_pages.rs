@@ -239,7 +239,7 @@ async fn suspect_page_fact_tags_and_conflicting_ordinals_fail_integrity() {
         let details = column(fixture.catalog.get(OPERATIONS).unwrap(), "Details");
         let mut changed = original.clone();
         let mut body: Value = serde_json::from_str(changed[details].as_str().unwrap()).unwrap();
-        body["retained_rows"] = json!("5");
+        body["row"]["retained_rows"] = json!("5");
         changed[details] = json!(serde_json::to_string(&body).unwrap());
         let mut variants = vec![original.clone(), changed];
         if !original_first {

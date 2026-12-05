@@ -153,11 +153,9 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
 }
 
 #[tokio::test]
-async fn sql_server_archive_sections_keep_coverage_original_denial_and_measured_zero_distinct() {
+async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_scan_coverage() {
     use test_support::SuspectPageHistoryCase;
-    for (index, case) in
-        [None, Some(SuspectPageHistoryCase::Denied), Some(SuspectPageHistoryCase::Empty)].into_iter().enumerate()
-    {
+    for (index, case) in std::iter::once(None).chain(SuspectPageHistoryCase::ALL.into_iter().map(Some)).enumerate() {
         let (source, rows) =
             test_support::suspect_page_history_evidence(case.unwrap_or(SuspectPageHistoryCase::Denied));
         let archive = capture_selected(

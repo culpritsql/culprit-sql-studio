@@ -207,21 +207,22 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
     *epoch = Some(crate::telemetry::NativeIdentityExt::key(&*native_database).unwrap());
     let unavailable = matches!(case, SuspectPageHistoryCase::Denied | SuspectPageHistoryCase::Unsupported);
     let rows = if let Some((active, total)) = case.counts() {
-        let point = MssqlSuspectPageHistory {
-            database: "shop".into(),
-            native_database_id: native_database.id.clone(),
-            observed_at: ACQUISITION_TIME.into(),
-            database_writable: Some(true),
-            count: active.into(),
-            retained_rows: total.into(),
-            last_reported_time_without_offset: case.native_time().map(str::to_owned),
-            reset: crate::ResetMarker::Unknown,
+        let point = SuspectPagePoint {
+            observed_at: crate::UtcInstant::parse(ACQUISITION_TIME).unwrap(),
+            row: culprit_mssql::suspect_pages::SuspectPageRow {
+                database: "shop".into(),
+                native_database_id: native_database.id.parse().unwrap(),
+                database_writable: Some(true),
+                active_rows: culprit_model::Counter::parse(active).unwrap(),
+                retained_rows: culprit_model::Counter::parse(total).unwrap(),
+                last_reported_time_without_offset: case.native_time().map(str::to_owned),
+            },
         };
         vec![TelemetryRecord::Operational(crate::Observation::sample(
             crate::source_id::SUSPECT_PAGES,
             point.key().unwrap(),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::SuspectPageHistory(Box::new(point)),
+                crate::facts::MssqlFact::SuspectPagesSample(Box::new(point)),
             )),
         ))]
     } else {
@@ -246,7 +247,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
             case != SuspectPageHistoryCase::Partial,
         )
     }];
-    source.source = "suspect-page-history-state".into();
+    source.source = SUSPECT_PAGES_CAPTURE.into();
     source.observation = SourceObservation::engine_snapshot(
         snapshot,
         crate::facts::MssqlFact::SuspectPagesScope { native_database, database_writable },
@@ -270,7 +271,7 @@ pub fn assert_suspect_page_history_capture(
     for row in capture.records() {
         let TelemetryRecord::Operational(row) = &row.row().record else { panic!() };
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::SuspectPageHistory(point),
+            crate::facts::MssqlFact::SuspectPagesSample(point),
         )) = &row.body
         else {
             panic!()
@@ -278,6 +279,5 @@ pub fn assert_suspect_page_history_capture(
         assert!(point.fits_source(source));
         assert_eq!(row.source, crate::source_id::SUSPECT_PAGES);
         assert_eq!(row.key, point.key().unwrap());
-        assert_eq!(point.reset, crate::ResetMarker::Unknown);
     }
 }

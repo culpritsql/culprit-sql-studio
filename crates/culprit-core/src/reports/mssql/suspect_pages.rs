@@ -1,6 +1,6 @@
 //! Public section from a settled scan or authenticated original, using the owner's one interpretation.
 use crate::facts::mssql::read_contract;
-use crate::{Result, SnapshotDraft as Snapshot, SourceOutcome, message, telemetry::*};
+use crate::{Result, SnapshotDraft as Snapshot, SourceOutcome, message, telemetry::CollectionStop};
 use culprit_model::{
     GenericSection, LocalizedText, SectionBody, SectionCell, SectionHeader, SectionProvenance, SectionReason,
     SectionSource, SectionStatus, SectionValue, UtcInstant,
@@ -13,6 +13,7 @@ pub const SECTION_ID: &str = READ.source.name;
 pub fn from_scan(snapshot: &Snapshot, read: &SuspectPagesRead) -> Result<GenericSection> {
     let identity = snapshot.identity.as_ref().map(read_contract::database);
     if snapshot.server.engine != crate::engine_ids::MSSQL
+        || !matches!(&read.description.scope, SuspectPagesScope::Scan { .. })
         || read.description.target.database().is_none_or(|database| {
             database.database != snapshot.server.database
                 || identity.as_ref().is_some_and(|identity| database != identity)
@@ -23,45 +24,20 @@ pub fn from_scan(snapshot: &Snapshot, read: &SuspectPagesRead) -> Result<Generic
     word_read(read, scan_provenance(snapshot)?)
 }
 
-pub fn from_retained(
-    description: &CollectionDescription,
-    rows: &[&crate::Observation],
-    read_complete: bool,
-) -> Result<GenericSection> {
-    let wire = SuspectPageHistoryRead::from_source(description, rows, read_complete)?;
-    let SourceObservation::Snapshot {
-        scope:
-            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
-                native_database,
-                database_writable,
-            })),
-        ..
-    } = &description.observation
-    else {
+pub fn from_retained(read: &SuspectPagesRead) -> Result<GenericSection> {
+    if !matches!(&read.description.scope, SuspectPagesScope::Selected { .. }) {
         return Err(CollectionStop::InvalidPage.error());
-    };
-    let read = wire.declared(SuspectPagesScope::Selected {
-        native_database: read_contract::native_identity(native_database),
-        database_writable: *database_writable,
-    })?;
+    }
     let ObservationFrame::Snapshot { observed_until, .. } = &read.description.observation else {
         return Err(CollectionStop::InvalidPage.error());
     };
     let origin = SectionProvenance {
-        engine: description.target.engine(),
+        engine: read.description.target.engine(),
         scan_id: None,
-        database: description.target.database().map(read_contract::database),
+        database: read.description.target.database().cloned(),
         taken_at: observed_until.clone(),
     };
-    word_read(&read, origin)
-}
-
-pub fn from_captured(read: &CapturedOperationalRead) -> Result<GenericSection> {
-    if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    let rows = read.observations.iter().collect::<Vec<_>>();
-    from_retained(&read.description, &rows, read.read_complete)
+    word_read(read, origin)
 }
 
 pub fn coverage_only(snapshot: &Snapshot, source: &SourceOutcome) -> Result<GenericSection> {

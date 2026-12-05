@@ -24,8 +24,8 @@ async fn one_native_aggregate_preserves_all_retained_rows_without_promoting_repa
     else {
         panic!()
     };
-    assert_eq!((point.count.as_str(), point.retained_rows.as_str()), ("0", "3"));
-    assert!(point.last_reported_time_without_offset.is_none());
+    assert_eq!((point.row.active_rows.get(), point.row.retained_rows.get()), (0, 3));
+    assert!(point.row.last_reported_time_without_offset.is_none());
     assert_eq!(io.calls.len(), 1);
     let sql = &io.calls[0].sql;
     assert_eq!(sql.matches("FROM msdb.dbo.suspect_pages").count(), 1);
@@ -52,11 +52,11 @@ async fn one_native_aggregate_preserves_all_retained_rows_without_promoting_repa
 #[test]
 fn active_maximum_stays_native_local_and_does_not_become_acquisition_utc() {
     let point = decode(&[row(2, 4)]).unwrap();
-    assert!(point.observed_at.ends_with('Z'));
-    assert_eq!(point.last_reported_time_without_offset.as_deref(), Some("2019-12-30T15:00:00.123"));
+    assert!(point.observed_at.as_str().ends_with('Z'));
+    assert_eq!(point.row.last_reported_time_without_offset.as_deref(), Some("2019-12-30T15:00:00.123"));
     let mut null = row(2, 4);
     null = replace(&null, &[("last_native_at", Val::Null)]);
-    assert!(decode(&[null]).unwrap().last_reported_time_without_offset.is_none());
+    assert!(decode(&[null]).unwrap().row.last_reported_time_without_offset.is_none());
 }
 #[test]
 fn denied_unsupported_null_and_malformed_native_results_never_become_known_zeroes() {
@@ -77,6 +77,8 @@ fn denied_unsupported_null_and_malformed_native_results_never_become_known_zeroe
         ("retained_rows", Val::Int(-1)),
         ("native_database_id", Val::Int(0)),
         ("observed_at", Val::Text("unknown".into())),
+        ("last_native_at", Val::Text("2019-12-30T15:00:00.1234".into())),
+        ("last_native_at", Val::Text("2019-12-30T15:00:60".into())),
         ("native_error", Val::Int(999)),
     ] {
         assert!(decode(&[replace(&row(2, 4), &[(name, value)])]).is_err(), "{name}");

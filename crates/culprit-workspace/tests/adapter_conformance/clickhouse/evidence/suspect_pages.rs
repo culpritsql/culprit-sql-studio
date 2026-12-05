@@ -50,15 +50,16 @@ async fn suspect_pages_page_one_replays_only_the_committed_range_and_ordinal() {
 async fn suspect_pages_rejects_forged_details_under_original_custody() {
     let fixture = active_fixture().await;
     for (field, forged) in [
-        ("retained_rows", json!("9007199254740994")),
-        ("native_database_id", json!("8")),
-        ("observed_at", json!("2020-01-01T12:00:00.500000002Z")),
+        ("/row/retained_rows", json!("9007199254740994")),
+        ("/row/native_database_id", json!(8)),
+        ("/observed_at", json!("2020-01-01T12:00:00.500000002Z")),
     ] {
         let original = fixture.rows[0].clone();
         let details_column = column(fixture.catalog.get(STREAM).unwrap(), "Details");
         let mut details: Value = serde_json::from_str(original[details_column].as_str().unwrap()).unwrap();
-        assert_ne!(details[field], forged);
-        details[field] = forged;
+        let value = details.pointer_mut(field).unwrap();
+        assert_ne!(*value, forged);
+        *value = forged;
         let mut changed = original.clone();
         changed[details_column] = json!(serde_json::to_string(&details).unwrap());
 
@@ -168,7 +169,7 @@ fn assert_gap(
     assert_eq!(capture.metrics().queries, queries);
     assert_eq!(capture.captured_rows(STREAM), Some(1));
     assert!(capture.records().is_empty());
-    let read = SuspectPageHistoryRead::from_source(capture.source(), &[], capture.is_read_complete()).unwrap();
+    let read = retained_suspect_pages(capture.source(), &[], capture.is_read_complete()).unwrap();
     assert!(!read.read_complete);
-    assert!(read.observation.is_none());
+    assert!(read.rows.is_empty());
 }

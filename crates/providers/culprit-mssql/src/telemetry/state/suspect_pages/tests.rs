@@ -56,12 +56,12 @@ async fn selected_history_uses_existing_one_native_aggregate_and_original_final_
     let rows = page(&mut source).await;
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::SuspectPageHistory(point),
+        culprit_core::facts::MssqlFact::SuspectPagesSample(point),
     )) = &row.body
     else {
         panic!()
     };
-    assert_eq!((point.count.as_str(), point.retained_rows.as_str()), ("0", "3"));
+    assert_eq!((point.row.active_rows.get(), point.row.retained_rows.get()), (0, 3));
     assert!(point.fits_source(&description));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 11);
@@ -86,6 +86,59 @@ async fn original_denial_is_separate_from_empty_and_never_adds_a_fallback_dispat
     assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
+#[tokio::test]
+async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denial() {
+    use culprit_core::reports::suspect_pages;
+    use culprit_core::telemetry::retained_suspect_pages;
+
+    for (native_error, active, total) in [(0, 2, 4), (0, 0, 0), (229, 0, 0)] {
+        let batch = replace(
+            &crate::operations::native::suspect_pages::tests::row(active, total),
+            &[("database_name", Val::Text("shop".into())), ("native_error", Val::Int(native_error))],
+        );
+        let mut replies = replies();
+        replies[6] = Ok(vec![batch.clone()]);
+        let mut session = source(replies);
+        let description = session.describe().await.unwrap();
+        let pages = page(&mut session).await;
+        assert_eq!(session.finish().await.unwrap(), SourceCompletion::Verified);
+        assert_eq!(session.close().await, SourceShutdown::Quiescent);
+
+        // Round-trip the production observation shape before attaching the selected custody envelope.
+        let encoded = serde_json::to_vec(&pages).unwrap();
+        let decoded: Vec<TelemetryRecord> = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(serde_json::to_vec(&decoded).unwrap(), encoded);
+        let observations = decoded
+            .iter()
+            .map(|record| {
+                let TelemetryRecord::Operational(point) = record else { panic!("expected an operational row") };
+                point
+            })
+            .collect::<Vec<_>>();
+        let retained = retained_suspect_pages(&description, &observations, true).unwrap();
+
+        let snapshot =
+            crate::operations::tests::scan_suspect_pages(batch, "2020-01-01T06:00:02Z", description.target.clone())
+                .await;
+        let scan = snapshot.mssql_suspect_pages().unwrap();
+        assert_eq!(scan.rows, retained.rows);
+        assert_eq!(scan.rows.len(), usize::from(native_error == 0));
+        let live = culprit_core::analysis::suspect_pages::explain_snapshot(&snapshot).unwrap().unwrap();
+        let replay = suspect_pages::from_retained(&retained).unwrap();
+        assert_eq!(live.header.status, replay.header.status);
+        assert_eq!(live.header.observed_rows, replay.header.observed_rows);
+        assert_eq!(live.body.summary, replay.body.summary);
+        assert_eq!(live.header.unavailable_reasons, replay.header.unavailable_reasons);
+        for field in ["active_rows", "retained_rows", "observed_at", "last_active_at"] {
+            assert_eq!(live.text(field), replay.text(field), "{field}");
+        }
+        assert!(live.header.provenance.scan_id.is_some());
+        assert!(replay.header.provenance.scan_id.is_none());
+        let count = replay.text("active_rows").map(|value| value.to_string());
+        assert_eq!(count, (native_error == 0).then(|| active.to_string()));
+    }
+}
+
 #[tokio::test]
 async fn point_id_role_native_clock_socket_or_final_database_change_refuses_original_capture() {
     for change in ["id", "role", "clock", "socket", "final-generation"] {
@@ -126,7 +179,7 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
                 panic!("{change}: exactly one original provisional fact must be retained");
             };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::SuspectPageHistory(point),
+                culprit_core::facts::MssqlFact::SuspectPagesSample(point),
             )) = &row.body
             else {
                 panic!("{change}: the original fact must retain its native kind");

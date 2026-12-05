@@ -18,7 +18,7 @@ pub(super) fn check_description(source: &CollectionDescription) -> Result<()> {
 pub(super) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
     let bad_row = || CollectionStop::InvalidPage.error();
     let TelemetryRecord::Operational(row) = record else { return Err(bad_row()) };
-    let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPageHistory(point))) = &row.body else {
+    let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPagesSample(point))) = &row.body else {
         return Err(bad_row());
     };
     if row.source != culprit_core::source_id::SUSPECT_PAGES || !point.fits_source(source) || point.key()? != row.key {
