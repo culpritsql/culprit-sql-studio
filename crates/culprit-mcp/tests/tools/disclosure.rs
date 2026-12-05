@@ -261,6 +261,11 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
         f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
         let mut stats = success(&s, tool, args.clone()).await;
         assert_no_literals(&stats);
+        if tool == "plan_insights" {
+            assert!(original["note"].as_str().is_some_and(|note| !note.is_empty()));
+            assert_eq!(stats["note"], "…");
+            original["note"] = json!("…");
+        }
         let tree = stats.as_object_mut().unwrap().remove("tree").unwrap();
         let tree = tree.as_str().unwrap();
         assert!(tree.contains("Join") && tree.contains("Scan"), "{tool}: {tree}");

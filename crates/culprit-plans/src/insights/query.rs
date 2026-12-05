@@ -297,7 +297,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         let impact = (cx.subtree(inner) + cx.share(n)).min(1.0);
         let mut d = Draft::new(PortablePlanRule::NestedLoops.id(), InsightArea::Query, impact, vec![n.id, inner.id]);
         d.cap = Severity::Medium;
-        let buffer = cx.input.policy().query_work().buffered_loop.as_ref().filter(|_| n.facts().join_buffer.is_some());
+        let loop_wording = cx.input.policy().query_work().buffered_loop.as_ref();
         let inner_op = &inner.op;
         d.title = if repeated {
             t!(
@@ -330,8 +330,8 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
                     outer = &outer_name,
                     got = rows_text(rows_out(outer))
                 ),
-                if let Some(buffer) = buffer {
-                    word(buffer.misjudged_detail, &[])
+                if let Some(wording) = loop_wording {
+                    word(wording.misjudged_detail, &[])
                 } else {
                     t!("insight.nested_loops.detail.misjudged_hash")
                 },
@@ -373,8 +373,8 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         d.fix = if hinted {
             t!("insight.nested_loops.fix.hint")
         } else if misjudged && repeated {
-            if let Some(buffer) = buffer {
-                word(buffer.estimate_fix, &[("outer", outer_name.as_str().into())])
+            if let Some(wording) = loop_wording {
+                word(wording.estimate_fix, &[("outer", outer_name.as_str().into())])
             } else {
                 t!("insight.nested_loops.fix.estimate", outer = &outer_name)
             }
@@ -386,8 +386,8 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         } else {
             t!("insight.nested_loops.fix.condition", outer = &outer_name)
         };
-        d.verify = if let Some(buffer) = buffer {
-            word(buffer.verify, &[("inner", inner_name.as_str().into())])
+        d.verify = if let Some(wording) = loop_wording {
+            word(wording.verify, &[("inner", inner_name.as_str().into())])
         } else if hinted {
             t!("insight.nested_loops.verify.hint")
         } else if repeated {
