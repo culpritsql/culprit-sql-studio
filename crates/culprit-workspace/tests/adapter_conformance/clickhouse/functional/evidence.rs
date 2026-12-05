@@ -287,9 +287,11 @@ async fn suspect_pages_readback(server: &Server, catalog: &SchemaCatalog) {
             ),
         )
         .await;
-        let reader =
-            crate::evidence::new(server.client.clone(), Arc::new(ProjectionIndexes::new(scenario.indexes.clone())))
-                .unwrap();
+        let reader = culprit_store_clickhouse::evidence::new(
+            server.client.clone(),
+            Arc::new(ProjectionIndexes::new(scenario.indexes.clone())),
+        )
+        .unwrap();
 
         scenario.dispatch().await;
         let unpublished = reader.read_capture(&scenario.range, FAMILY, budget(), None).await.unwrap();
@@ -306,7 +308,7 @@ async fn suspect_pages_readback(server: &Server, catalog: &SchemaCatalog) {
 
         if case == Case::Active {
             // The replacement is valid Details JSON in the same physical custody columns as the original.
-            let table = crate::schema::quote(catalog.get(STREAM).unwrap().table());
+            let table = culprit_store_clickhouse::schema::quote(catalog.get(STREAM).unwrap().table());
             server.execute(&format!(
                 "INSERT INTO {table} SELECT * REPLACE(replaceOne(Details, '{ACTIVE_RETAINED_ROWS}', '9007199254740994') \
                  AS Details) FROM {table} WHERE RangeId='{}' LIMIT 1",

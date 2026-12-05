@@ -560,4 +560,6 @@ impl culprit_collector_host::analytical::test_support::store_conformance::StoreE
     }
 }
 
-culprit_collector_host::analytical_store_conformance_tests!(culprit_store_adx::evidence::tests::StoreHarness);
+mod shared_contract {
+    culprit_collector_host::analytical_store_conformance_tests!(super::super::StoreHarness);
+}
