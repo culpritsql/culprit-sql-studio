@@ -30,7 +30,7 @@ impl NativeRead for Reader {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(Box::new(rows::selection())),
+        selection: culprit_core::facts::mssql::columnstore_rowgroups_selection(Box::new(rows::selection())),
         budget: CollectionBudget::default(),
     }
 }

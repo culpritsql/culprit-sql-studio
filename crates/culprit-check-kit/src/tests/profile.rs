@@ -138,7 +138,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
     metadata_only_type_widening: |_, _, _, _| false,
     force_plan_sql: |_, _| None,
     is_large_value_column_type: |_| false,
-    index_ddl: Some(&culprit_model::profile::IndexDdlProfile {
+    table_ddl: Some(&culprit_model::profile::TableDdlProfile {
         table_ddl_generated_column_clauses: |_, _| None,
         index_clustering_keywords: ["", ""],
     }),

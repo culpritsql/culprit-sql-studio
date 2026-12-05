@@ -55,7 +55,11 @@ impl ProviderIncidentSource {
                                 .is_some_and(|state| state.eq_ignore_ascii_case("yes"))
                         })
                 }
-                _ => super::mssql::observes_healthy_replication(self, row),
+                (Self::AvailabilityGroups, ReplicationFact::Engine(_)) => matches!(
+                    row.fact.owner_sample().and_then(|sample| sample.availability_movement(&row.source)),
+                    Some(culprit_mssql::replication::samples::AvailabilityMovement::Running)
+                ),
+                _ => false,
             },
             _ => false,
         }

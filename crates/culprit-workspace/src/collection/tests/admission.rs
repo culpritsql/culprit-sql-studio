@@ -262,7 +262,7 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
     let workspace = configured(&directory.path().join("workspace"), &state);
     let parent = focus.participant.parent.capture_ref();
     for selection in [
-        culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+        culprit_core::facts::mssql::page_wait_tasks_selection(
             parent.clone(),
             // Standalone collection must refuse even a structurally qualified context before authenticating it.
             Box::new(

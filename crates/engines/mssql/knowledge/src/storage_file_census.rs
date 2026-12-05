@@ -5,7 +5,7 @@ use culprit_model::time::canonical_time;
 use culprit_model::{SourceState, StateSourceCoverage, format, t};
 use culprit_protocol::{CollectionTarget, ObservationReadContext, SourcePartition};
 
-pub const PAGE_SIZE_BYTES: u32 = 8192;
+use crate::resources::files::MssqlDatabaseFile;
 
 #[derive(Clone, Copy)]
 pub struct File<'a> {
@@ -174,7 +174,7 @@ fn used_bytes(files: &[File<'_>]) -> Option<String> {
 fn page_bytes(mut pages: impl Iterator<Item = Option<u128>>) -> Option<String> {
     pages
         .try_fold(0u128, |total, pages| total.checked_add(pages?))?
-        .checked_mul(u128::from(PAGE_SIZE_BYTES))
+        .checked_mul(u128::from(MssqlDatabaseFile::PAGE_SIZE_BYTES))
         .map(|bytes| bytes.to_string())
 }
 fn fields(summary: &StorageFileSummary) -> Vec<StorageField> {

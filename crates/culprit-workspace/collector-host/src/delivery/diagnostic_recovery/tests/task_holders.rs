@@ -220,7 +220,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
         fixture.root.path(),
         &fixture.contract,
         capture,
-        request(culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+        request(culprit_core::facts::mssql::page_wait_tasks_selection(
             other,
             Box::new(fixture.original.source.activity_read_context().unwrap()),
             {

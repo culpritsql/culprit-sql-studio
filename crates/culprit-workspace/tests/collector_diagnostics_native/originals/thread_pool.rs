@@ -22,7 +22,15 @@ fn source(second: u32, count: u32, complete: bool) -> CollectionDescription {
     }
 }
 fn point(group: u32, count: u32, queued: u64, stalled: bool) -> TelemetryRecord {
-    MariadbThreadGroup { group, group_count: count, active: 1, standby: 0, queued, stalled }.into_record().unwrap()
+    culprit_core::telemetry::bind_mariadb_thread_group(MariadbThreadGroup {
+        group,
+        group_count: count,
+        active: 1,
+        standby: 0,
+        queued,
+        stalled,
+    })
+    .unwrap()
 }
 #[test]
 fn native_stall_and_pending_work_share_one_episode_until_that_group_drains() {

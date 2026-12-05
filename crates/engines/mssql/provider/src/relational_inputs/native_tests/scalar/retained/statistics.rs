@@ -19,7 +19,7 @@ async fn current_statistics(probe: &mut Probe) -> MssqlStatisticsSnapshot {
     let matching = rows
         .iter()
         .map(crate::value::Rec::from_row)
-        .map(|row| crate::statistics::decode(&row).unwrap())
+        .map(|row| culprit_mssql_knowledge::catalog::statistics::MssqlStatisticsSnapshot::decode(&row).unwrap())
         .filter(|row| row.schema == "dbo" && row.table_name == "scalar_rows" && row.name == "ix_scalar_bucket")
         .collect::<Vec<_>>();
     let [row] = matching.as_slice() else { panic!("one native bucket statistic") };

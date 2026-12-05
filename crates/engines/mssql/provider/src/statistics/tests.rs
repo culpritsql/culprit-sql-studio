@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, replace},
-    value::Val,
+    value::{Rec, Val},
 };
 pub(crate) fn row() -> Rec {
     Rec::of(&[
@@ -43,7 +43,7 @@ fn unavailable() -> Rec {
 }
 #[tokio::test]
 async fn shared_rows_preserve_exact_counts_native_time_and_missing_properties() {
-    let value = decode(&row()).unwrap();
+    let value = MssqlStatisticsSnapshot::decode(&row()).unwrap();
     assert_eq!(value.rows.as_deref(), Some("9007199254740993"));
     assert_eq!(value.modifications.as_deref(), Some("0"));
     assert_eq!(value.last_updated_without_offset.as_deref(), Some("2026-11-10T07:00:10.123"));
@@ -58,10 +58,10 @@ async fn shared_rows_preserve_exact_counts_native_time_and_missing_properties() 
 }
 #[test]
 fn absent_or_invalid_properties_do_not_become_zero_or_an_epoch() {
-    let empty = decode(&unavailable()).unwrap();
+    let empty = MssqlStatisticsSnapshot::decode(&unavailable()).unwrap();
     assert!(!empty.properties_available && empty.rows.is_none());
     let empty_blob = replace(&unavailable(), &[("properties_available", Val::Int(1))]);
-    assert!(decode(&empty_blob).unwrap().last_updated_without_offset.is_none());
+    assert!(MssqlStatisticsSnapshot::decode(&empty_blob).unwrap().last_updated_without_offset.is_none());
     for change in [
         ("modification_counter", Val::Int(-1)),
         ("auto_created", Val::Null),
@@ -69,7 +69,7 @@ fn absent_or_invalid_properties_do_not_become_zero_or_an_epoch() {
         ("stats_id", Val::Int(0)),
         ("last_updated_without_offset", Val::Text("2026-11-10T07:00:10Z".into())),
     ] {
-        assert!(decode(&replace(&row(), &[change])).is_err());
+        assert!(MssqlStatisticsSnapshot::decode(&replace(&row(), &[change])).is_err());
     }
 }
 #[tokio::test]

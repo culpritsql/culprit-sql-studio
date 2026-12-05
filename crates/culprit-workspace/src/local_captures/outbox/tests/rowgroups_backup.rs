@@ -51,7 +51,7 @@ async fn selected_rowgroups_keep_the_original_target_selection_and_every_native_
         let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
         assert_eq!(
             fixture.manifest.request.selection,
-            culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(target.clone())
+            culprit_core::facts::mssql::columnstore_rowgroups_selection(target.clone())
         );
         let analysis = snapshot(
             &reader(&fixture),

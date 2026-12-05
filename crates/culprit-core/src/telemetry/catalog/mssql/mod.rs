@@ -1,26 +1,20 @@
 //! SQL Server native catalog availability, datetime parsing, object definitions, and projections.
 use super::*;
-use chrono::{Datelike, NaiveDateTime, Timelike};
 
 mod projection;
-mod relational_projection;
+pub use culprit_mssql::catalog::relational_projection::MssqlConstraintIssueFields;
 pub use projection::MssqlIndexPresentation;
-pub use relational_projection::MssqlConstraintIssueFields;
 
 pub use culprit_mssql::catalog::MssqlCatalogAvailability;
 
-/// SQL Server datetime facts carry no offset and at most native millisecond text precision.
-/// The caller keeps their source meaning; parsing supplies no UTC instant or physical owner.
-pub(in crate::telemetry) fn mssql_datetime(value: &str) -> Option<NaiveDateTime> {
-    if !(19..=23).contains(&value.len()) || !value.is_ascii() {
-        return None;
-    }
-    let time = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").ok()?;
-    ((1753..=9999).contains(&time.year()) && time.nanosecond() < 1_000_000_000).then_some(time)
+pub(crate) trait MssqlDefinitionFact {
+    fn definition_key(&self) -> Result<String>;
+    fn is_valid_definition(&self) -> bool;
+    fn redact_definition(&mut self, profile: &crate::Profile) -> Result<()>;
 }
 
-impl crate::facts::MssqlFact {
-    pub(crate) fn definition_key(&self) -> Result<String> {
+impl MssqlDefinitionFact for crate::facts::MssqlFact {
+    fn definition_key(&self) -> Result<String> {
         match self {
             Self::MssqlForeignKey(key) => key.identity.key(),
             Self::MssqlColumn(column) => column.key(),
@@ -33,7 +27,7 @@ impl crate::facts::MssqlFact {
             _ => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
-    pub(crate) fn is_valid_definition(&self) -> bool {
+    fn is_valid_definition(&self) -> bool {
         match self {
             Self::MssqlForeignKey(key) => key.is_valid(),
             Self::MssqlColumn(column) => column.is_valid(),
@@ -46,7 +40,7 @@ impl crate::facts::MssqlFact {
             _ => false,
         }
     }
-    pub(crate) fn redact_definition(&mut self, profile: &crate::Profile) -> Result<()> {
+    fn redact_definition(&mut self, profile: &crate::Profile) -> Result<()> {
         match self {
             Self::MssqlCheckConstraint(constraint) => constraint.definition.redact(profile.grammar()),
             Self::MssqlCachedDefinition(definition) => definition.redact(profile),

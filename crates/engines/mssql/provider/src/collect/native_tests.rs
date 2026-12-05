@@ -172,7 +172,9 @@ async fn verify_trigger_metadata(pool: &Arc<Pool>, snapshot: &culprit_core::Snap
                     .query(&triggers::select_sql(triggers::Selection::AllDml), vec![Parameter::Integer(101)], 101)
                     .await
                     .map_err(crate::read::ReadError::into_error)?;
-                rows.iter().map(triggers::decode).collect::<culprit_core::Result<Vec<_>>>()
+                rows.iter()
+                    .map(culprit_mssql_knowledge::catalog::triggers::MssqlDmlTrigger::decode)
+                    .collect::<culprit_core::Result<Vec<_>>>()
             })
         })
         .await
@@ -394,7 +396,11 @@ async fn verify_object_metadata(pool: &Arc<Pool>) {
         .await
         .map_err(crate::read::ReadError::into_error)
         .unwrap();
-    let objects = rows.iter().map(crate::recorded::decode).collect::<Result<Vec<_>>>().unwrap();
+    let objects = rows
+        .iter()
+        .map(culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject::decode)
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
     let object = objects.iter().find(|object| object.name == "scan_fixture").unwrap();
     assert_eq!(object.native_type, "U");
     assert!(!object.modified_without_offset.ends_with('Z'));

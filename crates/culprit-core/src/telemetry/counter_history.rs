@@ -9,14 +9,12 @@ use culprit_mysql_knowledge::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReadi
 use culprit_mysql_knowledge::innodb_waits::{InnodbWaitInterval, InnodbWaitReading};
 use culprit_mysql_knowledge::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT};
 pub use history::{counter_history_predecessor, counter_history_predecessors};
-pub(in crate::telemetry) use mysql::MYSQL_DIGEST_CAPTURE;
-use mysql::is_mysql_digest_capture;
 pub use mysql::{
     MYSQL_DIGEST_SOURCE, MysqlConnectionRefusalInterval, MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression,
     MysqlOperationalFrame, MysqlStatusReading,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum CounterHistorySource {
     PostgresStatistics,
     MysqlOperational,
@@ -32,9 +30,25 @@ impl CounterHistorySource {
         }
     }
 
+    /// Identify database-wide series even if the capture cannot establish the instance that executed it.
+    fn database_series(source: &CollectionDescription) -> Option<Self> {
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: None | Some(SnapshotCaptureHeader::Acquisition { .. }),
+            scope: None,
+        } = &source.observation
+        else {
+            return None;
+        };
+        (snapshot.dataset == SnapshotDataset::StatementCounters
+            && snapshot.is_valid()
+            && culprit_mysql_knowledge::digest_history::is_capture_origin(&source.target, &source.source))
+        .then_some(Self::MysqlDigests)
+    }
+
     fn same_series(self, current: &CollectionDescription, candidate: &CollectionDescription) -> bool {
         match self {
-            Self::MysqlDigests => is_mysql_digest_capture(candidate),
+            Self::MysqlDigests => Self::database_series(candidate) == Some(self),
             _ => current.partition == candidate.partition && counter_history_source(candidate),
         }
     }
@@ -68,14 +82,14 @@ impl CounterHistorySource {
 
 /// A raw digest read can interrupt an earlier comparison even when it could not identify the server.
 pub fn counter_history_barrier(source: &CollectionDescription) -> bool {
-    is_mysql_digest_capture(source) && !counter_history_source(source)
+    CounterHistorySource::database_series(source).is_some() && !counter_history_source(source)
 }
 
 /// Digest heads share a database series across role or member changes so that the nearest incompatible
 /// capture acts as a boundary. Other families retain their historical scope keys.
 pub fn counter_history_series_key(source: &CollectionDescription, scope_id: &str) -> Result<String> {
-    let key = if is_mysql_digest_capture(source) {
-        serde_json::to_vec(&(CounterHistorySource::MysqlDigests.namespace(), &source.target))
+    let key = if let Some(family) = CounterHistorySource::database_series(source) {
+        serde_json::to_vec(&(family.namespace(), &source.target))
     } else {
         let family = counter_history_namespace(source)
             .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;

@@ -26,7 +26,12 @@ impl SnapshotRecipe for Partitions {
             Self::SOURCE.name.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlPartitionBoundary(Box::new(
-                    partitions::decode_in(row, *maximum_bytes, engine.grammar())?.definition,
+                    culprit_mssql_knowledge::catalog::partitions::Boundary::decode(
+                        row,
+                        *maximum_bytes,
+                        engine.grammar(),
+                    )?
+                    .definition,
                 )),
             )),
         )?))

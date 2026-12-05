@@ -13,6 +13,7 @@ pub mod sqlite;
 mod synthesis;
 pub mod yugabyte;
 
+use crate::telemetry::{MssqlDefinitionFact, MssqlFocusFact};
 use clickhouse::CaptureEnvelope;
 pub use clickhouse::ClickhouseFact;
 pub(crate) use clickhouse::{
@@ -20,6 +21,7 @@ pub(crate) use clickhouse::{
 };
 use culprit_protocol::CollectionStop;
 pub use mssql::MssqlFact;
+use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact};
 pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
 pub use postgres::PostgresFact;

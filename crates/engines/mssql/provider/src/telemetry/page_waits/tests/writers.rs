@@ -4,7 +4,7 @@ use crate::activity::page_targets::writers::{test_focus, test_replies};
 async fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::MssqlFact::page_wait_writers_selection(Box::new(test_focus().await)),
+        selection: culprit_core::facts::mssql::page_wait_writers_selection(Box::new(test_focus().await)),
         budget: CollectionBudget::default(),
     }
 }

@@ -453,7 +453,7 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
     let activity = focus.participant.parent.capture_ref();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+        selection: culprit_core::facts::mssql::page_wait_tasks_selection(
             activity.clone(),
             Box::new(NativeReadContext {
                 target: focus.participant.target.clone(),

@@ -74,6 +74,7 @@ fn templates() -> String {
         include_str!("../../../../culprit-core/src/telemetry/settings/context.rs"),
         include_str!("../../../../culprit-core/src/telemetry/settings/mysql.rs"),
         include_str!("native/settings.rs"),
+        include_str!("../../knowledge/src/settings.rs"),
         include_str!("native/operational.rs"),
         include_str!("../../knowledge/src/operations.rs"),
         include_str!("native/scheduled_events.rs"),

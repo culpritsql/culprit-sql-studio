@@ -28,7 +28,7 @@ fn target() -> SharedResourceIdentity {
 fn request(total: u32) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: target() },
-        selection: culprit_core::facts::MssqlFact::resource_pool_settings_selection(),
+        selection: culprit_core::facts::mssql::resource_pool_settings_selection(),
         budget: CollectionBudget { max_queries: total, ..Default::default() },
     }
 }

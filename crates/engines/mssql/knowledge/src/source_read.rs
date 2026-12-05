@@ -108,6 +108,14 @@ impl MssqlQuestion {
     pub fn history_reuse(self) -> Option<(String, [String; 2])> {
         (self == Self::CurrentExecutionProfile).then(crate::incident_history::reused_execution_profile)
     }
+
+    /// A transient read may also capture the same inputs as its retained sibling.
+    pub fn admit_before(self) -> Option<Self> {
+        match self {
+            Self::CurrentExecutionProfile => Some(Self::RelationalInputContext),
+            _ => None,
+        }
+    }
 }
 
 /// Shared worker resources have no database updateability role. Their exact native member/process must
@@ -198,5 +206,15 @@ mod tests {
         assert!(matches!(components.dataset, QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents)));
         assert!(!components.needs_live_episode);
         assert!(!MssqlQuestion::HyperscaleLogComponents.requires_native_row());
+    }
+
+    #[test]
+    fn only_the_current_profile_has_precedence_over_the_retained_input_read() {
+        for &question in MssqlQuestion::ALL {
+            assert_eq!(
+                question.admit_before(),
+                (question == MssqlQuestion::CurrentExecutionProfile).then_some(MssqlQuestion::RelationalInputContext)
+            );
+        }
     }
 }
