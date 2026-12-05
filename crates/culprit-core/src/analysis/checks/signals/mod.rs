@@ -49,7 +49,7 @@ pub use untrusted_constraint::*;
 pub(crate) use culprit_check_kit::workload_finding::{share_words, workload_at_least, workload_ran_phrase};
 
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::{Kit, Legacy};
+    use super::BuiltinCheck::Kit;
     [
         Kit(&crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck),
         Kit(&crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck),
@@ -70,7 +70,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&MissingHistogramCheck),
         Kit(&HotUpdatesCheck),
         Kit(&TableBloatCheck),
-        Legacy(&LargeRowsCheck),
+        Kit(&LargeRowsCheck),
         Kit(&SlowStorageCheck),
         Kit(&ConnectionChurnCheck),
         Kit(&ReplicaLagCheck),
@@ -206,24 +206,6 @@ pub(crate) fn window_at_least(
         .is_some_and(|workload| workload_at_least(workload, &snapshot.server, profile, q, total, per_day))
 }
 
-/// [`window_at_least`] for the runs of several statements together, each at the pace it ran
-/// ([`culprit_core::Workload::rate_per_day_of`]): a burst on its own total.
-pub(crate) fn runs_at_least(
-    snapshot: &Snapshot,
-    profile: &crate::Profile,
-    queries: &[&QueryStat],
-    per_day: f64,
-) -> bool {
-    let Some(w) = snapshot.workload.as_ref() else { return false };
-    if window_start_unknown(snapshot, profile) || w.window_unknown() {
-        return false;
-    }
-    let runs: f64 = queries.iter().map(|q| q.executions).sum();
-    let rate: Option<f64> = queries.iter().map(|q| w.rate_per_day_of(q, q.executions)).sum();
-    rate.is_some_and(|r| r >= per_day)
-        || (w.measurement_hours().is_some_and(|hours| hours > 0.0 && hours <= 24.0) && runs >= per_day)
-}
-
 /// The grade of a count kept since the server started (or its statistics were reset), the one way every check here
 /// grades one: such a count keeps no time for each event, so a burst months ago reads the same as one this morning.
 /// It escalates only on a daily rate measured over an hour or more of counters ([`counter_rate_per_day`]) reaching
@@ -241,8 +223,3 @@ pub(crate) fn index_label(i: &IndexStat) -> String {
 
 /// The metric `lock-escalations` (and `hot-rows`) report escalations under; the digest reads it back.
 pub(crate) const ESCALATIONS_METRIC: &str = crate::key!("check.lock_escalations.metric.escalations");
-
-/// The share of a table's row versions that are dead (not yet vacuumed), when the engine counts them.
-pub(crate) fn dead_share(t: &TableStat) -> Option<f64> {
-    culprit_postgres_knowledge::table_bloat::dead_share(t.dead_rows, t.rows)
-}

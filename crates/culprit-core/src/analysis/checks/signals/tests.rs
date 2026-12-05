@@ -1074,19 +1074,9 @@ fn large_rows_snapshot(engine: crate::EngineId) -> Snapshot {
 
 fn large_rows_of(s: &Snapshot) -> Option<Finding> {
     let name = if s.server.engine == crate::engine_ids::POSTGRES { "public.events" } else { "shop.support_tickets" };
-    {
-        let snapshot: &crate::SnapshotDraft = s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LargeRowsCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
-    .into_iter()
-    .find(|f| f.id.as_str() == format!("large-rows:{name}"))
+    crate::analysis::checks::test_kit_run(&LargeRowsCheck, s)
+        .into_iter()
+        .find(|f| f.id.as_str() == format!("large-rows:{name}"))
 }
 
 /// A statement loading one whole support ticket by id, `runs` times over a 24-hour window, 280 pages a run.
@@ -1130,57 +1120,15 @@ fn large_rows_stay_quiet_for_small_tables_small_rows_or_rows_kept_in_row() {
     // A small table: 110 MB.
     let t = s.tables.iter_mut().find(|t| t.name == "support_tickets").unwrap();
     (t.rows, t.in_row_bytes, t.lob_bytes) = (Some(1_000.0), Some(10.0 * MB), Some(100.0 * MB));
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LargeRowsCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&LargeRowsCheck, &s).is_empty());
     // Large rows kept in the rows' own pages: wide, but not large values.
     let t = s.tables.iter_mut().find(|t| t.name == "support_tickets").unwrap();
     (t.rows, t.in_row_bytes, t.lob_bytes) = (Some(10_000.0), Some(300.0 * MB), Some(100.0 * MB));
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LargeRowsCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&LargeRowsCheck, &s).is_empty());
     // An engine that doesn't split its pages says nothing.
     let t = s.tables.iter_mut().find(|t| t.name == "support_tickets").unwrap();
     (t.in_row_bytes, t.lob_bytes) = (None, None);
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LargeRowsCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&LargeRowsCheck, &s).is_empty());
 }
 
 #[test]
@@ -1312,21 +1260,7 @@ fn large_rows_on_postgres_count_toast() {
     // MySQL doesn't report the split.
     let mut m = snapshot_with(crate::engine_ids::MYSQL);
     m.tables.iter_mut().for_each(|t| (t.rows, t.data_bytes) = (Some(9_728.0), Some(2_931.0 * MB)));
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &m;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LargeRowsCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&LargeRowsCheck, &m).is_empty());
 }
 
 #[test]
@@ -1465,17 +1399,7 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
         generated: false,
         ordinal: 77,
     });
-    let out = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LargeRowsCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let out = crate::analysis::checks::test_kit_run(&LargeRowsCheck, &s);
     let f = out
         .iter()
         .find(|f| f.id.as_str() == format!("large-rows:json-column:{schema}.{table}.raw_event"))

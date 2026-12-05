@@ -127,6 +127,10 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Optimizer diagnoses supplied by the owner of the prepared scan.
     /// Owner diagnoses whose witnesses borrow from the prepared scan and its admitted base.
+    fn large_value_advice(&self) -> Option<&'static culprit_check_kit::table_advice::NativeTableAdvice> {
+        None
+    }
+
     fn prepared_owner_checks<'a>(
         &self,
         _source: crate::ResolvedSnapshot<'a>,

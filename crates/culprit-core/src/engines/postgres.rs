@@ -72,6 +72,10 @@ impl NativeEngineSpec for Postgres {
         }
     }
 
+    fn large_value_advice(&self) -> Option<&'static culprit_check_kit::table_advice::NativeTableAdvice> {
+        Some(&culprit_postgres_knowledge::json_columns::ADVICE)
+    }
+
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,

@@ -263,3 +263,20 @@ pub fn total_wait(ms: f64) -> String {
     let (minutes, rest) = ((seconds / 60.0).floor(), seconds % 60.0);
     if rest == 0.0 { format!("{minutes:.0} min") } else { format!("{minutes:.0} min {rest:.0} s") }
 }
+
+pub fn runs_of_all<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+) -> String {
+    let runs: f64 = queries.iter().map(|q| q.executions).sum();
+    match (queries, workload) {
+        ([q], _) => runs_of(workload, q),
+        (_, Some(w))
+            if w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS)
+                && queries.iter().any(|q| w.runs_per_day_of(q).is_none()) =>
+        {
+            times_in(runs, w.window_phrase())
+        }
+        _ => runs_phrase(workload, runs),
+    }
+}

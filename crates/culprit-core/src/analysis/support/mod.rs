@@ -652,7 +652,7 @@ pub fn since_phrase_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> Stri
 /// implementation for prose, metrics (`format::days`) and the app's `format.ts`.
 pub use crate::format::days_counted;
 
-use culprit_check_kit::workload_finding::{about_a_day, times, times_in};
+use culprit_check_kit::workload_finding::{about_a_day, times};
 
 pub fn runs_phrase(snapshot: &Snapshot, executions: f64) -> String {
     culprit_check_kit::workload_finding::runs_phrase(snapshot.workload.as_ref(), executions)
@@ -691,17 +691,7 @@ pub fn runs_of(snapshot: &Snapshot, q: &QueryStat) -> String {
 /// How often statements ran together, said whole: [`runs_of`] for one; for several a rate a day only where every one
 /// of them ran that way ([`culprit_core::Workload::runs_per_day_of`]), otherwise what was counted and over how long.
 pub fn runs_of_all(snapshot: &Snapshot, queries: &[&QueryStat]) -> String {
-    let runs: f64 = queries.iter().map(|q| q.executions).sum();
-    match (queries, snapshot.workload.as_ref()) {
-        ([q], _) => runs_of(snapshot, q),
-        (_, Some(w))
-            if w.measurement_hours().is_some_and(|hours| hours >= crate::PER_DAY_MIN_HOURS)
-                && queries.iter().any(|q| w.runs_per_day_of(q).is_none()) =>
-        {
-            times_in(runs, w.window_phrase())
-        }
-        _ => runs_phrase(snapshot, runs),
-    }
+    culprit_check_kit::workload_finding::runs_of_all(snapshot.workload.as_ref(), queries)
 }
 
 /// Whether statement `q`'s runs came in bursts ([`culprit_core::Cadence::Burst`]): said by when they came, graded on

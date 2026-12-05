@@ -176,6 +176,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::signals::operational_errors::bind(source, scan.base())),
         Box::new(checks::signals::connection_churn::bind(source, scan.base())),
         Box::new(checks::signals::slow_storage::bind()),
+        Box::new(checks::signals::large_rows::bind(source, scan.base())),
         Box::new(checks::signals::lock_time::bind(source, scan.base())),
         Box::new(checks::signals::failing_query::bind(source, scan.base())),
         Box::new(checks::signals::planning_time::bind(source, scan.base())),
