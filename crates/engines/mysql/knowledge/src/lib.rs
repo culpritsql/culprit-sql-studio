@@ -9,6 +9,7 @@ mod bindings;
 
 pub mod activity;
 pub mod admission_history;
+pub mod auto_increment;
 pub mod catalog;
 pub mod checks;
 pub mod connection_limit_words;

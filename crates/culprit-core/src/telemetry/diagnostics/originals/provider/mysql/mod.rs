@@ -73,7 +73,7 @@ fn allocation_capacity(
             && value.nature == CounterNature::Gauge
             && value.unit == CounterUnit::Count
     })?;
-    let sequence = crate::catalog_projection::mysql_sequence_capacity(
+    let sequence = culprit_mysql_knowledge::auto_increment::capacity(
         name.clone(),
         properties.get("table_name").cloned(),
         properties.get("column_type")?,
@@ -85,18 +85,6 @@ fn allocation_capacity(
         column: sequence.name,
         remaining_steps: std::num::NonZeroU16::new(steps),
     })
-}
-
-pub(super) fn auto_increment_capacity_title(name: &str, remaining_steps: Option<std::num::NonZeroU16>) -> String {
-    match remaining_steps {
-        None => crate::t!("incident.native.auto.boundary", name = name),
-        Some(steps) => crate::t!(
-            "incident.native.auto.near_boundary",
-            name = name,
-            n = steps.get(),
-            count = crate::format::digits(steps.to_string())
-        ),
-    }
 }
 
 pub(super) fn observes_healthy_operational(
