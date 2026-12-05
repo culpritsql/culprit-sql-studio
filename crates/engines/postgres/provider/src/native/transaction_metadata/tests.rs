@@ -1,5 +1,11 @@
-use super::*;
+use crate::read::{QueryRead, Row};
+use culprit_core::Result;
+use culprit_postgres_knowledge::retention::{CleanupHorizon, RetentionCoverage, read as cleanup};
+
 use crate::progress::test_support::{self as fixture, Reader};
+async fn read_retainers(io: &mut Reader, version: u32, standby: bool, limit: usize) -> Result<cleanup::Retainers> {
+    cleanup::acquire_retainers(version, standby, limit, |sql, cap| async move { io.query(&sql, cap).await }).await
+}
 fn coverage(standby: bool) -> Row {
     let value = serde_json::to_string(&cleanup::coverage(standby)).unwrap();
     fixture::row(&[("native_source", Some(RetentionCoverage::SOURCE)), ("native_values", Some(&value))])

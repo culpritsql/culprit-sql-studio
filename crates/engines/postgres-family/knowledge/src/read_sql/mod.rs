@@ -9,7 +9,7 @@ pub(crate) fn bounded_rows(limit: u32) -> u32 {
     limit.min(culprit_model::limits::MAX_CAPTURE_ROWS)
 }
 
-pub(crate) fn iso_micros(expression: &str) -> String {
+pub fn iso_micros(expression: &str) -> String {
     format!("pg_catalog.to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
 }
 

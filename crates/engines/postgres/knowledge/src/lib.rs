@@ -16,6 +16,7 @@ pub mod multixact;
 pub mod native_failures;
 pub mod replication;
 pub mod request_work;
+pub mod retention;
 pub mod secondary_recovery;
 pub mod stale_statistics;
 pub mod timescale;

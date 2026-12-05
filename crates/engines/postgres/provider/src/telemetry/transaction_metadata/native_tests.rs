@@ -33,7 +33,7 @@ struct Observed {
     context: NativeReadContext,
     full: native_activity::transaction_metadata::Reading,
     partial: native_activity::transaction_metadata::Reading,
-    retainers: native::transaction_metadata::Retainers,
+    retainers: culprit_postgres_knowledge::retention::read::Retainers,
 }
 struct Captured {
     observed: Box<Observed>,
@@ -74,11 +74,12 @@ async fn observe_phase(
         1,
     ))
     .await?;
-    let retainers = Box::pin(native::transaction_metadata::read_retainers(
-        &mut held,
+    let session = &mut held;
+    let retainers = Box::pin(culprit_postgres_knowledge::retention::read::acquire_retainers(
         before.version,
         before.standby,
         MAX_TRANSACTION_METADATA_RETAINERS,
+        |sql, limit| async move { session.query(&sql, limit).await },
     ))
     .await?;
     let completed = Box::pin(local_context::complete(

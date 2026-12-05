@@ -178,14 +178,7 @@ pub struct SpacePart {
 pub use culprit_model::measurement::CounterReading;
 pub use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct FreezeAge {
-    pub subject: String,
-    pub age: f64,
-    pub freeze_max_age: Option<f64>,
-}
+pub use culprit_postgres_knowledge::maintenance::FreezeAge;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]

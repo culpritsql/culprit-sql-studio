@@ -1,7 +1,9 @@
-use super::*;
-use crate::read::NativeRead;
+use crate::read::{NativeRead, QueryRead, Row};
 use culprit_core::ErrorCode;
 use culprit_core::engine_ids;
+use culprit_core::{MeasurementScope, Result, TransactionActivity, telemetry::*};
+use culprit_postgres_knowledge::retention::read::*;
+use serde_json::Value;
 
 fn row(source: &str, values: Value) -> Row {
     Row::from_fields([
@@ -51,6 +53,10 @@ impl NativeRead for Reader {
     }
 }
 
+async fn bounded(reader: &mut Reader, kind: Kind, version: u32, limit: usize) -> Result<Reading> {
+    acquire(kind, version, limit, |sql, cap| async move { reader.query(&sql, cap).await }).await
+}
+
 #[test]
 fn mixed_native_slot_horizons_and_absent_data_horizon_are_distinct() {
     let mixed = decode(&row("pg_replication_slots", slot("mixed"))).unwrap();
@@ -65,6 +71,17 @@ fn mixed_native_slot_horizons_and_absent_data_horizon_are_distinct() {
     let catalog = decode(&row("pg_replication_slots", catalog)).unwrap();
     assert_eq!(catalog.transactions_behind(CleanupHorizon::Data), None);
     assert!(catalog.display(CleanupHorizon::Catalog).catalog_only);
+}
+
+#[test]
+fn decoded_holder_round_trips_with_the_original_native_key() {
+    let holder = decode(&row("pg_replication_slots", slot("fixture-slot"))).unwrap();
+    let payload = serde_json::to_vec(&holder).unwrap();
+    let retained: culprit_postgres_knowledge::retention::RetentionObservation =
+        serde_json::from_slice(&payload).unwrap();
+    assert!(retained.is_valid());
+    assert_eq!(retained.key().unwrap(), "2a1ff2d1c27922b8a028ff2b83bd2d2cf78a92806c874371794d5c2476a7bab3");
+    assert_eq!(retained, holder);
 }
 #[test]
 fn backend_transaction_and_previous_statement_have_independent_exact_lifecycles() {
@@ -103,13 +120,13 @@ fn missing_generations_stay_unresolved_instead_of_matching_another_session() {
 async fn bounded_overflow_preserves_a_partial_prefix_and_duplicate_rows_fail() {
     let mut reader =
         Reader::new(Ok(vec![row("pg_replication_slots", slot("a")), row("pg_replication_slots", slot("b"))]));
-    let reading = read(&mut reader, Kind::Slot, 180_000, 1).await.unwrap();
+    let reading = bounded(&mut reader, Kind::Slot, 180_000, 1).await.unwrap();
     assert!(reading.truncated);
     assert_eq!(reading.holders.len(), 1);
     assert_eq!(reader.calls, 1);
     let duplicate = row("pg_replication_slots", slot("a"));
     let mut reader = Reader::new(Ok(vec![duplicate.clone(), duplicate]));
-    assert!(read(&mut reader, Kind::Slot, 180_000, 10).await.is_err());
+    assert!(bounded(&mut reader, Kind::Slot, 180_000, 10).await.is_err());
 }
 #[tokio::test]
 async fn permissions_errors_and_cancellation_remain_owned_by_the_read_session() {
@@ -117,13 +134,13 @@ async fn permissions_errors_and_cancellation_remain_owned_by_the_read_session() 
         ErrorCode::PermissionDenied,
         culprit_core::t!("collection.invalid_source"),
     )));
-    assert_eq!(read(&mut reader, Kind::Slot, 180_000, 10).await.err().unwrap().code, ErrorCode::PermissionDenied);
+    assert_eq!(bounded(&mut reader, Kind::Slot, 180_000, 10).await.err().unwrap().code, ErrorCode::PermissionDenied);
     assert_eq!(reader.calls, 1);
     assert!(!reader.closed);
     let mut reader = Reader::new(Ok(vec![]));
     reader.pending = true;
     assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(1), read(&mut reader, Kind::Session, 180_000, 10))
+        tokio::time::timeout(std::time::Duration::from_millis(1), bounded(&mut reader, Kind::Session, 180_000, 10))
             .await
             .is_err()
     );

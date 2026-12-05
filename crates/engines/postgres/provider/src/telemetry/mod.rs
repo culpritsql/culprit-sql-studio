@@ -88,7 +88,7 @@ impl Recipe {
             Self::Indexes => vec!["pg_index".into()],
             Self::Replication => native::replication::sources(meta.standby),
             Self::Sequences => vec!["pg_sequences".into()],
-            Self::Cleanup => native::cleanup::sources(),
+            Self::Cleanup => culprit_postgres_knowledge::retention::read::sources(),
             Self::Catalog(kind) => vec![kind.source().into()],
         }
     }
@@ -131,7 +131,9 @@ impl Recipe {
             )
             .sql()),
             Self::Sequences => Ok(native::sequences::query(Some(limit))),
-            Self::Cleanup => native::cleanup::capture_query(meta.version, meta.standby, limit),
+            Self::Cleanup => {
+                culprit_postgres_knowledge::retention::read::capture_query(meta.version, meta.standby, limit)
+            }
             Self::Replication => native::replication::query(
                 meta.version,
                 meta.standby,
@@ -215,7 +217,7 @@ impl Recipe {
             }
             Self::Cleanup => {
                 if native::text(row, "native_source")? == RetentionCoverage::SOURCE {
-                    let coverage = native::cleanup::decode_coverage(row, meta.standby)?;
+                    let coverage = culprit_postgres_knowledge::retention::read::decode_coverage(row, meta.standby)?;
                     let source = RetentionCoverage::SOURCE.to_owned();
                     return Ok((
                         source.clone(),
@@ -226,7 +228,7 @@ impl Recipe {
                         )),
                     ));
                 }
-                let holder = native::cleanup::decode(row)?;
+                let holder = culprit_postgres_knowledge::retention::read::decode(row)?;
                 let source = holder.source.clone();
                 Ok((
                     source.clone(),
@@ -566,8 +568,8 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
                 _ => (),
             }
         }
-        let complete_scope =
-            !matches!(self.recipe, Recipe::Cleanup) || native::cleanup::scope_complete(&source, meta.standby);
+        let complete_scope = !matches!(self.recipe, Recipe::Cleanup)
+            || culprit_postgres_knowledge::retention::read::scope_complete(&source, meta.standby);
         Ok(SnapshotRecord { source, record, complete_scope })
     }
     async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
@@ -644,7 +646,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
                         };
                     }
                     let recovery_scope = !matches!(self.recipe, Recipe::Cleanup)
-                        || native::cleanup::scope_complete(&source, before.standby);
+                        || culprit_postgres_knowledge::retention::read::scope_complete(&source, before.standby);
                     SnapshotScope::Available {
                         source,
                         complete: complete_scope && recovery_scope,

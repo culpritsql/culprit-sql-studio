@@ -84,6 +84,8 @@ fn template_fingerprint() -> String {
         include_str!("../../../postgres-family/knowledge/src/read_sql/statements.rs"),
         include_str!("../../../postgres-family/knowledge/src/statements.rs"),
         include_str!("../../knowledge/src/statements.rs"),
+        include_str!("../../knowledge/src/retention.rs"),
+        include_str!("../../knowledge/src/retention/read.rs"),
         include_str!("../../../../culprit-pgwire/src/rows.rs"),
         include_str!("../../../postgres-family/knowledge/src/read_sql/settings.rs"),
         include_str!("../../knowledge/src/settings.rs"),

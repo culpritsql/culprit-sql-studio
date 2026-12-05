@@ -287,8 +287,8 @@ async fn cleanup_holders(
     probe: &Probe,
     coverage: &mut Coverage,
 ) -> culprit_core::telemetry::RetentionSnapshot {
-    use crate::native::cleanup::{self, Kind};
     use culprit_core::{SourceState, telemetry::*};
+    use culprit_postgres_knowledge::retention::read::{self as cleanup, Kind};
     let mut holders = vec![];
     let mut native_sources = vec![];
     for (kind, source) in [
@@ -305,7 +305,11 @@ async fn cleanup_holders(
         } else if remaining == 0 {
             Err(CollectionStop::RowLimit.error())
         } else {
-            cleanup::read(client, kind, probe.version_num, remaining).await
+            let session = &mut *client;
+            cleanup::acquire(kind, probe.version_num, remaining, |sql, limit| async move {
+                session.query(&sql, limit).await
+            })
+            .await
         };
         let state = if let Some(reading) = coverage.read(source, result) {
             let state = cleanup_coverage(coverage, source, kind.source(), probe.standby, &reading);
@@ -324,10 +328,10 @@ fn cleanup_coverage(
     source: &culprit_core::Source,
     native_source: &str,
     standby: bool,
-    reading: &crate::native::cleanup::Reading,
+    reading: &culprit_postgres_knowledge::retention::read::Reading,
 ) -> culprit_core::SourceState {
     use culprit_core::{SourceState, telemetry::CollectionStop};
-    let scope_complete = crate::native::cleanup::scope_complete(native_source, standby);
+    let scope_complete = culprit_postgres_knowledge::retention::read::scope_complete(native_source, standby);
     coverage.completed(source, reading.holders.len());
     if reading.truncated {
         coverage.partial(source, CollectionStop::RowLimit.error().message_source());
@@ -645,8 +649,8 @@ mod tests {
                 ),
             ),
         ]);
-        let reading = crate::native::cleanup::Reading {
-            holders: vec![crate::native::cleanup::decode(&row).unwrap()],
+        let reading = culprit_postgres_knowledge::retention::read::Reading {
+            holders: vec![culprit_postgres_knowledge::retention::read::decode(&row).unwrap()],
             truncated: false,
         };
         let mut coverage = Coverage::default();
