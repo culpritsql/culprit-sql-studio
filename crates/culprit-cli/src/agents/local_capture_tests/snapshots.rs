@@ -641,9 +641,9 @@ fn assert_public_agent_metrics(rows: &[serde_json::Value]) {
 
 #[derive(Clone, Copy, Debug)]
 enum JobsAuthorityChange {
-    RevokedBeforeVerification,
-    RouteChangedBeforeVerification,
-    RevokedAfterVerification,
+    RevokeBeforeReading,
+    ChangeRouteBeforeReading,
+    RevokeAfterVerification,
 }
 
 struct ChangingJobsAuthority {
@@ -666,16 +666,16 @@ impl LocalCaptureReader for ChangingJobsAuthority {
         Box::pin(async move {
             let revoke = || self.workspace.set_agent_access("local-evidence", AgentAccess::Off);
             match self.change {
-                JobsAuthorityChange::RevokedBeforeVerification => {
+                JobsAuthorityChange::RevokeBeforeReading => {
                     revoke()?;
                 }
-                JobsAuthorityChange::RouteChangedBeforeVerification => {
+                JobsAuthorityChange::ChangeRouteBeforeReading => {
                     self.workspace.set_environment("local-evidence", culprit_core::Environment::Production)?;
                 }
-                JobsAuthorityChange::RevokedAfterVerification => {}
+                JobsAuthorityChange::RevokeAfterVerification => {}
             }
             let result = self.reader.analyze_authorized(request).await;
-            if matches!(self.change, JobsAuthorityChange::RevokedAfterVerification) {
+            if matches!(self.change, JobsAuthorityChange::RevokeAfterVerification) {
                 assert!(result.is_ok(), "{:?}", result.as_ref().err());
                 self.verified_reads.fetch_add(1, Ordering::SeqCst);
                 revoke()?;
@@ -693,9 +693,9 @@ async fn jobs_refuses_changed_saved_authority_before_the_body_and_rechecks_after
     use culprit_core::evidence::test_support::{MysqlEventsCase, mysql_events_evidence};
 
     for change in [
-        JobsAuthorityChange::RevokedBeforeVerification,
-        JobsAuthorityChange::RouteChangedBeforeVerification,
-        JobsAuthorityChange::RevokedAfterVerification,
+        JobsAuthorityChange::RevokeBeforeReading,
+        JobsAuthorityChange::ChangeRouteBeforeReading,
+        JobsAuthorityChange::RevokeAfterVerification,
     ] {
         let (source, rows) = mysql_events_evidence(MysqlEventsCase::Enabled);
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
@@ -705,7 +705,7 @@ async fn jobs_refuses_changed_saved_authority_before_the_body_and_rechecks_after
         let (server, workspace) = server_and_workspace(&fixture, calls.clone(), roster.clone());
         let id = &fixture.manifest.capture.observation_id;
         assert!(!analyze(&server, id, LocalCaptureAnalysisKind::Jobs).await.0);
-        let after = matches!(change, JobsAuthorityChange::RevokedAfterVerification);
+        let after = matches!(change, JobsAuthorityChange::RevokeAfterVerification);
         if !after {
             let body =
                 fixture.manifest.files.iter().find(|file| file.stream == TelemetryStream::OperationalSamples).unwrap();

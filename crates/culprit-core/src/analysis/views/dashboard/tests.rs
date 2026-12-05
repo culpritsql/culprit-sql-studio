@@ -319,15 +319,7 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
     excluded.id = "excluded".into();
     let plan = excluded.plan.as_mut().unwrap();
     *plan = crate::analysis::plan_fixture::for_owner(plan, culprit_core::engine_ids::POSTGRES);
-    *queries = vec![admitted.clone(), excluded.clone()];
-    s.sources.retain(|s| s.source != culprit_core::source_id::INDEXES);
-    s.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::INDEXES)
-            .expect("a valid source identifier"),
-        state: culprit_core::SourceState::Unavailable,
-        reason: Some(culprit_core::LocalizedText::raw("Catalog unavailable")),
-    });
-    *queries = vec![admitted.clone(), excluded.clone()];
+    *queries = vec![admitted, excluded];
     s.sources.retain(|s| s.source != crate::source_id::INDEXES);
     s.sources.push(crate::SourceOutcome {
         source: crate::coverage::SourceId::parse(crate::source_id::INDEXES).expect("a valid source identifier"),
