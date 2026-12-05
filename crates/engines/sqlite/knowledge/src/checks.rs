@@ -294,3 +294,9 @@ pub fn logged_error_words(error: &LoggedError<'_>) -> Words {
         ..Words::default()
     }
 }
+
+pub const CLEANUP_CHECK_WORDS: culprit_check_kit::maintenance::CleanupWords =
+    culprit_check_kit::maintenance::CleanupWords {
+        title: |_, open| culprit_model::t!("check.held_cleanup.title.sqlite", open = open),
+        summary: || culprit_model::t!("check.held_cleanup.summary.sqlite"),
+    };

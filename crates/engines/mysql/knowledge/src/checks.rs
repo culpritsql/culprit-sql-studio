@@ -1172,3 +1172,9 @@ pub fn word_missing_histogram(engine: &str, guessed: GuessedFilter<'_>) -> Resul
 pub fn stopped_replica_advice() -> String {
     t!("check.replica_lag.fix.stopped_mysql")
 }
+
+pub const CLEANUP_CHECK_WORDS: culprit_check_kit::maintenance::CleanupWords =
+    culprit_check_kit::maintenance::CleanupWords {
+        title: |session, open| culprit_model::t!("check.held_cleanup.title.mysql", session = session, open = open),
+        summary: || culprit_model::t!("check.held_cleanup.summary.mysql"),
+    };

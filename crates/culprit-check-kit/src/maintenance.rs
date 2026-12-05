@@ -22,3 +22,22 @@ pub fn cleanup_holder_phrase(h: &OpenTransaction) -> String {
 pub fn cleanup_holders_phrase(holders: &[OpenTransaction]) -> String {
     format::list(&holders.iter().map(cleanup_holder_phrase).collect::<Vec<_>>())
 }
+
+/// Evidence of a selected holder and its independently measured cleanup horizon.
+#[derive(Clone, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct RetainedCleanup {
+    pub holder: OpenTransaction,
+    pub key: String,
+    pub horizon: culprit_model::resources::CleanupHorizon,
+    pub complete: bool,
+    pub tied: u32,
+    pub program: Option<String>,
+}
+
+/// Owner terminology for a cleanup mechanism whose normalized transaction needs native explanation.
+#[derive(Clone, Copy)]
+pub struct CleanupWords {
+    pub title: fn(&str, &str) -> String,
+    pub summary: fn() -> String,
+}

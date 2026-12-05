@@ -12,23 +12,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
-/// Transaction distance that warrants attention for a replication slot retaining VACUUM cleanup.
-pub const CLEANUP_SLOT_ATTENTION_XIDS: u64 = 1_000_000;
-
 pub const MAX_RETENTION_HOLDERS: usize = 4096;
 pub const MAX_TRANSACTION_METADATA_RETAINERS: usize = 32;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum CleanupHorizon {
-    Data,
-    /// Non-shared catalogs of the selected database.
-    Catalog,
-    /// Catalogs shared across databases; database-filtered session views cannot establish this boundary.
-    SharedCatalog,
-}
+pub use culprit_model::resources::{CLEANUP_SLOT_ATTENTION_XIDS, CleanupHorizon};
 
 /// A native horizon and its transaction distance, not a count of rows or bytes it prevents reclaiming.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -290,3 +277,38 @@ pub fn oldest_retention_holders<'a>(
 }
 
 pub mod read;
+
+/// The holders eligible to be diagnosed, tied to the native horizon and original row key.
+pub fn diagnosis_holders(read: &RetentionSnapshot) -> Vec<culprit_check_kit::maintenance::RetainedCleanup> {
+    use culprit_check_kit::maintenance::RetainedCleanup;
+    let mut result = Vec::new();
+    for horizon in [CleanupHorizon::Data, CleanupHorizon::Catalog] {
+        let complete = read.is_horizon_complete(horizon);
+        let oldest = read.oldest_observed(horizon);
+        let tied = oldest.len() as u32;
+        for row in oldest {
+            if row.holder != CleanupHolder::ReplicationSlot && row.age_seconds.is_none() {
+                continue;
+            }
+            if horizon == CleanupHorizon::Catalog
+                && row.transactions_behind(CleanupHorizon::Data) == row.transactions_behind(CleanupHorizon::Catalog)
+            {
+                continue;
+            }
+            let Ok(key) = row.key() else { continue };
+            result.push(RetainedCleanup {
+                holder: row.display(horizon),
+                key,
+                horizon,
+                complete,
+                tied,
+                program: row
+                    .client
+                    .as_ref()
+                    .and_then(|client| client.application.as_deref().or(client.user.as_deref()))
+                    .map(str::to_owned),
+            });
+        }
+    }
+    result
+}

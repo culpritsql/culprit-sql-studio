@@ -52,6 +52,19 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn cleanup_check_evidence(
+        &self,
+        source: crate::ResolvedSnapshot<'_>,
+    ) -> crate::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
+        let snapshot = source.wire();
+        let Some(retention) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.retention.as_ref()) else {
+            return Ok(Vec::new());
+        };
+        culprit_model::OwnerVisitor::walk(retention, &mut |id| id == &source.engine().id())
+            .map_err(|_| crate::EngineRefusal::InvalidSource)?;
+        Ok(culprit_postgres_knowledge::retention::diagnosis_holders(retention))
+    }
+
     fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
         culprit_checks::replica_lag::NativeAdvice {
             inspect_slot: Some(culprit_postgres_family_knowledge::replica_view::slot_inspection_sql),

@@ -141,17 +141,11 @@ fn analyze_with_native_signals(
     let snapshot = source.wire();
     let engine = source.engine();
     let origin = scan_origin(source, scan.base());
-    let retention = snapshot
-        .pressure
-        .as_ref()
-        .and_then(|pressure| pressure.native.retention.clone())
-        .map(|value| ScanEvidence::new(origin.clone(), value));
     let workers = pressure::worker_pressure::bind(source)?;
     let native = crate::native_spec(engine).bind_scan_checks(snapshot)?;
     let retries = yugabyte::internal_retries::bind(source)?;
     let snapshot_evidence = ScanEvidence::new(origin, snapshot);
-    let signals: &[&dyn Check] =
-        &[&pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() }, &workers, &retries];
+    let signals: &[&dyn Check] = &[&workers, &retries];
     let checks = signals
         .iter()
         .copied()
@@ -180,6 +174,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
         Box::new(checks::queries::temp_spill::bind(source, scan)),
         Box::new(checks::pressure::network_wait::bind(source, scan)),
+        Box::new(checks::pressure::held_cleanup::bind(source, scan.base())?),
         Box::new(checks::signals::operational_errors::bind(source, scan.base())),
         Box::new(checks::signals::connection_churn::bind(source, scan.base())),
         Box::new(checks::signals::planning_time::bind(source, scan.base())),

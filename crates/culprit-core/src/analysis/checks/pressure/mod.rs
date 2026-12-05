@@ -47,7 +47,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&CompilationPolicyCheck),
         Kit(&SyncStatsRefreshCheck),
         Kit(&WorkerPressureCheck),
-        Legacy(&HeldCleanupCheck),
+        Kit(&HeldCleanupCheck),
         Kit(&NetworkWaitCheck),
         Kit(&TierLimitCheck),
         Kit(&CheckpointPressureCheck),

@@ -121,6 +121,10 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeEngineSpec for Mysql {
+    fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
+        Some(culprit_mysql_knowledge::checks::CLEANUP_CHECK_WORDS)
+    }
+
     fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
         culprit_checks::replica_lag::NativeAdvice {
             stopped: Some(culprit_mysql_knowledge::checks::stopped_replica_advice),
