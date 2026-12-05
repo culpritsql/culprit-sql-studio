@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    BTreeMap, CollectionTarget, ConnectionOutcomeMetricKind, ConnectionOutcomeObservation, ConnectionOutcomeSnapshot,
+    CounterNature, CounterUnit, MeasurementScope, MeasurementValue, NativeCounterSample, NativeCounterSet,
+    NativeIdentity, NativeReadContext, ObservationReadContext, ResetMarker, SharedResourceIdentity, SharedResourceKind,
+    SourcePartition, StateSourceCoverage,
+};
 use crate::{DatabaseIdentity, SourceState};
 
 fn snapshot() -> ConnectionOutcomeSnapshot {

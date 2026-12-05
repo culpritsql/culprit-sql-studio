@@ -1,4 +1,4 @@
-use super::*;
+use super::redact_read_context;
 use crate::telemetry::{InstanceResourceRead, ObservationReadContext};
 
 pub(super) fn redact(mut read: Box<InstanceResourceRead>) -> crate::Result<Box<InstanceResourceRead>> {

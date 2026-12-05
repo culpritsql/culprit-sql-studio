@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    ActivityCondition, ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityPolicy, ActivityPopulation,
+    ActivityRequestFocus, ActivityScopeBasis, CaptureIdentity, CollectionDescription, CollectionTarget,
+    DatabaseIdentity, DiagnosticActivityRow, ExportedRecord, MeasurementScope, NativeIdentity, SharedResourceIdentity,
+    SharedResourceKind, SourceObservation, SourcePartition, TelemetryRecord, borrowed, digest,
+    observe_diagnostic_activity, references, request, source,
+};
 pub(crate) fn instance_source(rows: usize) -> CollectionDescription {
     let instance = SharedResourceIdentity {
         engine: crate::engine_ids::MSSQL,

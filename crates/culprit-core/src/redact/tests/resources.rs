@@ -1,4 +1,4 @@
-use super::*;
+use super::{opaque, redact_snapshot_in};
 use crate::SnapshotDraft;
 use crate::{MeasurementScope, ResourceSample, SourceState, source_id, telemetry::*};
 

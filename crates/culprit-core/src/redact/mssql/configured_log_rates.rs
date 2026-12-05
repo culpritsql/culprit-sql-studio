@@ -15,7 +15,10 @@ pub(crate) fn redact(mut read: Box<ConfiguredLogRateRead>) -> Result<Box<Configu
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CONFIGURED_LOG_RATES_SOURCE, CollectionStop, ConfiguredLogRateLimits, ConfiguredLogRateRead, NativeReadContext,
+        Result, SourcePartition, StateSourceCoverage, canonical_time, opaque, redact, redact_read_context,
+    };
 
     fn read() -> Box<ConfiguredLogRateRead> {
         let secret = "credential-and-path-canary:/private/db/password";

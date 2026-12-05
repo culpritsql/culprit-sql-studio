@@ -1,4 +1,4 @@
-use super::*;
+use super::{plan, redact_native_in, redact_parameter_context_in, redact_plan_in};
 use crate::plan_facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterValueState as State,
 };

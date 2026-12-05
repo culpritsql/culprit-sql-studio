@@ -1,4 +1,4 @@
-use super::*;
+use super::{AuthKind, ConnectionSecurity, ConnectionSpec};
 use crate::{EngineId, Environment, Error, t};
 use std::collections::BTreeMap;
 
