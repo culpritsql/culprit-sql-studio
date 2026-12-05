@@ -208,6 +208,7 @@ def binding_owners():
             BackupHistoryEntry BackupHistoryReport MssqlAzureSqlBackup MssqlBackupFlags MssqlBackupHistoryObservation
             MssqlBackupHistoryProfile MssqlBackupHistoryScope MssqlBackupLsns MssqlBackupRecord MssqlBackupSoftware
             MssqlBackupType MssqlMsdbBackup
+            ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreRowgroup MssqlColumnstoreTarget
             MssqlDataset MssqlQuestion SharedResourceReadScope
             ConfiguredLogRateEntry ConfiguredLogRateLimits ConfiguredLogRateRead ConfiguredLogRateReport ConfiguredLogRateScope
             HyperscaleLogComponent HyperscaleLogComponentEntry HyperscaleLogComponentReport

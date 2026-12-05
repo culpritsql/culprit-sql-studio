@@ -60,6 +60,7 @@ pub mod source_id {
     pub const MISSING_INDEXES: &str = "missing_indexes";
     pub const FORWARDED_FETCHES: &str = "forwarded_fetches";
     pub const TUNING: &str = "tuning";
+    pub const COLUMNSTORE_ROWGROUPS: &str = culprit_mssql::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
     pub const INDEX_OPERATIONS: &str = "index operations";
     pub const INDEX_CONTENTION: &str = "index contention";
     pub const LIVE_LOCKS: &str = "live_locks";
@@ -242,7 +243,7 @@ pub mod source_id {
         crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE,
         BACKUP_HISTORY,
         crate::telemetry::MSSQL_TABLE_MEMORY_SOURCE,
-        crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
+        COLUMNSTORE_ROWGROUPS,
         crate::telemetry::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
         crate::telemetry::MSSQL_CHANGE_FEED_STATUS_SOURCE,
         crate::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE,

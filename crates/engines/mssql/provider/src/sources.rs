@@ -22,8 +22,8 @@ pub const TABLE_MEMORY: Source = Source {
 };
 
 pub const COLUMNSTORE_ROWGROUPS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.columnstore_rowgroups"),
+    name: read_sources::catalog::COLUMNSTORE_ROWGROUPS.id,
+    reads: read_sources::catalog::COLUMNSTORE_ROWGROUPS.reads,
     delivers: &[],
 };
 

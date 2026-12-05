@@ -2,9 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use culprit_model::{Counter, Error, ErrorCode, ObservationBounds, Result, UtcInstant, plan_names::SqlIdent};
+use culprit_model::{
+    Counter, EngineId, Error, ErrorCode, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result, SharedResourceKind,
+    StateSourceCoverage, UtcInstant, plan_names::SqlIdent,
+};
 use culprit_mssql_portable::{ID, plan::MssqlObjectIdentity};
-use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -14,7 +17,13 @@ use crate::{
     declared_read::{ReadRoute, ScanPolicy},
 };
 
-pub const SOURCE: &str = "columnstore rowgroups";
+mod decode;
+mod render;
+pub use render::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, explain};
+mod sql;
+pub use sql::{ROWGROUPS, TARGET};
+
+pub const SOURCE: &str = crate::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
 pub const MAX_ROWS: u32 = 128;
 pub const SCAN: ScanPolicy = ScanPolicy::Never;
 
@@ -43,6 +52,119 @@ impl ColumnstoreTarget {
             && native_clock(&self.table_modified_without_offset)
             && self.partition_number.is_none_or(native_id)
     }
+}
+
+/// Native catalog selection within the explicitly chosen database route. The source must revalidate it;
+/// this value alone authenticates neither an earlier capture nor a physical rowgroup generation.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = ID)]
+pub struct MssqlColumnstoreTarget {
+    pub table: MssqlObjectIdentity,
+    pub index_id: u32,
+    pub table_modified_without_offset: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub partition_number: Option<u32>,
+}
+impl MssqlColumnstoreTarget {
+    pub fn is_valid(&self) -> bool {
+        self.table.is_valid()
+            && self.table.database_id <= i32::MAX as u32
+            && self.table.object_id <= i32::MAX as u32
+            && (1..=i32::MAX as u32).contains(&self.index_id)
+            && native_clock(&self.table_modified_without_offset)
+            && self.partition_number.is_none_or(|partition| (1..=i32::MAX as u32).contains(&partition))
+    }
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return invalid();
+        }
+        serde_json::to_vec(self)
+            .map(|bytes| culprit_model::plan::digest(&bytes))
+            .map_err(|_| CollectionStop::InvalidPage.error())
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = ID, validate = Self::validate_admission)]
+pub struct MssqlColumnstoreRowgroup {
+    pub context: NativeReadContext,
+    pub target: MssqlColumnstoreTarget,
+    pub observed_at: String,
+    pub partition_number: u32,
+    /// Memory-optimized tails (-1) are outside this disk-based source.
+    pub row_group_id: u32,
+    pub index_type: u8,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub delta_store_hobt_id: Option<String>,
+    /// Native state: 0 invisible, 1 open, 2 closed, 3 compressed, 4 tombstone.
+    pub state: u8,
+    /// Native bigint quantities remain exact strings. NULL is an unknown value, never a measured zero.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub total_rows: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub deleted_rows: Option<String>,
+    /// Excludes metadata and shared dictionaries. NCCI deleted rows also omit the separate delete buffer.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub size_bytes: Option<String>,
+}
+impl MssqlColumnstoreRowgroup {
+    fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+        visitor.check_integrity(self.is_valid())
+    }
+
+    pub fn is_valid(&self) -> bool {
+        rowgroup_owner_is_qualified(&self.context)
+            && self.target.is_valid()
+            && self.native_row().is_ok_and(|row| row.valid_for(&self.target, self.index_type))
+            && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.observed_at))
+    }
+
+    fn native_row(&self) -> Result<ColumnstoreRowgroup> {
+        let count = |value: &Option<String>| value.as_deref().map(Counter::parse).transpose();
+        Ok(ColumnstoreRowgroup {
+            database_id: self.target.table.database_id,
+            object_id: self.target.table.object_id,
+            index_id: self.target.index_id,
+            partition_number: self.partition_number,
+            row_group_id: self.row_group_id,
+            index_type: self.index_type,
+            observed_at: UtcInstant::parse(&self.observed_at)?,
+            delta_store_hobt_id: count(&self.delta_store_hobt_id)?,
+            state: self.state,
+            total_rows: count(&self.total_rows)?,
+            deleted_rows: count(&self.deleted_rows)?,
+            size_bytes: count(&self.size_bytes)?,
+        })
+    }
+
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return invalid();
+        }
+        serde_json::to_vec(&(&self.target, self.partition_number, self.row_group_id))
+            .map(|bytes| culprit_model::plan::digest(&bytes))
+            .map_err(|_| CollectionStop::InvalidPage.error())
+    }
+    pub fn fits_original(&self, context: &NativeReadContext, target: &MssqlColumnstoreTarget, index_type: u8) -> bool {
+        &self.context == context && &self.target == target && self.index_type == index_type && self.is_valid()
+    }
+}
+
+pub fn rowgroup_owner_is_qualified(context: &NativeReadContext) -> bool {
+    context.has_qualified_local_owner()
+        && context.target.database().is_some()
+        && context.target.engine() == ID
+        && context.database_writable.is_some()
+        && matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
+            if matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node))
+}
+pub fn valid_coverage(coverage: &StateSourceCoverage, records: u32) -> bool {
+    records <= MAX_ROWS && coverage.source == SOURCE && coverage.records == records && coverage.is_valid()
 }
 
 /// Read from the native table/index metadata probe, independently of the selected target.
@@ -100,6 +222,35 @@ pub struct ColumnstoreRowgroup {
     pub total_rows: Option<Counter>,
     pub deleted_rows: Option<Counter>,
     pub size_bytes: Option<Counter>,
+}
+
+impl ColumnstoreRowgroup {
+    fn valid_for(&self, target: &MssqlColumnstoreTarget, index_type: u8) -> bool {
+        self.valid_selection(&target.table, target.index_id, target.partition_number, index_type)
+    }
+
+    fn valid_selection(
+        &self,
+        table: &MssqlObjectIdentity,
+        index_id: u32,
+        partition: Option<u32>,
+        index_type: u8,
+    ) -> bool {
+        self.database_id == table.database_id
+            && self.object_id == table.object_id
+            && self.index_id == index_id
+            && native_id(self.partition_number)
+            && partition.is_none_or(|partition| partition == self.partition_number)
+            && self.row_group_id <= i32::MAX as u32
+            && matches!(self.index_type, 5 | 6)
+            && self.index_type == index_type
+            && self.state <= 4
+            && [self.delta_store_hobt_id, self.total_rows, self.deleted_rows, self.size_bytes]
+                .into_iter()
+                .flatten()
+                .all(|count| count.get() <= i64::MAX as u64)
+            && self.total_rows.zip(self.deleted_rows).is_none_or(|(total, deleted)| deleted <= total)
+    }
 }
 
 pub struct ColumnstoreWitness {
@@ -160,21 +311,36 @@ impl ColumnstoreWitness {
         Ok(&rows[..rows.len().min(limit as usize)])
     }
 
+    pub fn original_row(
+        &self,
+        row: ColumnstoreRowgroup,
+        target: &MssqlColumnstoreTarget,
+    ) -> Result<MssqlColumnstoreRowgroup> {
+        if self.target.target != target.with_schema(self.target.target.schema.clone())? {
+            return changed();
+        }
+        let end = UtcInstant::parse(&self.owner.observed_until)?;
+        if !self.matches_row(&row) || !within(&row.observed_at, &self.target.observed_at, &end) {
+            return invalid();
+        }
+        Ok(MssqlColumnstoreRowgroup {
+            context: self.owner.clone(),
+            target: target.clone(),
+            observed_at: row.observed_at.into(),
+            partition_number: row.partition_number,
+            row_group_id: row.row_group_id,
+            index_type: row.index_type,
+            delta_store_hobt_id: row.delta_store_hobt_id.map(String::from),
+            state: row.state,
+            total_rows: row.total_rows.map(String::from),
+            deleted_rows: row.deleted_rows.map(String::from),
+            size_bytes: row.size_bytes.map(String::from),
+        })
+    }
+
     fn matches_row(&self, row: &ColumnstoreRowgroup) -> bool {
         let target = &self.target.target;
-        row.database_id == target.table.database_id
-            && row.object_id == target.table.object_id
-            && row.index_id == target.index_id
-            && native_id(row.partition_number)
-            && target.partition_number.is_none_or(|partition| partition == row.partition_number)
-            && row.row_group_id <= i32::MAX as u32
-            && row.index_type == self.target.index_type
-            && row.state <= 4
-            && [row.delta_store_hobt_id, row.total_rows, row.deleted_rows, row.size_bytes]
-                .into_iter()
-                .flatten()
-                .all(|count| count.get() <= i64::MAX as u64)
-            && row.total_rows.zip(row.deleted_rows).is_none_or(|(total, deleted)| deleted <= total)
+        row.valid_selection(&target.table, target.index_id, target.partition_number, self.target.index_type)
     }
 
     /// Invoke after the host's target recheck, on the same connection generation as the original read.

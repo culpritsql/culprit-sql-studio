@@ -21,3 +21,16 @@ pub fn utc_local_iso(expr: &str) -> String {
         "CONVERT(varchar(19), CAST(DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), {expr}) AS datetime2(0)), 126) + 'Z'"
     )
 }
+
+/// Canonical seven-digit native datetime2; the result never gains a UTC offset.
+pub(crate) fn normalize_native_clock(value: &str, minimum_year: &str) -> culprit_model::Result<String> {
+    if !crate::authority::native_datetime(value, minimum_year, 7) {
+        return Err(crate::row::invalid_data());
+    }
+    let mut clock = value.to_owned();
+    if clock.len() == 19 {
+        clock.push('.');
+    }
+    clock.extend(std::iter::repeat_n('0', 27 - clock.len()));
+    Ok(clock)
+}

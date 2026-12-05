@@ -14,7 +14,7 @@ use culprit_core::{
 use culprit_core::{facts::mssql::read_contract, telemetry::MssqlDataset};
 use culprit_mssql_knowledge::{
     SqlServerVersion,
-    columnstore_rowgroups::{self, ColumnstoreWitness},
+    columnstore_rowgroups::{self, ColumnstoreTargetProbe, ColumnstoreWitness},
     declared_read::ReadRoute,
 };
 use std::sync::Arc;
@@ -42,7 +42,7 @@ struct RowgroupReader<R: NativeRead> {
     host: String,
     port: u16,
     target: MssqlColumnstoreTarget,
-    original: Option<(Context, native::TargetPoint, ColumnstoreWitness)>,
+    original: Option<(Context, ColumnstoreTargetProbe, ColumnstoreWitness)>,
 }
 impl RowgroupSource {
     pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
@@ -115,14 +115,14 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for RowgroupRe
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         require_owner(&before, &self.target)?;
         let selected = native::target(&mut self.io, &self.target).await?;
-        let selected_target = native::selected_target(&self.target, selected.probe.target.schema.clone())?;
-        let initial_context = acquire_context(&before, selected.observed_at.clone())?;
+        let selected_target = self.target.with_schema(selected.target.schema.clone())?;
+        let initial_context = acquire_context(&before, selected.observed_at.to_string())?;
         ColumnstoreWitness::bind(
             version(&before),
             read_contract::context(&initial_context)?,
             before.database_id,
             &selected_target,
-            selected.probe.clone(),
+            selected.clone(),
         )?;
         if before.activity.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
             crate::resources::admit_resources(&mut self.io).await
@@ -139,20 +139,28 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for RowgroupRe
             read_contract::context(&context)?,
             before.database_id,
             &selected_target,
-            selected.probe.clone(),
+            selected.clone(),
         )?;
-        let native_rows = points.iter().map(native::Point::declared).collect::<Result<Vec<_>>>()?;
-        let bounds = ObservationBounds::new(&selected.observed_at, &context.observed_until)
+        let bounds = ObservationBounds::new(selected.observed_at.as_str(), &context.observed_until)
             .ok_or_else(|| CollectionStop::SourceChanged.error())?;
-        if native_rows.iter().any(|row| !bounds.contains(row.observed_at.as_str())) {
+        if points.iter().any(|row| !bounds.contains(row.observed_at.as_str())) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let retained = witness.retained_prefix(&native_rows, limit)?.len();
+        let retained = witness.retained_prefix(&points, limit)?.len();
         let complete = retained == points.len();
         let records = points
             .into_iter()
             .take(retained)
-            .map(|point| point.bind(&context, &self.target))
+            .map(|point| {
+                let point = witness.original_row(point, &self.target)?;
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+                    MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
+                    point.key()?,
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(
+                        Box::new(point),
+                    )),
+                )))
+            })
             .collect::<Result<Vec<_>>>()?;
         let mut coverage =
             StateSourceCoverage::observed(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), records.len() as u32, complete);
@@ -191,8 +199,8 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for RowgroupRe
         let final_target = native::target(&mut self.io, &self.target).await?;
         let until = &description.observation.snapshot().ok_or_else(invalid_data)?.observed_until;
         if final_target.index_type != selected.index_type
-            || final_target.probe.target != selected.probe.target
-            || ObservationBounds::new(until, &final_target.observed_at).is_none()
+            || final_target.target != selected.target
+            || ObservationBounds::new(until, final_target.observed_at.as_str()).is_none()
         {
             return Ok(false);
         }
@@ -204,7 +212,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for RowgroupRe
         let Ok(completed) = before.completed(&after) else {
             return Ok(false);
         };
-        Ok(witness.recheck(&final_target.probe, &read_contract::context(&completed)?, version(&after)).is_ok())
+        Ok(witness.recheck(&final_target, &read_contract::context(&completed)?, version(&after)).is_ok())
     }
     fn query_count(&self) -> u32 {
         self.io.queries()

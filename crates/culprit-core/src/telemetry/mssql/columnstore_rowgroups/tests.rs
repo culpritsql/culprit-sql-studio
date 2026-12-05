@@ -96,7 +96,7 @@ fn exact_quantities_nulls_zero_and_original_source_roundtrip_without_rowgroup_co
     .unwrap();
     assert_ne!(first.record_id, later.record_id);
     assert_eq!(serde_json::from_value::<ExportedRecord>(serde_json::to_value(&first).unwrap()).unwrap(), first);
-    assert!(point.fits_source(&source));
+    assert!(columnstore_point_fits_source(&point, &source));
     assert_eq!(point.size_bytes.as_deref(), Some("9007199254740993"));
     assert_eq!(point.deleted_rows.as_deref(), Some("0"));
 }
@@ -140,7 +140,7 @@ fn native_scope_target_role_source_family_and_clock_contradictions_are_refused()
                 }
             }
         }
-        assert!(!point.fits_source(&source), "{change}");
+        assert!(!columnstore_point_fits_source(&point, &source), "{change}");
     }
 }
 #[test]

@@ -6,6 +6,9 @@ use crate::backup_history::{
     MssqlBackupType, MssqlMsdbBackup,
 };
 use crate::catalog::MssqlCatalogAvailability;
+use crate::columnstore_rowgroups::{
+    ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget,
+};
 use crate::configured_log_rates::{ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope};
 use crate::dataset::MssqlDataset;
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
@@ -39,6 +42,10 @@ fn export_engine_declarations() {
     MssqlBackupSoftware::export(&config).unwrap();
     MssqlBackupType::export(&config).unwrap();
     MssqlMsdbBackup::export(&config).unwrap();
+    ColumnstoreRowgroupEntry::export(&config).unwrap();
+    ColumnstoreRowgroupReport::export(&config).unwrap();
+    MssqlColumnstoreRowgroup::export(&config).unwrap();
+    MssqlColumnstoreTarget::export(&config).unwrap();
     ConfiguredLogRateEntry::export(&config).unwrap();
     ConfiguredLogRateLimits::export(&config).unwrap();
     ConfiguredLogRateRead::export(&config).unwrap();
