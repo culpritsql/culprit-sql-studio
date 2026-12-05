@@ -2,9 +2,9 @@
 //! statements the application sends with literals baked in (so each is compiled and tracked on its own).
 
 pub(crate) use crate::analysis::support::*;
-pub(crate) use crate::{Finding, QueryStat, SnapshotDraft as Snapshot};
-pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
-pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format};
+pub(crate) use crate::{QueryStat, SnapshotDraft as Snapshot};
+pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
+pub(crate) use culprit_model::{Fix, Severity, Unit, format};
 
 pub use crate::analysis::views::tuning::explain;
 pub(crate) mod query_family;

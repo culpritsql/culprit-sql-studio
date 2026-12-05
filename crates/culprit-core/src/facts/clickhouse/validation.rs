@@ -1,4 +1,5 @@
 use super::*;
+use crate::Result;
 use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, ReadScope};
 use culprit_model::{SourceId, UtcInstant};
 use culprit_protocol::{CapturedRead, CollectionDescriptionFields, ObservationFrame, Sample};
