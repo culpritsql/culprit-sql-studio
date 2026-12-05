@@ -471,8 +471,12 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
         if matches!(self.recipe, Recipe::Replication | Recipe::Cleanup) && !meta.full_visibility {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
         }
+        let io = &mut self.io;
         if matches!(self.recipe, Recipe::Catalog(native::catalog::Kind::Statistics))
-            && !native::catalog::statistics_visible(&mut self.io, &native::catalog::statistics_visibility()).await?
+            && !native::catalog::statistics_visible(move |sql, limit| async move {
+                crate::read::QueryRead::query(io, &sql, limit).await
+            })
+            .await?
         {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
         }
@@ -584,7 +588,11 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
             None => true,
         };
         let complete_scope = if matches!(self.recipe, Recipe::Catalog(native::catalog::Kind::Statistics)) {
-            native::catalog::statistics_visible(&mut self.io, &native::catalog::statistics_visibility()).await?
+            let io = &mut self.io;
+            native::catalog::statistics_visible(move |sql, limit| async move {
+                crate::read::QueryRead::query(io, &sql, limit).await
+            })
+            .await?
         } else {
             true
         };

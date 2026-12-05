@@ -138,11 +138,11 @@ impl SnapshotReader for Reader {
     type Row = Row;
     async fn describe(&mut self, _: &CollectionRequest) -> Result<CollectionDescription> {
         let meta = metadata::read(&mut self.io, &self.host, self.port).await?;
+        let io = &mut self.io;
         if matches!(self.recipe, Recipe::Schema(schema::Kind::Catalog(catalog::Kind::Statistics)))
-            && !catalog::statistics_visible(
-                &mut self.io,
-                &culprit_yugabyte_knowledge::family::catalog::statistics_visibility(),
-            )
+            && !culprit_yugabyte_knowledge::family::catalog::statistics_visible(move |sql, limit| async move {
+                culprit_pgwire_host::QueryRead::query(io, &sql, limit).await
+            })
             .await?
         {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
@@ -213,15 +213,15 @@ impl SnapshotReader for Reader {
     async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
         let after = metadata::read(&mut self.io, &self.host, self.port).await?;
         let before = self.metadata.as_ref().ok_or_else(native::invalid)?;
+        let io = &mut self.io;
         Ok(SnapshotRecheck {
             settings_context: None,
             execution: None,
             unchanged: before.same_source(&after)
                 && (!matches!(self.recipe, Recipe::Schema(schema::Kind::Catalog(catalog::Kind::Statistics)))
-                    || catalog::statistics_visible(
-                        &mut self.io,
-                        &culprit_yugabyte_knowledge::family::catalog::statistics_visibility(),
-                    )
+                    || culprit_yugabyte_knowledge::family::catalog::statistics_visible(move |sql, limit| async move {
+                        culprit_pgwire_host::QueryRead::query(io, &sql, limit).await
+                    })
                     .await?),
             observed_until: after.probe.now,
             scopes: vec![SnapshotScope::Available {

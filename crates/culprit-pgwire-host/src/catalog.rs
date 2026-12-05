@@ -1,9 +1,5 @@
-//! Native catalog metadata has one query/decoder per relation. User expressions are an explicit read policy.
-use crate::{
-    helpers::{flag, one},
-    read::QueryRead,
-};
-use culprit_core::{Result, telemetry::SnapshotDataset};
+//! Bind portable catalog kinds to their saved capture datasets.
+use culprit_core::telemetry::SnapshotDataset;
 
 pub use culprit_protocol::CatalogDefinitionKind as Kind;
 
@@ -23,7 +19,4 @@ impl KindExt for Kind {
             Self::Statistics => SnapshotDataset::Statistics,
         }
     }
-}
-pub async fn statistics_visible<R: QueryRead>(reader: &mut R, sql: &str) -> Result<bool> {
-    flag(&one(reader, sql).await?, "visible")
 }

@@ -83,11 +83,7 @@ impl DefinitionRead {
         if self.text == DefinitionText::Withheld && definition.is_some() {
             return Err(invalid());
         }
-        let has_definition = match row.value("has_definition").flatten() {
-            Some("t" | "true" | "on" | "1") => true,
-            Some("f" | "false" | "off" | "0") => false,
-            _ => return Err(invalid()),
-        };
+        let has_definition = flag(row, "has_definition")?;
         // This is the current native catalog envelope's property budget. The driver
         // independently charges the unprojected byte and row counts.
         if !culprit_model::NativeIdentity::new(&native_id).is_valid()
@@ -133,6 +129,14 @@ impl DefinitionRead {
 
 fn required<'a>(row: &'a impl culprit_protocol::NativeRow, field: &str) -> Result<&'a str> {
     row.value(field).flatten().filter(|value| !value.is_empty()).ok_or_else(invalid)
+}
+
+fn flag(row: &impl culprit_protocol::NativeRow, field: &str) -> Result<bool> {
+    match row.value(field).flatten() {
+        Some("t" | "true" | "on" | "1") => Ok(true),
+        Some("f" | "false" | "off" | "0") => Ok(false),
+        _ => Err(invalid()),
+    }
 }
 
 fn invalid() -> culprit_model::Error {
@@ -333,12 +337,24 @@ fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) 
     )
 }
 
-pub fn statistics_visibility() -> String {
+fn statistics_visibility_sql() -> String {
     format!(
         "SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA}
         AND (NOT pg_catalog.has_table_privilege(c.oid,'SELECT') OR pg_catalog.row_security_active(c.oid))) AS visible"
     )
+}
+
+/// A visibility probe cannot enlarge the covered population. Both owners
+/// call it before collecting and again after the held statistics read.
+pub async fn statistics_visible<R, F>(query: impl FnOnce(String, usize) -> F) -> Result<bool>
+where
+    R: culprit_protocol::NativeRow,
+    F: std::future::Future<Output = Result<Vec<R>>>,
+{
+    let rows = query(statistics_visibility_sql(), 2).await?;
+    let [row] = rows.as_slice() else { return Err(invalid()) };
+    flag(row, "visible")
 }
 
 /// Project a column with its explicitly supplied definition, if available.
@@ -489,6 +505,33 @@ mod tests {
             ready(read.acquire(|_, _| std::future::ready(Ok(vec![WireRow { values: "not JSON", definition: None }]))))
                 .unwrap_err();
         assert_eq!(CollectionStop::from_error(&malformed), CollectionStop::InvalidPage);
+    }
+
+    #[test]
+    fn statistics_visibility_requires_one_known_read_result() {
+        struct Visibility(Option<&'static str>);
+        impl culprit_protocol::NativeRow for Visibility {
+            fn value(&self, field: &str) -> Option<Option<&str>> {
+                (field == "visible").then_some(self.0)
+            }
+        }
+        let visible = |rows| {
+            ready(statistics_visible(|sql, limit| {
+                assert!(sql.contains("pg_catalog.has_table_privilege(c.oid,'SELECT')"));
+                assert!(sql.contains("pg_catalog.row_security_active(c.oid)"));
+                assert_eq!(limit, 2);
+                std::future::ready(Ok(rows))
+            }))
+        };
+        assert!(visible(vec![Visibility(Some("t"))]).unwrap());
+        assert!(!visible(vec![Visibility(Some("f"))]).unwrap());
+        for rows in [vec![], vec![Visibility(None)], vec![Visibility(Some("t")), Visibility(Some("t"))]] {
+            let error = visible(rows).unwrap_err();
+            assert_eq!(
+                culprit_protocol::CollectionStop::from_error(&error),
+                culprit_protocol::CollectionStop::InvalidPage
+            );
+        }
     }
 
     #[test]

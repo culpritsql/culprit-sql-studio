@@ -2760,17 +2760,17 @@ def verify_family_catalog_wire_binding(root, rust):
     bindings = {
         "crates/culprit-pgwire-host/src": {"catalog.rs"},
         "crates/engines/postgres/provider/src": {"catalog.rs", "signals.rs", "telemetry/mod.rs"},
-        "crates/engines/yugabyte/provider/src": {"catalog.rs", "native/schema.rs"},
+        "crates/engines/yugabyte/provider/src": {"catalog.rs", "native/schema.rs", "telemetry.rs"},
     }
-    cells = re.compile(r'"(?:native_values|has_definition)"')
+    native_read = re.compile(r'"(?:native_values|has_definition)"|\bpg_catalog\.row_security_active\(')
     for directory, files in bindings.items():
         directory = root / directory
         if not (directory / "lib.rs").is_file():
             continue
         for path, code in rust.under(directory):
-            if path.relative_to(directory).as_posix() in files and (match := cells.search(code)):
+            if path.relative_to(directory).as_posix() in files and (match := native_read.search(code)):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                            "family catalog row decoding belongs to Knowledge"))
+                                            "family catalog read and decoding belong to Knowledge"))
 
 
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
