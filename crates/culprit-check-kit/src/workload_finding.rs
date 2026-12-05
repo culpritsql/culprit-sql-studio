@@ -252,3 +252,47 @@ pub fn runs_of<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, q: &Qu
         _ => runs_phrase(workload, q.executions),
     }
 }
+
+/// A total wait to the second under an hour: "1 min 29 s", where `format::duration` would round 88,960 ms down to
+/// "1 min" next to an average that says otherwise, and 152 s up to "3 min".
+pub fn total_wait(ms: f64) -> String {
+    let seconds = (ms / 1_000.0).round();
+    if !(60.0..3_600.0).contains(&seconds) {
+        return format::duration(ms);
+    }
+    let (minutes, rest) = ((seconds / 60.0).floor(), seconds % 60.0);
+    if rest == 0.0 { format!("{minutes:.0} min") } else { format!("{minutes:.0} min {rest:.0} s") }
+}
+
+pub fn runs_of_all<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+) -> String {
+    let runs: f64 = queries.iter().map(|q| q.executions).sum();
+    match (queries, workload) {
+        ([q], _) => runs_of(workload, q),
+        (_, Some(w))
+            if w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS)
+                && queries.iter().any(|q| w.runs_per_day_of(q).is_none()) =>
+        {
+            times_in(runs, w.window_phrase())
+        }
+        _ => runs_phrase(workload, runs),
+    }
+}
+
+/// Rate at the pace this statement ran. A short burst must meet the threshold in whole counted runs.
+pub fn at_least_per_day<P, C, V, W, T>(
+    w: &Workload<P, C, V, W, T>,
+    q: &QueryStat<P, C, V, W, T>,
+    total: f64,
+    per_day: f64,
+) -> bool {
+    if w.window_unknown() {
+        return false;
+    }
+    rate_per_day_of(w, &[q], total).is_some_and(|r| r >= per_day)
+        || (w.measurement_hours().is_some_and(|hours| hours > 0.0)
+            && w.measurement_hours().is_some_and(|hours| hours <= 24.0)
+            && total >= per_day)
+}

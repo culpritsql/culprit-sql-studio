@@ -442,18 +442,7 @@ mod tests {
             plan.root.facts.hash_batches = Some(8);
             plan.root.facts.disk_usage_kb = Some(65_536.0);
         });
-        let native = {
-            let snapshot: &crate::SnapshotDraft = &snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &crate::analysis::queries::PlanWarningsCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        };
+        let native = crate::analysis::checks::test_kit_run(&crate::analysis::queries::PlanWarningsCheck, &snapshot);
         let warning = native
             .iter()
             .find(|finding| finding.facts.cause == Some(FindingCause::Spill))

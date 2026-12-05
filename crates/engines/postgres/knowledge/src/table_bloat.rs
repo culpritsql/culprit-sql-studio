@@ -57,10 +57,7 @@ impl Diagnosis for TableBloatDiagnosis {
 
 culprit_check_kit::diagnose!(TableBloatDiagnosis);
 
-pub fn dead_share(dead_rows: Option<f64>, live_rows: Option<f64>) -> Option<f64> {
-    let dead = dead_rows.filter(|dead| *dead > 0.0)?;
-    Some(dead / (dead + live_rows.unwrap_or(0.0).max(0.0)))
-}
+pub use culprit_check_kit::table_advice::dead_share;
 
 fn table_heap_bytes(t: &TableStat) -> Option<f64> {
     t.data_bytes.or(t.total_bytes).filter(|b| *b > 0.0)

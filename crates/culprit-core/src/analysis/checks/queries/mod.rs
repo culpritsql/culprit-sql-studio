@@ -10,11 +10,11 @@ pub(crate) use crate::{
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
 pub(crate) use culprit_model::{Capability, Fix, Metric, Severity, Unit, format, t};
 
-mod chatty_query;
+pub(crate) mod chatty_query;
 mod heavy_query;
 pub(crate) mod parameter_sensitive;
 pub(crate) mod plan_insights;
-mod plan_warnings;
+pub(crate) mod plan_warnings;
 pub(crate) mod recorded_waits;
 mod regression;
 pub(crate) mod repeated_request;
@@ -42,8 +42,8 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&repeated_request::RepeatedRequestCheck),
         Legacy(&HeavyQueryCheck),
         Kit(&crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck),
-        Legacy(&ChattyQueryCheck),
-        Legacy(&PlanWarningsCheck),
+        Kit(&ChattyQueryCheck),
+        Kit(&PlanWarningsCheck),
         Kit(&PlanInsightsCheck),
         Kit(&PlanRegressionCheck),
         Kit(&RegressionCheck),

@@ -76,7 +76,7 @@ impl OtherWait {
 
 impl Recorded {
     pub fn read(snapshot: &Snapshot, query: &QueryStat) -> Self {
-        match RecordedLocks::read(snapshot, query) {
+        match super::super::recorded_waits::read_locks(snapshot, query) {
             Some(RecordedLocks { source, total: LockTotal::Measured(lock_ms) }) => {
                 Self::Measured { source, lock_ms, other: OtherWait::read(query) }
             }
@@ -102,7 +102,7 @@ impl Recorded {
             Self::ObservedLocks { source, lock_ms } => [
                 t!(
                     "check.unstable_query.recorded.locks_observed",
-                    source = source.label(server_name),
+                    source = super::super::recorded_waits::wait_source_label(source, server_name),
                     lock = format::duration(*lock_ms),
                     extra = extra
                 ),
@@ -110,7 +110,7 @@ impl Recorded {
             ]
             .join(" "),
             Self::Measured { source, lock_ms, other } => {
-                let source = source.label(server_name);
+                let source = super::super::recorded_waits::wait_source_label(source, server_name);
                 if *lock_ms >= excess * 0.5 {
                     return [
                         t!(

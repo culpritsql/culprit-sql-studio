@@ -36,20 +36,10 @@ fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
 }
 
 fn spill(snapshot: &Snapshot) -> Finding {
-    {
-        let snapshot: &crate::SnapshotDraft = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &PlanWarningsCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
-    .into_iter()
-    .find(|finding| finding.facts.cause == Some(crate::FindingCause::Spill))
-    .unwrap()
+    crate::analysis::checks::test_kit_run(&PlanWarningsCheck, snapshot)
+        .into_iter()
+        .find(|finding| finding.facts.cause == Some(crate::FindingCause::Spill))
+        .unwrap()
 }
 
 #[test]

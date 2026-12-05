@@ -49,7 +49,7 @@ pub use untrusted_constraint::*;
 pub(crate) use culprit_check_kit::workload_finding::share_words;
 
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::{Kit, Legacy};
+    use super::BuiltinCheck::Kit;
     [
         Kit(&crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck),
         Kit(&crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck),
@@ -63,14 +63,14 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&LogVolumeCheck),
         Kit(&LockTimeCheck),
         Kit(&BigResultCheck),
-        Legacy(&HotRowsCheck),
-        Legacy(&LockEscalationsCheck),
+        Kit(&HotRowsCheck),
+        Kit(&LockEscalationsCheck),
         Kit(&LastPageInsertCheck),
         Kit(&UntrustedConstraintCheck),
         Kit(&MissingHistogramCheck),
         Kit(&HotUpdatesCheck),
         Kit(&TableBloatCheck),
-        Legacy(&LargeRowsCheck),
+        Kit(&LargeRowsCheck),
         Kit(&SlowStorageCheck),
         Kit(&ConnectionChurnCheck),
         Kit(&ReplicaLagCheck),
@@ -145,16 +145,7 @@ pub(crate) fn lock_ms(q: &QueryStat) -> f64 {
     q.observed_wait_ms(crate::telemetry::WaitClass::Lock).unwrap_or(0.0)
 }
 
-/// A total wait to the second under an hour: "1 min 29 s", where `format::duration` would round 88,960 ms down to
-/// "1 min" next to an average that says otherwise, and 152 s up to "3 min".
-pub(crate) fn total_wait(ms: f64) -> String {
-    let seconds = (ms / 1_000.0).round();
-    if !(60.0..3_600.0).contains(&seconds) {
-        return format::duration(ms);
-    }
-    let (minutes, rest) = ((seconds / 60.0).floor(), seconds % 60.0);
-    if rest == 0.0 { format!("{minutes:.0} min") } else { format!("{minutes:.0} min {rest:.0} s") }
-}
+pub(crate) use culprit_check_kit::workload_finding::total_wait;
 
 pub(crate) fn severity_score(f: &mut Finding) {
     f.impact.score = f.impact.score.max(base_score(f.severity));
@@ -172,23 +163,6 @@ pub(crate) fn window_start_unknown(snapshot: &Snapshot, profile: &crate::Profile
         && snapshot.workload.as_ref().is_some_and(|w| !w.is_windowed())
 }
 
-/// Qualify the runs of several statements together, each at the pace it ran
-/// ([`culprit_core::Workload::rate_per_day_of`]): a burst on its own total.
-pub(crate) fn runs_at_least(
-    snapshot: &Snapshot,
-    profile: &crate::Profile,
-    queries: &[&QueryStat],
-    per_day: f64,
-) -> bool {
-    let Some(w) = snapshot.workload.as_ref() else { return false };
-    if window_start_unknown(snapshot, profile) || w.window_unknown() {
-        return false;
-    }
-    let runs: f64 = queries.iter().map(|q| q.executions).sum();
-    let rate: Option<f64> = queries.iter().map(|q| w.rate_per_day_of(q, q.executions)).sum();
-    rate.is_some_and(|r| r >= per_day)
-        || (w.measurement_hours().is_some_and(|hours| hours > 0.0 && hours <= 24.0) && runs >= per_day)
-}
 
 /// The grade of a count kept since the server started (or its statistics were reset), the one way every check here
 /// grades one: such a count keeps no time for each event, so a burst months ago reads the same as one this morning.
@@ -207,8 +181,3 @@ pub(crate) fn index_label(i: &IndexStat) -> String {
 
 /// The metric `lock-escalations` (and `hot-rows`) report escalations under; the digest reads it back.
 pub(crate) const ESCALATIONS_METRIC: &str = crate::key!("check.lock_escalations.metric.escalations");
-
-/// The share of a table's row versions that are dead (not yet vacuumed), when the engine counts them.
-pub(crate) fn dead_share(t: &TableStat) -> Option<f64> {
-    culprit_postgres_knowledge::table_bloat::dead_share(t.dead_rows, t.rows)
-}

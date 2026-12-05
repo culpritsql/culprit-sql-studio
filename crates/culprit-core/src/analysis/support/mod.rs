@@ -20,7 +20,6 @@ use culprit_model::{EngineId, Severity, format, key, t};
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
     let refine_role = match check {
         "heavy-query" => Some(FindingRole::HeavyQuery),
-        "chatty-query" => Some(FindingRole::ChattyQuery),
         "unstable-query" => Some(FindingRole::UnstableQuery),
         "parameter-sensitive" => Some(FindingRole::ParameterSensitive),
         "filtered-scan" => Some(FindingRole::FilteredScan),
@@ -36,14 +35,12 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         _ => None,
     };
     let explains_elapsed_time = match check {
-        "plan-warnings" => Some(ElapsedTimeExplanation::AtOwnSeverity),
         "scan-heavy"
         | "filtered-scan"
         | "missing-index"
         | "unindexed-fk"
         | "parameter-sensitive"
         | "regression"
-        | "chatty-query"
         | "large-rows"
         | "query-family" => Some(ElapsedTimeExplanation::Direct),
         _ => None,
@@ -625,7 +622,7 @@ pub fn since_phrase_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> Stri
 /// implementation for prose, metrics (`format::days`) and the app's `format.ts`.
 pub use crate::format::days_counted;
 
-use culprit_check_kit::workload_finding::{about_a_day, times, times_in};
+use culprit_check_kit::workload_finding::{about_a_day, times};
 
 pub fn runs_phrase(snapshot: &Snapshot, executions: f64) -> String {
     culprit_check_kit::workload_finding::runs_phrase(snapshot.workload.as_ref(), executions)
@@ -664,17 +661,7 @@ pub fn runs_of(snapshot: &Snapshot, q: &QueryStat) -> String {
 /// How often statements ran together, said whole: [`runs_of`] for one; for several a rate a day only where every one
 /// of them ran that way ([`culprit_core::Workload::runs_per_day_of`]), otherwise what was counted and over how long.
 pub fn runs_of_all(snapshot: &Snapshot, queries: &[&QueryStat]) -> String {
-    let runs: f64 = queries.iter().map(|q| q.executions).sum();
-    match (queries, snapshot.workload.as_ref()) {
-        ([q], _) => runs_of(snapshot, q),
-        (_, Some(w))
-            if w.measurement_hours().is_some_and(|hours| hours >= crate::PER_DAY_MIN_HOURS)
-                && queries.iter().any(|q| w.runs_per_day_of(q).is_none()) =>
-        {
-            times_in(runs, w.window_phrase())
-        }
-        _ => runs_phrase(snapshot, runs),
-    }
+    culprit_check_kit::workload_finding::runs_of_all(snapshot.workload.as_ref(), queries)
 }
 
 /// Whether statement `q`'s runs came in bursts ([`culprit_core::Cadence::Burst`]): said by when they came, graded on
@@ -865,13 +852,7 @@ pub fn rate_per_day_of(snapshot: &Snapshot, queries: &[&QueryStat], value: f64) 
 /// 14 runs in a minute aren't "20K a day". False when the window is unknown.
 pub fn at_least_per_day_of(snapshot: &Snapshot, q: &QueryStat, total: f64, per_day: f64) -> bool {
     let Some(w) = snapshot.workload.as_ref() else { return false };
-    if w.window_unknown() {
-        return false;
-    }
-    rate_per_day_of(snapshot, &[q], total).is_some_and(|r| r >= per_day)
-        || (w.measurement_hours().is_some_and(|hours| hours > 0.0)
-            && w.measurement_hours().is_some_and(|hours| hours <= 24.0)
-            && total >= per_day)
+    culprit_check_kit::workload_finding::at_least_per_day(w, q, total, per_day)
 }
 
 /// Days of cumulative counters (see [`counter_days`]) when they cover at least an hour

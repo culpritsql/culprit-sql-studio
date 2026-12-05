@@ -123,8 +123,9 @@ impl NativeEngineSpec for Mssql {
         base: &'a crate::SnapshotBase,
     ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         use crate::analysis::checks::mssql::{
-            compilation_policy, compile_pressure, compile_queue, heap_table, last_page_insert, log_reuse_blocked,
-            memory_grant, memory_queue, optimizer_checks, storage_capacity, sync_stats_refresh, tier_limit,
+            compilation_policy, compile_pressure, compile_queue, heap_table, hot_rows, last_page_insert,
+            lock_escalations, log_reuse_blocked, memory_grant, memory_queue, optimizer_checks, storage_capacity,
+            sync_stats_refresh, tier_limit,
         };
         let mut checks: Vec<_> = optimizer_checks(source, base)?.into();
         checks.extend([
@@ -139,8 +140,29 @@ impl NativeEngineSpec for Mssql {
             Box::new(storage_capacity::bind(source, base)),
             Box::new(memory_grant::bind(source, base).0),
             Box::new(memory_queue::bind(source, base)),
+            Box::new(hot_rows::bind(source, base)),
+            Box::new(lock_escalations::bind(source, base)),
         ]);
         Ok(checks)
+    }
+
+    fn check_plan_warnings(
+        &self,
+        plan: culprit_plans::insights::PlanInput<'_>,
+        query: &crate::QueryStat,
+        insights: &[culprit_model::plan::PlanInsight],
+        statistics: &[culprit_model::catalog::StatisticsInfo],
+        tables: &[culprit_model::catalog::TableStat],
+    ) -> culprit_check_kit::plan_warnings::NativeWarnings {
+        culprit_mssql::plan_warnings::read(
+            plan,
+            &query.id,
+            &query.text,
+            query.parameters.as_deref(),
+            insights,
+            statistics,
+            tables,
+        )
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {

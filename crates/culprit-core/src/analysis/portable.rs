@@ -157,7 +157,7 @@ fn analyze_with_native_signals(
 
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
-    use checks::{index_health, indexes, maintenance, mssql};
+    use checks::{index_health, indexes, maintenance};
     let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
     let snapshot = source.wire();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
@@ -171,11 +171,14 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(maintenance::stale_stats::bind(source, inputs.base())),
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
         Box::new(checks::queries::temp_spill::bind(source, scan)),
+        Box::new(checks::queries::chatty_query::bind(source, scan.base())),
+        Box::new(checks::queries::plan_warnings::bind(source, scan.base())),
         Box::new(checks::pressure::network_wait::bind(source, scan)),
         Box::new(checks::pressure::held_cleanup::bind(source, scan.base())?),
         Box::new(checks::signals::operational_errors::bind(source, scan.base())),
         Box::new(checks::signals::connection_churn::bind(source, scan.base())),
         Box::new(checks::signals::slow_storage::bind()),
+        Box::new(checks::signals::large_rows::bind(source, scan.base())),
         Box::new(checks::signals::lock_time::bind(source, scan.base())),
         Box::new(checks::signals::failing_query::bind(source, scan.base())),
         Box::new(checks::signals::planning_time::bind(source, scan.base())),
@@ -189,17 +192,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
     result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan.base())?);
-    use crate::engine_ids;
-    let owner = source.engine().id();
-    if owner == engine_ids::MSSQL {
-        let evidence = mssql::kit::MssqlCheckEvidence::open(scan, inputs)?;
-        macro_rules! bound {
-            ($($marker:path),+ $(,)?) => {
-                $(result.push(Box::new(evidence.bind($marker)));)+
-            };
-        }
-        bound!(mssql::hot_rows::HotRowsCheck, mssql::lock_escalations::LockEscalationsCheck,);
-    }
     Ok(result)
 }
 
