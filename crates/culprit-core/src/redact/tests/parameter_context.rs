@@ -2,7 +2,6 @@ use crate::SnapshotDraft;
 use crate::plan_facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterValueState as State,
 };
-use crate::redact::{plan, redact_native_in, redact_parameter_context_in, redact_plan_in};
 
 fn with_parameter(name: &str, data_type: &str) -> crate::Plan {
     let snapshot: SnapshotDraft =

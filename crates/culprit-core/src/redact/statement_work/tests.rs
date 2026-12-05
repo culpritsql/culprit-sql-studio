@@ -1,7 +1,7 @@
 use super::{
-    CollectionStop, MeasurementValue, NativeQueryIdentity, NativeReadContext, Observation, ObservationBody,
-    RuntimeMetricKey, RuntimeMetricUnit, SourcePartition, StateSourceCoverage, StatementCounter,
-    StatementCounterSample, StatementCounterSnapshot, digest, redact,
+    CollectionStop, MeasurementValue, NativeQueryIdentity, NativeReadContext, RuntimeMetricKey, RuntimeMetricUnit,
+    SourcePartition, StateSourceCoverage, StatementCounter, StatementCounterSample, StatementCounterSnapshot, digest,
+    redact,
 };
 use crate::{DatabaseIdentity, ErrorDetail, MeasurementScope, ResetMarker, SourceState};
 

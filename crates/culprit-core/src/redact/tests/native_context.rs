@@ -1,4 +1,4 @@
-use super::{Finding, finding_with_current_plan, redact_finding_for_grammar, redact_finding_in, redact_snapshot_in};
+use super::{Finding, redact_finding_in};
 use crate::SnapshotDraft;
 use crate::redact::redact_activity_context_for_sharing;
 use crate::telemetry::MssqlDataset;

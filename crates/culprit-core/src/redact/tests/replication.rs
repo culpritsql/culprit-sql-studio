@@ -1,4 +1,3 @@
-use super::redact_snapshot_in;
 use crate::SnapshotDraft;
 use crate::{DatabaseIdentity, ErrorCode, MeasurementScope, ResetMarker, telemetry::*};
 use std::collections::BTreeMap;

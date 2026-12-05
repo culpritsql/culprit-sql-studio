@@ -1,5 +1,5 @@
 use crate::SnapshotDraft;
-use crate::redact::{opaque, redact_snapshot_in};
+use crate::redact::opaque;
 use crate::{MeasurementScope, ResourceSample, SourceState, source_id, telemetry::*};
 
 fn measurement() -> ResourceMeasurement {
