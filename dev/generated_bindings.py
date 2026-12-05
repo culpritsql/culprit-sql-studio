@@ -46,6 +46,7 @@ NATIVE_PLAN = {
     "postgres": frozenset({"PostgresFailureKind.ts"}),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
+    CounterUnit
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
     CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec
     SessionAction SessionIdFormat IndexState MaintenanceKind PartitionTail ConstraintValidation

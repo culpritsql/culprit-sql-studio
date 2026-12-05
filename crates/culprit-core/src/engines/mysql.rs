@@ -121,6 +121,10 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeEngineSpec for Mysql {
+    fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
+        Some(&culprit_mysql_knowledge::replication::CHANNEL_TREND)
+    }
+
     fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
         Some(culprit_mysql_knowledge::checks::CLEANUP_CHECK_WORDS)
     }

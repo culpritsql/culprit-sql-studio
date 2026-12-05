@@ -31,6 +31,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::identity::FocusedRequestBinding::export(&config)?;
     crate::identity::FocusedRequestMembership::export(&config)?;
     crate::measurement::CounterReading::export(&config)?;
+    crate::measurement::CounterUnit::export(&config)?;
     crate::resources::CleanupHorizon::export(&config)?;
     crate::resources::SequenceCapacity::export(&config)?;
     crate::resources::OperationalCounter::export(&config)?;

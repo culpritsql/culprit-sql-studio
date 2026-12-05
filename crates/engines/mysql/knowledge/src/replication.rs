@@ -288,3 +288,8 @@ fn reports_purged_gtids(row: &impl StatusColumns) -> bool {
     reason.starts_with(b"Cannot replicate because the source purged required binary logs. Replicate the missing transactions from elsewhere,")
         || reason.starts_with(b"The slave is connecting using CHANGE MASTER TO MASTER_AUTO_POSITION = 1, but the master has purged binary logs containing GTIDs that the slave requires. Replicate the missing transactions from elsewhere,")
 }
+
+pub(crate) const CHANNEL_ROW: &str = "replication-channels";
+
+mod trend;
+pub use trend::CHANNEL_TREND;

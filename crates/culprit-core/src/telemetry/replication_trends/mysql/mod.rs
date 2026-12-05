@@ -23,10 +23,6 @@ pub(super) fn engine_trend_context(source: &CollectionDescription) -> Option<Nat
     }
 }
 
-pub(super) fn supports_channel_trend(engine: crate::EngineId, source_name: &str) -> bool {
-    engine == crate::engine_ids::MYSQL && source_name == "mysql-replication-channels"
-}
-
 pub(in crate::telemetry::replication_trends) fn member_reading_from_row(
     source: &CollectionDescription,
     observation: &crate::Observation,

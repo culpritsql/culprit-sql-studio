@@ -69,7 +69,7 @@ ConnectionOutcomeMetricKind.ts ConnectionOutcomeObservation.ts
 ConnectionOutcomeReference.ts ConnectionOutcomeReport.ts ConnectionOutcomeSnapshot.ts ConnectionReview.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ConnectionSpec.ts ContentionBaseline.ts CountBaseline.ts
 CounterNature.ts CounterRatioEntry.ts CounterRatioGap.ts CounterRatioIssue.ts CounterRatioKind.ts
-CounterRatioReport.ts CounterRatioSupport.ts CounterUnit.ts CurrentExecutionPrerequisite.ts
+CounterRatioReport.ts CounterRatioSupport.ts CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileEvidence.ts CurrentExecutionProfileReport.ts
 CurrentRequestWorkEntry.ts CurrentRequestWorkProfile.ts CurrentRequestWorkReport.ts
 CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts DatabasePropertiesObservation.ts

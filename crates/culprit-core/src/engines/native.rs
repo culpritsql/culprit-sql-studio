@@ -4,6 +4,10 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
+        None
+    }
+
     fn cleanup_check_evidence(
         &self,
         _: crate::ResolvedSnapshot<'_>,
