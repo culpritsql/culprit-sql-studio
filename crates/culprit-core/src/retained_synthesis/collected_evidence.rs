@@ -508,7 +508,7 @@ pub fn apply_executable_fix_policy(
             && fix.sql.take().is_some()
         {
             limitations
-                .push(limit(Some(finding.id.clone()), CollectedAnalysisLimit::ExecutableFixPrerequisitesUnknown));
+                .push(limit(Some(finding.id.to_string()), CollectedAnalysisLimit::ExecutableFixPrerequisitesUnknown));
         }
     }
     for query in workload.into_iter().flat_map(|workload| &mut workload.queries) {

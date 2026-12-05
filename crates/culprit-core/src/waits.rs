@@ -5,15 +5,30 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub use crate::model::WaitStat;
 use crate::t;
 pub use culprit_model::resources::{
     CleanupHolder, OpenTransaction, Signal, SignalStatus, SignalUnit, TransactionActivity, signal_id,
 };
 pub use culprit_model::waits::{
     ActivityCategory, ActivityEvent, ActivityHistory, ActivityPeriod, ActivityQuery, ActivityReport, QueryWaitCoverage,
-    SignalScope, WaitCategory, WaitClass, WaitMechanism, WaitMechanismSummary, WaitQuery, WaitSample, WaitScope,
-    WaitStat,
+    SignalScope, WaitCategory, WaitClass, WaitMechanism, WaitMechanismSummary, WaitQuery, WaitScope, WaitsReport,
 };
+
+/// A live sample retains the source's native category names, like live and captured wait rows.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[ts(export)]
+pub struct WaitSample {
+    pub engine: crate::EngineId,
+    pub taken_at: String,
+    pub seconds: f64,
+    pub method: String,
+    pub total_ms: f64,
+    pub categories: Vec<WaitStat>,
+    pub signals: Vec<Signal>,
+    pub active_sessions: Option<f64>,
+    pub notes: Vec<String>,
+}
 
 /// Pressure signals from cheap counters, collected with every scan.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
@@ -260,9 +275,9 @@ mod tests {
     #[test]
     fn native_unknown_labels_are_not_other_measurements_and_workers_are_not_cpu() {
         let mut query = query_with_waits();
-        query.waits[0].category = None;
+        query.waits[0].category = "unclassified".into();
         assert_eq!(query.observed_wait_ms(WaitClass::Other), None);
-        query.waits[0].category = Some(WaitClass::Workers);
+        query.waits[0].category = WaitClass::Workers.category().into();
         assert_eq!(query.observed_wait_ms(WaitClass::Workers), Some(40.0));
         assert_eq!(query.observed_wait_ms(WaitClass::Cpu), None);
     }
