@@ -639,7 +639,7 @@ fn filtered_scan_finding_decision<'s>(
     decision.facts.focuses_plan_view = true;
     decision.facts.workload_dependency = Some(crate::WorkloadDependency::CurrentStatements);
     decision.facts.index_keys = g.keys.clone();
-    decision.set_query_impact(&s.impact);
+    decision.set_query_impact(s.impact.share, s.impact.per_day_ms);
     decision.severity = s.severity;
     decision.confidence = s.confidence;
     decision.tense = if s.history { Tense::Historical } else { Tense::Current };

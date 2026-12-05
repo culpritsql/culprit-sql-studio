@@ -286,7 +286,7 @@ fn scan_heavy_finding_decision<'s>(_snapshot: &'s Snapshot, s: ScanHeavy<'s>) ->
     decision.confidence = s.confidence;
     decision.evidence.impact.score = ScoreBasis::Explicit(s.score);
     if let Some(impact) = &s.impact {
-        decision.set_query_impact(impact);
+        decision.set_query_impact(impact.share, impact.per_day_ms);
     }
     decision.rate_basis = counter_rate_basis(s.measured, s.days);
     decision.tense = if s.stopped { Tense::Historical } else { Tense::Current };

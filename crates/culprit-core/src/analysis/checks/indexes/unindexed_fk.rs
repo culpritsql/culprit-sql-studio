@@ -874,7 +874,7 @@ fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
     decision.confidence = k.confidence;
     decision.evidence.impact.score = ScoreBasis::Explicit(k.score);
     if let Some(impact) = &k.impact {
-        decision.set_query_impact(impact);
+        decision.set_query_impact(impact.share, impact.per_day_ms);
         decision.evidence.impact.score = ScoreBasis::Explicit(k.score);
     }
     decision.facts.advice.disappears_after_rescan = true;

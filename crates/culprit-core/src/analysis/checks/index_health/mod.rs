@@ -5,7 +5,6 @@ use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
 use culprit_model::{Capability, Fix, Severity, Unit, format};
 
-use crate::Check;
 use crate::analysis::indexes::{backs_foreign_key, measured_writes, same_keys, scan_groups_in, too_new};
 
 use crate::analysis::support::*;
@@ -19,7 +18,10 @@ pub use overlapping_index::*;
 pub use scan_heavy::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[&dyn Check] = &[&OverlappingIndexCheck, &OverIndexedCheck, &ScanHeavyCheck];
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
+    use super::BuiltinCheck::{Kit, Legacy};
+    [Kit(&OverlappingIndexCheck), Kit(&OverIndexedCheck), Legacy(&ScanHeavyCheck)]
+};
 
 /// The operation selected by the admitted table dialect. Keep the role independent of the SQL's spelling.
 pub(crate) struct IndexCleanup {

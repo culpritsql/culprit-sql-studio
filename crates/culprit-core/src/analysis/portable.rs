@@ -197,16 +197,17 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
     let source = inputs.source();
     use checks::{index_health, indexes, maintenance, mssql, mysql, postgres, sqlite};
     let index = indexes::IndexEvidence::from_inputs(inputs);
+    let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
     let plans = CheckEngines::Admitted(source.roster()).plans();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
         Box::new(indexes::FilteredScanDiagnosis::bind(index)),
         Box::new(indexes::UnusedIndexDiagnosis::bind(index)),
-        Box::new(indexes::DuplicateIndexDiagnosis::bind(index)),
+        Box::new(duplicate),
         Box::new(indexes::UnindexedFkDiagnosis::bind(index)),
-        Box::new(index_health::OverlappingIndexDiagnosis::bind(index)),
-        Box::new(index_health::OverIndexedDiagnosis::bind(index)),
+        Box::new(overlap),
+        Box::new(over_indexed),
         Box::new(index_health::ScanHeavyDiagnosis::bind(index)),
         Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans, inputs.base())),
         Box::new(checks::tuning::query_family::prepare_query_families(snapshot, access, plans, inputs.base())),

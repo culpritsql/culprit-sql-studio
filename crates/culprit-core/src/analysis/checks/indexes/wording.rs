@@ -1,9 +1,9 @@
 //! Narrow wording inputs for index advice shared by the check and legacy presentation paths.
 
-use crate::analysis::support::{counted, counter_days, counters_may_be_reset_in, days_between, days_counted};
+use crate::analysis::support::{counter_days, counters_may_be_reset_in, days_between};
 use crate::{EngineAccess, SnapshotDraft as Snapshot};
 use culprit_model::i18n::{CatalogKey, Message};
-use culprit_model::{format, key, t};
+use culprit_model::{key, t};
 
 #[derive(Clone, Copy)]
 pub(crate) struct CounterPeriod {
@@ -43,25 +43,16 @@ impl CounterPeriod {
         Self { start, days }
     }
 
+    pub fn portable(self) -> culprit_checks::indexes::CounterPeriod {
+        culprit_checks::indexes::CounterPeriod { start: self.start, days: self.days }
+    }
+
     pub fn say(self) -> String {
-        let since = Message::catalog(self.start, &[]).render();
-        match self.days {
-            Some(days) if days >= 2.0 => t!("support.since.days", days = days_counted(days), since = since),
-            Some(days) if days * 24.0 < 1.0 => {
-                t!("support.since.minutes", n = (days * 24.0 * 60.0).round().max(1.0), since = since)
-            }
-            Some(days) => t!("support.since.hours", n = (days * 24.0).round(), since = since),
-            None => since,
-        }
+        self.portable().say()
     }
 
     pub fn how_many(self, total: f64, days: f64, noun: &str, per_day: bool) -> String {
-        if per_day {
-            let rate = total / days;
-            t!("common.how_many.per_day", count = format::count(rate), noun = counted(noun, rate.round()))
-        } else {
-            t!("common.how_many.since", count = format::count(total), noun = counted(noun, total), since = self.say())
-        }
+        self.portable().how_many(total, days, noun, per_day)
     }
 }
 

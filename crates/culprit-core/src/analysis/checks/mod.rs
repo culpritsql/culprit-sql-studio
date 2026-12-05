@@ -134,8 +134,8 @@ pub(crate) fn builtins() -> Vec<BuiltinCheck> {
     use CheckArea::{Legacy, Mixed};
     let mut checks = Vec::new();
     for area in [
-        Legacy(indexes::CHECKS),
-        Legacy(index_health::CHECKS),
+        Mixed(indexes::CHECKS),
+        Mixed(index_health::CHECKS),
         Mixed(tuning::CHECKS),
         Mixed(queries::CHECKS),
         Legacy(maintenance::CHECKS),

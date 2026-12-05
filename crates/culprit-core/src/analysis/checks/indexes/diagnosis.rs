@@ -1,13 +1,8 @@
 //! Adapter for the index diagnoses during the split between portable and native catalog evidence.
 
 use crate::{CheckEngines, CheckPlans, EngineAccess, Finding, IndexStat, SnapshotDraft as Snapshot};
-use culprit_check_kit::{
-    self as kit, CheckDecl, Decision, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
-    Verdict, Words, evidence::RateBasis,
-};
-use culprit_model::finding::{Actionability, Category, Confidence, Subject};
-use culprit_model::{EngineRefusal, FindingFacts, MetricKey, i18n::Message};
-use culprit_model::{Metric, Severity, Unit};
+use culprit_check_kit::{self as kit, CheckDecl, Decision, MetricValue, Scan, ScoreBasis, Tense, Words};
+use culprit_model::{EngineRefusal, Metric};
 
 pub(crate) fn index_subject_key(index: &IndexStat) -> String {
     format!("{}.{}.{}", index.schema, index.table, index.name)
@@ -42,109 +37,7 @@ impl<'s> IndexEvidence<'s> {
     }
 }
 
-pub(crate) struct IndexDecision {
-    subject_key: String,
-    subject: Subject,
-    pub facts: FindingFacts,
-    pub evidence: Evidence,
-    pub severity: Severity,
-    pub confidence: Confidence,
-    pub actionability: Actionability,
-    pub rate_basis: RateBasis,
-    pub tense: Tense,
-    pub metrics: Vec<IndexMetric>,
-}
-
-impl IndexDecision {
-    pub fn new(key: impl Into<String>, subject: Subject) -> Self {
-        Self {
-            subject_key: key.into(),
-            subject,
-            facts: FindingFacts::default(),
-            evidence: Evidence::default(),
-            severity: Severity::Low,
-            confidence: Confidence::Medium,
-            actionability: Actionability::default(),
-            rate_basis: RateBasis::Unknown,
-            tense: Tense::Current,
-            metrics: Vec::new(),
-        }
-    }
-
-    pub fn set_query_impact(&mut self, impact: &crate::analysis::support::QueryImpact) {
-        self.evidence.impact = ImpactEvidence {
-            score: ScoreBasis::DatabaseTimeShare(impact.share),
-            db_time_share: Some(impact.share),
-            time_ms_per_day: impact.per_day_ms,
-        };
-    }
-
-    pub fn finish<C>(mut self, value: C) -> Decision<IndexCase<C>> {
-        let (metrics, labels) = self.metrics.into_iter().map(|metric| (metric.evidence, metric.label)).unzip();
-        self.evidence.metrics = metrics;
-        Decision {
-            case: IndexCase {
-                value,
-                verdict: Verdict {
-                    severity: self.severity,
-                    confidence: self.confidence,
-                    actionability: self.actionability,
-                    category: Category::Indexes,
-                },
-                labels,
-            },
-            subject_key: self.subject_key,
-            subject: self.subject,
-            evidence: self.evidence,
-            facts: self.facts,
-            rate_basis: self.rate_basis,
-            tense: self.tense,
-        }
-    }
-}
-
-pub struct IndexCase<C> {
-    pub value: C,
-    pub verdict: Verdict,
-    labels: Vec<Message>,
-}
-
-impl<C> IndexCase<C> {
-    pub fn words(&self, word: impl FnOnce(&C) -> Words) -> Words {
-        let mut words = word(&self.value);
-        words.metric_labels = self.labels.iter().map(Message::render).collect();
-        words
-    }
-}
-
-pub(crate) struct IndexMetric {
-    evidence: MetricEvidence,
-    label: Message,
-}
-
-impl IndexMetric {
-    pub fn said(key: culprit_model::i18n::CatalogKey<'static>, value: f64, unit: Unit) -> Self {
-        Self::keyed(key, MetricValue::Number { value, unit })
-    }
-
-    pub fn said_text(key: culprit_model::i18n::CatalogKey<'static>, value: String) -> Self {
-        Self::keyed(key, MetricValue::Text(value))
-    }
-
-    fn keyed(key: culprit_model::i18n::CatalogKey<'static>, value: MetricValue) -> Self {
-        Self {
-            evidence: MetricEvidence {
-                key: Some(MetricKey::parse(culprit_model::i18n::catalog_key_text(key)).expect("literal metric key")),
-                value,
-            },
-            label: Message::catalog(key, &[]),
-        }
-    }
-
-    pub fn unkeyed(label: Message, value: f64, unit: Unit) -> Self {
-        Self { evidence: MetricEvidence { key: None, value: MetricValue::Number { value, unit } }, label }
-    }
-}
+pub(crate) use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric};
 
 pub(crate) fn legacy_finding<C>(
     declaration: &CheckDecl,
@@ -306,11 +199,6 @@ pub(crate) fn has_plan_evidence(scan: &Scan<'_>) -> bool {
         .is_some_and(|work| !work.queries.is_empty() && work.queries.iter().all(|query| query.plan.is_some()))
 }
 
-pub(crate) fn has_table_writes(scan: &Scan<'_>) -> bool {
-    let tables = &scan.base().fields().tables;
-    !tables.is_empty() && tables.iter().all(|table| table.inserts.is_some())
-}
-
 pub(crate) fn has_table_scans(scan: &Scan<'_>) -> bool {
     let tables = &scan.base().fields().tables;
     !tables.is_empty() && tables.iter().all(|table| table.rows.is_some() && table.seq_rows_read.is_some())
@@ -321,6 +209,78 @@ mod tests {
     use super::*;
     use crate::analysis::{index_health, indexes};
     use culprit_check_kit::Contributions;
+
+    #[test]
+    fn catalog_index_slots_run_in_order_for_live_and_retained_reports() {
+        use crate::analysis::Pipeline;
+        use crate::analysis::checks::{BuiltinCheck, builtins};
+        use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+        use crate::synthesis_report::RetainedReportParts;
+        use crate::{CheckStatus, SourceState};
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let engines = CheckEngines::Admitted(&roster);
+        let ids = ["duplicate-index", "overlapping-index", "over-indexed"];
+        let ordered = builtins()
+            .into_iter()
+            .filter_map(|slot| {
+                let metadata = match slot {
+                    BuiltinCheck::Kit(kit) => kit.info_in(engines),
+                    BuiltinCheck::Legacy(legacy) => {
+                        assert!(!ids.contains(&legacy.info_in(engines).id.as_str()));
+                        return None;
+                    }
+                };
+                ids.contains(&metadata.id.as_str()).then(|| metadata.id.to_string())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ordered, ids);
+
+        for fixture in [
+            include_str!("../../../../../../fixtures/mssql-demo.json"),
+            include_str!("../../../../../../fixtures/postgres-demo.json"),
+        ] {
+            let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let slots = Contributions::default();
+            let pipeline = Pipeline::builtin();
+            let replay = |snapshot| {
+                culprit_protocol::assemble_report::<RetainedReportParts, _>(
+                    ReportInput { snapshot, roster: &roster, owner, contributions: &slots },
+                    |input| pipeline.build(input),
+                )
+                .unwrap()
+            };
+            let select = |report: &crate::Report| {
+                report
+                    .findings
+                    .iter()
+                    .filter(|finding| ids.contains(&finding.check.as_str()))
+                    .map(|finding| serde_json::to_value(finding).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let live = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &slots).unwrap();
+            assert_eq!(select(&live), select(&replay(snapshot.clone())));
+
+            let mut denied = snapshot;
+            denied.sources.retain(|source| source.source != crate::source_id::INDEXES);
+            denied.sources.push(crate::SourceOutcome {
+                source: crate::source_id::INDEXES.into(),
+                state: SourceState::Unavailable,
+                reason: None,
+            });
+            assert_eq!(denied.sources.last().unwrap().state, SourceState::Unavailable);
+            let live = pipeline.run_with_contributions(denied.clone(), &roster, owner, &slots).unwrap();
+            let retained = replay(denied);
+            for report in [&live, &retained] {
+                assert!(select(report).is_empty());
+                assert_eq!(
+                    report.assessments.iter().find(|assessment| assessment.check == "duplicate-index").unwrap().status,
+                    CheckStatus::Unavailable
+                );
+            }
+        }
+    }
 
     #[test]
     fn index_diagnoses_use_only_their_paired_scan_and_preserve_legacy_findings() {
@@ -338,20 +298,15 @@ mod tests {
         let access = EngineAccess::admitted(resolved.engine());
         let plans = CheckEngines::Admitted(&roster).plans();
 
-        let duplicate = indexes::DuplicateIndexDiagnosis::bind(evidence);
+        let [duplicate, overlap, over_indexed] = catalog_checks(resolved, inputs.base()).unwrap();
         let filtered = indexes::FilteredScanDiagnosis::bind(evidence);
         let unused = indexes::UnusedIndexDiagnosis::bind(evidence);
         let foreign_key = indexes::UnindexedFkDiagnosis::bind(evidence);
-        let overlap = index_health::OverlappingIndexDiagnosis::bind(evidence);
-        let over_indexed = index_health::OverIndexedDiagnosis::bind(evidence);
         let scans = index_health::ScanHeavyDiagnosis::bind(evidence);
-        let checks: [(&dyn kit::Check, &dyn crate::Check); 7] = [
+        let checks: [(&dyn kit::Check, &dyn crate::Check); 4] = [
             (&filtered, &indexes::FilteredScanCheck),
             (&unused, &indexes::UnusedIndexCheck),
-            (&duplicate, &indexes::DuplicateIndexCheck),
             (&foreign_key, &indexes::UnindexedFkCheck),
-            (&overlap, &index_health::OverlappingIndexCheck),
-            (&over_indexed, &index_health::OverIndexedCheck),
             (&scans, &index_health::ScanHeavyCheck),
         ];
         for (check, legacy) in checks {
@@ -362,12 +317,19 @@ mod tests {
                 assert_eq!(serde_json::to_value(finding).unwrap(), serde_json::to_value(original).unwrap());
             }
         }
-        let duplicate = &duplicate as &dyn kit::Check;
-        let findings = duplicate.run(&scan).unwrap();
+        let catalog: [&dyn kit::Check; 3] = [&duplicate, &overlap, &over_indexed];
+        for check in catalog {
+            assert!(check.run(&another).is_err(), "catalog facts belong to the exact scan");
+            let expected = run_registered(check.declaration().id.as_str(), &snapshot, access, plans);
+            assert_eq!(
+                serde_json::to_value(check.run(&scan).unwrap()).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+        }
+        let findings = catalog[0].run(&scan).unwrap();
         assert!(!findings.is_empty(), "the fixture has duplicate index evidence");
         assert_eq!(findings[0].facts.fix_kind, Some(crate::FixActionKind::DropIndex));
         assert_eq!(findings[0].facts.index_advice, Some(crate::IndexAdviceRole::Cleanup));
-        assert!(duplicate.run(&another).is_err(), "even equal portable rows cannot borrow another capture's evidence");
     }
 
     #[test]
@@ -389,4 +351,124 @@ mod tests {
         assert_eq!(advice.facts.index_advice, Some(crate::IndexAdviceRole::Add));
         assert_eq!(advice.facts.fix_kind, None);
     }
+}
+
+pub(crate) use culprit_checks::indexes::catalog::{KeyLayout, SearchIndex, Usage};
+
+fn layout(index: &IndexStat) -> KeyLayout<'_> {
+    match index.docdb.as_ref() {
+        Some(docdb) => KeyLayout::HashGroup(&docdb.hash_columns),
+        None if index.kind.eq_ignore_ascii_case("lsm") => KeyLayout::Unknown,
+        None => KeyLayout::Ordered,
+    }
+}
+
+pub(crate) fn search_index(index: &IndexStat) -> SearchIndex<'_> {
+    SearchIndex {
+        schema: &index.schema,
+        table: &index.table,
+        name: &index.name,
+        kind: &index.kind,
+        columns: &index.columns,
+        include: &index.include,
+        opclasses: index.opclasses.as_deref(),
+        filter: index.filter.as_deref(),
+        filter_facts: index.filter_facts.as_ref(),
+        layout: layout(index),
+        unique: index.is_unique,
+        primary: index.is_primary_key,
+        clustered: index.is_clustered,
+        disabled: index.is_disabled,
+        partition: index.partition_of.is_some(),
+        reads: index.reads,
+        size: index.size_bytes,
+        created: index.created_at_latest.as_deref(),
+    }
+}
+
+pub(crate) fn search_rows(snapshot: &Snapshot) -> Vec<SearchIndex<'_>> {
+    snapshot.indexes.iter().map(search_index).collect()
+}
+
+pub(crate) fn usage(snapshot: &Snapshot, profile: &crate::Profile) -> Usage {
+    Usage {
+        all_read_members: super::index_usage_covers_all_read_members(snapshot),
+        watched_days: crate::analysis::support::watched_days_in(snapshot, profile),
+    }
+}
+
+fn catalog_contribution(
+    source: crate::ResolvedSnapshot<'_>,
+) -> kit::Result<kit::Contributed<culprit_checks::indexes::CatalogFacts<'_>>> {
+    let snapshot = source.wire();
+    let access = EngineAccess::admitted(source.engine());
+    let rate_days = super::counter_days_for_rate(snapshot);
+    let origin = culprit_model::SectionProvenance {
+        engine: source.engine().id(),
+        scan_id: Some(snapshot.id.clone()),
+        database: snapshot.identity.clone(),
+        taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at)?,
+    };
+    Ok(kit::Contributed::new(
+        origin,
+        culprit_checks::indexes::CatalogFacts {
+            layouts: snapshot.indexes.iter().map(layout).collect(),
+            catalog_available: crate::analysis::evidence::index_catalog_in(snapshot, access).is_none(),
+            usage: usage(snapshot, access.profile()),
+            period: super::wording::CounterPeriod::from_snapshot(snapshot, access).portable(),
+            rate_days,
+            describe_rate: rate_days
+                .is_some_and(|days| super::counters_measure_a_day_in(snapshot, days, access.profile())),
+        },
+    ))
+}
+
+pub(crate) fn catalog_checks<'a>(
+    source: crate::ResolvedSnapshot<'a>,
+    base: &'a crate::SnapshotBase,
+) -> kit::Result<[culprit_checks::indexes::CatalogCheck<'a>; 3]> {
+    use culprit_checks::indexes::{CatalogCheck, CatalogRule};
+    let facts = catalog_contribution(source)?;
+    Ok([
+        CatalogCheck::bind(base, facts.clone(), CatalogRule::Duplicate, super::duplicate_index_declaration().id),
+        CatalogCheck::bind(
+            base,
+            facts.clone(),
+            CatalogRule::Overlapping,
+            crate::analysis::index_health::overlapping_index_declaration().id,
+        ),
+        CatalogCheck::bind(
+            base,
+            facts,
+            CatalogRule::OverIndexed,
+            crate::analysis::index_health::over_indexed_declaration().id,
+        ),
+    ])
+}
+
+pub(crate) fn catalog_check(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &Scan<'_>,
+    rule: culprit_checks::indexes::CatalogRule,
+    declaration: CheckDecl,
+) -> kit::Result<Vec<Finding>> {
+    let check =
+        culprit_checks::indexes::CatalogCheck::bind(scan.base(), catalog_contribution(source)?, rule, declaration.id);
+    Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
+}
+
+#[cfg(test)]
+pub(crate) fn run_registered(
+    id: &str,
+    snapshot: &Snapshot,
+    access: EngineAccess,
+    plans: CheckPlans<'_>,
+) -> Vec<Finding> {
+    let engines = CheckEngines::Admitted(plans.roster());
+    crate::analysis::all()
+        .into_iter()
+        .find(|check| check.info_in(engines).id == id)
+        .unwrap()
+        .run_in(snapshot, access, plans)
+        .unwrap()
 }

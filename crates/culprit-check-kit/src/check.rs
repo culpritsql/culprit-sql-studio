@@ -155,6 +155,20 @@ pub struct Decision<Case> {
     pub tense: Tense,
 }
 
+impl<C> Decision<C> {
+    pub fn map_case<T>(self, map: impl FnOnce(C) -> T) -> Decision<T> {
+        Decision {
+            case: map(self.case),
+            subject_key: self.subject_key,
+            subject: self.subject,
+            facts: self.facts,
+            evidence: self.evidence,
+            rate_basis: self.rate_basis,
+            tense: self.tense,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Words {
     /// Optional display wording for a subject whose identity is supplied separately by the decision.

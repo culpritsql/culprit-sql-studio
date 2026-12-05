@@ -1,0 +1,253 @@
+use super::*;
+use culprit_model::IndexWriteAccounting;
+use culprit_model::catalog::TableStat;
+
+pub const MANY_INDEXES: usize = 7;
+
+/// Writes a day that make many secondary indexes a cost worth a finding: statements on SQL Server, rows elsewhere
+/// (see [`IndexWrites`]). A statement writes at least a row, so the bar is never looser on SQL Server.
+pub const MANY_WRITES_A_DAY: f64 = 50_000.0;
+
+/// The writes to a table that maintain its secondary indexes, since its counters started, and what the count counts.
+pub struct IndexWrites {
+    pub total: f64,
+    pub days: f64,
+    /// SQL Server counts write statements on the clustered index (`user_updates`), whatever rows each touched;
+    /// PostgreSQL and MySQL count rows.
+    pub statements: bool,
+}
+
+impl IndexWrites {
+    /// The counted noun's key: write statements on SQL Server, rows written elsewhere.
+    pub fn unit(&self) -> &'static str {
+        if self.statements { key!("common.noun.write_statement") } else { key!("common.noun.row_written") }
+    }
+}
+
+pub(super) fn declaration(id: culprit_model::CheckId) -> CheckDecl {
+    let mut declaration = CheckDecl::new(id, Category::Indexes);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().over_indexed);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires = &[
+        culprit_check_kit::evidence::Requirement::Observed(super::has_index_catalog),
+        culprit_check_kit::evidence::Requirement::Observed(super::has_table_writes),
+    ];
+    declaration.refine_role = Some(culprit_model::finding::FindingRole::OverIndexed);
+    declaration
+}
+
+pub struct OverIndexed<'s> {
+    period: CounterPeriod,
+    cleanup: Vec<IndexCleanup>,
+    table: &'s TableStat,
+    /// Its secondary indexes that writes maintain.
+    secondary: usize,
+    writes: IndexWrites,
+    /// The writes are said a day (over 20 hours of counters), otherwise as counted.
+    measured: bool,
+    /// What each write does to the indexes, as the engine keeps them.
+    upkeep: IndexWriteAccounting,
+    /// Those nothing reads, a wider one covers, or that are hidden or invalid and still maintained: where to start.
+    idle: Vec<&'s IndexStat>,
+    severity: Severity,
+    score: f64,
+    confidence: Confidence,
+}
+
+pub(super) fn decide<'s>(o: OverIndexed<'s>) -> Decision<IndexCase<OverIndexed<'s>>> {
+    let t = o.table;
+    let w = &o.writes;
+    let (total, days) = (w.total, w.days);
+    let writes = total / days;
+    let table_name = t.qualified();
+    let mut decision = IndexDecision::new(&table_name, subject(SubjectKind::Table, &table_name));
+    decision.severity = o.severity;
+    decision.confidence = o.confidence;
+    decision.evidence.impact.score = ScoreBasis::Explicit(o.score);
+    decision.rate_basis = counter_rate_basis(o.measured, days);
+    decision.metrics.push(IndexMetric::said(
+        key!("check.over_indexed.metric.secondary"),
+        o.secondary as f64,
+        Unit::Count,
+    ));
+    decision.metrics.push(match (w.statements, o.measured) {
+        (true, true) => IndexMetric::said(key!("check.over_indexed.metric.statements_per_day"), writes, Unit::Count),
+        (false, true) => IndexMetric::said(key!("check.over_indexed.metric.rows_per_day"), writes, Unit::Count),
+        (true, false) => IndexMetric::said(key!("check.over_indexed.metric.statements"), total, Unit::Count),
+        (false, false) => IndexMetric::said(key!("check.over_indexed.metric.rows"), total, Unit::Count),
+    });
+    decision.metrics.push(IndexMetric::said(key!("check.over_indexed.metric.idle"), o.idle.len() as f64, Unit::Count));
+    decision.facts.fix_kind = shared_cleanup_role(&o.cleanup);
+    decision.finish(o)
+}
+
+pub(super) fn word_over_indexed(o: &OverIndexed<'_>) -> Words {
+    let t = o.table;
+    let w = &o.writes;
+    let (total, days) = (w.total, w.days);
+    let writes = total / days;
+    let count = o.secondary.to_string();
+    let table_name = t.qualified();
+    let mut words = Words {
+        title: t!(
+            "check.over_indexed.title",
+            table = &t.name,
+            count = &count,
+            how_many = o.period.how_many(total, days, w.unit(), o.measured)
+        ),
+        ..Words::default()
+    };
+    let index_writes = |noun: &str| o.period.how_many(total * o.secondary as f64, days, noun, o.measured);
+    let upkeep = match o.upkeep {
+        IndexWriteAccounting::Statements => t!(
+            "check.over_indexed.summary.upkeep_statements",
+            table = &table_name,
+            count = &count,
+            how_many = o.period.how_many(total, days, w.unit(), o.measured)
+        ),
+        IndexWriteAccounting::NonHotRows => t!(
+            "check.over_indexed.summary.upkeep_entries",
+            table = &table_name,
+            count = &count,
+            how_many = index_writes(key!("common.noun.index_entry"))
+        ),
+        IndexWriteAccounting::Changes => t!(
+            "check.over_indexed.summary.upkeep_changes",
+            table = &table_name,
+            count = &count,
+            how_many = index_writes(key!("common.noun.index_change"))
+        ),
+    };
+    let start = match o.idle.as_slice() {
+        [] => t!("check.over_indexed.summary.all_read"),
+        [one] => t!("check.over_indexed.summary.one_idle", index = &one.name),
+        many => t!(
+            "check.over_indexed.summary.idle",
+            count = many.len().to_string(),
+            indexes = format::list(&many.iter().map(|i| i.name.clone()).collect::<Vec<_>>())
+        ),
+    };
+    words.summary = [upkeep, start].join(" ");
+    set_label(
+        &mut words,
+        match (w.statements, o.measured) {
+            (true, true) => {
+                t!("check.over_indexed.impact.statements_per_day", count = &count, writes = format::count(writes))
+            }
+            (false, true) => {
+                t!("check.over_indexed.impact.rows_per_day", count = &count, writes = format::count(writes))
+            }
+            (true, false) => t!("check.over_indexed.impact.statements", count = &count, writes = format::count(total)),
+            (false, false) => t!("check.over_indexed.impact.rows", count = &count, writes = format::count(total)),
+        },
+    );
+    words.fix = Some(Fix {
+        summary: if o.idle.is_empty() {
+            t!("check.over_indexed.fix.review")
+        } else if o.idle.iter().all(|i| i.is_disabled) {
+            t!("check.over_indexed.fix.drop_hidden")
+        } else {
+            t!("check.over_indexed.fix.hide")
+        },
+        sql: (!o.cleanup.is_empty())
+            .then(|| o.cleanup.iter().map(|action| action.sql.as_str()).collect::<Vec<_>>().join("\n")),
+        cost: None,
+    });
+    words.verify = vec![t!("check.over_indexed.verify", table = &t.name)];
+    words
+}
+
+impl IndexWrites {
+    pub fn observed(
+        total: f64,
+        days: f64,
+        hot: Option<f64>,
+        updates: Option<f64>,
+        accounting: IndexWriteAccounting,
+    ) -> Self {
+        let hot = if accounting == IndexWriteAccounting::NonHotRows {
+            hot.unwrap_or(0.0).min(updates.unwrap_or(0.0))
+        } else {
+            0.0
+        };
+        Self { total: (total - hot).max(0.0), days, statements: accounting == IndexWriteAccounting::Statements }
+    }
+}
+
+pub(super) fn cases<'a>(
+    base: &'a SnapshotBase,
+    profile: &culprit_model::profile::Profile,
+    facts: &CatalogFacts<'_>,
+    rows: &[SearchIndex<'_>],
+    redundant: &[(usize, usize)],
+    cleanup: impl Fn(&IndexStat) -> IndexCleanup,
+) -> Vec<Decision<IndexCase<OverIndexed<'a>>>> {
+    let Some(days) = facts.rate_days else { return Vec::new() };
+    let fields = base.fields();
+    let accounting = profile.index_write_accounting();
+    let invalid =
+        profile.inactive_index_state(profile.server_policy(&fields.server)) == culprit_model::IndexState::Invalid;
+    let measured = facts.describe_rate;
+    let mut cases = Vec::new();
+    for table in fields.tables.iter().filter(|table| table.partition_of.is_none()) {
+        let indexes_on_table = || {
+            fields.indexes.iter().enumerate().filter(|(_, index)| {
+                index.schema.eq_ignore_ascii_case(&table.schema) && index.table.eq_ignore_ascii_case(&table.name)
+            })
+        };
+        let secondary: Vec<_> = indexes_on_table()
+            .filter(|(_, i)| !i.is_primary_key && !i.is_clustered && i.maintained.unwrap_or(!i.is_disabled))
+            .collect();
+        if secondary.len() < MANY_INDEXES {
+            continue;
+        }
+        let base_writes =
+            indexes_on_table().find(|(_, i)| i.is_clustered || i.is_primary_key).and_then(|(_, i)| i.writes);
+        let table_writes = || Some(table.inserts? + table.updates.unwrap_or(0.0) + table.deletes.unwrap_or(0.0));
+        let Some(total) = base_writes.or_else(table_writes) else { continue };
+        let writes = IndexWrites::observed(
+            total,
+            days,
+            table.storage.as_ref().and_then(|storage| storage.hot_updates),
+            table.updates,
+            accounting,
+        );
+        let per_day = writes.total / days;
+        if per_day < MANY_WRITES_A_DAY {
+            continue;
+        }
+        let idle: Vec<_> = secondary
+            .iter()
+            .filter_map(|(pos, row)| {
+                let since = fields.taken_at.as_str();
+                let redundant = redundant.iter().any(|(i, _)| {
+                    let key = &rows[*i];
+                    (key.schema, key.table, key.name) == (row.schema.as_str(), row.table.as_str(), row.name.as_str())
+                });
+                let may_remove = facts.usage.proves_unused(&rows[*pos], since)
+                    || redundant
+                    || (row.is_disabled
+                        && row.maintained == Some(true)
+                        && !row.is_unique
+                        && !rows[*pos].too_new(since)
+                        && (invalid || row.reads == Some(0.0)));
+                may_remove.then_some(*row)
+            })
+            .collect();
+        let severity = if idle.is_empty() { Severity::Low } else { Severity::Medium };
+        cases.push(decide(OverIndexed {
+            period: facts.period,
+            cleanup: idle.iter().map(|row| cleanup(row)).collect(),
+            table,
+            secondary: secondary.len(),
+            writes,
+            measured,
+            upkeep: accounting,
+            severity,
+            score: severity_score(severity) + (per_day.log10() - 4.0).max(0.0) * 3.0,
+            confidence: if idle.is_empty() { Confidence::Low } else { Confidence::Medium },
+            idle,
+        }));
+    }
+    cases
+}
