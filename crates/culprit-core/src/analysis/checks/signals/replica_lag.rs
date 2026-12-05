@@ -145,7 +145,7 @@ pub struct InactiveSlot<'s> {
 
 fn lagging(snapshot: &Snapshot, access: EngineAccess) -> Vec<Lagging<'_>> {
     let Some(p) = snapshot.pressure.as_ref() else { return Vec::new() };
-    cases(&p.replicas, &snapshot.server, access.resolved().expect("check access is admitted"))
+    cases(&p.replicas, &snapshot.server, access.resolved())
 }
 
 fn cases<'s>(replicas: &'s [Replica], server: &ServerInfo, engine: Engine) -> Vec<Lagging<'s>> {

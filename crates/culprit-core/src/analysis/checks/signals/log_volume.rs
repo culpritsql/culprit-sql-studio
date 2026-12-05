@@ -184,7 +184,7 @@ fn log_writes<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: crate::Ch
     let Some(workload) = snapshot.workload.as_ref() else {
         return Vec::new();
     };
-    let engine = access.resolved().expect("check access is admitted");
+    let engine = access.resolved();
     let compression = snapshot.setting("wal_compression").map(|setting| wal_compressed(&setting.value));
     let target = |query: &QueryStat| {
         log_target(snapshot, access, plans, query)

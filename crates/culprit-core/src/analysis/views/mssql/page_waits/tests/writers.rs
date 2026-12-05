@@ -200,7 +200,7 @@ fn target_writing_plan_is_actionable_context_without_latch_owner_or_cost_attribu
         &context,
         Some(&row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert_eq!(report.entries[0].relation, PageWriterRelation::TargetObjectWrite);
@@ -235,7 +235,7 @@ fn archived_missing_row_retains_question_and_partial_coverage_without_a_native_z
         &context,
         None,
         Some(&source(SourceState::Collected)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert!(report.entries.is_empty());
@@ -271,7 +271,7 @@ fn unavailable_plan_or_contemporary_maintenance_does_not_become_a_proven_writer(
         &context,
         Some(&row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert_eq!(report.entries[0].relation, PageWriterRelation::Unavailable);
@@ -291,7 +291,7 @@ fn wrong_source_changed_request_and_injected_payload_are_rejected() {
             &context,
             Some(&row),
             Some(&wrong),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap()
+            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
         )
         .is_err()
     );
@@ -303,7 +303,7 @@ fn wrong_source_changed_request_and_injected_payload_are_rejected() {
             &context,
             Some(&changed),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap()
+            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
         )
         .is_err()
     );
@@ -320,7 +320,7 @@ fn wrong_source_changed_request_and_injected_payload_are_rejected() {
             &context,
             Some(&changed),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap()
+            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
         )
         .is_err()
     );
@@ -351,7 +351,7 @@ fn distinct_write_patterns_and_an_unrelated_reader_keep_their_own_qualified_quer
         &context,
         Some(&row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert_eq!(report.entries.len(), 3);
@@ -400,7 +400,7 @@ fn a_negative_mars_peer_withdraws_query_and_operator_links_for_only_its_exact_se
             &context,
             Some(&row),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
         )
         .unwrap();
         assert!(report.entries[1].sql.is_none());
@@ -438,7 +438,7 @@ fn missing_requests_and_native_sql_unavailability_remain_distinct_for_partial_ca
             &context,
             Some(&row),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
         )
         .unwrap();
         assert_eq!(report.entries[0].sql, Some(DefinitionPayload::Unavailable { reason }));
@@ -451,7 +451,7 @@ fn missing_requests_and_native_sql_unavailability_remain_distinct_for_partial_ca
             &context,
             Some(&row),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
         )
         .unwrap();
         assert!(missing.entries[0].sql.is_none() && missing.entries[0].client.is_none());
@@ -483,7 +483,7 @@ fn changed_page_mapping_keeps_the_original_target_without_attaching_current_writ
             &context,
             Some(&reused),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap()
+            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
         )
         .is_err()
     );
@@ -496,7 +496,7 @@ fn changed_page_mapping_keeps_the_original_target_without_attaching_current_writ
         &context,
         Some(&row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert_eq!(report.original_target, focus.target);
@@ -533,7 +533,7 @@ fn guarded_sql_is_redacted_for_presentation_without_rewriting_its_native_proof()
         &context,
         Some(&row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert_eq!(

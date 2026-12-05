@@ -159,7 +159,7 @@ impl Check for Marker {
         engine: culprit_core::EngineAccess,
         _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
-        let owner = engine.resolved().expect("the plug-in receives the admitted engine");
+        let owner = engine.resolved();
         let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &self.0, owner).unwrap();
         let mut f = report.findings.into_iter().next().expect("the demo has findings");
         f.check = culprit_core::CheckId::parse("acme.marker").expect("declared check ID");

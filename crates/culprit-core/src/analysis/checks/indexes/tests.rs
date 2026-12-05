@@ -350,7 +350,7 @@ fn widening_bringing_back_and_write_costs_say_what_they_said() {
                 s.server.product = "MariaDB".into();
                 s.server.version = "10.11.6-MariaDB".into();
             }
-            let owner = crate::analysis::test_access(&engine).resolved().unwrap();
+            let owner = crate::analysis::test_access(&engine).resolved();
             let tag = format!("{owner:?} {}", s.server.version);
             out.push(format!("{tag} held: {}", words(widen_index(&s, &plain, &cols(&["total"])))));
             out.push(format!("{tag} add: {}", words(widen_index(&s, &plain, &cols(&["created_at", "total"])))));

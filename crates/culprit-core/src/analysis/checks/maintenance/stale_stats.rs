@@ -135,7 +135,7 @@ fn stale_tables<'s>(
     access: crate::EngineAccess,
     plans: crate::CheckPlans<'_>,
 ) -> Vec<StaleTable<'s>> {
-    let owner = access.resolved().expect("check access is admitted");
+    let owner = access.resolved();
     let native = crate::native_spec(owner);
     let mut stale = native.stale_statistics(snapshot);
     let auto_update = native.automatic_statistics_updates(snapshot);

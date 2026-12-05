@@ -109,7 +109,7 @@ pub struct ConnectionChurn {
 
 fn new_connections(snapshot: &Snapshot, access: EngineAccess) -> Vec<ConnectionChurn> {
     let Some(pressure) = snapshot.pressure.as_ref() else { return Vec::new() };
-    let engine = access.resolved().expect("check access is admitted");
+    let engine = access.resolved();
     let period = connection_period(snapshot, engine);
     let cache = snapshot.setting("thread_cache_size").and_then(|s| s.value.trim().parse::<f64>().ok());
     churn_case(&snapshot.server, engine, Some(&pressure.base), period, cache).into_iter().collect()

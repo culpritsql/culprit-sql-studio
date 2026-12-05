@@ -341,7 +341,7 @@ impl Pipeline {
         mut engine: crate::EngineAccess,
         engines: crate::CheckEngines<'_>,
     ) -> crate::Result<Report> {
-        let roster = engines.roster().expect("check engines always carry a roster");
+        let roster = engines.roster();
         let evidence = Some(crate::ReportEvidence {
             input: Box::new(snapshot.clone()),
             collected: None,

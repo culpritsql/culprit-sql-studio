@@ -129,7 +129,7 @@ fn planning_times(snapshot: &Snapshot, access: EngineAccess) -> Vec<PlanningTime
     let Some(workload) = snapshot.workload.as_ref() else {
         return Vec::new();
     };
-    let engine = access.resolved().expect("check access is admitted");
+    let engine = access.resolved();
     cases(
         workload,
         &snapshot.server,

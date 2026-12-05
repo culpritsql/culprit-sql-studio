@@ -25,7 +25,7 @@ fn report(
         context,
         Some(row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
     )
     .unwrap()
 }
@@ -112,7 +112,7 @@ fn source_visibility_and_checked_index_incarnation_are_required_without_treating
         &context,
         Some(&row),
         None,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert!(!has_candidate(&unknown_source));
@@ -230,7 +230,7 @@ fn lost_current_mapping_never_promotes_historical_end_links_to_a_current_insert_
         &context,
         None,
         Some(&source(SourceState::Collected)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert!(!has_candidate(&missing));
@@ -282,7 +282,7 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
                 &context,
                 Some(&row),
                 Some(&source(SourceState::Partial)),
-                crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap()
+                crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
             )
             .is_err()
         );
@@ -306,7 +306,7 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
                 &context,
                 Some(&row),
                 Some(&source(SourceState::Partial)),
-                crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap()
+                crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
             )
             .is_err()
         );
@@ -323,7 +323,7 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
             &context,
             Some(&row),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap()
+            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
         )
         .is_err()
     );

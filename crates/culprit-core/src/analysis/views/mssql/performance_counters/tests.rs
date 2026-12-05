@@ -131,7 +131,7 @@ fn outcome(state: SourceState) -> SourceOutcome {
 fn explain_sample(set: &NativeCounterSet) -> Result<PerformanceCounterReport> {
     explain_in(
         PerformanceCounterEvidence::Snapshot {
-            engine: crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved().unwrap(),
+            engine: crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
             samples: &[set],
             source: Some(&outcome(SourceState::Collected)),
         },

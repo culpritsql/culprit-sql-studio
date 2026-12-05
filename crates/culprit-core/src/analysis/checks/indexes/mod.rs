@@ -66,7 +66,7 @@ fn widen_index_for(
     existing: &IndexStat,
     include: &[String],
 ) -> Widening {
-    let engine = access.resolved().expect("check access is admitted");
+    let engine = access.resolved();
     let Ok(server) = crate::ResolvedServer::open(server, engine) else {
         return Widening::Refused(t!("view.plan_advice.index.definitions_unavailable"));
     };

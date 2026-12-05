@@ -205,7 +205,7 @@ fn collect_optimizer_candidates(
 ) {
     let s = scope.snapshot;
     let queries = s.queries();
-    let native = crate::native_spec(scope.engine.resolved().expect("advisor access is admitted"));
+    let native = crate::native_spec(scope.engine.resolved());
     let requests = culprit_mssql::optimizer_requests::merge_candidates(
         s.missing_indexes
             .iter()

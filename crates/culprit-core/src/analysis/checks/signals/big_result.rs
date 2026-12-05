@@ -105,7 +105,7 @@ fn big_results<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: crate::C
     let Some(workload) = snapshot.workload.as_ref() else {
         return Vec::new();
     };
-    let engine = access.resolved().expect("check access is admitted");
+    let engine = access.resolved();
     let width = |query: &QueryStat| {
         query.costs.as_ref().and_then(|costs| costs.row_bytes).or_else(|| {
             let view = plans.plan_view(query.plan.as_ref()?).ok()??;

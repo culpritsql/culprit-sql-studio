@@ -154,7 +154,7 @@ culprit_check_kit::diagnose!(HeldCleanupDiagnosis<'_>);
 
 fn held_cleanups(snapshot: &Snapshot, access: EngineAccess) -> Vec<HeldCleanup> {
     let Some(pressure) = pressure(snapshot) else { return Vec::new() };
-    let engine = access.resolved().expect("check access is admitted");
+    let engine = access.resolved();
     cases(&snapshot.server, engine, Some(&pressure.base), pressure.native.retention.as_ref())
 }
 

@@ -139,7 +139,7 @@ fn qualify<'a, P, C, V, W, T>(
 
 fn frequent_retries(snapshot: &Snapshot, access: crate::EngineAccess) -> Vec<RetriedStatement<'_>> {
     let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
-    let native = crate::native_spec(access.resolved().expect("check access is admitted"));
+    let native = crate::native_spec(access.resolved());
     app_queries_in(snapshot, access)
         .filter_map(|query| {
             let (member, counts) = native.query_retries(query)?;

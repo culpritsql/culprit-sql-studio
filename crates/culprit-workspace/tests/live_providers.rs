@@ -429,7 +429,7 @@ impl culprit_core::Check for AnalysisWitness {
         engine: culprit_core::EngineAccess,
         plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
-        let engine = engine.resolved().expect("admitted analysis used the raw engine id");
+        let engine = engine.resolved();
         let expected = self.roster.resolve(&engine_ids::SQLITE).unwrap();
         assert_eq!(snapshot.server.engine, engine.id());
         assert!(std::ptr::eq(engine.spec(), expected.spec()));

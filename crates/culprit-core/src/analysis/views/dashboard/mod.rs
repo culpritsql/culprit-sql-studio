@@ -106,14 +106,9 @@ pub fn dashboard_in(
     plans: crate::CheckPlans<'_>,
 ) -> crate::Result<Dashboard> {
     let advice = crate::analysis::advisor::index_advice_in(report, engine, plans)?;
-    Ok(dashboard_with(
-        report,
-        engine.resolved().expect("dashboard access is admitted"),
-        engine.profile(),
-        &advice,
-        Some((engine, plans)),
-        |ability| engine.refused(ability),
-    ))
+    Ok(dashboard_with(report, engine.resolved(), engine.profile(), &advice, Some((engine, plans)), |ability| {
+        engine.refused(ability)
+    }))
 }
 
 fn dashboard_with(

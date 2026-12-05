@@ -69,7 +69,7 @@ fn config_cases<'s>(
     access: EngineAccess,
     plans: crate::CheckPlans<'_>,
 ) -> Vec<(EngineAccess, ConfigCase<'s>)> {
-    crate::native_spec(access.resolved().expect("check access is admitted"))
+    crate::native_spec(access.resolved())
         .configuration_cases(snapshot, access, plans)
         .into_iter()
         .map(|case| (access, case))

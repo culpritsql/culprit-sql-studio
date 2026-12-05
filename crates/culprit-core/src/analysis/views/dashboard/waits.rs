@@ -267,7 +267,7 @@ mod tests {
                 wait_ms: Some(6_000.0),
                 tasks: None,
             }];
-            let tile = waits(&snapshot, crate::analysis::test_engine_access(&snapshot).resolved().unwrap(), {
+            let tile = waits(&snapshot, crate::analysis::test_engine_access(&snapshot).resolved(), {
                 let engine_id = snapshot.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
@@ -292,7 +292,7 @@ mod tests {
                 wait_ms: Some(6_000.0),
                 tasks: None,
             }];
-            let tile = waits(&snapshot, crate::analysis::test_engine_access(&snapshot).resolved().unwrap(), {
+            let tile = waits(&snapshot, crate::analysis::test_engine_access(&snapshot).resolved(), {
                 let engine_id = snapshot.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();

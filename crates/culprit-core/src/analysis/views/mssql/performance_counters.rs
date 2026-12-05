@@ -43,7 +43,7 @@ pub fn explain_snapshot_in(
     engine: crate::EngineAccess,
 ) -> Result<Option<PerformanceCounterReport>> {
     engine.require_owner(snapshot.server.engine.clone())?;
-    explain_snapshot_for(snapshot, engine.resolved().expect("counter access is admitted"))
+    explain_snapshot_for(snapshot, engine.resolved())
 }
 
 pub(crate) fn explain_snapshot_for(
@@ -120,7 +120,7 @@ fn explain_with(
         PerformanceCounterEvidence::Snapshot { engine, .. } => engine.id(),
     };
     engine.require_owner(owner)?;
-    let id = engine.resolved().expect("counter access is admitted");
+    let id = engine.resolved();
     match evidence {
         PerformanceCounterEvidence::Pool { source, coverage, observations, read_complete } => {
             let Some(authority) = mssql_pool_current_authority(source)? else {
