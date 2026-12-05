@@ -212,9 +212,11 @@ pub struct FindingsArgs {
     /// A connection name from list_connections.
     pub connection: String,
     /// Only findings in this category.
+    #[serde(default)]
     #[schemars(schema_with = "category_schema")]
     pub category: Option<Category>,
     /// Only findings at least this severe.
+    #[serde(default)]
     #[schemars(schema_with = "severity_schema")]
     pub min_severity: Option<Severity>,
     /// At most this many findings, highest impact first. Default 30.

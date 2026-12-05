@@ -109,7 +109,10 @@ fn the_mysql_text_budget_counts_original_bytes() {
     let roster = culprit_portable_roster::builtin_subset(&[ids::MYSQL]).unwrap();
     let scoped = crate::plan_io::scope(&roster);
     assert_eq!(objects(&direct_mysql(&raw).unwrap()), ["orders"]);
-    assert_eq!(objects(&read_plan_in(&raw, PlanSource::Detect, true, scoped, |_, _| {}).unwrap()), ["orders"]);
+    let imported = read_plan_in(&raw, PlanSource::Detect, true, scoped, |_, _| {}).unwrap();
+    assert_eq!(objects(&imported), ["orders"]);
+    assert!(imported.raw.is_none(), "JSON string overhead must not make an accepted plan impossible to save");
+    assert!(culprit_plans::can_reopen_in(&imported, scoped).unwrap());
     assert!(
         read_plan_in(&(raw + " "), PlanSource::Detect, true, scoped, |step, _| panic!("entered {step:?}")).is_err()
     );

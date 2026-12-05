@@ -181,12 +181,18 @@ impl<'a> CompareCatalog<'a> {
         self.report_id == other.report_id
             && self.taken_at == other.taken_at
             && self.revision == other.revision
+            && self.database == other.database
             && self.comparable_identity.is_some()
             && self.comparable_identity == other.comparable_identity
     }
 
     fn statistics(&self) -> CatalogStatistics<'_> {
-        CatalogStatistics { statistics: &self.statistics, taken_at: Some(self.taken_at), database: Some(self.database) }
+        CatalogStatistics {
+            plan: self.plan,
+            statistics: &self.statistics,
+            taken_at: self.taken_at,
+            database: self.database,
+        }
     }
 }
 
@@ -228,9 +234,20 @@ impl<'a> CompareCatalogs<'a> {
 
 #[derive(Clone, Copy)]
 struct CatalogStatistics<'a> {
+    plan: &'a Plan,
     statistics: &'a [CatalogStatistic],
-    taken_at: Option<&'a str>,
-    database: Option<&'a str>,
+    taken_at: &'a str,
+    database: &'a str,
+}
+
+impl<'a> CatalogStatistics<'a> {
+    fn relations(self) -> HashMap<u32, &'a culprit_model::PlanRelationName> {
+        self.plan.nodes().into_iter().filter_map(|node| Some((node.id, node.names.relation.as_ref()?))).collect()
+    }
+
+    fn covers(self, relation: &culprit_model::PlanRelationName) -> bool {
+        relation.catalog.as_ref().is_none_or(|qualifier| qualifier.as_str() == self.database)
+    }
 }
 
 /// Association is checked before redaction clones the operands.
@@ -469,6 +486,9 @@ fn estimate_scenarios(
     catalogs: ScenarioCatalogs<'_>,
 ) {
     let mut found: Vec<(f64, Scenario)> = Vec::new();
+    // The reply is worded from masked plans. Catalog qualifications belong to their originals.
+    let before_relations = catalogs.before.map(CatalogStatistics::relations).unwrap_or_default();
+    let after_relations = catalogs.after.map(CatalogStatistics::relations).unwrap_or_default();
     // Between the plans: the same step expecting very different row counts.
     for (x, y) in pairs {
         if x.facts().estimated_rows_unavailable || y.facts().estimated_rows_unavailable {
@@ -492,7 +512,14 @@ fn estimate_scenarios(
         } else {
             catalogs
                 .shared
-                .and_then(|ctx| stale(ctx, x))
+                .and_then(|ctx| {
+                    let before = before_relations.get(&x.id)?;
+                    let after = after_relations.get(&y.id)?;
+                    if !ctx.covers(after) {
+                        return None;
+                    }
+                    stale(ctx, before)
+                })
                 .map(|s| [s, t!("core.plan_compare.estimates.compiled_around_update")].join(" "))
                 .or_else(|| Some(t!("core.plan_compare.estimates.detail")))
         };
@@ -529,7 +556,9 @@ fn estimate_scenarios(
     // Within an executed plan: estimated vs actual, by the rule behind the Misestimate warning
     // (`PlanNode::misestimates`): the estimate for the runs that happened, and an operator a Limit, a semi join or a
     // merge join stopped early isn't blamed for the rows it never had to read.
-    for (plan, name, side_a, context) in [(a, name_a, true, catalogs.before), (b, name_b, false, catalogs.after)] {
+    for (plan, name, side_a, context, relations) in
+        [(a, name_a, true, catalogs.before, &before_relations), (b, name_b, false, catalogs.after, &after_relations)]
+    {
         let nodes: HashMap<u32, &PlanNode> = plan.nodes().into_iter().map(|n| (n.id, n)).collect();
         for (id, factor) in plan.root.misestimates() {
             let Some(node) = nodes.get(&id) else { continue };
@@ -544,7 +573,7 @@ fn estimate_scenarios(
                 actual = format::count(actual)
             );
             let detail = context
-                .and_then(|ctx| stale(ctx, node))
+                .and_then(|ctx| stale(ctx, relations.get(&node.id)?))
                 .or_else(|| Some(t!("core.plan_compare.estimates.misestimate_detail")));
             let (ia, ib) = if side_a { (Some(node.id), None) } else { (None, Some(node.id)) };
             found.push((factor.abs(), Scenario { kind: ScenarioKind::Estimates, title, detail, a: ia, b: ib }));
@@ -593,11 +622,10 @@ fn index_use(a: &Plan, b: &Plan) -> Vec<IndexUse> {
 
 /// "Statistics on orders are stale: 23% of the table changed since they were updated, 6 days before the scan." for
 /// the node's table, when Culprit knows.
-fn stale(ctx: CatalogStatistics<'_>, node: &PlanNode) -> Option<String> {
-    let target = node.names.relation.as_ref()?;
+fn stale(ctx: CatalogStatistics<'_>, target: &culprit_model::PlanRelationName) -> Option<String> {
     let name = target.relation.as_str();
     let schema = target.schema.as_ref().map(culprit_model::SqlIdent::as_str);
-    if target.catalog.as_ref().is_some_and(|qualifier| Some(qualifier.as_str()) != ctx.database) {
+    if !ctx.covers(target) {
         return None;
     }
     let worst = ctx
@@ -609,10 +637,7 @@ fn stale(ctx: CatalogStatistics<'_>, node: &PlanNode) -> Option<String> {
     if worst.0 < STALE_SHARE {
         return None;
     }
-    let age = match (worst.1.last_updated.as_deref(), ctx.taken_at) {
-        (Some(updated), Some(now)) => format::age_between(updated, now),
-        _ => None,
-    };
+    let age = worst.1.last_updated.as_deref().and_then(|updated| format::age_between(updated, ctx.taken_at));
     let table = name;
     let share = format::percent(worst.0.min(9.99));
     Some(match age {

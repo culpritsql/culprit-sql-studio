@@ -2,10 +2,14 @@
 use super::*;
 
 fn assert_parse_error(failed: bool, body: &Value, message: &str, tool: &str) {
+    assert_parse_failure(failed, body, "internal", message, tool);
+}
+
+fn assert_parse_failure(failed: bool, body: &Value, code: &str, message: &str, tool: &str) {
     assert!(failed, "{tool}: {body}");
     assert!(!body.to_string().contains("marker-plan"), "{tool}: {body}");
     let failure = &body["error"];
-    assert_eq!(failure["code"], "internal", "{tool}: {body}");
+    assert_eq!(failure["code"], code, "{tool}: {body}");
     assert_eq!(failure["message"], message, "{tool}: {body}");
 }
 
@@ -132,11 +136,18 @@ async fn postgres_plan_read(listener: &TcpListener, expect_plan: bool) {
 }
 
 async fn assert_stats_plan_read(f: &Fixture, message: &str) {
+    assert_stats_plan_failure(f, "internal", message).await;
+}
+
+async fn assert_stats_plan_failure(f: &Fixture, code: &str, message: &str) {
     f.ws.set_agent_access("native-demo", AgentAccess::Stats).unwrap();
     let s = server(f, Options::default());
     for tool in ["explain", "plan_insights"] {
         let (failed, body) = call(&s, tool, json!({"connection":"native-demo","sql":"SELECT 1"})).await;
-        assert_parse_error(failed, &body, message, tool);
+        assert_parse_failure(failed, &body, code, message, tool);
+        if code == "invalid_input" {
+            assert_eq!(body["error"]["hint"], "invalid syntax at line 2, column 30", "{tool}: {body}");
+        }
     }
     for row in f.ws.audit_log(20).unwrap() {
         assert!(!serde_json::to_string(&row).unwrap().contains("marker-plan"), "{row:?}");
@@ -145,9 +156,15 @@ async fn assert_stats_plan_read(f: &Fixture, message: &str) {
 
 #[tokio::test]
 async fn postgres_and_yugabyte_plan_parse_errors_are_safe_with_stats_access() {
-    for (tag, engine, scheme) in [
-        ("postgres-plan", culprit_core::engine_ids::POSTGRES, "postgres"),
-        ("yugabyte-plan", culprit_core::engine_ids::YUGABYTE, "yugabyte"),
+    for (tag, engine, scheme, code, message) in [
+        ("postgres-plan", culprit_core::engine_ids::POSTGRES, "postgres", "internal", POSTGRES_PARSE_ERROR),
+        (
+            "yugabyte-plan",
+            culprit_core::engine_ids::YUGABYTE,
+            "yugabyte",
+            "invalid_input",
+            "YSQL returned malformed plan JSON",
+        ),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -159,13 +176,13 @@ async fn postgres_and_yugabyte_plan_parse_errors_are_safe_with_stats_access() {
                 postgres_plan_read(&listener, true).await;
             }
         });
-        assert_stats_plan_read(&f, POSTGRES_PARSE_ERROR).await;
+        assert_stats_plan_failure(&f, code, message).await;
         tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
     }
 }
 
 #[tokio::test]
-async fn postgres_query_progress_keeps_parser_evidence_in_the_stats_note() {
+async fn postgres_query_progress_withholds_the_unstructured_parser_note_from_stats() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let f = fixture_with_native_source("postgres-progress", culprit_core::engine_ids::POSTGRES, |_| {
@@ -183,15 +200,8 @@ async fn postgres_query_progress_keeps_parser_evidence_in_the_stats_note() {
             .await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
-    assert_eq!(
-        body["note"],
-        format!(
-            "{} {}",
-            culprit_core::t!("provider.postgres.progress.no_operator_progress"),
-            culprit_core::t!("provider.postgres.progress.plan_failed", error = POSTGRES_PARSE_ERROR),
-        ),
-        "{body}"
-    );
+    assert_eq!(body["note"], "…", "{body}");
+    assert!(body["plan"].is_null(), "{body}");
     tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
 }
 
@@ -495,7 +505,7 @@ async fn mysql_plan_parse_error_is_safe_with_stats_access() {
 }
 
 #[tokio::test]
-async fn mysql_query_progress_keeps_parser_evidence_in_the_stats_note() {
+async fn mysql_query_progress_withholds_the_unstructured_parser_note_from_stats() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let f = fixture_with_native_source("mysql-progress", culprit_core::engine_ids::MYSQL, |_| {
@@ -508,15 +518,8 @@ async fn mysql_query_progress_keeps_parser_evidence_in_the_stats_note() {
             .await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
-    assert_eq!(
-        body["note"],
-        format!(
-            "{} {}",
-            culprit_core::t!("provider.mysql.progress.no_operator_progress"),
-            culprit_core::t!("provider.mysql.progress.plan_unavailable", error = MYSQL_PARSE_ERROR),
-        ),
-        "{body}"
-    );
+    assert_eq!(body["note"], "…", "{body}");
+    assert!(body["plan"].is_null(), "{body}");
     tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
 }
 

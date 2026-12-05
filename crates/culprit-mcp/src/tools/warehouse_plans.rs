@@ -477,7 +477,9 @@ mod tests {
         assert_ne!(ins_res.is_error, Some(true));
         let ins_json = body(&ins_res);
         assert_eq!(ins_json["engine"], "mssql");
-        assert!(ins_json["tree"].as_str().unwrap().contains("Clustered Index Scan"));
+        let tree = ins_json["tree"].as_str().unwrap();
+        assert!(tree.contains("Scan"), "{tree}");
+        assert!(!tree.contains("Clustered Index Scan"), "{tree}");
 
         // 3. warehouse_plan_compare
         let cmp_res = server

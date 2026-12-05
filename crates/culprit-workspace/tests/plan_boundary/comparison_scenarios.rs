@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn different_parameter_values_are_named() {
+    fn compiled_display_values_do_not_establish_a_parameter_scenario() {
         let a = plan(
             node("Index Seek", NodeKind::Seek, Some("dbo.orders"), Some("ix_status"), 12.0, vec![]),
             culprit_model::plan::PlanFacts { compiled_parameters: Some("@p1 = N'rare'".into()), ..Default::default() },
@@ -227,13 +227,11 @@ mod tests {
             },
         );
         let diff = compare_fixture(&a, "plan A", &b, "plan B", &CompareContext::default());
-        let p = diff.scenarios.iter().find(|s| s.kind == ScenarioKind::Parameters).expect("parameters");
-        assert_eq!(
-            p.title,
-            "Compiled for different parameter values: plan A for @p1 = N'rare'; plan B for @p1 = N'common'."
-        );
+        assert!(!diff.scenarios.iter().any(|s| s.kind == ScenarioKind::Parameters));
         let e = diff.scenarios.iter().find(|s| s.kind == ScenarioKind::Estimates).unwrap();
-        assert!(e.detail.as_deref().unwrap().contains("parameter values"));
+        let detail = e.detail.as_deref().unwrap();
+        assert!(detail.contains("Different row estimates"));
+        assert!(!detail.contains("N'rare'") && !detail.contains("N'common'"));
     }
 
     // Every scenario, word for word, as two plans and what Culprit knows about their tables raise it: the messages come
@@ -351,8 +349,7 @@ PlanKind: Plan 2 is an actual plan and plan A isn't. | Compare estimates with es
 PlanKind: plan A is a estimated plan and Plan 2 a generic plan. | Compare estimates with estimates; actual rows and times only exist on the executed plan.
 ## estimator and parameters
 Estimator: Different cardinality estimators: version 70 in plan A, 160 in Plan 2. | SQL Server estimates rows differently per estimator version. It follows the database's compatibility level unless a hint or LEGACY_CARDINALITY_ESTIMATION overrides it, so a compatibility-level change alone can change the plan.
-Parameters: Compiled for different parameter values: plan A for @p1 = N'rare'; Plan 2 for @p1 = N'common'. | A plan is optimized for the values it was first compiled with. When some values match a few rows and others many, the same query gets very different plans (parameter sensitivity).
-Estimates: On orders, plan A expects 12 rows and Plan 2 expects 140K rows. | The parameter values they were compiled for likely match very different numbers of rows.
+Estimates: On orders, plan A expects 12 rows and Plan 2 expects 140K rows. | Different row estimates lead the optimizer to different joins and access paths. They come from different parameter values, newer statistics or a different estimator.
 Index: Different indexes on orders. | orders: plan A uses ix_status, Plan 2 uses pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## stale
 Estimates: On orders, plan A expects 12 rows and Plan 2 expects 140K rows. | Statistics on orders are stale: 23% of the table changed since they were updated, 6.0 days before the scan. The two plans may have been compiled before and after an update.
@@ -368,9 +365,9 @@ Estimates: plan A: estimated 12 rows from orders, got 40K. | Estimates this far 
 ## misestimate, stale
 Estimates: Plan 2: estimated 12 rows from orders, got 40K. | Statistics on orders are stale: 23% of the table changed since they were updated, 6.0 days before the scan.
 ## converts
-Conversion: Plan 2 converts a column's type before comparing it; plan A doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(64),status,0) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
+Conversion: Plan 2 converts a column's type before comparing it; plan A doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(64),status,?) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
 ## converts no more
-Conversion: plan A converts a column's type before comparing it; Plan 2 doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(64),status,0) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
+Conversion: plan A converts a column's type before comparing it; Plan 2 doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(64),status,?) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
 ## parallel
 Parallelism: plan A runs in parallel (8 threads); Plan 2 runs on one thread. | Plan 2 couldn't go parallel: could not generate valid parallel plan.
 ## serial

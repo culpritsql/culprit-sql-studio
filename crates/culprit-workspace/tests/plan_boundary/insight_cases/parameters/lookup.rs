@@ -483,23 +483,9 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
         )),
         Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })
     );
-    let full = culprit_portable_roster::builtin_roster();
-
-    let mut foreign = selective_scan.clone();
-    crate::plan_boundary::fixture::edit(&mut foreign, |foreign| foreign.engine = ids::POSTGRES);
-    let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
-    assert_eq!(
-        culprit_core::engines::PlanView::resolve(&foreign, &postgres).err(),
-        Some(culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() })
-    );
-    let view = culprit_core::engines::PlanView::resolve(&foreign, &full).unwrap();
-    assert_eq!(
-        culprit_plans::insights::retained_parameter_mechanism_in(PlanInput::for_policy(
-            view.wire().portable(),
-            view.policy()
-        )),
-        None
-    );
+    let mut foreign = selective_scan.portable().clone();
+    foreign.engine = ids::POSTGRES;
+    assert!(Plan::new(foreign).is_err(), "foreign native execution evidence is refused before advice");
     for control in ["not-cached", "equal-int", "prefix-collision", "parallel", "row-goal", "estimated"] {
         let mut changed = selective_scan.clone();
         match control {

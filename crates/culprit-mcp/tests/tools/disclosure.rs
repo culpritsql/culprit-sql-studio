@@ -116,6 +116,77 @@ fn assert_no_literals(response: &Value) {
     }
 }
 
+struct UnboundFix;
+
+impl culprit_core::Check for UnboundFix {
+    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
+        culprit_core::CheckInfo {
+            id: culprit_core::CheckId::parse("test.unbound-fix").unwrap(),
+            title: "Test fix".into(),
+            category: culprit_core::Category::Configuration,
+            engines: vec![culprit_core::engine_ids::SQLITE],
+            requires: vec![],
+            description: String::new(),
+        }
+    }
+
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _: culprit_core::EngineAccess,
+        _: culprit_core::CheckPlans<'_>,
+    ) -> Vec<culprit_core::Finding> {
+        use culprit_core::analysis::support::{finding, subject};
+        let mut finding = finding(
+            "test.unbound-fix",
+            "orders",
+            culprit_core::Category::Configuration,
+            subject(culprit_core::SubjectKind::Database, "orders"),
+        );
+        finding.fix = Some(culprit_core::Fix {
+            summary: "Review the statement".into(),
+            sql: Some("SELECT $label$fixture_literal$label$".into()),
+            cost: None,
+        });
+        vec![finding]
+    }
+}
+
+#[tokio::test]
+async fn stats_export_withholds_fix_sql_without_an_owner_grammar() {
+    let f = fixture_configured("unbound-fix", None, |ws| ws.with_check(Arc::new(UnboundFix)));
+    let name = "local-orders";
+    f.ws.add_connection(NewConnection {
+        name: name.into(),
+        input: "orders.db".into(),
+        engine: Some(culprit_core::engine_ids::SQLITE),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sqlite-demo.json");
+    let report = f.ws.analyze_file(&fixture).unwrap();
+    let finding = report.findings.iter().find(|f| f.check == "test.unbound-fix").unwrap();
+    assert!(finding.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("fixture_literal"));
+    reports::save_for_connection(&f.ws, name, &report).unwrap();
+    f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
+    let server = server(&f, Options::default());
+    let mut args = json!({"connection": name, "finding_id": finding.id.as_str(), "redact": true});
+
+    let redacted = success(&server, "export_finding", args.clone()).await;
+    assert_eq!(redacted["redacted"], true);
+    let markdown = redacted["markdown"].as_str().unwrap();
+    assert!(markdown.starts_with("## "));
+    assert!(!markdown.contains("fixture_literal"));
+    assert!(!markdown.contains("SELECT $label$"));
+
+    f.ws.set_agent_access(name, AgentAccess::Query).unwrap();
+    args["redact"] = json!(false);
+    let original = success(&server, "export_finding", args).await;
+    assert_eq!(original["redacted"], false);
+    assert!(original["markdown"].as_str().unwrap().contains("SELECT $label$fixture_literal$label$"));
+}
+
 #[tokio::test]
 async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let f = disclosure_fixture("query-disclosure", None);
@@ -131,16 +202,20 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     assert_eq!(row["text"], SQL);
     assert_eq!(row["parameters"], PARAMETERS);
     assert_eq!(row["plan_variants"][0]["compiled_for"], COMPILED);
-    assert!(row["captured_plan"]["hottest"].is_string());
+    assert_eq!(row["captured_plan"]["hottest"], "Nested Loops");
+    row["captured_plan"]["hottest"] = json!("Join");
     row["text"] = json!(MASKED);
-    row["parameters"] = json!("@p int = ?");
+    row["parameters"] = json!("?");
     for variant in row["plan_variants"].as_array_mut().unwrap() {
         variant["compiled_for"] = Value::Null;
+    }
+    for finding in row["findings"].as_array_mut().unwrap() {
+        finding["title"] = json!("…");
     }
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let stats = success(&s, "query", args).await;
     assert_no_literals(&stats);
-    assert_eq!(stats, original, "all other fields, including the captured plan summary, must match");
+    assert_eq!(stats, original, "measurements, findings and plan identity must match after disclosure");
 }
 
 #[tokio::test]
@@ -153,7 +228,7 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
         ("plan_insights", "4c1d36d4451b9ec69a6f0e6e68310877dbaa9870eb22ad89c72e08b2b49d3a2e"),
     ] {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
-        let original = success(&s, tool, args.clone()).await;
+        let mut original = success(&s, tool, args.clone()).await;
         assert_base_response(&original, digest);
         let insights = original["insights"].as_array().unwrap();
         let rules_and_nodes: Vec<_> =
@@ -164,7 +239,21 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
             assert!(insights.iter().any(|i| i["fix"].is_string()));
         }
         f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
-        assert_eq!(success(&s, tool, args.clone()).await, original, "{tool}");
+        let mut stats = success(&s, tool, args.clone()).await;
+        assert_no_literals(&stats);
+        let tree = stats.as_object_mut().unwrap().remove("tree").unwrap();
+        let tree = tree.as_str().unwrap();
+        assert!(tree.contains("Join") && tree.contains("Scan"), "{tool}: {tree}");
+        assert!(!tree.contains("Nested Loops") && !tree.contains("Index Scan"), "{tool}: {tree}");
+        original.as_object_mut().unwrap().remove("tree");
+        for insight in original["insights"].as_array_mut().unwrap() {
+            for key in ["title", "detail", "fix", "verify"] {
+                if insight[key].as_str().is_some_and(|text| !text.is_empty()) {
+                    insight[key] = json!("…");
+                }
+            }
+        }
+        assert_eq!(stats, original, "{tool}");
     }
 }
 
@@ -194,10 +283,16 @@ async fn retained_plan_tools_preserve_the_acquisition_note_and_withheld_sql() {
     });
     let s = server(&f, Options::default());
     let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+    let detail = success(&s, "plan_insights", args.clone()).await;
+    let summary = success(&s, "query_plan", args.clone()).await;
+    assert_eq!(detail["note"], summary["note"]);
+    assert!(detail["note"].as_str().unwrap().contains("2026-11-22T12:00:00Z"));
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let detail = success(&s, "plan_insights", args.clone()).await;
     let summary = success(&s, "query_plan", args).await;
     assert_eq!(detail["note"], summary["note"]);
-    assert!(detail["note"].as_str().unwrap().contains("2026-11-22T12:00:00Z"));
+    assert_eq!(detail["note"], "…");
     for reply in [&detail, &summary] {
         let items = reply["insights"].as_array().unwrap();
         assert!(items.iter().any(|i| i["rule"] == "missing-index-hint"));

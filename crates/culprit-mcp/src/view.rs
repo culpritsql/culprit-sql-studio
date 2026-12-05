@@ -437,10 +437,10 @@ pub fn plan_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_core::Resul
 }
 
 pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan, policy: SqlDisclosure) -> Value {
-    let found = plan.insights();
-    let mut value = plan_with_insights(plan.view(), found, policy);
+    let view = plan.view();
+    let mut value = plan_with_insights(view, plan.insights(), policy);
     if let Some(note) = plan.acquisition_note() {
-        value["note"] = json!(policy.opaque(note));
+        value["note"] = json!(plan_disclosure(view, policy).opaque(note));
     }
     value
 }

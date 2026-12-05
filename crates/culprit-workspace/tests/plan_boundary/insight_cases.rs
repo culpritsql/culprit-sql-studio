@@ -332,31 +332,23 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     assert!(scoped.detail.contains("ix_orders_tenant"));
     assert!(scoped.fix_sql.as_deref().is_some_and(|sql| sql.contains("sys.databases")));
 
-    let foreign = plan(ids::POSTGRES, seek.clone());
-    let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
-    let missing = culprit_model::EngineRefusal::UnknownEngine { tag: "mssql".into() };
-    assert_eq!(PlanView::resolve(&foreign, &postgres).err(), Some(missing.clone()));
-    let view = PlanView::resolve(&foreign, &full).unwrap();
-    assert!(stale_index_statistics_in(PlanInput::for_policy(view.wire().portable(), view.policy())).is_none());
-    let item = statistics_note(insight_items(view.wire()));
-    assert_eq!(item.title, "The captured plan reported no usable statistics on some columns");
-    assert!(item.detail.is_empty() && item.fix_sql.is_none());
-    assert!(!serde_json::to_string(&item).unwrap().contains("tenant_id"));
-    assert!(!serde_json::to_string(&item).unwrap().contains("ix_orders_tenant"));
+    let assert_foreign_rejected = |p: &Plan| {
+        let mut foreign = p.portable().clone();
+        foreign.engine = ids::POSTGRES;
+        assert!(Plan::new(foreign).is_err(), "native statistics did not come from this owner");
+    };
+    assert_foreign_rejected(&native);
 
     seek.facts_mut().columns_without_statistics.clear();
     let without_evidence = plan(ids::MSSQL, seek);
     let view = PlanView::resolve(&without_evidence, &roster).unwrap();
     assert!(stale_index_statistics_in(PlanInput::for_policy(view.wire().portable(), view.policy())).is_none());
-    let mut vacant = without_evidence;
-    crate::plan_boundary::fixture::edit(&mut vacant, |vacant| vacant.engine = ids::POSTGRES);
-    assert_eq!(PlanView::resolve(&vacant, &postgres).err(), Some(missing));
-    let view = PlanView::resolve(&vacant, &full).unwrap();
-    assert_eq!(
-        statistics_note(insight_items(view.wire())).title,
-        "The captured plan reported no usable statistics on some columns"
-    );
-    crate::plan_boundary::fixture::edit(&mut vacant, |vacant| vacant.root.warnings.clear());
+    assert_foreign_rejected(&without_evidence);
+    let mut vacant = without_evidence.portable().clone();
+    vacant.engine = ids::POSTGRES;
+    vacant.root.warnings.clear();
+    let vacant = Plan::new(vacant).unwrap();
+    let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
     assert!(postgres.admit_value(&vacant).is_ok(), "empty columns supply no claim without the warning tag");
 }
 
@@ -458,12 +450,16 @@ fn statistics_sample_sorts_are_maintenance_not_application_tuning() {
         "/* scheduled */ UPDATE STATISTICS [dbo].[orders] WITH SAMPLE 20 PERCENT, MAXDOP = 2",
     ] {
         crate::plan_boundary::fixture::edit(&mut p, |p| p.statement = Some(sql.into()));
+        let policy = crate::fixture_admission::admit_plan(&p).policy();
+        mark_query_in(&mut p, sql, policy).unwrap();
         assert!(insight_items(&p).is_empty(), "{sql}");
         assert!(coverage_note_in(crate::plan_boundary::portable_input(&p)).unwrap().contains("maintenance work"));
     }
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement = Some("UPDATE dbo.statistics SET n = n + 1 WHERE id = @id".into())
     });
+    let policy = crate::fixture_admission::admit_plan(&p).policy();
+    mark_query_in(&mut p, "UPDATE dbo.statistics SET n = n + 1 WHERE id = @id", policy).unwrap();
     assert!(rules(&p).contains(&"big-sort".to_string()), "a table named statistics is ordinary SQL");
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement =
@@ -880,6 +876,7 @@ fn misestimates_compare_per_run_and_ignore_operators_stopped_early() {
     // The inner side of a semi or anti join stops at its first match; merge join inputs stop when the other ends.
     let mut semi = measured(0, "Nested Loop", NodeKind::Join, 900.0, 900.0, 1.0);
     semi.detail = Some("Anti join".into());
+    semi.facts_mut().join_kind = Some(culprit_model::plan::PlanJoinKind::Anti);
     semi.children = vec![
         measured(1, "Seq Scan", NodeKind::Scan, 1_000.0, 1_000.0, 1.0),
         measured(2, "Index Scan", NodeKind::Seek, 400.0, 1_000.0, 1_000.0),
@@ -1224,6 +1221,7 @@ fn nested_loops_speak_only_when_the_loop_was_not_the_right_choice() {
     // Memoize answers repeats from its cache: only the 120 misses ran the index scan.
     let mut memo = measured(2, "Memoize", NodeKind::Spool, 1.0, 400_000.0, 400_000.0);
     let mut below = seek();
+    below.id = 3;
     below.act_executions = Some(120.0);
     below.est_executions = 120.0;
     below.act_rows = Some(120.0);
@@ -1698,6 +1696,8 @@ fn a_brin_bitmap_scan_is_no_misestimate() {
     scan.act_executions = Some(1.0);
     let mut btree = scan.clone();
     btree.index = Some("events_at".into());
+    crate::plan_boundary::fixture::set_names(&mut scan);
+    crate::plan_boundary::fixture::set_names(&mut btree);
     assert!(scan.misestimate().is_some());
 
     let index = CatalogIndex {
@@ -1901,7 +1901,7 @@ fn a_sort_fed_by_a_guess_states_no_size() {
 fn a_suggested_index_is_named_as_the_findings_name_it() {
     for (owner, table, expected) in [
         (ids::MSSQL, "[db].[shop].[order_items]", "CREATE NONCLUSTERED INDEX [IX_order_items_order_id]"),
-        (ids::POSTGRES, "public.order_items", "CREATE INDEX ix_order_items_order_id"),
+        (ids::POSTGRES, "public.order_items", "CREATE INDEX CONCURRENTLY ix_order_items_order_id"),
     ] {
         let sql = scan_advice_sql(owner, table, "order_id = 1").expect("qualified scan has index advice");
         assert!(sql.starts_with(expected), "{sql}");
@@ -2679,15 +2679,27 @@ fn rarely_said_words() -> String {
 
 #[test]
 fn what_rarely_happens_says_the_same_english_word_for_word() {
+    fn words_by_case(text: &str) -> Vec<(&str, Vec<&str>)> {
+        text.trim_start_matches("== ")
+            .split("\n== ")
+            .map(|case| {
+                let mut blocks = case.trim_end_matches('\n').split("\n[");
+                let name = blocks.next().unwrap();
+                let mut wording: Vec<_> = blocks.collect();
+                wording.sort_unstable();
+                (name, wording)
+            })
+            .collect()
+    }
+
     let actual = rarely_said_words();
-    let (mut a, mut e) = (actual.lines(), RARELY_SAID.lines());
-    let mut line = 0;
-    loop {
-        line += 1;
-        match (a.next(), e.next()) {
-            (None, None) => break,
-            (got, wanted) => assert_eq!(got, wanted, "line {line} of what the insights rarely say"),
-        }
+    // Portable and owner rules may tie in rank. Pin the complete wording of every rule independently of tie order.
+    let actual = words_by_case(&actual);
+    let expected = words_by_case(RARELY_SAID);
+    assert_eq!(actual.len(), expected.len());
+    for ((actual_case, actual_words), (expected_case, expected_words)) in actual.iter().zip(expected) {
+        assert_eq!(*actual_case, expected_case);
+        assert_eq!(*actual_words, expected_words, "{expected_case}");
     }
 }
 

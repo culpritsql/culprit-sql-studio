@@ -68,16 +68,22 @@ fn invalid_imported_numbers_become_unknown_and_do_not_revive_legacy_properties()
     );
     value["root"]["facts"] = facts_json::<PlanNodeFacts>(serde_json::json!({"measured_kept_share": 1.1,
         "estimated_filtered_percent": -1, "workers_planned": -1, "workers_launched": 0, "hash_batches": 1.5}));
-    let mut p: Plan = serde_json::from_value(value).unwrap();
+    // Test scalar decoding before owner admission. PostgreSQL worker counts
+    // attached to a SQL Server wire plan are a separate structural refusal.
+    let portable: culprit_core::PortablePlan = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(portable.root.facts().workers_planned, None);
+    assert_eq!(portable.root.facts().workers_launched, Some(0));
+    assert!(serde_json::from_value::<Plan>(value.clone()).is_err());
+    value["root"]["facts"].as_object_mut().unwrap().remove("workers_launched");
+    value["root"]["facts"].as_object_mut().unwrap().remove("workers_planned");
+    let p: Plan = serde_json::from_value(value).unwrap();
     assert_eq!(p.facts().memory_max_used_kb, None);
     assert_eq!(p.facts().elapsed_ms, None);
     assert_eq!(p.root.facts().measured_kept_share, None);
     assert_eq!(p.root.facts().estimated_filtered_percent, None);
     assert_eq!(p.root.facts().workers_planned, None);
-    assert_eq!(p.root.facts().workers_launched, Some(0));
+    assert_eq!(p.root.facts().workers_launched, None);
     assert_eq!(p.root.facts().hash_batches, None);
-    // The portable decode can inspect both numeric controls. Only the plan's own fields proceed to advice.
-    super::edit(&mut p, |p| p.root.facts_mut().workers_launched = None);
     assert!(!insight_items(&p).iter().any(|i| i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MemoryGrant.id()));
 }
 
@@ -161,7 +167,7 @@ fn changed_columns_keep_schema_and_target_type_and_can_be_withdrawn() {
 #[test]
 fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_different_tables() {
     let mut p = plan();
-    super::edit(&mut p, |p| {
+    super::fixture::edit(&mut p, |p| {
         p.root.object = Some("current.jobs".into());
         p.root.facts = PlanNodeFacts { table_alias: Some("j".into()), ..Default::default() };
     });
@@ -185,13 +191,15 @@ fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_diff
     assert!(culprit_plans::insights::current_conversions(&p, aliased).is_empty());
     assert!(culprit_plans::insights::current_conversions(&p, physical).is_empty());
     let mut other = p.root.clone();
+    other.id = p.root.id + 1;
     other.object = Some("archive.jobs".into());
+    super::fixture::set_names(&mut other);
     other.children.clear();
     super::edit(&mut p, |p| p.root.children = vec![other]);
     culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, &[column]);
     assert_eq!(culprit_plans::insights::current_conversions(&p, aliased).len(), 1);
     assert!(culprit_plans::insights::current_conversions(&p, physical).is_empty());
-    super::edit(&mut p, |p| p.root.children[0].object = None);
+    super::fixture::edit(&mut p, |p| p.root.children[0].object = None);
     culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, &[]);
     assert_eq!(culprit_plans::insights::current_conversions(&p, physical)[0].0, "jobs.name");
     let quoted_as = "CONVERT_IMPLICIT(nvarchar(64),[db].[current].[jobs as old].[name],0)=[@p1]";
@@ -428,7 +436,6 @@ fn virtual_indexes_sample_limits_last_run_and_used_key_parts_follow_typed_facts(
         virtual_indexes: vec!["hypo_only".into()],
         ..Default::default()
     };
-    super::edit(&mut p, |p| p.root.facts_mut().used_key_parts = vec!["status".into()]);
     assert_eq!(
         culprit_core::actual::actual_summary_in(crate::fixture_admission::admit_plan(&p))
             .unwrap()
@@ -438,7 +445,12 @@ fn virtual_indexes_sample_limits_last_run_and_used_key_parts_follow_typed_facts(
     );
     assert_eq!(p.facts().sample_limit_rows, Some(25.0));
     assert_eq!(p.facts().virtual_indexes, vec!["hypo_only"]);
-    assert_eq!(p.root.facts().used_key_parts, vec!["status"]);
+
+    super::edit(&mut p, |p| {
+        p.engine = ids::MYSQL;
+        p.root.facts_mut().used_key_parts = vec!["status".into()];
+    });
+    assert_eq!(crate::fixture_admission::admit_plan(&p).wire().root.facts().used_key_parts, vec!["status"]);
 }
 
 fn base_plan() -> Plan {

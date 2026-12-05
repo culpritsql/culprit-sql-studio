@@ -140,7 +140,13 @@ fn fixture_configured(
     let dir = std::env::temp_dir().join(format!("culprit-mcp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let replay = Arc::new(report());
-    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+    let ws = Workspace::create_in(
+        &dir,
+        Arc::new(culprit_portable_roster::builtin_roster()),
+        Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap()
+    .with_provider(
         culprit_core::engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
             factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),
@@ -149,8 +155,7 @@ fn fixture_configured(
         )
         .unwrap(),
     );
-    // No secret of any kind: `AuthKind::None` keeps every code path away from the OS keychain, and the names can't
-    // collide with a real saved connection's keychain entry.
+    // The workspace redaction key lives in the in-memory store. Source connections need no credentials.
     for name in ["replay-demo", "replay-hidden"] {
         ws.add_connection(NewConnection {
             name: name.into(),
@@ -275,7 +280,13 @@ async fn read_tools_answer_from_the_saved_report() {
     assert!(!findings.is_empty() && findings.iter().all(|f| f["severity"] == "high"));
     let id = findings[0]["id"].as_str().unwrap().to_string();
 
-    let (err, body) = call(&s, "finding", json!({ "connection": "replay-demo", "id": id })).await;
+    let args = json!({ "connection": "replay-demo", "id": id });
+    let (err, body) = call(&s, "finding", args.clone()).await;
+    assert!(!err);
+    assert_eq!(body["brief"], "…");
+
+    f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
+    let (err, body) = call(&s, "finding", args).await;
     assert!(!err);
     assert!(body["brief"].as_str().unwrap().contains("## What's happening"));
 
@@ -568,7 +579,7 @@ async fn query_caps_the_disclosed_parameters_after_applying_the_current_grant() 
     let args = json!({"connection":"replay-demo","query_id":"263"});
     let (failed, masked) = call(&s, "query", args.clone()).await;
     assert!(!failed, "{masked}");
-    assert_eq!(masked["query"]["parameters"], "@p = N'?'");
+    assert_eq!(masked["query"]["parameters"], "?");
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let (failed, capped) = call(&s, "query", args).await;
     assert!(failed);

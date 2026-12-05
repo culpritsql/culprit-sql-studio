@@ -257,20 +257,20 @@ mod tests {
         .unwrap();
         out.push(format!("## hypothetical\n{}", said(verified.diff())));
         // A different tree whose change is too small to lead a headline.
-        let a = seek_plan();
-        let mut b = a.clone();
-        crate::plan_boundary::fixture::edit(&mut b, |b| {
+        let b = seek_plan();
+        let mut a = b.clone();
+        crate::plan_boundary::fixture::edit(&mut a, |a| {
             let mut minor = node("Compute Scalar", NodeKind::Other, None, None, 0.0, vec![]);
             minor.id = 99;
-            b.root.children.push(minor);
+            a.root.children.push(minor);
         });
         out.push(format!("## minor steps\n{}", fixture_diff(&a, &b).headlines.join("\n")));
         let got = out.join("\n");
         assert_eq!(
             got,
             r#"## added, timed
-Plan B took 40× longer than plan A (10 ms → 400 ms).
-Plan B adds a Sort and Compute Scalar (81% of its cost).
+plan B took 40× longer than plan A (10 ms → 400 ms).
+plan B adds a Sort and Compute Scalar (81% of its cost).
   Added: Only in B: Sort and Compute Scalar | 81% of that plan's cost
   Cost: Nested Loops: 10 ms → 100 ms | Actual time, across all executions
   Cost: Key Lookup on orders: 50% → 10% of the plan's cost | -
@@ -279,8 +279,8 @@ Plan B adds a Sort and Compute Scalar (81% of its cost).
   Cost: Index Seek on orders: 33% → 6% of the plan's cost | -
   Cost: Nested Loops: 17% → 3% of the plan's cost | -
 ## removed, timed
-Plan B took 40× less time than plan A (400 ms → 10 ms).
-Plan B has no Sort and Compute Scalar (plan A has).
+plan B took 40× less time than plan A (400 ms → 10 ms).
+plan B has no Sort and Compute Scalar (plan A has).
   Removed: Only in A: Sort and Compute Scalar | 81% of that plan's cost
   Cost: Nested Loops: 100 ms → 10 ms | Actual time, across all executions
   Cost: Key Lookup on orders: 10% → 50% of the plan's cost | -
@@ -290,107 +290,106 @@ Plan B has no Sort and Compute Scalar (plan A has).
   Cost: Nested Loops: 3% → 17% of the plan's cost | -
 ## operators
 These plans come from different engines (SQL Server and PostgreSQL), so their costs aren't comparable.
-Plan B scans orders where plan A scans orders.
-Plan B uses Incremental Sort where plan A uses Sort.
+plan B scans orders where plan A scans orders.
+plan B uses Incremental Sort where plan A uses Sort.
   Access: orders: Table Scan → Seq Scan | -
   Operator: Sort → Incremental Sort | -
 ## same
-Plan B runs the same steps as plan A.
+plan B runs the same steps as plan A.
 ## seek to scan
-Plan B is estimated 6.7× more expensive because it scans orders (100% of its cost) where plan A seeks ix_orders_customer and looks up the rows in orders.
+plan B is estimated 6.7× more expensive because it scans orders (100% of its cost) where plan A seeks ix_orders_customer and looks up the rows in orders.
   Access: orders: Key Lookup (pk_orders) → Clustered Index Scan (pk_orders) | 50% of the plan's cost in A, 100% in B
   Removed: Only in A: Nested Loops and Index Seek on orders | 50% of that plan's cost
   ? Index: Different indexes on orders. | orders: plan A uses ix_orders_customer and pk_orders, plan B uses pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## scan to seek
-Plan B is estimated 6.7× cheaper because it seeks ix_orders_customer and looks up the rows in orders where plan A scans orders (100% of plan A's cost).
+plan B is estimated 6.7× cheaper because it seeks ix_orders_customer and looks up the rows in orders where plan A scans orders (100% of plan A's cost).
   Access: orders: Clustered Index Scan (pk_orders) → Key Lookup (pk_orders) | 100% of the plan's cost in A, 50% in B
   Added: Only in B: Nested Loops and Index Seek on orders | 50% of that plan's cost
   ? Index: Different indexes on orders. | orders: plan A uses pk_orders, plan B uses ix_orders_customer and pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## seek to scan, timed
-Plan B took 40× longer because it scans orders (100% of its cost) where plan A seeks ix_orders_customer and looks up the rows in orders.
+plan B took 40× longer because it scans orders (100% of its cost) where plan A seeks ix_orders_customer and looks up the rows in orders.
   Access: orders: Key Lookup (pk_orders) → Clustered Index Scan (pk_orders) | 50% of the plan's cost in A, 100% in B
   Removed: Only in A: Nested Loops and Index Seek on orders | 50% of that plan's cost
   ? Index: Different indexes on orders. | orders: plan A uses ix_orders_customer and pk_orders, plan B uses pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## scan to seek, timed
-Plan B took 40× less time because it seeks ix_orders_customer and looks up the rows in orders where plan A scans orders (100% of plan A's cost).
+plan B took 40× less time because it seeks ix_orders_customer and looks up the rows in orders where plan A scans orders (100% of plan A's cost).
   Access: orders: Clustered Index Scan (pk_orders) → Key Lookup (pk_orders) | 100% of the plan's cost in A, 50% in B
   Added: Only in B: Nested Loops and Index Seek on orders | 50% of that plan's cost
   ? Index: Different indexes on orders. | orders: plan A uses pk_orders, plan B uses ix_orders_customer and pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## join
-Plan B is estimated 4.2× more expensive because it uses Hash Match where plan A uses Nested Loops.
+plan B is estimated 4.2× more expensive because it uses Hash Match where plan A uses Nested Loops.
   Operator: Nested Loops → Hash Match | 17% of the plan's cost in A, 80% in B
   Cost: Key Lookup on orders: 50% → 12% of the plan's cost | -
   Cost: Index Seek on orders: 33% → 8% of the plan's cost | -
 ## join, timed
-Plan B took 3.0× longer because it uses Hash Match where plan A uses Nested Loops.
+plan B took 3.0× longer because it uses Hash Match where plan A uses Nested Loops.
   Operator: Nested Loops → Hash Match | 17% of the plan's cost in A, 80% in B
   Cost: Key Lookup on orders: 50% → 12% of the plan's cost | -
   Cost: Index Seek on orders: 33% → 8% of the plan's cost | -
   Cost: Index Seek on orders: 5 ms → 15 ms | Actual time, across all executions
   Cost: Key Lookup on orders: 5 ms → 15 ms | Actual time, across all executions
 ## added
-Plan B is estimated 5.2× more expensive than plan A (cost 0.600 → 3.100).
-Plan B adds a Sort and Compute Scalar (81% of its cost).
+plan B is estimated 5.2× more expensive than plan A (cost 0.600 → 3.100).
+plan B adds a Sort and Compute Scalar (81% of its cost).
   Added: Only in B: Sort and Compute Scalar | 81% of that plan's cost
   Cost: Key Lookup on orders: 50% → 10% of the plan's cost | -
   Cost: Index Seek on orders: 33% → 6% of the plan's cost | -
   Cost: Nested Loops: 17% → 3% of the plan's cost | -
 ## removed
-Plan B is estimated 5.2× cheaper than plan A (cost 3.100 → 0.600).
-Plan B has no Sort and Compute Scalar (plan A has).
+plan B is estimated 5.2× cheaper than plan A (cost 3.100 → 0.600).
+plan B has no Sort and Compute Scalar (plan A has).
   Removed: Only in A: Sort and Compute Scalar | 81% of that plan's cost
   Cost: Key Lookup on orders: 10% → 50% of the plan's cost | -
   Cost: Index Seek on orders: 6% → 33% of the plan's cost | -
   Cost: Nested Loops: 3% → 17% of the plan's cost | -
 ## added, many
-Plan B is estimated 9.3× more expensive than plan A (cost 0.600 → 5.600).
-Plan B adds an Index Spool and 3 operators below it (89% of its cost).
+plan B is estimated 9.3× more expensive than plan A (cost 0.600 → 5.600).
+plan B adds an Index Spool and 3 operators below it (89% of its cost).
   Added: Only in B: Index Spool and 3 operators below it | 89% of that plan's cost
   Cost: Key Lookup on orders: 50% → 5% of the plan's cost | -
   Cost: Index Seek on orders: 33% → 4% of the plan's cost | -
   Cost: Nested Loops: 17% → 2% of the plan's cost | -
 ## removed, many
-Plan B is estimated 9.3× cheaper than plan A (cost 5.600 → 0.600).
-Plan B has no Index Spool and 3 operators below it (plan A has).
+plan B is estimated 9.3× cheaper than plan A (cost 5.600 → 0.600).
+plan B has no Index Spool and 3 operators below it (plan A has).
   Removed: Only in A: Index Spool and 3 operators below it | 89% of that plan's cost
   Cost: Key Lookup on orders: 5% → 50% of the plan's cost | -
   Cost: Index Seek on orders: 4% → 33% of the plan's cost | -
   Cost: Nested Loops: 2% → 17% of the plan's cost | -
 ## warnings
-Plan B has plan warnings plan A doesn't: no join predicate, implicit conversion and spills to disk.
+plan B has plan warnings plan A doesn't: no join predicate, implicit conversion and spills to disk.
   Warning: Implicit conversion on Index Seek on orders | -
   Warning: Spills to disk on Index Seek on orders | -
   Warning: Plan warning: No join predicate | -
-  ? Memory: Plan B records a spill warning; plan A does not. | A missing warning does not establish a spill-free execution. These captures alone do not establish equivalent work, the spill’s elapsed cost or cause.
+  ? Memory: plan B records a spill warning; plan A does not. | A missing warning does not establish a spill-free execution. These captures alone do not establish equivalent work, the spill’s elapsed cost or cause.
 ## warnings gone
-Plan B runs the same steps as plan A.
+plan B runs the same steps as plan A.
   Warning: No longer: implicit conversion on Index Seek on orders | -
   Warning: No longer: spills to disk on Index Seek on orders | -
   Warning: No longer: no join predicate | -
-  ? Memory: Plan A records a spill warning; plan B does not. | A missing warning does not establish a spill-free execution. These captures alone do not establish equivalent work, the spill’s elapsed cost or cause.
+  ? Memory: plan A records a spill warning; plan B does not. | A missing warning does not establish a spill-free execution. These captures alone do not establish equivalent work, the spill’s elapsed cost or cause.
 ## one warning
-Plan B has a plan warning plan A doesn't: missing statistics.
+plan B has a plan warning plan A doesn't: missing statistics.
   Warning: Plan warning: Missing statistics | -
 ## rows
-Plan B runs the same steps as plan A.
+plan B runs the same steps as plan A.
   Rows: Index Seek on orders: estimated rows 10 → 5.0K | -
   ? Estimates: On orders, plan A expects 10 rows and plan B expects 5.0K rows. | Different row estimates lead the optimizer to different joins and access paths. They come from different parameter values, newer statistics or a different estimator.
 ## actual rows
-Plan B runs the same steps as plan A.
+plan B runs the same steps as plan A.
   Rows: Index Seek on orders: actual rows 10 → 4.0K | -
-  ? Estimates: Plan B: estimated 10 rows from orders, got 4.0K. | Estimates this far off lead to the wrong join type, too little memory or a needless scan.
+  ? Estimates: plan B: estimated 10 rows from orders, got 4.0K. | Estimates this far off lead to the wrong join type, too little memory or a needless scan.
 ## minor
-Plan B seeks ix_orders_customer where plan A seeks ix_orders_customer.
+plan B seeks ix_orders_customer where plan A seeks ix_orders_customer.
   Access: orders: Index Seek (ix_orders_customer) → Index Seek (minor) (ix_orders_customer) | 33% of the plan's cost in A, 33% in B
   Cost: Key Lookup on orders: 50% → 0% of the plan's cost | -
 ## engines
 These plans come from different engines (SQL Server and PostgreSQL), so their costs aren't comparable.
-Plan B joins with Seq Scan where plan A uses Nested Loops.
-Plan B has no Key Lookup on orders (plan A has).
+plan B joins with Seq Scan where plan A uses Nested Loops.
+plan B has no Key Lookup on orders (plan A has).
   Operator: Nested Loops → Seq Scan | -
   Removed: Only in A: Key Lookup on orders | 50% of that plan's cost
   Removed: Only in A: Index Seek on orders | 33% of that plan's cost
-  ? Index: Different indexes on orders. | orders: plan A uses ix_orders_customer and pk_orders, plan B uses no index. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## named
 query 7 is estimated 6.7× more expensive because it scans orders (100% of its cost) where staging seeks ix_orders_customer and looks up the rows in orders.
   Access: orders: Key Lookup (pk_orders) → Clustered Index Scan (pk_orders) | 50% of the plan's cost in A, 100% in B
@@ -402,7 +401,7 @@ With virtual index is estimated 6.7× cheaper because it seeks ix_orders_custome
   Added: Only in B: Nested Loops and Index Seek on orders | 50% of that plan's cost
   ? Index: Different indexes on orders. | orders: Current plan uses pk_orders, With virtual index uses ix_orders_customer and pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## minor steps
-Plan B differs from plan A only in minor steps."#
+plan B differs from plan A only in minor steps."#
         );
     }
 
@@ -411,7 +410,7 @@ Plan B differs from plan A only in minor steps."#
         let diff = fixture_diff(&seek_plan(), &seek_plan());
         assert!(diff.same_shape && diff.changes.is_empty());
         assert_eq!(diff.matches.len(), 3);
-        assert_eq!(diff.headlines, ["Plan B runs the same steps as plan A."]);
+        assert_eq!(diff.headlines, ["plan B runs the same steps as plan A."]);
     }
 
     #[test]
@@ -449,7 +448,7 @@ Plan B differs from plan A only in minor steps."#
         assert_eq!(added.len(), 1, "{:#?}", diff.changes);
         assert_eq!(added[0].title, "Only in B: Sort and Compute Scalar");
         assert!(
-            diff.headlines.iter().any(|h| h.starts_with("Plan B adds a Sort and Compute Scalar (")),
+            diff.headlines.iter().any(|h| h.starts_with("plan B adds a Sort and Compute Scalar (")),
             "{:?}",
             diff.headlines
         );
