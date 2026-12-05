@@ -8,7 +8,7 @@ use culprit_evidence::{
 };
 use serde_json::{Value, json};
 
-const ACQUISITION_TIME: &str = "2020-01-01T12:00:00.500000000Z";
+const ACQUISITION_TIME: &str = "2020-01-01T12:00:00.500000001Z";
 const NATIVE_LOCAL_TIME: &str = "2019-12-30T15:00:00.123";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuspectPageHistoryCase {
@@ -277,7 +277,9 @@ pub fn assert_suspect_page_history_capture(
     assert_eq!(context.observed_until, native.observed_until);
     assert_eq!(context.database_writable, Some(true));
     for row in capture.records() {
-        let TelemetryRecord::Operational(row) = &row.row().record else { panic!() };
+        let exported = row.row();
+        assert_eq!((exported.format_version, exported.representation_version), (93, 5));
+        let TelemetryRecord::Operational(row) = &exported.record else { panic!() };
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::SuspectPagesSample(point),
         )) = &row.body
@@ -285,6 +287,7 @@ pub fn assert_suspect_page_history_capture(
             panic!()
         };
         assert!(point.fits_source(source));
+        assert_eq!(point.observed_at.as_str(), ACQUISITION_TIME);
         assert_eq!(row.source, crate::source_id::SUSPECT_PAGES);
         assert_eq!(row.key, point.key().unwrap());
     }

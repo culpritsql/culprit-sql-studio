@@ -54,7 +54,7 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
     available,
     recipe: CaptureRecipe {
         id: "mssql.suspect-pages",
-        version: 3,
+        version: 4,
         stream: TelemetryStream::OperationalSamples,
         database_role: DatabaseRole::WritablePrimary,
         editions: SELECTED_EDITIONS,
