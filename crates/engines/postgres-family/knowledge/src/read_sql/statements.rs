@@ -6,7 +6,9 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionStop, NativeRow};
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners,
+)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct StatementIdentity {
     pub database_oid: u32,
@@ -67,6 +69,31 @@ impl StatementDefinition {
     }
 }
 
+impl StatementIdentity {
+    pub fn qualified(self, database_key: &str) -> culprit_model::NativeQueryIdentity {
+        let mut qualifiers = std::collections::BTreeMap::from([
+            (database_key.into(), self.database_oid.to_string()),
+            ("userid".into(), self.user_oid.to_string()),
+        ]);
+        if let Some(top_level) = self.top_level {
+            qualifiers.insert("toplevel".into(), top_level.to_string());
+        }
+        culprit_model::NativeQueryIdentity { query_id: self.query_id.to_string(), qualifiers }
+    }
+}
+
+/// A missing selected counter is distinct from a measured zero.
+pub fn integer(row: &impl NativeRow, alias: &str) -> Result<Option<Counter>> {
+    row.value(alias).flatten().map(|value| Counter::parse(value).map_err(|_| invalid())).transpose()
+}
+
+pub fn nonnegative(row: &impl NativeRow, alias: &str) -> Result<Option<f64>> {
+    row.value(alias)
+        .flatten()
+        .map(|value| value.parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.0).ok_or_else(invalid))
+        .transpose()
+}
+
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
@@ -122,9 +149,35 @@ mod tests {
         assert_eq!(identity.database_oid, 23);
         assert_eq!(identity.user_oid, 7);
         assert_eq!(identity.query_id, -42);
-        assert!(definition(&row, identity.clone(), "query").is_err());
+        assert!(definition(&row, identity, "query").is_err());
         let definition = definition(&row, identity, "sql").unwrap();
         assert_eq!(definition.text, None);
         assert_eq!(definition.text_bytes.unwrap().get(), 9_007_199_254_740_993);
+    }
+
+    #[test]
+    fn native_definition_absence_keeps_identity_and_does_not_invent_text() {
+        let native = StatementIdentity { database_oid: 42, user_oid: 7, query_id: -9, top_level: Some(true) };
+        for (text, bytes, expected) in [
+            (None, None, PayloadUnavailable::Missing),
+            (None, Some(11), PayloadUnavailable::Oversized),
+            (Some("<insufficient privilege>"), None, PayloadUnavailable::Restricted),
+            (Some("<command string not enabled>"), None, PayloadUnavailable::Missing),
+            (Some(" "), Some(1), PayloadUnavailable::Missing),
+        ] {
+            let definition = StatementDefinition {
+                identity: native,
+                text: text.map(str::to_owned),
+                text_bytes: bytes.map(Counter::new),
+            };
+            assert_eq!(definition.identity.qualified("dbid").qualifiers["userid"], "7");
+            assert!(
+                matches!(definition.bounded_text(10), Ok(NativeStatementText::Unavailable(reason)) if reason == expected)
+            );
+        }
+        let measurements = Row([("calls", Some("9007199254740993")), ("elapsed", Some("NaN")), ("rows", None)]);
+        assert_eq!(integer(&measurements, "calls").unwrap(), Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(integer(&measurements, "rows").unwrap(), None);
+        assert!(nonnegative(&measurements, "elapsed").is_err());
     }
 }

@@ -7,20 +7,7 @@ pub use portable::session_target;
 
 pub(super) struct Yugabyte;
 
-/// Native TServer identity shared by YSQL read contexts and statement-counter qualification. This is a member
-/// identifier, not a process generation, database identity or proof of cluster-wide visibility.
-pub fn node_member(node: &str) -> Option<crate::telemetry::SharedResourceIdentity> {
-    use crate::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-    (node.len() == 32
-        && node.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        && node.bytes().any(|byte| byte != b'0'))
-    .then(|| SharedResourceIdentity {
-        engine: crate::engine_ids::YUGABYTE,
-        kind: SharedResourceKind::Node,
-        namespace: NativeIdentity::new("yugabyte-tserver-uuid"),
-        native: NativeIdentity::new(node),
-    })
-}
+pub use culprit_yugabyte_knowledge::statements::node_member;
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TABLES,
@@ -97,18 +84,7 @@ impl NativeEngineSpec for Yugabyte {
         &self,
         identity: &crate::telemetry::NativeQueryIdentity,
     ) -> Option<crate::telemetry::SharedResourceIdentity> {
-        fn oid(value: &str) -> bool {
-            value.parse::<u32>().ok().is_some_and(|number| number > 0 && number.to_string() == value)
-        }
-        if !identity.is_valid()
-            || !identity.query_id.parse::<i64>().ok().is_some_and(|value| value.to_string() == identity.query_id)
-            || !identity.qualifiers.get("database_oid").is_some_and(|value| oid(value))
-            || !identity.qualifiers.get("userid").is_some_and(|value| oid(value))
-            || identity.qualifiers.get("toplevel").is_some_and(|value| !matches!(value.as_str(), "true" | "false"))
-        {
-            return None;
-        }
-        node_member(identity.qualifiers.get("node")?)
+        culprit_yugabyte_knowledge::statements::counter_member(identity)
     }
 
     fn statement_retries(
@@ -118,7 +94,7 @@ impl NativeEngineSpec for Yugabyte {
     ) -> Option<crate::statement_work_report::StatementRetryCounts> {
         use crate::telemetry::{RuntimeMetricKey, RuntimeMetricUnit};
         if !sample.is_valid()
-            || source != "ysql-node-pg-stat-statements"
+            || source != culprit_yugabyte_knowledge::statements::SOURCE
             || sample.scope != crate::MeasurementScope::Node
             || sample.member.as_ref()? != &self.statement_counter_member(&sample.identity)?
         {

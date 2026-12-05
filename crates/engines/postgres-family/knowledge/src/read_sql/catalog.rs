@@ -423,6 +423,16 @@ pub fn project_constraint_issue(
     })
 }
 
+/// Catalog surfaces shared by both family members' editors.
+pub const EDITOR_COLUMNS: &str =
+    "/* culprit */ SELECT c.table_schema, c.table_name, t.table_type, c.column_name, c.data_type
+               FROM information_schema.columns c
+               JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+              WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema') AND c.table_schema NOT LIKE 'pg_toast%'
+              ORDER BY c.table_schema, c.table_name, c.ordinal_position";
+pub const EDITOR_DATABASES: &str =
+    "/* culprit */ SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname";
+
 #[cfg(test)]
 mod tests {
     use super::*;

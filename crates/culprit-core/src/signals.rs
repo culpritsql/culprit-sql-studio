@@ -73,31 +73,7 @@ mod telemetry_signals {
         pub parallel_workers: Option<crate::telemetry::ParallelWorkerCounts>,
     }
 
-    /// Native DocDB work; requests, operations and storage rows are different from PostgreSQL pages or SQL result rows.
-    /// Timings can overlap and must not be turned into exclusive shares of execution time.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    #[engine_owners(fixed = culprit_yugabyte_portable::ID)]
-    pub struct DocdbStatementMetrics {
-        pub read_requests: Option<f64>,
-        pub write_requests: Option<f64>,
-        pub read_operations: Option<f64>,
-        pub write_operations: Option<f64>,
-        pub rows_scanned: Option<f64>,
-        pub rows_returned: Option<f64>,
-        pub read_ms: Option<f64>,
-        pub write_ms: Option<f64>,
-        pub wait_ms: Option<f64>,
-        pub catalog_ms: Option<f64>,
-        pub retries: Option<culprit_model::Counter>,
-        pub conflict_retries: Option<culprit_model::Counter>,
-        pub read_restarts: Option<culprit_model::Counter>,
-        pub obsolete_rows_scanned: Option<f64>,
-        pub seeks: Option<f64>,
-        pub nexts: Option<f64>,
-        pub prevs: Option<f64>,
-    }
+    pub use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
 
     /// What a statement's runs cost besides elapsed time, as far as the engine keeps it. Totals cover all its runs in the
     /// workload's window (or since its statistics began, for sources that keep running totals).

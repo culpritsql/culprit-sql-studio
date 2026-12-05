@@ -8,6 +8,8 @@ pub mod hints;
 pub mod maintenance_progress;
 pub mod retries;
 pub mod settings;
+pub mod statement_metrics;
+pub mod statements;
 
 use culprit_model::{Source, catalog_key};
 use culprit_protocol::{CollectionTarget, EngineTypes};

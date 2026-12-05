@@ -67,7 +67,7 @@ impl Metadata {
         let context = NativeReadContext {
             target: self.database.clone().into(),
             partition: SourcePartition::InstanceLocal {
-                member: Some(culprit_core::engines::ysql_node_member(&self.node)?),
+                member: Some(culprit_yugabyte_knowledge::statements::node_member(&self.node)?),
                 epoch: Some(self.activity_epoch()?),
             },
             observed_from: canonical_time(&self.probe.now).ok()?,

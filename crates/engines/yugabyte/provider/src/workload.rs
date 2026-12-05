@@ -1,6 +1,5 @@
 use crate::read::{NoticeRead, Row, query, query_bounded};
 use crate::row::Columns;
-use crate::statement_metrics::{Instruments, METRICS};
 use crate::{
     probe::{Probe, node_id},
     sources,
@@ -9,6 +8,7 @@ use culprit_core::{
     CounterScope, CounterSet, Coverage, ErrorDetail, QueryStat, Result, Spread, Workload, WorkloadKind,
     signals::QueryCosts, t,
 };
+use culprit_yugabyte_knowledge::statement_metrics::Instruments;
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
     docdb::{StatementEpochSource, statement_epochs_sql},
@@ -60,7 +60,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
         result.complete = session.notices() == before;
         local_owner = !probe.cluster
             && rows.len() == 1
-            && probe.node.as_deref().and_then(culprit_core::engines::ysql_node_member).is_some()
+            && probe.node.as_deref().and_then(culprit_yugabyte_knowledge::statements::node_member).is_some()
             && rows[0].text("node") == probe.node
             && rows[0]
                 .text("started")
@@ -130,67 +130,16 @@ async fn statement_rows(
     top: u32,
 ) -> culprit_core::Result<(Vec<Row>, bool)> {
     let columns = crate::native::statements::columns(session, relation).await?;
-    let time_column = |modern: &str, legacy: &str| {
-        if columns.contains(modern) {
-            Ok(modern.to_string())
-        } else if columns.contains(legacy) {
-            Ok(legacy.to_string())
-        } else {
-            Err(culprit_core::Error::invalid(t!("provider.yugabyte.error.no_time_columns")))
-        }
-    };
-    let total = time_column("total_exec_time", "total_time")?;
-    let min = time_column("min_exec_time", "min_time")?;
-    let max = time_column("max_exec_time", "max_time")?;
-    let mean = time_column("mean_exec_time", "mean_time")?;
-    let stddev = time_column("stddev_exec_time", "stddev_time")?;
-    let unavailable_columns = std::collections::BTreeSet::new();
-    let temporary = crate::native::statements::temporary_projection(
-        if probe.cluster { &unavailable_columns } else { &columns },
-        crate::native::statements::TemporaryProjection::SingleIdentityGroup,
-    );
-    let native_identity = if probe.cluster {
-        "NULL::text AS native_userid,NULL::text AS native_toplevel,0::bigint AS native_rows".into()
-    } else {
-        format!(
-            "CASE WHEN count(*)=1 THEN min(userid)::text END AS native_userid,{} AS native_toplevel,count(*)::text AS native_rows",
-            if columns.contains("toplevel") {
-                "CASE WHEN count(*)=1 THEN min(toplevel::text) END"
-            } else {
-                "NULL::text"
-            }
-        )
-    };
-    let role_filter = probe.statement_role.map(|role| format!(" AND userid={role}")).unwrap_or_default();
-    let extras = METRICS
-        .iter()
-        .map(|metric| {
-            let column = metric.column;
-            let sql_type = if metric.exact_count { "numeric" } else { "float8" };
-            if columns.contains(column) {
-                format!("CASE WHEN count({column})=count(*) THEN sum({column}::{sql_type}) END AS {column}")
-            } else {
-                format!("NULL::{sql_type} AS {column}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    // Project only the fields used here. A whole-row JSON conversion also fetches latency histograms and every
-    // unrelated column across the global FDW, before aggregating even a small top-query request.
-    let sql = format!(
-        "WITH grouped AS (
-         SELECT queryid::text AS id,min(query) AS text,sum(calls::float8) AS calls,
-         sum({total}::float8) AS ms,sum(rows::float8) AS rows,
-         min({min}::float8) AS min_ms,max({max}::float8) AS max_ms,
-         sum(calls::float8*(power({stddev}::float8,2)+power({mean}::float8,2))) AS moment,
-         {extras},{temporary},{native_identity} FROM {relation} WHERE dbid={} AND calls>0{role_filter}
-         AND rtrim(query) NOT LIKE '%/* culprit */' GROUP BY queryid)
-         SELECT *,sum(ms) OVER() AS all_ms,sum(calls) OVER() AS all_calls,count(*) OVER() AS all_queries
-         FROM grouped ORDER BY ms DESC,id LIMIT {}",
+    culprit_yugabyte_knowledge::statements::acquire_ranked(
+        relation,
+        &columns,
         probe.oid,
-        top.clamp(1, 1000)
-    );
-    query_bounded(session, &sql, top.clamp(1, 1000) as usize).await
+        probe.statement_role,
+        probe.cluster,
+        top,
+        |sql, limit| async move { query_bounded(session, &sql, limit).await },
+    )
+    .await
 }
 
 pub(crate) async fn read(
@@ -280,7 +229,14 @@ pub(crate) async fn read(
         }
         match decode_statement(r, instruments) {
             Ok(Some(mut query)) => {
-                if point_owner && let Some(identity) = single_identity(r, probe) {
+                if point_owner
+                    && let Some(identity) = culprit_yugabyte_knowledge::statements::grouped_identity(
+                        r,
+                        probe.oid,
+                        probe.node.as_deref(),
+                        probe.cluster,
+                    )
+                {
                     match crate::native::statements::temporary_work(r) {
                         Ok(work) => {
                             query.native_identity = Some(identity);
@@ -412,22 +368,6 @@ fn decode_statement(row: &Row, instruments: Instruments) -> Result<Option<QueryS
         plan_id: None,
         plan_history: None,
     }))
-}
-
-fn single_identity(row: &Row, probe: &Probe) -> Option<culprit_core::telemetry::NativeQueryIdentity> {
-    if probe.cluster || row.text("native_rows").as_deref() != Some("1") {
-        return None;
-    }
-    let mut qualifiers = BTreeMap::from([
-        ("database_oid".into(), probe.oid.to_string()),
-        ("node".into(), probe.node.clone()?),
-        ("userid".into(), row.text("native_userid")?),
-    ]);
-    if let Some(toplevel) = row.text("native_toplevel") {
-        qualifiers.insert("toplevel".into(), toplevel);
-    }
-    let identity = culprit_core::telemetry::NativeQueryIdentity { query_id: row.text("id")?, qualifiers };
-    culprit_core::native_spec(crate::native_owner()).statement_counter_member(&identity).map(|_| identity)
 }
 
 async fn metric_settings(

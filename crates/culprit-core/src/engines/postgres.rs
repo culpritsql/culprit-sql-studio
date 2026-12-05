@@ -12,12 +12,8 @@ pub use culprit_postgres_knowledge::family::activity::statement_identity as acti
 pub(super) struct Postgres;
 
 pub(super) const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
-    columns: "/* culprit */ SELECT c.table_schema, c.table_name, t.table_type, c.column_name, c.data_type
-               FROM information_schema.columns c
-               JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-              WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema') AND c.table_schema NOT LIKE 'pg_toast%'
-              ORDER BY c.table_schema, c.table_name, c.ordinal_position",
-    databases: "/* culprit */ SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname",
+    columns: culprit_postgres_family_knowledge::catalog::EDITOR_COLUMNS,
+    databases: culprit_postgres_family_knowledge::catalog::EDITOR_DATABASES,
     supplemental: None,
 };
 
