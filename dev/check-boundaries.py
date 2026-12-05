@@ -2436,6 +2436,32 @@ def resolved_dependency_entries(root, manifest):
         yield location, kind, alias, spec.get("package", alias), spec, dependency_path
 
 
+FRONT_DOOR_MANIFESTS = (
+    "crates/culprit-cli/Cargo.toml", "crates/culprit-mcp/Cargo.toml",
+    "app/src-tauri/Cargo.toml", "crates/culprit-archive-web/Cargo.toml",
+)
+RETIRED_RENDERER_DIRECTORIES = (
+    "crates/culprit-cli/src/output/observations", "crates/culprit-mcp/src/waits_view",
+)
+
+
+def verify_front_door_ownership(root):
+    for relative in RETIRED_RENDERER_DIRECTORIES:
+        if (root / relative).exists():
+            raise RuntimeError(f"{relative}: native report sections belong in the shared presentation module")
+    engines = root / "crates/engines"
+    packages = {tomllib.loads(file.read_text())["package"]["name"]
+                for layer in ("portable", "knowledge", "provider") for file in engines.glob(f"*/{layer}/Cargo.toml")}
+    for relative in FRONT_DOOR_MANIFESTS:
+        manifest = root / relative
+        if not manifest.is_file():
+            continue
+        for location, kind, _, package, _, path in resolved_dependency_entries(root, manifest):
+            if kind != "dev-dependencies" and (package in packages or path and path.is_relative_to(engines)):
+                raise RuntimeError(f"{relative}: {location} directly depends on native engine package {package}; "
+                                   "use the composition root or shared presentation")
+
+
 LOWER_TRANSPORT = {"culprit-protocol", "culprit-read", "culprit-admission", "culprit-pgwire"}
 
 
@@ -3417,6 +3443,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)
+    verify_front_door_ownership(root)
     verify_engine_owner_implementations(root, rust)
     native_selector = verify_native_spec_boundary(root, rust)
     if rust.strict or (root / ROSTER_PATH / "engines.toml").is_file():

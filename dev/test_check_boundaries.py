@@ -2985,6 +2985,33 @@ class TestWorkspaceBoundaries(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_presentation_code_and_native_dependencies_cannot_return_to_front_doors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            owner = root / "crates/engines/mysql/knowledge"
+            owner.mkdir(parents=True)
+            (owner / "Cargo.toml").write_text('[package]\nname = "culprit-mysql-knowledge"\n')
+            (root / "Cargo.toml").write_text('[workspace.dependencies]\n'
+                'meaning = { package = "culprit-mysql-knowledge", path = "crates/engines/mysql/knowledge" }\n')
+            for path in BOUNDARIES.FRONT_DOOR_MANIFESTS:
+                manifest = root / path
+                manifest.parent.mkdir(parents=True)
+                manifest.write_text('[dev-dependencies]\nmeaning.workspace = true\n')
+                BOUNDARIES.verify_front_door_ownership(root)
+                for table in ("dependencies", "build-dependencies", "target.'cfg(unix)'.dependencies"):
+                    manifest.write_text(f'[{table}]\nmeaning = {{ workspace = true, optional = true }}\n')
+                    with self.assertRaisesRegex(RuntimeError, "directly depends on native engine"):
+                        BOUNDARIES.verify_front_door_ownership(root)
+                manifest.write_text('[dev-dependencies]\nmeaning.workspace = true\n')
+            for path in BOUNDARIES.RETIRED_RENDERER_DIRECTORIES:
+                renderer = root / path / "rows.rs"
+                renderer.parent.mkdir(parents=True)
+                renderer.write_text("pub fn render() {}")
+                with self.assertRaisesRegex(RuntimeError, "shared presentation"):
+                    BOUNDARIES.verify_front_door_ownership(root)
+                renderer.unlink()
+                renderer.parent.rmdir()
+
     def test_collection_contracts_have_one_production_owner(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
