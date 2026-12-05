@@ -206,8 +206,10 @@ fn write_merges_keep_schemas_distinct_and_leave_ambiguous_names_alone() {
 fn absorption_keeps_each_querys_recorded_note() {
     let s = snapshot();
     let (id, other) = (&s.queries()[0].id, &s.queries()[1].id);
-    let target = finding("lock-time", id, &[id]);
+    let mut target = finding("lock-time", id, &[id]);
+    target.facts.refine_role = Some(culprit_model::finding::FindingRole::LockTime);
     let mut source = finding("lock-time", other, &[other]);
+    source.facts.refine_role = Some(culprit_model::finding::FindingRole::LockTime);
     source.queries[0].note = Some("Its own measured wait and period.".into());
     let mut findings = vec![target, source];
     let decision = merge::Absorption::decide(&s, &findings, 0, 1);

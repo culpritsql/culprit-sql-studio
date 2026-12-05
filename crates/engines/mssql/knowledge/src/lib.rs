@@ -55,3 +55,5 @@ pub mod pressure_checks;
 pub mod workload_advice;
 
 pub mod warehouse_replay;
+
+pub mod error_capture;

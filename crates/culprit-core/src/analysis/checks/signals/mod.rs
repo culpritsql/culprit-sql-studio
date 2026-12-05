@@ -14,9 +14,9 @@ pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format, key, t};
 
 pub(crate) mod big_result;
 pub(crate) mod connection_churn;
-mod failing_query;
+pub(crate) mod failing_query;
 pub(crate) mod large_rows;
-mod lock_time;
+pub(crate) mod lock_time;
 pub(crate) mod log_volume;
 pub(crate) mod operational_errors;
 pub(crate) mod planning_time;
@@ -57,11 +57,11 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&operational_errors::OperationalErrorsCheck),
         Kit(&crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck),
         Kit(&crate::engines::sqlite::WAL_CHECK),
-        Legacy(&FailingQueryCheck),
+        Kit(&FailingQueryCheck),
         Kit(&PlanningTimeCheck),
         Kit(&JitOverheadCheck),
         Kit(&LogVolumeCheck),
-        Legacy(&LockTimeCheck),
+        Kit(&LockTimeCheck),
         Kit(&BigResultCheck),
         Legacy(&HotRowsCheck),
         Legacy(&LockEscalationsCheck),
@@ -80,34 +80,6 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
 pub(crate) fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-}
-
-/// The SQL that starts the Extended Events session `name`, written the same way by every fix that asks for one: one
-/// session catches what every finding of its kind needs, so the fix creates it only where it isn't defined yet and
-/// starts it only where it isn't running, and a second finding's fix runs as well as the first. `definition` is what
-/// follows `CREATE EVENT SESSION <name> ON <scope>` (its events and target), one clause a line. Per database on Azure
-/// SQL Database, where a session can't see other databases; per server elsewhere. [`event_session_drop`] is the line
-/// that stops it.
-pub(crate) fn event_session_sql(name: &str, azure_sql_database: bool, definition: &str) -> String {
-    let (scope, defined, running) = if azure_sql_database {
-        ("DATABASE", "sys.database_event_sessions", "sys.dm_xe_database_sessions")
-    } else {
-        ("SERVER", "sys.server_event_sessions", "sys.dm_xe_sessions")
-    };
-    let body: String = definition.lines().map(|l| format!("\n    {l}")).collect();
-    format!(
-        "IF NOT EXISTS (SELECT 1 FROM {defined} WHERE name = N'{name}')\n    \
-         CREATE EVENT SESSION {name} ON {scope}{body};\n\
-         IF NOT EXISTS (SELECT 1 FROM {running} WHERE name = N'{name}')\n    \
-         ALTER EVENT SESSION {name} ON {scope} STATE = START;"
-    )
-}
-
-/// The comment that ends a fix's SQL starting [`event_session_sql`]'s session: how to stop and remove it once it has
-/// caught what was needed. A comment, so running the fix's SQL never drops what it just started.
-pub(crate) fn event_session_drop(name: &str, azure_sql_database: bool) -> String {
-    let scope = if azure_sql_database { "DATABASE" } else { "SERVER" };
-    format!("-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION {name} ON {scope};")
 }
 
 pub(crate) fn engine_name(snapshot: &Snapshot, access: EngineAccess) -> &'static str {
@@ -216,17 +188,8 @@ pub(crate) fn tense(snapshot: &Snapshot, queries: &[&QueryStat]) -> &'static str
     if crate::analysis::all_stopped(snapshot, queries) { "past" } else { "present" }
 }
 
-/// Attach the query's share of database time, keep a score at least as high as the severity's.
-pub(crate) fn with_query(snapshot: &Snapshot, f: &mut Finding, q: &QueryStat) {
-    if let Some(impact) = query_impact(snapshot, &[q]) {
-        apply_query_impact(f, &impact);
-    }
-    f.queries = query_refs(&[q]);
-    f.last_seen = q.last_seen.clone();
-}
-
 pub(crate) fn per_run(total: f64, runs: f64) -> f64 {
-    if runs > 0.0 { total / runs } else { 0.0 }
+    culprit_check_kit::query_health::per_execution(total, runs)
 }
 
 /// Whether the workload window's start is only a lower bound: pg_stat_statements before PostgreSQL 14 keeps no reset
@@ -275,11 +238,7 @@ pub(crate) fn runs_at_least(
 /// It escalates only on a daily rate measured over an hour or more of counters ([`counter_rate_per_day`]) reaching
 /// `high` or `medium`; without one it is history, Low.
 pub(crate) fn since_start_severity(rate_per_day: Option<f64>, high: f64, medium: f64) -> Severity {
-    match rate_per_day {
-        Some(r) if r >= high => Severity::High,
-        Some(r) if r >= medium => Severity::Medium,
-        _ => Severity::Low,
-    }
+    culprit_check_kit::query_health::since_start_severity(rate_per_day, high, medium)
 }
 
 pub(crate) const GB: f64 = 1024.0 * 1024.0 * 1024.0;

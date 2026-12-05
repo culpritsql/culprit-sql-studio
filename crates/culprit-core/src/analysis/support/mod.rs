@@ -23,7 +23,6 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         "chatty-query" => Some(FindingRole::ChattyQuery),
         "unstable-query" => Some(FindingRole::UnstableQuery),
         "parameter-sensitive" => Some(FindingRole::ParameterSensitive),
-        "lock-time" => Some(FindingRole::LockTime),
         "filtered-scan" => Some(FindingRole::FilteredScan),
         "missing-index" => Some(FindingRole::MissingIndex),
         "unindexed-fk" => Some(FindingRole::UnindexedForeignKey),
@@ -33,7 +32,6 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
     };
     let signal_slot = match check {
         "deadlocks" => Some(DashboardSignalSlot::Deadlocks),
-        "failing-query" => Some(DashboardSignalSlot::FailingQuery),
         "multixact-age" => Some(DashboardSignalSlot::OperationalHealth),
         _ => None,
     };
@@ -45,7 +43,6 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         | "unindexed-fk"
         | "parameter-sensitive"
         | "regression"
-        | "failing-query"
         | "chatty-query"
         | "large-rows"
         | "query-family" => Some(ElapsedTimeExplanation::Direct),
@@ -635,42 +632,10 @@ pub fn since_phrase_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> Stri
 /// implementation for prose, metrics (`format::days`) and the app's `format.ts`.
 pub use crate::format::days_counted;
 
-/// "once", never "1 times": a count of runs in a sentence.
-fn times(n: f64) -> String {
-    let n = n.round();
-    t!("support.times", n = n, count = format::count(n))
-}
+use culprit_check_kit::workload_finding::{about_a_day, times, times_in};
 
-/// "about 48K times a day".
-fn about_a_day(per_day: f64) -> String {
-    t!("support.runs.per_day", times = times(per_day))
-}
-
-/// "48K times in the last 6 days".
-fn times_in(runs: f64, window: String) -> String {
-    t!("support.runs.in", times = times(runs), window = window)
-}
-
-/// "about 48K times a day" over a day or more of history, otherwise the real count: extrapolating 35 minutes to a day
-/// misleads, and so does "0.2 times a day" for one run in six days.
 pub fn runs_phrase(snapshot: &Snapshot, executions: f64) -> String {
-    match &snapshot.workload {
-        Some(w)
-            if w.measurement_hours().is_some_and(|hours| hours >= 20.0)
-                && w.per_day(executions).is_some_and(|runs| runs < 1.0) =>
-        {
-            times_in(executions, w.window_phrase())
-        }
-        Some(w) if w.measurement_hours().is_some_and(|hours| hours >= 20.0) => {
-            about_a_day(w.per_day(executions).expect("a measured positive window"))
-        }
-        // A window nobody can date (a log without timestamps, counters with no reset time) isn't "1 minute".
-        Some(w) if w.window_unknown() => {
-            t!("support.runs.over", times = times(executions), window = w.window_phrase())
-        }
-        Some(w) => times_in(executions, crate::span_words(w.measurement_hours().unwrap_or_default())),
-        None => times(executions),
-    }
+    culprit_check_kit::workload_finding::runs_phrase(snapshot.workload.as_ref(), executions)
 }
 
 /// How often statement `q` ran, for a sentence that names its window right after it ("It ran {} at 2 ms on average:
@@ -699,32 +664,8 @@ pub fn statement_runs(snapshot: &Snapshot, q: &QueryStat) -> (String, String) {
     (count, when)
 }
 
-/// How often statement `q` ran, said whole for a title or a sentence that names no window after it: "30K times on Oct
-/// 17 at 10:17 UTC" for a burst, "120K times on Oct 11 and Oct 17" for runs on a few days, "about 4.2K times a day"
-/// where its runs came that way, otherwise [`runs_phrase`]'s count and window ("4.0K times in 2 hours").
 pub fn runs_of(snapshot: &Snapshot, q: &QueryStat) -> String {
-    let Some(w) = snapshot.workload.as_ref() else { return times(q.executions) };
-    let cadence = w.cadence(q);
-    // On a source of running totals, what Culprit's scans measured where they did: "about 31K times a day over 89
-    // hours of Culprit's scans".
-    if let Some(s) = w.scans_of(q).filter(|_| !matches!(cadence, crate::Cadence::Burst { .. })) {
-        let per_day = s.per_day(s.runs);
-        return if per_day >= 1.0 {
-            t!("support.runs.per_day_over", times = times(per_day), span = s.phrase())
-        } else {
-            t!("support.runs.over", times = times(s.runs), window = s.phrase())
-        };
-    }
-    match (&cadence, cadence.when()) {
-        (crate::Cadence::Burst { runs, .. }, Some(when)) => {
-            t!("support.runs.when", times = times(*runs), when = when)
-        }
-        (crate::Cadence::Daily(per_day) | crate::Cadence::DailyWithin { per_day, .. }, when) => match when {
-            Some(when) => t!("support.runs.per_day_when", times = times(*per_day), when = when),
-            None => about_a_day(*per_day),
-        },
-        _ => runs_phrase(snapshot, q.executions),
-    }
+    culprit_check_kit::workload_finding::runs_of(snapshot.workload.as_ref(), q)
 }
 
 /// How often statements ran together, said whole: [`runs_of`] for one; for several a rate a day only where every one
@@ -990,27 +931,7 @@ fn setting_change(server: &crate::ServerInfo, name: &str, value: &str) -> Settin
     })
 }
 
-pub fn setting_change_in(
-    server: &crate::ServerInfo,
-    name: &str,
-    value: &str,
-    profile: &crate::Profile,
-) -> SettingChange {
-    // A managed service changes server settings in its own control, not with SQL (`Platform::settings_control`).
-    let policy = profile.server_policy(server);
-    if let Some(control) = server.platform().and_then(|p| p.settings_control()) {
-        if let Some(mut database) = profile.database_setting(policy, name, value) {
-            database.how.push(' ');
-            database.how.push_str(&t!("support.setting.every_database", control = control));
-            return database;
-        }
-        return SettingChange {
-            how: t!("support.setting.in_control", name = name, value = value, control = control),
-            sql: None,
-        };
-    }
-    profile.change_setting(policy, name, value)
-}
+pub use culprit_check_kit::settings::setting_change as setting_change_in;
 
 /// Live shows who holds a lock only while someone waits for it: waits that come less than once an hour over the data's
 /// window (`waits` of them, at least) are too few to count on catching one. A window that can't be dated says nothing
@@ -1023,101 +944,34 @@ pub fn too_rare_to_catch(snapshot: &Snapshot, waits: f64) -> bool {
         .is_some_and(|w| w.measurement_hours().is_some_and(|hours| waits.ceil() / hours < 1.0))
 }
 
-/// What to find a lock wait's holder with ([`find_lock_holder_in`]), and the SQL that sets it up where that is SQL.
-pub struct LockHolder {
-    pub lead: String,
-    pub sql: Option<String>,
-}
+pub use culprit_check_kit::lock_advice::LockHolder;
 
 #[cfg(test)]
 fn log_next_waits(snapshot: &Snapshot, slow_ms: Option<f64>) -> LockHolder {
-    log_next_waits_in(snapshot, slow_ms, {
-        let engine_id = snapshot.server.engine.clone();
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec()
-    })
+    let engine = &snapshot.server.engine;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(engine)).unwrap();
+    let owner = roster.require(engine).unwrap();
+    log_next_waits_in(snapshot, slow_ms, owner.spec())
 }
 
-/// How to see the next lock waits too rare to catch live ([`too_rare_to_catch`]), and, with `slower_than` (ms), the
-/// next runs slower than that, whatever they waited for: the engine's own log, set the way settings are set on this
-/// server, or what the engine already keeps. "Have the next ones logged instead. …", and its SQL where it has one.
 pub fn log_next_waits_in(snapshot: &Snapshot, slower_than: Option<f64>, profile: &crate::Profile) -> LockHolder {
-    let server = &snapshot.server;
-    let on = |name: &str| snapshot.setting(name).is_some_and(|s| crate::analysis::config::is_on(&s.value));
+    log_lock_waits(&snapshot.server, &snapshot.settings, slower_than, profile)
+}
+
+pub(crate) fn log_lock_waits(
+    server: &crate::ServerInfo,
+    settings: &[culprit_model::catalog::Setting],
+    slower_than: Option<f64>,
+    profile: &crate::Profile,
+) -> LockHolder {
     use crate::engines::LockCapture;
     match profile.lock_history(profile.server_policy(server)).capture {
         LockCapture::Existing(message) => LockHolder { lead: crate::i18n::t(message, &[]), sql: None },
         LockCapture::LogLockWaits => {
-            let deadlock = match snapshot.setting("deadlock_timeout").map(|s| s.value.trim().to_string()) {
-                Some(v) if v.parse::<f64>().is_ok() => t!("common.duration.ms", n = v),
-                Some(v) => v,
-                None => t!("support.lock_holder.postgres.deadlock_default"),
-            };
-            // A value for the setting, as PostgreSQL reads it (never translated): "2.5s", "800ms".
-            let threshold =
-                slower_than.map(|ms| if ms >= 1_000.0 { format!("{}s", ms / 1_000.0) } else { format!("{ms}ms") });
-            let mut changes: Vec<(&str, &str)> = Vec::new();
-            let already = on("log_lock_waits");
-            if !already {
-                changes.push(("log_lock_waits", "on"));
-            }
-            if let Some(t) = threshold.as_deref() {
-                changes.push(("log_min_duration_statement", t));
-            }
-            if changes.is_empty() {
-                return LockHolder {
-                    lead: t!("support.lock_holder.postgres.on_already", deadlock = deadlock),
-                    sql: None,
-                };
-            }
-            let on = if already { "yes" } else { "no" };
-            let logs = match threshold.as_deref() {
-                Some(threshold) => {
-                    t!("support.lock_holder.postgres.logs_slow", on = on, deadlock = deadlock, threshold = threshold)
-                }
-                None => t!("support.lock_holder.postgres.logs", on = on, deadlock = deadlock),
-            };
-            let change = crate::analysis::config::settings_change_in(server, &changes, profile);
-            let lead = [t!("support.lock_holder.logged_instead"), change.how, logs].join(" ");
-            LockHolder { lead, sql: change.sql }
+            culprit_postgres_knowledge::lock_capture::log_next_waits(server, settings, slower_than, profile)
         }
         LockCapture::SlowQueryLog => {
-            // A run worth logging: the bar asked for, else the second the slow-log finding suggests; never a raise.
-            let seconds = slower_than.map_or(1.0, |ms| ms / 1_000.0);
-            let current = snapshot.setting("long_query_time").and_then(|s| s.value.trim().parse::<f64>().ok());
-            let logging = on("slow_query_log") || on("log_slow_query");
-            let mut changes: Vec<(&str, String)> = Vec::new();
-            if !logging {
-                changes.push(("slow_query_log", "ON".into()));
-            }
-            if current.is_none_or(|c| c > seconds) {
-                changes.push(("long_query_time", format!("{seconds}")));
-            }
-            let bar = format::digits(format!("{}", current.filter(|c| *c <= seconds).unwrap_or(seconds)));
-            let keeps = |logging: &str| {
-                let product = profile.product(&server.product);
-                let name = product.map_or_else(|| profile.label(), |product| product.label);
-                let keeps = t!("support.lock_holder.mysql.keeps", logging = logging, bar = &bar, server = name);
-                // MariaDB writing its slow log to a table counts a statement's whole run as its lock time.
-                if product.is_some_and(|product| product.slow_log_table_lock_time_counts_run) {
-                    [keeps, t!("check.config.slow_query_log.fix_cost.mariadb_lock_time")].join(" ")
-                } else {
-                    keeps
-                }
-            };
-            if changes.is_empty() {
-                return LockHolder {
-                    lead: [t!("support.lock_holder.mysql.look"), keeps("already")].join(" "),
-                    sql: None,
-                };
-            }
-            let pairs: Vec<(&str, &str)> = changes.iter().map(|(n, v)| (*n, v.as_str())).collect();
-            let change = crate::analysis::config::settings_change_in(server, &pairs, profile);
-            LockHolder {
-                lead: [t!("support.lock_holder.logged_instead"), change.how, keeps("then")].join(" "),
-                sql: change.sql,
-            }
+            culprit_mysql_knowledge::lock_capture::log_next_waits(server, settings, slower_than, profile)
         }
     }
 }
@@ -1146,36 +1000,16 @@ pub fn find_lock_holder_in(
     waits: Option<f64>,
     profile: &crate::Profile,
 ) -> LockHolder {
-    use culprit_check_kit::evidence::LockAdvice;
-    // What logs the next ones, by name: no settings are given for a statement that ran once or no longer runs.
-    let log = || crate::i18n::t(profile.lock_history(profile.server_policy(&snapshot.server)).label, &[]);
-    match lock_advice(snapshot, q, waits) {
-        LockAdvice::RanOnce => {
-            let window = snapshot
-                .workload
-                .as_ref()
-                .map(|w| w.window_phrase())
-                .unwrap_or_else(|| t!("support.lock_holder.the_window"));
-            return LockHolder { lead: t!("support.lock_holder.ran_once", window = window, log = log()), sql: None };
-        }
-        LockAdvice::Stopped { rare } => {
-            let lead = if rare {
-                t!("support.lock_holder.stopped_rare", log = log())
-            } else {
-                t!("support.lock_holder.stopped")
-            };
-            return LockHolder { lead, sql: None };
-        }
-        LockAdvice::Live => return LockHolder { lead: t!("support.lock_holder.live"), sql: None },
-        LockAdvice::Log => {}
-    }
-    let logged = log_next_waits_in(snapshot, None, profile);
-    let window = snapshot.workload.as_ref().map(|w| w.window_phrase()).unwrap_or_default();
-    let few = match waits {
-        Some(n) => t!("support.lock_holder.few_waits", n = n.ceil(), count = format::count(n.ceil()), window = window),
-        None => t!("support.lock_holder.few_runs", runs = runs_of(snapshot, q)),
-    };
-    LockHolder { lead: [few, logged.lead].join(" "), sql: logged.sql }
+    culprit_check_kit::lock_advice::words(
+        lock_advice(snapshot, q, waits),
+        &snapshot.server,
+        &snapshot.settings,
+        profile,
+        snapshot.workload.as_ref(),
+        q,
+        waits,
+        log_lock_waits,
+    )
 }
 
 /// A statistic a plan was compiled with, as SQL Server's plan XML names it (its `StatisticsInfo`, kept in the plan's raw

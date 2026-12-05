@@ -3,7 +3,7 @@
 use crate::analysis::checks::signals::*;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
-use culprit_mysql::histograms::{HistogramDiagnosis, HistogramQuery, HistogramStep};
+use culprit_mysql_knowledge::histograms::{HistogramDiagnosis, HistogramQuery, HistogramStep};
 
 pub fn missing_histogram_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     engines.restrict(CheckInfo {

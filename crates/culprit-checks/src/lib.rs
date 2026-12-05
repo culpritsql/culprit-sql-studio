@@ -3,8 +3,10 @@
 pub mod big_result;
 pub mod connection_churn;
 pub mod deadlocks;
+pub mod failing_query;
 pub mod held_cleanup;
 pub mod indexes;
+pub mod lock_time;
 pub mod log_volume;
 pub mod network_wait;
 pub mod operational_errors;
