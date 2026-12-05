@@ -487,10 +487,9 @@ SELECT 1;"""
         values = ",".join(f"({i},{i * 3})" for i in range(1, 101))
         self.sql(f"CREATE TABLE {table} (id int PRIMARY KEY, value int NOT NULL); INSERT INTO {table} VALUES {values};")
         if fixture.engine == "mysql":
-            self.sql("CREATE TABLE CaseCatalog (id INT PRIMARY KEY);")
-            _, mode = self.sql("SELECT @@lower_case_table_names;", tuples=True)
-            if int(mode.strip()) == 0:
-                self.sql("CREATE TABLE casecatalog (id INT, KEY secondary_key (id));")
+            # Case-insensitive servers resolve the second spelling to the first table.
+            self.sql("CREATE TABLE CaseCatalog (id INT PRIMARY KEY); "
+                     "CREATE TABLE IF NOT EXISTS casecatalog (id INT, KEY secondary_key (id));")
             self.sql("CREATE TABLE part_catalog (id INT PRIMARY KEY, score INT, KEY score_key (score)) ENGINE=InnoDB "
                      "PARTITION BY RANGE(id) (PARTITION east VALUES LESS THAN (10), PARTITION west VALUES LESS THAN (MAXVALUE)); "
                      "INSERT INTO part_catalog VALUES (1, 10), (12, 20); ANALYZE TABLE part_catalog;")
