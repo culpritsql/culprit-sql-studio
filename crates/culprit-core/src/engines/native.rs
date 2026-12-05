@@ -9,17 +9,6 @@ pub trait NativeEngineSpec: Send + Sync {
         Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
     }
 
-    fn bind_scan_checks<'a>(
-        &self,
-        _snapshot: &'a crate::SnapshotDraft,
-    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        Ok(Vec::new())
-    }
-
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
-        None
-    }
-
     /// Portable policy for canonical reconstruction of original native records.
     #[doc(hidden)]
     fn record_profile(&self) -> Option<&'static super::Profile> {
@@ -110,6 +99,17 @@ pub trait NativeEngineSpec: Send + Sync {
         _report: &crate::Report,
         _profile: &super::Profile,
     ) -> Option<(crate::Tile, crate::Tile)> {
+        None
+    }
+
+    fn bind_scan_checks<'a>(
+        &self,
+        _snapshot: &'a crate::SnapshotDraft,
+    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        Ok(Vec::new())
+    }
+
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
         None
     }
 

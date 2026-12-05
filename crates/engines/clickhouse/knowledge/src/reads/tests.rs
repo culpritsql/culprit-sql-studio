@@ -226,6 +226,20 @@ fn valid_read_proves_owner_scope_and_closed_clock_before_meaning() {
 }
 
 #[test]
+fn original_scope_uses_only_the_source_declared_for_its_target() {
+    let owner = fixture();
+    let database = CollectionTarget::Database(owner.target("db.example.test", 8443));
+    let node = CollectionTarget::Shared(owner.node_identity());
+    assert_eq!(
+        ReadScope::bind_operational(&database, CLICKHOUSE_OPERATIONAL_SOURCE, None).unwrap(),
+        ReadScope::Database
+    );
+    assert_eq!(ReadScope::bind_operational(&node, CLICKHOUSE_NODE_SOURCE, None).unwrap(), ReadScope::Node);
+    assert!(ReadScope::bind_operational(&database, CLICKHOUSE_NODE_SOURCE, None).is_err());
+    assert!(ReadScope::bind_operational(&node, CLICKHOUSE_OPERATIONAL_SOURCE, None).is_err());
+}
+
+#[test]
 fn shared_node_requires_native_member_and_epoch() {
     let roster = roster();
     let owner = fixture();
@@ -292,6 +306,23 @@ fn retained_families_require_one_population_and_unique_families() {
     };
     assert!(check(vec![first.clone().into(), other.clone().into()]));
     assert!(!check(vec![first.clone().into(), first.clone().into()]));
+    let workload = ClickHouseObservation::project_captured_workload(&[other.clone().into(), first.clone().into()])
+        .unwrap()
+        .unwrap()
+        .workload;
+    let resources = ClickHouseQueryResources { bytes_read: 17, ..Default::default() };
+    let positioned =
+        CapturedWorkload { workload: workload.clone(), resources: [("1".into(), resources.clone())].into() }
+            .into_positioned()
+            .unwrap();
+    assert_eq!(positioned.workload.queries[0].id, "2");
+    assert_eq!(positioned.resources, vec![(1, resources.clone())]);
+    let orphan =
+        CapturedWorkload { workload: workload.clone(), resources: [("different-family".into(), resources)].into() };
+    assert!(orphan.into_positioned().is_err());
+    let mut duplicate = workload;
+    duplicate.queries.push(duplicate.queries[0].clone());
+    assert!(CapturedWorkload { workload: duplicate, resources: Default::default() }.into_positioned().is_err());
     let different = ClickHouseQueryFamily {
         population: ClickHousePopulation { executions: 3, ..other.population.clone() },
         ..other

@@ -1,7 +1,9 @@
 //! ClickHouse describes logged executions and MergeTree parts. Conventional B-tree index advice does not apply.
-use super::*;
+use super::{
+    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, Profile,
+};
 use crate::analysis::DeclaredScanCheck;
-use culprit_clickhouse_knowledge::{health, reads};
+use culprit_clickhouse_knowledge::{guidance, health, reads};
 
 pub(super) struct ClickHouse;
 
@@ -20,12 +22,6 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
-const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
-    reads::source_id::TABLES,
-    reads::source_id::COLUMNS,
-    reads::source_id::WORKLOAD,
-];
-
 impl NativeEngineSpec for ClickHouse {
     fn bind_scan_checks<'a>(
         &self,
@@ -39,20 +35,10 @@ impl NativeEngineSpec for ClickHouse {
     }
 
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
-        ARCHIVE_PLACEHOLDERS
+        reads::ARCHIVE_PLACEHOLDER_SOURCES
     }
-    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::SnapshotOptIn::*;
-
-        match opt_in {
-            SharedResources => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
-            RequestMemory => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
-            SessionMemory => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
-            PageWaitTargets => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
-            TaskSpace => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
-            MemoryFailures => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
-            NativeFailures => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
-        }
+    fn snapshot_opt_in_sources(&self, _: crate::SnapshotOptIn) -> &'static [&'static str] {
+        reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES
     }
 
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
@@ -84,15 +70,15 @@ impl NativeEngineSpec for ClickHouse {
     }
 
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::Unavailable { explanation: key!("core.engines.clickhouse.waits"), source: None }
+        MissingWaitEvidence::Unavailable { explanation: guidance::MISSING_WAIT_EVIDENCE, source: None }
     }
 
     fn modify_existing_index(&self, _change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        ExistingIndexAdvice::Refused(t!("core.engines.clickhouse.sort_key"))
+        ExistingIndexAdvice::Refused(crate::i18n::t(guidance::EXISTING_INDEX_ADVICE, &[]))
     }
 
     fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
-        Some(crate::message!("provider.clickhouse.ddl"))
+        Some(crate::i18n::Message::catalog(guidance::CAPTURED_DDL, &[]))
     }
 }
 

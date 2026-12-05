@@ -11,6 +11,32 @@ pub struct CapturedWorkload {
     pub resources: std::collections::BTreeMap<String, ClickHouseQueryResources>,
 }
 
+pub struct PositionedWorkload {
+    pub workload: Workload,
+    pub resources: Vec<(usize, ClickHouseQueryResources)>,
+}
+
+impl CapturedWorkload {
+    /// Bind native distributions to positions in their own portable query population.
+    pub fn into_positioned(self) -> Result<PositionedWorkload> {
+        let Self { workload, mut resources } = self;
+        let mut families = std::collections::BTreeSet::new();
+        let mut positioned = Vec::new();
+        for (position, query) in workload.queries.iter().enumerate() {
+            if !families.insert(query.id.as_str()) {
+                return Err(CollectionStop::InvalidPage.error());
+            }
+            if let Some(distribution) = resources.remove(&query.id) {
+                positioned.push((position, distribution));
+            }
+        }
+        if !resources.is_empty() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        Ok(PositionedWorkload { workload, resources: positioned })
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 pub struct ClickHousePopulation {

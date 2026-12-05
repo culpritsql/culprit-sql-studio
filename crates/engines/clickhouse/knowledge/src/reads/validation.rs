@@ -25,6 +25,34 @@ pub enum ReadScope {
     ProcessList { request: Option<Box<ActivityKey>> },
 }
 
+impl ReadScope {
+    /// Validate the stored source discriminator against the native type carried by the host.
+    pub fn bind_operational(
+        target: &CollectionTarget,
+        source: &str,
+        focus: Option<&ClickHouseInvestigation>,
+    ) -> Result<Self> {
+        let scope = match (target, focus) {
+            (CollectionTarget::Shared(_), None) => Self::Node,
+            (CollectionTarget::Database(_), None) => Self::Database,
+            (CollectionTarget::Database(_), Some(focus)) => Self::RecordedRequest { focus: Box::new(focus.clone()) },
+            _ => return Err(invalid_page()),
+        };
+        if scope.operational_source() != Some(source) {
+            return Err(invalid_page());
+        }
+        Ok(scope)
+    }
+
+    fn operational_source(&self) -> Option<&'static str> {
+        match self {
+            Self::Node => Some(CLICKHOUSE_NODE_SOURCE),
+            Self::Database | Self::RecordedRequest { .. } => Some(CLICKHOUSE_OPERATIONAL_SOURCE),
+            Self::ProcessList { .. } => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 #[serde(rename_all = "kebab-case")]
@@ -106,11 +134,7 @@ fn check_description(description: &Description, target: &CollectionTarget, parti
 
 pub fn check_operational_header(description: &Description) -> Result<()> {
     check_description(description, &description.target, &description.partition)?;
-    let source = match &description.scope {
-        ReadScope::Node => CLICKHOUSE_NODE_SOURCE,
-        ReadScope::Database | ReadScope::RecordedRequest { .. } => CLICKHOUSE_OPERATIONAL_SOURCE,
-        ReadScope::ProcessList { .. } => return Err(invalid_page()),
-    };
+    let source = description.scope.operational_source().ok_or_else(invalid_page)?;
     let (_, _, coverage) = clock(description).ok_or_else(invalid_page)?;
     if description.source.as_str() != source
         || coverage.iter().any(|item| {

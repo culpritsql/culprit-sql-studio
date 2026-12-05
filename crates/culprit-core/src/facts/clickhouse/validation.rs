@@ -14,25 +14,13 @@ fn description(source: &CollectionDescription) -> Result<CollectionDescriptionFi
     if snapshot.dataset != SnapshotDataset::Operational {
         return Err(invalid());
     }
-    let (target, scope) = match (&source.target, scope.as_ref(), source.source.as_str()) {
-        (CollectionTarget::Shared(node), None, CLICKHOUSE_NODE_SOURCE) => {
-            (culprit_protocol::CollectionTarget::Shared(node.clone().into()), ReadScope::Node)
-        }
-        (CollectionTarget::Database(target), None, CLICKHOUSE_OPERATIONAL_SOURCE) => {
-            (culprit_protocol::CollectionTarget::Database(target.clone()), ReadScope::Database)
-        }
-        (
-            CollectionTarget::Database(target),
-            Some(crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::ClickHouseInvestigationScope {
-                focus,
-            })),
-            CLICKHOUSE_OPERATIONAL_SOURCE,
-        ) => (
-            culprit_protocol::CollectionTarget::Database(target.clone()),
-            ReadScope::RecordedRequest { focus: focus.clone() },
-        ),
-        _ => return Err(invalid()),
+    let focus = match scope {
+        None => None,
+        Some(EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus })) => Some(focus.as_ref()),
+        Some(_) => return Err(invalid()),
     };
+    let target = source.target.clone().into();
+    let scope = ReadScope::bind_operational(&target, &source.source, focus)?;
     let description = CollectionDescriptionFields {
         target,
         partition: source.partition.clone().into(),

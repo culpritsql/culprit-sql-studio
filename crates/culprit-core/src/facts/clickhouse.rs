@@ -272,28 +272,23 @@ pub(crate) fn split_workload(
     use crate::{QueryCostsNative, QueryNative, WorkloadNative};
 
     let Some(captured) = captured else { return Ok((None, WorkloadNative::default())) };
-    let culprit_clickhouse_knowledge::evidence::CapturedWorkload { workload, mut resources } = captured;
-    let mut native = WorkloadNative::default();
-    let mut families = std::collections::BTreeSet::new();
-    for (position, query) in workload.queries.iter().enumerate() {
-        if !families.insert(query.id.as_str()) {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        if let Some(distribution) = resources.remove(&query.id) {
-            native.queries.insert(
+    let positioned = captured.into_positioned()?;
+    let queries = positioned
+        .resources
+        .into_iter()
+        .map(|(position, distribution)| {
+            (
                 position,
                 QueryNative {
                     costs: Some(QueryCostsNative { clickhouse: Some(Box::new(distribution)), ..Default::default() }),
                     ..Default::default()
                 },
-            );
-        }
-    }
-    if !resources.is_empty() {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    native.validate(&workload)?;
-    Ok((Some(workload), native))
+            )
+        })
+        .collect();
+    let native = WorkloadNative { queries, ..Default::default() };
+    native.validate(&positioned.workload)?;
+    Ok((Some(positioned.workload), native))
 }
 
 pub fn investigation_selection(focus: impl Into<Box<ClickHouseInvestigation>>) -> CollectionSelection {

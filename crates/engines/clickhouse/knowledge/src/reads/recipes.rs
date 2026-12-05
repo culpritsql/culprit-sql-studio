@@ -65,6 +65,9 @@ pub fn scan_health_reads() -> impl ExactSizeIterator<Item = &'static Read> {
     reads.into_iter().map(|(_, read)| read)
 }
 
+pub const ARCHIVE_PLACEHOLDER_SOURCES: &[&str] =
+    &[super::source_id::TABLES, super::source_id::COLUMNS, super::source_id::WORKLOAD];
+
 pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
     RECIPES.iter().map(|&kind| {
         let mut budget = CollectionBudget::default();

@@ -34,7 +34,7 @@ pub use performance::*;
 pub use plan_comparison::*;
 mod validation;
 mod workload;
-pub use workload::{CapturedWorkload, ClickHousePopulation};
+pub use workload::{CapturedWorkload, ClickHousePopulation, PositionedWorkload};
 mod sharing;
 pub use incident::*;
 
