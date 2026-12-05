@@ -15,7 +15,7 @@ import type { SessionActionRequest } from "../gen/SessionActionRequest";
 import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { SessionActionControls } from "../components/SessionActionControls";
 import { api, operationError, type ApiError } from "../lib/api";
-import { can, serverName } from "../lib/engines";
+import { can, engineFacts, serverName } from "../lib/engines";
 import { bytes, count, dateLocale, duration, oneLine } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
@@ -31,18 +31,23 @@ const REFRESH_MS = 2500;
 /** Five minutes of samples for the activity sparkline. */
 const HISTORY = Math.round((5 * 60 * 1000) / REFRESH_MS);
 const TAB_KEY = "culprit.live.tab";
+const DEADLOCK_GRAPHS_TAB = "deadlock-graphs";
 
-type Tab = "sessions" | "deadlocks";
+type Tab = "sessions" | typeof DEADLOCK_GRAPHS_TAB;
 type Sample = { at: number; active: number; blocked: number };
 
 function rememberedTab(): Tab {
-  return rememberedChoice<Tab>(TAB_KEY, "sessions", ["sessions", "deadlocks"]);
+  return rememberedChoice<Tab>(TAB_KEY, "sessions", ["sessions", DEADLOCK_GRAPHS_TAB]);
 }
 
 /** Open Live on a tab, e.g. from the dashboard's Right now and Deadlocks tiles. */
 export function openLive(tab: Tab): void {
   remember(TAB_KEY, tab);
   setState({ view: "live" });
+}
+
+export function openDeadlockGraphs(): void {
+  openLive(DEADLOCK_GRAPHS_TAB);
 }
 
 // Per-operator progress of a running statement; loaded when a session is opened.
@@ -85,7 +90,7 @@ function LiveSessions({ connection }: { connection: string }) {
   const [located, setLocated] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const engine = owner?.engine;
-  const canDeadlocks = engine ? can(engine, "deadlocks") : false;
+  const canDeadlocks = engine ? engineFacts(engine).abilities.deadlocks : false;
   const activeTab: Tab = canDeadlocks ? tab : "sessions";
   const recentDeadlocks = useStore((s) => databaseDeadlockGraphCount(currentReport(s)?.snapshot.deadlocks));
   const tableRef = useRef<HTMLDivElement>(null);
@@ -195,7 +200,7 @@ function LiveSessions({ connection }: { connection: string }) {
     ? t("ui.live.paused")
     : hidden
       ? t("ui.common.paused_while_hidden")
-      : activeTab === "deadlocks"
+      : activeTab === DEADLOCK_GRAPHS_TAB
         ? t("ui.live.paused_on_deadlocks")
         : age == null
           ? t("ui.live.connecting")
@@ -206,7 +211,7 @@ function LiveSessions({ connection }: { connection: string }) {
   return (
     <div className="view live-view" style={{ overflow: "hidden" }}>
       <div className="live-top">
-        <span className={`live-status ${paused || hidden || activeTab === "deadlocks" ? "paused" : ""}`} title={state ? t("ui.live.last_read", { time: new Date(state.taken_at).toLocaleTimeString(dateLocale()) }) : undefined}>
+        <span className={`live-status ${paused || hidden || activeTab === DEADLOCK_GRAPHS_TAB ? "paused" : ""}`} title={state ? t("ui.live.last_read", { time: new Date(state.taken_at).toLocaleTimeString(dateLocale()) }) : undefined}>
           <span className="live-dot" aria-hidden /> {withElements(t("ui.common.live_freshness", { freshness: slot(0) }), [<span key="age" className="live-age">{freshness}</span>])}
         </span>
         {activeTab === "sessions" && <Sparkline samples={history} />}
@@ -216,7 +221,7 @@ function LiveSessions({ connection }: { connection: string }) {
               {t("ui.live.tab.sessions")}
               {blocked.length > 0 && <span className="tab-count warn">{t("ui.live.waiting", { n: blocked.length, count: String(blocked.length) })}</span>}
             </button>
-            <button type="button" role="tab" aria-selected={activeTab === "deadlocks"} tabIndex={activeTab === "deadlocks" ? 0 : -1} className={activeTab === "deadlocks" ? "on" : ""} onClick={() => chooseTab("deadlocks")}>
+            <button type="button" role="tab" aria-selected={activeTab === DEADLOCK_GRAPHS_TAB} tabIndex={activeTab === DEADLOCK_GRAPHS_TAB ? 0 : -1} className={activeTab === DEADLOCK_GRAPHS_TAB ? "on" : ""} onClick={() => chooseTab(DEADLOCK_GRAPHS_TAB)}>
               {t("ui.live.tab.deadlocks")}
               {recentDeadlocks !== null && recentDeadlocks > 0 && <span className="tab-count">{recentDeadlocks}</span>}
             </button>
@@ -234,7 +239,7 @@ function LiveSessions({ connection }: { connection: string }) {
           </>
         )}
       </div>
-      {activeTab === "deadlocks" && engine ? (
+      {activeTab === DEADLOCK_GRAPHS_TAB && engine ? (
         <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
           <Deadlocks connection={connection} engine={engine} takeOpenRequest={takeDeadlockRequest} />
         </Suspense>

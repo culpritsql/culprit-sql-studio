@@ -99,6 +99,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::finding::CheckInfo::export(&config)?;
     crate::finding::LockedCheck::export(&config)?;
     crate::finding::DashboardSignalSlot::export(&config)?;
+    crate::finding::IndexAdviceRole::export(&config)?;
     crate::finding::Finding::<crate::finding::FindingFacts>::export(&config)?;
     crate::finding::FindingFacts::export(&config)?;
     crate::LocalizedText::export(&config)?;

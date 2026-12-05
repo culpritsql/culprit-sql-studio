@@ -1,6 +1,6 @@
 import { Activity, Archive, Bookmark, Camera, CircleArrowUp, CircleDot, Database, Gauge, GitCompareArrows, Languages, ListOrdered, Moon, Plus, RefreshCw, RotateCw, Skull, SquareTerminal, Sun, Table2, TextSearch } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { can } from "../lib/engines";
+import { can, engineFacts } from "../lib/engines";
 import { useFocusTrap } from "../lib/focus";
 import { rowCount } from "../lib/format";
 import { languages, setLanguage, t, useLanguage } from "../lib/i18n";
@@ -125,7 +125,7 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
     views().filter((v) => (active || v.view === "plans" || v.view === "connections" || v.view === "archives") && (v.view !== "live" || sessions)).forEach((v) =>
       list.push({ id: `view:${v.view}`, section: goTo, title: v.title, icon: icon(v.icon), run: () => setState({ view: v.view, palette: false }) }),
     );
-    if (active && engine && can(engine, "deadlocks")) {
+    if (active && engine && engineFacts(engine).abilities.deadlocks) {
       list.push({ id: "view:deadlocks", section: goTo, title: t("ui.palette.deadlocks"), hint: t("ui.palette.deadlocks_hint"), icon: icon(<Skull size={13} />), run: () => (close(), openDeadlocks()) });
     }
     if (!archives) saved?.forEach((q) => {

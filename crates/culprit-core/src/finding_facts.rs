@@ -6,8 +6,8 @@ use ts_rs::TS;
 pub use culprit_model::finding::{
     AdviceDisposition, AdviceFacts, ApplicationAdvice, CatalogObjectRef, DashboardSignalSlot, ElapsedTimeExplanation,
     FindingBloat, FindingCause, FindingLargeRows, FindingLockWait, FindingLogWrite, FindingPlanChange,
-    FindingPlanRecommendation, FindingRole, FindingRuntimeVariation, FixActionKind, NothingToCheck, StatementEvidence,
-    StatementQuote, WorkloadDependency,
+    FindingPlanRecommendation, FindingRole, FindingRuntimeVariation, FixActionKind, IndexAdviceRole, NothingToCheck,
+    StatementEvidence, StatementQuote, WorkloadDependency,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]

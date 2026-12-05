@@ -131,6 +131,7 @@ fn metrics(latch: &IndexLatchWaits<'_>) -> Vec<culprit_check_kit::MetricEvidence
 fn decision(case: IndexLatchWaits<'_>) -> Decision<IndexLatchWaits<'_>> {
     let subject = format!("{}.{}", index_label(case.index), case.index.name);
     let mut decided = kit::decision(case, &subject, SubjectKind::Index, &subject);
+    decided.facts.cause = Some(crate::FindingCause::IndexPageLatchContention);
     decided.evidence.metrics = metrics(&decided.case);
     decided
 }

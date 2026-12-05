@@ -65,6 +65,10 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub fix_kind: Option<FixActionKind>,
+    /// Which index advisor group this finding belongs to, even when it offers no executable SQL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub index_advice: Option<IndexAdviceRole>,
     /// Dashboard tile signal slot this finding headlines, eliminating check-ID string switches in `views/dashboard/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -155,6 +159,14 @@ pub enum FixActionKind {
     Diagnostic,
 }
 
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum IndexAdviceRole {
+    Add,
+    Cleanup,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
@@ -202,6 +214,11 @@ pub enum FindingCause {
     RequiredColumn,
     ConstraintValidation,
     ForeignKeyIndex,
+    PlanningOverhead,
+    JitCompilation,
+    ResultVolume,
+    RowLockContention,
+    IndexPageLatchContention,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

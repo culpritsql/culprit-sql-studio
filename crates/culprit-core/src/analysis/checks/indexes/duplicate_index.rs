@@ -95,6 +95,7 @@ fn declaration() -> CheckDecl {
     let mut declaration =
         CheckDecl::new(culprit_model::CheckId::parse("duplicate-index").expect("literal check id"), Category::Indexes);
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().btree_duplicate_or_fk);
+    declaration.index_advice = Some(crate::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::TableStats];
     declaration.requires = &[culprit_check_kit::evidence::Requirement::Observed(
         crate::analysis::checks::indexes::diagnosis::has_index_catalog,

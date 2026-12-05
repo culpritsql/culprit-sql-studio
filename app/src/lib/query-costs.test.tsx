@@ -60,14 +60,20 @@ test("query cost warnings require a typed finding for the displayed statement", 
   const report = fromRust<Report>(demo);
   report.snapshot.server.engine = "mssql";
   const query = report.snapshot.workload!.queries[0]!;
-  query.text = "UPDATE sales.orders SET pending = 0";
-  query.costs = partial<NonNullable<typeof query.costs>>({ failed: 1, log_bytes: 102400 });
+  query.text = "SELECT * FROM sales.orders";
+  query.executions = 10;
+  query.costs = partial<NonNullable<typeof query.costs>>({ failed: 1, log_bytes: 1_024_000, plan_ms: 600, jit_ms: 500 });
+  query.total_time_ms = 1000;
+  query.rows = query.executions * 10000;
   query.waits = [{ category: "Lock", wait_type: null, mechanism: null, wait_ms: 1000, tasks: null }];
   const render = () => renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
   for (const [check, facts] of [
     ["failing-query", { signal_slot: "failing-query" }],
     ["lock-time", { refine_role: "lock-time" }],
     ["log-volume", { refine_role: "log-volume" }],
+    ["planning-time", { cause: "planning-overhead" }],
+    ["jit-overhead", { cause: "jit-compilation" }],
+    ["big-result", { cause: "result-volume" }],
   ] as const) {
     const finding = partial<Finding>({
       check: "plugin.query-pressure", facts, severity: "high", actionability: "needs-attention", queries: [{ id: query.id }],

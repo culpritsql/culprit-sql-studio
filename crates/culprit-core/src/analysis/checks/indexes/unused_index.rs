@@ -177,6 +177,7 @@ fn declaration() -> CheckDecl {
             crate::analysis::checks::indexes::diagnosis::has_index_history,
         ),
     ];
+    declaration.index_advice = Some(crate::IndexAdviceRole::Cleanup);
     declaration
 }
 

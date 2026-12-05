@@ -97,11 +97,19 @@ test("native finding evidence keeps index scope and requires the recorded compar
   expect(render()).toBe("");
 
   finding.subject.name = "sales.orders.orders_by_id";
-  for (const check of ["hot-rows", "last-page-insert"]) {
-    finding.check = check;
+  for (const [check, cause] of [
+    ["hot-rows", "row-lock-contention"],
+    ["last-page-insert", "index-page-latch-contention"],
+  ] as const) {
+    finding.check = "plugin.index-contention";
+    finding.facts = partial<NonNullable<Finding["facts"]>>({ cause });
     expect(render()).toContain('aria-label="Waits on orders_by_id"');
     expect(render()).toContain("id only grows, so inserts land on the last page.");
+    finding.check = check;
+    delete finding.facts;
+    expect(render()).toBe("");
   }
+  finding.facts = partial<NonNullable<Finding["facts"]>>({ cause: "row-lock-contention" });
   finding.subject.name = "sales.orders.missing";
   expect(render()).toBe("");
 });
@@ -118,6 +126,29 @@ test("server evidence panels use the finding's signal slot", () => {
   finding.check = "connection-churn";
   delete finding.facts;
   expect(render()).not.toContain("Connection rate");
+});
+
+test("native lock and latch warnings use the matching finding cause and table", () => {
+  const report = reportFor("mssql");
+  const render = () => renderToStaticMarkup(<TableSignalFacts report={report} table={table} />);
+  for (const [check, cause, label] of [
+    ["hot-rows", "row-lock-contention", "Lock waits"],
+    ["last-page-insert", "index-page-latch-contention", "Page latch waits"],
+  ] as const) {
+    const warning = new RegExp(`class="fact warn"[^>]*><div class="l">${label}</div>`);
+    const finding = partial<Finding>({
+      check: "plugin.contention", facts: { cause }, severity: "high", actionability: "needs-attention",
+      subject: { name: "sales.orders.orders_by_id" },
+    });
+    report.findings = [finding];
+    expect(render()).toMatch(warning);
+    finding.subject.name = "other.orders.other_index";
+    expect(render()).not.toMatch(warning);
+    finding.subject.name = "sales.orders.orders_by_id";
+    finding.check = check;
+    delete finding.facts;
+    expect(render()).not.toMatch(warning);
+  }
 });
 
 test("a profile without native slots retains portable constraints and omits native evidence", () => {

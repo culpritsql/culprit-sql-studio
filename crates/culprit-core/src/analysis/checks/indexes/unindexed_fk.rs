@@ -891,6 +891,7 @@ fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
     }
     decision.evidence.queries = query_refs(&k.listed.iter().copied().take(5).collect::<Vec<_>>());
     decision.facts.fix_kind = k.create_index.create_role(&fk.columns, &[]);
+    decision.facts.index_advice = Some(crate::IndexAdviceRole::Add);
     decision
 }
 
@@ -1144,6 +1145,7 @@ fn unindexed_fk_pattern<'s>(
 
 fn pattern_decision(p: &UnindexedPattern<'_>) -> IndexDecision {
     let mut decision = IndexDecision::new("schema", subject(SubjectKind::Database, p.database));
+    decision.facts.index_advice = Some(crate::IndexAdviceRole::Add);
     for (fk, _) in &p.small {
         decision.facts.catalog_refs.push(crate::CatalogObjectRef::ForeignKey {
             schema: fk.schema.clone(),

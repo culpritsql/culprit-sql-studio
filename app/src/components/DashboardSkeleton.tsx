@@ -1,5 +1,8 @@
 import "../dashboard.css";
+import type { TileKey } from "../gen/TileKey";
 import { t } from "../lib/i18n";
+
+export const DEADLOCKS_TILE = "deadlocks" satisfies TileKey;
 
 const TILES = [
   "db-time",
@@ -8,7 +11,7 @@ const TILES = [
   "waits",
   "now",
   "health",
-  "deadlocks",
+  DEADLOCKS_TILE,
   "indexes",
   "plans",
   "storage",
@@ -16,7 +19,7 @@ const TILES = [
   "replication",
   "failures",
   "statistics",
-];
+] satisfies TileKey[];
 
 /** The dashboard's grid while the scan or the view loads: the same tiles in the same places, so nothing jumps. */
 export function DashboardSkeleton() {

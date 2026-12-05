@@ -23,6 +23,7 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         ],
     );
     decl.refine_role = Some(culprit_model::finding::FindingRole::MissingIndex);
+    decl.index_advice = Some(crate::IndexAdviceRole::Add);
     decl.explains_elapsed_time = Some(culprit_model::finding::ElapsedTimeExplanation::Direct);
     decl
 });

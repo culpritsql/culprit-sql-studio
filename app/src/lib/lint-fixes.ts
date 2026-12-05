@@ -7,11 +7,11 @@ import { t } from "./i18n";
 /** One edit of the document: replace `from`..`to` with `insert` (an insertion when they are equal). */
 export type TextChange = { from: number; to: number; insert: string };
 
-type Fixable = Pick<Finding, "id" | "facts" | "fix">;
+type Fixable = Pick<Finding, "facts" | "fix">;
 
 /** A foreign key's fix adds an index before the statement instead of rewriting it. */
 function addsIndex(f: Fixable): boolean {
-  return f.id.startsWith("sql-lint:unindexed-fk:");
+  return f.facts?.cause === "foreign-key-index";
 }
 
 /** The change one finding's fix makes, and what to tell the person; null when it has no fix or no place in `doc`. */
