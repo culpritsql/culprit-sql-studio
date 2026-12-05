@@ -207,13 +207,22 @@ fn live_timescale_coverage_distinguishes_denied_empty_missing_and_foreign_source
         ]);
         let report = analyze(snapshot);
         assert!(report.jobs.is_none());
-        if expected == SectionStatus::Unknown {
-            assert!(report.job_section.is_none());
-            continue;
-        }
         let section = report.job_section.as_ref().unwrap();
         assert_eq!((section.header.status, section.header.observed_rows), (expected, rows));
         assert!(section.rows.is_empty());
+        assert_eq!(
+            section.header.sources.iter().find(|source| source.source.as_str() == TIMESCALE_JOBS_SOURCE).unwrap().state,
+            Some(state)
+        );
+        if expected == SectionStatus::Unknown {
+            assert!(
+                section
+                    .header
+                    .limitations
+                    .iter()
+                    .any(|reason| reason.source() == Some(&crate::message!("view.jobs.invalid")))
+            );
+        }
         assert!(section.header.sources.iter().all(|source| source.source != MYSQL_SCHEDULED_EVENTS_SOURCE));
         assert_eq!(section.header.unavailable_reasons.len(), usize::from(state == SourceState::Unavailable));
     }

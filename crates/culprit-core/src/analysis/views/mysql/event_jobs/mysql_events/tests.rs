@@ -187,7 +187,9 @@ fn shared_section_preserves_the_native_wording_and_source_without_inventing_a_ru
     assert_eq!(published.source.as_str(), MYSQL_SCHEDULED_EVENTS_SOURCE);
     assert_eq!(published.observation_key, key);
     assert_eq!((published.state, published.occurred_at.as_ref()), (None, None));
-    assert!(!published.metrics.iter().any(|metric| metric.is("view.mysql_events.field.name")));
+    let name = published.metrics.iter().find(|metric| metric.is("view.mysql_events.field.name")).unwrap();
+    assert_eq!(name.text.as_deref(), Some("nightly"));
+    assert!(published.metrics.iter().all(|metric| !metric.is("view.jobs.metric.owner")));
 }
 
 #[test]

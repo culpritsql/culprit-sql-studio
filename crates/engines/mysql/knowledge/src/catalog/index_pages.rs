@@ -1,48 +1,77 @@
-//! Attribute InnoDB page counts to the index catalog that supplied the table names.
+//! Attribute InnoDB index sizes only when the catalog identifies every physical leaf.
 use std::collections::{BTreeMap, BTreeSet};
 
-pub struct IndexPages {
-    tables: BTreeSet<String>,
-    indexes: BTreeMap<(String, String), PhysicalPages>,
+use culprit_model::Result;
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Leaf {
+    table: String,
+    partition: Option<String>,
+    subpartition: Option<String>,
+}
+
+impl Leaf {
+    fn physical_name(&self, partition_marker: &str, subpartition_marker: &str) -> String {
+        let mut name = self.table.clone();
+        if let Some(partition) = &self.partition {
+            name.push_str(partition_marker);
+            name.push_str(partition);
+        }
+        if let Some(subpartition) = &self.subpartition {
+            name.push_str(subpartition_marker);
+            name.push_str(subpartition);
+        }
+        name
+    }
 }
 
 #[derive(Default)]
-struct PhysicalPages {
-    counts: BTreeMap<String, Option<u64>>,
+pub struct IndexPages {
+    leaves: BTreeMap<String, BTreeSet<Leaf>>,
+    owners: BTreeMap<String, BTreeSet<Leaf>>,
+    pages: BTreeMap<Leaf, BTreeMap<String, Option<u64>>>,
 }
 
 impl IndexPages {
-    pub fn new(tables: impl Iterator<Item = String>) -> Self {
-        Self { tables: tables.collect(), indexes: BTreeMap::new() }
+    /// INFORMATION_SCHEMA.PARTITIONS has one row per physical leaf, including one for an unpartitioned table.
+    pub fn declare(&mut self, table: String, partition: Option<String>, subpartition: Option<String>) -> Result<()> {
+        if table.is_empty()
+            || partition.as_deref() == Some("")
+            || subpartition.as_deref() == Some("")
+            || (partition.is_none() && subpartition.is_some())
+        {
+            return Err(crate::invalid());
+        }
+        let leaf = Leaf { table, partition, subpartition };
+        self.leaves.entry(leaf.table.clone()).or_default().insert(leaf.clone());
+        for physical in [leaf.physical_name("#p#", "#sp#"), leaf.physical_name("#P#", "#SP#")] {
+            self.owners.entry(physical).or_default().insert(leaf.clone());
+        }
+        Ok(())
     }
 
-    pub fn record(&mut self, physical_table: String, index: String, pages: Option<u64>) {
-        let partition = physical_table.split_once("#P#").or_else(|| physical_table.split_once("#p#"));
-        let parent = partition.and_then(|(table, _)| self.tables.get(table));
-        let exact = self.tables.get(&physical_table);
-        let ambiguous = parent.is_some() && exact.is_some();
-        for table in exact.into_iter().chain(parent) {
-            let parts = self.indexes.entry((table.clone(), index.to_ascii_lowercase())).or_default();
-            let count = if ambiguous { None } else { pages };
-            parts.record(&physical_table, count);
+    pub fn record(&mut self, physical: &str, index: &str, pages: Option<u64>) {
+        let Some(owners) = self.owners.get(physical) else { return };
+        let pages = if owners.len() == 1 { pages } else { None };
+        for owner in owners {
+            self.pages
+                .entry(owner.clone())
+                .or_default()
+                .entry(index.to_ascii_lowercase())
+                .and_modify(|value| *value = None)
+                .or_insert(pages);
         }
     }
 
     pub fn bytes(&self, table: &str, index: &str, page_size: u64) -> Option<u64> {
-        let parts = self.indexes.get(&(table.to_owned(), index.to_ascii_lowercase()))?;
-        parts.total(table)?.checked_mul(page_size).filter(|_| page_size > 0)
-    }
-}
-
-impl PhysicalPages {
-    fn record(&mut self, physical_table: &str, pages: Option<u64>) {
-        self.counts.entry(physical_table.to_owned()).and_modify(|count| *count = None).or_insert(pages);
-    }
-
-    fn total(&self, table: &str) -> Option<u64> {
-        if self.counts.len() > 1 && self.counts.contains_key(table) {
+        let leaves = self.leaves.get(table)?;
+        if page_size == 0 || (leaves.len() > 1 && leaves.iter().any(|leaf| leaf.partition.is_none())) {
             return None;
         }
-        self.counts.values().try_fold(0u64, |total, count| total.checked_add((*count)?))
+        let index = index.to_ascii_lowercase();
+        let pages = leaves
+            .iter()
+            .try_fold(0u64, |total, leaf| total.checked_add(self.pages.get(leaf)?.get(&index).copied().flatten()?))?;
+        pages.checked_mul(page_size)
     }
 }

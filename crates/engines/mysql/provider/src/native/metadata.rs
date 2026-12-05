@@ -222,17 +222,18 @@ pub(crate) async fn connection_context<R: QueryRead>(
     let database = crate::probe::database_of(connector)?;
     let row = one(
         reader,
-        "SELECT (SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=?) AS database_name,
+        &format!(
+            "SELECT ({}) AS database_name,
           @@GLOBAL.server_id AS server_id, @@hostname AS server_name, CONNECTION_ID() AS connection_id,
           VERSION() AS version, CURRENT_USER() AS login, @@performance_schema AS performance_schema,
           @@GLOBAL.read_only AS read_only,
           DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at",
+            culprit_mysql_knowledge::catalog::RESOLVE_SCHEMA
+        ),
         vec![Value::from(database.clone())],
     )
     .await?;
-    let database_name = row.native_text("database_name")?.ok_or_else(|| {
-        culprit_core::Error::not_found(culprit_core::t!("provider.mysql.probe.no_such_database", database = &database))
-    })?;
+    let database_name = crate::probe::resolved_database(&row, &database)?;
     let version = text(&row, "version")?;
     let flavor = Flavor::of_version(&version);
     Ok(ConnectionContext {

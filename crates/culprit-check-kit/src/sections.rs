@@ -78,12 +78,14 @@ impl JobsDecl {
                 // Keep the original outcome even when there is no qualified row projection.
                 let known: Vec<_> =
                     outcomes.iter().filter(|outcome| sources.contains(&outcome.source)).cloned().collect();
-                let mut limitations = Vec::new();
-                if known.iter().any(|outcome| matches!(outcome.state, SourceState::Collected | SourceState::Partial)) {
-                    limitations.push(culprit_model::message!("view.jobs.invalid").into());
-                }
                 let title = Message::catalog(self.title, &[]).into();
-                jobs(declaration.header_from_outcomes(title, origin, &known, None, limitations), vec![])
+                let mut input = declaration.header_from_outcomes(title, origin, &known, None, vec![]);
+                if known.iter().any(|outcome| matches!(outcome.state, SourceState::Collected | SourceState::Partial)) {
+                    // The recorded source outcome stands. Without qualified content the section establishes no rows.
+                    input.header.status = SectionStatus::Unknown;
+                    input.header.limitations.push(culprit_model::message!("view.jobs.invalid").into());
+                }
+                jobs(input, vec![])
             }
         };
         Ok(section.header.sources.iter().any(|source| source.state.is_some()).then_some(section))

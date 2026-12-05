@@ -151,21 +151,27 @@ pub(crate) async fn indexes(
     let sql = catalog::indexes_query(probe.flavor, &probe.version, true);
     let rows = query_with(conn, &sql, vec![Value::from(db)]).await?;
     let mut engines = culprit_mysql_knowledge::catalog::TableEngines::default();
+    let mut sizes = IndexPages::default();
     for row in query_with(
         conn,
-        "SELECT TABLE_NAME AS name, ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = CAST(? AS BINARY)",
+        "SELECT TABLE_NAME AS name, ENGINE AS engine, PARTITION_NAME AS part, SUBPARTITION_NAME AS subpart
+           FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = CAST(? AS BINARY)",
         vec![Value::from(db)],
     )
     .await?
     {
-        engines.record(&row.string("name"), &row.string("engine"));
+        let table = row.native_text("name")?.ok_or_else(crate::native::invalid)?;
+        let engine = row.native_text("engine")?.unwrap_or_default();
+        engines.record(&table, &engine);
+        if engine.eq_ignore_ascii_case("InnoDB") {
+            sizes.declare(table, row.native_text("part")?, row.native_text("subpart")?)?;
+        }
     }
     let page_size = query_one(conn, "SELECT @@innodb_page_size AS page")
         .await
         .ok()
         .flatten()
         .and_then(|row| row.unsigned("page").ok().flatten());
-    let mut sizes = IndexPages::new(rows.iter().map(|row| row.string("table_name")));
     if page_size.is_some() {
         for row in query_with(
             conn,
@@ -176,7 +182,7 @@ pub(crate) async fn indexes(
         .await
         .unwrap_or_default()
         {
-            sizes.record(row.string("t"), row.string("i"), row.unsigned("pages").ok().flatten());
+            sizes.record(&row.string("t"), &row.string("i"), row.unsigned("pages").ok().flatten());
         }
     }
     let (usage, usage_note) = if probe.performance_schema {

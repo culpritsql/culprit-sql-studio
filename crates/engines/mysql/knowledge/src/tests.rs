@@ -112,7 +112,7 @@ fn availability_uses_the_native_product_version_and_observed_columns() {
 #[test]
 fn catalog_sql_keeps_values_bound_and_settings_are_allowlisted() {
     let sql = catalog::Kind::Indexes.query(Flavor::Mysql, "8.0.19", 17);
-    assert!(sql.contains("IS_VISIBLE") && sql.contains("TABLE_SCHEMA=?"));
+    assert!(sql.contains("IS_VISIBLE") && sql.contains("TABLE_SCHEMA=CAST(? AS BINARY)"));
     assert!(sql.ends_with("LIMIT 17") && !sql.contains("EXPRESSION"));
     let mariadb = catalog::Kind::Indexes.query(Flavor::Mariadb, "10.11.9", 17);
     assert!(mariadb.contains("IGNORED") && !mariadb.contains("IS_VISIBLE"));

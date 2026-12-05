@@ -9,6 +9,13 @@ use crate::{label, reads::Flavor};
 mod index_pages;
 pub use index_pages::IndexPages;
 
+/// Resolve one configured database to its catalog spelling under the server's identifier rules.
+/// The scalar result refuses an ambiguous lookup before exact native joins use the selected identity.
+pub const RESOLVE_SCHEMA: &str = "SELECT s.SCHEMA_NAME FROM information_schema.SCHEMATA s
+    JOIN (SELECT CONVERT(? USING utf8mb4) AS name) requested ON
+    CASE WHEN @@lower_case_table_names = 0 THEN CAST(s.SCHEMA_NAME AS BINARY) = CAST(requested.name AS BINARY)
+         ELSE CAST(LOWER(s.SCHEMA_NAME) AS BINARY) = CAST(LOWER(requested.name) AS BINARY) END";
+
 /// Storage evidence for the tables in one database catalog read. Native table names
 /// can differ only by case. An ambiguous observation cannot prove a clustered key.
 #[derive(Default)]
@@ -68,16 +75,16 @@ impl Kind {
             Self::Indexes | Self::Statistics => indexes_query(flavor, version, false),
             Self::ForeignKeys => foreign_keys_query(),
             Self::Checks => "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS name
-                FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=? AND CONSTRAINT_TYPE='CHECK'"
+                FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=CAST(? AS BINARY) AND CONSTRAINT_TYPE='CHECK'"
                 .into(),
             Self::Objects => "SELECT ROUTINE_NAME AS name, ROUTINE_TYPE AS routine_type, DATA_TYPE AS data_type,
                 SECURITY_TYPE AS security_type, IS_DETERMINISTIC AS is_deterministic, SQL_DATA_ACCESS AS sql_data_access
-                FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=?"
+                FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=CAST(? AS BINARY)"
                 .into(),
             Self::Triggers => {
                 "SELECT TRIGGER_NAME AS name, EVENT_OBJECT_TABLE AS table_name, EVENT_MANIPULATION AS event,
                 ACTION_TIMING AS timing, CAST(ACTION_ORDER AS CHAR) AS action_order
-                FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=?"
+                FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=CAST(? AS BINARY)"
                     .into()
             }
             Self::Partitions => {
@@ -85,7 +92,7 @@ impl Kind {
                 PARTITION_METHOD AS method, SUBPARTITION_METHOD AS subpartition_method,
                 CAST(PARTITION_ORDINAL_POSITION AS CHAR) AS ordinal, TABLE_ROWS AS row_estimate,
                 DATA_LENGTH AS data_bytes, INDEX_LENGTH AS index_bytes
-                FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA=? AND PARTITION_NAME IS NOT NULL"
+                FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA=CAST(? AS BINARY) AND PARTITION_NAME IS NOT NULL"
                     .into()
             }
             Self::Sequences => AUTO_INCREMENT_QUERY.into(),
@@ -108,7 +115,7 @@ pub fn columns_query(defaults: bool) -> String {
         "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS name, COLUMN_TYPE AS data_type,
         IS_NULLABLE AS nullable, {default} AS default_value, EXTRA AS extra,
         CAST(ORDINAL_POSITION AS CHAR) AS ordinal, COLLATION_NAME AS collation_name
-        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME, ORDINAL_POSITION"
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=CAST(? AS BINARY) ORDER BY TABLE_NAME, ORDINAL_POSITION"
     )
 }
 pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String {
@@ -139,20 +146,20 @@ pub fn foreign_keys_query() -> String {
         k.REFERENCED_COLUMN_NAME AS ref_column, rc.DELETE_RULE AS delete_rule, rc.UPDATE_RULE AS update_rule,
         CAST(k.ORDINAL_POSITION AS CHAR) AS ordinal
         FROM information_schema.KEY_COLUMN_USAGE k LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
-        ON rc.CONSTRAINT_SCHEMA=k.TABLE_SCHEMA AND rc.TABLE_NAME=k.TABLE_NAME AND rc.CONSTRAINT_NAME=k.CONSTRAINT_NAME
-        WHERE k.TABLE_SCHEMA=? AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION".into()
+        ON rc.CONSTRAINT_SCHEMA=CAST(k.TABLE_SCHEMA AS BINARY) AND rc.TABLE_NAME=CAST(k.TABLE_NAME AS BINARY) AND rc.CONSTRAINT_NAME=k.CONSTRAINT_NAME
+        WHERE k.TABLE_SCHEMA=CAST(? AS BINARY) AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION".into()
 }
 pub const AUTO_INCREMENT_QUERY: &str = "SELECT CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,'.',c.COLUMN_NAME) AS name,
     CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME) AS table_name, CAST(t.AUTO_INCREMENT AS CHAR) AS next_value,
     c.COLUMN_TYPE AS column_type, CAST(@@GLOBAL.auto_increment_increment AS CHAR) AS step
     FROM information_schema.TABLES t JOIN information_schema.COLUMNS c
-    ON c.TABLE_SCHEMA=t.TABLE_SCHEMA AND c.TABLE_NAME=t.TABLE_NAME
-    WHERE t.TABLE_SCHEMA=? AND c.EXTRA LIKE '%auto_increment%' AND t.AUTO_INCREMENT IS NOT NULL";
+    ON c.TABLE_SCHEMA=CAST(t.TABLE_SCHEMA AS BINARY) AND c.TABLE_NAME=CAST(t.TABLE_NAME AS BINARY)
+    WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND c.EXTRA LIKE '%auto_increment%' AND t.AUTO_INCREMENT IS NOT NULL";
 
 pub fn histogram_query(flavor: Flavor) -> String {
     match flavor {
-        Flavor::Mariadb=>"SELECT db_name AS schema_name,table_name,column_name,hist_type AS kind,NULL AS buckets FROM mysql.column_stats WHERE db_name=?".into(),
-        Flavor::Mysql=>"SELECT SCHEMA_NAME AS schema_name,TABLE_NAME AS table_name,COLUMN_NAME AS column_name,JSON_UNQUOTE(JSON_EXTRACT(HISTOGRAM,'$.\"histogram-type\"')) AS kind,JSON_LENGTH(JSON_EXTRACT(HISTOGRAM,'$.buckets')) AS buckets FROM information_schema.COLUMN_STATISTICS WHERE SCHEMA_NAME=?".into(),
+        Flavor::Mariadb=>"SELECT db_name AS schema_name,table_name,column_name,hist_type AS kind,NULL AS buckets FROM mysql.column_stats WHERE db_name=CAST(? AS BINARY)".into(),
+        Flavor::Mysql=>"SELECT SCHEMA_NAME AS schema_name,TABLE_NAME AS table_name,COLUMN_NAME AS column_name,JSON_UNQUOTE(JSON_EXTRACT(HISTOGRAM,'$.\"histogram-type\"')) AS kind,JSON_LENGTH(JSON_EXTRACT(HISTOGRAM,'$.buckets')) AS buckets FROM information_schema.COLUMN_STATISTICS WHERE SCHEMA_NAME=CAST(? AS BINARY)".into(),
     }
 }
 

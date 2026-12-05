@@ -191,36 +191,38 @@ pub(crate) fn database_of(connector: &Connector) -> Result<String> {
     })
 }
 
+pub(crate) fn resolved_database(row: &crate::rows::Rec, requested: &str) -> Result<String> {
+    row.native_text("database_name")?
+        .ok_or_else(|| Error::not_found(t!("provider.mysql.probe.no_such_database", database = requested)))
+}
+
 pub async fn probe(conn: &mut impl crate::read::QueryRead, connector: &Connector) -> Result<Probe> {
-    let database = database_of(connector)?;
-    let row = query_one(
-        conn,
-        "SELECT VERSION() AS version, @@version_comment AS comment, @@basedir AS basedir, CURRENT_USER() AS user_name,
-                @@performance_schema AS ps, DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now,
-                @@log_output AS log_output, @@slow_query_log AS slow_log, @@long_query_time AS long_query_time,
-                @@read_only AS read_only",
-    )
-    .await?
-    .ok_or_else(|| Error::internal(t!("provider.mysql.probe.no_server_information")))?;
+    let requested = database_of(connector)?;
+    let row = conn
+        .read(
+            &format!(
+            "SELECT ({}) AS database_name, VERSION() AS version, @@version_comment AS comment, @@basedir AS basedir,
+                    CURRENT_USER() AS user_name, @@performance_schema AS ps,
+                    DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now,
+                    @@log_output AS log_output, @@slow_query_log AS slow_log, @@long_query_time AS long_query_time,
+                    @@read_only AS read_only",
+            culprit_mysql_knowledge::catalog::RESOLVE_SCHEMA
+        ),
+            vec![Value::from(requested.as_str())],
+            1,
+        )
+        .await?
+        .pop()
+        .ok_or_else(|| Error::internal(t!("provider.mysql.probe.no_server_information")))?;
+    let database = resolved_database(&row, &requested)?;
     let size = query_with(
         conn,
-        "SELECT SUM(DATA_LENGTH + INDEX_LENGTH) AS size, COUNT(*) AS tables FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?",
-        vec![Value::from(database.clone())],
+        "SELECT SUM(DATA_LENGTH + INDEX_LENGTH) AS size FROM information_schema.TABLES WHERE TABLE_SCHEMA=CAST(? AS BINARY)",
+        vec![Value::from(database.as_str())],
     )
     .await?
     .into_iter()
     .next();
-    if size.as_ref().and_then(|r| r.number("tables")).unwrap_or(0.0) == 0.0 {
-        let exists = query_with(
-            conn,
-            "SELECT 1 AS found FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?",
-            vec![Value::from(database.clone())],
-        )
-        .await?;
-        if exists.is_empty() {
-            return Err(Error::not_found(t!("provider.mysql.probe.no_such_database", database = &database)));
-        }
-    }
     let uptime = vars::status(conn, &["Uptime"]).await.ok().and_then(|s| s.get("Uptime").copied());
     let started_at = match uptime {
         Some(seconds) => query_one(
