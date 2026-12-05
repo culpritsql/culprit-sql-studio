@@ -162,7 +162,7 @@ pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec
             sources,
         }),
     };
-    assert!(MssqlChangeCaptureFamily::ChangeFeed.valid_header(source.observation.snapshot().unwrap()));
+    assert!(valid_change_capture_header(MssqlChangeCaptureFamily::ChangeFeed, source.observation.snapshot().unwrap()));
     assert!(rows.iter().all(TelemetryRecord::is_valid));
     (source, rows)
 }

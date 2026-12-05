@@ -50,7 +50,7 @@ pub(crate) fn explain_with(
     let application_queries = || crate::analysis::support::app_queries_with_profile(snapshot, profile);
     let has_attribution =
         application_queries().any(|q| q.waits.iter().any(|wait| wait.measured_wait_ms().is_some_and(|ms| ms > 0.0)));
-    let (scope, source) = profile.wait_report_scope_and_source(period, has_attribution);
+    let (scope, source) = profile.wait_report_scope_and_source(period, has_attribution)?;
     let queries: Vec<&QueryStat> =
         application_queries().filter(|q| !q.text.trim_start().to_ascii_uppercase().starts_with("EXPLAIN")).collect();
     let attributed: BTreeMap<&'static str, Vec<(&QueryStat, f64)>> = attribute(&queries);
@@ -203,10 +203,10 @@ pub struct WaitBasis {
     pub total_ms: Option<f64>,
 }
 
-pub fn basis_from_scan(scan: &Scan<'_>) -> WaitBasis {
+pub fn basis_from_scan(scan: &Scan<'_>) -> Option<WaitBasis> {
     let input = WaitInput::from_scan(scan);
-    let (scope, source) = input.scope_and_source();
-    WaitBasis { scope, source, total_ms: input.total_ms() }
+    let (scope, source) = input.scope_and_source()?;
+    Some(WaitBasis { scope, source, total_ms: input.total_ms() })
 }
 
 pub(crate) struct WaitInput<'s> {
@@ -238,7 +238,7 @@ impl<'s> WaitInput<'s> {
         self.workload.into_iter().flat_map(move |workload| kit::app_queries(workload, engine))
     }
 
-    pub(crate) fn scope_and_source(&self) -> (WaitScope, String) {
+    pub(crate) fn scope_and_source(&self) -> Option<(WaitScope, String)> {
         let attributed =
             self.application_queries().any(|q| q.waits.iter().any(|wait| observed_ms(wait).is_some_and(|ms| ms > 0.0)));
         let profile = self.engine.spec();

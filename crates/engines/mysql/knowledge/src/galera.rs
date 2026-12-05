@@ -13,7 +13,6 @@ mod observation;
 pub use crate::reads::GALERA_SOURCE as MARIADB_GALERA_SOURCE;
 pub(crate) use observation::is_galera_member;
 pub use observation::{MariadbGaleraMetadata, MariadbGaleraPoint};
-pub const CLUSTER_HEALTH_SOURCE: &str = "cluster_health";
 pub const MARIADB_SERVER_UID_NAMESPACE: &str = "mariadb-server-uid";
 
 const SCAN_FIELDS: [&str; 5] = [

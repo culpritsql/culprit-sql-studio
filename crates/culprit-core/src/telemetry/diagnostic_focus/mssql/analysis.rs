@@ -1,8 +1,12 @@
 use super::super::analysis::PriorEpisode;
 use super::*;
 
-impl crate::facts::MssqlFact {
-    pub(crate) fn focused_analysis(&self) -> Option<FocusedAnalysis> {
+pub(crate) trait MssqlFocusFact {
+    fn focused_analysis(&self) -> Option<FocusedAnalysis>;
+}
+
+impl MssqlFocusFact for crate::facts::MssqlFact {
+    fn focused_analysis(&self) -> Option<FocusedAnalysis> {
         match self {
             Self::FocusedPageWaitScope { .. } => {
                 Some(FocusedAnalysis::database(page, PriorEpisode::Required).with_shared_owner())

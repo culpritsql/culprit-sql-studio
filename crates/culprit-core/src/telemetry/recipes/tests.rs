@@ -174,11 +174,11 @@ fn a_native_provider_catalog_cannot_claim_the_collectors_derived_diagnostic_sour
 fn resource_pool_settings_do_not_overlap_ordinary_database_settings_or_accept_instance_subjects() {
     let mut recipe = descriptor();
     recipe.id = "source.resource-pool-settings".into();
-    recipe.selector = crate::facts::MssqlFact::resource_pool_settings_selector();
+    recipe.selector = crate::facts::mssql::resource_pool_settings_selector();
     recipe.subjects.push(RecipeSubject::Shared(SharedResourceKind::Pool));
     let mut request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: crate::facts::MssqlFact::resource_pool_settings_selection(),
+        selection: crate::facts::mssql::resource_pool_settings_selection(),
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok() && recipe.accepts(&request));
@@ -188,7 +188,7 @@ fn resource_pool_settings_do_not_overlap_ordinary_database_settings_or_accept_in
     assert!(recipe_catalog_is_valid(&[ordinary, recipe.clone()]));
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Settings);
     assert!(!recipe.accepts(&request));
-    request.selection = crate::facts::MssqlFact::resource_pool_settings_selection();
+    request.selection = crate::facts::mssql::resource_pool_settings_selection();
     request.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
             engine: crate::engine_ids::MSSQL,

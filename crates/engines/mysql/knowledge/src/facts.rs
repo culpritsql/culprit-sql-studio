@@ -140,9 +140,9 @@ impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
 
     pub fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
         match self {
-            Self::ClusterHealth(_) => Some((crate::galera::CLUSTER_HEALTH_SOURCE, MeasurementScope::Server)),
+            Self::ClusterHealth(_) => Some((crate::reads::sources::CLUSTER_HEALTH.name, MeasurementScope::Server)),
             Self::SessionMemorySnapshot(_) => {
-                Some((crate::session_memory::SESSION_MEMORY_SOURCE, MeasurementScope::Server))
+                Some((crate::reads::sources::SESSION_MEMORY.name, MeasurementScope::Server))
             }
             Self::ScheduledEvents { .. } => Some((crate::jobs::SOURCE, MeasurementScope::Database)),
             Self::ErrorLog(v) => Some((v.source.as_str(), MeasurementScope::Server)),

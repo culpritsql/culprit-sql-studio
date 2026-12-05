@@ -39,8 +39,10 @@ pub fn append(
 ) -> Result<()> {
     for (focus, answer) in selected(episode) {
         let Some(selected) = select_originals(originals, focus, answer)? else {
-            if let SourceReadAnswer::Mysql(value) = answer {
-                value.note_missing_retained(explanation);
+            if matches!(answer, SourceReadAnswer::Mysql(_)) {
+                explanation
+                    .limitations
+                    .push(culprit_mysql_knowledge::incident_history::missing_metadata_lock_context());
             }
             continue;
         };
@@ -57,7 +59,9 @@ pub fn append(
         let mut followup = Explanation::default();
         match answer {
             SourceReadAnswer::Mssql(value) => value.append_retained(originals, roster, &mut followup),
-            SourceReadAnswer::Mysql(value) => value.append_retained(selected.result, roster, &mut followup),
+            SourceReadAnswer::Mysql(value) => {
+                mysql::append_retained(selected.result, value.metadata_lock(), roster, &mut followup)
+            }
             SourceReadAnswer::Postgres(value) => value.append_retained(originals, episode, &mut followup),
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {
                 readable_secondary_recovery::append(originals, value, &mut followup)
@@ -290,7 +294,7 @@ mod tests {
         let result = result.verified_original().unwrap();
         let references = (0..result.records().len()).map(|index| result.reference(index).unwrap()).collect::<Vec<_>>();
         let rows = references.iter().zip(result.records().iter().map(|record| record.row())).collect::<Vec<_>>();
-        let answer = MetadataLockContextAnswer::from_originals(
+        let answer = crate::telemetry::reopen_mysql_metadata_lock_answer(
             &focus,
             original.source(),
             original.records()[0].row(),

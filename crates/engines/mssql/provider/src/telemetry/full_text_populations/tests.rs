@@ -31,7 +31,7 @@ impl NativeRead for Reader {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::MssqlFact::full_text_populations_selection(Box::new(fixtures::selection())),
+        selection: culprit_core::facts::mssql::full_text_populations_selection(Box::new(fixtures::selection())),
         budget: CollectionBudget::default(),
     }
 }

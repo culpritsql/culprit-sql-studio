@@ -340,7 +340,7 @@ async fn attach_table_metadata(client: &mut impl NativeRead, snapshot: &mut Snap
         }
     }
     if incomplete {
-        let error = crate::catalog_visibility::unavailable();
+        let error = culprit_mssql_knowledge::catalog::visibility::unavailable();
         coverage.partial(&sources::TRIGGERS, error.message_source());
         coverage.partial(&sources::TABLES, error.message_source());
     }
@@ -351,7 +351,7 @@ async fn attach_table_metadata(client: &mut impl NativeRead, snapshot: &mut Snap
     let Some(boundaries) = coverage.read_rows(&sources::PARTITIONS, result) else { return };
     let mut incomplete = false;
     for boundary in boundaries {
-        let Some(option) = crate::partitions::application_bound(&boundary) else { continue };
+        let Some(option) = boundary.application_bound() else { continue };
         let table = &boundary.definition;
         if let Some(index) = positions.get(&(table.schema.clone(), table.table_name.clone())) {
             snapshot.tables[*index]
@@ -364,7 +364,7 @@ async fn attach_table_metadata(client: &mut impl NativeRead, snapshot: &mut Snap
         }
     }
     if incomplete {
-        let error = crate::catalog_visibility::unavailable();
+        let error = culprit_mssql_knowledge::catalog::visibility::unavailable();
         coverage.partial(&sources::PARTITIONS, error.message_source());
         coverage.partial(&sources::TABLES, error.message_source());
     }

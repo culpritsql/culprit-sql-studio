@@ -2,6 +2,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod expression;
+pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
+
 use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]

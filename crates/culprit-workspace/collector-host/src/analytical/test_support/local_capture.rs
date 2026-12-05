@@ -432,7 +432,7 @@ fn selection(source: &CollectionDescription) -> CollectionSelection {
                     ..
                 })),
             ..
-        } => culprit_core::facts::MssqlFact::resource_pool_settings_selection(),
+        } => culprit_core::facts::mssql::resource_pool_settings_selection(),
         SourceObservation::Activity { header: None, scope: None, .. } => CollectionSelection::plain_activity(),
         SourceObservation::Snapshot {
             header: None,
@@ -442,7 +442,7 @@ fn selection(source: &CollectionDescription) -> CollectionSelection {
                     ..
                 })),
             ..
-        } => culprit_core::facts::MssqlFact::table_memory_selection(target.clone()),
+        } => culprit_core::facts::mssql::table_memory_selection(target.clone()),
         SourceObservation::Snapshot {
             header: None,
             scope:
@@ -451,7 +451,7 @@ fn selection(source: &CollectionDescription) -> CollectionSelection {
                     ..
                 })),
             ..
-        } => culprit_core::facts::MssqlFact::full_text_populations_selection(target.clone()),
+        } => culprit_core::facts::mssql::full_text_populations_selection(target.clone()),
         SourceObservation::Snapshot {
             header: None,
             scope:
@@ -460,7 +460,7 @@ fn selection(source: &CollectionDescription) -> CollectionSelection {
                     ..
                 })),
             ..
-        } => culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(target.clone()),
+        } => culprit_core::facts::mssql::columnstore_rowgroups_selection(target.clone()),
         SourceObservation::QueryHistory(history) => CollectionSelection::QueryHistory {
             from: history.interval.from.clone(),
             until: history.interval.until.clone(),

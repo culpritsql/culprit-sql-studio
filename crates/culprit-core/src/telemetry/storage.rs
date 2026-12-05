@@ -36,17 +36,6 @@ pub struct StoragePointRef {
     pub key: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum StorageFileSizeBasis {
-    Allocated,
-    ContainerUsed,
-    SnapshotMaximum,
-    Unknown,
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -155,12 +144,6 @@ pub(crate) fn storage_time(at: &str) -> bool {
 }
 pub(crate) fn storage_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 512
-}
-pub(in crate::telemetry) fn storage_positive(value: &str) -> bool {
-    value.parse::<u32>().is_ok_and(|v| v > 0 && v.to_string() == value)
-}
-pub(in crate::telemetry) fn storage_native_code(value: &str) -> Option<u8> {
-    value.parse::<u8>().ok().filter(|code| code.to_string() == value)
 }
 pub(in crate::telemetry) fn storage_invalid() -> Error {
     CollectionStop::InvalidPage.error()

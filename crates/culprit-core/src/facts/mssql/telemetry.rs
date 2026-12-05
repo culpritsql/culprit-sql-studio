@@ -6,8 +6,91 @@ use super::MssqlFact;
 use crate::facts::EngineFact;
 use crate::telemetry::*;
 
-impl MssqlFact {
-    pub(crate) fn retained_catalog_dataset(&self) -> Option<SnapshotDataset> {
+pub(crate) trait MssqlCaptureFact {
+    fn retained_catalog_dataset(&self) -> Option<SnapshotDataset>;
+    fn is_sample_history_scope(&self, header: &SampleHistoryHeader) -> bool;
+    fn is_valid_sample_header(&self, header: &SampleHistoryHeader) -> bool;
+    fn sample_covers_request(&self, header: &SampleHistoryHeader) -> bool;
+    fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool;
+    fn sample_coverage_state(&self, header: &SampleHistoryHeader) -> crate::Result<crate::SourceState>;
+    fn accepts_resource_sample(
+        &self,
+        source: &CollectionDescription,
+        header: &SampleHistoryHeader,
+        row: &ResourceMeasurement,
+    ) -> bool;
+    fn is_valid_focused_blocking_scope(
+        &self,
+        _snapshot: &ActivitySnapshotDescription,
+        _result: &ActivityBlockingFocusResult,
+    ) -> bool;
+    fn is_valid_activity_source_read_header(
+        &self,
+        _snapshot: &ActivitySnapshotDescription,
+        _header: &SourceReadHeader,
+    ) -> bool;
+    fn is_valid_activity_source_read_source(
+        &self,
+        _source: &CollectionDescription,
+        _snapshot: &ActivitySnapshotDescription,
+        _header: &SourceReadHeader,
+    ) -> bool;
+    fn accepts_activity_row(&self, _row: &ActivityObservation) -> bool;
+    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
+    fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult>;
+    fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus>;
+    fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus>;
+    fn scope_focus_key(&self) -> crate::Result<Option<String>>;
+    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
+    fn scope_database_writable(&self) -> Option<bool>;
+    fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>>;
+    fn scope_partition_is_consistent(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+    ) -> bool;
+    fn matches_selection_scope(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+        request: &CollectionRequest,
+    ) -> bool;
+    fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind>;
+    fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool;
+    fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus>;
+    fn selection_requires_authenticated_parent(&self) -> bool;
+    fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus>;
+    fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool;
+    fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool;
+    fn accepts_scoped_operational_row(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+        row: &crate::Observation,
+    ) -> crate::Result<Option<bool>>;
+    fn fits_focused_request_memory_source(
+        &self,
+        source: &CollectionDescription,
+        result: &ActivityRequestMemoryFocusResult,
+    ) -> bool;
+    fn fits_restricted_source_read(
+        &self,
+        source: &CollectionDescription,
+        dataset: SnapshotDataset,
+        execution: &NativeReadContext,
+    ) -> bool;
+    fn is_change_capture_sample(&self) -> bool;
+    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
+    fn fits_readable_secondary_recovery_request(
+        &self,
+        request: &ActivityRequestFocus,
+        source: &CollectionDescription,
+    ) -> bool;
+    fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool;
+}
+
+impl MssqlCaptureFact for MssqlFact {
+    fn retained_catalog_dataset(&self) -> Option<SnapshotDataset> {
         match self {
             Self::MssqlColumn(_) => Some(SnapshotDataset::Columns),
             Self::MssqlForeignKey(_) => Some(SnapshotDataset::ForeignKeys),
@@ -19,70 +102,7 @@ impl MssqlFact {
         }
     }
 
-    pub fn table_memory_selection(target: impl Into<Box<MssqlObjectIdentity>>) -> CollectionSelection {
-        CollectionSelection::target_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::TableMemory),
-            Self::TableMemorySelection(target.into()),
-        )
-    }
-
-    pub fn columnstore_rowgroups_selection(target: impl Into<Box<MssqlColumnstoreTarget>>) -> CollectionSelection {
-        CollectionSelection::target_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
-            Self::ColumnstoreRowgroupsSelection(target.into()),
-        )
-    }
-
-    pub fn full_text_populations_selection(
-        target: impl Into<Box<MssqlFullTextPopulationTarget>>,
-    ) -> CollectionSelection {
-        CollectionSelection::target_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
-            Self::FullTextPopulationsSelection(target.into()),
-        )
-    }
-
-    pub fn cache_entry_memory_selection(focus: impl Into<Box<CacheEntryMemoryFocus>>) -> CollectionSelection {
-        CollectionSelection::target_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
-            Self::CacheEntryMemorySelection(focus.into()),
-        )
-    }
-
-    pub fn page_wait_tasks_selection(
-        activity: DiagnosticCaptureRef,
-        original_context: impl Into<Box<NativeReadContext>>,
-        original_requests: Vec<ActivityRequestSelector>,
-    ) -> CollectionSelection {
-        CollectionSelection::target_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-            Self::PageWaitTasksSelection { activity, original_context: original_context.into(), original_requests },
-        )
-    }
-
-    pub fn page_wait_writers_selection(focus: impl Into<Box<PageWaitWriterFocus>>) -> CollectionSelection {
-        CollectionSelection::target_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
-            Self::PageWaitWritersSelection(focus.into()),
-        )
-    }
-
-    pub fn page_task_holders_selection(focus: impl Into<Box<PageTaskHolderFocus>>) -> CollectionSelection {
-        CollectionSelection::target_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
-            Self::PageTaskHoldersSelection(focus.into()),
-        )
-    }
-
-    pub fn resource_pool_settings_selection() -> CollectionSelection {
-        CollectionSelection::source_snapshot(SnapshotDataset::Settings, MSSQL_POOL_SETTINGS_SOURCE)
-    }
-
-    pub const fn resource_pool_settings_selector() -> RecipeSelector {
-        RecipeSelector::source(TelemetryCollection::Snapshot(SnapshotDataset::Settings), MSSQL_POOL_SETTINGS_SOURCE)
-    }
-
-    pub(crate) fn is_sample_history_scope(&self, header: &SampleHistoryHeader) -> bool {
+    fn is_sample_history_scope(&self, header: &SampleHistoryHeader) -> bool {
         match (self, header) {
             (Self::MssqlReadableResources(history), SampleHistoryHeader::Retained(retained)) => {
                 retained == &history.history
@@ -100,7 +120,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn is_valid_sample_header(&self, header: &SampleHistoryHeader) -> bool {
+    fn is_valid_sample_header(&self, header: &SampleHistoryHeader) -> bool {
         self.is_sample_history_scope(header)
             && match self {
                 Self::MssqlReadableResources(history) => history.is_valid(),
@@ -109,7 +129,7 @@ impl MssqlFact {
             }
     }
 
-    pub(crate) fn sample_covers_request(&self, header: &SampleHistoryHeader) -> bool {
+    fn sample_covers_request(&self, header: &SampleHistoryHeader) -> bool {
         self.is_valid_sample_header(header)
             && match self {
                 Self::MssqlReadableResources(history) => history.history.covers_request(),
@@ -118,7 +138,7 @@ impl MssqlFact {
             }
     }
 
-    pub(crate) fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool {
+    fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool {
         self.is_valid_sample_header(header)
             && match self {
                 Self::MssqlReadableResources(history) => history.matches_source(source),
@@ -127,7 +147,7 @@ impl MssqlFact {
             }
     }
 
-    pub(crate) fn sample_coverage_state(&self, header: &SampleHistoryHeader) -> crate::Result<crate::SourceState> {
+    fn sample_coverage_state(&self, header: &SampleHistoryHeader) -> crate::Result<crate::SourceState> {
         if !self.is_sample_history_scope(header) {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -144,7 +164,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn accepts_resource_sample(
+    fn accepts_resource_sample(
         &self,
         source: &CollectionDescription,
         header: &SampleHistoryHeader,
@@ -157,7 +177,7 @@ impl MssqlFact {
             }
     }
 
-    pub(crate) fn is_valid_focused_blocking_scope(
+    fn is_valid_focused_blocking_scope(
         &self,
         _snapshot: &ActivitySnapshotDescription,
         _result: &ActivityBlockingFocusResult,
@@ -165,7 +185,7 @@ impl MssqlFact {
         false
     }
 
-    pub(crate) fn is_valid_activity_source_read_header(
+    fn is_valid_activity_source_read_header(
         &self,
         _snapshot: &ActivitySnapshotDescription,
         _header: &SourceReadHeader,
@@ -173,7 +193,7 @@ impl MssqlFact {
         false
     }
 
-    pub(crate) fn is_valid_activity_source_read_source(
+    fn is_valid_activity_source_read_source(
         &self,
         _source: &CollectionDescription,
         _snapshot: &ActivitySnapshotDescription,
@@ -182,11 +202,11 @@ impl MssqlFact {
         false
     }
 
-    pub(crate) fn accepts_activity_row(&self, _row: &ActivityObservation) -> bool {
+    fn accepts_activity_row(&self, _row: &ActivityObservation) -> bool {
         false
     }
 
-    pub(crate) fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
+    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
         let dataset = match self {
             Self::FocusedRequestMemoryScope { .. } => SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
             Self::CacheEntryMemoryScope { .. } => SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
@@ -212,11 +232,11 @@ impl MssqlFact {
         TelemetryCollection::Snapshot(dataset)
     }
 
-    pub(crate) fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
+    fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
         None
     }
 
-    pub(crate) fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+    fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
         match self {
             Self::FocusedRequestMemoryScope { result } => Some(&result.focus),
             Self::FocusedPageWaitScope { result } => Some(&result.focus.participant),
@@ -227,7 +247,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus> {
+    fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus> {
         match self {
             Self::FocusedRequestMemoryScope { result } => {
                 Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory {
@@ -250,7 +270,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn scope_focus_key(&self) -> crate::Result<Option<String>> {
+    fn scope_focus_key(&self) -> crate::Result<Option<String>> {
         match self {
             Self::FocusedRequestMemoryScope { result } => result.focus.key().map(Some),
             Self::CacheEntryMemoryScope { focus } => focus.key().map(Some),
@@ -270,7 +290,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
+    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
         match self {
             Self::FocusedRequestMemoryScope { result } => {
                 snapshot.is_valid()
@@ -357,7 +377,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn scope_database_writable(&self) -> Option<bool> {
+    fn scope_database_writable(&self) -> Option<bool> {
         match self {
             Self::MssqlPoolCurrentScope { authority } => Some(authority.before.database_writable),
             Self::MssqlPoolSettingsScope { membership } => Some(membership.database_writable),
@@ -375,7 +395,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>> {
+    fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>> {
         match self {
             Self::FocusedRequestMemoryScope { result } => Some(result.focus.database_writable),
             Self::FocusedPageWaitScope { result } => {
@@ -397,7 +417,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn scope_partition_is_consistent(
+    fn scope_partition_is_consistent(
         &self,
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
@@ -480,7 +500,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn matches_selection_scope(
+    fn matches_selection_scope(
         &self,
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
@@ -698,7 +718,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
+    fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
         match (dataset, self) {
             (SnapshotDataset::Mssql(MssqlDataset::TableMemory), Self::TableMemorySelection(_)) => {
                 Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::TableMemory))
@@ -725,7 +745,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool {
+    fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool {
         if *subject != CollectionSubject::Database || self.selection_recipe_kind(dataset).is_none() {
             return false;
         }
@@ -749,7 +769,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+    fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus> {
         match self {
             Self::PageWaitWritersSelection(focus) => Some(&focus.waiter.participant),
             Self::PageTaskHoldersSelection(focus) => Some(&focus.participant),
@@ -757,14 +777,14 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn selection_requires_authenticated_parent(&self) -> bool {
+    fn selection_requires_authenticated_parent(&self) -> bool {
         matches!(
             self,
             Self::PageWaitTasksSelection { .. } | Self::PageWaitWritersSelection(_) | Self::PageTaskHoldersSelection(_)
         )
     }
 
-    pub(crate) fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus> {
+    fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus> {
         match (dataset, self) {
             (SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters), Self::PageWaitWritersSelection(focus)) => {
                 Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: focus.clone() }))
@@ -776,15 +796,15 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool {
+    fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool {
         false
     }
 
-    pub(crate) fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool {
+    fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool {
         false
     }
 
-    pub(crate) fn accepts_scoped_operational_row(
+    fn accepts_scoped_operational_row(
         &self,
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
@@ -817,7 +837,7 @@ impl MssqlFact {
             },
             Self::TableMemoryScope { .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::MssqlTableMemory(point))) => {
-                    Ok(Some(point.fits_source(source)))
+                    Ok(Some(table_memory_point_fits_source(point, source)))
                 }
                 _ => Ok(Some(false)),
             },
@@ -829,7 +849,7 @@ impl MssqlFact {
             },
             Self::FullTextPopulationsScope { .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::MssqlFullTextPopulation(point))) => {
-                    Ok(Some(point.fits_source(source)))
+                    Ok(Some(full_text_point_fits_source(point, source)))
                 }
                 _ => Ok(Some(false)),
             },
@@ -869,7 +889,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn fits_focused_request_memory_source(
+    fn fits_focused_request_memory_source(
         &self,
         source: &CollectionDescription,
         result: &ActivityRequestMemoryFocusResult,
@@ -882,7 +902,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn fits_restricted_source_read(
+    fn fits_restricted_source_read(
         &self,
         source: &CollectionDescription,
         dataset: SnapshotDataset,
@@ -911,11 +931,11 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn is_change_capture_sample(&self) -> bool {
+    fn is_change_capture_sample(&self) -> bool {
         matches!(self, Self::MssqlCdc(_) | Self::MssqlChangeFeed(_))
     }
 
-    pub(crate) fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
+    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
         match self {
             Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
@@ -929,27 +949,27 @@ impl MssqlFact {
             Self::ReadableSecondaryRecovery(point) => point.fits_source(source),
             Self::MssqlWorkerStarvation(point) => point.fits_source(source),
             Self::MssqlCurrentExecutionProfile(point) => point.fits_source(source),
-            Self::MssqlTableMemory(point) => point.fits_source(source),
+            Self::MssqlTableMemory(point) => table_memory_point_fits_source(point, source),
             Self::MssqlColumnstoreRowgroup(point) => columnstore_point_fits_source(point, source),
-            Self::MssqlFullTextPopulation(point) => point.fits_source(source),
-            Self::MssqlCdc(point) => point.fits_source(source),
-            Self::MssqlChangeFeed(point) => point.fits_source(source),
+            Self::MssqlFullTextPopulation(point) => full_text_point_fits_source(point, source),
+            Self::MssqlCdc(point) => cdc_point_fits_source(point, source),
+            Self::MssqlChangeFeed(point) => change_feed_point_fits_source(point, source),
             Self::MssqlBackupHistory(point) => backup_history_point_fits_source(point, source),
             Self::ConfiguredLogRateLimits(point) => {
                 source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
                     && source.snapshot_read_context().is_ok_and(|context| point.matches_context(&context))
             }
             Self::HyperscaleLogComponent(point) => crate::telemetry::component_fits_source(point, source),
-            Self::DatabaseProperties(point) => point.fits_source(source),
-            Self::MssqlDatabaseFile(point) => point.fits_source(source),
-            Self::MssqlInstanceResources(point) => point.fits_source(source),
+            Self::DatabaseProperties(point) => database_properties_point_fits_source(point, source),
+            Self::MssqlDatabaseFile(point) => database_file_fits_source(point, source),
+            Self::MssqlInstanceResources(point) => instance_resource_point_fits_source(point, source),
             Self::PageWait(page) => page.fits_source_scope(source),
             Self::ExecutionGrant(point) => point.fits_source(source),
             _ => true,
         }
     }
 
-    pub(crate) fn fits_readable_secondary_recovery_request(
+    fn fits_readable_secondary_recovery_request(
         &self,
         request: &ActivityRequestFocus,
         source: &CollectionDescription,
@@ -960,10 +980,71 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
+    fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
         match self {
             Self::ReadableSecondaryRecovery(point) => point.matches_answer(answer),
             _ => false,
         }
     }
+}
+
+pub fn table_memory_selection(target: impl Into<Box<MssqlObjectIdentity>>) -> CollectionSelection {
+    CollectionSelection::target_snapshot(
+        SnapshotDataset::Mssql(MssqlDataset::TableMemory),
+        MssqlFact::TableMemorySelection(target.into()),
+    )
+}
+
+pub fn columnstore_rowgroups_selection(target: impl Into<Box<MssqlColumnstoreTarget>>) -> CollectionSelection {
+    CollectionSelection::target_snapshot(
+        SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
+        MssqlFact::ColumnstoreRowgroupsSelection(target.into()),
+    )
+}
+
+pub fn full_text_populations_selection(target: impl Into<Box<MssqlFullTextPopulationTarget>>) -> CollectionSelection {
+    CollectionSelection::target_snapshot(
+        SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
+        MssqlFact::FullTextPopulationsSelection(target.into()),
+    )
+}
+
+pub fn cache_entry_memory_selection(focus: impl Into<Box<CacheEntryMemoryFocus>>) -> CollectionSelection {
+    CollectionSelection::target_snapshot(
+        SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
+        MssqlFact::CacheEntryMemorySelection(focus.into()),
+    )
+}
+
+pub fn page_wait_tasks_selection(
+    activity: DiagnosticCaptureRef,
+    original_context: impl Into<Box<NativeReadContext>>,
+    original_requests: Vec<ActivityRequestSelector>,
+) -> CollectionSelection {
+    CollectionSelection::target_snapshot(
+        SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+        MssqlFact::PageWaitTasksSelection { activity, original_context: original_context.into(), original_requests },
+    )
+}
+
+pub fn page_wait_writers_selection(focus: impl Into<Box<PageWaitWriterFocus>>) -> CollectionSelection {
+    CollectionSelection::target_snapshot(
+        SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
+        MssqlFact::PageWaitWritersSelection(focus.into()),
+    )
+}
+
+pub fn page_task_holders_selection(focus: impl Into<Box<PageTaskHolderFocus>>) -> CollectionSelection {
+    CollectionSelection::target_snapshot(
+        SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
+        MssqlFact::PageTaskHoldersSelection(focus.into()),
+    )
+}
+
+pub fn resource_pool_settings_selection() -> CollectionSelection {
+    CollectionSelection::source_snapshot(SnapshotDataset::Settings, MSSQL_POOL_SETTINGS_SOURCE)
+}
+
+pub const fn resource_pool_settings_selector() -> RecipeSelector {
+    RecipeSelector::source(TelemetryCollection::Snapshot(SnapshotDataset::Settings), MSSQL_POOL_SETTINGS_SOURCE)
 }

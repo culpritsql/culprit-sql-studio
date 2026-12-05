@@ -19,7 +19,7 @@ impl RecordedChangeCaptureHistories {
 
     /// Family interpretation precedes attachment; generic original integrity/idempotence/caps stay shared.
     pub fn append(&mut self, family: MssqlChangeCaptureFamily, read: Box<CapturedOperationalRead>) -> Result<()> {
-        if !read.description.observation.snapshot().is_some_and(|header| family.valid_header(header)) {
+        if !read.description.observation.snapshot().is_some_and(|header| valid_change_capture_header(family, header)) {
             return Err(DeliveryProblem::InvalidContract.error());
         }
         let originals = match family {

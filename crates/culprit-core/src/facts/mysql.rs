@@ -10,7 +10,7 @@ pub type MysqlFact =
     culprit_mysql_knowledge::facts::MysqlFact<Observation, RecordedOperationalRead, ActivityBlockingFocusResult>;
 
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
-pub(super) trait MysqlRecords {
+pub(super) trait MysqlRecords: Sized {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
     fn jobs_from_source(
@@ -362,17 +362,15 @@ pub(super) fn native_failures_from_observations(
     resource: Option<SharedResourceIdentity>,
     observations: &[Observation],
 ) -> Result<MysqlFact> {
-    let invalid = || CollectionStop::InvalidPage.error();
-    let mut rows = observations
+    let rows = observations
         .iter()
-        .map(|obs| match &obs.body {
+        .map(|observation| match &observation.body {
             ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlErrorLog(row))) => Ok(row.as_ref().clone()),
-            _ => Err(invalid()),
+            _ => Err(CollectionStop::InvalidPage.error()),
         })
         .collect::<Result<Vec<_>>>()?;
-    rows.sort_by_key(|row| row.position);
-    let snapshot = MysqlErrorLogSnapshot { source, observed_from, observed_until, resource, observations: rows };
-    snapshot.is_valid().then(|| MysqlFact::ErrorLog(Box::new(snapshot))).ok_or_else(invalid)
+    let snapshot = MysqlErrorLogSnapshot::from_observations(source, observed_from, observed_until, resource, rows)?;
+    Ok(MysqlFact::ErrorLog(Box::new(snapshot)))
 }
 
 fn set_singleton(

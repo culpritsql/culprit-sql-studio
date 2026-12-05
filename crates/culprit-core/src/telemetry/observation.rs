@@ -890,6 +890,13 @@ impl SourceObservation {
         }
     }
 
+    pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
+        if let Some((_, focus)) = self.focused_blocking_result() {
+            return focus.accepts_frame(frame);
+        }
+        self.metadata_lock_context().is_some_and(|(_, _, context)| context.accepts_frame(frame))
+    }
+
     pub fn focused_blocking_result(&self) -> Option<(&ActivitySnapshotDescription, &ActivityBlockingFocusResult)> {
         match self {
             Self::Activity { snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {

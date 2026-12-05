@@ -30,7 +30,7 @@ pub(crate) async fn layout(reader: &mut impl NativeRead, budget: &CollectionBudg
     }
     match actual::Layout::read(reader).await?.last_actual {
         Availability::Absent => return Ok(None),
-        Availability::Hidden => return Err(crate::catalog_visibility::unavailable()),
+        Availability::Hidden => return Err(culprit_mssql_knowledge::catalog::visibility::unavailable()),
         Availability::Available => {}
     }
     Ok(Some(Layout { maximum_bytes, maximum_statement_bytes, database_setting: retained::setting(reader).await? }))

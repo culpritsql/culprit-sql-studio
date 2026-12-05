@@ -1,5 +1,5 @@
 //! All native owner edges feed the existing graph, without a first-request/session representative.
-use super::*;
+use super::{BTreeMap, BTreeSet, BlockNode, Blocking, LockWait, Session, chain_in, format, graph_in, t};
 use crate::{Result, telemetry::*};
 
 pub fn analyze_activity_in(
@@ -144,7 +144,13 @@ fn session(row: &ActivityObservation) -> Session {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityScopeBasis, ActivityWait,
+        ActivityWaitOwner, BTreeMap, BTreeSet, BlockNode, Blocking, CollectionStop, DefinitionPayload, LockWait,
+        NativeActivityIdentity, Result, Session, TransactionWaitOwner, analyze_activity_in,
+        analyze_activity_with_profile, chain_in, decorate, digest, format, graph_in, number, owner_key, session,
+        session_owner, stored_owner_key, t,
+    };
     use crate::{EngineAccess, telemetry::activity_frame::tests as frames};
 
     #[test]

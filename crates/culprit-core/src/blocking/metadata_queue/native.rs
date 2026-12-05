@@ -1,5 +1,9 @@
 //! One closed native-to-neutral projection. Native mode conflict owners remain with their original typed models.
-use super::*;
+use super::{
+    ActivityKey, ActivityObservation, ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS, MetadataQueueIssue,
+    MetadataQueueResource, NativeRelationLockEdge,
+};
+use crate::blocking::{MssqlObjectLockAvailability, MssqlObjectLockPoint, NativeLockEvidence, PostgresLockPoint};
 pub(super) struct QueuePoint {
     pub observed_at: String,
     pub object_label: Option<String>,

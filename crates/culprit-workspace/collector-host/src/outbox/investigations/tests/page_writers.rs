@@ -348,10 +348,7 @@ fn reservation_authenticates_the_original_page_and_entire_native_roster_before_a
         assert!(
             fixture
                 .files
-                .reserve(
-                    "fixture",
-                    &request(culprit_core::facts::MssqlFact::page_wait_writers_selection(Box::new(focus))),
-                )
+                .reserve("fixture", &request(culprit_core::facts::mssql::page_wait_writers_selection(Box::new(focus))),)
                 .is_err(),
             "{field}"
         );

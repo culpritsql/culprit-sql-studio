@@ -31,6 +31,14 @@ pub struct Profile {
     pub reporting: &'static ReportingProfile,
 }
 
+pub struct ConnectionAuthentication {
+    pub aws_iam_token_supported: bool,
+    pub aws_iam_token_refusal: Option<RefusalKeys>,
+    pub aws_iam_connection_refusal: Option<CatalogKey<'static>>,
+    pub entra_resource: Option<&'static str>,
+    pub entra_username_from_token: bool,
+}
+
 pub struct ConnectionProfile {
     pub connection_options: &'static [(&'static str, &'static str)],
     pub default_database: &'static str,
@@ -41,22 +49,11 @@ pub struct ConnectionProfile {
     pub connect: ConnectValues,
     pub session_actions: &'static [SessionAction],
     pub session_id_format: SessionIdFormat,
-    #[cfg(feature = "native-profile")]
-    pub live_session_id: fn(SessionIdFormat, &str, &str) -> String,
     pub validate_session_id: fn(&str) -> crate::Result<()>,
     pub waiting_state: &'static str,
     pub validates_statements_on_server: bool,
     pub server_read_statements: &'static [&'static str],
-    #[cfg(feature = "native-profile")]
-    pub aws_iam_token_supported: bool,
-    #[cfg(feature = "native-profile")]
-    pub aws_iam_token_refusal: Option<RefusalKeys>,
-    #[cfg(feature = "native-profile")]
-    pub aws_iam_connection_refusal: Option<CatalogKey<'static>>,
-    #[cfg(feature = "native-profile")]
-    pub entra_resource: Option<&'static str>,
-    #[cfg(feature = "native-profile")]
-    pub entra_username_from_token: bool,
+    pub authentication: Option<&'static ConnectionAuthentication>,
     pub entra_allowed_host_suffixes: &'static [&'static str],
     pub azure_database_label: &'static str,
     pub azure_resource_type: Option<&'static str>,
@@ -278,6 +275,11 @@ impl PlanCoverageWording {
     }
 }
 
+pub struct TableDdlProfile {
+    pub table_ddl_generated_column_clauses: fn(&str, Option<&str>) -> Option<Vec<String>>,
+    pub index_clustering_keywords: [&'static str; 2],
+}
+
 pub struct CatalogProfile {
     /// A complete admitted Tables dataset also establishes statistics coverage.
     pub tables_dataset_proves_statistics_coverage: bool,
@@ -293,10 +295,7 @@ pub struct CatalogProfile {
     pub metadata_only_type_widening: fn(&str, TypeParameters, &str, TypeParameters) -> bool,
     pub force_plan_sql: fn(&str, &str) -> Option<String>,
     pub is_large_value_column_type: fn(&str) -> bool,
-    #[cfg(feature = "native-profile")]
-    pub table_ddl_generated_column_clauses: fn(&str, Option<&str>) -> Option<Vec<String>>,
-    #[cfg(feature = "native-profile")]
-    pub index_clustering_keywords: [&'static str; 2],
+    pub table_ddl: Option<&'static TableDdlProfile>,
     pub fk_type_affinity: fn(&str) -> Option<&'static str>,
 }
 
@@ -329,6 +328,12 @@ pub struct CapabilityProfile {
     pub character_types_share_fk_text_family: bool,
 }
 
+pub struct NativeReadingPresentation {
+    pub scoped_signal_label: fn(&str, crate::SignalScope) -> Option<crate::i18n::Message>,
+    pub storage_file_label: fn(crate::FileKind, Option<&str>, &str) -> String,
+    pub wait_report_scope_and_source: fn(WaitPolicyPeriod<'_>, bool) -> (crate::WaitScope, String),
+}
+
 pub struct ReportingProfile {
     pub unavailable_wait_categories: Option<CatalogKey<'static>>,
     pub query_family_grouping: Option<QueryFamilyGrouping>,
@@ -337,19 +342,14 @@ pub struct ReportingProfile {
     pub statement_metrics: StatementMetricValues,
     pub wait_sampling: Option<WaitSampling>,
     pub signal_scope: fn(ServerPolicyInput<'_>, &str) -> crate::MeasurementScope,
-    #[cfg(feature = "native-profile")]
-    pub scoped_signal_label: fn(&str, crate::SignalScope) -> Option<crate::i18n::Message>,
+    pub native_readings: Option<&'static NativeReadingPresentation>,
     pub page_size_kb: Option<u32>,
     pub limitation_keys: &'static [CatalogKey<'static>],
     pub wait_not_per_statement: fn(ServerPolicyInput<'_>, &str) -> String,
-    #[cfg(feature = "native-profile")]
-    pub storage_file_label: fn(crate::FileKind, Option<&str>, &str) -> String,
     pub missing_storage_latency_reason: fn(bool, bool, &str) -> String,
     pub missing_connection_signal_reason: fn(ConnectionSignalInput<'_>) -> String,
     pub missing_unfinished_runs_reason: fn(bool, Option<&str>, &str) -> String,
     pub workload_window_start_is_exact_reset: bool,
-    #[cfg(feature = "native-profile")]
-    pub wait_report_scope_and_source: fn(WaitPolicyPeriod<'_>, bool) -> (crate::WaitScope, String),
     pub strips_bracketed_database_prefix: bool,
     pub rounds_windowed_workload_to_intervals: bool,
     pub statement_digests_reset_with_table_counters: bool,
@@ -417,7 +417,6 @@ pub struct ConnectionSignalInput<'a> {
     pub label: &'static str,
 }
 
-#[cfg(feature = "native-profile")]
 pub struct WaitPolicyPeriod<'a> {
     pub server: ServerPolicyInput<'a>,
     pub workload_hours: Option<f64>,
@@ -685,7 +684,7 @@ impl Profile {
 
     #[cfg(feature = "native-profile")]
     pub fn live_session_id(&self, id: &str, generation: &str) -> String {
-        (self.connection.live_session_id)(self.session_id_format(), id, generation)
+        self.session_id_format().display(id, generation)
     }
 
     pub fn validate_session_id(&self, session: &str) -> crate::Result<()> {
@@ -856,12 +855,12 @@ impl Profile {
 
     #[cfg(feature = "native-profile")]
     pub fn table_ddl_generated_column_clauses(&self, nullability: &str, default: Option<&str>) -> Option<Vec<String>> {
-        (self.catalog.table_ddl_generated_column_clauses)(nullability, default)
+        (self.catalog.table_ddl?.table_ddl_generated_column_clauses)(nullability, default)
     }
 
     #[cfg(feature = "native-profile")]
-    pub fn table_ddl_index_clustering_keyword(&self, is_clustered: bool) -> &'static str {
-        self.catalog.index_clustering_keywords[usize::from(is_clustered)]
+    pub fn table_ddl_index_clustering_keyword(&self, is_clustered: bool) -> Option<&'static str> {
+        Some(self.catalog.table_ddl?.index_clustering_keywords[usize::from(is_clustered)])
     }
 
     pub fn fk_type_affinity(&self, lower_trimmed: &str) -> Option<&'static str> {
@@ -991,7 +990,7 @@ impl Profile {
 
     #[cfg(feature = "native-profile")]
     pub fn scoped_signal_label(&self, key: &str, scope: crate::SignalScope) -> Option<crate::i18n::Message> {
-        (self.reporting.scoped_signal_label)(key, scope)
+        (self.reporting.native_readings?.scoped_signal_label)(key, scope)
     }
 
     pub fn page_size_kb(&self) -> Option<u32> {
@@ -1012,7 +1011,9 @@ impl Profile {
 
     #[cfg(feature = "native-profile")]
     pub fn storage_file_label(&self, kind: crate::FileKind, database: Option<&str>, name: &str) -> String {
-        (self.reporting.storage_file_label)(kind, database, name)
+        self.reporting
+            .native_readings
+            .map_or_else(|| name.to_owned(), |native| (native.storage_file_label)(kind, database, name))
     }
 
     pub fn missing_storage_latency_reason(
@@ -1046,8 +1047,8 @@ impl Profile {
         &self,
         period: WaitPolicyPeriod<'_>,
         attributed: bool,
-    ) -> (crate::WaitScope, String) {
-        (self.reporting.wait_report_scope_and_source)(period, attributed)
+    ) -> Option<(crate::WaitScope, String)> {
+        Some((self.reporting.native_readings?.wait_report_scope_and_source)(period, attributed))
     }
 
     pub fn strips_bracketed_database_prefix(&self) -> bool {

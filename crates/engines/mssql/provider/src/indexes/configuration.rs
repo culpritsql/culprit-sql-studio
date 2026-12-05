@@ -34,7 +34,7 @@ impl Field {
         format!("configuration_{}_availability", self.name)
     }
     fn capability(self, catalog: &str) -> String {
-        crate::catalog_visibility::index_column_capability(
+        culprit_mssql_knowledge::catalog::visibility::index_column_capability(
             &format!("cfg_{}", self.name),
             catalog,
             self.name,
@@ -119,10 +119,10 @@ pub(crate) fn columns_expression(index: bool, parent_alias: &str) -> String {
         .join("+N','+");
     let count = MAX_MSSQL_CONFIGURATION_PARTITIONS + 1;
     let index_id = if index { "i.index_id" } else { "0" };
-    let prefix = crate::catalog_visibility::sql_literal(&format!(
+    let prefix = culprit_mssql_knowledge::catalog::visibility::sql_literal(&format!(
         "ISNULL((SELECT TOP({count}) cp.object_id,cp.index_id,CONVERT(varchar(20),cp.partition_id) AS partition_id,cp.partition_number,CONVERT(varchar(20),cp.hobt_id) AS hobt_id,"
     ));
-    let suffix = crate::catalog_visibility::sql_literal(&format!(
+    let suffix = culprit_mssql_knowledge::catalog::visibility::sql_literal(&format!(
         " FROM sys.partitions cp WHERE cp.object_id={parent_alias}.object_id AND cp.index_id={index_id} ORDER BY cp.partition_number FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]')"
     ));
     columns.push(format!("(CASE WHEN @culprit_cfg_partitions=0 THEN CAST({prefix} AS nvarchar(max))+{values}+{suffix} ELSE N'CAST(NULL AS nvarchar(max))' END)+N' AS configuration_partitions'"));
@@ -180,7 +180,7 @@ struct NativeOwner {
 }
 
 fn decode(row: &Rec, owner: NativeOwner, options: Option<MssqlStoredIndexOptions>) -> Result<MssqlIndexConfiguration> {
-    let availability = |name| crate::catalog_visibility::availability(row, name);
+    let availability = |name| culprit_mssql_knowledge::catalog::visibility::availability(row, name);
     let partition_identity_availability = availability("configuration_partition_identity_availability")?;
     let partitions: Vec<MssqlPartitionCompression> = if let Some(raw) = optional_text(row, "configuration_partitions")?
     {
@@ -222,8 +222,9 @@ fn decode(row: &Rec, owner: NativeOwner, options: Option<MssqlStoredIndexOptions
     configuration.is_valid().then_some(configuration).ok_or_else(invalid_data)
 }
 fn options(row: &Rec) -> Result<MssqlStoredIndexOptions> {
-    let availability =
-        |name| crate::catalog_visibility::availability(row, &format!("configuration_{name}_availability"));
+    let availability = |name| {
+        culprit_mssql_knowledge::catalog::visibility::availability(row, &format!("configuration_{name}_availability"))
+    };
     let boolean = |name| optional_boolean(row, &format!("configuration_{name}"));
     Ok(MssqlStoredIndexOptions {
         fill_factor_availability: availability("fill_factor")?,

@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
-pub const SESSION_MEMORY_SOURCE: &str = "session memory";
 pub const MAX_SESSION_MEMORY_OBSERVATIONS: usize = 4096;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

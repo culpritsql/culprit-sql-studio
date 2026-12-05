@@ -46,7 +46,7 @@ impl NativeSettingsContext {
         match self.format {
             NativeSettingsFormat::PostgresSettings => observation.to_postgres_setting(),
             NativeSettingsFormat::MysqlGlobalVariables | NativeSettingsFormat::MariaDbGlobalVariables => {
-                self.format.project_global_variable(observation)
+                observation.mysql_global_setting(self.format.mysql_flavor()?)
             }
             NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
                 if !observation.is_valid()
@@ -91,6 +91,9 @@ impl NativeSettingsContext {
         true
     }
     fn normalized_version(&self) -> Option<String> {
+        if let Some(flavor) = self.format.mysql_flavor() {
+            return culprit_mysql_knowledge::settings::normalize_version(flavor, &self.version);
+        }
         crate::engines::native_spec_for_id(&self.format.engine())
             .normalize_native_settings_version(self.format, &self.version)
     }
@@ -103,7 +106,7 @@ impl NativeSettingsFormat {
     pub fn engine(self) -> EngineId {
         match self {
             Self::PostgresSettings => super::postgres::SETTINGS_ENGINE,
-            Self::MysqlGlobalVariables | Self::MariaDbGlobalVariables => super::mysql::SETTINGS_ENGINE,
+            Self::MysqlGlobalVariables | Self::MariaDbGlobalVariables => culprit_mysql_knowledge::ID,
             Self::MssqlSettings | Self::AzureSqlManagedInstanceSettings => super::mssql::SETTINGS_ENGINE,
         }
     }

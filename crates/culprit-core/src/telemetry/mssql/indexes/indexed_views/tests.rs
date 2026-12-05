@@ -1,4 +1,4 @@
-use super::*;
+use crate::telemetry::*;
 fn view() -> MssqlIndexSnapshot {
     MssqlIndexSnapshot {
         parent_kind: MssqlIndexParentKind::IndexedView,

@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_model::{Counter, EngineOwners, MeasurementScope, UtcInstant};
+use culprit_model::{Counter, EngineOwners, MeasurementScope, Result, UtcInstant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{label, reads::Flavor};
+use crate::{invalid, label, reads::Flavor};
 
 pub const GLOBAL_STATUS: &str = "global-status";
 pub const INNODB_METRICS: &str = "information_schema.innodb_metrics";
@@ -209,6 +209,13 @@ pub const TRANSACTIONS_QUERY: &str =
     TIMESTAMPDIFF(MICROSECOND,trx_started,NOW(6)) DIV 1000 AS age_ms,
     trx_rows_locked AS rows_locked, trx_rows_modified AS rows_modified
     FROM information_schema.INNODB_TRX LIMIT ?";
+
+/// Decode the native spelling and optional counter independently of host publication.
+pub fn decode_status(row: &impl crate::reads::NativeEvidenceRow) -> Result<(String, &'static Status, Option<Counter>)> {
+    let name = row.native_text("variable_name")?.filter(|value| !value.is_empty()).ok_or_else(invalid)?;
+    let spec = STATUS.iter().find(|spec| spec.name.eq_ignore_ascii_case(&name)).ok_or_else(invalid)?;
+    Ok((name, spec, row.unsigned("value")?.map(Counter::new)))
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]

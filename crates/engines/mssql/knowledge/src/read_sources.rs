@@ -124,6 +124,27 @@ pub mod activity {
 }
 
 pub mod resources {
+    pub const CHANGE_FEED_ERRORS: super::SourceDeclaration =
+        source!("change feed processing errors", culprit_model::catalog_key!("view.change_feed.source.errors"));
+
+    pub const CHANGE_FEED_SCANS: super::SourceDeclaration =
+        source!("change feed scan sessions", culprit_model::catalog_key!("view.change_feed.source.scans"));
+
+    pub const CDC_ERRORS: super::SourceDeclaration =
+        source!("cdc processing errors", culprit_model::catalog_key!("view.cdc.source.errors"));
+
+    pub const CDC_SCANS: super::SourceDeclaration =
+        source!("cdc scan sessions", culprit_model::catalog_key!("view.cdc.source.scans"));
+
+    pub const CDC_STATUS: super::SourceDeclaration =
+        source!("cdc status", culprit_model::catalog_key!("view.cdc.source.status"));
+
+    pub const FULL_TEXT_POPULATIONS: super::SourceDeclaration =
+        source!("full-text populations", culprit_model::catalog_key!("provider.mssql.source.full_text_populations"));
+
+    pub const TABLE_MEMORY: super::SourceDeclaration =
+        source!("memory-optimized table memory", culprit_model::catalog_key!("provider.mssql.source.table_memory"));
+
     pub const MEMORY_FAILURES: super::SourceDeclaration =
         source!("memory failures", culprit_model::catalog_key!("provider.mssql.source.memory_failures"));
 

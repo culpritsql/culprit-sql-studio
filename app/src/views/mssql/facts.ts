@@ -4,10 +4,10 @@ import type { CleanupSnapshot } from "../../gen/CleanupSnapshot";
 import type { CompilationSnapshot } from "../../gen/CompilationSnapshot";
 import type { CompilerAdmissionSnapshot } from "../../gen/CompilerAdmissionSnapshot";
 import type { DatabasePropertiesRead } from "../../gen/DatabasePropertiesRead";
+import type { EngineFact } from "../../gen/EngineFact";
 import type { MemoryFailureSnapshot } from "../../gen/MemoryFailureSnapshot";
 import type { MssqlAgentJobsSnapshot } from "../../gen/MssqlAgentJobsSnapshot";
 import type { MssqlExtendedEventsSnapshot } from "../../gen/MssqlExtendedEventsSnapshot";
-import type { MssqlFact } from "../../gen/MssqlFact";
 import type { MssqlIndexedViewCatalog } from "../../gen/MssqlIndexedViewCatalog";
 import type { PageWaitSnapshot } from "../../gen/PageWaitSnapshot";
 import type { RecordedChangeCaptureHistories } from "../../gen/RecordedChangeCaptureHistories";
@@ -20,6 +20,7 @@ import type { StorageRead } from "../../gen/StorageRead";
 import type { TaskSpaceSnapshot } from "../../gen/TaskSpaceSnapshot";
 
 type HasObservations = Pick<Snapshot, "observations">;
+type MssqlFact = Extract<EngineFact, { engine: "mssql" }>["fact"];
 type MssqlPayloadFact = Extract<MssqlFact, { data: unknown }>;
 type MssqlPayloadByKind = { [F in MssqlPayloadFact as F["kind"]]: F["data"] };
 

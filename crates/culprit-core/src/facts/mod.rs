@@ -13,17 +13,19 @@ pub mod sqlite;
 mod synthesis;
 pub mod yugabyte;
 
+use crate::telemetry::{MssqlDefinitionFact, MssqlFocusFact};
 use clickhouse::CaptureEnvelope;
 pub use clickhouse::ClickhouseFact;
 pub(crate) use clickhouse::{
     ClickHouseInvestigationSelection, validation::checked_observation as checked_columnar_observation,
 };
+use culprit_protocol::CollectionStop;
 pub use mssql::MssqlFact;
+use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact};
 pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
 use postgres::PostgresRecords;
-pub(crate) use postgres::recorded_settings_read;
 pub use sqlite::SqliteFact;
 use yugabyte::YugabyteEnvelope;
 pub use yugabyte::YugabyteFact;
@@ -475,7 +477,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.sample_coverage_state(header),
             Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(_) => Err(CollectionStop::InvalidPage.error()),
+            Self::Mysql(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }
@@ -837,7 +839,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.redact_replication_for_sharing(),
             Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(_) => Err(CollectionStop::InvalidPage.error()),
+            Self::Mysql(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }

@@ -56,22 +56,20 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     },
     session_actions: &[],
     session_id_format: SessionIdFormat::NativeId,
-    #[cfg(feature = "native-profile")]
-    live_session_id: SessionIdFormat::display,
     validate_session_id: validate_numeric_session_id,
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
     #[cfg(feature = "native-profile")]
-    aws_iam_token_supported: false,
-    #[cfg(feature = "native-profile")]
-    aws_iam_token_refusal: None,
-    #[cfg(feature = "native-profile")]
-    aws_iam_connection_refusal: None,
-    #[cfg(feature = "native-profile")]
-    entra_resource: None,
-    #[cfg(feature = "native-profile")]
-    entra_username_from_token: false,
+    authentication: Some(&culprit_model::profile::ConnectionAuthentication {
+        aws_iam_token_supported: false,
+        aws_iam_token_refusal: None,
+        aws_iam_connection_refusal: None,
+        entra_resource: None,
+        entra_username_from_token: false,
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    authentication: None,
     entra_allowed_host_suffixes: &[],
     azure_database_label: "Azure SQL",
     azure_resource_type: None,
@@ -142,9 +140,12 @@ static CATALOG: CatalogProfile = CatalogProfile {
     force_plan_sql: |_, _| None,
     is_large_value_column_type: |_| false,
     #[cfg(feature = "native-profile")]
-    table_ddl_generated_column_clauses: |_, _| None,
-    #[cfg(feature = "native-profile")]
-    index_clustering_keywords: ["", ""],
+    table_ddl: Some(&culprit_model::profile::TableDdlProfile {
+        table_ddl_generated_column_clauses: |_, _| None,
+        index_clustering_keywords: ["", ""],
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    table_ddl: None,
     fk_type_affinity,
 };
 
@@ -307,7 +308,13 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_sampling: None,
     signal_scope: |_, _| MeasurementScope::Database,
     #[cfg(feature = "native-profile")]
-    scoped_signal_label: |_, _| None,
+    native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        scoped_signal_label: |_, _| None,
+        storage_file_label: storage_file_name,
+        wait_report_scope_and_source,
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    native_readings: None,
     page_size_kb: None,
     limitation_keys: &[
         catalog_key!("core.engines.sqlite.limitation.connections"),
@@ -316,14 +323,10 @@ static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.sqlite.limitation.wal"),
     ],
     wait_not_per_statement,
-    #[cfg(feature = "native-profile")]
-    storage_file_label: storage_file_name,
     missing_storage_latency_reason: no_storage_latency_samples,
     missing_connection_signal_reason: default_missing_connection_signal_reason,
     missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: false,
-    #[cfg(feature = "native-profile")]
-    wait_report_scope_and_source,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,

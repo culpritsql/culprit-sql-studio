@@ -194,7 +194,7 @@ impl Harness {
                     .await
                     .unwrap();
                 let frame = original.activity_frame().unwrap();
-                culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+                culprit_core::facts::mssql::page_wait_tasks_selection(
                     activity.clone(),
                     Box::new(frame.context()),
                     frame.page_wait_task_requests().unwrap(),
@@ -214,7 +214,7 @@ impl Harness {
                         ..
                     })),
                 ..
-            } => culprit_core::facts::MssqlFact::page_task_holders_selection(focus.clone()),
+            } => culprit_core::facts::mssql::page_task_holders_selection(focus.clone()),
             observation if observation.snapshot().is_some() => {
                 CollectionSelection::plain_snapshot(observation.snapshot().unwrap().dataset)
             }

@@ -130,7 +130,10 @@ impl ProviderIncidentSource {
             Self::PostgresSequences => source == POSTGRES_SEQUENCES_SOURCE && database_target(super::postgres::ENGINE),
             Self::MysqlOperational => source == MYSQL_GLOBAL_STATUS_SOURCE && database_target(super::mysql::ENGINE),
             Self::MysqlAllocators => source == MYSQL_TABLES_SOURCE && database_target(super::mysql::ENGINE),
-            Self::MysqlDigests => source == MYSQL_DIGEST_CAPTURE && database_on_instance(super::mysql::ENGINE),
+            Self::MysqlDigests => {
+                culprit_mysql_knowledge::digest_history::is_capture_origin(target, source)
+                    && instance.is_some_and(|member| member.engine == target.engine())
+            }
             Self::PostgresSlots => {
                 source == POSTGRES_REPLICATION_SOURCE && database_on_instance(super::postgres::ENGINE)
             }

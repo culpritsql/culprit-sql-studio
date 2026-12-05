@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, replace},
-    value::Val,
+    value::{Rec, Val},
 };
+use culprit_core::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset};
 pub(crate) fn row() -> Rec {
     Rec::of(&[
         ("database_id", Val::Int(5)), ("object_id", Val::Int(101)), ("name", Val::Text("FK_child_parent".into())),
@@ -21,7 +22,7 @@ pub(crate) fn row() -> Rec {
 }
 #[tokio::test]
 async fn native_column_pairs_preserve_names_and_order_through_app_and_export_projections() {
-    let native = decode(&row()).unwrap();
+    let native = MssqlForeignKey::decode(&row()).unwrap();
     assert_eq!(native.columns[0].parent_column, "parent\u{1f}key");
     assert_eq!(native.columns[0].parent_column_id, 2);
     assert_eq!(native.columns[1].parent_column_id, 1);
@@ -53,9 +54,9 @@ fn unknown_actions_missing_flags_and_invalid_column_membership_never_become_defa
         ("column_pairs", Val::Text("null".into())),
         ("created_without_offset", Val::Text("2026-11-10T07:00:00Z".into())),
     ] {
-        assert!(decode(&replace(&row(), &[change])).is_err());
+        assert!(MssqlForeignKey::decode(&replace(&row(), &[change])).is_err());
     }
-    let mut native = decode(&row()).unwrap();
+    let mut native = MssqlForeignKey::decode(&row()).unwrap();
     native.columns[1].parent_column_id = native.columns[0].parent_column_id;
     assert!(!native.is_valid());
     native.columns[1].parent_column_id = 1;
@@ -64,7 +65,7 @@ fn unknown_actions_missing_flags_and_invalid_column_membership_never_become_defa
 }
 #[test]
 fn definitions_keep_object_identity_while_versions_follow_native_properties() {
-    let native = decode(&row()).unwrap();
+    let native = MssqlForeignKey::decode(&row()).unwrap();
     let first = ObjectDefinitionRecord::new(
         "foreign_keys".into(),
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -111,7 +112,7 @@ fn definition_replay_keeps_ids_but_conflicting_versions_cannot_be_two_objects_in
             sources: vec![StateSourceCoverage::collected("foreign_keys".into(), 1)],
         }),
     };
-    let fact = decode(&row()).unwrap();
+    let fact = MssqlForeignKey::decode(&row()).unwrap();
     let definition = ObjectDefinitionRecord::new(
         "foreign_keys".into(),
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -159,4 +160,26 @@ fn definition_replay_keeps_ids_but_conflicting_versions_cannot_be_two_objects_in
     )
     .unwrap();
     assert_ne!(first.record_id, changed.record_id);
+}
+
+#[test]
+fn the_decoded_foreign_key_cannot_replay_with_a_parent_from_another_native_database() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let raw = MssqlForeignKey::decode(&row()).unwrap();
+    let fact = |key| -> ObjectDefinitionFact {
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(key)),
+        ))
+    };
+    let original = ObjectDefinitionRecord::new("foreign_keys".into(), fact(raw.clone())).unwrap();
+    let bytes = serde_json::to_vec(&original).unwrap();
+    let restored: ObjectDefinitionRecord = serde_json::from_slice(&bytes).unwrap();
+    roster.admit_value(&restored).unwrap();
+    assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
+
+    let mut foreign_parent = raw;
+    foreign_parent.parent.database_id += 1;
+    let contradictory = fact(foreign_parent);
+    assert!(roster.admit_value(&contradictory).is_err());
+    assert!(ObjectDefinitionRecord::new("foreign_keys".into(), contradictory).is_err());
 }

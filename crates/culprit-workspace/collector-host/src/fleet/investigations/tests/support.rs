@@ -897,7 +897,7 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                     .await
                     .unwrap();
                 let frame = original.activity_frame().unwrap();
-                culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+                culprit_core::facts::mssql::page_wait_tasks_selection(
                     activity.clone(),
                     Box::new(frame.context()),
                     frame.page_wait_task_requests().unwrap(),

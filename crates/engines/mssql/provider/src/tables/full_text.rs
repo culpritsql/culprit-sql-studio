@@ -56,7 +56,7 @@ EXEC /* culprit */ sys.sp_executesql @culprit_table_sql,
 }
 
 pub(super) fn decode(row: &Rec, table_object_id: u32) -> Result<MssqlTableFullText> {
-    let availability = crate::catalog_visibility::availability(row, "full_text_availability")?;
+    let availability = culprit_mssql_knowledge::catalog::visibility::availability(row, "full_text_availability")?;
     let object_id = native_id(row, "full_text_object_id")?;
     let index = MssqlFullTextIndex {
         unique_index_id: native_id(row, "full_text_unique_index_id")?,

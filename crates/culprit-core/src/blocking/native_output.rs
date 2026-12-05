@@ -1,5 +1,5 @@
 //! Native owner context at one dependency point. Request population is never inferred from retained row count.
-use super::*;
+use super::{Deserialize, Serialize, TS};
 use crate::telemetry::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -65,7 +65,10 @@ fn native_count(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ActivityKey, ActivityObservation, ActivityWaitOwner, Deserialize, NativeActivityIdentity,
+        NativeBlockingOwnerContext, NativeIdentity, Serialize, TS, WaitMechanism, native_count,
+    };
     fn point() -> NativeBlockingOwnerContext {
         let session = NativeActivityIdentity { id: "55".into(), generation: "native-login".into() };
         NativeBlockingOwnerContext {

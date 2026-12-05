@@ -226,7 +226,14 @@ pub struct NativeQueryIdentity {
     pub query_id: String,
     pub qualifiers: BTreeMap<String, String>,
 }
+
 impl NativeQueryIdentity {
+    pub fn statement_counter_key(&self) -> crate::Result<String> {
+        serde_json::to_vec(self)
+            .map(|bytes| crate::plan::digest(&bytes))
+            .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))
+    }
+
     pub fn native(&self) -> NativeIdentity {
         NativeIdentity { id: self.query_id.clone(), qualifiers: self.qualifiers.clone() }
     }

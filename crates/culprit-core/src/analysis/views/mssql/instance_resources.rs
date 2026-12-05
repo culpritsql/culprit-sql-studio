@@ -46,7 +46,7 @@ pub fn explain_source(
         report.limitations.push(t!("view.pool_operational.limit.scope"));
         report
     } else {
-        explain(&InstanceResourceRead::from_source(source, observations, read_complete)?)?
+        explain(&instance_resource_read(source, observations, read_complete)?)?
     };
     if let Some(coverage) = source.observation.snapshot().and_then(|snapshot| {
         snapshot.sources.iter().find(|source| source.source == crate::source_id::PROCESSOR_TOPOLOGY)

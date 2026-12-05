@@ -157,9 +157,9 @@ impl Fixture<'_> {
             Some(witness) => format!(
                 "IF OBJECT_ID(N'dbo.{current}',N'U') IS NOT NULL AND (OBJECT_ID(N'dbo.{current}',N'U')<>{} OR (SELECT CONVERT(varchar(40),create_date,126) FROM sys.tables WHERE object_id=OBJECT_ID(N'dbo.{current}',N'U'))<>{}) THROW 51000,N'Owned temporal current identity changed',1; IF OBJECT_ID(N'dbo.{history}',N'U') IS NOT NULL AND (OBJECT_ID(N'dbo.{history}',N'U')<>{} OR (SELECT CONVERT(varchar(40),create_date,126) FROM sys.tables WHERE object_id=OBJECT_ID(N'dbo.{history}',N'U'))<>{}) THROW 51000,N'Owned temporal history identity changed',1; ",
                 witness.current,
-                crate::catalog_visibility::sql_literal(&witness.created),
+                culprit_mssql_knowledge::catalog::visibility::sql_literal(&witness.created),
                 witness.history,
-                crate::catalog_visibility::sql_literal(&witness.history_created)
+                culprit_mssql_knowledge::catalog::visibility::sql_literal(&witness.history_created)
             ),
         };
         format!(

@@ -217,3 +217,21 @@ fn mysql_owner_reopens_the_saved_event_scope_and_refuses_it_under_a_foreign_rost
     assert!(allowed.admit_value(&decoded).is_ok());
     assert!(excluded.admit_value(&decoded).is_err());
 }
+
+#[test]
+fn the_knowledge_catalogue_preserves_sql_server_question_tags_and_owner_refusals() {
+    let wire = serde_json::json!({
+        "engine": "mssql",
+        "fact": {"kind": "source-question", "data": "worker-starvation"}
+    });
+    let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
+    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    assert_eq!(
+        decoded.captured_question(),
+        Some(crate::telemetry::SourceReadQuestion::Mssql(crate::telemetry::MssqlQuestion::WorkerStarvation))
+    );
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
+    assert!(allowed.admit_value(&decoded).is_ok());
+    assert!(excluded.admit_value(&decoded).is_err());
+}

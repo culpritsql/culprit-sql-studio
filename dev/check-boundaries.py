@@ -625,6 +625,11 @@ def verify_portable_graphs():
     verify_plan_manifests()
     verify_narrow_browser_plan_surface()
     verify_portable_owner_dependencies()
+    # Other roots can enable Model's native features without enabling them on a portable owner.
+    packages = [MODEL_PACKAGE, *(owner.package for owner in BUILTIN_MANIFEST.owners)]
+    subprocess.run(["cargo", "check", "--locked", "--no-default-features", "--features",
+                    f"{MODEL_PACKAGE}/native-profile", *(arg for package in packages for arg in ("-p", package))],
+                   cwd=ROOT, check=True)
     verify_browser_filters()
     verify_browser_catalog_sources()
     for package, allowed in PORTABLE_OWNERS.items():
@@ -1973,6 +1978,7 @@ PROFILE_RECORDS = {
     (*PROFILE_MODULE, name) for name in (
         "Profile", "ConnectionProfile", "PlanProfile", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
         "ConnectValues", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
+        "ConnectionAuthentication", "TableDdlProfile", "NativeReadingPresentation",
     )
 } | {
     ("dialect", "grammar", name) for name in (
@@ -2646,8 +2652,8 @@ def cli_store_sites(root):
 
 
 # Include inline tests, integration fixtures under src, and include!-only files in the namespace contract.
-CORE_PUBLIC_GLOB_CEILING = 324
-CORE_PARENT_GLOB_CEILING = 1274
+CORE_PUBLIC_GLOB_CEILING = 302
+CORE_PARENT_GLOB_CEILING = 1214
 
 
 def core_namespace_ceilings(root):
@@ -2871,19 +2877,28 @@ def verify_mysql_native_ownership(root, rust):
     declarations = re.compile(
         r"\b(?:struct|enum)\s+(?:MysqlFact|MysqlCurrentRequestWorkObservation|MetadataLockContextDescription|"
         r"MysqlMetadataLock(?:Availability|Origin|Point|Resource|Ticket)|MysqlMetadataTransactionEvent|"
-        r"MysqlSessionContext|MysqlStatusReading|MysqlConnectionRefusalInterval|MysqlEventsMetadata|MysqlEventsSnapshot)\b"
+        r"MysqlSessionContext|MysqlStatusReading|MysqlConnectionRefusalInterval|MysqlEventsMetadata|"
+        r"MysqlEventsSnapshot|MysqlDigestReading|MysqlDigestRegression|MysqlQuestion|MysqlPrerequisite|"
+        r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup)\b"
     )
     if (core / "lib.rs").is_file():
         for path, code in rust.under(core):
             if match := declarations.search(mask_tokens(code, literals=True)):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native fact declaration belongs to Knowledge"))
+    mysql_settings = core / "telemetry/settings/mysql.rs"
+    if mysql_settings.is_file():
+        code = rust.read(mysql_settings).code
+        if match := re.search(r"\b(?:global_variables|setting_names|numeric_triplet)\s*\(", mask_tokens(code, literals=True)):
+            raise RuntimeError(location(mysql_settings.relative_to(root), code, match.start(),
+                                        "MySQL settings projection belongs to Knowledge"))
     provider = root / "crates/engines/mysql/provider/src"
     if (provider / "lib.rs").is_file():
         for path, code in rust.under(provider):
             if match := re.search(r"FROM performance_schema\.events_stages_current|"
                                   r"OCTET_LENGTH\(e\.SQL_TEXT\) <= \?|"
-                                  r"JOIN performance_schema\.events_transactions_current tx ON tx\.THREAD_ID=m\.OWNER_THREAD_ID", code):
+                                  r"JOIN performance_schema\.events_transactions_current tx ON tx\.THREAD_ID=m\.OWNER_THREAD_ID|"
+                                  r"FROM information_schema\.THREAD_POOL_GROUPS WHERE GROUP_ID", code):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native read SQL belongs to Knowledge"))
 
@@ -3407,12 +3422,13 @@ def verify_engine_fact_catalogs(root, rust):
         fact = f"{engine.capitalize()}Fact"
         facade = rust.read(fact_file).code
         enums = pub_enum.findall(facade)
-        knowledge_import = rf"\bpub\s+use\s+culprit_{engine}_knowledge\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
+        knowledge_crate = "culprit_mssql" if engine == "mssql" else f"culprit_{engine}_knowledge"
+        knowledge_import = rf"\bpub\s+use\s+{knowledge_crate}\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
         knowledge_binding = (
-            rf"\bpub\s+type\s+{fact}\s*=\s*culprit_{engine}_knowledge\s*::"
+            rf"\bpub\s+type\s+{fact}\s*=\s*{knowledge_crate}\s*::"
             rf"\s*(evidence|facts)\s*::\s*{fact}\s*<[^;]+>;")
         imports = re.findall(knowledge_import, facade) + re.findall(knowledge_binding, facade)
-        if enums == [fact] and not imports:
+        if engine != "mssql" and enums == [fact] and not imports:
             continue
         if not enums and len(imports) == 1:
             knowledge = root / "crates/engines" / engine / "knowledge"
@@ -3426,6 +3442,10 @@ def verify_engine_fact_catalogs(root, rust):
                     path = declaration.path.relative_to(root)
                     raise RuntimeError(f"serde(untagged) forbidden in {path}; keep EngineFact catalogs explicitly tagged")
                 continue
+        if engine == "mssql":
+            raise RuntimeError(
+                f"{fact_file.relative_to(root)} must bind MssqlFact to its Knowledge declaration"
+            )
         raise RuntimeError(
             f"{fact_file.relative_to(root)} must define exactly one pub enum ({fact}) "
             f"or re-export exactly that enum from its knowledge owner; found: {enums}"
@@ -3460,6 +3480,12 @@ CAPTURE_TYPE_OWNERS = {
     "InnodbWaitInterval": "engines/mysql/knowledge",
     "InnodbPurgeReading": "engines/mysql/knowledge",
     "InnodbPurgeBacklog": "engines/mysql/knowledge",
+    "MssqlDatabaseFile": "engines/mssql/knowledge",
+    "DatabasePropertiesObservation": "engines/mssql/knowledge",
+    "MssqlInstanceResourceObservation": "engines/mssql/knowledge",
+    "NativeTuningRecommendation": "engines/mssql/knowledge",
+    "NativeForcedPlan": "engines/mssql/knowledge",
+    "NativeQueryHint": "engines/mssql/knowledge",
     "MssqlManagedInstanceResourceHistory": "engines/mssql/knowledge",
     "MssqlManagedInstanceResourceLayout": "engines/mssql/knowledge",
     "MssqlManagedInstanceResourceSample": "engines/mssql/knowledge",

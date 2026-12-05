@@ -59,22 +59,20 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     },
     session_actions: &[SessionAction::Cancel, SessionAction::Terminate],
     session_id_format: SessionIdFormat::NativeIdAndGeneration,
-    #[cfg(feature = "native-profile")]
-    live_session_id: SessionIdFormat::display,
     validate_session_id,
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
     #[cfg(feature = "native-profile")]
-    aws_iam_token_supported: false,
-    #[cfg(feature = "native-profile")]
-    aws_iam_token_refusal: None,
-    #[cfg(feature = "native-profile")]
-    aws_iam_connection_refusal: Some(culprit_model::catalog_key!("engine.connection.iam_not_yugabyte")),
-    #[cfg(feature = "native-profile")]
-    entra_resource: None,
-    #[cfg(feature = "native-profile")]
-    entra_username_from_token: false,
+    authentication: Some(&culprit_model::profile::ConnectionAuthentication {
+        aws_iam_token_supported: false,
+        aws_iam_token_refusal: None,
+        aws_iam_connection_refusal: Some(culprit_model::catalog_key!("engine.connection.iam_not_yugabyte")),
+        entra_resource: None,
+        entra_username_from_token: false,
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    authentication: None,
     entra_allowed_host_suffixes: &[],
     azure_database_label: "YugabyteDB on Azure",
     azure_resource_type: None,
@@ -175,7 +173,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     counter_update_last_insert_id: false,
     implicit_statement_boundary: None,
     #[cfg(feature = "native-profile")]
-    maintenance: MaintenanceGrammar {
+    maintenance: Some(&MaintenanceGrammar {
         classify_non_create: family::classify_maintenance,
         create_index: Some(CreateIndexGrammar {
             modifiers: &["UNIQUE"],
@@ -186,7 +184,9 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
             using_before_on: false,
             only_after_on: true,
         }),
-    },
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    maintenance: None,
 };
 
 pub(crate) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
@@ -214,9 +214,12 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
     force_plan_sql: family::force_plan_sql,
     is_large_value_column_type: family::is_large_value_column_type,
     #[cfg(feature = "native-profile")]
-    table_ddl_generated_column_clauses,
-    #[cfg(feature = "native-profile")]
-    index_clustering_keywords: ["", ""],
+    table_ddl: Some(&culprit_model::profile::TableDdlProfile {
+        table_ddl_generated_column_clauses,
+        index_clustering_keywords: ["", ""],
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    table_ddl: None,
     fk_type_affinity: family::fk_type_affinity,
 };
 
@@ -336,7 +339,13 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     wait_sampling: Some(WaitSampling::Sessions),
     signal_scope,
     #[cfg(feature = "native-profile")]
-    scoped_signal_label: family::scoped_signal_label,
+    native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        scoped_signal_label: family::scoped_signal_label,
+        storage_file_label: profile::storage_file_name,
+        wait_report_scope_and_source,
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    native_readings: None,
     page_size_kb: None,
     limitation_keys: &[
         catalog_key!("core.engines.yugabyte.limitation.storage"),
@@ -345,14 +354,10 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.yugabyte.limitation.sharding"),
     ],
     wait_not_per_statement,
-    #[cfg(feature = "native-profile")]
-    storage_file_label: profile::storage_file_name,
     missing_storage_latency_reason: profile::no_storage_latency_samples,
     missing_connection_signal_reason: profile::default_missing_connection_signal_reason,
     missing_unfinished_runs_reason: profile::default_missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: false,
-    #[cfg(feature = "native-profile")]
-    wait_report_scope_and_source,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,

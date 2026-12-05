@@ -51,7 +51,7 @@ fn original(writable: bool) -> PostgresSettingsRead {
 
 #[test]
 fn primary_and_recovery_share_raw_values_but_have_distinct_maintenance_applicability() {
-    use culprit_postgres::settings::cohort::RecordedConfigurationCoverage;
+    use culprit_postgres_knowledge::settings::cohort::RecordedConfigurationCoverage;
 
     for writable in [true, false] {
         let original = original(writable);
@@ -116,7 +116,7 @@ fn unknown_changed_and_foreign_acquisition_cannot_borrow_the_flat_value_or_a_pri
 
 #[test]
 fn partial_missing_session_and_duplicate_native_values_remain_explicit_without_erasing_the_originals() {
-    use culprit_postgres::settings::cohort::RecordedConfigurationCoverage;
+    use culprit_postgres_knowledge::settings::cohort::RecordedConfigurationCoverage;
 
     let mut read = original(true);
     read.population_complete = false;

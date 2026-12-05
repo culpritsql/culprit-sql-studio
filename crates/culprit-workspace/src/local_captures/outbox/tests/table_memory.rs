@@ -40,7 +40,7 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
         let fixture = LocalCaptureFixture::snapshot(source.clone(), records).await;
         assert_eq!(
             fixture.manifest.request.selection,
-            culprit_core::facts::MssqlFact::table_memory_selection(target.clone())
+            culprit_core::facts::mssql::table_memory_selection(target.clone())
         );
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),

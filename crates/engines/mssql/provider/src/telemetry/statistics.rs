@@ -20,7 +20,7 @@ impl SnapshotRecipe for Statistics {
         matches!(record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlStatistics(statistics))), .. }) if statistics.properties_available)
     }
     fn decode(&self, row: &Rec, _: &(), _source: &CollectionDescription) -> Result<TelemetryRecord> {
-        let statistics = statistics::decode(row)?;
+        let statistics = culprit_mssql_knowledge::catalog::statistics::MssqlStatisticsSnapshot::decode(row)?;
         Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
             Self::SOURCE.name,
             statistics.key()?,

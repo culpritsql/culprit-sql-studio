@@ -1,0 +1,57 @@
+use crate::row::{NativeRow, invalid_data, optional_integer, optional_text};
+use culprit_model::{
+    GrammarProfile, Result,
+    catalog::CatalogExpression,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::CollectionStop;
+
+pub fn require_available(expression: &CatalogExpression) -> Result<()> {
+    match &expression.payload {
+        DefinitionPayload::Available { .. } => Ok(()),
+        DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized } => {
+            Err(CollectionStop::ByteLimit.error())
+        }
+        DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted } => {
+            Err(super::visibility::unavailable())
+        }
+        _ => Err(invalid_data()),
+    }
+}
+
+pub fn decode(
+    row: &NativeRow,
+    present: bool,
+    prefix: &str,
+    limit: usize,
+    grammar: &GrammarProfile,
+) -> Result<Option<CatalogExpression>> {
+    decode_using(row, present, prefix, limit, |raw, limit| CatalogExpression::sql_for_grammar(raw, grammar, limit))
+}
+pub fn decode_using(
+    row: &NativeRow,
+    present: bool,
+    prefix: &str,
+    limit: usize,
+    make: impl FnOnce(&str, usize) -> CatalogExpression,
+) -> Result<Option<CatalogExpression>> {
+    let bytes = optional_integer(row, &format!("{prefix}_bytes"))?;
+    let raw = optional_text(row, &format!("{prefix}_value"))?;
+    if !present {
+        if bytes.is_some() || raw.is_some() {
+            return Err(invalid_data());
+        }
+        return Ok(None);
+    }
+    let unavailable =
+        |reason| CatalogExpression { native_sha256: None, payload: DefinitionPayload::Unavailable { reason } };
+    let value = match (bytes, raw) {
+        (Some(bytes), None) if bytes > limit as i64 => unavailable(PayloadUnavailable::Oversized),
+        (Some(bytes), Some(raw)) if bytes <= limit as i64 && raw.encode_utf16().count() as i64 * 2 == bytes => {
+            if raw.len() > limit { unavailable(PayloadUnavailable::Oversized) } else { make(&raw, limit) }
+        }
+        (None, None) => unavailable(PayloadUnavailable::Restricted),
+        _ => return Err(invalid_data()),
+    };
+    Ok(Some(value))
+}

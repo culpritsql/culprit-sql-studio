@@ -85,7 +85,7 @@ pub(crate) fn decode_in(
         columns: columns.native,
         columnstore: None,
         configuration: None,
-        filter: crate::catalog_expression::decode(
+        filter: culprit_mssql_knowledge::catalog::expression::decode(
             row,
             boolean(row, "has_filter")?,
             "filter",
@@ -161,15 +161,13 @@ impl NativeIndex {
             return Err(invalid_data());
         }
         if let Some(filter) = &self.snapshot.filter {
-            crate::catalog_expression::require_available(filter)?;
+            culprit_mssql_knowledge::catalog::expression::require_available(filter)?;
         }
-        self.snapshot
-            .into_index_stat(MssqlIndexPresentation {
-                filter: self.raw_filter,
-                filter_facts: None,
-                last_read: self.display_last_read,
-            })
-            .ok_or_else(invalid_data)
+        IndexStat::from_mssql_catalog(
+            self.snapshot,
+            MssqlIndexPresentation { filter: self.raw_filter, filter_facts: None, last_read: self.display_last_read },
+        )
+        .ok_or_else(invalid_data)
     }
 }
 
