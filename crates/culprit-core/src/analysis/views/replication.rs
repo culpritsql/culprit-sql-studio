@@ -74,7 +74,7 @@ pub fn explain_bounded(
         limitations.push(t!("view.replication.limit.presentation"));
     }
     Ok(ReplicationReport {
-        context: snapshot.context.clone(),
+        context: snapshot.context.clone().into_observation(),
         sources,
         read_complete,
         native_rows: snapshot.sources.iter().map(|source| source.records).sum(),

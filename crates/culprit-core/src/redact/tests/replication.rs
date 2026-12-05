@@ -51,8 +51,7 @@ fn carrier(context: ObservationReadContext, observations: Vec<ReplicationObserva
         *counts.entry(row.source.clone()).or_default() += 1;
     }
     ReplicationSnapshot {
-        mssql_scope: None,
-        context,
+        context: context.into(),
         sources: counts
             .into_iter()
             .map(|(source, count)| StateSourceCoverage::observed(source, count, false))
@@ -555,8 +554,7 @@ fn an_unavailable_native_source_cannot_gain_a_member_generation_or_positive_poin
     native.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
     native.database_writable = None;
     let read = ReplicationSnapshot {
-        mssql_scope: None,
-        context,
+        context: context.into(),
         sources: vec![StateSourceCoverage::unavailable(
             "availability-replicas".into(),
             ErrorCode::PermissionDenied,
@@ -633,13 +631,16 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
             },
         ],
     );
-    read.mssql_scope = Some(Box::new(MssqlReplicationScope { database_id: 7, replica_id: local.into() }));
+    read.context = ReplicationReadContext::Hyperscale {
+        context: Box::new(read.context.native().unwrap().clone()),
+        scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: local.into() }),
+    };
     assert!(read.is_valid());
     let original = snapshot(crate::engine_ids::MSSQL, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let redacted = shared_read(&shared);
     assert!(redacted.is_valid());
-    assert!(redacted.mssql_scope.is_none());
+    assert!(redacted.context.topology_scope().is_none());
     assert_eq!(redacted.observations.len(), 1);
     assert!(matches!(
         redacted.observations[0].fact,
@@ -682,13 +683,16 @@ fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_t
             ))),
         }],
     );
-    read.mssql_scope = Some(Box::new(MssqlReplicationScope { database_id: 7, replica_id: replica_id.into() }));
+    read.context = ReplicationReadContext::Hyperscale {
+        context: Box::new(read.context.native().unwrap().clone()),
+        scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: replica_id.into() }),
+    };
     assert!(read.is_valid());
     let original = snapshot(crate::engine_ids::MSSQL, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let read = shared_read(&shared);
     assert!(read.is_valid());
-    assert!(read.mssql_scope.is_none());
+    assert!(read.context.topology_scope().is_none());
     assert!(read.observations.is_empty());
     assert_eq!(read.sources[0].state, crate::SourceState::Unavailable);
     assert_eq!(read.sources[0].records, 0);

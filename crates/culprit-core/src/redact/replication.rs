@@ -8,7 +8,7 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
         return Err(CollectionStop::InvalidPage.error());
     }
     // The private original selected DB/member proof is indivisible; sharing cannot recreate it from labels.
-    read.mssql_scope = None;
+    let mut observation = read.context.into_observation();
     read.observations.retain(|row| match &row.fact {
         ReplicationFact::Engine(fact) => !fact.is_withheld_replication_fact(),
         ReplicationFact::Native(_) => true,
@@ -18,9 +18,10 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
             *source = StateSourceCoverage::unavailable(source.source.clone(), crate::ErrorCode::Unsupported, None);
         }
     }
-    if let ObservationReadContext::Native { context } = &mut read.context {
+    if let ObservationReadContext::Native { context } = &mut observation {
         redact_read_context(context);
     }
+    read.context = observation.into();
     for row in &mut read.observations {
         match &mut row.fact {
             ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing()?,

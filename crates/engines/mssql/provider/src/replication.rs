@@ -277,7 +277,7 @@ async fn collect_from<R: NativeRead>(reader: &mut R, edition: i64, grant_hint: &
     let completed = result.and_then(|read| {
         let context = ObservationReadContext::collector(from, until)?;
         let (observations, sources) = read.into_scan_observations();
-        let raw = ReplicationSnapshot { mssql_scope: None, context, sources, observations };
+        let raw = ReplicationSnapshot { context: context.into(), sources, observations };
         if !raw.is_valid() {
             return Err(invalid_data());
         }

@@ -30,12 +30,12 @@ fn point(source: &str) -> ReplicationObservation {
 
 fn snapshot() -> ReplicationSnapshot {
     ReplicationSnapshot {
-        mssql_scope: None,
         context: ObservationReadContext::collector(
             SystemTime::UNIX_EPOCH,
             SystemTime::UNIX_EPOCH + Duration::from_secs(1),
         )
-        .unwrap(),
+        .unwrap()
+        .into(),
         sources: vec![StateSourceCoverage::observed("pg_replication_slots".into(), 1, false)],
         observations: vec![point("pg_replication_slots")],
     }

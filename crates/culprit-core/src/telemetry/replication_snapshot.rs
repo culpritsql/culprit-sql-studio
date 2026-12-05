@@ -4,14 +4,63 @@ use std::collections::BTreeMap;
 
 pub const MAX_REPLICATION_OBSERVATIONS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;
 
+/// A held SQL Server topology reader binds its database and replica to the native acquisition clock.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(export)]
+pub enum ReplicationReadContext {
+    Observation { context: ObservationReadContext },
+    Hyperscale { context: Box<NativeReadContext>, scope: Box<MssqlReplicationScope> },
+}
+
+impl From<ObservationReadContext> for ReplicationReadContext {
+    fn from(context: ObservationReadContext) -> Self {
+        Self::Observation { context }
+    }
+}
+
+impl ReplicationReadContext {
+    pub fn native(&self) -> Option<&NativeReadContext> {
+        match self {
+            Self::Observation { context } => context.native(),
+            Self::Hyperscale { context, .. } => Some(context),
+        }
+    }
+
+    pub fn bounds(&self) -> (&str, &str) {
+        match self {
+            Self::Observation { context } => context.bounds(),
+            Self::Hyperscale { context, .. } => (&context.observed_from, &context.observed_until),
+        }
+    }
+
+    pub fn into_observation(self) -> ObservationReadContext {
+        match self {
+            Self::Observation { context } => context,
+            Self::Hyperscale { context, .. } => ObservationReadContext::Native { context },
+        }
+    }
+
+    pub fn topology_scope(&self) -> Option<&MssqlReplicationScope> {
+        match self {
+            Self::Observation { .. } => None,
+            Self::Hyperscale { scope, .. } => Some(scope),
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Observation { context } => context.is_valid(),
+            Self::Hyperscale { context, scope } => scope.is_valid_for(context),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct ReplicationSnapshot {
-    pub context: ObservationReadContext,
-    /// Native selected-MSSQL header authority; absent for scans/other providers and never reconstructed from rows.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub mssql_scope: Option<Box<MssqlReplicationScope>>,
+    pub context: ReplicationReadContext,
     pub sources: Vec<StateSourceCoverage>,
     pub observations: Vec<ReplicationObservation>,
 }
@@ -22,12 +71,12 @@ impl ReplicationSnapshot {
         if native.dataset != SnapshotDataset::Replication || !source.partition_is_consistent() {
             return Err(crate::locate_error!(invalid()));
         }
-        let snapshot = Self {
-            context: ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) },
-            mssql_scope: mssql_replication_scope(source)?.cloned().map(Box::new),
-            sources: native.sources.clone(),
-            observations,
+        let context = Box::new(source.snapshot_read_context()?);
+        let context = match mssql_replication_scope(source)? {
+            Some(scope) => ReplicationReadContext::Hyperscale { context, scope: Box::new(scope.clone()) },
+            None => ObservationReadContext::Native { context }.into(),
         };
+        let snapshot = Self { context, sources: native.sources.clone(), observations };
         snapshot.is_valid_read(false).then_some(snapshot).ok_or_else(|| crate::locate_error!(invalid()))
     }
 
@@ -44,13 +93,6 @@ impl ReplicationSnapshot {
         {
             return false;
         }
-        if self
-            .mssql_scope
-            .as_deref()
-            .is_some_and(|scope| self.context.native().is_none_or(|context| !scope.is_valid_for(context)))
-        {
-            return false;
-        }
         let mut sources = BTreeMap::new();
         let mut declared = 0u64;
         for source in &self.sources {
@@ -61,7 +103,7 @@ impl ReplicationSnapshot {
                 return false;
             }
             if matches!(source.source.as_str(), MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE)
-                && (source.complete_scope || (source.records > 0 && self.mssql_scope.is_none()))
+                && (source.complete_scope || (source.records > 0 && self.context.topology_scope().is_none()))
             {
                 return false;
             }
@@ -81,7 +123,7 @@ impl ReplicationSnapshot {
             }
             if !replication::mssql_fact_fits_snapshot_read(
                 &row.fact,
-                self.mssql_scope.as_deref(),
+                self.context.topology_scope(),
                 self.context.native(),
             ) {
                 return false;

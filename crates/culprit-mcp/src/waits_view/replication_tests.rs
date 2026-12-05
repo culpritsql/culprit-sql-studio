@@ -40,12 +40,12 @@ fn data(rows: Vec<ReplicationObservation>) -> Box<Report> {
     let mut data: Box<Report> =
         serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.report.json")).unwrap();
     data.snapshot.pressure.as_mut().unwrap().native.replication = Some(Box::new(ReplicationSnapshot {
-        mssql_scope: None,
         context: ObservationReadContext::collector(
             SystemTime::UNIX_EPOCH,
             SystemTime::UNIX_EPOCH + Duration::from_secs(1),
         )
-        .unwrap(),
+        .unwrap()
+        .into(),
         sources: vec![StateSourceCoverage::observed(SOURCE.into(), rows.len() as u32, false)],
         observations: rows,
     }));
@@ -135,7 +135,8 @@ fn native_read_bounds_do_not_serialize_private_database_routes_or_invent_qualifi
             observed_until: "2026-11-16T10:00:01Z".into(),
             database_writable: None,
         }),
-    };
+    }
+    .into();
     let value = render_fixture_report(&data).unwrap();
     let evidence = &value["replication_evidence"];
     assert_eq!(evidence["read_context"]["native"], true);

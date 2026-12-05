@@ -116,7 +116,7 @@ fn topology_preserves_remote_database_ids_nullable_edges_unknown_codes_and_origi
         let read = ReplicationSnapshot::from_source(&original, vec![row.clone()]).unwrap();
         assert!(read.is_valid());
         assert!(!read.sources[0].complete_scope);
-        assert_eq!(read.mssql_scope.as_deref(), mssql_replication_scope(&original).unwrap());
+        assert_eq!(read.context.topology_scope(), mssql_replication_scope(&original).unwrap());
         assert_eq!(serde_json::from_value::<ReplicationSnapshot>(serde_json::to_value(&read).unwrap()).unwrap(), read);
         let capture = CaptureIdentity { observation_id: "original-capture".into(), revision: None };
         assert_eq!(
@@ -256,7 +256,7 @@ fn partial_missing_and_unavailable_topology_keep_original_counts_without_empty_h
         let input = ReplicationSnapshot::from_source(&original, vec![]).unwrap();
         assert!(input.is_valid());
         assert_eq!(input.sources[0].state, state);
-        assert!(input.mssql_scope.is_some());
+        assert!(input.context.topology_scope().is_some());
         assert!(input.observations.is_empty());
     }
 }
@@ -277,6 +277,6 @@ fn nullable_topology_fields_are_required_and_never_repaired_to_known_absence() {
     }
     let read = ReplicationSnapshot::from_source(&source(), vec![row(point())]).unwrap();
     let mut value = serde_json::to_value(read).unwrap();
-    value.as_object_mut().unwrap().remove("mssql_scope");
+    assert!(value["context"].as_object_mut().unwrap().remove("scope").is_some());
     assert!(serde_json::from_value::<ReplicationSnapshot>(value).is_err());
 }

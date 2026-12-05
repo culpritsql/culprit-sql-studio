@@ -34,12 +34,12 @@ fn slot(name: &str, status: &str) -> ReplicationObservation {
 
 fn snapshot(rows: Vec<ReplicationObservation>) -> ReplicationSnapshot {
     ReplicationSnapshot {
-        mssql_scope: None,
         context: ObservationReadContext::collector(
             SystemTime::UNIX_EPOCH,
             SystemTime::UNIX_EPOCH + Duration::from_secs(1),
         )
-        .unwrap(),
+        .unwrap()
+        .into(),
         sources: vec![StateSourceCoverage::observed("pg_replication_slots".into(), rows.len() as u32, false)],
         observations: rows,
     }

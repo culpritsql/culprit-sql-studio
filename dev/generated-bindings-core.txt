@@ -276,7 +276,7 @@ ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.
 ReplicationGauge.ts ReplicationIncident.ts ReplicationMemberCondition.ts ReplicationMemberCounters.ts
 ReplicationMemberIdentity.ts ReplicationMemberInterval.ts ReplicationMemberReading.ts ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
-ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestGrantAssociation.ts RequestMemoryMembership.ts
+ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestGrantAssociation.ts RequestMemoryMembership.ts
 RequestMemorySnapshot.ts RequestResourceCounters.ts ResourceDiscoveryRequest.ts ResourceLimitBasis.ts
 ResourceMeasurement.ts ResourceMetricSample.ts ResourceSample.ts ResourceStatistic.ts ResourceUnit.ts
 ResultSet.ts RetainedActualPlan.ts RetainedActualPlanRequest.ts RetainedFailureExplanation.ts
