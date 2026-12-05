@@ -37,10 +37,6 @@ pub(crate) fn valid_local_time(at: &str) -> bool {
     at.len() <= 64 && chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
 }
 
-pub(crate) fn unsigned_decimal(value: &str) -> bool {
-    culprit_model::Counter::parse(value).is_ok()
-}
-
 pub(crate) use culprit_protocol::scoped_id;
 
 /// Destination keys are derived in the telemetry owner.

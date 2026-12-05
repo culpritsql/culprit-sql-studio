@@ -1,11 +1,13 @@
 use super::*;
 use crate::{
     resources::test_support::{FakeRead as BufferedRead, replace},
-    value::Val,
+    value::{Rec, Val},
 };
 
 use crate::read::{ReadBatch, ReadResult};
+use culprit_core::ErrorCode;
 use culprit_core::telemetry::SourceShutdown;
+use culprit_mssql_knowledge::row::text;
 use std::collections::VecDeque;
 pub(crate) struct StreamRead {
     pub buffered: BufferedRead,

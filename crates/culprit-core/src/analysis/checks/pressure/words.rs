@@ -4,6 +4,7 @@
 use super::*;
 use crate::analysis::waits::snapshot_with;
 use crate::{Check, OpenTransaction, ResourceSample, Setting, Signal, WaitStat};
+use crate::{CleanupHolder, TransactionActivity};
 use culprit_model::SignalScope;
 
 /// Every word a finding shows, a part a line, with what it concludes beside: what these tests pin.
@@ -397,6 +398,7 @@ fn session(id: &str, seconds: f64) -> OpenTransaction {
 
 #[test]
 fn held_cleanup_words() {
+    let cleanup = |snapshot: &Snapshot| said_kit(crate::analysis::checks::test_kit_run(&HeldCleanupCheck, snapshot));
     let gb = 1024.0 * 1024.0 * 1024.0;
     let slot = |catalog_only: bool, activity: TransactionActivity| OpenTransaction {
         session: "standby_1".into(),
@@ -431,128 +433,89 @@ fn held_cleanup_words() {
         vec![
             (
                 "mssql-version-store",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(
-                        crate::engine_ids::MSSQL,
-                        OpenTransaction { held_bytes: Some(3.0 * gb), ..session("92", 3.0 * 3600.0) },
-                    ),
-                ),
+                cleanup(&holding(
+                    crate::engine_ids::MSSQL,
+                    OpenTransaction { held_bytes: Some(3.0 * gb), ..session("92", 3.0 * 3600.0) },
+                )),
             ),
             (
                 "mssql-big",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(
-                        crate::engine_ids::MSSQL,
-                        OpenTransaction { held_bytes: Some(1.5 * gb), ..session("93", 600.0) },
-                    ),
-                ),
+                cleanup(&holding(
+                    crate::engine_ids::MSSQL,
+                    OpenTransaction { held_bytes: Some(1.5 * gb), ..session("93", 600.0) },
+                )),
             ),
             (
                 "mssql-wrote",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(
-                        crate::engine_ids::MSSQL,
-                        OpenTransaction {
-                            wrote: Some(true),
-                            activity: TransactionActivity::Running,
-                            ..session("71", 3600.0)
-                        },
-                    ),
-                ),
+                cleanup(&holding(
+                    crate::engine_ids::MSSQL,
+                    OpenTransaction {
+                        wrote: Some(true),
+                        activity: TransactionActivity::Running,
+                        ..session("71", 3600.0)
+                    },
+                )),
             ),
             (
                 "mssql-snapshot-writer",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(
-                        crate::engine_ids::MSSQL,
-                        OpenTransaction {
-                            wrote: Some(true),
-                            activity: TransactionActivity::Snapshot,
-                            ..session("72", 3600.0)
-                        },
-                    ),
-                ),
+                cleanup(&holding(
+                    crate::engine_ids::MSSQL,
+                    OpenTransaction {
+                        wrote: Some(true),
+                        activity: TransactionActivity::Snapshot,
+                        ..session("72", 3600.0)
+                    },
+                )),
             ),
             (
                 "mssql-open",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(
-                        crate::engine_ids::MSSQL,
-                        OpenTransaction { program: None, state: Some("sleeping".into()), ..session("73", 2400.0) },
-                    ),
-                ),
+                cleanup(&holding(
+                    crate::engine_ids::MSSQL,
+                    OpenTransaction { program: None, state: Some("sleeping".into()), ..session("73", 2400.0) },
+                )),
             ),
-            (
-                "pg-slot",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(crate::engine_ids::POSTGRES, slot(false, TransactionActivity::SlotInactive)),
-                ),
-            ),
+            ("pg-slot", cleanup(&holding(crate::engine_ids::POSTGRES, slot(false, TransactionActivity::SlotInactive)))),
             (
                 "pg-active-slot",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(crate::engine_ids::POSTGRES, slot(false, TransactionActivity::SlotActive)),
-                ),
+                cleanup(&holding(crate::engine_ids::POSTGRES, slot(false, TransactionActivity::SlotActive))),
             ),
             (
                 "pg-catalog-slot",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(crate::engine_ids::POSTGRES, slot(true, TransactionActivity::SlotActive)),
-                ),
+                cleanup(&holding(crate::engine_ids::POSTGRES, slot(true, TransactionActivity::SlotActive))),
             ),
             (
                 "pg-prepared",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(crate::engine_ids::POSTGRES, prepared(Some("tm-coordinator"), Some(40_000.0))),
-                ),
+                cleanup(&holding(crate::engine_ids::POSTGRES, prepared(Some("tm-coordinator"), Some(40_000.0)))),
             ),
-            ("pg-prepared-bare", said(&HeldCleanupCheck, &holding(crate::engine_ids::POSTGRES, prepared(None, None)))),
+            ("pg-prepared-bare", cleanup(&holding(crate::engine_ids::POSTGRES, prepared(None, None)))),
             (
                 "pg-idle",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(
-                        crate::engine_ids::POSTGRES,
-                        OpenTransaction { xid_age: Some(25_000.0), ..session("4242", 5.0 * 3600.0) },
-                    ),
-                ),
+                cleanup(&holding(
+                    crate::engine_ids::POSTGRES,
+                    OpenTransaction { xid_age: Some(25_000.0), ..session("4242", 5.0 * 3600.0) },
+                )),
             ),
             (
                 "pg-active",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(
-                        crate::engine_ids::POSTGRES,
-                        OpenTransaction {
-                            program: None,
-                            activity: TransactionActivity::Reported,
-                            state: Some("active".into()),
-                            ..session("4243", 2400.0)
-                        },
-                    ),
-                ),
+                cleanup(&holding(
+                    crate::engine_ids::POSTGRES,
+                    OpenTransaction {
+                        program: None,
+                        activity: TransactionActivity::Reported,
+                        state: Some("active".into()),
+                        ..session("4243", 2400.0)
+                    },
+                )),
             ),
-            ("mysql-history", said(&HeldCleanupCheck, &history)),
+            ("mysql-history", cleanup(&history)),
             (
                 "mysql",
-                said(
-                    &HeldCleanupCheck,
-                    &holding(
-                        crate::engine_ids::MYSQL,
-                        OpenTransaction { program: None, database: Some("shop".into()), ..session("105", 2400.0) },
-                    ),
-                ),
+                cleanup(&holding(
+                    crate::engine_ids::MYSQL,
+                    OpenTransaction { program: None, database: Some("shop".into()), ..session("105", 2400.0) },
+                )),
             ),
-            ("sqlite", said(&HeldCleanupCheck, &sqlite)),
+            ("sqlite", cleanup(&sqlite)),
         ],
         HELD_CLEANUP,
     );

@@ -32,10 +32,6 @@ pub trait ReadSession: SettledSession {
     ) -> impl Future<Output = Result<ReadRows<Self::Row>>> + Send + 'a;
 }
 
-pub(crate) fn bounded_rows(limit: u32) -> u32 {
-    limit.min(culprit_model::limits::MAX_CAPTURE_ROWS)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

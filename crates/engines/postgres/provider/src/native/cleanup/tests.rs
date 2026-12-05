@@ -1,4 +1,5 @@
-use crate::read::{NativeRead, QueryRead, Row};
+use crate::read::{NativeRead, QueryRead};
+use crate::rows::Row;
 use culprit_core::ErrorCode;
 use culprit_core::engine_ids;
 use culprit_core::{MeasurementScope, Result, TransactionActivity, telemetry::*};
@@ -53,7 +54,7 @@ impl NativeRead for Reader {
     }
 }
 
-async fn bounded(reader: &mut Reader, kind: Kind, version: u32, limit: usize) -> Result<Reading> {
+async fn bounded(reader: &mut impl QueryRead, kind: Kind, version: u32, limit: usize) -> Result<Reading> {
     acquire(kind, version, limit, |sql, cap| async move { reader.query(&sql, cap).await }).await
 }
 
@@ -224,7 +225,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     let pid =
         crate::rows::query_one(&holder, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
     let mut reader = crate::read::ReadSession::new(provider.connector.clone(), CollectionBudget::default());
-    let result = read(&mut reader, Kind::Session, 180_000, MAX_RETENTION_HOLDERS).await;
+    let result = bounded(&mut reader, Kind::Session, 180_000, MAX_RETENTION_HOLDERS).await;
     let shutdown = reader.close().await;
     let scan = provider
         .acquire("retention-fixture", &SnapshotOptions { plans: 0, ..Default::default() })

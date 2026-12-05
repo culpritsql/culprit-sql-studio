@@ -1,4 +1,5 @@
-use crate::read::{QueryRead, Row};
+use crate::read::QueryRead;
+use crate::rows::Row;
 use culprit_core::Result;
 use culprit_postgres_knowledge::retention::{CleanupHorizon, RetentionCoverage, read as cleanup};
 

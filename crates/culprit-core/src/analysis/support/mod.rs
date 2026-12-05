@@ -65,26 +65,6 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
     )
 }
 
-pub(crate) fn declared_finding(
-    declaration: &culprit_check_kit::CheckDecl,
-    key: &str,
-    category: Category,
-    subject: Subject,
-) -> Finding {
-    finding_with_facts(
-        &declaration.id,
-        key,
-        category,
-        subject,
-        culprit_model::finding::FindingFacts {
-            refine_role: declaration.refine_role,
-            signal_slot: declaration.dashboard_slot,
-            explains_elapsed_time: declaration.explains_elapsed_time,
-            ..Default::default()
-        },
-    )
-}
-
 pub(crate) fn finding_with_facts(
     check: &crate::CheckId,
     key: &str,

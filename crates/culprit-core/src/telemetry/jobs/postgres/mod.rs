@@ -2,7 +2,16 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use culprit_postgres_knowledge::timescale::jobs::evidence::*;
+pub use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_LABEL_BYTES, MAX_TIMESCALE_JOB_OBSERVATIONS,
+    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_HISTORY_HOURS, TIMESCALE_JOB_RUNS_SOURCE,
+    TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleInvalidation, TimescaleJobLastRun, TimescaleJobPoint,
+    TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility,
+    TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics, TimescaleJobTimestamp,
+    TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
+    TimescaleMaterialization, TimescaleMaterializationObjective, TimescaleRelationLabel, TimescaleReportedJobProcedure,
+    TimescaleReportedJobState,
+};
 mod freshness;
 pub use freshness::timescale_freshness_point;
 

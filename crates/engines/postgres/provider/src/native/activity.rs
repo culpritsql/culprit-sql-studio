@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_core::telemetry::family_activity as shared;
 pub use culprit_postgres_knowledge::family::activity::{
-    generation_timestamp, metadata_query, optional_counter, query_for_version, target_query,
+    generation_timestamp, optional_counter, query_for_version, target_query,
 };
 pub(crate) use shared::selector;
 pub(crate) type ActivityFrame = shared::ActivityFrame<Row>;

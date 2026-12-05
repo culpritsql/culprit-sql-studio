@@ -1,9 +1,7 @@
 //! Compose native facts at the report boundary; checks borrow only evidence from the selected scan.
 
-use culprit_check_kit::{CheckDecl, Decision, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict, Words};
-use culprit_model::{
-    EngineRefusal, Metric, MetricKey, Result, SectionProvenance, Unit, parse_utc_instant, workload::Workload,
-};
+use culprit_check_kit::{MetricEvidence, MetricValue, Scan};
+use culprit_model::{EngineRefusal, MetricKey, Result, SectionProvenance, Unit, parse_utc_instant, workload::Workload};
 
 pub(crate) struct ScanEvidence<T> {
     origin: SectionProvenance,
@@ -55,69 +53,6 @@ pub(crate) fn text(key: &str, value: String) -> MetricEvidence {
 }
 
 pub(crate) use culprit_check_kit::evidence::assesses_all_queries as assesses_all;
-
-/// Adapt shared decisions while the existing pipeline still publishes Core findings.
-pub(crate) fn legacy<C>(
-    decl: &CheckDecl,
-    mut decision: Decision<C>,
-    verdict: Verdict,
-    mut words: Words,
-) -> crate::Finding {
-    words.apply_evidence(&mut decision.evidence).expect("one wording per evidence row");
-    if let Some(name) = words.subject_name {
-        decision.subject.name = name;
-    }
-    let mut result =
-        crate::analysis::support::finding(decl.id.as_str(), &decision.subject_key, verdict.category, decision.subject);
-    let mut facts = decision.facts;
-    facts.refine_role = decl.refine_role.or(facts.refine_role).or(result.facts.refine_role);
-    facts.signal_slot = decl.dashboard_slot.or(facts.signal_slot).or(result.facts.signal_slot);
-    facts.explains_elapsed_time =
-        decl.explains_elapsed_time.or(facts.explains_elapsed_time).or(result.facts.explains_elapsed_time);
-    result.facts.base = facts;
-    result.severity = verdict.severity;
-    result.confidence = verdict.confidence;
-    result.actionability = verdict.actionability;
-    let impact = decision.evidence.impact;
-    result.impact.score = match impact.score {
-        ScoreBasis::Severity => crate::analysis::support::base_score(verdict.severity),
-        ScoreBasis::DatabaseTimeShare(share) => crate::analysis::support::score_for_share(share),
-        ScoreBasis::Explicit(score) => score,
-    };
-    result.impact.db_time_share = impact.db_time_share;
-    result.impact.time_ms_per_day = impact.time_ms_per_day;
-    if words.impact_label_key.is_empty() {
-        result.impact.set_label(words.impact_label);
-    } else {
-        result.impact.set_keyed_label(&words.impact_label_key, words.impact_label);
-    }
-    result.title = words.title;
-    result.summary = words.summary;
-    result.metrics = decision
-        .evidence
-        .metrics
-        .into_iter()
-        .zip(words.metric_labels)
-        .map(|(metric, label)| {
-            let mut result = match metric.value {
-                MetricValue::Number { value, unit } => Metric::new(label, value, unit),
-                MetricValue::Text(text) => Metric::text(label, text),
-            };
-            if let Some(key) = metric.key {
-                result = result.keyed(key.as_str());
-            }
-            result
-        })
-        .collect();
-    result.queries = decision.evidence.queries;
-    result.verification_basis = decision.evidence.verification_basis;
-    result.last_seen = decision.evidence.last_seen.map(|time| time.as_str().to_owned());
-    result.inactive = decision.evidence.inactive;
-    result.fix = words.fix;
-    result.verify = words.verify;
-    result.caveats = words.caveats;
-    result
-}
 
 /// The same application population as the old check iterator, using the admitted grammar.
 pub(crate) fn app_queries(

@@ -1,6 +1,6 @@
 //! Project an admitted scan for publication without rerunning its checks.
 
-use culprit_core::{Finding, Report, ResolvedReport, Result};
+use culprit_core::{Report, ResolvedReport, Result};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_workspace::presentation::findings::{self, FixSql};
 

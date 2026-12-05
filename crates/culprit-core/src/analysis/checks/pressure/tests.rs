@@ -1,5 +1,6 @@
 use super::*;
 use crate::analysis::waits::snapshot_with;
+use crate::{CleanupHolder, TransactionActivity};
 use crate::{OpenTransaction, ResourceSample, Signal, SignalUnit, WaitStat};
 use culprit_model::SignalScope;
 use culprit_model::finding::Actionability;

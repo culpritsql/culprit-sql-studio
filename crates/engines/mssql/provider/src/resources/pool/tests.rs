@@ -70,8 +70,8 @@ fn pool_fields_preserve_unknown_values_shared_scope_and_native_aggregation_limit
         native: NativeIdentity::new("fixture-pool"),
     };
     let target = CollectionTarget::Shared(pool);
-    assert!(metric("cpu").describes_subject(&target));
-    assert!(!metric("instance_memory").describes_subject(&target));
+    assert!(metric("cpu").describes_subject(target.measurement_scope()));
+    assert!(!metric("instance_memory").describes_subject(target.measurement_scope()));
     let dtu = sample::decode(&row("2020-01-01T06:00:15Z"), Pricing::Dtu).unwrap();
     assert_eq!(dtu.metrics.iter().find(|metric| metric.key == "edtu").unwrap().value, Some(0.0));
     for value in [Val::Float(-1.0), Val::Float(f64::INFINITY), Val::Text("unknown".into())] {

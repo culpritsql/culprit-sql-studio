@@ -47,7 +47,7 @@ async fn genuine_copy_stdin_retains_exact_original_native_scope_request_and_prog
             };
             assert_eq!(work.actor, original.focus.original.key);
             assert_eq!(work.statement_identity, original.focus.statement_identity);
-            assert!(work.fits_source_scope(source));
+            assert!(culprit_core::telemetry::postgres_copy_fits_source(work, source));
             let progress = &work.progress;
             assert_eq!(progress.command, PostgresCopyCommand::From);
             assert_eq!(progress.io_type, PostgresCopyIo::Pipe);
