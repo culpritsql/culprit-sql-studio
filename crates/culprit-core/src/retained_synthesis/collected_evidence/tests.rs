@@ -84,13 +84,13 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
     let settings = settings::analyze_settings_original_impl(
         &postgres.verified_original().unwrap(),
         &pipeline,
-        RetainedAccess::resolve(Some(&postgres_roster), crate::engine_ids::POSTGRES).unwrap(),
+        RetainedAccess::resolve(&postgres_roster, crate::engine_ids::POSTGRES).unwrap(),
     )
     .unwrap();
     let settings_full = settings::analyze_settings_original_impl(
         &postgres.verified_original().unwrap(),
         &pipeline,
-        RetainedAccess::resolve(Some(&full_roster), crate::engine_ids::POSTGRES).unwrap(),
+        RetainedAccess::resolve(&full_roster, crate::engine_ids::POSTGRES).unwrap(),
     )
     .unwrap();
 
@@ -693,7 +693,7 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin();
     let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
-    let scope = RetainedAccess::resolve(Some(&roster), owner.id()).unwrap();
+    let scope = RetainedAccess::resolve(&roster, owner.id()).unwrap();
     let query_catalogs = catalogs::CatalogContext::from_originals_with(&original, &[&same], scope).unwrap();
     let mut observed = false;
     analyze_original_for_findings(&original, primary.range_id(), &pipeline, &query_catalogs, &roster, &mut |report| {
@@ -1518,7 +1518,7 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
         snapshot_source(original.source().target.clone(), "different-source", SnapshotDataset::Operational, 0);
     let unrelated = capture_selected(different, vec![], 501, at, &[EvidenceFamily::OperationalSamples]).await;
     let unrelated = unrelated.verified_original().unwrap();
-    let access = RetainedAccess::resolve(Some(&full), owner.id()).unwrap();
+    let access = RetainedAccess::resolve(&full, owner.id()).unwrap();
     let other_catalog = catalogs::CatalogContext::from_originals_with(&unrelated, &[&unrelated], access).unwrap();
     assert!(
         operational::analyze_operational_original_registered(

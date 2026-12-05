@@ -193,7 +193,7 @@ pub(crate) fn settings_snapshot_with(
         origin: crate::AnalysisOrigin::RetainedInput,
         catalogs: &catalogs,
     };
-    let engine = RetainedAccess::resolve(Some(roster), database.engine.clone())?;
+    let engine = RetainedAccess::resolve(roster, database.engine.clone())?;
     let mut snapshot = snapshot(original, database, None, false, &policy, engine)?;
     snapshot.taken_at = taken_at.into();
     snapshot.settings = settings;
@@ -211,7 +211,7 @@ fn analyze_original_with_limit(
     let selected = populations::PopulationIndex::new(capture, population)?;
     let definitions = validation::Definitions::new(capture)?;
     policy.catalogs.require_primary(capture)?;
-    let engine = RetainedAccess::resolve(Some(roster), capture.source().target.engine())?;
+    let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let mut results = Vec::new();
     let mut retained = 0usize;
     for population in selected.selected() {

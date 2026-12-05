@@ -12,14 +12,10 @@ use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn cached_plans(capture: &EvidenceCapture) -> Result<CollectedCachedPlanAnalysis> {
-    cached_plans_impl(capture, Some(&culprit_portable_roster::builtin_roster()))
+    cached_plans_in(capture, &culprit_portable_roster::builtin_roster())
 }
 
 pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedCachedPlanAnalysis> {
-    cached_plans_impl(capture, Some(roster))
-}
-
-fn cached_plans_impl(capture: &EvidenceCapture, roster: Option<&Roster>) -> Result<CollectedCachedPlanAnalysis> {
     let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &capture.source().observation
     else {
         return Err(DeliveryProblem::UnsupportedSchema.error());
@@ -80,7 +76,7 @@ pub fn explain_cached_plan_original(
     dataset: SnapshotDataset,
     definition: &ObjectDefinitionRecord,
 ) -> Result<CachedPlanEntry> {
-    explain_cached_plan_original_impl(source, dataset, definition, Some(&culprit_portable_roster::builtin_roster()))
+    explain_cached_plan_original_in(source, dataset, definition, &culprit_portable_roster::builtin_roster())
 }
 
 pub fn explain_cached_plan_original_in(
@@ -88,15 +84,6 @@ pub fn explain_cached_plan_original_in(
     dataset: SnapshotDataset,
     definition: &ObjectDefinitionRecord,
     roster: &Roster,
-) -> Result<CachedPlanEntry> {
-    explain_cached_plan_original_impl(source, dataset, definition, Some(roster))
-}
-
-fn explain_cached_plan_original_impl(
-    source: &CollectionDescription,
-    dataset: SnapshotDataset,
-    definition: &ObjectDefinitionRecord,
-    roster: Option<&Roster>,
 ) -> Result<CachedPlanEntry> {
     validate_definition(source, dataset, definition)?;
     let engine = RetainedAccess::resolve(roster, source.target.engine())?;

@@ -19,7 +19,7 @@ pub fn analyze_settings_original(
     analyze_settings_original_impl(
         original,
         pipeline,
-        RetainedAccess::resolve(Some(&fixture_roster), original.source().target.engine())?,
+        RetainedAccess::resolve(&fixture_roster, original.source().target.engine())?,
     )
 }
 

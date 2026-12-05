@@ -12,7 +12,7 @@ use culprit_model::locate_error;
 fn temporary(
     originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &TemporaryResourceAnswer,
-    roster: Option<&Roster>,
+    roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
     if !answer.is_valid() {
@@ -27,10 +27,7 @@ fn temporary(
     {
         return Err(locate_error!(invalid()));
     }
-    let report = task_space_report(
-        original,
-        roster.ok_or(EngineRefusal::InvalidSource)?.require(&original.source().target.engine())?,
-    )?;
+    let report = task_space_report(original, roster.require(&original.source().target.engine())?)?;
     for reference in &answer.checked_task_contexts {
         let Some((selected, position)) = resolve(originals, reference)? else { continue };
         if selected.original() != original.original() {
@@ -91,7 +88,7 @@ impl MssqlAnswer {
     pub(super) fn append_retained(
         &self,
         originals: &[&dyn OriginalProjection<NativeProjection>],
-        roster: Option<&Roster>,
+        roster: &Roster,
         followup: &mut Explanation,
     ) -> Result<()> {
         match self {

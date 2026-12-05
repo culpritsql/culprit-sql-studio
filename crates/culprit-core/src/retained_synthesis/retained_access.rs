@@ -3,9 +3,7 @@ use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
 use crate::retained_synthesis::retained_plan::RetainedPlans;
 use crate::{Plan, Report, SnapshotDraft as Snapshot, synthesis_report::RetainedReportParts};
 use culprit_check_kit::Contributions;
-use culprit_model::{
-    EngineId, EngineRefusal, PlanPolicy, ResolvedEngine, Result, Roster, error_detail::DeliveryProblem,
-};
+use culprit_model::{EngineId, PlanPolicy, ResolvedEngine, Result, Roster, error_detail::DeliveryProblem};
 use culprit_plans::PlanReadStep;
 
 #[derive(Clone, Copy)]
@@ -15,8 +13,7 @@ pub(crate) struct RetainedAccess<'a> {
 }
 
 impl<'a> RetainedAccess<'a> {
-    pub(crate) fn resolve(roster: Option<&'a Roster>, id: EngineId) -> Result<Self> {
-        let roster = roster.ok_or(EngineRefusal::InvalidSource)?;
+    pub(crate) fn resolve(roster: &'a Roster, id: EngineId) -> Result<Self> {
         Ok(Self { roster, owner: roster.require(&id)? })
     }
 
@@ -24,7 +21,7 @@ impl<'a> RetainedAccess<'a> {
         if owner.id() != id {
             return Err(DeliveryProblem::Integrity.error());
         }
-        Self::resolve(Some(roster), id)
+        Self::resolve(roster, id)
     }
 
     pub(crate) fn id(self) -> EngineId {
@@ -100,7 +97,7 @@ mod tests {
         }
         let roster = culprit_portable_roster::builtin_roster();
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-        let access = RetainedAccess::resolve(Some(&roster), snapshot.server.engine.clone()).unwrap();
+        let access = RetainedAccess::resolve(&roster, snapshot.server.engine.clone()).unwrap();
         let error = access.run(&ReplaceId(culprit_core::analysis::Pipeline::builtin()), snapshot).unwrap_err();
         assert_eq!(error.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
@@ -108,7 +105,7 @@ mod tests {
     #[test]
     fn retained_reads_use_the_admitted_owner_format() {
         let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        let reader = RetainedAccess::resolve(Some(&roster), crate::engine_ids::POSTGRES).unwrap();
+        let reader = RetainedAccess::resolve(&roster, crate::engine_ids::POSTGRES).unwrap();
         let postgres = r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#;
         let mysql = r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":10}}}"#;
         let mut steps = Vec::new();

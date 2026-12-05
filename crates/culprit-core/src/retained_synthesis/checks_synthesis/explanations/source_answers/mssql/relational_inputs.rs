@@ -8,7 +8,7 @@ use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mec
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &RelationalInputAnswer,
-    roster: Option<&Roster>,
+    roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
     if !answer.is_valid() {
@@ -33,7 +33,6 @@ pub fn append(
     if native.relational_input_proof.as_ref() != input_proof.as_deref() {
         return Err(locate_error!(invalid()));
     }
-    let roster = roster.ok_or(EngineRefusal::InvalidSource)?;
     let entry = crate::retained_synthesis::collected_resources::explain_cached_plan_original_in(
         original.source(),
         SnapshotDataset::RetainedPlans,

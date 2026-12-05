@@ -106,7 +106,7 @@ pub fn analyze_originals(
     for index in selected {
         check()?;
         let original = originals[index];
-        let engine = RetainedAccess::resolve(Some(roster), original.source().target.engine())?;
+        let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
         let history = original.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
         let catalog = Arc::new(catalogs::CatalogContext::from_originals_with(original, originals, engine)?);
         let catalog_inputs = catalog
@@ -208,7 +208,7 @@ fn section(
     );
     let originals = parts.iter().map(|part| part.original).collect::<Vec<_>>();
     let catalog = parts[0].catalog.clone();
-    let engine = RetainedAccess::resolve(Some(roster), original.source().target.engine())?;
+    let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
     let (prepared, comparison) = comparison::prepare(parts, &originals, &observed, engine, check)?;
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
