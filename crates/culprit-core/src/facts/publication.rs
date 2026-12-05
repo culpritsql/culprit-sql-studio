@@ -1,4 +1,4 @@
-use super::{EngineFact, postgres::PostgresRecords};
+use super::{EngineFact, mysql::MysqlRecords, postgres::PostgresRecords};
 use crate::telemetry::{SourceObservation, publication};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;

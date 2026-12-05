@@ -1,6 +1,7 @@
 //! Native interpretation for analytical publication. The evidence reader authenticates originals before calling these projections.
 mod capture;
 mod context;
+pub(crate) use context::project_mysql_observation;
 mod decode;
 mod investigations;
 mod mssql;

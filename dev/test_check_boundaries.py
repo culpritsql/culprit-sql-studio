@@ -3185,6 +3185,15 @@ class SemanticBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "native read SQL belongs to Knowledge"):
                 BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
+            for declaration in (
+                "pub enum MysqlFact { MetadataLockContextScope }",
+                "pub struct MysqlEventsSnapshot;",
+                "pub struct MysqlStatusReading;",
+            ):
+                with self.subTest(declaration=declaration):
+                    host.write_text(declaration)
+                    with self.assertRaisesRegex(RuntimeError, "fact declaration belongs to Knowledge"):
+                        BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
             host.write_text("pub struct MetadataLockContextDescription;")
             with self.assertRaisesRegex(RuntimeError, "fact declaration belongs to Knowledge"):
                 BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))

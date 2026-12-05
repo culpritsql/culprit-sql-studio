@@ -10,6 +10,7 @@ use serde_json::Value;
 
 mod mssql;
 mod mysql;
+pub(crate) use mysql::project_mysql_observation;
 mod postgres;
 pub(crate) use postgres::project_observation as project_postgres_observation;
 

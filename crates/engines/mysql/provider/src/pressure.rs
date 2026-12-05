@@ -16,7 +16,7 @@ use crate::sources;
 
 const PICOS_PER_MS: f64 = 1e9;
 
-pub use culprit_core::engines::mysql_wait_category as category;
+pub use culprit_mysql_knowledge::activity::wait_category as category;
 
 /// Event name → (wait ms, count) from performance_schema's server-wide wait totals.
 /// Wait totals since startup. `wait/io/table/sql/handler` is left out: it times row reads inside the storage engine,

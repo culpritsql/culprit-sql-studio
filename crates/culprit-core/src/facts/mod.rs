@@ -20,6 +20,7 @@ pub(crate) use clickhouse::{
 };
 pub use mssql::MssqlFact;
 pub use mysql::MysqlFact;
+use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
 use postgres::PostgresRecords;
 pub(crate) use postgres::recorded_settings_read;
@@ -95,8 +96,7 @@ impl EngineFact {
     pub(crate) fn definition_key(&self) -> crate::Result<String> {
         match self {
             Self::Mssql(fact) => fact.definition_key(),
-            Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(fact) => fact.definition_key(),
+            Self::Mysql(_) | Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }
@@ -106,8 +106,7 @@ impl EngineFact {
     pub(crate) fn is_valid_definition(&self) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_definition(),
-            Self::Mysql(fact) => fact.is_valid_definition(),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -121,8 +120,7 @@ impl EngineFact {
     pub(crate) fn redact_definition(&mut self, profile: &crate::Profile) -> crate::Result<()> {
         match self {
             Self::Mssql(fact) => fact.redact_definition(profile),
-            Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(fact) => fact.redact_definition(profile),
+            Self::Mysql(_) | Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }
@@ -141,8 +139,7 @@ impl EngineFact {
     pub(crate) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis> {
         match self {
             Self::Mssql(fact) => fact.focused_analysis(),
-            Self::Mysql(fact) => fact.focused_analysis(),
-            Self::Postgres(_) | Self::Sqlite(_) | Self::Clickhouse(_) | Self::Yugabyte(_) => None,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Sqlite(_) | Self::Clickhouse(_) | Self::Yugabyte(_) => None,
         }
     }
 
@@ -369,9 +366,8 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.maintenance_progress(),
             Self::Postgres(fact) => fact.maintenance_progress(),
-            Self::Mysql(fact) => fact.maintenance_progress(),
             Self::Yugabyte(fact) => fact.maintenance_progress(),
-            Self::Clickhouse(_) | Self::Sqlite(_) => None,
+            Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 
@@ -379,17 +375,15 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.maintenance_progress_mut(),
             Self::Postgres(fact) => fact.maintenance_progress_mut(),
-            Self::Mysql(fact) => fact.maintenance_progress_mut(),
             Self::Yugabyte(fact) => fact.maintenance_progress_mut(),
-            Self::Clickhouse(_) | Self::Sqlite(_) => None,
+            Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 
     pub fn render_messages(&mut self) {
         match self {
             Self::Mssql(fact) => fact.render_messages(),
-            Self::Postgres(_) => (),
-            Self::Mysql(fact) => fact.render_messages(),
+            Self::Mysql(_) | Self::Postgres(_) => (),
             Self::Yugabyte(fact) => fact.render_messages(),
             Self::Clickhouse(_) => {}
             Self::Sqlite(_) => (),
@@ -399,8 +393,7 @@ impl EngineFact {
     pub fn clear_recorded_text(&mut self) {
         match self {
             Self::Mssql(fact) => fact.clear_recorded_text(),
-            Self::Postgres(_) => (),
-            Self::Mysql(fact) => fact.clear_recorded_text(),
+            Self::Mysql(_) | Self::Postgres(_) => (),
             Self::Yugabyte(fact) => fact.clear_recorded_text(),
             Self::Clickhouse(_) => {}
             Self::Sqlite(_) => (),
@@ -410,8 +403,7 @@ impl EngineFact {
     pub fn as_file_health(&self) -> Option<&SqliteFileHealth> {
         match self {
             Self::Mssql(fact) => fact.as_file_health(),
-            Self::Mysql(fact) => fact.as_file_health(),
-            Self::Postgres(_) | Self::Yugabyte(_) => None,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => None,
             Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => Some(fact.file_health()),
         }
@@ -421,8 +413,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.as_multixact(),
             Self::Postgres(fact) => fact.as_multixact(),
-            Self::Mysql(fact) => fact.as_multixact(),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+            Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 
@@ -448,24 +439,21 @@ impl EngineFact {
     pub(crate) fn is_sample_history_scope(&self, header: &crate::telemetry::SampleHistoryHeader) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_sample_history_scope(header),
-            Self::Mysql(fact) => fact.is_sample_history_scope(header),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
     pub(crate) fn is_valid_sample_header(&self, header: &crate::telemetry::SampleHistoryHeader) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_sample_header(header),
-            Self::Mysql(fact) => fact.is_valid_sample_header(header),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
     pub(crate) fn sample_covers_request(&self, header: &crate::telemetry::SampleHistoryHeader) -> bool {
         match self {
             Self::Mssql(fact) => fact.sample_covers_request(header),
-            Self::Mysql(fact) => fact.sample_covers_request(header),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -476,8 +464,7 @@ impl EngineFact {
     ) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_sample_scope(source, header),
-            Self::Mysql(fact) => fact.is_valid_sample_scope(source, header),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -488,7 +475,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.sample_coverage_state(header),
             Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(fact) => fact.sample_coverage_state(header),
+            Self::Mysql(_) => Err(CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }
@@ -503,8 +490,7 @@ impl EngineFact {
     ) -> bool {
         match self {
             Self::Mssql(fact) => fact.accepts_resource_sample(source, header, row),
-            Self::Mysql(fact) => fact.accepts_resource_sample(source, header, row),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -516,8 +502,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.is_valid_focused_blocking_scope(snapshot, result),
             Self::Postgres(fact) => fact.is_valid_focused_blocking_scope(snapshot, result),
-            Self::Mysql(fact) => fact.is_valid_focused_blocking_scope(snapshot, result),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -587,16 +572,14 @@ impl EngineFact {
     pub(crate) fn scope_diagnostic_focus(&self) -> Option<crate::telemetry::DiagnosticFocus> {
         match self {
             Self::Mssql(fact) => fact.scope_diagnostic_focus(),
-            Self::Mysql(fact) => fact.scope_diagnostic_focus(),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 
     pub(crate) fn scope_focus_key(&self) -> crate::Result<Option<String>> {
         match self {
             Self::Mssql(fact) => fact.scope_focus_key(),
-            Self::Mysql(fact) => fact.scope_focus_key(),
-            Self::Postgres(_) | Self::Yugabyte(_) => Ok(None),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => Ok(None),
             Self::Clickhouse(fact) => fact.scope_focus_key(),
             Self::Sqlite(_) => Ok(None),
         }
@@ -625,8 +608,7 @@ impl EngineFact {
     pub(crate) fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>> {
         match self {
             Self::Mssql(fact) => fact.investigation_database_writable(is_shared_target),
-            Self::Mysql(fact) => fact.investigation_database_writable(is_shared_target),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 
@@ -667,8 +649,7 @@ impl EngineFact {
     ) -> Option<crate::telemetry::FocusedRecipeKind> {
         match self {
             Self::Mssql(fact) => fact.selection_recipe_kind(dataset),
-            Self::Mysql(fact) => fact.selection_recipe_kind(dataset),
-            Self::Postgres(_) | Self::Yugabyte(_) => None,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => None,
             Self::Clickhouse(fact) => fact.selection_recipe_kind(dataset),
             Self::Sqlite(_) => None,
         }
@@ -681,8 +662,7 @@ impl EngineFact {
     ) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_snapshot_selection(subject, dataset),
-            Self::Mysql(fact) => fact.is_valid_snapshot_selection(subject, dataset),
-            Self::Postgres(_) | Self::Yugabyte(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => false,
             Self::Clickhouse(fact) => fact.is_valid_snapshot_selection(subject, dataset),
             Self::Sqlite(_) => false,
         }
@@ -691,16 +671,14 @@ impl EngineFact {
     pub(crate) fn selection_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
         match self {
             Self::Mssql(fact) => fact.selection_activity_focus(),
-            Self::Mysql(fact) => fact.selection_activity_focus(),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 
     pub(crate) fn selection_requires_authenticated_parent(&self) -> bool {
         match self {
             Self::Mssql(fact) => fact.selection_requires_authenticated_parent(),
-            Self::Mysql(fact) => fact.selection_requires_authenticated_parent(),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -710,16 +688,14 @@ impl EngineFact {
     ) -> Option<crate::telemetry::DiagnosticFocus> {
         match self {
             Self::Mssql(fact) => fact.selection_diagnostic_focus(dataset),
-            Self::Mysql(fact) => fact.selection_diagnostic_focus(dataset),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 
     pub(crate) fn is_recorded_execution_selection(&self, dataset: crate::telemetry::SnapshotDataset) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_recorded_execution_selection(dataset),
-            Self::Mysql(fact) => fact.is_recorded_execution_selection(dataset),
-            Self::Postgres(_) | Self::Yugabyte(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => false,
             Self::Clickhouse(fact) => fact.is_recorded_execution_selection(dataset),
             Self::Sqlite(_) => false,
         }
@@ -732,8 +708,7 @@ impl EngineFact {
     ) -> bool {
         match self {
             Self::Mssql(fact) => fact.matches_recorded_execution_scope(dataset, scope),
-            Self::Mysql(fact) => fact.matches_recorded_execution_scope(dataset, scope),
-            Self::Postgres(_) | Self::Yugabyte(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => false,
             Self::Clickhouse(fact) => fact.matches_recorded_execution_scope(dataset, scope),
             Self::Sqlite(_) => false,
         }
@@ -760,8 +735,7 @@ impl EngineFact {
     ) -> bool {
         match self {
             Self::Mssql(fact) => fact.fits_focused_request_memory_source(source, result),
-            Self::Mysql(fact) => fact.fits_focused_request_memory_source(source, result),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -774,16 +748,14 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.fits_restricted_source_read(source, dataset, execution),
             Self::Postgres(fact) => fact.fits_restricted_source_read(source, dataset, execution),
-            Self::Mysql(fact) => fact.fits_restricted_source_read(source, dataset, execution),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
     pub(crate) fn is_change_capture_sample(&self) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_change_capture_sample(),
-            Self::Mysql(fact) => fact.is_change_capture_sample(),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -806,8 +778,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.fits_readable_secondary_recovery_request(request, source),
             Self::Postgres(fact) => fact.fits_readable_secondary_recovery_request(request, source),
-            Self::Mysql(fact) => fact.fits_readable_secondary_recovery_request(request, source),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -818,8 +789,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.matches_readable_secondary_recovery_answer(answer),
             Self::Postgres(fact) => fact.matches_readable_secondary_recovery_answer(answer),
-            Self::Mysql(fact) => fact.matches_readable_secondary_recovery_answer(answer),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -859,8 +829,7 @@ impl EngineFact {
     pub(crate) fn is_withheld_replication_fact(&self) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_withheld_replication_fact(),
-            Self::Mysql(fact) => fact.is_withheld_replication_fact(),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -868,7 +837,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.redact_replication_for_sharing(),
             Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(fact) => fact.redact_replication_for_sharing(),
+            Self::Mysql(_) => Err(CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }
@@ -920,9 +889,8 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.is_maintenance_progress_sample(),
             Self::Postgres(fact) => fact.is_maintenance_progress_sample(),
-            Self::Mysql(fact) => fact.is_maintenance_progress_sample(),
             Self::Yugabyte(fact) => fact.maintenance_point().is_some(),
-            Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -930,9 +898,8 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.fits_maintenance_progress_source(source),
             Self::Postgres(fact) => fact.fits_maintenance_progress_source(source),
-            Self::Mysql(fact) => fact.fits_maintenance_progress_source(source),
             Self::Yugabyte(fact) => fact.fits_maintenance_progress_source(source),
-            Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -944,9 +911,8 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.matches_maintenance_progress_snapshot(context, result),
             Self::Postgres(fact) => fact.matches_maintenance_progress_snapshot(context, result),
-            Self::Mysql(fact) => fact.matches_maintenance_progress_snapshot(context, result),
             Self::Yugabyte(fact) => fact.matches_maintenance_progress_snapshot(context, result),
-            Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -954,42 +920,39 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Postgres(fact) => fact.redact_maintenance_statement(redact_fn),
-            Self::Mysql(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Yugabyte(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Clickhouse(_) => {}
-            Self::Sqlite(_) => (),
+            Self::Mysql(_) | Self::Sqlite(_) => (),
         }
     }
 
     pub(crate) fn tuning_key(&self) -> String {
         match self {
             Self::Mssql(fact) => fact.tuning_key(),
-            Self::Mysql(fact) => fact.tuning_key(),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => String::new(),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
+                String::new()
+            }
         }
     }
 
     pub(crate) fn tuning_attribution_is_complete(&self) -> bool {
         match self {
             Self::Mssql(fact) => fact.tuning_attribution_is_complete(),
-            Self::Mysql(fact) => fact.tuning_attribution_is_complete(),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
     pub(crate) fn is_valid_tuning_fact(&self) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_tuning_fact(),
-            Self::Mysql(fact) => fact.is_valid_tuning_fact(),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
     pub(crate) fn redact_tuning(&mut self, grammar: &crate::dialect::GrammarProfile) {
         match self {
             Self::Mssql(fact) => fact.redact_tuning(grammar),
-            Self::Postgres(_) => (),
-            Self::Mysql(fact) => fact.redact_tuning(grammar),
+            Self::Mysql(_) | Self::Postgres(_) => (),
             Self::Yugabyte(_) => {}
             Self::Clickhouse(_) => {}
             Self::Sqlite(_) => (),

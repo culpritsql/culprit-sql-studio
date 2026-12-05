@@ -1,5 +1,5 @@
 //! Dispatch retained reads through the concrete variant authenticated in the original.
-use super::{EngineFact, postgres::PostgresRecords};
+use super::{EngineFact, mysql::MysqlRecords, postgres::PostgresRecords};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
 use crate::{

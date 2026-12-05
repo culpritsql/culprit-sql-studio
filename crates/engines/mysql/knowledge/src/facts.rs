@@ -1,0 +1,179 @@
+//! The closed MySQL and MariaDB catalog. The host supplies authenticated carrier types.
+use culprit_model::{MeasurementScope, plan::DefinitionPayload};
+use culprit_protocol::NativeReadContext;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint},
+    group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
+    jobs::{MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent, ScheduledEventRecord},
+    metadata_locks::MetadataLockContextDescription,
+    native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
+    request_work::MysqlCurrentRequestWorkObservation,
+    session_memory::{SessionMemoryObservation, SessionMemorySnapshot},
+};
+
+/// Closed catalog of MySQL and MariaDB facts across live scans, captures, and warehouse storage.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub enum MysqlFact<Row, Receipt, Focus> {
+    ClusterHealth(ClusterHealth),
+    SessionMemorySnapshot(Box<SessionMemorySnapshot>),
+    GroupReplication(Receipt),
+    Galera(Receipt),
+    ScheduledEvents { snapshot: Box<MysqlEventsSnapshot<Row>>, read_complete: bool },
+    ErrorLog(Box<MysqlErrorLogSnapshot>),
+    MysqlErrorLog(Box<MysqlErrorLogObservation>),
+    MysqlScheduledEvent(Box<MysqlScheduledEvent>),
+    MysqlGroupReplication(Box<MysqlGroupReplicationPoint>),
+    MariadbGalera(Box<MariadbGaleraPoint>),
+    SessionMemory(Box<SessionMemoryObservation>),
+    CurrentRequestWork(Box<MysqlCurrentRequestWorkObservation>),
+    MysqlEventsScope { metadata: Box<MysqlEventsMetadata> },
+    GroupReplicationScope { metadata: Box<MysqlGroupReplicationMetadata> },
+    GaleraScope { metadata: Box<MariadbGaleraMetadata> },
+    MetadataLockContextScope(Box<MetadataLockContextDescription<Focus>>),
+}
+
+impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
+    pub fn is_jobs_scope(&self) -> bool {
+        matches!(self, Self::MysqlEventsScope { .. })
+    }
+
+    pub fn as_cluster_health(&self) -> Option<&ClusterHealth> {
+        match self {
+            Self::ClusterHealth(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub fn is_valid_sample(&self) -> bool {
+        match self {
+            Self::MysqlErrorLog(obs) => obs.is_valid(),
+            Self::MysqlScheduledEvent(point) => point.is_valid(),
+            Self::MysqlGroupReplication(point) => point.is_valid(),
+            Self::MariadbGalera(point) => point.is_valid(),
+            Self::SessionMemory(obs) => obs.is_valid(),
+            Self::CurrentRequestWork(point) => point.is_valid(),
+            _ => false,
+        }
+    }
+
+    pub fn matches_sample_key(&self, key: &str) -> bool {
+        let expected = match self {
+            Self::MysqlErrorLog(obs) => obs.key(),
+            Self::MysqlScheduledEvent(point) => point.key(),
+            Self::MysqlGroupReplication(point) => point.key(),
+            Self::MariadbGalera(point) => point.key(),
+            Self::SessionMemory(obs) => obs.key(),
+            Self::CurrentRequestWork(point) => point.key(),
+            _ => return false,
+        };
+        expected.is_ok_and(|expected| expected == key)
+    }
+
+    pub fn matches_sample_source(&self, source: &str) -> bool {
+        match self {
+            Self::MysqlErrorLog(_) => true,
+            Self::MysqlScheduledEvent(_) => source == crate::jobs::SOURCE,
+            Self::MysqlGroupReplication(point) => source == point.source(),
+            Self::MariadbGalera(point) => source == point.source(),
+            Self::SessionMemory(obs) => obs.source == source,
+            Self::CurrentRequestWork(point) => point.is_valid(),
+            _ => false,
+        }
+    }
+
+    pub fn redact_sample(&mut self) {
+        match self {
+            Self::MysqlErrorLog(obs) => obs.redact(),
+            Self::CurrentRequestWork(obs) => obs.redact(culprit_mysql_portable::PROFILE.grammar()),
+            _ => {}
+        }
+    }
+
+    pub fn default_sample_scope(&self) -> MeasurementScope {
+        match self {
+            Self::MysqlErrorLog(_)
+            | Self::MysqlGroupReplication(_)
+            | Self::MariadbGalera(_)
+            | Self::SessionMemory(_) => MeasurementScope::Server,
+            _ => MeasurementScope::Database,
+        }
+    }
+
+    pub fn jobs_context(&self) -> Option<&NativeReadContext> {
+        match self {
+            Self::ScheduledEvents { snapshot, .. } => Some(&snapshot.context),
+            _ => None,
+        }
+    }
+
+    pub fn is_valid_native_failures_read(&self) -> bool {
+        match self {
+            Self::ErrorLog(s) => s.is_valid(),
+            _ => false,
+        }
+    }
+
+    pub fn native_failures_count(&self) -> Option<usize> {
+        match self {
+            Self::ErrorLog(s) => Some(s.observations.len()),
+            _ => None,
+        }
+    }
+
+    pub fn is_operational_health(&self) -> bool {
+        matches!(self, Self::ClusterHealth(_))
+    }
+
+    pub fn is_jobs_fact(&self) -> bool {
+        matches!(self, Self::ScheduledEvents { .. })
+    }
+
+    pub fn is_native_failures_fact(&self) -> bool {
+        matches!(self, Self::ErrorLog(_))
+    }
+
+    pub fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
+        match self {
+            Self::ClusterHealth(_) => Some((crate::galera::CLUSTER_HEALTH_SOURCE, MeasurementScope::Server)),
+            Self::SessionMemorySnapshot(_) => {
+                Some((crate::session_memory::SESSION_MEMORY_SOURCE, MeasurementScope::Server))
+            }
+            Self::ScheduledEvents { .. } => Some((crate::jobs::SOURCE, MeasurementScope::Database)),
+            Self::ErrorLog(v) => Some((v.source.as_str(), MeasurementScope::Server)),
+            _ => None,
+        }
+    }
+
+    pub fn current_request_statement(&self) -> Option<&DefinitionPayload> {
+        if let Self::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
+    }
+
+    pub fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription<Focus>> {
+        match self {
+            Self::MetadataLockContextScope(description) => Some(description),
+            _ => None,
+        }
+    }
+
+    pub fn statement_event_work(&self) -> Option<&MysqlCurrentRequestWorkObservation> {
+        match self {
+            Self::CurrentRequestWork(row) => Some(row),
+            _ => None,
+        }
+    }
+}
+
+impl<Row: ScheduledEventRecord, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
+    pub fn is_valid_jobs_read(&self) -> bool {
+        match self {
+            Self::ScheduledEvents { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
+            _ => false,
+        }
+    }
+}

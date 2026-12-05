@@ -192,3 +192,28 @@ fn postgres_question_tags_round_trip_and_claim_their_native_owner() {
         assert!(excluded.admit_value(&decoded).is_err());
     }
 }
+
+#[test]
+fn mysql_owner_reopens_the_saved_event_scope_and_refuses_it_under_a_foreign_roster() {
+    let wire = serde_json::json!({
+        "engine": "mysql",
+        "fact": {
+            "kind": "mysql-events-scope",
+            "data": {"metadata": {
+                "scheduler_setting": null,
+                "scheduler_observed_at": "2026-03-01T10:00:00Z",
+                "database_event_visibility": false,
+                "layout": "available",
+                "session_time_zone": null,
+                "database_writable": true
+            }}
+        }
+    });
+    let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
+    assert!(decoded.is_jobs_scope());
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
+    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    assert!(allowed.admit_value(&decoded).is_ok());
+    assert!(excluded.admit_value(&decoded).is_err());
+}
