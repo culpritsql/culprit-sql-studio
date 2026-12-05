@@ -1415,37 +1415,11 @@ fn bloat_needs_size_and_share() {
     t.storage = Some(TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
     let name = t.name.clone();
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &TableBloatCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .title,
+        crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)[0].title,
         format!("{name} is about 60% empty space (≈ 2.4 GB)")
     );
     s.tables[0].storage.as_mut().unwrap().bloat_bytes = Some(50.0 * MB);
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &TableBloatCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&TableBloatCheck, &s).is_empty());
 }
 
 /// The demo's support tickets (its events on PostgreSQL) made into a table of 9.7K rows taking 2.9 GB, almost all
@@ -1789,17 +1763,7 @@ fn bloated_default_partition_is_flagged() {
     part.data_bytes = Some(120.0 * MB);
     part.storage = Some(TableStorage { options: vec!["partition_bound=DEFAULT".into()], ..Default::default() });
     s.tables.push(part);
-    let out = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &TableBloatCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
     let f = out.iter().find(|f| f.id.starts_with("table-bloat:default-partition:")).expect("default partition finding");
     assert!(f.title.contains("DEFAULT partition events_default holds 250K rows"), "{}", f.title);
     assert!(f.summary.contains("ACCESS EXCLUSIVE lock"), "{}", f.summary);
@@ -1817,17 +1781,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
         ..Default::default()
     });
     s.tables.push(oct);
-    let out = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &TableBloatCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
     let f = out
         .iter()
         .find(|f| f.id == "table-bloat:expiring-partition:public.events")
@@ -1842,20 +1796,9 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     def.storage = Some(TableStorage { options: vec!["partition_bound=DEFAULT".into()], ..Default::default() });
     s.tables.push(def);
     assert!(
-        !{
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &TableBloatCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .iter()
-        .any(|f| f.id == "table-bloat:expiring-partition:public.events")
+        !crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)
+            .iter()
+            .any(|f| f.id == "table-bloat:expiring-partition:public.events")
     );
 
     // MySQL's explicitly bounded last partition is also checked via sequence_capacity.
@@ -2088,17 +2031,7 @@ fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin()
     idx.size_bytes = Some(420.0 * MB);
     s.indexes.push(idx);
 
-    let out = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &TableBloatCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
     let f = out
         .iter()
         .find(|f| f.id == "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at")

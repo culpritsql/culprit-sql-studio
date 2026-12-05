@@ -123,3 +123,5 @@ pub mod incident_history;
 
 pub mod hot_updates;
 pub mod jit_overhead;
+
+pub mod table_bloat;
