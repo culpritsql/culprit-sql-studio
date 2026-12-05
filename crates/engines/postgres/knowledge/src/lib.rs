@@ -23,6 +23,7 @@ pub mod replication;
 pub mod request_work;
 pub mod retention;
 pub mod secondary_recovery;
+pub mod source_question;
 pub mod stale_statistics;
 pub mod timescale;
 pub mod transaction_metadata;

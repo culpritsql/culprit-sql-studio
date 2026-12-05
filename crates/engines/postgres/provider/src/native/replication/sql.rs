@@ -1,6 +1,5 @@
 //! Versioned columns from the existing sender/recovery/slot reads; no connection options are projected.
 use super::*;
-use crate::native::metadata::Metadata;
 
 pub(crate) fn query(
     version: u32,
@@ -13,61 +12,7 @@ pub(crate) fn query(
         version,
         standby,
         database_oid,
-        culprit_postgres_knowledge::replication::ReplayPauseAccess {
-            requested: pause_access.requested,
-            state: pause_access.state,
-        },
+        pause_access,
         u32::try_from(limit).unwrap_or(u32::MAX),
     )
-}
-
-fn recovery(version: u32, common: &str, pause_access: ReplayPauseAccess) -> String {
-    // PG10-12 report received_lsn (received and flushed); PG13+ expose separate written/flushed locations.
-    // https://www.postgresql.org/docs/13/monitoring-stats.html#MONITORING-PG-STAT-WAL-RECEIVER-VIEW
-    let locations = if version >= 130_000 {
-        "'receiver_received_lsn',NULL::text,'written_lsn',w.written_lsn::text,'flushed_lsn',w.flushed_lsn::text"
-    } else {
-        "'receiver_received_lsn',w.received_lsn::text,'written_lsn',NULL::text,'flushed_lsn',NULL::text"
-    };
-    // In PG14+ the older boolean reports a pause request, not necessarily an already paused replay process.
-    // https://www.postgresql.org/docs/14/functions-admin.html#FUNCTIONS-RECOVERY-CONTROL
-    let pause = pause_access.projection(version);
-    format!(
-        "SELECT 'pg_recovery'::text AS native_source,'local'::text AS native_id,\
-         pg_catalog.jsonb_build_object('kind','standby','name','this server',\
-         'receive_lsn',pg_catalog.pg_last_wal_receive_lsn()::text,'replay_lsn',pg_catalog.pg_last_wal_replay_lsn()::text,\
-         'last_replay_commit_at',{last_replay},'receiver',w.status,'active_pid',w.pid::text,\
-         'receive_start_lsn',w.receive_start_lsn::text,'receive_start_tli',w.receive_start_tli::text,{locations},\
-         'received_tli',w.received_tli::text,\
-         'last_msg_send_time',{last_send},'last_msg_receipt_time',{last_receipt},\
-         'latest_end_lsn',w.latest_end_lsn::text,'latest_end_time',{latest_end},'slot_name',w.slot_name,\
-         'column_availability',pg_catalog.jsonb_build_object('receiver_received_lsn',{legacy},'written_lsn',{modern},'flushed_lsn',{modern},'replay_pause_state',{pause_state}),\
-         {pause},'streaming_configured',(SELECT setting<>'' FROM pg_catalog.pg_settings WHERE name='primary_conninfo'),\
-         'delay_s',(SELECT setting::numeric/1000 FROM pg_catalog.pg_settings WHERE name='recovery_min_apply_delay')::text,\
-         'behind',pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_last_wal_receive_lsn(),pg_catalog.pg_last_wal_replay_lsn())::text,\
-         'since_replay',extract(epoch FROM pg_catalog.clock_timestamp()-pg_catalog.pg_last_xact_replay_timestamp())::text,{common})::text AS native_values \
-         FROM (SELECT 1) local_recovery LEFT JOIN LATERAL \
-             (SELECT pid,status,receive_start_lsn,receive_start_tli,{receiver_locations},received_tli,last_msg_send_time,last_msg_receipt_time,latest_end_lsn,latest_end_time,slot_name FROM pg_catalog.pg_stat_wal_receiver LIMIT 1) w ON true",
-        last_replay = iso("pg_catalog.pg_last_xact_replay_timestamp()"),
-        last_send = iso("w.last_msg_send_time"),
-        last_receipt = iso("w.last_msg_receipt_time"),
-        latest_end = iso("w.latest_end_time"),
-        legacy = version < 130_000,
-        modern = version >= 130_000,
-        pause_state = version >= 140_000,
-        receiver_locations = if version >= 130_000 { "written_lsn,flushed_lsn" } else { "received_lsn" },
-    )
-}
-
-/// The selected recovery profile shares this exact projection/decoder, without its unrelated slot inventory.
-pub(crate) fn selected_recovery(meta: &Metadata, observed_at: &str) -> Result<String> {
-    if meta.version / 10000 != 18 || !meta.standby {
-        return Err(invalid());
-    }
-    let database = meta.database_oid.parse::<u32>().ok().filter(|value| *value > 0).ok_or_else(invalid)?;
-    let common = format!(
-        "'server_version_num','{}','read_database_oid','{database}','read_standby',pg_catalog.pg_is_in_recovery(),'observed_at',{observed_at},'full_visibility',{}",
-        meta.version, meta.full_visibility
-    );
-    Ok(recovery(meta.version, &common, meta.replay_pause_access))
 }

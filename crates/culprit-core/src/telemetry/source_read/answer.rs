@@ -130,7 +130,7 @@ impl DiagnosticEpisode {
         match focus.question {
             SourceReadQuestion::Mssql(question) => question.complete(self, focus, &originals),
             SourceReadQuestion::Mysql(question) => question.complete(self, &originals),
-            SourceReadQuestion::Postgres(question) => question.complete(self, &originals),
+            SourceReadQuestion::Postgres(question) => super::postgres::complete_question(question, self, &originals),
             SourceReadQuestion::ReadableSecondaryRecovery => {
                 self.complete_readable_secondary_recovery(intent, original_source, original, source, capture, rows)
             }

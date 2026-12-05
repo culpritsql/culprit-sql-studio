@@ -29,6 +29,15 @@ pub struct ReplayPauseAccess {
 }
 
 impl ReplayPauseAccess {
+    pub fn from_row(row: &impl culprit_protocol::NativeRow) -> Result<Self> {
+        let flag = |name| match row.value(name).flatten() {
+            Some("t" | "true" | "on" | "1") => Ok(true),
+            Some("f" | "false" | "off" | "0") => Ok(false),
+            _ => Err(culprit_protocol::CollectionStop::InvalidPage.error()),
+        };
+        Ok(Self { requested: flag("replay_pause_requested_access")?, state: flag("replay_pause_state_access")? })
+    }
+
     // Resolve optional functions by OID: unsupported versions return NULL without binding a missing callable.
     // https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-CATALOG-TABLE
     pub const PROJECTION: &str = "coalesce(pg_catalog.has_function_privilege(current_user,pg_catalog.to_regprocedure('pg_catalog.pg_is_wal_replay_paused()'),'EXECUTE'),false) AS replay_pause_requested_access,\
@@ -172,4 +181,17 @@ fn recovery(version: u32, common: &str, pause_access: ReplayPauseAccess) -> Stri
         pause_state = version >= 140_000,
         receiver_locations = if version >= 130_000 { "written_lsn,flushed_lsn" } else { "received_lsn" },
     )
+}
+
+pub(crate) fn selected_recovery(
+    version: u32,
+    database: u32,
+    full_visibility: bool,
+    pause_access: ReplayPauseAccess,
+    observed_at: &str,
+) -> String {
+    let common = format!(
+        "'server_version_num','{version}','read_database_oid','{database}','read_standby',pg_catalog.pg_is_in_recovery(),'observed_at',{observed_at},'full_visibility',{full_visibility}",
+    );
+    recovery(version, &common, pause_access)
 }

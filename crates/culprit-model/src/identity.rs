@@ -23,6 +23,28 @@ pub enum BlockingRequestState {
     Missing,
 }
 
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum FocusedRequestBinding {
+    Independent,
+    Matched,
+    UnverifiedOriginalScope,
+    ParticipantMissing,
+    ParticipantChanged,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum FocusedRequestMembership {
+    Observed,
+    NotObserved,
+    Unavailable,
+}
+
 /// What a captured activity row establishes about database membership.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]

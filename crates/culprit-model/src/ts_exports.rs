@@ -28,6 +28,8 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::StateSourceCoverage::export(&config)?;
     crate::ActivityKey::export(&config)?;
     crate::identity::BlockingRequestState::export(&config)?;
+    crate::identity::FocusedRequestBinding::export(&config)?;
+    crate::identity::FocusedRequestMembership::export(&config)?;
     crate::measurement::CounterReading::export(&config)?;
     crate::resources::CleanupHorizon::export(&config)?;
     crate::resources::SequenceCapacity::export(&config)?;
@@ -256,6 +258,8 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::StateSourceCoverage::export(&config)?;
     crate::ActivityKey::export(&config)?;
     crate::identity::BlockingRequestState::export(&config)?;
+    crate::identity::FocusedRequestBinding::export(&config)?;
+    crate::identity::FocusedRequestMembership::export(&config)?;
     crate::BaselinePurpose::export(&config)?;
     crate::BaselineReference::export(&config)?;
     crate::CaptureIdentity::export(&config)?;

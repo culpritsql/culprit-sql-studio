@@ -101,3 +101,23 @@ impl PostgresRecoveryConflictKind {
         }
     }
 }
+
+mod locks;
+pub use locks::{PostgresRelationLockMode, PostgresRelationLockTag};
+mod point;
+pub use point::*;
+
+fn oid(value: &str, positive: bool) -> bool {
+    value.parse::<u32>().is_ok_and(|parsed| (!positive || parsed > 0) && parsed.to_string() == value)
+}
+
+/// Preserve the local native epoch without treating it as source authority.
+pub fn postgres_activity_epoch(database_oid: &str, started_at: &str, version: u32) -> String {
+    culprit_model::plan::digest(format!("{database_oid}|{started_at}|{version}|pg-activity-v1").as_bytes())
+}
+
+mod decode;
+pub use decode::decode_process;
+
+mod sql;
+pub use sql::recovery_query;

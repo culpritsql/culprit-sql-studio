@@ -360,10 +360,7 @@ impl TelemetryRecord {
     }
 }
 
-/// Preserve PostgreSQL's existing local database/process token. It grants no member or source authority.
-pub fn postgres_activity_epoch(database_oid: &str, started_at: &str, version: u32) -> String {
-    digest(format!("{database_oid}|{started_at}|{version}|pg-activity-v1").as_bytes())
-}
+pub use culprit_postgres_knowledge::secondary_recovery::postgres_activity_epoch;
 
 #[cfg(test)]
 mod tests {

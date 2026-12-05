@@ -59,6 +59,8 @@ impl CollectionSubject {
         }
     }
 
+    pub const MAX_FOCUSED_LOCK_SNAPSHOT_ROWS: u32 = 512;
+    pub const MAX_NATIVE_RELATION_LOCK_MODES: usize = 16;
     pub const MAX_FOCUSED_REQUEST_OBSERVATIONS: usize = 1;
 
     /// Shared ownership is independent of the chosen connection alias. A database route is resolved by its adapter.

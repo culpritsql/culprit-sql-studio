@@ -6,7 +6,6 @@ use culprit_core::blocking::{
 };
 use serde::Deserialize;
 mod sql;
-pub(crate) use sql::recovery_projection;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -3,27 +3,7 @@ use super::*;
 
 pub use culprit_protocol::MAX_FOCUSED_REQUEST_OBSERVATIONS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum FocusedRequestBinding {
-    Independent,
-    Matched,
-    UnverifiedOriginalScope,
-    ParticipantMissing,
-    ParticipantChanged,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum FocusedRequestMembership {
-    Observed,
-    NotObserved,
-    Unavailable,
-}
+pub use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

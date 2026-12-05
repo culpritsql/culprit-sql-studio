@@ -331,18 +331,20 @@ pub fn readable_secondary_result(
         BlockingRequestState::SameStatement
     };
     let (mut source, record) = if case.engine() == crate::engine_ids::POSTGRES {
-        PostgresReadableSecondaryRecoveryPoint {
-            context,
-            focus: Box::new(original.clone()),
-            observed_at: "2020-01-01T12:00:02.5Z".into(),
-            checked_until: "2020-01-01T12:00:05Z".into(),
-            binding: FocusedRequestBinding::Matched,
-            membership: FocusedRequestMembership::Observed,
-            request_end,
-            before: Some(Box::new(postgres_endpoint(original, false, case))),
-            after: Some(Box::new(postgres_endpoint(original, true, case))),
-        }
-        .into_source_read(focus)
+        postgres_recovery_source_read(
+            PostgresReadableSecondaryRecoveryPoint {
+                context,
+                focus: Box::new(original.clone()),
+                observed_at: "2020-01-01T12:00:02.5Z".into(),
+                checked_until: "2020-01-01T12:00:05Z".into(),
+                binding: FocusedRequestBinding::Matched,
+                membership: FocusedRequestMembership::Observed,
+                request_end,
+                before: Some(Box::new(postgres_endpoint(original, false, case))),
+                after: Some(Box::new(postgres_endpoint(original, true, case))),
+            },
+            focus,
+        )
         .unwrap()
     } else {
         MssqlReadableSecondaryRecoveryPoint {
