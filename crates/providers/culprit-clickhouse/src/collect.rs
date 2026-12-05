@@ -90,7 +90,7 @@ pub(crate) async fn snapshot(
             notes: vec![],
             sources: vec![],
         },
-        culprit_model::Coverage::default(),
+        coverage,
     )?;
     Snapshot::from_parts(
         base,
