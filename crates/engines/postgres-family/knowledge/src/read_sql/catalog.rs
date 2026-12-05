@@ -1,8 +1,45 @@
 //! Catalog membership and definition projections. Storage and index usage remain owner evidence.
 
-use culprit_model::Counter;
+use std::collections::BTreeMap;
+
+use culprit_model::{
+    Counter,
+    catalog::{ColumnInfo, ConstraintIssue, ConstraintKind, ForeignKey},
+};
 
 pub use culprit_protocol::CatalogDefinitionKind as DefinitionKind;
+
+/// The identity carried by a selected catalog result, shared by both family members.
+pub trait DefinitionIdentity {
+    fn source(self) -> &'static str;
+    fn object_type(self) -> &'static str;
+}
+
+impl DefinitionIdentity for DefinitionKind {
+    fn source(self) -> &'static str {
+        match self {
+            Self::Columns => "pg_attribute",
+            Self::ForeignKeys | Self::Checks | Self::UnvalidatedChecks | Self::UnvalidatedConstraints => {
+                "pg_constraint"
+            }
+            Self::Objects | Self::Partitions => "pg_class",
+            Self::Triggers => "pg_trigger",
+            Self::Statistics => "pg_stats",
+        }
+    }
+    fn object_type(self) -> &'static str {
+        match self {
+            Self::Columns => "column",
+            Self::ForeignKeys => "foreign-key",
+            Self::Checks | Self::UnvalidatedChecks => "check-constraint",
+            Self::UnvalidatedConstraints => "constraint",
+            Self::Objects => "relation",
+            Self::Triggers => "trigger",
+            Self::Partitions => "partition",
+            Self::Statistics => "column-statistics",
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -204,4 +241,108 @@ pub fn statistics_visibility() -> String {
         WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA}
         AND (NOT pg_catalog.has_table_privilege(c.oid,'SELECT') OR pg_catalog.row_security_active(c.oid))) AS visible"
     )
+}
+
+/// Project a column with its explicitly supplied definition, if available.
+pub fn project_column(properties: &BTreeMap<String, String>, default: Option<String>) -> Option<ColumnInfo> {
+    let prop = |name: &str| properties.get(name).cloned().unwrap_or_default();
+    let ordinal = prop("ordinal").parse::<u32>().ok()?;
+    Some(ColumnInfo {
+        schema: prop("schema_name"),
+        table: prop("table_name"),
+        name: prop("column_name"),
+        data_type: prop("data_type"),
+        nullable: prop("nullable") == "true",
+        generated: !prop("identity").is_empty()
+            || !prop("generated").is_empty()
+            || default.as_deref().is_some_and(|value| value.starts_with("nextval(")),
+        default,
+        ordinal,
+    })
+}
+
+/// Projects a PostgreSQL/YSQL `NativeCatalogDefinition` (`foreign-key`) into `ForeignKey`.
+pub fn project_foreign_key(properties: &BTreeMap<String, String>) -> Option<ForeignKey> {
+    let prop = |name: &str| properties.get(name).cloned().unwrap_or_default();
+    let columns: Vec<String> = serde_json::from_str(&prop("columns")).ok()?;
+    let ref_columns: Vec<String> = serde_json::from_str(&prop("ref_columns")).ok()?;
+    Some(ForeignKey {
+        name: prop("name"),
+        schema: prop("schema_name"),
+        table: prop("table_name"),
+        columns,
+        ref_schema: prop("ref_schema"),
+        ref_table: prop("ref_table"),
+        ref_columns,
+        delete_rule: match prop("delete_rule").as_str() {
+            "c" => Some("CASCADE".into()),
+            "n" => Some("SET NULL".into()),
+            "d" => Some("SET DEFAULT".into()),
+            "r" => Some("RESTRICT".into()),
+            _ => None,
+        },
+    })
+}
+
+/// Projects an unvalidated PostgreSQL/YSQL constraint (`NOT VALID`) into `ConstraintIssue`.
+pub fn project_constraint_issue(
+    properties: &BTreeMap<String, String>,
+    default_kind: ConstraintKind,
+    allow_inheritance_child: bool,
+) -> Option<ConstraintIssue> {
+    let prop = |name: &str| properties.get(name).cloned().unwrap_or_default();
+    if prop("validated") != "false" {
+        return None;
+    }
+    let kind = match prop("constraint_type").as_str() {
+        "f" => ConstraintKind::ForeignKey,
+        "c" => ConstraintKind::Check,
+        _ => default_kind,
+    };
+    Some(ConstraintIssue {
+        schema: prop("schema_name"),
+        table: prop("table_name"),
+        name: prop("name"),
+        kind,
+        disabled: false,
+        inheritance_child: allow_inheritance_child && prop("inheritance_child") == "true",
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_meaning_uses_recorded_columns_and_the_callers_inheritance_policy() {
+        let properties = [
+            ("ordinal".into(), "2".into()),
+            ("column_name".into(), "user_id".into()),
+            ("schema_name".into(), "public".into()),
+            ("table_name".into(), "events".into()),
+            ("definition_md5".into(), "checked-only".into()),
+            ("nullable".into(), "false".into()),
+            ("validated".into(), "false".into()),
+            ("inheritance_child".into(), "true".into()),
+            ("constraint_type".into(), "f".into()),
+            ("columns".into(), r#"["user_id", "region"]"#.into()),
+            ("ref_columns".into(), r#"["id", "region"]"#.into()),
+            ("delete_rule".into(), "r".into()),
+        ]
+        .into();
+        let column = project_column(&properties, None).unwrap();
+        assert_eq!(column.ordinal, 2);
+        assert!(column.default.is_none() && !column.generated && !column.nullable);
+
+        let key = project_foreign_key(&properties).unwrap();
+        assert_eq!(key.columns, ["user_id", "region"]);
+        assert_eq!(key.ref_columns, ["id", "region"]);
+        assert_eq!(key.delete_rule.as_deref(), Some("RESTRICT"));
+        let parent = project_constraint_issue(&properties, ConstraintKind::Check, false).unwrap();
+        let inherited = project_constraint_issue(&properties, ConstraintKind::Check, true).unwrap();
+        assert!(matches!(parent.kind, ConstraintKind::ForeignKey));
+        assert!(!parent.inheritance_child && inherited.inheritance_child);
+        assert_eq!(DefinitionKind::ForeignKeys.source(), "pg_constraint");
+        assert_eq!(DefinitionKind::ForeignKeys.object_type(), "foreign-key");
+    }
 }

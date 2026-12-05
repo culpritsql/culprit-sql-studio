@@ -53,7 +53,7 @@ impl ProviderIncident {
                 crate::t!("incident.mariadb.thread_pool.stalled", group = group.to_string())
             }
             Self::SequenceBoundary { sequence, remaining_steps } => {
-                postgres::sequence_capacity_title(sequence, *remaining_steps)
+                culprit_postgres_knowledge::incident_history::sequence_capacity_title(sequence, *remaining_steps)
             }
             Self::AutoIncrementBoundary { column, remaining_steps } => {
                 mysql::auto_increment_capacity_title(column, *remaining_steps)

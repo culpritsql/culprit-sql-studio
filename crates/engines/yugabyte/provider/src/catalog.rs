@@ -6,11 +6,14 @@ use culprit_core::{
     TableStat,
     signals::{DocdbIndex, DocdbTable, TableStorage},
 };
+use culprit_yugabyte_knowledge::family::catalog::DefinitionIdentity as _;
 use culprit_yugabyte_knowledge::family::catalog::{IndexRow, TableRow};
 use std::collections::BTreeMap;
 
-use culprit_pgwire_host::catalog as native_catalog;
-use culprit_yugabyte_knowledge::family::catalog::{USER_SCHEMA as USER_RELATIONS, definitions as definition_sql};
+use culprit_pgwire_host::{catalog as native_catalog, helpers::invalid};
+use culprit_yugabyte_knowledge::family::catalog::{
+    self as family_catalog, USER_SCHEMA as USER_RELATIONS, definitions as definition_sql,
+};
 
 fn incomplete_catalog() -> culprit_core::Error {
     culprit_core::Error::invalid(culprit_core::t!("provider.yugabyte.error.incomplete_catalog"))
@@ -258,7 +261,13 @@ fn decode_readings(
 ) -> Result<Vec<native_catalog::CatalogReading>> {
     rows.into_iter()
         .map(|row| {
-            native_catalog::decode(kind, row, None, culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES, grammar)
+            native_catalog::decode(
+                kind.object_type(),
+                row,
+                None,
+                culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
+                grammar,
+            )
         })
         .collect()
 }
@@ -270,7 +279,9 @@ pub(crate) async fn columns(
     readings(reader, probe, native_catalog::Kind::Columns, true, grammar)
         .await?
         .into_iter()
-        .map(native_catalog::column)
+        .map(|row| {
+            family_catalog::project_column(&row.definition.properties, row.scan_definition()).ok_or_else(invalid)
+        })
         .collect()
 }
 pub(crate) async fn foreign_keys(
@@ -281,7 +292,7 @@ pub(crate) async fn foreign_keys(
     readings(reader, probe, native_catalog::Kind::ForeignKeys, false, grammar)
         .await?
         .into_iter()
-        .map(native_catalog::foreign_key)
+        .map(|row| family_catalog::project_foreign_key(&row.definition.properties).ok_or_else(invalid))
         .collect()
 }
 pub(crate) async fn settings(client: &mut impl QueryRead) -> Result<Vec<Setting>> {
@@ -299,11 +310,13 @@ pub(crate) async fn constraints(
     let (rows, truncated) = query_bounded(reader, &sql, CATALOG_ROW_LIMIT).await?;
     let constraints = decode_readings(kind, rows, grammar)?
         .into_iter()
-        .filter_map(native_catalog::constraint)
-        .map(|mut constraint| {
-            // YSQL native validation says nothing about PostgreSQL heap inheritance/constraint-exclusion behavior.
-            constraint.inheritance_child = false;
-            constraint
+        .filter_map(|row| {
+            // YSQL validation cannot establish PostgreSQL heap inheritance behavior.
+            family_catalog::project_constraint_issue(
+                &row.definition.properties,
+                culprit_core::ConstraintKind::Check,
+                false,
+            )
         })
         .collect();
     Ok((constraints, truncated))

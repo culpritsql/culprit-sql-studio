@@ -6,6 +6,7 @@
 
 use culprit_core::coverage::CoverageExt as _;
 use culprit_core::telemetry::NativeIdentityExt;
+use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
 use culprit_postgres_knowledge::maintenance::{ColumnLayout, bloat_bytes, bloat_sql};
 use std::collections::HashMap;
 
@@ -339,7 +340,7 @@ async fn constraints(
         .into_iter()
         .map(|row| {
             crate::native::catalog::decode(
-                kind,
+                kind.object_type(),
                 row,
                 None,
                 culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
@@ -347,7 +348,16 @@ async fn constraints(
             )
         })
         .collect::<culprit_core::Result<Vec<_>>>()?;
-    Ok(readings.into_iter().filter_map(crate::native::catalog::constraint).collect())
+    Ok(readings
+        .into_iter()
+        .filter_map(|row| {
+            culprit_postgres_knowledge::family::catalog::project_constraint_issue(
+                &row.definition.properties,
+                culprit_core::ConstraintKind::Check,
+                true,
+            )
+        })
+        .collect())
 }
 
 /// Settings the signals' advice depends on, as pg_settings has them (absent on versions without them): whether WAL

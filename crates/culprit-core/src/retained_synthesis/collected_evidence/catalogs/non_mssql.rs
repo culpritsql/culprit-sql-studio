@@ -6,11 +6,12 @@ use crate::{
     StatisticsInfo, TableStat, TableStorage,
     catalog_projection::{
         apply_mysql_mixed_collations, counter_number, mysql_delete_rule, mysql_index_key_part, mysql_integer_bounds,
-        mysql_sequence_capacity, pg_archive_opclasses, pg_catalog_column, pg_catalog_constraint_issue,
-        pg_catalog_foreign_key, pg_sequence_capacity, pg_table_stat, push_unique_constraint_issue,
+        mysql_sequence_capacity, pg_archive_opclasses, pg_sequence_capacity, pg_table_stat,
+        push_unique_constraint_issue,
     },
     source_id,
 };
+use culprit_postgres_knowledge::family::catalog as family_catalog;
 use std::collections::BTreeMap;
 
 type MysqlFkGroup<'a> = BTreeMap<(String, String), Vec<(u32, usize, &'a NativeCatalogDefinition)>>;
@@ -780,7 +781,13 @@ impl CatalogContext {
                         ok = false;
                         continue;
                     };
-                    let Some(col) = pg_catalog_column(def, None) else {
+                    let default = match &def.definition {
+                        Some(CatalogExpression { payload: DefinitionPayload::Available { text, .. }, .. }) => {
+                            Some(text.clone())
+                        }
+                        _ => None,
+                    };
+                    let Some(col) = family_catalog::project_column(&def.properties, default) else {
                         ok = false;
                         continue;
                     };
@@ -813,11 +820,13 @@ impl CatalogContext {
                         ok = false;
                         continue;
                     };
-                    let Some(fk) = pg_catalog_foreign_key(def) else {
+                    let Some(fk) = family_catalog::project_foreign_key(&def.properties) else {
                         ok = false;
                         continue;
                     };
-                    if let Some(issue) = pg_catalog_constraint_issue(def, ConstraintKind::ForeignKey, false) {
+                    if let Some(issue) =
+                        family_catalog::project_constraint_issue(&def.properties, ConstraintKind::ForeignKey, false)
+                    {
                         super::super::record_provenance(
                             &mut self.provenance,
                             CatalogObjectRef::Constraint {
@@ -854,9 +863,11 @@ impl CatalogContext {
                         ok = false;
                         continue;
                     };
-                    if let Some(issue) =
-                        pg_catalog_constraint_issue(def, ConstraintKind::Check, allow_inheritance_child)
-                    {
+                    if let Some(issue) = family_catalog::project_constraint_issue(
+                        &def.properties,
+                        ConstraintKind::Check,
+                        allow_inheritance_child,
+                    ) {
                         super::super::record_provenance(
                             &mut self.provenance,
                             CatalogObjectRef::Constraint {

@@ -5,6 +5,10 @@ use crate::{
     read::{query, query_one},
 };
 use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat, dialect::GrammarProfile};
+use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
+
+use culprit_pgwire_host::helpers::invalid;
+use culprit_postgres_knowledge::family::catalog as family_catalog;
 
 pub(crate) async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Vec<TableStat>> {
     let sql = crate::native::relations::table_query;
@@ -60,14 +64,18 @@ pub(crate) async fn columns(
         .into_iter()
         .map(|row| {
             crate::native::catalog::decode(
-                kind,
+                kind.object_type(),
                 row,
                 None,
                 culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
                 grammar,
             )
         })
-        .map(|result| result.and_then(crate::native::catalog::column))
+        .map(|result| {
+            let reading = result?;
+            family_catalog::project_column(&reading.definition.properties, reading.scan_definition())
+                .ok_or_else(invalid)
+        })
         .collect()
 }
 pub(crate) async fn foreign_keys(client: &mut impl QueryRead, grammar: &GrammarProfile) -> Result<Vec<ForeignKey>> {
@@ -77,14 +85,14 @@ pub(crate) async fn foreign_keys(client: &mut impl QueryRead, grammar: &GrammarP
         .into_iter()
         .map(|row| {
             crate::native::catalog::decode(
-                kind,
+                kind.object_type(),
                 row,
                 None,
                 culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
                 grammar,
             )
         })
-        .map(|result| result.and_then(crate::native::catalog::foreign_key))
+        .map(|result| family_catalog::project_foreign_key(&result?.definition.properties).ok_or_else(invalid))
         .collect()
 }
 
