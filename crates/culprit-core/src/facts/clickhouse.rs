@@ -5,6 +5,9 @@ use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 
 pub(crate) mod retained;
+#[cfg(test)]
+mod tests;
+pub(super) mod validation;
 
 pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 
@@ -37,6 +40,7 @@ pub(super) trait CaptureEnvelope {
         context: &NativeReadContext,
         result: &FocusedRequestResult,
     ) -> bool;
+    fn request_work_entry(&self) -> crate::Result<crate::CurrentRequestWorkEntry>;
 }
 
 impl CaptureEnvelope for ClickhouseFact {
@@ -61,10 +65,7 @@ impl CaptureEnvelope for ClickhouseFact {
     }
 
     fn scope_focus_key(&self) -> crate::Result<Option<String>> {
-        match self {
-            ClickhouseFact::ClickHouseInvestigationScope { focus } => focus.key().map(Some),
-            _ => Ok(None),
-        }
+        self.investigation_key()
     }
 
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
@@ -157,16 +158,16 @@ impl CaptureEnvelope for ClickhouseFact {
 
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            ClickhouseFact::Observation(point) => crate::telemetry::point_fits(point, source),
+            ClickhouseFact::Observation(point) => validation::point_fits(point, source),
             ClickhouseFact::CurrentRequestWork(_) | ClickhouseFact::ClickHouseInvestigationScope { .. } => false,
         }
     }
 
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            ClickhouseFact::CurrentRequestWork(point) => clickhouse_request_work_fits_source(point, source),
-            _ => false,
-        }
+        let profile = CurrentRequestWorkProfile::ClickHouseProcess;
+        request_work_fits_source(profile, source, |context, result| {
+            self.matches_current_request_work_snapshot(profile, context, result)
+        })
     }
 
     fn matches_current_request_work_snapshot(
@@ -175,13 +176,36 @@ impl CaptureEnvelope for ClickhouseFact {
         context: &NativeReadContext,
         result: &FocusedRequestResult,
     ) -> bool {
-        match self {
-            ClickhouseFact::CurrentRequestWork(point) => {
-                profile == CurrentRequestWorkProfile::ClickHouseProcess
-                    && clickhouse_request_work_matches_result(point, context, result)
-            }
-            _ => false,
-        }
+        let ClickhouseFact::CurrentRequestWork(point) = self else { return false };
+        profile == CurrentRequestWorkProfile::ClickHouseProcess
+            && request_work_matches_result(
+                point.is_valid(),
+                profile.engine(),
+                &point.database,
+                &point.actor,
+                &point.statement_identity,
+                &point.observed_at,
+                context,
+                result,
+            )
+    }
+
+    fn request_work_entry(&self) -> crate::Result<crate::CurrentRequestWorkEntry> {
+        let ClickhouseFact::CurrentRequestWork(point) = self else {
+            return Err(crate::locate_error!(crate::Error::invalid(crate::t!("view.current_request_work.invalid"))));
+        };
+        let words = culprit_clickhouse_knowledge::health::word_request_work(point)?;
+        Ok(crate::analysis::current_request_work::build_entry(
+            words.observation_key,
+            point.observed_at.clone(),
+            point.actor.clone(),
+            point.database.clone(),
+            ActivityScopeBasis::SessionDatabase,
+            point.statement_identity.clone(),
+            point.statement.clone(),
+            words.title,
+            words.details,
+        ))
     }
 }
 
@@ -192,11 +216,11 @@ pub fn capture_observation(source: &str, fact: ClickhouseFact) -> crate::Result<
 }
 
 pub fn check_operational_header(source: &CollectionDescription) -> crate::Result<()> {
-    crate::telemetry::clickhouse_capture_header(source)
+    validation::check_header(source)
 }
 
 pub fn check_operational_record(source: &CollectionDescription, record: &TelemetryRecord) -> crate::Result<()> {
-    crate::telemetry::clickhouse_capture_record(source, record)
+    validation::check_record(source, record)
 }
 
 pub fn check_operational_capture(
@@ -204,7 +228,7 @@ pub fn check_operational_capture(
     records: &[TelemetryRecord],
     roster: &crate::Roster,
 ) -> crate::Result<()> {
-    crate::telemetry::check_capture(source, records, roster)
+    validation::check_capture(source, records, roster)
 }
 
 pub fn observations(snapshot: &Snapshot) -> impl Iterator<Item = &ClickHouseObservation> {
@@ -279,5 +303,25 @@ pub fn investigation_selection(focus: impl Into<Box<ClickHouseInvestigation>>) -
     )
 }
 
-mod report_projection;
-pub(super) use report_projection::RequestWorkReport;
+/// Construct a Core selection from the native focus without making knowledge depend on the union.
+pub(crate) trait ClickHouseInvestigationSelection {
+    fn selection(&self) -> CollectionSelection;
+}
+
+impl ClickHouseInvestigationSelection for ClickHouseInvestigation {
+    fn selection(&self) -> CollectionSelection {
+        investigation_selection(self.clone())
+    }
+}
+
+impl TelemetryRecord {
+    pub fn clickhouse_observation(&self) -> Option<&ClickHouseObservation> {
+        let Self::Operational(row) = self else { return None };
+        match &row.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
+                crate::facts::ClickhouseFact::Observation(point),
+            )) => Some(point),
+            _ => None,
+        }
+    }
+}

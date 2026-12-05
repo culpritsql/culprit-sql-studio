@@ -9,6 +9,7 @@ use culprit_core::MeasurementScope;
 const SOURCE: &str = reads::Activity::READ.source.name;
 
 fn activity_row(row: CurrentRequestWork) -> ActivityObservation {
+    let work = row.work;
     ActivityObservation {
         key: row.actor,
         statement_identity: Some(row.statement_identity),
@@ -23,10 +24,18 @@ fn activity_row(row: CurrentRequestWork) -> ActivityObservation {
         last_request_age_ms: None,
         open_transactions: None,
         transaction_age_ms: None,
-        elapsed_ms: Some((row.work.elapsed_us.get() / 1000).to_string()),
+        elapsed_ms: Some((work.elapsed_us.get() / 1000).to_string()),
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters {
-            resources: Some(Box::new(clickhouse_request_resource_counters(row.work))),
+            resources: Some(Box::new(RequestResourceCounters {
+                elapsed_us: work.elapsed_us.into(),
+                read_rows: work.read_rows.into(),
+                read_bytes: work.read_bytes.into(),
+                written_rows: work.written_rows.into(),
+                written_bytes: work.written_bytes.into(),
+                memory_bytes: work.memory_bytes.map(Into::into),
+                cpu_us: work.cpu_us.map(Into::into),
+            })),
             ..Default::default()
         }),
         wait: None,

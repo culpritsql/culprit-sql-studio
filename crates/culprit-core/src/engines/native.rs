@@ -12,9 +12,8 @@ pub trait NativeEngineSpec: Send + Sync {
     fn bind_scan_checks<'a>(
         &self,
         _snapshot: &'a crate::SnapshotDraft,
-        _scan: &culprit_check_kit::Scan<'_>,
-    ) -> Vec<Box<dyn culprit_check_kit::Check + 'a>> {
-        Vec::new()
+    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        Ok(Vec::new())
     }
 
     fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {

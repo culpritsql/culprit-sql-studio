@@ -71,6 +71,8 @@ async fn clickhouse_current_request_replay_keeps_exact_owner_metrics_and_the_ori
     let capture = fixture.read_families(FAMILY).await;
     let analysis = collected_resources::current_request_work(&capture).unwrap();
     let [entry] = analysis.report.entries.as_slice() else { panic!("one checked request observation") };
+    let TelemetryRecord::Operational(row) = &records[0] else { panic!("one retained work record") };
+    assert_eq!(entry.observation_key, row.key);
     assert_eq!(analysis.report.binding, FocusedRequestBinding::Matched);
     assert_eq!(analysis.report.membership, FocusedRequestMembership::Observed);
     assert!(matches!(entry.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
@@ -89,6 +91,16 @@ async fn clickhouse_current_request_replay_keeps_exact_owner_metrics_and_the_ori
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.records[0].row.record, records[0]);
     assert_eq!(fixture.recovery_object_reads(), opens);
+
+    fixture.remove_first_row(TelemetryStream::OperationalSamples);
+    let partial = fixture.read_families(FAMILY).await;
+    let replay = collected_resources::current_request_work(&partial).unwrap();
+    assert!(!replay.report.read_complete);
+    assert_eq!(replay.report.binding, FocusedRequestBinding::Matched);
+    assert_eq!(replay.report.membership, FocusedRequestMembership::Observed);
+    assert_eq!(replay.report.native_rows, 1);
+    assert!(replay.report.entries.is_empty());
+    assert_eq!(replay.context.source, source);
 }
 
 #[tokio::test]

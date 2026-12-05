@@ -1,5 +1,8 @@
 //! Replay the exact operational capture with the owner facts it recorded.
-use super::*;
+use super::{
+    validation::{checked_observation, checked_rows, qualify_captured_observations},
+    *,
+};
 use crate::{
     DerivedQuery, Finding, IncidentHistoryEvidence, Result, WindowClickHouseCapture,
     evidence::{EvidenceCapture, NativeProjection},

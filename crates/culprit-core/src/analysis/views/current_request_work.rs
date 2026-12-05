@@ -1,7 +1,6 @@
 //! Native event counters describe the selected request's work, without deriving spill cost or resource limits.
 use crate::{CurrentRequestWorkEntry, CurrentRequestWorkReport, telemetry::*};
 use culprit_check_kit::request_work::RequestWorkDetails;
-use culprit_clickhouse_knowledge::health;
 use culprit_model::{Error, Result, locate_error, t};
 use culprit_mssql::request_work as mssql;
 use culprit_mysql_knowledge::request_work as mysql;
@@ -64,12 +63,7 @@ fn summary(snapshot: &CurrentRequestWorkSnapshot) -> String {
         FocusedRequestBinding::ParticipantChanged => t!("view.current_request_work.summary.changed"),
         _ => match snapshot.result.membership {
             FocusedRequestMembership::Unavailable => t!("view.current_request_work.summary.unavailable"),
-            FocusedRequestMembership::NotObserved => match snapshot.profile {
-                CurrentRequestWorkProfile::ClickHouseProcess => health::absent_request_work(),
-                CurrentRequestWorkProfile::PostgresCopy => postgres::not_observed(),
-                CurrentRequestWorkProfile::MssqlRequest => mssql::not_observed(),
-                _ => t!("view.current_request_work.summary.not_observed"),
-            },
+            FocusedRequestMembership::NotObserved => snapshot.profile.not_observed_summary(),
             FocusedRequestMembership::Observed if snapshot.observations.is_empty() => {
                 t!("view.current_request_work.summary.read_gap")
             }

@@ -1,5 +1,6 @@
 //! Closed source-owned request details keep native identity and counter meanings independent.
 use super::*;
+use culprit_clickhouse_knowledge::evidence::clickhouse_running_statement;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -23,7 +24,7 @@ impl CurrentRequestWorkProfile {
 
     pub fn engine(self) -> EngineId {
         match self {
-            Self::ClickHouseProcess => super::clickhouse::ENGINE,
+            Self::ClickHouseProcess => culprit_clickhouse_portable::ID,
             Self::MysqlStatementEvent => super::mysql::ENGINE,
             Self::MssqlRequest => super::mssql::ENGINE,
             Self::PostgresCopy => super::postgres::ENGINE,
@@ -63,5 +64,14 @@ impl CurrentRequestWorkProfile {
         focus.is_valid()
             && focus.target.engine() == self.engine()
             && self.matches_identity(&focus.original.key, focus.original.scope, &focus.statement_identity)
+    }
+
+    pub(crate) fn not_observed_summary(self) -> String {
+        match self {
+            Self::ClickHouseProcess => culprit_clickhouse_knowledge::health::absent_request_work(),
+            Self::MysqlStatementEvent => crate::t!("view.current_request_work.summary.not_observed"),
+            Self::MssqlRequest => culprit_mssql::request_work::not_observed(),
+            Self::PostgresCopy => culprit_postgres_knowledge::request_work::not_observed(),
+        }
     }
 }

@@ -157,7 +157,7 @@ fn analyze_with_native_signals(
         .and_then(|pressure| pressure.native.retention.clone())
         .map(|value| ScanEvidence::new(origin.clone(), value));
     let threadpool = ScanEvidence::new(origin.clone(), pressure::worker_pressure::worker_queue(snapshot, access));
-    let native = crate::native_spec(engine).bind_scan_checks(snapshot, scan);
+    let native = crate::native_spec(engine).bind_scan_checks(snapshot)?;
     let retries = ScanEvidence::new(
         origin.clone(),
         workload

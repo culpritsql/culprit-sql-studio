@@ -13,8 +13,11 @@ pub mod sqlite;
 mod synthesis;
 pub mod yugabyte;
 
+use clickhouse::CaptureEnvelope;
 pub use clickhouse::ClickhouseFact;
-use clickhouse::{CaptureEnvelope, RequestWorkReport};
+pub(crate) use clickhouse::{
+    ClickHouseInvestigationSelection, validation::checked_observation as checked_columnar_observation,
+};
 pub use mssql::MssqlFact;
 pub use mysql::MysqlFact;
 pub use postgres::PostgresFact;

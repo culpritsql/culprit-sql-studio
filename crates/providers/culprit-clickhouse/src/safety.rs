@@ -23,7 +23,7 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             include_str!("native_plan.rs"),
             include_str!("../../../culprit-core/src/facts/clickhouse.rs"),
             include_str!("../../../culprit-core/src/read_adapter/scope.rs"),
-            include_str!("../../../culprit-core/src/telemetry/clickhouse/validation.rs"),
+            include_str!("../../../culprit-core/src/facts/clickhouse/validation.rs"),
         ];
         let knowledge_inputs = [
             include_str!("../../../engines/clickhouse/knowledge/src/reads/health.rs"),

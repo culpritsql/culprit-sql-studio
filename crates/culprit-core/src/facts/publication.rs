@@ -1,12 +1,24 @@
 use super::EngineFact;
-use crate::telemetry::{SourceObservation, publication::PublishedScope};
+use crate::telemetry::{SourceObservation, publication};
 use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use serde_json::Value;
 
 impl EngineFact {
     pub(crate) fn project_observation(&self, source: &SourceObservation) -> Result<Value> {
         match self {
-            Self::Clickhouse(fact) => fact.project_observation(source),
+            Self::Clickhouse(fact) => {
+                let invalid = || {
+                    crate::locate_error!(
+                        DeliveryProblem::Integrity.error(),
+                        "evidence.publication_context.clickhouse_fact"
+                    )
+                };
+                let SourceObservation::Snapshot { snapshot, header: None, .. } = source else {
+                    return Err(invalid());
+                };
+                publication::serialize(fact.published_investigation(snapshot)?.ok_or_else(invalid)?)
+            }
             Self::Mssql(fact) => fact.project_observation(source),
             Self::Mysql(fact) => fact.project_observation(source),
             Self::Postgres(fact) => fact.project_observation(source),

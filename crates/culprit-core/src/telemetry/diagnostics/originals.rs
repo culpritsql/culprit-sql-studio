@@ -268,7 +268,7 @@ impl DiagnosticOriginalCondition {
             }
             (DiagnosticSourceKind::Deadlocks, TelemetryRecord::Deadlock(row)) if row.is_valid() => Self::DeadlockEvent,
             (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
-                let point = checked_observation(source, row).ok()?;
+                let point = crate::facts::checked_columnar_observation(source, row).ok()?;
                 Self::ClickHouse(ClickHouseOriginalCondition::from_observation(point)?)
             }
             _ => mssql::condition_from_record(source_kind, source, record)

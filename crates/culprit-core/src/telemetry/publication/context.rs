@@ -8,7 +8,6 @@ use culprit_model::plan::digest;
 use serde::Serialize;
 use serde_json::Value;
 
-pub(crate) mod clickhouse;
 mod mssql;
 mod mysql;
 mod postgres;
@@ -204,7 +203,7 @@ fn focused_blocking(snapshot: &ActivitySnapshotDescription, result: &ActivityBlo
     })
 }
 
-fn serialize(projected: impl Serialize) -> Result<Value> {
+pub(crate) fn serialize(projected: impl Serialize) -> Result<Value> {
     serde_json::to_value(projected)
         .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.serialize"))
 }

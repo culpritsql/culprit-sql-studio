@@ -158,6 +158,7 @@ fn dashboard_replication<'a>(
 }
 
 pub struct RequestWorkWords {
+    pub observation_key: String,
     pub title: Option<String>,
     pub details: RequestWorkDetails,
 }
@@ -166,8 +167,9 @@ pub fn absent_request_work() -> String {
     t!("view.current_request_work.clickhouse.absent")
 }
 
-pub fn word_request_work(row: &CurrentRequestWork) -> RequestWorkWords {
+pub fn word_request_work(row: &CurrentRequestWork) -> culprit_model::Result<RequestWorkWords> {
     use culprit_model::catalog_key;
+    let observation_key = row.key()?;
     let work = &row.work;
     let metrics = [
         (catalog_key!("view.current_request_work.clickhouse.memory"), work.memory_bytes),
@@ -181,7 +183,8 @@ pub fn word_request_work(row: &CurrentRequestWork) -> RequestWorkWords {
     .into_iter()
     .filter_map(|(key, value)| value.map(|value| Metric::said_text(key, format::digits(value.get().to_string()))))
     .collect();
-    RequestWorkWords {
+    Ok(RequestWorkWords {
+        observation_key,
         title: row
             .actor
             .request
@@ -193,5 +196,5 @@ pub fn word_request_work(row: &CurrentRequestWork) -> RequestWorkWords {
             investigation: t!("view.current_request_work.clickhouse.investigate"),
             verify: t!("view.current_request_work.clickhouse.verify"),
         },
-    }
+    })
 }

@@ -71,7 +71,6 @@ mod collection_activity;
 mod collection_references;
 pub use collection_activity::ActivityRecords;
 pub use collection_references::ObservationReferences;
-mod clickhouse;
 mod counter_history;
 mod counters;
 mod current_request_work;
@@ -99,7 +98,24 @@ mod monitor;
 mod monitoring;
 mod mssql;
 mod mysql;
-pub use clickhouse::*;
+pub(crate) use crate::facts::ClickHouseInvestigationSelection;
+pub use culprit_clickhouse_knowledge::evidence::{
+    CLICKHOUSE_INCIDENT_SOURCES, CLICKHOUSE_MAX_PLAN_NODES, CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE,
+    CLICKHOUSE_PART_CONTEXT_US, CLICKHOUSE_PART_RETENTION_SOURCE, CLICKHOUSE_PLAN_COMPARISON_SOURCE,
+    CLICKHOUSE_PRESSURE_SOURCE, CLICKHOUSE_PRESSURE_WINDOW_MINUTES, CLICKHOUSE_PROFILE_EVENTS,
+    CLICKHOUSE_REGRESSION_DELTA_MS, CLICKHOUSE_REGRESSION_FACTOR, CLICKHOUSE_REGRESSION_MIN_RUNS,
+    CLICKHOUSE_SLOW_VIEW_MS, CLICKHOUSE_WORKER_POOL_MINUTES, CLICKHOUSE_WORKER_POOL_SOURCE, ClickHouseActivityMinute,
+    ClickHouseAsyncInsert, ClickHouseDiskSpace, ClickHouseDistributedQueue, ClickHouseDistributedRegression,
+    ClickHouseExecution, ClickHouseExecutionPressure, ClickHouseFailure, ClickHouseIncident, ClickHouseInsertFailures,
+    ClickHouseInvestigation, ClickHouseMerge, ClickHouseMutation, ClickHouseNodeMinute, ClickHouseNodePressure,
+    ClickHouseObservation, ClickHouseOperatorShape, ClickHousePartEvent, ClickHousePartRetention, ClickHouseParts,
+    ClickHousePartsMinute, ClickHousePlanComparison, ClickHousePopulation, ClickHousePostponement,
+    ClickHousePressureEvent, ClickHousePressureMetric, ClickHouseQueryFamily, ClickHouseQueryResources,
+    ClickHouseQuerySample, ClickHouseReplica, ClickHouseReplicationTask, ClickHouseRequestIdentity,
+    ClickHouseViewEvent, ClickHouseWorkerExecution, ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow,
+    MIN_PRESSURE_EXECUTION_MS, OBSERVATION_SOURCES, clickhouse_profile_events, identity_key,
+    is_clickhouse_operational_source, valid_clickhouse_endpoint,
+};
 pub use culprit_protocol::{FileFeedPosition, FileFeedRange};
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
@@ -170,6 +186,7 @@ pub use catalog::*;
 pub use counter_history::*;
 pub use counters::*;
 pub use current_request_work::*;
+pub(crate) use current_request_work::{request_work_fits_source, request_work_matches_result};
 pub use definitions::*;
 pub use delivery::*;
 pub use diagnostic_focus::*;

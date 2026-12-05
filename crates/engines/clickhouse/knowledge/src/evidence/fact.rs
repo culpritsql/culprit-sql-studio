@@ -15,7 +15,25 @@ pub enum ClickhouseFact {
     ClickHouseInvestigationScope { focus: Box<ClickHouseInvestigation> },
 }
 
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+enum PublishedScope<Snapshot> {
+    ClickHouseInvestigation { snapshot: Snapshot, focus_key: String },
+}
+
 impl ClickhouseFact {
+    pub fn investigation_key(&self) -> Result<Option<String>> {
+        match self {
+            Self::ClickHouseInvestigationScope { focus } => focus.key().map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// Publish only the validated focus digest alongside the host's public snapshot header.
+    pub fn published_investigation<Snapshot: Serialize>(&self, snapshot: Snapshot) -> Result<Option<impl Serialize>> {
+        Ok(self.investigation_key()?.map(|focus_key| PublishedScope::ClickHouseInvestigation { snapshot, focus_key }))
+    }
+
     pub fn is_valid_sample(&self) -> bool {
         match self {
             Self::Observation(point) => point.is_valid(),

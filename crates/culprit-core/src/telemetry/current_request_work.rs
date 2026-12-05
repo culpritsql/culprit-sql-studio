@@ -2,10 +2,8 @@
 use super::*;
 use crate::EngineId;
 
-mod clickhouse;
 mod mssql;
 mod mysql;
-pub use clickhouse::*;
 mod native;
 pub use mssql::*;
 pub use mysql::*;
@@ -54,7 +52,7 @@ pub(super) fn request_work_key(
         .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
-pub(super) fn request_work_fits_source(
+pub(crate) fn request_work_fits_source(
     expected_profile: CurrentRequestWorkProfile,
     source: &CollectionDescription,
     matches_result: impl FnOnce(&NativeReadContext, &FocusedRequestResult) -> bool,
@@ -68,7 +66,7 @@ pub(super) fn request_work_fits_source(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn request_work_matches_result(
+pub(crate) fn request_work_matches_result(
     valid: bool,
     engine: EngineId,
     database: &str,

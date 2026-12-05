@@ -1,4 +1,5 @@
-use super::*;
+use super::{validation::point_fits, *};
+use chrono::{DateTime, Utc};
 
 #[test]
 fn original_condition_keeps_the_canonical_diagnostic_wire_and_owner() {
@@ -98,6 +99,7 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         table: Some("events".into()),
         earlier_request: None,
     };
+    let focus_key = scope.key().unwrap();
     let ended = chrono::DateTime::from_timestamp_micros(failure.ended_us).unwrap();
     let window = StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,
@@ -121,6 +123,13 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
             }),
         ),
     };
+    assert_eq!(
+        crate::telemetry::publication::observation(&source.observation).unwrap(),
+        serde_json::json!({
+            "kind": "click-house-investigation",
+            "data": { "snapshot": &window, "focus_key": focus_key },
+        }),
+    );
     let event = ClickHousePartEvent {
         node: failure.node.clone(),
         database: failure.database.clone(),

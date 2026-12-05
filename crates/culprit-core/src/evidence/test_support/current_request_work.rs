@@ -1,5 +1,8 @@
 //! Controlled current MySQL/MariaDB events replay through the ordinary authenticated operational envelope.
 use super::*;
+use culprit_clickhouse_knowledge::evidence::{
+    ClickHouseProcessInterval, clickhouse_running_actor, clickhouse_running_statement,
+};
 use culprit_model::{MeasurementScope, SourceState};
 
 mod mssql;
@@ -392,7 +395,7 @@ pub fn assert_current_request_work_capture(
         };
         match fact {
             crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::CurrentRequestWork(point)) => {
-                assert!(clickhouse_request_work_fits_source(point, source));
+                assert!(fact.fits_current_request_work_source(source));
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.work.read_bytes.get(), 9_007_199_254_740_993);
             }
