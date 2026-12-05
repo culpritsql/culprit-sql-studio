@@ -493,6 +493,7 @@ impl Pipeline {
             refinement.extend(decisions);
         }
         for f in &mut findings {
+            f.facts.plan_timeline = None;
             f.actionability = if f.inactive {
                 crate::Actionability::History
             } else if f.actionability == crate::Actionability::OptionalImprovement {

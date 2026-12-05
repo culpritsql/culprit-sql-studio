@@ -50,20 +50,6 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) 
         .collect())
 }
 
-pub(crate) fn plan_regression_timeline_in(
-    snapshot: &Snapshot,
-    query: &str,
-    named: bool,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'_>,
-) -> Option<String> {
-    if access.id() != crate::engine_ids::MSSQL {
-        return None;
-    }
-    let query = app_queries_in(snapshot, access).find(|row| row.id == query)?;
-    owner::timeline(&measurement(snapshot, query, plans)?, named)
-}
-
 fn plan_run(plan: &PlanVariant) -> culprit_mssql::plan_replacement::PlanRun<'_> {
     culprit_mssql::plan_replacement::PlanRun {
         executions: plan.executions,
@@ -148,10 +134,14 @@ fn table_gone(snapshot: &Snapshot, q: &QueryStat, plans: Option<crate::CheckPlan
 mod tests {
     use super::*;
 
-    fn plan_regression_timeline(snapshot: &Snapshot, query: &str, named: bool) -> Option<String> {
-        let roster = culprit_portable_roster::builtin_roster();
-        let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
-        plan_regression_timeline_in(snapshot, query, named, access, crate::CheckEngines::Admitted(&roster).plans())
+    fn plan_regression_timeline(snapshot: &Snapshot) -> culprit_model::finding::PlanTimelineWording {
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let resolved = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
+        let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+        let scan = culprit_checks::open_scan(&roster, inputs.base(), &contributions).unwrap();
+        let mut findings = run(resolved, &scan).unwrap();
+        findings.iter_mut().find(|f| f.id == "plan-regression:8").unwrap().facts.plan_timeline.take().unwrap()
     }
 
     /// The SQL Server demo's query 8, its plan 8 replaced by a 6.7× slower plan 47, and no timeline.
@@ -204,12 +194,13 @@ mod tests {
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let f = report.findings.iter().find(|f| f.id == "plan-regression:8").expect("plan 47 replaced plan 8");
-        let this = plan_regression_timeline(&report.snapshot, "8", false).unwrap();
+        let wording = plan_regression_timeline(&report.snapshot);
+        let this = wording.single_query;
         assert!(this.starts_with("Query Store saw this query run with plan 8 at 9 ms"), "{this}");
         assert!(f.summary.contains(&this), "{}", f.summary);
-        let named = plan_regression_timeline(&report.snapshot, "8", true).unwrap();
+        let named = wording.named_query;
         assert_eq!(named, this.replacen("this query", "query 8", 1));
-        let french = crate::i18n::scope("fr", || plan_regression_timeline(&report.snapshot, "8", true)).unwrap();
+        let french = crate::i18n::scope("fr", || plan_regression_timeline(&report.snapshot)).named_query;
         assert!(french.starts_with("Query Store a vu la requête 8 s’exécuter avec le plan 8"), "{french}");
     }
     #[test]
@@ -282,6 +273,7 @@ mod tests {
         }
         let regression = live.findings.iter().find(|finding| finding.id == "plan-regression:8").unwrap();
         assert_eq!(regression.facts.plan_baseline.as_ref().unwrap().mean_ms, 9.0);
+        assert!(regression.facts.plan_timeline.is_none(), "assembled reports keep only final wording");
 
         let resolved = crate::ResolvedSnapshot::open(&live.snapshot, &roster, engine).unwrap();
         let inputs = ScanInputs::new(resolved).unwrap();
