@@ -226,7 +226,7 @@ def binding_owners():
             MetadataLockContextDescription MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
             MysqlErrorLogObservation MysqlErrorLogSnapshot SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
-            MysqlEventsMetadata MysqlEventsSnapshot
+            MysqlFact MysqlEventsMetadata MysqlEventsSnapshot
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
             ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading

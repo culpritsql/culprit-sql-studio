@@ -16,15 +16,13 @@ pub(super) fn condition_from_record(
                     ))),
                 ..
             }),
-        ) if source.target.engine() == crate::engine_ids::MYSQL && row.priority == "Error" => {
+        ) if culprit_mysql_knowledge::native_failures::owns_failure_history(&source.target.engine())
+            && row.establishes_failure() =>
+        {
             Some(DiagnosticOriginalCondition::MysqlError)
         }
         _ => None,
     }
-}
-
-pub(super) fn supports_retained_or_native_failures(engine: crate::EngineId) -> bool {
-    engine == crate::engine_ids::MYSQL
 }
 
 impl crate::telemetry::MysqlDataset {

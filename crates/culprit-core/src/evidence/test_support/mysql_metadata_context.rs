@@ -183,7 +183,7 @@ pub fn metadata_lock_context_result(
         partition: context.partition.clone(),
         source: name.into(),
         continuity: SourceContinuity::Unverified,
-        observation: crate::facts::MysqlFact::metadata_lock_context_observation(
+        observation: crate::facts::mysql::metadata_lock_context_observation(
             ActivitySnapshotDescription {
                 epoch: context.partition.native_epoch().map(str::to_owned),
                 database_writable: context.database_writable,

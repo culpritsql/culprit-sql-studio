@@ -179,7 +179,6 @@ MssqlTableTemporalConfiguration.ts MssqlVersionCleanupSweep.ts MssqlWorkerBindin
 MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts MssqlWorkloadGroupTempdbObservation.ts
 MysqlAnswer.ts MysqlCaptureAnalysis.ts
 MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
-MysqlFact.ts
 MysqlPrerequisite.ts
 MysqlQuestion.ts
 NamedRule.ts NativeBlockingOwnerContext.ts

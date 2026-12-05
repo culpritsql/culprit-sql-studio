@@ -26,6 +26,10 @@ pub struct MysqlErrorLogObservation {
 }
 
 impl MysqlErrorLogObservation {
+    pub fn establishes_failure(&self) -> bool {
+        self.priority == "Error"
+    }
+
     /// MySQL LOGGED is TIMESTAMP(6), whose range is narrower than UNIX_TIMESTAMP's argument range.
     pub fn logged_at_from_microseconds(microseconds: u64) -> Result<String> {
         let seconds = microseconds / 1_000_000;

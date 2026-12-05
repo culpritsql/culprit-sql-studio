@@ -204,3 +204,31 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
           AND t.PROCESSLIST_USER<>'system user'
           AND {statement} LIMIT {limit}")
 }
+
+/// Performance Schema names encode their instrument class in the path. A lock protecting a redo
+/// structure measures synchronization, even when its object name contains "redo".
+pub fn wait_instrument(event: &str) -> Option<(culprit_model::waits::WaitClass, &'static str)> {
+    use culprit_model::waits::WaitClass;
+    let path = event.to_ascii_lowercase();
+    let (class, category) = if path.starts_with("wait/synch/") {
+        (WaitClass::Latch, "Latch")
+    } else if path.starts_with("wait/lock/") {
+        (WaitClass::Lock, "Lock")
+    } else if path.starts_with("wait/io/file/innodb/innodb_log_file")
+        || path.starts_with("wait/io/file/innodb/innodb_redo")
+    {
+        (WaitClass::Log, "Log")
+    } else if path.starts_with("wait/io/file/") {
+        (WaitClass::Io, "IO")
+    } else if path.starts_with("wait/io/table/") {
+        (WaitClass::Io, "Table IO")
+    } else if path.starts_with("wait/io/socket/") {
+        (WaitClass::Network, "Network")
+    } else {
+        return None;
+    };
+    Some((class, category))
+}
+pub fn wait_category(event: &str) -> &'static str {
+    wait_instrument(event).map_or("Other", |(_, category)| category)
+}

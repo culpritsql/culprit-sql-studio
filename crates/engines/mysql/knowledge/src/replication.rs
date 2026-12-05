@@ -8,6 +8,11 @@ use ts_rs::TS;
 
 use crate::{invalid, label, reads::Flavor};
 
+/// A database capture may record both MySQL and MariaDB native replication observations.
+pub fn owns_database_replication(owner: &culprit_model::EngineId) -> bool {
+    *owner == crate::ID
+}
+
 /// The transport decodes values without retaining an entire SHOW row.
 pub trait StatusColumns {
     fn has_column(&self, name: &str) -> bool;

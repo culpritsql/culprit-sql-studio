@@ -24,34 +24,6 @@ fn index_visibility(server: &ServerInfo) -> IndexVisibility {
     mysql_product(server).index_visibility.unwrap_or(IndexVisibility::Invisible)
 }
 
-/// Performance Schema names encode their instrument class in the path. A lock protecting a redo
-/// structure measures synchronization, even when its object name contains "redo".
-fn wait_instrument(event: &str) -> Option<(crate::telemetry::WaitClass, &'static str)> {
-    use crate::telemetry::WaitClass;
-    let path = event.to_ascii_lowercase();
-    let (class, category) = if path.starts_with("wait/synch/") {
-        (WaitClass::Latch, "Latch")
-    } else if path.starts_with("wait/lock/") {
-        (WaitClass::Lock, "Lock")
-    } else if path.starts_with("wait/io/file/innodb/innodb_log_file")
-        || path.starts_with("wait/io/file/innodb/innodb_redo")
-    {
-        (WaitClass::Log, "Log")
-    } else if path.starts_with("wait/io/file/") {
-        (WaitClass::Io, "IO")
-    } else if path.starts_with("wait/io/table/") {
-        (WaitClass::Io, "Table IO")
-    } else if path.starts_with("wait/io/socket/") {
-        (WaitClass::Network, "Network")
-    } else {
-        return None;
-    };
-    Some((class, category))
-}
-pub fn wait_category(event: &str) -> &'static str {
-    wait_instrument(event).map_or("Other", |(_, category)| category)
-}
-
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     columns: "/* culprit */ SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.COLUMN_TYPE
                FROM information_schema.COLUMNS c
@@ -252,7 +224,7 @@ impl NativeEngineSpec for Mysql {
     }
 
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
-        wait_instrument(native_type).map(|(class, _)| class)
+        culprit_mysql_knowledge::activity::wait_instrument(native_type).map(|(class, _)| class)
     }
 
     fn connection_outcome_profile(

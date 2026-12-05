@@ -92,7 +92,7 @@ pub mod source_id {
     pub const MSSQL_CURRENT_REQUEST_WORK: &str = "mssql-current-request-work";
     pub const CURRENT_EXECUTION_PROFILE: &str = "current-execution-profile";
     pub const CACHE_ENTRY_MEMORY: &str = "cache entry memory";
-    pub const SESSION_MEMORY: &str = "session memory";
+    pub use culprit_mysql_knowledge::session_memory::SESSION_MEMORY_SOURCE as SESSION_MEMORY;
     pub const PAGE_WAIT_TARGETS: &str = "page wait targets";
     pub const TASK_SPACE: &str = "task space";
     pub const PERFORMANCE_COUNTERS: &str = "performance counters";
@@ -134,7 +134,7 @@ pub mod source_id {
     pub const SUBSCRIPTION_ERRORS: &str = "subscription_errors";
     pub const STANDBY_CONFLICTS: &str = "standby_conflicts";
     pub const REDO_PRESSURE: &str = "redo_pressure";
-    pub const CLUSTER_HEALTH: &str = "cluster_health";
+    pub use culprit_mysql_knowledge::galera::CLUSTER_HEALTH_SOURCE as CLUSTER_HEALTH;
     pub const WAL_FILE: &str = "wal_file";
     pub const DEADLOCKS: &str = "deadlocks";
 

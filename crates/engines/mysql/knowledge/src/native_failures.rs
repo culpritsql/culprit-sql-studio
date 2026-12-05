@@ -2,6 +2,11 @@
 
 pub mod error_log;
 
+/// Both native MySQL/MariaDB log families belong to the same diagnostic history owner.
+pub fn owns_failure_history(owner: &culprit_model::EngineId) -> bool {
+    *owner == crate::ID
+}
+
 use culprit_model::t;
 
 pub fn explanation(code: Option<&str>, subsystem: Option<&str>, priority: &str) -> Option<(String, String, String)> {
