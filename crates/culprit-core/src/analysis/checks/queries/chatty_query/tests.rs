@@ -25,23 +25,17 @@ fn wait(class: WaitClass, ms: f64) -> WaitStat {
     WaitStat { mechanism: None, category: class.category().into(), wait_type: None, wait_ms: Some(ms), tasks: None }
 }
 
-fn case(snapshot: &Snapshot) -> ChattyQuery<'_> {
-    let mut cases = chatty_queries(
-        snapshot,
-        crate::analysis::test_engine_access(snapshot),
-        crate::CheckEngines::Admitted(&culprit_portable_roster::builtin_roster()).plans(),
-    );
-    assert_eq!(cases.len(), 1);
-    cases.pop().unwrap()
+fn one_finding(snapshot: &Snapshot) -> Finding {
+    let mut findings = crate::analysis::checks::test_kit_run(&ChattyQueryCheck, snapshot);
+    assert_eq!(findings.len(), 1);
+    findings.pop().unwrap()
 }
 
 #[test]
 fn a_sparse_other_class_never_adds_zero_lock_time_to_a_counter_finding() {
     let mut snapshot = counter();
     snapshot.workload.as_mut().unwrap().queries[0].waits = vec![wait(WaitClass::Io, 1000.0)];
-    let case = case(&snapshot);
-    assert_eq!(case.locks, None);
-    let finding = chatty_query_finding(&snapshot, case);
+    let finding = one_finding(&snapshot);
     assert!(!finding.summary.contains("lock waits"), "{}", finding.summary);
 }
 
@@ -50,17 +44,13 @@ fn the_decision_keeps_qualified_zero_separate_from_observed_positive_lock_time()
     let mut snapshot = counter();
     snapshot.workload.as_mut().unwrap().queries[0].waits_coverage =
         Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: true });
-    let measured = case(&snapshot);
-    assert_eq!(measured.locks.unwrap().total, LockTotal::Measured(0.0));
-    let finding = chatty_query_finding(&snapshot, measured);
+    let finding = one_finding(&snapshot);
     assert!(finding.summary.contains("recorded 0 ms of lock waits"), "{}", finding.summary);
 
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     query.waits_coverage.as_mut().unwrap().complete = false;
     query.waits = vec![wait(WaitClass::Lock, 1000.0)];
-    let observed = case(&snapshot);
-    assert_eq!(observed.locks.unwrap().total, LockTotal::Observed(1000.0));
-    let finding = chatty_query_finding(&snapshot, observed);
+    let finding = one_finding(&snapshot);
     assert!(finding.summary.contains("At least 1.0 s of lock waits"), "{}", finding.summary);
     assert!(finding.summary.contains("incomplete"), "{}", finding.summary);
 }
@@ -71,9 +61,7 @@ fn a_successful_native_projection_does_not_assign_query_store_from_sql_server_id
     let workload = snapshot.workload.as_mut().unwrap();
     workload.kind = None;
     workload.queries[0].waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: true });
-    let measured = case(&snapshot);
-    assert_eq!(measured.locks.unwrap().source, WaitSource::Engine);
-    let finding = chatty_query_finding(&snapshot, measured);
+    let finding = one_finding(&snapshot);
     assert!(finding.summary.contains("SQL Server counted 0 ms of lock waits"), "{}", finding.summary);
     assert!(!finding.summary.contains("Query Store recorded"), "{}", finding.summary);
 }

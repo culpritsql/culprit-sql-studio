@@ -65,3 +65,5 @@ pub mod memory_queue;
 pub mod hot_rows;
 
 pub mod lock_escalations;
+
+pub mod plan_warnings;

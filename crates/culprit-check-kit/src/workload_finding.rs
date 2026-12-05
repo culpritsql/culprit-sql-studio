@@ -280,3 +280,19 @@ pub fn runs_of_all<P, C, V, W, T>(
         _ => runs_phrase(workload, runs),
     }
 }
+
+/// Rate at the pace this statement ran. A short burst must meet the threshold in whole counted runs.
+pub fn at_least_per_day<P, C, V, W, T>(
+    w: &Workload<P, C, V, W, T>,
+    q: &QueryStat<P, C, V, W, T>,
+    total: f64,
+    per_day: f64,
+) -> bool {
+    if w.window_unknown() {
+        return false;
+    }
+    rate_per_day_of(w, &[q], total).is_some_and(|r| r >= per_day)
+        || (w.measurement_hours().is_some_and(|hours| hours > 0.0)
+            && w.measurement_hours().is_some_and(|hours| hours <= 24.0)
+            && total >= per_day)
+}

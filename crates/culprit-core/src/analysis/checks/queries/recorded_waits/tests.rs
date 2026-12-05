@@ -12,13 +12,13 @@ fn qualified_zero_depends_on_the_declared_class_instead_of_engine_identity() {
         snapshot.server.engine = engine.clone();
         let mut query = crate::analysis::support::tests::sample();
         query.waits = vec![wait(WaitClass::Io, 1000.0)];
-        assert_eq!(RecordedLocks::read(&snapshot, &query), None);
+        assert_eq!(read_locks(&snapshot, &query), None);
         query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Io], complete: true });
-        assert_eq!(RecordedLocks::read(&snapshot, &query), None);
+        assert_eq!(read_locks(&snapshot, &query), None);
         query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: false });
-        assert_eq!(RecordedLocks::read(&snapshot, &query), None);
+        assert_eq!(read_locks(&snapshot, &query), None);
         query.waits_coverage.as_mut().unwrap().complete = true;
-        assert_eq!(RecordedLocks::read(&snapshot, &query).unwrap().total, LockTotal::Measured(0.0));
+        assert_eq!(read_locks(&snapshot, &query).unwrap().total, LockTotal::Measured(0.0));
     }
 }
 
@@ -34,7 +34,7 @@ fn partial_or_malformed_coverage_keeps_observed_positive_lock_subtotals() {
         let mut query = crate::analysis::support::tests::sample();
         query.waits = vec![wait(WaitClass::Lock, 10.0), wait(WaitClass::Lock, 12.0)];
         query.waits_coverage = coverage;
-        assert_eq!(RecordedLocks::read(&snapshot, &query).unwrap().total, LockTotal::Observed(22.0));
+        assert_eq!(read_locks(&snapshot, &query).unwrap().total, LockTotal::Observed(22.0));
     }
 }
 
@@ -43,17 +43,17 @@ fn a_native_timer_does_not_establish_whole_class_absence_without_qualification()
     let snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL);
     let mut query = crate::analysis::support::tests::sample();
     query.spread = Some(crate::Spread { lock_ms: Some(0.0), ..Default::default() });
-    assert_eq!(RecordedLocks::read(&snapshot, &query), None);
+    assert_eq!(read_locks(&snapshot, &query), None);
     query.spread.as_mut().unwrap().lock_ms = Some(15.0);
-    assert_eq!(RecordedLocks::read(&snapshot, &query).unwrap().total, LockTotal::Observed(15.0));
+    assert_eq!(read_locks(&snapshot, &query).unwrap().total, LockTotal::Observed(15.0));
     query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: true });
-    assert_eq!(RecordedLocks::read(&snapshot, &query).unwrap().total, LockTotal::Measured(15.0));
+    assert_eq!(read_locks(&snapshot, &query).unwrap().total, LockTotal::Measured(15.0));
     query.spread.as_mut().unwrap().lock_ms = Some(0.0);
-    assert_eq!(RecordedLocks::read(&snapshot, &query).unwrap().total, LockTotal::Measured(0.0));
+    assert_eq!(read_locks(&snapshot, &query).unwrap().total, LockTotal::Measured(0.0));
     for ms in [f64::NAN, f64::INFINITY, -1.0] {
         query.spread.as_mut().unwrap().lock_ms = Some(ms);
         query.waits = vec![wait(WaitClass::Lock, ms)];
-        assert_eq!(RecordedLocks::read(&snapshot, &query), None);
+        assert_eq!(read_locks(&snapshot, &query), None);
     }
 }
 
@@ -61,9 +61,9 @@ fn a_native_timer_does_not_establish_whole_class_absence_without_qualification()
 fn source_wording_requires_the_declared_workload_kind() {
     let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
     snapshot.workload.as_mut().unwrap().kind = None;
-    assert_eq!(WaitSource::of(&snapshot), WaitSource::Engine);
+    assert_eq!(wait_source(&snapshot), WaitSource::Engine);
     snapshot.workload.as_mut().unwrap().kind = Some(WorkloadKind::QueryStore);
-    assert_eq!(WaitSource::of(&snapshot), WaitSource::QueryStore);
+    assert_eq!(wait_source(&snapshot), WaitSource::QueryStore);
     snapshot.server.engine = crate::engine_ids::POSTGRES;
-    assert_eq!(WaitSource::of(&snapshot), WaitSource::QueryStore);
+    assert_eq!(wait_source(&snapshot), WaitSource::QueryStore);
 }

@@ -146,6 +146,25 @@ impl NativeEngineSpec for Mssql {
         Ok(checks)
     }
 
+    fn check_plan_warnings(
+        &self,
+        plan: culprit_plans::insights::PlanInput<'_>,
+        query: &crate::QueryStat,
+        insights: &[culprit_model::plan::PlanInsight],
+        statistics: &[culprit_model::catalog::StatisticsInfo],
+        tables: &[culprit_model::catalog::TableStat],
+    ) -> culprit_check_kit::plan_warnings::NativeWarnings {
+        culprit_mssql::plan_warnings::read(
+            plan,
+            &query.id,
+            &query.text,
+            query.parameters.as_deref(),
+            insights,
+            statistics,
+            tables,
+        )
+    }
+
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(catalogs::SqlServerRelations::default())
     }

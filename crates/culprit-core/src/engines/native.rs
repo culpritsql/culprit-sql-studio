@@ -127,6 +127,17 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Optimizer diagnoses supplied by the owner of the prepared scan.
     /// Owner diagnoses whose witnesses borrow from the prepared scan and its admitted base.
+    fn check_plan_warnings(
+        &self,
+        _plan: culprit_plans::insights::PlanInput<'_>,
+        _query: &crate::QueryStat,
+        _insights: &[culprit_model::plan::PlanInsight],
+        _statistics: &[culprit_model::catalog::StatisticsInfo],
+        _tables: &[culprit_model::catalog::TableStat],
+    ) -> culprit_check_kit::plan_warnings::NativeWarnings {
+        Default::default()
+    }
+
     fn large_value_advice(&self) -> Option<&'static culprit_check_kit::table_advice::NativeTableAdvice> {
         None
     }
