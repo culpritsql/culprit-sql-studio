@@ -974,7 +974,14 @@ impl CulpritMcp {
                     receipt.admit().map_err(ToolFailure::into_error)?;
                     let source = server.start_agent_read(&connections, &a.connection)?;
                     let report = server.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
-                    crate::waits_view::report_in(&culprit_workspace::resolve_report(&report, server.roster())?)
+                    let report = culprit_workspace::resolve_report(&report, server.roster())?;
+                    let waits = culprit_workspace::explain_waits_in(report.snapshot());
+                    #[cfg(test)]
+                    if let Some(probe) = &server.saved_report_probe {
+                        probe();
+                    }
+                    let policy = server.publication_sql(&source, &a.connection)?;
+                    crate::waits_view::report_in(&report, waits, policy)
                 })
                 .await
                 .map_err(Into::into)
