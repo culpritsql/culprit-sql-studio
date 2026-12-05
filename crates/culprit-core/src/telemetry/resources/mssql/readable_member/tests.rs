@@ -32,7 +32,6 @@ fn source() -> CollectionDescription {
 }
 fn sample() -> ResourceMeasurement {
     ResourceMeasurement {
-        mssql_managed_instance: None,
         data_io_accounting: DataIoAccounting::Unknown,
         at: "2020-01-01T06:00:15Z".into(),
         replica_id: None,
@@ -59,7 +58,7 @@ fn readable_history_roundtrip_preserves_separate_current_reader_and_unknown_hist
     let original = ExportedRecord::new_in(
         &source,
         &capture,
-        TelemetryRecord::ResourceSample(sample()),
+        TelemetryRecord::from(sample()),
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
@@ -104,7 +103,7 @@ fn current_member_primary_role_scope_alias_and_sample_identity_cannot_repair_his
             ExportedRecord::new_in(
                 &source,
                 &capture,
-                TelemetryRecord::ResourceSample(row),
+                TelemetryRecord::from(row),
                 crate::test_support::engine(&roster, &source.target.engine())
             )
             .is_err()
@@ -116,7 +115,7 @@ fn current_member_primary_role_scope_alias_and_sample_identity_cannot_repair_his
         ExportedRecord::new_in(
             &source,
             &capture,
-            TelemetryRecord::ResourceSample(row),
+            TelemetryRecord::from(row),
             crate::test_support::engine(&roster, &source.target.engine())
         )
         .is_err()
@@ -168,7 +167,7 @@ fn capture_observation_identity_never_aliases_same_clock_members_or_claims_disti
     let source = source();
     let first = CaptureIdentity { observation_id: "first-read".into(), revision: None };
     let next = CaptureIdentity { observation_id: "next-read".into(), revision: None };
-    let row = TelemetryRecord::ResourceSample(sample());
+    let row = TelemetryRecord::from(sample());
     let a = ExportedRecord::new_in(
         &source,
         &first,
@@ -230,14 +229,14 @@ fn original_primary_resource_sample_identity_remains_independent_of_capture_repl
     let a = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "primary-first".into(), revision: None },
-        TelemetryRecord::ResourceSample(sample.clone()),
+        TelemetryRecord::from(sample.clone()),
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
     let b = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "primary-repeat".into(), revision: None },
-        TelemetryRecord::ResourceSample(sample),
+        TelemetryRecord::from(sample),
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();

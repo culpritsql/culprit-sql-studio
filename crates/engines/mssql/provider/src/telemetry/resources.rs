@@ -10,7 +10,6 @@ use std::sync::Arc;
 mod managed_instance;
 mod readable_member;
 pub(super) use managed_instance::ManagedInstanceResourceSource;
-pub(super) use managed_instance::bounded_budget as managed_instance_budget;
 
 const ENCODED_ROW_ALLOWANCE: u32 = 4096;
 

@@ -18,7 +18,9 @@ async fn original_mi_history_reuses_one_report_without_current_member_or_operati
         let observations = rows
             .into_iter()
             .map(|row| match row {
-                TelemetryRecord::ResourceSample(row) => row,
+                TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::ManagedInstance(
+                    row,
+                )) => *row,
                 _ => panic!(),
             })
             .collect::<Vec<_>>();

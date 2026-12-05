@@ -299,14 +299,13 @@ fn resource_metrics_preserve_scope_units_aggregation_and_unknown_values() {
         value: None,
     };
     let native = ResourceMeasurement {
-        mssql_managed_instance: None,
         replica_role: None,
         data_io_accounting: culprit_core::telemetry::DataIoAccounting::Unknown,
         at: "2026-11-11T06:00:00Z".into(),
         replica_id: Some("primary".into()),
         metrics: vec![metric],
     };
-    let record = TelemetryRecord::ResourceSample(native);
+    let record = TelemetryRecord::from(native);
     let mut input = json!({"record":record});
     let (manifest, _) = culprit_core::evidence::test_support::fixture();
     culprit_core::telemetry::publication::prepare(&mut input, &record, &manifest.source.target).unwrap();

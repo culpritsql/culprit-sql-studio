@@ -5,7 +5,9 @@ use crate::telemetry::MssqlDataset;
 pub fn resource_io_evidence(accounting: DataIoAccounting) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (manifest, row) = fixture();
     let mut native = row.record;
-    let TelemetryRecord::ResourceSample(point) = &mut native else { unreachable!() };
+    let TelemetryRecord::ResourceSample(crate::telemetry::ResourceSampleRecord::Portable(point)) = &mut native else {
+        unreachable!()
+    };
     point.data_io_accounting = accounting;
     point.metrics[0].key = "data-io".into();
     point.metrics[0].value = Some(99.0);
@@ -24,7 +26,10 @@ pub fn resource_role_evidence_cases() -> Vec<(CollectionDescription, Vec<Telemet
         .into_iter()
         .map(|role| {
             let (source, mut rows) = resource_io_evidence(DataIoAccounting::DataFiles);
-            let TelemetryRecord::ResourceSample(point) = &mut rows[0] else { unreachable!() };
+            let TelemetryRecord::ResourceSample(crate::telemetry::ResourceSampleRecord::Portable(point)) = &mut rows[0]
+            else {
+                unreachable!()
+            };
             point.replica_id = None;
             point.replica_role = role.map(NativeResourceReplicaRole::MssqlDbResourceStats);
             point.metrics = [

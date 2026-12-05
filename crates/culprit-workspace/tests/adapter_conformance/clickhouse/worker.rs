@@ -44,7 +44,7 @@ async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_complet
     let retained = Arc::downgrade(&batch);
     drop(encoder);
     let insert =
-        tokio::spawn(async move { ingestion.insert("CulpritResourceSamplesV1", InsertData::Batch(batch)).await });
+        tokio::spawn(async move { ingestion.insert("CulpritResourceSamplesV2", InsertData::Batch(batch)).await });
     received.await.unwrap();
     insert.abort();
     assert!(insert.await.unwrap_err().is_cancelled());

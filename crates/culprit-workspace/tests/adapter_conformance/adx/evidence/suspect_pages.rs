@@ -143,8 +143,8 @@ fn assert_physical_contract(fixture: &Fixture, capture: &EvidenceCapture) {
         assert_eq!(row["Dataset"], "mssql.suspect-pages");
         assert_eq!(row["NativeSource"], "suspect_pages");
         assert_eq!(row["FactKind"], "declared-sample");
-        assert_eq!(row["FormatVersion"], json!(94));
-        assert_eq!(row["RepresentationVersion"], json!(6));
+        assert_eq!(row["FormatVersion"], json!(culprit_core::telemetry::EXPORT_FORMAT_VERSION));
+        assert_eq!(row["RepresentationVersion"], json!(culprit_core::telemetry::REPRESENTATION_VERSION));
         assert_eq!(row["RowOrdinal"], json!(1));
         assert_eq!(row["NativePayloadDigest"], batch.rows[0].payload_digest);
         let TelemetryRecord::Operational(record) = &capture.records()[0].row().record else {

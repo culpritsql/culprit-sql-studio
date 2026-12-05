@@ -42,11 +42,16 @@ impl TelemetryRecord {
                     || locate_error!(invalid_page(), "telemetry.export.plan_query_definition_id_matches"),
                 )?;
             }
-            Self::ResourceSample(row) => {
-                row.at = canonical_time(&row.at)
-                    .map_err(|error| locate_error!(error, "telemetry.export.resource_sample_time_valid"))?;
-                validate_resource_sample(row, source)?;
-            }
+            Self::ResourceSample(row) => match row {
+                ResourceSampleRecord::Portable(measurement) => {
+                    measurement.at = canonical_time(&measurement.at)
+                        .map_err(|error| locate_error!(error, "telemetry.export.resource_sample_time_valid"))?;
+                    validate_resource_sample(measurement, source)?;
+                }
+                ResourceSampleRecord::ManagedInstance(sample) => {
+                    validate_managed_instance_sample(source, sample)?;
+                }
+            },
             Self::Activity(row) => {
                 row.redact_for_grammar(grammar);
                 validate_activity(row, source)?;
@@ -200,9 +205,6 @@ fn validate_resource_sample(row: &ResourceMeasurement, source: &CollectionDescri
             })?;
         }
         SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(_), scope: None } => {
-            require_rule(row.mssql_managed_instance.is_none(), || {
-                locate_error!(invalid_page(), "telemetry.export.retained_resource_sample_has_no_managed_instance")
-            })?;
             require_rule(source.observation.accepts_sample(&row.at), || {
                 locate_error!(invalid_page(), "telemetry.export.retained_resource_sample_in_bounds")
             })?;

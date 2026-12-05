@@ -53,6 +53,71 @@ impl DataIoAccounting {
     }
 }
 
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum ResourceUnit {
+    Percent,
+    Cores,
+    Bytes,
+    DatabaseTransactionUnits,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum ResourceStatistic {
+    Mean,
+    Maximum,
+    Point,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum ResourceLimitBasis {
+    DatabaseLimit,
+    InstanceLimit,
+    PoolLimit,
+    Absolute,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ResourceMetricSample {
+    /// Stable machine identifier, independent of translated labels or the destination schema.
+    pub key: String,
+    pub unit: ResourceUnit,
+    pub scope: crate::MeasurementScope,
+    pub statistic: ResourceStatistic,
+    /// None when the native source does not establish an aggregation period.
+    pub period_ms: Option<u32>,
+    pub limit_basis: ResourceLimitBasis,
+    /// A native NULL remains unknown, never a measured zero.
+    pub value: Option<f64>,
+}
+impl ResourceMetricSample {
+    /// A capacity denominator does not change which resource was measured. Broader or unresolved
+    /// context can explain a symptom but cannot be charged to the subject of this collection.
+    pub fn describes_subject(&self, scope: crate::MeasurementScope) -> bool {
+        self.scope == scope
+    }
+
+    pub fn is_valid(&self) -> bool {
+        !self.key.is_empty()
+            && self.key.len() <= 128
+            && self
+                .key
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.'))
+            && self.period_ms != Some(0)
+            && self.value.is_none_or(|value| value.is_finite() && value >= 0.0)
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct ResourceSample {

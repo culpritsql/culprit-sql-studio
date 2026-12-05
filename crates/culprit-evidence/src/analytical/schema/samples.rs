@@ -34,7 +34,7 @@ const SETTINGS: &[Field] = &[
 pub fn resources(common: &[Field]) -> Result<LogicalSchema> {
     let fields = serde_json::from_str::<Vec<Field>>(RESOURCE_FIELDS)
         .map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
-    LogicalSchema::new("CulpritResourceSamplesV1", common.iter().copied().chain(fields))
+    LogicalSchema::new("CulpritResourceSamplesV2", common.iter().copied().chain(fields))
 }
 pub fn wait_counters(common: &[Field]) -> Result<LogicalSchema> {
     LogicalSchema::new("CulpritWaitCountersV1", common.iter().chain(WAITS).copied())

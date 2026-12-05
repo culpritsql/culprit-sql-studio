@@ -20,7 +20,10 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     suspect_pages_readback(&server, &catalog).await;
     let budget = EvidenceReadBudget { page_bytes: 1024 * 1024, max_bytes: 1024 * 1024, ..Default::default() };
     let (source, mut record) = test_support::pool_history();
-    let TelemetryRecord::ResourceSample(sample) = &mut record else { panic!() };
+    let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) = &mut record
+    else {
+        panic!()
+    };
     sample.at = "2020-01-01T06:00:15.000000001Z".into();
     let scenario = Scenario::new(
         &server,
@@ -40,7 +43,11 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     *scenario.recovery.fault.lock().unwrap() = Fault::Stall;
     let result = reader.read_capture(&scenario.range, &[EvidenceFamily::ResourceSamples], budget, None).await.unwrap();
     assert!(result.is_read_complete());
-    let TelemetryRecord::ResourceSample(sample) = &result.records()[0].row().record else { panic!() };
+    let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
+        &result.records()[0].row().record
+    else {
+        panic!()
+    };
     assert_eq!(sample.at, "2020-01-01T06:00:15.000000001Z");
     assert!(sample.replica_id.is_none());
     assert_eq!(sample.metrics[0].value, Some(0.0));

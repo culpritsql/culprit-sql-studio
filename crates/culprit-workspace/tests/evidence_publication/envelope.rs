@@ -55,7 +55,7 @@ fn envelope_keeps_collection_measurement_and_native_observation_times_distinct()
     assert!(wire.get("HasIntervalId").is_none());
     assert_eq!(wire["OwnerEpoch"], 1);
     assert_eq!(wire["CaptureSequence"], 2);
-    assert_eq!(input["record"]["data"]["at"], "2020-01-01T06:00:15.000000000Z");
+    assert_eq!(input["record"]["data"]["sample"]["at"], "2020-01-01T06:00:15.000000000Z");
 }
 #[test]
 fn unexpected_rows_wrong_ordinals_and_native_payload_changes_are_rejected() {
@@ -67,7 +67,11 @@ fn unexpected_rows_wrong_ordinals_and_native_payload_changes_are_rejected() {
     changed.capture.revision.as_mut().unwrap().outbox_id = "other".into();
     assert!(envelope.input(1, &changed).is_err());
     let mut changed = row.clone();
-    let TelemetryRecord::ResourceSample(sample) = &mut changed.record else { unreachable!() };
+    let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
+        &mut changed.record
+    else {
+        unreachable!()
+    };
     sample.metrics[0].value = Some(99.5);
     assert!(envelope.input(1, &changed).is_err());
     assert!(Envelope::new(&manifest, &"a".repeat(64)).is_err());

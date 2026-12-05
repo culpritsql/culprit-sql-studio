@@ -7,17 +7,7 @@ mod relational_projection;
 pub use projection::MssqlIndexPresentation;
 pub use relational_projection::MssqlConstraintIssueFields;
 
-/// Availability of a selected native catalog projection, independent of presence, configuration or health.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MssqlCatalogAvailability {
-    Available,
-    Unsupported,
-    PermissionDenied,
-    Unknown,
-}
+pub use culprit_mssql::catalog::MssqlCatalogAvailability;
 
 /// SQL Server datetime facts carry no offset and at most native millisecond text precision.
 /// The caller keeps their source meaning; parsing supplies no UTC instant or physical owner.

@@ -6,7 +6,9 @@ fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
     let rows = rows
         .into_iter()
         .map(|row| match row {
-            culprit_core::telemetry::TelemetryRecord::ResourceSample(row) => row,
+            culprit_core::telemetry::TelemetryRecord::ResourceSample(
+                culprit_core::telemetry::ResourceSampleRecord::ManagedInstance(row),
+            ) => *row,
             _ => panic!(),
         })
         .collect::<Vec<_>>();
@@ -57,9 +59,8 @@ fn compact_history_bounds_unicode_and_whole_withdrawal_without_known_zero_or_a_s
     assert!(!value.to_string().contains('�'));
     report.source_state = SourceState::Unavailable;
     assert!(super::value(&report)["intervals"].as_array().unwrap().is_empty());
-    let report = culprit_core::analysis::managed_instance_resources::unavailable(&culprit_core::message!(
-        "view.mi_resources.sharing_withheld"
-    ));
+    let report =
+        ManagedInstanceResourceReport::unavailable(&culprit_core::message!("view.mi_resources.sharing_withheld"));
     let value = super::value(&report);
     assert!(value["native_rows"].is_null());
     assert!(value["recorded_rows"].is_null());

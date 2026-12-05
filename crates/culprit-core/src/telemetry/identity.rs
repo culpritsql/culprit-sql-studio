@@ -289,10 +289,10 @@ impl TelemetryRecord {
             TelemetryRecord::ResourceSample(row)
                 if super::resources::mssql::is_mssql_readable_resource_source(source) =>
             {
-                Some(source.scoped_id("readable-resource-observation-v1", &(capture, &row.at))?)
+                Some(source.scoped_id("readable-resource-observation-v1", &(capture, row.at()))?)
             }
             TelemetryRecord::ResourceSample(row) => {
-                Some(source.scoped_id("resource-sample-v1", &(&row.at, &row.replica_id))?)
+                Some(source.scoped_id("resource-sample-v1", &(row.at(), row.replica_id()))?)
             }
             TelemetryRecord::Activity(row) => Some(source.point_record_id(
                 "activity-observation-v1",

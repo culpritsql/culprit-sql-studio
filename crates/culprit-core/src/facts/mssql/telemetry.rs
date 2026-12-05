@@ -122,7 +122,7 @@ impl MssqlFact {
         self.is_valid_sample_header(header)
             && match self {
                 Self::MssqlReadableResources(history) => history.matches_source(source),
-                Self::MssqlManagedInstanceResourcesScope(history) => history.matches_source(source),
+                Self::MssqlManagedInstanceResourcesScope(history) => managed_instance_history_matches(history, source),
                 _ => false,
             }
     }
@@ -153,7 +153,6 @@ impl MssqlFact {
         self.is_valid_sample_scope(source, header)
             && match self {
                 Self::MssqlReadableResources(history) => history.accepts(row),
-                Self::MssqlManagedInstanceResourcesScope(history) => history.accepts(row),
                 _ => false,
             }
     }

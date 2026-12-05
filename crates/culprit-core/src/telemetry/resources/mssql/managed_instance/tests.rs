@@ -18,36 +18,21 @@ fn layout() -> MssqlManagedInstanceResourceLayout {
         hardware_generation: value,
     }
 }
-fn measurement() -> ResourceMeasurement {
-    ResourceMeasurement {
-        at: "2020-01-01T06:00:15.000000000Z".into(),
-        data_io_accounting: DataIoAccounting::Unknown,
-        replica_id: None,
-        replica_role: None,
-        metrics: vec![ResourceMetricSample {
-            key: "cpu".into(),
-            scope: MeasurementScope::Server,
-            unit: ResourceUnit::Percent,
-            statistic: ResourceStatistic::Mean,
-            period_ms: Some(15_000),
-            limit_basis: ResourceLimitBasis::InstanceLimit,
-            value: Some(12.34),
-        }],
-        mssql_managed_instance: Some(Box::new(MssqlManagedInstanceResourceSample {
-            started_at: "2020-01-01T06:00:00.000000000Z".into(),
-            ended_at: "2020-01-01T06:00:15.000000000Z".into(),
-            avg_cpu_percent: Some("12.34".into()),
-            virtual_core_count: Some("8".into()),
-            reserved_storage_mb: Some("9223372036854775807".into()),
-            storage_space_used_mb: Some("9007199254740992.25".into()),
-            io_request: Some("9007199254740993".into()),
-            io_bytes_read: Some("9223372036854775807".into()),
-            io_bytes_written: Some("0".into()),
-            resource_type: Some("managed_instance".into()),
-            resource_name: Some("private-mi".into()),
-            sku: Some("General Purpose".into()),
-            hardware_generation: None,
-        })),
+fn measurement() -> MssqlManagedInstanceResourceSample {
+    MssqlManagedInstanceResourceSample {
+        started_at: "2020-01-01T06:00:00.000000000Z".into(),
+        ended_at: "2020-01-01T06:00:15.000000000Z".into(),
+        avg_cpu_percent: Some("12.34".into()),
+        virtual_core_count: Some("8".into()),
+        reserved_storage_mb: Some("9223372036854775807".into()),
+        storage_space_used_mb: Some("9007199254740992.25".into()),
+        io_request: Some("9007199254740993".into()),
+        io_bytes_read: Some("9223372036854775807".into()),
+        io_bytes_written: Some("0".into()),
+        resource_type: Some("managed_instance".into()),
+        resource_name: Some("private-mi".into()),
+        sku: Some("General Purpose".into()),
+        hardware_generation: None,
     }
 }
 fn source() -> CollectionDescription {
@@ -63,7 +48,7 @@ fn source() -> CollectionDescription {
         source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: MssqlManagedInstanceResourceHistory {
+        observation: managed_instance_observation(MssqlManagedInstanceResourceHistory {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T06:01:00Z".into(),
             native_engine_edition: 8,
@@ -81,8 +66,7 @@ fn source() -> CollectionDescription {
             coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
             native_rows: 1,
             layout: layout(),
-        }
-        .into_observation(),
+        }),
     }
 }
 fn header(source: &mut CollectionDescription) -> &mut MssqlManagedInstanceResourceHistory {
@@ -100,44 +84,60 @@ fn header(source: &mut CollectionDescription) -> &mut MssqlManagedInstanceResour
 fn native_interval_totals_and_wide_storage_decimals_are_distinct_from_the_cpu_mean() {
     let row = measurement();
     assert!(row.is_valid());
-    let native = row.mssql_managed_instance.as_ref().unwrap();
-    assert_eq!(native.io_request.as_deref(), Some("9007199254740993"));
-    assert_eq!(native.storage_space_used_mb.as_deref(), Some("9007199254740992.25"));
-    assert_eq!(row.metrics.len(), 1);
-    assert_eq!(row.metrics[0].statistic, ResourceStatistic::Mean);
-    let roundtrip: ResourceMeasurement = serde_json::from_value(serde_json::to_value(&row).unwrap()).unwrap();
-    assert_eq!(roundtrip, row);
+    assert_eq!(row.io_request.as_deref(), Some("9007199254740993"));
+    assert_eq!(row.storage_space_used_mb.as_deref(), Some("9007199254740992.25"));
+    assert_eq!(row.cpu_metric().statistic, ResourceStatistic::Mean);
+    let record = TelemetryRecord::from(row.clone());
+    let mut wire = serde_json::to_value(&record).unwrap();
+    assert_eq!(wire["data"]["kind"], "managed-instance");
+    assert_eq!(wire["data"]["sample"]["io_bytes_written"], "0");
+    assert!(wire["data"]["sample"].get("metrics").is_none());
+    let roundtrip: TelemetryRecord = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(roundtrip, record);
+    wire["data"]["sample"]["metrics"] = serde_json::json!([]);
+    assert!(serde_json::from_value::<TelemetryRecord>(wire).is_err());
     for malformed in ["-1", "01", "1.0", "9223372036854775808"] {
         let mut changed = row.clone();
-        changed.mssql_managed_instance.as_mut().unwrap().io_request = Some(malformed.into());
+        changed.io_request = Some(malformed.into());
         assert!(!changed.is_valid(), "{malformed}");
     }
     for malformed in ["12", "12.3", "012.34", "NaN", "-0.01", "1000.00"] {
         let mut changed = row.clone();
-        changed.mssql_managed_instance.as_mut().unwrap().avg_cpu_percent = Some(malformed.into());
+        changed.avg_cpu_percent = Some(malformed.into());
         assert!(!changed.is_valid(), "{malformed}");
+    }
+}
+
+#[test]
+fn native_interval_claims_its_owner_after_structural_validation() {
+    use culprit_model::roster::ValueAdmissionError;
+    let mssql = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let postgres = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let mut row = measurement();
+    assert_eq!(mssql.admit_value(&row), Ok(()));
+    assert!(matches!(postgres.admit_value(&row), Err(ValueAdmissionError::Refused(_))));
+    row.ended_at = row.started_at.clone();
+    for roster in [mssql, postgres] {
+        assert_eq!(roster.admit_value(&row), Err(ValueAdmissionError::InvalidValue));
     }
 }
 #[test]
 fn optional_layout_and_native_null_do_not_supply_an_observed_zero_or_a_denominator() {
     let mut row = measurement();
     let mut native_layout = layout();
-    {
-        let native = row.mssql_managed_instance.as_mut().unwrap();
-        native.avg_cpu_percent = None;
-        native.virtual_core_count = None;
-        native.io_bytes_written = None;
-    }
-    row.metrics[0].value = None;
+    row.avg_cpu_percent = None;
+    row.virtual_core_count = None;
+    row.io_bytes_written = None;
     native_layout.io_bytes_written = MssqlCatalogAvailability::Unsupported;
     assert!(row.is_valid());
-    assert!(row.mssql_managed_instance.as_ref().unwrap().fits_layout(&native_layout));
-    row.mssql_managed_instance.as_mut().unwrap().io_bytes_written = Some("0".into());
-    assert!(!row.mssql_managed_instance.as_ref().unwrap().fits_layout(&native_layout));
+    assert!(row.fits_layout(&native_layout));
+    assert_eq!(row.cpu_metric().value, None);
+    row.io_bytes_written = Some("0".into());
+    assert!(!row.fits_layout(&native_layout));
     native_layout.io_bytes_written = MssqlCatalogAvailability::Available;
-    assert!(row.mssql_managed_instance.as_ref().unwrap().fits_layout(&native_layout));
-    row.metrics[0].value = Some(0.0);
-    assert!(!row.is_valid(), "NULL CPU cannot become measured zero");
+    assert!(row.fits_layout(&native_layout));
+    row.avg_cpu_percent = Some("0.00".into());
+    assert_eq!(row.cpu_metric().value, Some(0.0));
 }
 #[test]
 fn historical_intervals_never_inherit_current_observer_member_role_or_process() {
@@ -153,24 +153,28 @@ fn historical_intervals_never_inherit_current_observer_member_role_or_process() 
     };
     let row = measurement();
     assert!(history.accepts(&row));
-    assert_ne!(history.current_reader.as_ref().unwrap().observed_from, row.at);
-    for changed in ["replica", "role", "scope", "basis", "period", "clock", "interval"] {
-        let mut row = row.clone();
-        match changed {
-            "replica" => row.replica_id = Some("current-reader-instance".into()),
-            "role" => {
-                row.replica_role =
-                    Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary))
-            }
-            "scope" => row.metrics[0].scope = MeasurementScope::Database,
-            "basis" => row.metrics[0].limit_basis = ResourceLimitBasis::DatabaseLimit,
-            "period" => row.metrics[0].period_ms = Some(60_000),
-            "clock" => row.at = "2020-01-01T06:00:30.000000000Z".into(),
-            "interval" => row.mssql_managed_instance.as_mut().unwrap().started_at = row.at.clone(),
-            _ => unreachable!(),
-        };
-        assert!(!history.accepts(&row), "{changed}");
-    }
+    assert_ne!(history.current_reader.as_ref().unwrap().observed_from, row.ended_at);
+    let portable = ResourceSampleRecord::ManagedInstance(Box::new(row.clone()));
+    let projection = portable.analytical_measurement().into_owned();
+    assert!(projection.replica_id.is_none());
+    assert!(projection.replica_role.is_none());
+    assert_eq!(projection.metrics[0].scope, MeasurementScope::Server);
+    assert_eq!(projection.metrics[0].limit_basis, ResourceLimitBasis::InstanceLimit);
+    assert_eq!(crate::ResourceSample::from_measurement(projection.clone()).cpu_pct, None);
+    let roster = culprit_portable_roster::builtin_roster();
+    let capture = CaptureIdentity { observation_id: "mi-portable-refusal".into(), revision: None };
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::from(projection),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .is_err()
+    );
+    let mut invalid_interval = row;
+    invalid_interval.started_at = invalid_interval.ended_at.clone();
+    assert!(!history.accepts(&invalid_interval));
 }
 #[test]
 fn only_the_original_known_mi_reader_can_bind_the_selected_history_source() {
@@ -216,7 +220,7 @@ fn only_the_original_known_mi_reader_can_bind_the_selected_history_source() {
             ExportedRecord::new_in(
                 &changed,
                 &capture,
-                TelemetryRecord::ResourceSample(measurement()),
+                TelemetryRecord::from(measurement()),
                 crate::test_support::engine(&roster, &changed.target.engine())
             )
             .is_err(),
@@ -258,7 +262,7 @@ fn original_receipts_preserve_full_native_rows_and_withdraw_mutated_interval_fac
     let original = ExportedRecord::new_in(
         &source,
         &capture,
-        TelemetryRecord::ResourceSample(measurement()),
+        TelemetryRecord::from(measurement()),
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
@@ -266,8 +270,8 @@ fn original_receipts_preserve_full_native_rows_and_withdraw_mutated_interval_fac
         DiagnosticEvidenceRef::from_export(&source, &digest(b"original-mi-manifest"), &original, 0).unwrap();
     reference.validate_canonical_record(&source, &original.record).unwrap();
     let mut changed = original.record.clone();
-    let TelemetryRecord::ResourceSample(row) = &mut changed else { panic!() };
-    row.mssql_managed_instance.as_mut().unwrap().io_bytes_written = Some("1".into());
+    let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(row)) = &mut changed else { panic!() };
+    row.io_bytes_written = Some("1".into());
     assert!(reference.validate_canonical_record(&source, &changed).is_err());
     let mut unrelated = source.clone();
     unrelated.observation = SourceObservation::retained_samples(SampleHistoryDescription {
@@ -305,7 +309,7 @@ fn captured_read() -> CapturedManagedInstanceResourceRead {
     let row = ExportedRecord::new_in(
         &source,
         &capture,
-        TelemetryRecord::ResourceSample(measurement()),
+        TelemetryRecord::from(measurement()),
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
@@ -333,7 +337,7 @@ fn saved_history_uses_exact_original_receipts_for_native_values_scope_counts_and
     for label in ["value", "scope", "count", "ordinal", "digest"] {
         let mut changed = original.clone();
         match label {
-            "value" => changed.observations[0].mssql_managed_instance.as_mut().unwrap().io_request = Some("1".into()),
+            "value" => changed.observations[0].io_request = Some("1".into()),
             "scope" => changed.description.source = "resources".into(),
             "count" => {
                 let SourceObservation::SampleHistory {

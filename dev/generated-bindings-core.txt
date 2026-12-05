@@ -277,8 +277,8 @@ ReplicationGauge.ts ReplicationIncident.ts ReplicationMemberCondition.ts Replica
 ReplicationMemberIdentity.ts ReplicationMemberInterval.ts ReplicationMemberReading.ts ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestGrantAssociation.ts RequestMemoryMembership.ts
-RequestMemorySnapshot.ts RequestResourceCounters.ts ResourceDiscoveryRequest.ts ResourceLimitBasis.ts
-ResourceMeasurement.ts ResourceMetricSample.ts ResourceSample.ts ResourceStatistic.ts ResourceUnit.ts
+RequestMemorySnapshot.ts RequestResourceCounters.ts ResourceDiscoveryRequest.ts
+ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
 ResultSet.ts RetainedActualPlan.ts RetainedActualPlanRequest.ts RetainedFailureExplanation.ts
 RetainedFailureReport.ts RetainedPlanProvenance.ts RetentionCoverage.ts RetentionHorizon.ts
 RetentionObservation.ts RetentionQueryContext.ts RetentionQueryRelationship.ts RetentionSnapshot.ts

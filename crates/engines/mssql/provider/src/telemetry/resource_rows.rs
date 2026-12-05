@@ -25,11 +25,11 @@ impl ResourcePager {
                 return Err(decode::malformed());
             }
             if records.len() < limit as usize {
-                records.push(TelemetryRecord::ResourceSample(sample.clone()));
+                records.push(TelemetryRecord::from(sample.clone()));
             }
         }
         let next = records.last().and_then(|row| match row {
-            TelemetryRecord::ResourceSample(row) => Some(row.at.clone()),
+            TelemetryRecord::ResourceSample(row) => Some(row.at().to_owned()),
             _ => None,
         });
         self.rows = self.rows.checked_add(records.len() as u32).ok_or_else(decode::malformed)?;

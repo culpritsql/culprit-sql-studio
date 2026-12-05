@@ -23,12 +23,13 @@ pub async fn mi_interval_projection_preserves_original_scope_wide_values_and_par
         assert_eq!(capture.source(), &source);
         assert_eq!(capture.captured_rows(TelemetryStream::ResourceSamples), Some(records.len() as u32));
         if let Some(row) = capture.records().first() {
-            let TelemetryRecord::ResourceSample(native) = &row.row().record else { panic!() };
+            let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::ManagedInstance(native)) =
+                &row.row().record
+            else {
+                panic!()
+            };
             assert!(native.replica_id.is_none() && native.replica_role.is_none());
-            assert_eq!(
-                native.mssql_managed_instance.as_ref().unwrap().io_bytes_read.as_deref(),
-                Some("9223372036854775807")
-            );
+            assert_eq!(native.io_bytes_read.as_deref(), Some("9223372036854775807"));
         }
     }
 }

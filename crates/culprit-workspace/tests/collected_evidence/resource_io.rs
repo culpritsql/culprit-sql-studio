@@ -54,7 +54,10 @@ async fn sdk_keeps_all_original_resource_dimensions_and_role_without_a_physical_
         assert_eq!(capture.captured_rows(TelemetryStream::ResourceSamples), Some(1));
         let actual = &capture.records()[0].row().record;
         assert_eq!(actual, &rows[0]);
-        let TelemetryRecord::ResourceSample(point) = actual else { panic!() };
+        let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(point)) = actual
+        else {
+            panic!()
+        };
         assert_eq!(point.replica_id, None);
         assert_eq!(point.metrics.len(), 11);
         assert_eq!(point.metrics[0].value, Some(0.0));

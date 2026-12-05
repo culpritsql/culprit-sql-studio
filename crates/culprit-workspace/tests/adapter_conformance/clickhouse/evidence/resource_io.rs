@@ -178,7 +178,11 @@ async fn genuine_resource_role_capture_seal_restart_and_readback_preserve_all_di
         assert_eq!(capture.records().len(), 1);
         let expected = ExportedRecord::new(&source, capture.capture(), records[0].clone()).unwrap();
         assert_eq!(capture.records()[0].row(), &expected);
-        let TelemetryRecord::ResourceSample(point) = &capture.records()[0].row().record else { panic!() };
+        let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(point)) =
+            &capture.records()[0].row().record
+        else {
+            panic!()
+        };
         assert_eq!(point.replica_id, None);
         assert_eq!(point.metrics.len(), 11);
         assert_eq!(point.metrics[0].value, Some(0.0));

@@ -27,7 +27,6 @@ pub mod instance_resource_report;
 pub mod jobs_report;
 pub mod maintenance_blocking_report;
 pub mod maintenance_progress_report;
-pub mod managed_instance_resource_report;
 pub mod memory_clerk_report;
 pub mod mssql;
 pub mod page_server_read_report;

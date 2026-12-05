@@ -829,7 +829,7 @@ fn storage() -> Error {
 }
 
 mod completed_managed_instance_resources;
-pub use completed_managed_instance_resources::{CompletedManagedInstanceResources, CompletedResourceSamples};
+pub use completed_managed_instance_resources::CompletedResourceSamples;
 
 pub(crate) fn prepare_native_range(
     directory: &Path,

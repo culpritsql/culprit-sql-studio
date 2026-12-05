@@ -34,7 +34,9 @@ pub fn readable_resource_history_case(member: Option<&str>) -> (CollectionDescri
         })),
     );
     for row in &mut records {
-        let TelemetryRecord::ResourceSample(row) = row else { panic!() };
+        let TelemetryRecord::ResourceSample(crate::telemetry::ResourceSampleRecord::Portable(row)) = row else {
+            panic!()
+        };
         row.replica_id = None;
         row.replica_role =
             Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::HighAvailabilitySecondary));

@@ -10,26 +10,8 @@ use culprit_core::{
     serialization::{JsonSizeError, json_size},
 };
 
-const MAX_QUERIES: u32 = 12;
-fn native_limit(budget: &CollectionBudget) -> u32 {
-    budget
-        .max_snapshot_rows
-        .min(MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS)
-        .min(budget.page_rows.saturating_mul(budget.max_pages))
-}
-pub(in crate::telemetry) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    CollectionBudget {
-        max_queries: requested.max_queries.min(MAX_QUERIES),
-        max_snapshot_rows: requested.max_snapshot_rows.min(MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS),
-        page_rows: requested.page_rows.min(64),
-        page_bytes: requested.page_bytes.min(128 * 1024),
-        total_bytes: requested.total_bytes.min(2 * 1024 * 1024),
-        max_pages: requested.max_pages.min(64),
-        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
-        total_timeout_ms: requested.total_timeout_ms.min(5_000),
-        ..requested.clone()
-    }
-}
+use culprit_mssql_knowledge::resources::managed_instance::{bounded_budget, row_limit, supported_edition};
+
 pub(in crate::telemetry) struct ManagedInstanceResourceSource<R: NativeStreamRead = Session> {
     inner: culprit_core::read_adapter::FrozenSource<Reader<R>>,
 }
@@ -88,40 +70,39 @@ impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Read
             return Err(CollectionStop::SourceChanged.error());
         }
         let generation = connection(&self.io)?;
-        let layout = if before.edition == crate::probe::ENGINE_EDITION_MANAGED_INSTANCE {
+        let layout = if supported_edition(before.edition) {
             native::layout(&mut self.io, before.major).await?
         } else {
             native::Layout::unsupported()
         };
         require_connection(&self.io, generation)?;
         let selected = window(request)?;
-        let (context, observed_at, coverage, native_rows, records) = if layout.available()
-            && before.edition == crate::probe::ENGINE_EDITION_MANAGED_INSTANCE
-        {
-            let context = before.context(&mut self.io).await?.ok_or_else(unsupported)?;
-            require_connection(&self.io, generation)?;
-            let read = native::read(&mut self.io, &selected, &layout, native_limit(&request.budget), &context).await?;
-            if ObservationBounds::new(&before.observed_at, &read.observed_at).is_none() {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            let mut coverage = StateSourceCoverage::observed(
-                MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
-                read.records.len() as u32,
-                !read.records.is_empty() && !read.limited,
-            );
-            if read.limited {
-                coverage.stopped = Some(CollectionStop::RowLimit);
-            }
-            let records = read.records.into_iter().map(TelemetryRecord::ResourceSample).collect::<Vec<_>>();
-            (Some(context), read.observed_at, coverage, read.native_rows, records)
-        } else {
-            let coverage = StateSourceCoverage::unavailable(
-                MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
-                layout.unavailable_code(),
-                None,
-            );
-            (None, before.observed_at.clone(), coverage, 0, Vec::new())
-        };
+        let (context, observed_at, coverage, native_rows, records) =
+            if layout.available() && supported_edition(before.edition) {
+                let context = before.context(&mut self.io).await?.ok_or_else(unsupported)?;
+                require_connection(&self.io, generation)?;
+                let read = native::read(&mut self.io, &selected, &layout, row_limit(&request.budget), &context).await?;
+                if ObservationBounds::new(&before.observed_at, &read.observed_at).is_none() {
+                    return Err(CollectionStop::SourceChanged.error());
+                }
+                let mut coverage = StateSourceCoverage::observed(
+                    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
+                    read.records.len() as u32,
+                    !read.records.is_empty() && !read.limited,
+                );
+                if read.limited {
+                    coverage.stopped = Some(CollectionStop::RowLimit);
+                }
+                let records = read.records.into_iter().map(TelemetryRecord::from).collect::<Vec<_>>();
+                (Some(context), read.observed_at, coverage, read.native_rows, records)
+            } else {
+                let coverage = StateSourceCoverage::unavailable(
+                    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
+                    layout.unavailable_code(),
+                    None,
+                );
+                (None, before.observed_at.clone(), coverage, 0, Vec::new())
+            };
         require_connection(&self.io, generation)?;
         let current_reader = if let Some(context) = &context {
             Some(Box::new(NativeReadContext {
@@ -142,7 +123,7 @@ impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Read
             source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
             partition: SourcePartition::Target,
             continuity: SourceContinuity::Unverified,
-            observation: MssqlManagedInstanceResourceHistory {
+            observation: managed_instance_observation(MssqlManagedInstanceResourceHistory {
                 from: selected.from.to_rfc3339(),
                 until: selected.until.to_rfc3339(),
                 native_engine_edition: before.edition,
@@ -151,8 +132,7 @@ impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Read
                 coverage,
                 native_rows,
                 layout: layout.native,
-            }
-            .into_observation(),
+            }),
         };
         json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
             JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),

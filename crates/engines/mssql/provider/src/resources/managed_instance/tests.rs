@@ -149,13 +149,11 @@ async fn one_selected_window_query_preserves_native_interval_totals_and_exact_de
     assert_eq!(result.native_rows, 1);
     assert!(!result.limited);
     assert_eq!(reader.buffered.calls.len(), 1);
-    let native = result.records[0].mssql_managed_instance.as_ref().unwrap();
+    let native = &result.records[0];
     assert_eq!(native.io_request.as_deref(), Some("9007199254740993"));
     assert_eq!(native.storage_space_used_mb.as_deref(), Some("9007199254740992.25"));
     assert_eq!(native.io_bytes_written.as_deref(), Some("0"));
-    assert_eq!(result.records[0].metrics.len(), 1);
-    assert_eq!(result.records[0].metrics[0].value, Some(12.34));
-    assert_eq!(result.records[0].replica_id, None);
+    assert_eq!(result.records[0].cpu_metric().value, Some(12.34));
     let call = &reader.buffered.calls[0];
     assert_eq!(call.limit, 3);
     assert!(matches!(&call.parameters[0],Parameter::Text(value) if value=="2020-01-01T06:00:00+00:00"));
@@ -181,8 +179,8 @@ async fn native_nulls_and_unsupported_columns_remain_independent_without_an_alte
     );
     let mut reader = StreamRead::new(vec![Ok(vec![row])]);
     let result = read(&mut reader, &crate::resources::test_support::window(), &layout, 2, &owner()).await.unwrap();
-    assert_eq!(result.records[0].metrics[0].value, None);
-    assert_eq!(result.records[0].mssql_managed_instance.as_ref().unwrap().virtual_core_count, None);
+    assert_eq!(result.records[0].cpu_metric().value, None);
+    assert_eq!(result.records[0].virtual_core_count, None);
     assert!(reader.buffered.calls[0].sql.contains("CAST(NULL AS nvarchar(256)) AS io_bytes_written"));
     assert!(!reader.buffered.calls[0].sql.contains("s.io_bytes_written"));
     assert_eq!(reader.buffered.calls.len(), 1);
@@ -292,11 +290,8 @@ async fn unsupported_cpu_column_does_not_hide_known_native_storage_or_interval_i
     let row = replace(&first(), &[("avg_cpu_percent", Val::Null)]);
     let mut reader = StreamRead::new(vec![Ok(vec![row])]);
     let read = read(&mut reader, &crate::resources::test_support::window(), &layout, 2, &owner()).await.unwrap();
-    assert_eq!(read.records[0].metrics[0].value, None);
-    assert_eq!(
-        read.records[0].mssql_managed_instance.as_ref().unwrap().io_request.as_deref(),
-        Some("9007199254740993")
-    );
+    assert_eq!(read.records[0].cpu_metric().value, None);
+    assert_eq!(read.records[0].io_request.as_deref(), Some("9007199254740993"));
     assert!(reader.buffered.calls[0].sql.contains("CAST(NULL AS nvarchar(256)) AS avg_cpu_percent"));
     for field in ["start_time", "end_time"] {
         assert!(reader.buffered.calls[0].sql.contains(&format!("CAST(s.{field} AS datetime2(7))")));

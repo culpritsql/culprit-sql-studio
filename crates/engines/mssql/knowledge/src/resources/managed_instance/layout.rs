@@ -1,11 +1,13 @@
 //! One bounded native column roster, separate from native NULL values and source read permissions.
 use super::*;
-use crate::read::{integer, optional_boolean, optional_integer, optional_text};
-use culprit_core::telemetry::MssqlCatalogAvailability as Availability;
+use crate::catalog::MssqlCatalogAvailability as Availability;
+use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text};
+use culprit_model::{ErrorCode, Result};
+use culprit_protocol::CollectionStop;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Field {
+pub enum Field {
     Start,
     End,
     Cpu,
@@ -21,7 +23,7 @@ pub(super) enum Field {
     Hardware,
 }
 impl Field {
-    pub(super) const ALL: [Self; 13] = [
+    pub const ALL: [Self; 13] = [
         Self::Start,
         Self::End,
         Self::Cpu,
@@ -36,7 +38,7 @@ impl Field {
         Self::Sku,
         Self::Hardware,
     ];
-    pub(super) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Start => "start_time",
             Self::End => "end_time",
@@ -53,7 +55,7 @@ impl Field {
             Self::Hardware => "hardware_generation",
         }
     }
-    pub(super) fn supported(self, row: &Rec) -> Result<bool> {
+    pub fn supported(self, row: &NativeRow) -> Result<bool> {
         let native = integer(row, "native_type")?;
         Ok(match self {
             Self::Start => native == 42 && integer(row, "native_scale")? <= 7,
@@ -77,13 +79,13 @@ impl Field {
     }
 }
 
-pub(crate) struct Layout {
-    pub(crate) native: MssqlManagedInstanceResourceLayout,
+pub struct Layout {
+    pub native: MssqlManagedInstanceResourceLayout,
     pub source_permission: Option<bool>,
     pub observer_permission: Option<bool>,
 }
 impl Layout {
-    pub(crate) fn unsupported() -> Self {
+    pub fn unsupported() -> Self {
         let status = Availability::Unsupported;
         Self {
             source_permission: None,
@@ -104,7 +106,7 @@ impl Layout {
             },
         }
     }
-    pub(super) fn decode(rows: &[Rec], major: u32) -> Result<Self> {
+    pub fn decode(rows: &[&NativeRow], major: u32) -> Result<Self> {
         if rows.is_empty() || rows.len() > Field::ALL.len() {
             return Err(invalid_data());
         }
@@ -174,12 +176,12 @@ impl Layout {
             },
         })
     }
-    pub(crate) fn available(&self) -> bool {
+    pub fn available(&self) -> bool {
         self.native.interval == Availability::Available
             && self.source_permission == Some(true)
             && self.observer_permission == Some(true)
     }
-    pub(crate) fn unavailable_code(&self) -> ErrorCode {
+    pub fn unavailable_code(&self) -> ErrorCode {
         if self.source_permission == Some(false) || self.observer_permission == Some(false) {
             ErrorCode::PermissionDenied
         } else if self.native.interval == Availability::Unsupported {
@@ -188,7 +190,7 @@ impl Layout {
             ErrorCode::QueryFailed
         }
     }
-    pub(super) fn status(&self, field: Field) -> Availability {
+    pub fn status(&self, field: Field) -> Availability {
         match field {
             Field::Start | Field::End => self.native.interval,
             Field::Cpu => self.native.cpu,

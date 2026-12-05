@@ -522,8 +522,7 @@ async fn window_telemetry_projects_authenticated_resource_samples_within_compati
         }),
     };
     let make_sample = |at: &str, cpu: f64, mem: f64| {
-        TelemetryRecord::ResourceSample(ResourceMeasurement {
-            mssql_managed_instance: None,
+        TelemetryRecord::from(ResourceMeasurement {
             data_io_accounting: DataIoAccounting::DataFiles,
             at: at.into(),
             replica_id: None,

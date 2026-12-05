@@ -44,8 +44,8 @@ async fn suspect_pages_page_one_replays_only_the_committed_range_and_ordinal() {
             assert_eq!(row[column(schema, "FactKind")], json!("declared-sample"));
             assert_eq!(row[column(schema, "NativeSource")], json!("suspect_pages"));
             let projected = schema.logical_values(row).unwrap();
-            assert_eq!(projected["FormatVersion"], json!(94));
-            assert_eq!(projected["RepresentationVersion"], json!(6));
+            assert_eq!(projected["FormatVersion"], json!(culprit_core::telemetry::EXPORT_FORMAT_VERSION));
+            assert_eq!(projected["RepresentationVersion"], json!(culprit_core::telemetry::REPRESENTATION_VERSION));
             assert_eq!(row[column(schema, "RangeId")], json!(manifest.range_id));
             assert_eq!(row[column(schema, "Dataset")], json!("mssql.suspect-pages"));
             assert_eq!(row[column(schema, "NativePayloadDigest")], json!(capture.records()[0].native_payload_sha256()));

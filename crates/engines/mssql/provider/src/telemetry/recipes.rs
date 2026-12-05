@@ -198,7 +198,7 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(&[crate::probe::ENGINE_EDITION_MANAGED_INSTANCE])
-    .bounded(resources::managed_instance_budget)
+    .bounded(culprit_mssql_knowledge::resources::managed_instance::bounded_budget)
     .version(read_sources::resources::MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE.version),
     Registration::database(
         read_sources::resources::POOL_RESOURCE_HISTORY_RECIPE.id,

@@ -101,6 +101,21 @@ const TABLES: Source = Source { name: crate::collector::ID, reads: "tables", del
         self.write(inventory, declaration + "pub const ALL: &[Source] = &[];")
         self.assertEqual(self.owner_errors("mysql", sources), [f"{inventory}:1: TABLES is missing from this provider's ALL"])
 
+    def test_core_inventory_can_reference_the_same_sql_server_owner_declaration_as_its_provider(self):
+        source = "read_sources::resources::HISTORY.id"
+        self.write(Path("crates/culprit-core/src/telemetry/resources.rs"),
+                   f"pub const LATE_SOURCE: &str = culprit_mssql::{source};")
+        self.write(Path("crates/engines/mssql/knowledge/src/read_sources.rs"), """
+pub mod resources {
+    pub const HISTORY: super::SourceDeclaration = source!("history", label);
+}
+""")
+        self.assertEqual(self.owner_errors("mssql", f"""
+use culprit_mssql_knowledge::read_sources;
+pub const ALL: &[Source] = &[HISTORY];
+pub const HISTORY: Source = Source {{ name: {source}, reads: label, delivers: &[] }};
+"""), [])
+
     def test_owner_reexport_rejects_missing_exports_and_duplicate_ids(self):
         inventory = Path("crates/engines/mysql/knowledge/src/reads/sources.rs")
         owner = """pub const FIRST: Source = source("one", label);

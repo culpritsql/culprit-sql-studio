@@ -263,9 +263,6 @@ mod telemetry_reexports {
     pub use crate::reports::jobs_report::*;
     pub use crate::reports::maintenance_blocking_report::MaintenanceBlockingReport;
     pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport};
-    pub use crate::reports::managed_instance_resource_report::{
-        ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
-    };
     pub use crate::reports::memory_clerk_report::{MemoryClerkEntry, MemoryClerkField, MemoryClerkReport};
     pub use crate::reports::page_wait_report::{
         PageTaskHolderBound, PageTaskHolderExplanation, PageTaskHolderReport, PageWaitActivityEvidence,
@@ -326,6 +323,9 @@ mod telemetry_reexports {
     pub use crate::warehouse_fleet::*;
     pub use crate::warehouse_window::*;
     pub use culprit_model::{GenericSection, JobEntryRow, JobsSection, SectionCell, SectionStatus};
+    pub use culprit_mssql::resources::managed_instance::report::{
+        ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
+    };
 }
 pub use telemetry_reexports::*;
 

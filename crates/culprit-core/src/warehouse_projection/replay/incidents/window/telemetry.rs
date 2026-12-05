@@ -98,7 +98,9 @@ pub(in crate::warehouse_projection::replay) fn project(
         {
             let mut samples = Vec::new();
             for record in capture.records() {
-                if let TelemetryRecord::ResourceSample(measurement) = &record.row().record {
+                if let TelemetryRecord::ResourceSample(crate::telemetry::ResourceSampleRecord::Portable(measurement)) =
+                    &record.row().record
+                {
                     samples.push(ResourceSample::from_measurement(measurement.clone()));
                 }
             }

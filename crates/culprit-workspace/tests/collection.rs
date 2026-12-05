@@ -1262,8 +1262,7 @@ async fn dropping_journaled_native_work_requires_quiescence_after_restart() {
 
 fn resource_record(at: &str) -> TelemetryRecord {
     use culprit_core::telemetry::*;
-    TelemetryRecord::ResourceSample(ResourceMeasurement {
-        mssql_managed_instance: None,
+    TelemetryRecord::from(ResourceMeasurement {
         replica_role: None,
         data_io_accounting: culprit_core::telemetry::DataIoAccounting::Unknown,
         at: at.into(),
@@ -1348,7 +1347,7 @@ async fn a_runtime_provider_can_capture_and_replay_resource_history_without_quer
     assert!(!output.join("runtime.ndjson").exists());
     let row: Value =
         serde_json::from_str(std::fs::read_to_string(output.join("resources.ndjson")).unwrap().trim()).unwrap();
-    assert_eq!(row["record"]["data"]["metrics"][0]["value"], 0.0);
+    assert_eq!(row["record"]["data"]["sample"]["metrics"][0]["value"], 0.0);
     assert_eq!(outbox.status(10, None).await.unwrap().ready, 1);
 }
 #[tokio::test]
@@ -2125,7 +2124,7 @@ async fn native_query_counters_without_plans_or_replica_dimensions_complete() {
     let first: Value = serde_json::from_str(rows.lines().next().unwrap()).unwrap();
     assert!(first["record_id"].is_string());
     assert!(first["record"]["data"]["key"]["references"]["plan"].is_null());
-    assert_eq!(first["record"]["data"]["metrics"].as_array().unwrap().len(), 1);
+    assert_eq!(first["record"]["data"]["sample"]["metrics"].as_array().unwrap().len(), 1);
 }
 #[tokio::test]
 async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay() {

@@ -59,8 +59,7 @@ fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> P
     let directory = root.join(&capture.observation_id);
     let mut writer = crate::record_verification::create(&directory, request, capture, None).unwrap();
     writer.describe(source).unwrap();
-    let row = TelemetryRecord::ResourceSample(ResourceMeasurement {
-        mssql_managed_instance: None,
+    let row = TelemetryRecord::from(ResourceMeasurement {
         replica_role: None,
         data_io_accounting: culprit_core::telemetry::DataIoAccounting::Unknown,
         at: "2020-01-01T06:00:15Z".into(),
