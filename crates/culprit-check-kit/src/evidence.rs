@@ -8,7 +8,7 @@ use culprit_model::{
 
 use crate::Scan;
 
-const HOURS_PER_DAY: f64 = 24.0;
+pub const HOURS_PER_DAY: f64 = 24.0;
 const SECONDS_PER_HOUR: f64 = 3600.0;
 pub const MIN_ABSENCE_HOURS: f64 = 7.0 * HOURS_PER_DAY;
 

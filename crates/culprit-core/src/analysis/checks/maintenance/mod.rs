@@ -23,7 +23,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     [
         Kit(&crate::engines::COLUMNAR_HEALTH_CHECK),
         Legacy(&StaleStatsCheck),
-        Legacy(&HeapTableCheck),
+        Kit(&HeapTableCheck),
         Legacy(&DeadRowsCheck),
         Kit(&XidAgeCheck),
         Kit(&crate::analysis::checks::postgres::multixact_age::MultixactAgeCheck),
