@@ -87,7 +87,7 @@ impl QualificationFixture {
     pub fn baseline_activity(case: QualificationFixtureCase) -> Self {
         let mut fixture = Self::baseline(case);
         let (mut source, records) = replica_activity_evidence_cases().remove(0);
-        source.target = fixture.scope.target.clone();
+        source.target = fixture.scope.target.clone().into();
         fixture.source = source;
         fixture.records = records;
         fixture.metrics.templates[0].rows_decoded = fixture.records.len().to_string();

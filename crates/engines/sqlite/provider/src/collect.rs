@@ -60,7 +60,7 @@ pub(crate) fn probe(conn: &Connection, path: &Path) -> ServerInfo {
 }
 
 pub(crate) fn acquire(
-    conn: &Connection,
+    conn: &mut Connection,
     path: &Path,
     connection: String,
     environment: Environment,
@@ -72,10 +72,11 @@ pub(crate) fn acquire(
     if let Some(file) = &file {
         file.bound_to(conn, path)?;
     }
-    let progress = operation.clone();
-    conn.progress_handler(100, Some(move || progress.stopped())).map_err(|error| map_error(&error))?;
     let budget = CollectionBudget::upper_limits();
-    let mut session = ScanFileSession { reader: CatalogReader::new(conn, &budget, accounting), conn, path, operation };
+    let mut reader = CatalogReader::new(&mut *conn, &budget, accounting);
+    let progress = operation.clone();
+    reader.monitor_progress(move || progress.stopped()).map_err(|error| map_error(&error))?;
+    let mut session = ScanFileSession { reader, path, operation };
     let acquisition = scan::acquire(
         &mut session,
         database_name(path),
@@ -90,8 +91,7 @@ pub(crate) fn acquire(
 }
 
 struct ScanFileSession<'a> {
-    reader: CatalogReader<'a>,
-    conn: &'a Connection,
+    reader: CatalogReader<'a, &'a mut Connection>,
     path: &'a Path,
     operation: culprit_core::limits::OperationHandle,
 }
@@ -108,12 +108,12 @@ impl ScanSession for ScanFileSession<'_> {
         let duration = Duration::from_millis(budget_ms.into());
         let handle = self.operation.clone();
         let stopped = || culprit_core::message!("provider.sqlite.sizes.reading_interrupted");
-        self.conn
-            .progress_handler(100, Some(move || handle.stopped() || started.elapsed() >= duration))
+        self.reader
+            .monitor_progress(move || handle.stopped() || started.elapsed() >= duration)
             .map_err(|error| reading_stopped(&error))?;
         let read = self.reader.query(sql, []);
         let handle = self.operation.clone();
-        self.conn.progress_handler(100, Some(move || handle.stopped())).map_err(|error| reading_stopped(&error))?;
+        self.reader.monitor_progress(move || handle.stopped()).map_err(|error| reading_stopped(&error))?;
         read.map_err(|error| {
             if error.code == culprit_core::ErrorCode::Timeout {
                 stopped()

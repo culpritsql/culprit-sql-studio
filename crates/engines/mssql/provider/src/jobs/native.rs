@@ -158,10 +158,7 @@ pub(super) async fn capture<R: NativeRead>(
 }
 
 fn instance_authority(owner: &crate::instance::Context) -> Result<AgentAuthority> {
-    Ok(AgentAuthority::Instance {
-        member: read_contract::shared(&owner.identity),
-        epoch: Digest::parse(&owner.capture_epoch()?)?,
-    })
+    Ok(AgentAuthority::Instance { member: owner.identity.clone(), epoch: Digest::parse(&owner.capture_epoch()?)? })
 }
 
 fn azure_authority(database: &culprit_core::DatabaseIdentity, physical_guid: String) -> Result<AgentAuthority> {

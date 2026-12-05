@@ -529,11 +529,5 @@ fn snapshot_report(
         roster,
         &Default::default(),
     )?;
-    let job_section = match &report {
-        culprit_core::LocalSnapshotReport::Jobs(jobs) => {
-            Some(culprit_core::analysis::jobs::retained_section(owner, jobs)?)
-        }
-        _ => None,
-    };
-    Ok(LocalCapturedAnalysis::Snapshot(LocalSnapshotAnalysis { original, report, job_section }))
+    Ok(LocalCapturedAnalysis::Snapshot(LocalSnapshotAnalysis { original, report }))
 }
