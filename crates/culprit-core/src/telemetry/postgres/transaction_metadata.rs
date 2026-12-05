@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 pub const POSTGRES_TRANSACTION_METADATA_SOURCE: &str = "postgres-transaction-metadata";
 pub const MAX_TRANSACTION_METADATA_BACKENDS: usize = 32;
-pub const MAX_TRANSACTION_METADATA_RETAINERS: usize = 32;
+pub use culprit_postgres_knowledge::retention::MAX_TRANSACTION_METADATA_RETAINERS;
 
 /// Native wait-family semantics supplied by the provider, never inferred from arbitrary lock counts or SQL.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

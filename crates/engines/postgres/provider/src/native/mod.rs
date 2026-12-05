@@ -4,7 +4,8 @@ pub(crate) mod catalog {
     pub use culprit_pgwire_host::catalog::*;
     pub use culprit_postgres_knowledge::family::catalog::{DefinitionRead, DefinitionText, statistics_visible};
 }
-pub(crate) mod cleanup;
+#[cfg(test)]
+mod cleanup;
 pub(crate) mod indexes;
 pub(crate) mod instance;
 pub(crate) mod jobs;
@@ -18,7 +19,8 @@ pub(crate) mod sequences;
 pub(crate) mod sessions;
 pub(crate) mod settings;
 pub(crate) mod statements;
-pub(crate) mod transaction_metadata;
+#[cfg(test)]
+mod transaction_metadata;
 use crate::{read::QueryRead, rows::Row};
 use culprit_core::{Result, telemetry::CollectionStop};
 
@@ -54,9 +56,7 @@ pub(crate) async fn one<R: QueryRead>(reader: &mut R, sql: &str) -> Result<Row> 
     }
     Ok(rows.remove(0))
 }
-pub(crate) fn iso(expression: &str) -> String {
-    format!("pg_catalog.to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
-}
+pub(crate) use culprit_postgres_knowledge::family::iso_micros as iso;
 
 pub(crate) mod readable_secondary_recovery;
 

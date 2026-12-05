@@ -45,7 +45,7 @@ fn scripted() -> Scripted {
     scripted_at(AT)
 }
 fn scripted_at(at: &str) -> Scripted {
-    let coverage = serde_json::to_string(&native::cleanup::coverage(false)).unwrap();
+    let coverage = serde_json::to_string(&culprit_postgres_knowledge::retention::read::coverage(false)).unwrap();
     Scripted {
         native: fixture::Reader {
             replies: [

@@ -271,11 +271,12 @@ async fn observe_point<R: QueryRead>(
     if !reading.caches.iter().any(|cache| same_request(&cache.actor, key, statement)) {
         return Ok(None);
     }
-    let retainers = native::transaction_metadata::read_retainers(
-        reader,
+    let held = &mut *reader;
+    let retainers = culprit_postgres_knowledge::retention::read::acquire_retainers(
         meta.version,
         meta.standby,
         (request.budget.max_snapshot_rows as usize).min(MAX_TRANSACTION_METADATA_RETAINERS),
+        |sql, limit| async move { held.query(&sql, limit).await },
     )
     .await?;
     let keys = reading

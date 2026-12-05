@@ -1,7 +1,7 @@
 //! Reads and session contracts shared by the PostgreSQL wire family.
 
 mod read_sql;
-pub use read_sql::{activity, catalog, settings};
+pub use read_sql::{activity, catalog, iso_micros, settings};
 pub mod connection_limit_words;
 pub mod foreign_key_words;
 pub mod hypopg;
