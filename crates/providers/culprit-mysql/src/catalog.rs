@@ -154,8 +154,10 @@ pub(crate) async fn indexes(
     let mut sizes = IndexPages::default();
     for row in query_with(
         conn,
-        "SELECT TABLE_NAME AS name, ENGINE AS engine, PARTITION_NAME AS part, SUBPARTITION_NAME AS subpart
-           FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = CAST(? AS BINARY)",
+        "SELECT p.TABLE_NAME AS name, t.ENGINE AS engine, p.PARTITION_NAME AS part, p.SUBPARTITION_NAME AS subpart
+           FROM information_schema.PARTITIONS p JOIN information_schema.TABLES t
+             ON t.TABLE_SCHEMA = CAST(p.TABLE_SCHEMA AS BINARY) AND t.TABLE_NAME = CAST(p.TABLE_NAME AS BINARY)
+          WHERE p.TABLE_SCHEMA = CAST(? AS BINARY)",
         vec![Value::from(db)],
     )
     .await?
