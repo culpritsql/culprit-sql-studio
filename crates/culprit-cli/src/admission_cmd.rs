@@ -1,7 +1,7 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_core::{Result, telemetry::CollectionAdmissionRecord};
-use culprit_workspace::Workspace;
+use culprit_workspace::{CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, Workspace};
 use serde::Serialize;
 use serde_json::json;
 
@@ -21,10 +21,7 @@ pub(crate) async fn run(workspace: &Workspace, command: AdmissionCommand, out: &
     match command {
         AdmissionCommand::Status => {
             let records = workspace.collection_admission_summary().await?;
-            let pending = records
-                .iter()
-                .map(|record| PendingAdmission::inspect(workspace, record))
-                .collect::<Result<Vec<_>>>()?;
+            let pending = records.iter().map(|record| PendingAdmission::inspect(workspace, record)).collect::<Vec<_>>();
             if out.format() == Format::Json {
                 out.value(&json!({ "pending": pending }));
             } else if pending.is_empty() {
@@ -54,18 +51,14 @@ pub(crate) async fn run(workspace: &Workspace, command: AdmissionCommand, out: &
 struct PendingAdmission<'a> {
     #[serde(flatten)]
     record: &'a CollectionAdmissionRecord,
-    current_name: Option<String>,
-    original_route_current: Option<bool>,
+    current_target: Option<CurrentRecoveryTarget>,
 }
 
 impl<'a> PendingAdmission<'a> {
-    fn inspect(workspace: &Workspace, record: &'a CollectionAdmissionRecord) -> Result<Self> {
-        let Some(original) = &record.original_target else {
-            return Ok(Self { record, current_name: None, original_route_current: None });
-        };
-        let current = workspace.current_scan_recovery_route(&original.route.connection_id)?;
-        let original_route_current = Some(current.as_ref() == Some(&original.route));
-        Ok(Self { record, current_name: current.map(|route| route.name), original_route_current })
+    fn inspect(workspace: &Workspace, record: &'a CollectionAdmissionRecord) -> Self {
+        let current_target =
+            record.original_target.as_ref().map(|original| workspace.current_recovery_target(&original.route));
+        Self { record, current_target }
     }
 
     fn write(&self, out: &Out) -> Result<()> {
@@ -76,15 +69,45 @@ impl<'a> PendingAdmission<'a> {
             out.done(&culprit_core::t!(
                 "collection.admission.original_target",
                 engine = target.engine.as_str(),
-                host = target.host.as_deref().unwrap_or(&unspecified),
+                host = display_label(target.host.as_ref()),
                 port = port.as_deref().unwrap_or(&unspecified),
-                database = target.database.as_deref().unwrap_or(&unspecified)
+                database = display_label(target.database.as_ref())
             ));
+            match &target.transport {
+                RecoveryTransport::Ssh { draft, jump, port } => {
+                    let port = port.map(|port| port.to_string());
+                    out.done(&culprit_core::t!(
+                        "collection.admission.ssh_path",
+                        jump = display_label(Some(jump)),
+                        port = port.as_deref().unwrap_or(&unspecified)
+                    ));
+                    if *draft {
+                        out.done(&culprit_core::t!("collection.admission.ssh_draft"));
+                    }
+                }
+                RecoveryTransport::Direct { draft: true } => {
+                    out.done(&culprit_core::t!("collection.admission.direct_draft"));
+                }
+                RecoveryTransport::Direct { draft: false } => {}
+            }
         }
-        if self.original_route_current == Some(false) {
-            out.done(&culprit_core::t!("collection.admission.route_changed"));
+        match &self.current_target {
+            Some(CurrentRecoveryTarget::Known { matches_original: false, .. }) => {
+                out.done(&culprit_core::t!("collection.admission.route_changed"));
+            }
+            Some(CurrentRecoveryTarget::Absent) => out.done(&culprit_core::t!("collection.admission.current_absent")),
+            Some(CurrentRecoveryTarget::Unknown) => out.done(&culprit_core::t!("collection.admission.current_unknown")),
+            Some(CurrentRecoveryTarget::Known { matches_original: true, .. }) | None => {}
         }
         Ok(())
+    }
+}
+
+fn display_label(label: Option<&RecoveryLabel>) -> String {
+    match label {
+        Some(RecoveryLabel::Named { label }) => label.clone(),
+        Some(RecoveryLabel::Masked) => culprit_core::t!("collection.admission.masked"),
+        None => culprit_core::t!("collection.admission.unspecified"),
     }
 }
 

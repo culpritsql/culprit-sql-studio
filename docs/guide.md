@@ -460,7 +460,7 @@ The workspace also keeps a durable safety record for each saved connection, incl
 culprit collect admission status --json
 ```
 
-The `pending` list shows the original configured database target and whether its saved route is still current. Use the original target when verifying that an observation's work has stopped, even if the alias now points somewhere else. Acknowledge that observation:
+The `pending` list shows the original configured database target and whether its saved route is still current, absent, or unknown. A connection test records whether it used the saved SSH jump, a draft jump, or a draft direct connection. If it used SSH, verify the earlier request through the OpenSSH configuration used for that test. Use the recorded observation even if the alias now points elsewhere or the current connection store cannot be read. After verifying that the work has stopped, acknowledge that observation:
 
 ```sh
 culprit collect admission acknowledge OBSERVATION_ID --source-quiescent --json

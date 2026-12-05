@@ -22,7 +22,10 @@ fn fixtures_with_the_same_tag_own_distinct_directories() {
 
 #[tokio::test]
 async fn admission_acknowledgement_reports_one_observation_with_another_still_pending() {
-    use culprit_admission::{SavedAdmissionTarget, SourceAdmission, SourceAdmissionScope, SourceAdmissionStart};
+    use culprit_admission::{
+        RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, SourceAdmission, SourceAdmissionScope,
+        SourceAdmissionStart,
+    };
     use culprit_workspace::{NewConnection, Workspace, store::Store};
     use std::sync::Arc;
 
@@ -44,12 +47,22 @@ async fn admission_acknowledgement_reports_one_observation_with_another_still_pe
         let target = SavedAdmissionTarget {
             route,
             engine: culprit_core::engine_ids::POSTGRES,
-            host: Some("original.fixture.invalid".into()),
+            host: RecoveryLabel::from_configured("original.fixture.invalid"),
             port: Some(5432),
-            database: Some(name.into()),
+            database: RecoveryLabel::from_configured(name),
+            transport: if name == "orders" {
+                RecoveryTransport::Ssh {
+                    draft: true,
+                    jump: RecoveryLabel::Named { label: "draft-jump.fixture.invalid".into() },
+                    port: Some(2222),
+                }
+            } else {
+                RecoveryTransport::Direct { draft: false }
+            },
         };
         let owner = SourceAdmission::acquire(journal.clone(), SourceAdmissionScope::saved(&saved_id)).await.unwrap();
-        owner.started(id.clone(), SourceAdmissionStart::Saved { target, test: None }).await.unwrap();
+        let test = (name == "orders").then_some(culprit_core::telemetry::ConnectionTestKind::Ssh);
+        owner.started(id.clone(), SourceAdmissionStart::Saved { target, test }).await.unwrap();
     }
     let saved_id = ws.connection_id("orders").unwrap();
     Store::new(ws.paths())
@@ -73,20 +86,39 @@ async fn admission_acknowledgement_reports_one_observation_with_another_still_pe
     let pending = pending["pending"].as_array().unwrap();
     assert_eq!(pending.len(), 2);
     let retargeted = pending.iter().find(|row| row["status"]["observation_id"] == second).unwrap();
-    assert_eq!(retargeted["original_target"]["host"], "original.fixture.invalid");
-    assert_eq!(retargeted["original_target"]["database"], "orders");
-    assert_eq!(retargeted["current_name"], "orders");
-    assert_eq!(retargeted["original_route_current"], false);
-    let text = cli(&home)
-        .args(["--format", "text", "--lang", "en"])
-        .args(["collect", "admission", "status"])
-        .output()
-        .unwrap();
+    assert_eq!(retargeted["original_target"]["host"]["label"], "original.fixture.invalid");
+    assert_eq!(retargeted["original_target"]["database"]["label"], "orders");
+    assert_eq!(retargeted["original_target"]["transport"]["jump"]["label"], "draft-jump.fixture.invalid");
+    assert_eq!(
+        retargeted["current_target"],
+        serde_json::json!({"kind":"known","name":"orders","matches_original":false})
+    );
+    let status_text =
+        || cli(&home).args(["--format", "text", "--lang", "en", "collect", "admission", "status"]).output().unwrap();
+    let text = status_text();
     assert!(text.status.success());
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(text.contains("original.fixture.invalid"));
+    assert!(text.contains("draft-jump.fixture.invalid"));
+    assert!(text.contains(&culprit_core::t!("collection.admission.ssh_draft")), "{text}");
     assert!(!text.contains("replacement.fixture.invalid"));
-    assert!(text.contains("The original saved route is no longer current."), "{text}");
+    assert!(text.contains(&culprit_core::t!("collection.admission.route_changed")), "{text}");
+
+    std::fs::write(ws.paths().connections_file(), "[PRIVATE-FIXTURE-DECLARATION").unwrap();
+    let blocked = status();
+    let blocked = blocked["pending"].as_array().unwrap();
+    assert_eq!(blocked.len(), 2);
+    assert!(blocked.iter().all(|row| row["current_target"] == serde_json::json!({"kind":"unknown"})));
+    let retargeted = blocked.iter().find(|row| row["status"]["observation_id"] == second).unwrap();
+    assert_eq!(retargeted["original_target"]["host"]["label"], "original.fixture.invalid");
+    let text = status_text();
+    assert!(text.status.success());
+    assert!(text.stderr.is_empty());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("original.fixture.invalid"));
+    assert!(text.contains(&second));
+    assert!(text.contains(&culprit_core::t!("collection.admission.current_unknown")), "{text}");
+    assert!(!text.contains("PRIVATE-FIXTURE-DECLARATION"));
     let acknowledged = cli(&home)
         .args(["--format", "text", "--lang", "en"])
         .args(["collect", "admission", "acknowledge", second.as_str(), "--source-quiescent"])
@@ -95,7 +127,7 @@ async fn admission_acknowledgement_reports_one_observation_with_another_still_pe
     assert!(acknowledged.status.success(), "{}", String::from_utf8_lossy(&acknowledged.stderr));
     let text = String::from_utf8(acknowledged.stdout).unwrap();
     assert!(text.contains(&second));
-    assert!(!text.contains("No unresolved database work is recorded for this workspace."), "{text}");
+    assert!(!text.contains(&culprit_core::t!("collection.admission.quiet")), "{text}");
     let remaining = status();
     assert_eq!(remaining["pending"].as_array().unwrap().len(), 1);
     assert_eq!(remaining["pending"][0]["status"]["observation_id"], first);

@@ -9,7 +9,8 @@ use culprit_core::{
     telemetry::{CollectionStop, ConnectionTestKind, SourceShutdown},
 };
 use culprit_protocol::{
-    CollectionAdmissionRecord, SavedAdmissionTarget, ScanRecoveryRoute, ScanRecoveryStatus, SourceAdmissionStart,
+    CollectionAdmissionRecord, CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget,
+    ScanRecoveryRoute, ScanRecoveryStatus, SourceAdmissionStart,
 };
 use std::{
     collections::BTreeMap,
@@ -63,28 +64,43 @@ impl Drop for RouteAdmission<'_> {
 }
 
 pub(crate) enum OperationRoute<'a> {
-    Saved(&'a SavedRoute, Option<ConnectionTestKind>),
+    Saved { route: &'a SavedRoute, test: Option<ConnectionTestKind>, transport: RecoveryTransport },
     Draft { invocation_id: String },
 }
 
-impl OperationRoute<'_> {
+impl<'a> OperationRoute<'a> {
+    pub(crate) fn saved(route: &'a SavedRoute) -> Self {
+        let transport = crate::ssh::recovery_transport(route.stored.ssh.as_ref(), false);
+        Self::Saved { route, test: None, transport }
+    }
+
     fn scope(&self) -> SourceAdmissionScope {
         match self {
-            Self::Saved(route, _) => SourceAdmissionScope::saved(&route.stored.id),
+            Self::Saved { route, .. } => SourceAdmissionScope::saved(&route.stored.id),
             Self::Draft { .. } => SourceAdmissionScope::unsaved(),
         }
     }
 
-    fn start(&self) -> SourceAdmissionStart {
+    pub(crate) fn start(&self) -> SourceAdmissionStart {
         match self {
-            Self::Saved(route, test) => saved_start(route, *test),
+            Self::Saved { route, test, transport } => SourceAdmissionStart::Saved {
+                target: SavedAdmissionTarget {
+                    route: scan_recovery_route(route),
+                    engine: route.stored.engine.clone(),
+                    host: RecoveryLabel::from_configured(&route.stored.host),
+                    port: route.stored.port,
+                    database: route.stored.database.as_deref().and_then(RecoveryLabel::from_configured),
+                    transport: transport.clone(),
+                },
+                test: *test,
+            },
             Self::Draft { invocation_id } => SourceAdmissionStart::Draft { invocation_id: invocation_id.clone() },
         }
     }
 
     pub(crate) fn require_current(&self, connections: &Connections<'_>) -> Result<()> {
         match self {
-            Self::Saved(route, _) => connections.require_current_route(route),
+            Self::Saved { route, .. } => connections.require_current_route(route),
             Self::Draft { .. } => Ok(()),
         }
     }
@@ -108,10 +124,17 @@ impl crate::Workspace {
         crate::store::validate_name(&target.connection_id)?;
         let scope = SourceAdmissionScope::saved(&target.connection_id);
         let record = SourceAdmission::inspect_scope(self.collection_admission_path(), scope).await?;
-        let current = self.current_scan_recovery_route(&target.connection_id)?;
-        let can_retry = current.as_ref() == Some(target)
-            && record.original_target.as_ref().is_none_or(|original| original.route == *target);
-        Ok(ScanRecoveryStatus { record, current_name: current.map(|route| route.name), can_retry })
+        let current = self.current_scan_recovery_route(&target.connection_id);
+        let original = record.original_target.as_ref();
+        let can_retry = matches!(&current, Ok(Some(current)) if current == target)
+            && original.is_none_or(|original| original.route == *target && !original.transport.uses_draft());
+        let current_target = recovery_target(current, original.map_or(target, |original| &original.route));
+        Ok(ScanRecoveryStatus { record, current_target, can_retry })
+    }
+
+    /// The journal remains readable when declaration or revision lookup fails.
+    pub fn current_recovery_target(&self, original: &ScanRecoveryRoute) -> CurrentRecoveryTarget {
+        recovery_target(self.current_scan_recovery_route(&original.connection_id), original)
     }
 
     /// Compare a historical start with the row that still owns its stable ID.
@@ -151,24 +174,23 @@ impl crate::Workspace {
     }
 }
 
+fn recovery_target(current: Result<Option<ScanRecoveryRoute>>, original: &ScanRecoveryRoute) -> CurrentRecoveryTarget {
+    match current {
+        Ok(Some(current)) => {
+            let matches_original = current == *original;
+            CurrentRecoveryTarget::Known { name: current.name, matches_original }
+        }
+        Ok(None) => CurrentRecoveryTarget::Absent,
+        Err(_) => CurrentRecoveryTarget::Unknown,
+    }
+}
+
 pub(crate) fn scan_recovery_route(route: &SavedRoute) -> ScanRecoveryRoute {
     ScanRecoveryRoute {
         connection_id: route.stored.id.clone(),
         name: route.name.clone(),
         revision: route.revision.clone(),
     }
-}
-
-pub(crate) fn saved_start(route: &SavedRoute, test: Option<ConnectionTestKind>) -> SourceAdmissionStart {
-    let configured = |name: &str| (!name.trim().is_empty()).then(|| name.to_owned());
-    let target = SavedAdmissionTarget {
-        route: scan_recovery_route(route),
-        engine: route.stored.engine.clone(),
-        host: configured(&route.stored.host),
-        port: route.stored.port,
-        database: route.stored.database.as_deref().and_then(configured),
-    };
-    SourceAdmissionStart::Saved { target, test }
 }
 
 enum ProviderRef {
@@ -225,7 +247,7 @@ impl<'a> Connections<'a> {
         let route = self.saved_route(name)?.for_collection();
         let operation = self
             .begin_source_operation(
-                &OperationRoute::Saved(&route, None),
+                &OperationRoute::saved(&route),
                 Some(admission.window.start_before()),
                 ProviderOperationObservation::unobserved(),
             )
@@ -251,12 +273,12 @@ impl<'a> Connections<'a> {
         route: &SavedRoute,
         observation: ProviderOperationObservation,
     ) -> Result<SourceOperation<'a>> {
-        self.begin_source_operation(&OperationRoute::Saved(route, None), None, observation).await
+        self.begin_source_operation(&OperationRoute::saved(route), None, observation).await
     }
 
     #[cfg(feature = "collector")]
     pub(crate) async fn acquire_saved_source(&self, route: &SavedRoute, scheduled: bool) -> Result<RouteAdmission<'a>> {
-        self.acquire_source(&OperationRoute::Saved(route, None), scheduled).await
+        self.acquire_source(&OperationRoute::saved(route), scheduled).await
     }
 
     async fn acquire_source(&self, route: &OperationRoute<'_>, scheduled: bool) -> Result<RouteAdmission<'a>> {
@@ -275,7 +297,7 @@ impl<'a> Connections<'a> {
         })?;
         let gate = self.source_gates.get(scope);
         let cached = match route {
-            OperationRoute::Saved(saved, _) => Some(self.cached_route_retirement(saved)),
+            OperationRoute::Saved { route, .. } => Some(self.cached_route_retirement(route)),
             OperationRoute::Draft { .. } => None,
         };
         Ok(RouteAdmission { journal, gate, cached })

@@ -89,7 +89,10 @@ mod scan;
 pub mod secrets;
 mod share;
 mod source_operation;
-pub use culprit_protocol::{SavedAdmissionTarget, ScanRecoveryRoute, ScanRecoveryStatus};
+pub use culprit_protocol::{
+    CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, ScanRecoveryRoute,
+    ScanRecoveryStatus,
+};
 mod ssh;
 pub mod store;
 pub mod trends;

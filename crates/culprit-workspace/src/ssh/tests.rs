@@ -501,6 +501,101 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
     assert!(ws.connection("draft").unwrap().ssh.is_none());
 }
 
+#[tokio::test]
+async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
+    use culprit_core::telemetry::CollectionStop;
+    use culprit_protocol::CurrentRecoveryTarget;
+
+    let temp = Temp::new();
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let mut ws = crate::Workspace::open_in(&temp.0, roster.clone());
+    ws.ssh.factory = Arc::new(|_, _| Ok(Command::new("unused-ssh-fixture")));
+    ws.add_connection(crate::NewConnection {
+        name: "shop".into(),
+        input: "postgres://reader@localhost:5432/orders".into(),
+        auth: Some(culprit_core::AuthKind::None),
+        ssh: Some(ssh("saved-private-login@saved-jump.fixture.invalid:2222")),
+        ..Default::default()
+    })
+    .unwrap();
+    let selected = Arc::new(Mutex::new(Vec::new()));
+    let recorded = selected.clone();
+    let ws = ws.with_provider(
+        engine_ids::POSTGRES,
+        crate::ProviderRegistration::new(
+            Arc::new(move |spec, _| {
+                assert_eq!(spec.host, "localhost");
+                assert_eq!(spec.database.as_deref(), Some("orders"));
+                assert_eq!(spec.transport.is_some(), spec.ssh.is_some());
+                recorded.lock().unwrap().push(spec.ssh.clone());
+                Err(CollectionStop::CancellationUnconfirmed.error())
+            }),
+            crate::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    let binding = ws.current_scan_recovery_route(&ws.connection_id("shop").unwrap()).unwrap().unwrap();
+    let saved = RecoveryTransport::Ssh {
+        draft: false,
+        jump: RecoveryLabel::Named { label: "saved-jump.fixture.invalid".into() },
+        port: Some(2222),
+    };
+    let draft = RecoveryTransport::Ssh {
+        draft: true,
+        jump: RecoveryLabel::Named { label: "draft-jump.fixture.invalid".into() },
+        port: Some(2022),
+    };
+    let override_ssh = SshConfig {
+        identity_file: Some(temp.0.join("private-identity-file").to_string_lossy().into_owned()),
+        ..ssh("ssh://draft-private-login@draft-jump.fixture.invalid:2022")
+    };
+    for (test, expected) in [
+        (None, saved.clone()),
+        (Some(Some(override_ssh)), draft),
+        (Some(None), RecoveryTransport::Direct { draft: true }),
+    ] {
+        let error =
+            crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| match test {
+                None => ws.probe("shop", operation).await,
+                Some(ssh) => ws.test_ssh("shop", ssh, operation).await,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+        let observer = crate::Workspace::open_in(&temp.0, roster.clone());
+        let recovery = observer.scan_recovery_status(&binding).await.unwrap();
+        assert_eq!(
+            recovery.current_target,
+            CurrentRecoveryTarget::Known { name: "shop".into(), matches_original: true }
+        );
+        assert_eq!(recovery.can_retry, !expected.uses_draft());
+        let original = recovery.record.original_target.unwrap();
+        assert_eq!(original.transport, expected);
+        assert_eq!(original.host, RecoveryLabel::from_configured("localhost"));
+        let id = recovery.record.status.observation_id.unwrap();
+        let serialized = std::fs::read_to_string(observer.route_admission_path("shop").join("state.json")).unwrap();
+        for secretish in ["private-login", "private-identity-file", "reader@"] {
+            assert!(!serialized.contains(secretish));
+        }
+        if expected != saved {
+            let incorrect = culprit_protocol::SavedAdmissionTarget { transport: saved.clone(), ..original.clone() };
+            assert!(observer.acknowledge_scan_quiescence(&incorrect, &id).await.is_err());
+        }
+        observer.acknowledge_scan_quiescence(&original, &id).await.unwrap();
+    }
+    {
+        let selected = selected.lock().unwrap();
+        assert_eq!(selected[0].as_ref().unwrap().destination, "saved-private-login@saved-jump.fixture.invalid");
+        let drafted = selected[1].as_ref().unwrap();
+        assert_eq!(drafted.destination, "draft-private-login@draft-jump.fixture.invalid");
+        assert_eq!(drafted.port, Some(2022));
+        assert!(drafted.identity_file.as_deref().is_some_and(|path| path.ends_with("private-identity-file")));
+        assert!(selected[2].is_none());
+    }
+    assert!(ws.collection_admission_summary().await.unwrap().is_empty());
+}
+
 /// An isolated OpenSSH server and PostgreSQL with a trusted, DNS-only `localhost` certificate are required.
 /// The test uses its own SSH configuration and known_hosts; it never changes the user's SSH files.
 #[cfg(feature = "postgres")]

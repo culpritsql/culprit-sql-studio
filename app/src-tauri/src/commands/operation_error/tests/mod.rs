@@ -95,7 +95,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
 #[tokio::test]
 async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_edit() {
     use culprit_core::telemetry::CollectionStop;
-    use culprit_workspace::{ScanRecoveryRoute, store::Store};
+    use culprit_workspace::{CurrentRecoveryTarget, RecoveryLabel, ScanRecoveryRoute, store::Store};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     async fn scan_wire(ws: &Workspace, retry: Option<&ScanRecoveryRoute>) -> Value {
@@ -147,15 +147,24 @@ async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_ed
     let recovery = ws.scan_recovery_status(&second).await.unwrap();
     assert!(!recovery.can_retry);
     let original = recovery.record.original_target.unwrap();
-    assert_eq!(original.host.as_deref(), Some("original.fixture.invalid"));
+    assert_eq!(original.host, RecoveryLabel::from_configured("original.fixture.invalid"));
     assert_eq!(original.route, first);
     let observation = recovery.record.status.observation_id.unwrap();
     let mut replacement = original.clone();
     replacement.route = second.clone();
-    replacement.host = Some("replacement.fixture.invalid".into());
+    replacement.host = RecoveryLabel::from_configured("replacement.fixture.invalid");
     assert!(ws.acknowledge_scan_quiescence(&replacement, &observation).await.is_err());
+    let store = ws.paths().connections_file();
+    let declaration = std::fs::read(&store).unwrap();
+    std::fs::write(&store, "[malformed declaration").unwrap();
+    let unknown = ws.scan_recovery_status(&second).await.unwrap();
+    assert_eq!(unknown.current_target, CurrentRecoveryTarget::Unknown);
+    assert!(!unknown.can_retry);
+    assert_eq!(unknown.record.original_target.as_ref(), Some(&original));
+    assert_eq!(unknown.record.status.observation_id.as_deref(), Some(observation.as_str()));
     ws.acknowledge_scan_quiescence(&original, &observation).await.unwrap();
 
+    std::fs::write(&store, declaration).unwrap();
     let refused = scan_wire(&ws, Some(&first)).await;
     assert_eq!(refused["error"]["detail"]["collection-stopped"], "source-changed");
     assert_eq!(factories.load(Ordering::SeqCst), 1);

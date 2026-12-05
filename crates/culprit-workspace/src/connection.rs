@@ -1308,16 +1308,19 @@ impl Connections<'_> {
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
         use culprit_core::telemetry::ConnectionTestKind;
         route.changed = store::connection_not_found;
-        let test = match &probe {
-            SavedProbe::Current => None,
-            SavedProbe::Settings(_) => Some(ConnectionTestKind::Settings),
-            SavedProbe::Ssh(_) => Some(ConnectionTestKind::Ssh),
+        let (test, ssh) = match &probe {
+            SavedProbe::Current => (None, route.stored.ssh.as_ref()),
+            SavedProbe::Settings(_) => (Some(ConnectionTestKind::Settings), route.stored.ssh.as_ref()),
+            SavedProbe::Ssh(ssh) => (Some(ConnectionTestKind::Ssh), ssh.as_ref()),
         };
-        self.probe_with_scope(crate::source_operation::OperationRoute::Saved(&route, test), observation, async {
-            match probe {
-                SavedProbe::Current => self.prepare_saved_probe(&route, route.stored.ssh.clone(), roster).await,
+        let transport = crate::ssh::recovery_transport(ssh, test == Some(ConnectionTestKind::Ssh));
+        let operation_route = crate::source_operation::OperationRoute::Saved { route: &route, test, transport };
+        self.probe_with_scope(operation_route, observation, async {
+            match &probe {
+                SavedProbe::Current | SavedProbe::Ssh(_) => {
+                    self.prepare_saved_probe(&route, ssh.cloned(), roster).await
+                }
                 SavedProbe::Settings(settings) => self.settings_spec(&route, settings, roster).await,
-                SavedProbe::Ssh(ssh) => self.prepare_saved_probe(&route, ssh, roster).await,
             }
         })
         .await
@@ -1393,7 +1396,7 @@ impl Connections<'_> {
         operation.native_started();
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, provider.probe()).await;
         let result = match &route {
-            crate::source_operation::OperationRoute::Saved(route, _) => {
+            crate::source_operation::OperationRoute::Saved { route, .. } => {
                 self.forget_rejected_on(&route.name, Some(route), result)
             }
             crate::source_operation::OperationRoute::Draft { .. } => result,
