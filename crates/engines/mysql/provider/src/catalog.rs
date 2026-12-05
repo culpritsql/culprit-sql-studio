@@ -286,7 +286,7 @@ async fn innodb_keys(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> R
     // The transport refuses the entire response on overflow. A matching SQL cap also bounds server output.
     let sql = format!(
         "{} LIMIT {}",
-        innodb_statistics_keys(probe.flavor, &probe.version),
+        innodb_statistics_keys(probe.flavor.declaration(), &probe.version),
         culprit_core::limits::MAX_RESULT_ROWS + 1,
     );
     let rows = query_with(conn, &sql, vec![Value::from(probe.database.as_str())]).await?;
