@@ -25,7 +25,7 @@ struct Interval {
 #[derive(Clone)]
 pub(crate) struct FrozenWindow {
     pub database: crate::database_identity::Context,
-    pub configured_log_rates: Result<Option<culprit_core::telemetry::ConfiguredLogRateLimits>>,
+    pub configured_log_rates: Result<Option<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateLimits>>,
     pub page_server_reads: super::page_server::Availability,
     minutes: u32,
     clock: String,

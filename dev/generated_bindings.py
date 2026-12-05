@@ -205,6 +205,7 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
+            ConfiguredLogRateEntry ConfiguredLogRateLimits ConfiguredLogRateRead ConfiguredLogRateReport ConfiguredLogRateScope
             ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
             MssqlCatalogAvailability MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
             MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope

@@ -83,7 +83,7 @@ pub(super) fn configured_log_rates(read: &CapturedOperationalRead) -> Result<Loc
         },
         _ => return Err(locate_error!(invalid())),
     };
-    let native = ConfiguredLogRateRead::from_source(&read.description, point)?;
+    let native = configured_log_rate_read(&read.description, point)?;
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(Box::new(
         culprit_core::analysis::configured_log_rates::explain(&native, read.read_complete)?,
     ))))

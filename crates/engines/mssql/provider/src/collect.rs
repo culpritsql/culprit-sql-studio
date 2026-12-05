@@ -31,7 +31,7 @@ struct WorkloadPart {
     waits: Vec<WaitStat>,
     outcome: Outcome,
     catalog: Option<culprit_core::RuntimePopulationCatalog>,
-    configured_log_rates: Option<Result<Box<culprit_core::telemetry::ConfiguredLogRateRead>>>,
+    configured_log_rates: Option<Result<Box<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateRead>>>,
 }
 
 impl WorkloadPart {

@@ -25,7 +25,7 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
             }) => Some(point.as_ref().clone()),
             _ => None,
         });
-        let read = ConfiguredLogRateRead::from_source(&source, point).unwrap();
+        let read = configured_log_rate_read(&source, point).unwrap();
         let expected = culprit_core::analysis::configured_log_rates::explain(&read, true).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(
@@ -73,7 +73,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
     else {
         panic!("the first shared case retains a native configuration point")
     };
-    let read = ConfiguredLogRateRead::from_source(&source, Some(*point)).unwrap();
+    let read = configured_log_rate_read(&source, Some(*point)).unwrap();
     let database = source.target.database().unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.server.database = database.database.clone();
