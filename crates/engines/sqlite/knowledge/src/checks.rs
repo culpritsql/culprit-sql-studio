@@ -300,3 +300,7 @@ pub const CLEANUP_CHECK_WORDS: culprit_check_kit::maintenance::CleanupWords =
         title: |_, open| culprit_model::t!("check.held_cleanup.title.sqlite", open = open),
         summary: || culprit_model::t!("check.held_cleanup.summary.sqlite"),
     };
+
+pub fn run_variation_words() -> String {
+    culprit_model::t!("check.unstable_query.summary.sqlite")
+}

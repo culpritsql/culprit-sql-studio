@@ -9,20 +9,22 @@ use culprit_model::{
     catalog::{StatisticsInfo, TableStat},
     finding::Confidence,
     format, key,
-    plan::{PlanInsight, PlanWarning},
+    plan::{PlanInsight, PlanWarning, PortablePlan},
     t,
 };
-use culprit_mssql_portable::plan::MssqlPlanRule;
-use culprit_plans::insights::{
-    ConversionEffect, ConversionEvidence, MismatchAdvice, PlanInput, StaleIndexStatistics, conversion_evidence_in,
-    stale_index_statistics_in,
+use culprit_mssql_portable::{
+    PLAN_POLICY,
+    plan::{
+        ConversionEffect, ConversionEvidence, MismatchAdvice, MssqlPlanRule, StaleIndexStatistics, conversion_evidence,
+        stale_index_statistics, stale_index_statistics_detail,
+    },
 };
 use std::sync::Arc;
 
 static OWNER: EngineId = crate::ID;
 
 pub fn read(
-    plan: PlanInput<'_>,
+    plan: &PortablePlan,
     query_id: &str,
     query_text: &str,
     parameters: Option<&str>,
@@ -30,23 +32,24 @@ pub fn read(
     statistics: &[StatisticsInfo],
     tables: &[TableStat],
 ) -> NativeWarnings {
-    let conversion = conversion_evidence_in(plan).filter(ConversionEvidence::has_native_warning).map(|evidence| {
-        let conversion = Conversion {
-            column: Some(evidence.column().to_owned()),
-            target: Some(evidence.target().to_owned()),
-            blocks_seek: evidence.blocks_seek(),
-            effect: evidence.effect(),
-            expression: Some(evidence.expression().to_owned()),
-            parameters: parameters.map(str::to_owned),
-            advice: MismatchAdvice::from_evidence(&evidence),
-        };
-        let subject_key = conversion.subject_key(query_id, query_text);
-        let warning: Arc<dyn NativeWarning> = Arc::new(ConvertedColumn { conversion, subject_key });
-        (evidence.node().map(|node| node.id), warning)
-    });
+    let conversion =
+        conversion_evidence(plan, &PLAN_POLICY).filter(ConversionEvidence::has_native_warning).map(|evidence| {
+            let conversion = Conversion {
+                column: Some(evidence.column().to_owned()),
+                target: Some(evidence.target().to_owned()),
+                blocks_seek: evidence.blocks_seek(),
+                effect: evidence.effect(),
+                expression: Some(evidence.expression().to_owned()),
+                parameters: parameters.map(str::to_owned),
+                advice: MismatchAdvice::from_evidence(&evidence),
+            };
+            let subject_key = conversion.subject_key(query_id, query_text);
+            let warning: Arc<dyn NativeWarning> = Arc::new(ConvertedColumn { conversion, subject_key });
+            (evidence.node().map(|node| node.id), warning)
+        });
     let statistics =
         insights.iter().find(|insight| insight.rule == MssqlPlanRule::MissingStatistics.id()).map(|insight| {
-            let stale = stale_index_statistics_in(plan);
+            let stale = stale_index_statistics(plan, &PLAN_POLICY);
             let now = stale.as_ref().and_then(|stale| statistics_now(statistics, tables, stale));
             Arc::new(MissingStatistics(StatisticsWarning { insight: Some(insight.clone()), stale, now }))
                 as Arc<dyn NativeWarning>
@@ -154,7 +157,7 @@ impl NativeWarning for MissingStatistics {
                             columns = format::list(&stale.columns)
                         );
                         if let Some(now) = now {
-                            f.summary = culprit_plans::insights::stale_index_statistics_detail(
+                            f.summary = stale_index_statistics_detail(
                                 stale,
                                 Some(&statistics_now_said(wording.taken_at().as_str(), now)),
                             );

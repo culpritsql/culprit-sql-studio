@@ -106,7 +106,7 @@ impl Diagnosis for PlanWarningsDiagnosis {
                 continue;
             }
             let (warned, authority) = match &row.evidence {
-                WarningEvidence::Native(notice) => (Warning::Native(notice.clone()), notice.0.meaning()),
+                WarningEvidence::Native(notice) => (Warning::Native(notice.clone()), notice.warning().meaning()),
                 WarningEvidence::Spill { minor, insight, feedback } => (
                     Warning::Spill { insight: insight.clone(), feedback: feedback.clone() },
                     authority(PlanWarning::Spill, !minor, false, Confidence::High),
@@ -221,7 +221,7 @@ fn metrics(case: &WarningCase<'_>) -> Vec<MetricEvidence> {
         vec![share_metric, number(key!("common.metric.average_duration"), case.query.mean_time_ms, Unit::Ms)]
     };
     match &case.warned {
-        Warning::Native(notice) => metrics.extend(notice.0.metrics()),
+        Warning::Native(notice) => metrics.extend(notice.warning().metrics()),
         Warning::Spill { feedback: Some(feedback), .. } => metrics.push(MetricEvidence {
             key: Some(
                 MetricKey::parse(key!("check.plan_warnings.metric.memory_feedback")).expect("declared metric key"),
@@ -281,7 +281,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>, handle: fn(&QueryStat) -
     let tense = if case.past { "past" } else { "present" };
     let mut f = Words::default();
     match &case.warned {
-        Warning::Native(notice) => f = notice.0.word(wording, &query, tense),
+        Warning::Native(notice) => f = notice.warning().word(wording, &query, tense),
         Warning::Spill { insight, feedback, .. } => {
             let fix = if let Some(insight) = insight {
                 f.title = t!(
@@ -363,7 +363,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>, handle: fn(&QueryStat) -
             )
         } else {
             let native = match &case.warned {
-                Warning::Native(notice) => notice.0.alternate_title(column),
+                Warning::Native(notice) => notice.warning().alternate_title(column),
                 _ => None,
             };
             native.unwrap_or_else(|| {

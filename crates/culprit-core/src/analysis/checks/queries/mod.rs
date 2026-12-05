@@ -19,7 +19,7 @@ pub(crate) mod recorded_waits;
 mod regression;
 pub(crate) mod repeated_request;
 pub(crate) mod temp_spill;
-mod unstable_query;
+pub(crate) mod unstable_query;
 #[cfg(test)]
 mod words;
 
@@ -47,7 +47,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&PlanInsightsCheck),
         Kit(&PlanRegressionCheck),
         Kit(&RegressionCheck),
-        Legacy(&UnstableQueryCheck),
+        Kit(&UnstableQueryCheck),
         Kit(&ParameterSensitiveCheck),
         Kit(&ParallelWorkerShortfallCheck),
         Kit(&TempSpillCheck),

@@ -41,14 +41,14 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
         let nodes = plan.nodes();
         let insights = crate::analysis::plan_presentation::insights_in(input)
             .map_or_else(|_| Vec::new(), |insights| insights.items);
-        let readings = if owner == source.engine() {
+        let native = if owner == source.engine() {
             native_spec.check_plan_warnings(input.portable(), query, &insights, &snapshot.statistics, &snapshot.tables)
         } else {
             Default::default()
         };
-        let culprit_check_kit::plan_warnings::NativeWarnings { conversion, statistics, feedback } = readings;
+        let culprit_check_kit::plan_warnings::NativeWarnings { conversion, statistics, feedback } = native;
         if let Some((step, native)) = conversion {
-            readings.push(WarningRead { position, step, evidence: WarningEvidence::Native(NativeNotice(native)) });
+            readings.push(WarningRead { position, step, evidence: WarningEvidence::Native(NativeNotice::new(native)) });
         }
         for warning in [PlanWarning::Spill, PlanWarning::NoJoinPredicate, PlanWarning::MissingStatistics] {
             let step = nodes.iter().find(|node| node.warnings.contains(&warning)).map(|node| node.id);
@@ -72,9 +72,11 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
                 PlanWarning::NoJoinPredicate => WarningEvidence::Join {
                     cheap: crate::analysis::plan_runs::runs_cheaply_in(input, query, read_unit),
                 },
-                PlanWarning::MissingStatistics => statistics
-                    .clone()
-                    .map_or(WarningEvidence::MissingStatistics, |native| WarningEvidence::Native(NativeNotice(native))),
+                PlanWarning::MissingStatistics => {
+                    statistics.clone().map_or(WarningEvidence::MissingStatistics, |native| {
+                        WarningEvidence::Native(NativeNotice::new(native))
+                    })
+                }
                 _ => unreachable!("only declared warnings are projected"),
             };
             readings.push(WarningRead { position, step, evidence });

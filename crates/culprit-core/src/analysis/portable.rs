@@ -173,6 +173,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::queries::temp_spill::bind(source, scan)),
         Box::new(checks::queries::chatty_query::bind(source, scan.base())),
         Box::new(checks::queries::plan_warnings::bind(source, scan.base())),
+        Box::new(checks::queries::unstable_query::bind(source, scan.base())),
         Box::new(checks::pressure::network_wait::bind(source, scan)),
         Box::new(checks::pressure::held_cleanup::bind(source, scan.base())?),
         Box::new(checks::signals::operational_errors::bind(source, scan.base())),

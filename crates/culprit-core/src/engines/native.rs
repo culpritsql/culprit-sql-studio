@@ -138,6 +138,10 @@ pub trait NativeEngineSpec: Send + Sync {
         Default::default()
     }
 
+    fn local_wait_words(&self) -> Option<fn() -> String> {
+        None
+    }
+
     fn large_value_advice(&self) -> Option<&'static culprit_check_kit::table_advice::NativeTableAdvice> {
         None
     }

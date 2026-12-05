@@ -1,6 +1,10 @@
 //! Owner-supplied meaning for an admitted plan warning.
 
-use culprit_model::{EngineId, EngineOwners, OwnerVisitor, OwnerWalkResult, finding::Confidence, plan::PlanWarning};
+use culprit_model::{
+    EngineId, EngineOwners,
+    finding::Confidence,
+    plan::{PlanInsight, PlanWarning},
+};
 use std::sync::Arc;
 
 use crate::{MetricEvidence, Wording, Words};
@@ -24,12 +28,24 @@ pub trait NativeWarning: Send + Sync {
     fn word(&self, context: &Wording<'_>, query: &str, tense: &str) -> Words;
 }
 
-#[derive(Clone)]
-pub struct NativeNotice(pub Arc<dyn NativeWarning>);
+#[derive(Clone, EngineOwners)]
+#[engine_owners(api = culprit_model, owner = Self::admission_owner)]
+pub struct NativeNotice {
+    #[engine_owners(ignore = "the registered warning supplies its owner through the sealed projection")]
+    warning: Arc<dyn NativeWarning>,
+}
 
-impl EngineOwners<EngineId> for NativeNotice {
-    fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
-        visitor.claim(self.0.owner())
+impl NativeNotice {
+    pub fn new(warning: Arc<dyn NativeWarning>) -> Self {
+        Self { warning }
+    }
+
+    fn admission_owner(&self) -> Option<EngineId> {
+        Some(self.warning.owner().clone())
+    }
+
+    pub fn warning(&self) -> &dyn NativeWarning {
+        self.warning.as_ref()
     }
 }
 

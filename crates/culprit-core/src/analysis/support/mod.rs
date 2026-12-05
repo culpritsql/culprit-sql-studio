@@ -20,7 +20,6 @@ use culprit_model::{EngineId, Severity, format, key, t};
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
     let refine_role = match check {
         "heavy-query" => Some(FindingRole::HeavyQuery),
-        "unstable-query" => Some(FindingRole::UnstableQuery),
         "parameter-sensitive" => Some(FindingRole::ParameterSensitive),
         "filtered-scan" => Some(FindingRole::FilteredScan),
         "missing-index" => Some(FindingRole::MissingIndex),
