@@ -2723,7 +2723,7 @@ SQLITE_SESSION_SETUP = {"/* culprit */ PRAGMA query_only=1", "/* culprit */ PRAG
 
 
 def verify_sqlite_read_ownership(root, rust):
-    provider = root / "crates/providers/culprit-sqlite"
+    provider = root / "crates/engines/sqlite/provider"
     if (provider / "src/lib.rs").is_file():
         for path, code in rust.under(provider):
             relative = path.relative_to(root)

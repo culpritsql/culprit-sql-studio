@@ -32,7 +32,7 @@ pub struct PlanCacheCheck<'a> {
 impl<'a> PlanCacheCheck<'a> {
     pub fn bind(base: &'a SnapshotBase, cache: PlanCacheEvidence, id: CheckId) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
-        declaration.applicability = Applicability::Engines(&[culprit_mssql_portable::ID]);
+        declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
         Self { base, cache, declaration }
     }

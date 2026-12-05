@@ -226,25 +226,14 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
         elif re.search(r"\bpub use culprit_sqlite_knowledge::reads::SOURCES as ALL\s*;", text):
             reads = read_module(owner, "reads")
             constants = string_constants(reads)
-            listed = [literal_id(descriptor_id(item.strip(), descriptors), constants)
-                      for _, item in comma_separated(array_items(reads, "SOURCES", SOURCE_LIST)) if item.strip()]
-            check_owner_ids(listed)
-            remaining = set(listed)
-            valid = True
-            for name, value, line in constant_values(text, SOURCE):
-                call = re.fullmatch(r"declared\(reads::(\w+)\)", value)
-                source_id = literal_id(call[1], constants) if call else None
-                if source_id not in listed:
-                    yield f"{path}:{line}: {name} is missing from this provider's ALL"
-                    valid = False
-                elif source_id not in remaining:
-                    yield f"{path}:{line}: {name} repeats owner source ID {source_id}"
-                    valid = False
-                else:
-                    remaining.remove(source_id)
-            if valid:
-                for source_id in sorted(remaining):
-                    yield f"{path}: owner source ID {source_id} has no provider alias"
+            declared = {name: value for name, value, _ in constant_values(reads, SOURCE)}
+            members = paths(array_items(reads, "SOURCES", SOURCE_LIST))
+            for missing in sorted(declared.keys() - members):
+                yield f"{path}: owner inventory SOURCES omits {missing}"
+            check_owner_ids([literal_id(descriptor_id(declared.get(member, member), descriptors), constants)
+                             for member in sorted(members)])
+            for name, _, line in constant_values(text, SOURCE):
+                yield f"{path}:{line}: {name} redeclares a source outside its owner"
         elif re.search(r"\buse culprit_clickhouse_knowledge::reads::", text):
             yield from check_read_projection(path, text, owner)
         else:

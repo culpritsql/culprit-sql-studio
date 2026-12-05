@@ -2980,7 +2980,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_sqlite_provider_has_no_inline_read_or_draft_escape_hatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            provider = root / "crates/providers/culprit-sqlite/src/lib.rs"
+            provider = root / "crates/engines/sqlite/provider/src/lib.rs"
             provider.parent.mkdir(parents=True)
             for expression, error in (
                 ('r#"/* culprit */ SELECT * FROM sqlite_schema"#', "SQLite read SQL"),

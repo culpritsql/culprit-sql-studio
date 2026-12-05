@@ -101,10 +101,12 @@ fn words(c: &RequestedCheckpoints<'_>, how: String) -> Words {
 
 pub struct CheckpointPressureDiagnosis(CheckDecl);
 
+const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_postgres_portable::ID];
+
 impl CheckpointPressureDiagnosis {
     pub fn new(id: CheckId) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Configuration);
-        declaration.applicability = Applicability::Engines(&[culprit_postgres_portable::ID]);
+        declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
         declaration.requires = &[Requirement::Source("checkpoints")];
         declaration.graded_signal =
             Some(GradedSignal { key: MetricKey::parse(signal_id::CHECKPOINTS_REQUESTED).expect("signal key") });

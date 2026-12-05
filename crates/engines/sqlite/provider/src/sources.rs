@@ -1,7 +1,6 @@
 //! Scan sources come from the engine’s knowledge declarations.
 
 pub use culprit_sqlite_knowledge::reads::SOURCES as ALL;
-pub const QUERY_LOG: culprit_model::Source = culprit_model::Source::QUERY_LOG;
 
 #[cfg(test)]
 mod archive_sources_tests {

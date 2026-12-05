@@ -126,22 +126,25 @@ pub const ALL: &[Source] = &[FIRST, SECOND];
         with self.assertRaisesRegex(ValueError, "duplicate catalog constant"):
             self.errors(sources.replace("FIRST, SECOND", "FIRST, FIRST"))
 
-    def test_owner_array_projection_checks_adapter_aliases(self):
-        self.write(Path("crates/engines/sqlite/knowledge/src/reads.rs"), """
+    def test_direct_sqlite_inventory_checks_native_and_shared_declarations(self):
+        inventory = Path("crates/engines/sqlite/knowledge/src/reads.rs")
+        owner = """
 const TABLES: &str = "tables";
-const OTHER: &str = "other";
-pub const SOURCES: &[Source] = &[Source { name: TABLES, reads: "tables", delivers: &[] }];
-""")
-        sources = """pub use culprit_sqlite_knowledge::reads::SOURCES as ALL;
-pub const TABLES: Source = declared(reads::TABLES);
+pub const INVENTORY: Source = Source { name: TABLES, reads: "tables", delivers: &[] };
+pub const SOURCES: &[Source] = &[INVENTORY, Source::QUERY_LOG];
 """
+        self.write(inventory, owner)
+        sources = "pub use culprit_sqlite_knowledge::reads::SOURCES as ALL;"
         self.assertEqual(self.owner_errors("sqlite", sources), [])
-        self.assertEqual(self.owner_errors("sqlite", sources.replace("reads::TABLES", "reads::OTHER")), [
-            "crates/engines/sqlite/provider/src/sources.rs:2: TABLES is missing from this provider's ALL",
+        path = "crates/engines/sqlite/provider/src/sources.rs"
+        self.assertEqual(self.owner_errors("sqlite", sources + "\npub const EXTRA: Source = Source::QUERY_LOG;"), [
+            f"{path}:2: EXTRA redeclares a source outside its owner",
         ])
-        self.assertEqual(self.owner_errors("sqlite", sources.splitlines()[0]), [
-            'crates/engines/sqlite/provider/src/sources.rs: owner source ID "tables" has no provider alias',
-        ])
+        self.write(inventory, owner.replace("INVENTORY, Source::QUERY_LOG", "Source::QUERY_LOG"))
+        self.assertEqual(self.owner_errors("sqlite", sources), [f"{path}: owner inventory SOURCES omits INVENTORY"])
+        self.write(inventory, owner.replace('"tables";', '"query log";'))
+        with self.assertRaisesRegex(ValueError, "duplicate source IDs"):
+            self.owner_errors("sqlite", sources)
 
     def test_owner_read_declaration_resolves_the_projected_id(self):
         declaration = Path("crates/engines/mssql/knowledge/src/read_sources.rs")
