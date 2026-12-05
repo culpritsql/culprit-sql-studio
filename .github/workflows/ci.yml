@@ -340,6 +340,8 @@ jobs:
         with:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Run the offline adapter conformance suites
+        run: cargo test --locked -p culprit-workspace --features adapter-conformance --test all adapter_conformance::
       - name: Blob conditional writes and recovery in an owned Azurite fixture
         run: python3 -B dev/smoke-delivery.py
       # Functional mappings, completion gates, duplicate handling and complete observation sets only.
