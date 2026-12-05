@@ -224,6 +224,7 @@ def binding_owners():
             MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
             MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
             MysqlSessionContext MysqlStatusReading MysqlConnectionRefusalInterval
+            MysqlDigestReading MysqlDigestRegression
             MetadataLockContextDescription MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
             MysqlErrorLogObservation MysqlErrorLogSnapshot SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot

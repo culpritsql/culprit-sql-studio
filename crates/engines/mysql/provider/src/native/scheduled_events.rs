@@ -6,7 +6,6 @@ use crate::{
     rows::Rec,
 };
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_model::UtcInstant;
 use culprit_mysql_knowledge::{
     jobs,
     reads::{Availability, AvailabilityRule, ServerFeatures},
@@ -164,7 +163,7 @@ pub(crate) async fn capture<R: QueryRead>(
                         }
                         continue;
                     }
-                    let event = decode(&row, &before.connection.database_name)?;
+                    let event = jobs::decode_event(&row, &before.connection.database_name)?;
                     if !seen.insert((event.schema.clone(), event.name.clone())) {
                         return Err(invalid());
                     }
@@ -248,29 +247,6 @@ fn validate_data_owner(row: &Rec, before: &Context) -> Result<String> {
         return Err(CollectionStop::SourceChanged.error());
     }
     canonical_time(&text(row, "observed_at")?)
-}
-fn decode(row: &Rec, database: &str) -> Result<MysqlScheduledEvent> {
-    let schema = text(row, "event_schema")?;
-    if schema != database {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let event = MysqlScheduledEvent {
-        observed_at: UtcInstant::try_from(canonical_time(&text(row, "observed_at")?)?)?,
-        schema,
-        name: text(row, "event_name")?,
-        status: row.native_text("status")?.map(|value| MysqlEventStatus::from_native(&value)),
-        event_type: row.native_text("event_type")?.map(|value| MysqlEventType::from_native(&value)),
-        time_zone: row.native_text("time_zone")?,
-        interval_value: row.native_text("interval_value")?,
-        interval_field: row.native_text("interval_field")?,
-        execute_at_without_offset: row.native_text("execute_at")?,
-        starts_without_offset: row.native_text("starts")?,
-        ends_without_offset: row.native_text("ends")?,
-        last_started_without_offset: row.native_text("last_started")?,
-        created_without_offset: row.native_text("created")?,
-        altered_without_offset: row.native_text("last_altered")?,
-    };
-    event.valid_for(database).then_some(event).ok_or_else(invalid)
 }
 #[cfg(test)]
 pub(crate) mod test_support;

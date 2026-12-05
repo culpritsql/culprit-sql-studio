@@ -210,6 +210,13 @@ pub const TRANSACTIONS_QUERY: &str =
     trx_rows_locked AS rows_locked, trx_rows_modified AS rows_modified
     FROM information_schema.INNODB_TRX LIMIT ?";
 
+/// Decode the native spelling and optional counter independently of host publication.
+pub fn decode_status(row: &impl crate::reads::NativeEvidenceRow) -> Result<(String, &'static Status, Option<Counter>)> {
+    let name = row.native_text("variable_name")?.filter(|value| !value.is_empty()).ok_or_else(invalid)?;
+    let spec = STATUS.iter().find(|spec| spec.name.eq_ignore_ascii_case(&name)).ok_or_else(invalid)?;
+    Ok((name, spec, row.unsigned("value")?.map(Counter::new)))
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
