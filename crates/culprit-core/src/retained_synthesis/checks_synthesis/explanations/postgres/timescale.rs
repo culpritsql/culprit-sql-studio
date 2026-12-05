@@ -49,7 +49,7 @@ impl<'a> PolicyCatalog<'a> {
                 .any(|source| source.source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE && source.complete_scope);
             for (position, row) in original.records().iter().enumerate() {
                 let TelemetryRecord::Operational(row) = &row.row().record else { continue };
-                if !metadata.accepts(snapshot, row) {
+                if !timescale_metadata_accepts(metadata, snapshot, row) {
                     continue;
                 }
                 let manifest = original.capture_manifest_sha256();

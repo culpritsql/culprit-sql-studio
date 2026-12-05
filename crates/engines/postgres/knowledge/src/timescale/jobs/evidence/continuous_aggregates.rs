@@ -5,8 +5,8 @@ pub const MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS: u32 = 64;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct TimescaleRelationLabel {
     pub schema: String,
     pub name: String,
@@ -21,8 +21,8 @@ impl TimescaleRelationLabel {
 /// A finite pending range has inclusive endpoints below this boundary.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct TimescaleMaterialization {
     /// Present only for a qualified view explicitly monitored by the operator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,8 +33,8 @@ pub struct TimescaleMaterialization {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct TimescaleInvalidation {
     pub from: String,
     pub through: String,
@@ -44,10 +44,10 @@ impl TimescaleMaterialization {
         let time = |micros| {
             DateTime::from_timestamp_micros(micros)
                 .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
-                .ok_or_else(|| crate::locate_error!(invalid()))
+                .ok_or_else(|| culprit_model::locate_error!(invalid()))
         };
         let pending = match invalidation {
-            Some((from, through)) if from > through => return Err(crate::locate_error!(invalid())),
+            Some((from, through)) if from > through => return Err(culprit_model::locate_error!(invalid())),
             Some((from, through)) if through < watermark => {
                 Some(TimescaleInvalidation { from: time(from)?, through: time(through)? })
             }
@@ -70,8 +70,8 @@ impl TimescaleMaterialization {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = ID)]
 pub struct TimescaleContinuousAggregate {
     pub position: u32,
     pub observed_at: String,
@@ -101,15 +101,36 @@ impl TimescaleContinuousAggregate {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if let Some(objective) = self.objective() {
             return serde_json::to_vec(&(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, &self.view, objective))
                 .map(|bytes| digest(&bytes))
-                .map_err(|_| crate::locate_error!(invalid()));
+                .map_err(|_| culprit_model::locate_error!(invalid()));
         }
         serde_json::to_vec(&(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, self.position, &self.view))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(invalid()))
+            .map_err(|_| culprit_model::locate_error!(invalid()))
+    }
+}
+
+impl super::super::ContinuousAggregateRow {
+    pub fn into_point(self, position: u32) -> Result<TimescaleContinuousAggregate> {
+        let point = TimescaleContinuousAggregate {
+            position,
+            materialization: self
+                .materialization
+                .map(|state| TimescaleMaterialization::from_native_micros(state.watermark, state.modified_range))
+                .transpose()?,
+            observed_at: self.observed_at,
+            view: self.view,
+            source_hypertable: self.source_hypertable,
+            materialization_hypertable: self.materialization_hypertable,
+            owner: self.owner,
+            materialized_only: self.materialized_only,
+            compression_enabled: self.compression_enabled,
+            granular_refresh_enabled: self.granular_refresh_enabled,
+        };
+        point.is_valid().then_some(point).ok_or_else(invalid)
     }
 }

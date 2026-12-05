@@ -2,8 +2,8 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum TimescaleJobTimestamp {
     Finite { at: String },
     NegativeInfinity,
@@ -20,8 +20,8 @@ impl TimescaleJobTimestamp {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct TimescaleJobProcedure {
     pub schema: String,
     pub name: String,
@@ -34,8 +34,8 @@ impl TimescaleJobProcedure {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum TimescaleReportedJobState {
     Running,
     Scheduled,
@@ -61,8 +61,8 @@ impl TimescaleReportedJobState {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum TimescaleJobLastRun {
     Success,
     Failed,
@@ -86,8 +86,8 @@ impl TimescaleJobLastRun {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct TimescaleJobStatistics {
     pub reported_job_state: Option<TimescaleReportedJobState>,
     pub last_run_status: Option<TimescaleJobLastRun>,
@@ -117,8 +117,8 @@ impl TimescaleJobStatistics {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = ID)]
 pub struct TimescaleJobState {
     /// Original bounded read position. Repeated native job IDs are retained without picking a representative.
     pub position: u32,
@@ -160,18 +160,18 @@ impl TimescaleJobState {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         serde_json::to_vec(&("timescale-job-state-v1", self.position, &self.job_id, &self.procedure))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(invalid()))
+            .map_err(|_| culprit_model::locate_error!(invalid()))
     }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum TimescaleJobProcedureOrigin {
     Stored,
     StoredOrCurrent,
@@ -191,8 +191,8 @@ impl TimescaleJobProcedureOrigin {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct TimescaleReportedJobProcedure {
     pub label: TimescaleJobProcedure,
     pub origin: TimescaleJobProcedureOrigin,
@@ -200,8 +200,8 @@ pub struct TimescaleReportedJobProcedure {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = ID)]
 pub struct TimescaleJobRun {
     pub position: u32,
     pub observed_at: String,
@@ -234,7 +234,7 @@ impl TimescaleJobRun {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         serde_json::to_vec(&(
             "timescale-job-run-v1",
@@ -244,7 +244,7 @@ impl TimescaleJobRun {
             &self.started_at,
         ))
         .map(|bytes| digest(&bytes))
-        .map_err(|_| crate::locate_error!(invalid()))
+        .map_err(|_| culprit_model::locate_error!(invalid()))
     }
     pub fn failure_kind(&self) -> Option<PostgresFailureKind> {
         (self.succeeded == Some(false) && self.finished_at.is_some())

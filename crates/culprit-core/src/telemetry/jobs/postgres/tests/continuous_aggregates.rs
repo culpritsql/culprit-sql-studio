@@ -197,7 +197,7 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     assert!(aggregate.behind_objective().is_none() && !aggregate.is_valid());
     aggregate.materialized_only = true;
     row.key = subject;
-    assert!(TimescaleContinuousAggregate::from_freshness_record(&source, &row).is_some());
+    assert!(timescale_freshness_point(&source, &row).is_some());
     let mut foreign = source.clone();
     let SourceObservation::Snapshot {
         header: None,
@@ -208,5 +208,5 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
         panic!()
     };
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.32.0".into());
-    assert!(TimescaleContinuousAggregate::from_freshness_record(&foreign, &row).is_none());
+    assert!(timescale_freshness_point(&foreign, &row).is_none());
 }
