@@ -165,3 +165,30 @@ fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_hea
     };
     assert!(fact.project_observation(&source).is_err());
 }
+
+#[test]
+fn postgres_question_tags_round_trip_and_claim_their_native_owner() {
+    let wires = [
+        (
+            serde_json::json!({"engine": "postgres", "fact": {
+                "kind": "source-question", "data": "transaction-metadata"
+            }}),
+            crate::telemetry::SourceReadQuestion::Postgres(crate::telemetry::PostgresQuestion::TransactionMetadata),
+        ),
+        (
+            serde_json::json!({"engine": "postgres", "fact": {
+                "kind": "readable-secondary-recovery-scope"
+            }}),
+            crate::telemetry::SourceReadQuestion::ReadableSecondaryRecovery,
+        ),
+    ];
+    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
+    for (wire, question) in wires {
+        let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(decoded.captured_question(), Some(question));
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
+        assert!(allowed.admit_value(&decoded).is_ok());
+        assert!(excluded.admit_value(&decoded).is_err());
+    }
+}

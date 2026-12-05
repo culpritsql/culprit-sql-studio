@@ -2819,6 +2819,27 @@ def verify_family_scan_ownership(root, rust):
                                                 f"{label} catalog SQL belongs to its Knowledge declaration"))
 
 
+def verify_family_fact_ownership(root, rust):
+    core = root / "crates/culprit-core/src"
+    declarations = re.compile(
+        r"\b(?:struct|enum)\s+(?:PostgresFact|YugabyteFact|PostgresQuestion|PostgresDataset|"
+        r"PostgresSettingsRead|TimescaleJobsSnapshot|MaintenanceProgressSnapshot|PostgresTransactionMetadata|"
+        r"PostgresReadableSecondaryRecoveryPoint)\b"
+    )
+    if (core / "lib.rs").is_file():
+        for path, code in rust.under(core):
+            if match := declarations.search(mask_tokens(code, literals=True)):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "native family fact declaration belongs to Knowledge"))
+    postgres = root / "crates/engines/postgres/provider/src"
+    if (postgres / "lib.rs").is_file():
+        recovery_query = re.compile(r"\b(?:recovery_reader|startup) AS MATERIALIZED\b")
+        for path, code in rust.under(postgres):
+            if match := recovery_query.search(code):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "PostgreSQL recovery SQL belongs to Knowledge"))
+
+
 def verify_family_catalog_wire_binding(root, rust):
     bindings = {
         "crates/culprit-pgwire-host/src": {"catalog.rs"},
@@ -3317,16 +3338,20 @@ def verify_engine_fact_catalogs(root, rust):
         fact = f"{engine.capitalize()}Fact"
         facade = rust.read(fact_file).code
         enums = pub_enum.findall(facade)
-        knowledge_import = rf"\bpub\s+use\s+culprit_{engine}_knowledge\s*::\s*evidence\s*::\s*{fact}\s*;"
-        imports = re.findall(knowledge_import, facade)
+        knowledge_import = rf"\bpub\s+use\s+culprit_{engine}_knowledge\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
+        knowledge_binding = (
+            rf"\bpub\s+type\s+{fact}\s*=\s*culprit_{engine}_knowledge\s*::"
+            rf"\s*(evidence|facts)\s*::\s*{fact}\s*<[^;]+>;")
+        imports = re.findall(knowledge_import, facade) + re.findall(knowledge_binding, facade)
         if enums == [fact] and not imports:
             continue
         if not enums and len(imports) == 1:
             knowledge = root / "crates/engines" / engine / "knowledge"
             modules = [module for path, _ in rust.under(knowledge / "src") for module in rust.modules[path]]
             names = RustNames(modules, knowledge / "Cargo.toml")
-            identity = names.exports.get(("evidence",), {}).get(fact)
-            if identity and identity[:1] == ("evidence",) and names.items.get(identity) == "enum":
+            namespace = (imports[0],)
+            identity = names.exports.get(namespace, {}).get(fact)
+            if identity and identity[:1] == namespace and names.items.get(identity) == "enum":
                 declaration = next(module for module in modules if module.name == identity[:-1])
                 if "serde(untagged)" in declaration.body:
                     path = declaration.path.relative_to(root)
@@ -3414,6 +3439,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_sqlite_read_ownership(root, rust)
     verify_family_catalog_wire_binding(root, rust)
     verify_family_scan_ownership(root, rust)
+    verify_family_fact_ownership(root, rust)
     verify_family_read_ownership(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)

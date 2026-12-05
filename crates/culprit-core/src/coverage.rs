@@ -11,7 +11,7 @@ pub use culprit_model::coverage::{CollectorNote, Coverage, Source, SourceOutcome
 /// Canonical built-in source identifiers shared between engine collectors and check evidence contracts.
 /// External providers may still record custom source names.
 pub mod source_id {
-    pub const READABLE_SECONDARY_RECOVERY: &str = "readable-secondary-recovery";
+    pub use culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE as READABLE_SECONDARY_RECOVERY;
     pub const CATALOG: &str = "catalog";
     pub const TABLES: &str = "tables";
     pub const INDEXES: &str = "indexes";

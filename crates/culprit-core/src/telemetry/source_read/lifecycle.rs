@@ -1,5 +1,5 @@
 //! Each question retains its own answer while the episode keeps one original identity.
-use super::*;
+use super::{postgres::PostgresQuestionReceipts, *};
 
 impl DiagnosticEpisode {
     /// Return this question's immutable enrolled focus, or the one original prerequisite that can nominate it.
@@ -20,7 +20,7 @@ impl DiagnosticEpisode {
     fn nominate_source_read_focus(&self, selected_question: SourceReadQuestion) -> Result<Option<SourceReadFocus>> {
         let nomination = match selected_question {
             SourceReadQuestion::Mssql(question) => question.nomination(self),
-            SourceReadQuestion::Postgres(question) => super::postgres::nominate(question, self),
+            SourceReadQuestion::Postgres(question) => question.nominate(self),
             SourceReadQuestion::Mysql(_) | SourceReadQuestion::ReadableSecondaryRecovery => None,
         };
         Ok(nomination)

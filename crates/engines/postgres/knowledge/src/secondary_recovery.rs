@@ -121,3 +121,5 @@ pub use decode::decode_process;
 
 mod sql;
 pub use sql::recovery_query;
+
+mod delta;

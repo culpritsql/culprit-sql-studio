@@ -9,7 +9,7 @@ mod worker_contexts;
 
 pub use capture::describe_capture;
 pub use context::observation;
-pub(crate) use context::serialize;
+pub(crate) use context::{project_postgres_observation, serialize};
 pub use decode::decode_record;
 pub use investigations::{lineage, source_stage};
 #[doc(hidden)]
@@ -19,3 +19,4 @@ pub use mssql::{
     page_target_contexts::restore as restore_page_target,
 };
 pub use prepared::prepare;
+pub(crate) use prepared::prepare_postgres_publication;

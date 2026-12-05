@@ -2001,6 +2001,24 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"serde\(untagged\) forbidden"):
             verify()
 
+    def test_parameterized_fact_binding_requires_the_native_owner_enum(self):
+        facade = self.write(
+            "crates/culprit-core/src/facts/postgres.rs",
+            "pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<Actor>;",
+        )
+        knowledge = "crates/engines/postgres/knowledge/"
+        self.write(knowledge + "Cargo.toml", '[package]\nname = "culprit-postgres-knowledge"')
+        self.write(knowledge + "src/lib.rs", "pub mod facts;")
+        native = self.write(knowledge + "src/facts.rs", "pub enum PostgresFact<Actor> { Sample(Actor) }")
+        BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
+        native.write_text("pub type PostgresFact<Actor> = Actor;")
+        with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+            BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
+        native.write_text("pub enum PostgresFact<Actor> { Sample(Actor) }")
+        facade.write_text("pub type PostgresFact = culprit_other_knowledge::facts::PostgresFact<Actor>;")
+        with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+            BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
+
     def test_foundation_protocol_refuses_an_engine_variant(self):
         self.write("crates/culprit-protocol/src/lib.rs", "enum Read { Clickhouse }")
         with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-protocol: 1 engine name .*lib.rs:1 Clickhouse"):
@@ -3113,6 +3131,32 @@ class SemanticBoundaryTests(unittest.TestCase):
                     catalog.write_text(mutation)
                     with self.assertRaisesRegex(RuntimeError, error):
                         BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
+
+    def test_native_family_fact_and_recovery_sql_cannot_return_to_the_host_or_driver(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            core = root / "crates/culprit-core/src"
+            provider = root / "crates/engines/postgres/provider/src"
+            core.mkdir(parents=True)
+            provider.mkdir(parents=True)
+            (core / "lib.rs").write_text("mod facts;")
+            (provider / "lib.rs").write_text("mod recovery;")
+            declarations = core / "facts.rs"
+            recovery = provider / "recovery.rs"
+            declarations.write_text("type PostgresFact = owner::PostgresFact<Actor>;")
+            recovery.write_text("fn read() { owner::recovery_query(); }")
+            BOUNDARIES.verify_family_fact_ownership(root, BOUNDARIES.RustSources(root))
+            for native in ("PostgresFact", "PostgresQuestion", "PostgresSettingsRead",
+                           "TimescaleJobsSnapshot", "MaintenanceProgressSnapshot",
+                           "PostgresTransactionMetadata", "PostgresReadableSecondaryRecoveryPoint"):
+                with self.subTest(native=native):
+                    declarations.write_text(f"struct {native};")
+                    with self.assertRaisesRegex(RuntimeError, "fact declaration belongs to Knowledge"):
+                        BOUNDARIES.verify_family_fact_ownership(root, BOUNDARIES.RustSources(root))
+            declarations.write_text("type PostgresFact = owner::PostgresFact<Actor>;")
+            recovery.write_text('const SQL: &str = "WITH startup AS MATERIALIZED (SELECT 1)";')
+            with self.assertRaisesRegex(RuntimeError, "recovery SQL belongs to Knowledge"):
+                BOUNDARIES.verify_family_fact_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_wire_and_provider_layers_cannot_restore_family_statements(self):
         for crate, sql in (

@@ -128,6 +128,7 @@ fn template_fingerprint() -> String {
         include_str!("../../knowledge/src/secondary_recovery.rs"),
         include_str!("../../knowledge/src/secondary_recovery/sql.rs"),
         include_str!("../../knowledge/src/secondary_recovery/point.rs"),
+        include_str!("../../knowledge/src/secondary_recovery/delta.rs"),
         include_str!("../../knowledge/src/secondary_recovery/decode.rs"),
         include_str!("../../knowledge/src/secondary_recovery/locks.rs"),
         include_str!("native/readable_secondary_recovery/sql.rs"),

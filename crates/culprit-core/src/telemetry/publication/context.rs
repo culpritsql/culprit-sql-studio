@@ -11,6 +11,7 @@ use serde_json::Value;
 mod mssql;
 mod mysql;
 mod postgres;
+pub(crate) use postgres::project_observation as project_postgres_observation;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

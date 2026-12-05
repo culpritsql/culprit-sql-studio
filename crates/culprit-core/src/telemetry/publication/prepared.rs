@@ -6,6 +6,7 @@ use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
+pub(crate) use postgres::prepare_publication as prepare_postgres_publication;
 use serde_json::{Value, json};
 
 const MAX_PREVIEW_BYTES: usize = 1024;
