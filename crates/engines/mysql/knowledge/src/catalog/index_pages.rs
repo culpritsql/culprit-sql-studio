@@ -10,21 +10,6 @@ struct Leaf {
     subpartition: Option<String>,
 }
 
-impl Leaf {
-    fn physical_name(&self, partition_marker: &str, subpartition_marker: &str) -> String {
-        let mut name = self.table.clone();
-        if let Some(partition) = &self.partition {
-            name.push_str(partition_marker);
-            name.push_str(partition);
-        }
-        if let Some(subpartition) = &self.subpartition {
-            name.push_str(subpartition_marker);
-            name.push_str(subpartition);
-        }
-        name
-    }
-}
-
 #[derive(Default)]
 pub struct IndexPages {
     leaves: BTreeMap<String, BTreeSet<Leaf>>,
@@ -34,8 +19,15 @@ pub struct IndexPages {
 
 impl IndexPages {
     /// INFORMATION_SCHEMA.PARTITIONS has one row per physical leaf, including one for an unpartitioned table.
-    pub fn declare(&mut self, table: String, partition: Option<String>, subpartition: Option<String>) -> Result<()> {
+    pub fn declare(
+        &mut self,
+        table: String,
+        partition: Option<String>,
+        subpartition: Option<String>,
+        statistics_key: String,
+    ) -> Result<()> {
         if table.is_empty()
+            || statistics_key.is_empty()
             || partition.as_deref() == Some("")
             || subpartition.as_deref() == Some("")
             || (partition.is_none() && subpartition.is_some())
@@ -43,11 +35,18 @@ impl IndexPages {
             return Err(crate::invalid());
         }
         let leaf = Leaf { table, partition, subpartition };
-        self.leaves.entry(leaf.table.clone()).or_default().insert(leaf.clone());
-        for physical in [leaf.physical_name("#p#", "#sp#"), leaf.physical_name("#P#", "#SP#")] {
-            self.owners.entry(physical).or_default().insert(leaf.clone());
+        if !self.leaves.entry(leaf.table.clone()).or_default().insert(leaf.clone()) {
+            return Err(crate::invalid());
         }
+        self.owners.entry(statistics_key).or_default().insert(leaf);
         Ok(())
+    }
+
+    pub fn unpartitioned_table(&self, statistics_key: &str) -> Option<&str> {
+        let owners = self.owners.get(statistics_key)?;
+        let leaf = owners.first()?;
+        (owners.len() == 1 && leaf.partition.is_none() && self.leaves.get(&leaf.table)?.len() == 1)
+            .then_some(leaf.table.as_str())
     }
 
     pub fn record(&mut self, physical: &str, index: &str, pages: Option<u64>) {
@@ -73,5 +72,22 @@ impl IndexPages {
             .iter()
             .try_fold(0u64, |total, leaf| total.checked_add(self.pages.get(leaf)?.get(&index).copied().flatten()?))?;
         pages.checked_mul(page_size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shared_native_key_cannot_supply_size_or_analysis_time_to_either_owner() {
+        let mut pages = IndexPages::default();
+        let key = "events#p#east";
+        pages.declare("events".into(), Some("East".into()), None, key.into()).unwrap();
+        pages.declare(key.into(), None, None, key.into()).unwrap();
+        pages.record(key, "PRIMARY", Some(3));
+        assert_eq!(pages.bytes("events", "PRIMARY", 4096), None);
+        assert_eq!(pages.bytes(key, "PRIMARY", 4096), None);
+        assert_eq!(pages.unpartitioned_table(key), None);
     }
 }

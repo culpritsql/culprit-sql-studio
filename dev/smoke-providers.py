@@ -74,6 +74,7 @@ REPLICATION_FIXTURES = (
             options=("--performance-schema=OFF",)),
 )
 POSTGRES_REPLICATION_IMAGES = {"postgres-replication": "postgres:18.6", "postgres-16-replication": "postgres:16"}
+MYSQL_CATALOG_DATABASE = "CatalogCaseProof"
 MSSQL_EMPTY_CATALOG_TEST = ("indexes::native_tests::configuration_scale::"
                             "owned_index_and_heap_partition_projection_records_small_and_medium_catalog_work")
 MSSQL_DATABASE_COUNTER_TEST = ("telemetry::state::native_tests::"
@@ -487,18 +488,26 @@ SELECT 1;"""
         values = ",".join(f"({i},{i * 3})" for i in range(1, 101))
         self.sql(f"CREATE TABLE {table} (id int PRIMARY KEY, value int NOT NULL); INSERT INTO {table} VALUES {values};")
         if fixture.engine == "mysql":
-            # Case-insensitive servers resolve the second spelling to the first table.
-            self.sql("CREATE TABLE CaseCatalog (id INT PRIMARY KEY); "
-                     "CREATE TABLE IF NOT EXISTS casecatalog (id INT, KEY secondary_key (id));")
-            self.sql("CREATE TABLE part_catalog (id INT PRIMARY KEY, score INT, KEY score_key (score)) ENGINE=InnoDB "
-                     "PARTITION BY RANGE(id) (PARTITION east VALUES LESS THAN (10), PARTITION west VALUES LESS THAN (MAXVALUE)); "
-                     "INSERT INTO part_catalog VALUES (1, 10), (12, 20); ANALYZE TABLE part_catalog;")
+            self.prepare_mysql_catalog()
         self.create_reader(table)
         self.sql("\n".join(f"SELECT sum(value) FROM {table} WHERE id > {i};" for i in range(20)))
         if fixture.engine == "mssql":
             self.sql("EXEC sys.sp_query_store_flush_db;")
         if fixture.name == "timescale":
             self.prepare_timescale_jobs()
+
+    def prepare_mysql_catalog(self):
+        self.sql(f"CREATE DATABASE `{MYSQL_CATALOG_DATABASE}`;")
+        self.sql((ROOT / "dev" / "mysql" / "catalog-native.sql").read_text(), database=MYSQL_CATALOG_DATABASE)
+        _, mode = self.sql("SELECT @@lower_case_table_names;", tuples=True)
+        if mode.strip() == "0":
+            # The quoted table has an actual statistics key distinct from the native leaf's key.
+            legacy_separator = self.fixture.name.startswith("mariadb") or self.fixture.name == "mysql-5.7"
+            opposite = "PartCatalog#p#EaSt#sp#Hot-Part" if legacy_separator else "PartCatalog#P#east#SP#hot-part"
+            self.sql(f"CREATE TABLE `{opposite}` (id INT PRIMARY KEY) "
+                     "ENGINE=InnoDB STATS_PERSISTENT=1 STATS_AUTO_RECALC=0; "
+                     f"INSERT INTO `{opposite}` VALUES (1); ANALYZE TABLE `{opposite}`;",
+                     database=MYSQL_CATALOG_DATABASE)
 
     def prepare_mysql_current_statements(self):
         # Explicit setup on this owned fixture, never collector behavior. MariaDB leaves the current-statement
@@ -560,6 +569,7 @@ SELECT 1;"""
                 "CULPRIT_TIMESCALE_TEST_PASSWORD": self.password,
                 "CULPRIT_YSQL_TEST_PORT": self.port, "CULPRIT_MYSQL_TEST_PORT": self.port,
                 "CULPRIT_MYSQL_TEST_PASSWORD": self.password,
+                "CULPRIT_MYSQL_CATALOG_DATABASE": MYSQL_CATALOG_DATABASE,
                 "CULPRIT_PREVIEW_MSSQL_PORT": self.port, "CULPRIT_PREVIEW_MSSQL_PASSWORD": self.password,
                 "CULPRIT_MSSQL_SOURCE_TEST_PORT": self.port, "CULPRIT_MSSQL_SOURCE_TEST_PASSWORD": self.password,
                 "CULPRIT_MSSQL_REPLICATION_EXPECT_EXPANDED_AG":

@@ -1,8 +1,9 @@
 //! Snapshot orchestration: collect independent source groups and account for their coverage once.
 use crate::{
-    catalog::{columns, foreign_keys, indexes, replica_role, settings, tables},
+    catalog::{columns, foreign_keys, indexes, measure_innodb_catalog, replica_role, settings, tables},
     connect::{Connector, Scope},
     probe::probe,
+    read::{OwnedRead, ReadSession},
     sources,
     workload::collect_workload,
 };
@@ -23,8 +24,18 @@ pub async fn snapshot(
     connection: &str,
     options: &SnapshotOptions,
 ) -> Result<Snapshot> {
+    let reader = ReadSession::application(connector.clone(), Scope::Server);
+    snapshot_with_reader(connector, environment, connection, options, reader).await
+}
+
+pub(crate) async fn snapshot_with_reader(
+    connector: &std::sync::Arc<Connector>,
+    environment: Environment,
+    connection: &str,
+    options: &SnapshotOptions,
+    mut reader: impl OwnedRead,
+) -> Result<Snapshot> {
     let started = Instant::now();
-    let mut reader = crate::read::ReadSession::application(connector.clone(), Scope::Server);
     let probe = probe(&mut reader, connector).await?;
     let db = probe.database.clone();
     // Metadata readers share one native owner. A scan does not multiply pressure with parallel source connections.
@@ -187,6 +198,7 @@ pub async fn snapshot(
         None,
     ));
     let readings = crate::signals::collect(&mut reader, &probe, &mut snapshot).await;
+    measure_innodb_catalog(&mut reader, &probe, &mut snapshot.tables, &mut snapshot.indexes).await;
     let ordinary_shutdown = reader.close().await;
     if ordinary_shutdown != culprit_core::telemetry::SourceShutdown::Quiescent {
         snapshot.set_statement_work(Some(Box::new(culprit_core::telemetry::StatementCounterSnapshot::unavailable(
