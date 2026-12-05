@@ -1,6 +1,6 @@
 //! Guarded ordinary configuration uses the existing SHOW/global context/pager owners.
 use super::*;
-const MAX_SETTINGS_ROWS: u32 = 23; // The one Core native global-variable inventory, not arbitrary server variables.
+use culprit_mysql_knowledge::settings::MAX_ROWS as MAX_SETTINGS_ROWS;
 const MAX_SETTINGS_QUERIES: u32 = 18; // Setup7 + initial native context5 + SHOW1 + final native context5.
 const MAX_PAGE_BYTES: u32 = 64 * 1024;
 const MAX_TOTAL_BYTES: u32 = 256 * 1024;

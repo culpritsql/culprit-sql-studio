@@ -323,8 +323,12 @@ pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSetti
 
     match format {
         NativeSettingsFormat::PostgresSettings => super::postgres::PRIMARY_PRODUCT.id,
-        NativeSettingsFormat::MysqlGlobalVariables => super::mysql::PRIMARY_PRODUCT.id,
-        NativeSettingsFormat::MariaDbGlobalVariables => super::mysql::MARIADB_PRODUCT.id,
+        NativeSettingsFormat::MysqlGlobalVariables => {
+            culprit_mysql_knowledge::settings::product_id(culprit_mysql_knowledge::reads::Flavor::Mysql)
+        }
+        NativeSettingsFormat::MariaDbGlobalVariables => {
+            culprit_mysql_knowledge::settings::product_id(culprit_mysql_knowledge::reads::Flavor::Mariadb)
+        }
         NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
             super::mssql::PRIMARY_PRODUCT.id
         }

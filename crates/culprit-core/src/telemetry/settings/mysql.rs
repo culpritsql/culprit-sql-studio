@@ -1,10 +1,10 @@
-//! Pure native SHOW GLOBAL VARIABLES projection shared by ordinary scans and retained Settings.
+//! Bind the owner's configuration reading to the common Settings envelope.
 use super::*;
 use crate::{MeasurementScope, Setting};
-
-pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::EngineId = crate::engine_ids::MYSQL;
-
-use culprit_mysql_knowledge::{operations, reads::Flavor};
+use culprit_mysql_knowledge::{
+    reads::Flavor,
+    settings::{self, DefaultProvenance, GlobalVariableFields, GlobalVariableReading},
+};
 
 impl From<Flavor> for NativeSettingsFormat {
     fn from(flavor: Flavor) -> Self {
@@ -16,72 +16,67 @@ impl From<Flavor> for NativeSettingsFormat {
 }
 
 impl NativeSettingsFormat {
-    fn mysql_flavor(self) -> Option<Flavor> {
+    pub(crate) fn mysql_flavor(self) -> Option<Flavor> {
         match self {
             Self::MysqlGlobalVariables => Some(Flavor::Mysql),
             Self::MariaDbGlobalVariables => Some(Flavor::Mariadb),
             Self::PostgresSettings | Self::MssqlSettings | Self::AzureSqlManagedInstanceSettings => None,
         }
     }
+}
 
-    pub fn global_variable_names(self) -> Option<Vec<&'static str>> {
-        Some(operations::setting_names(self.mysql_flavor()?).collect())
-    }
-
-    /// Native SHOW returns a global effective value, no saved value or native default verdict.
-    pub fn global_variable(self, name: &str, value: Option<String>) -> Option<SettingObservation> {
-        let field = operations::global_variables(self.mysql_flavor()?).find(|field| field.name == name)?;
-        let default = field.compiled_default.map(str::to_owned);
-        let observation = SettingObservation {
-            source: "global-variables".into(),
-            namespace: "global".into(),
-            name: name.into(),
+impl SettingObservation {
+    pub fn from_mysql_global_variable(reading: GlobalVariableReading) -> Option<Self> {
+        let (field, effective) = reading.into_parts();
+        let observation = Self {
+            source: settings::SOURCE.into(),
+            namespace: settings::NAMESPACE.into(),
+            name: field.name.into(),
             scope: MeasurementScope::Server,
             nature: SettingNature::Configuration,
             value: None,
-            value_in_use: value,
+            value_in_use: effective,
             value_for_secondary: None,
             unit: field.unit.map(str::to_owned),
-            native_context: Some("global".into()),
+            native_context: Some(settings::NAMESPACE.into()),
             native_source: None,
             pending_restart: None,
             native_is_default: None,
-            default_source: if default.is_some() {
+            default_source: if field.compiled_default.is_some() {
                 SettingDefaultSource::EngineSpec
             } else {
                 SettingDefaultSource::Unknown
             },
-            default_value: default,
+            default_value: field.compiled_default.map(str::to_owned),
         };
         observation.is_valid().then_some(observation)
     }
-    pub fn project_global_variable(self, observation: &SettingObservation) -> Option<Setting> {
-        if !observation.is_valid()
-            || observation.source != "global-variables"
-            || observation.namespace != "global"
-            || observation.scope != MeasurementScope::Server
-            || observation.nature != SettingNature::Configuration
-            || observation.native_context.as_deref() != Some("global")
-            || observation.value.is_some()
-            || observation.value_for_secondary.is_some()
-        {
+
+    pub fn mysql_global_setting(&self, flavor: Flavor) -> Option<Setting> {
+        if !self.is_valid() {
             return None;
         }
-        let expected = self.global_variable(&observation.name, observation.value_in_use.clone())?;
-        if expected.unit != observation.unit
-            || expected.default_source != observation.default_source
-            || expected.default_value != observation.default_value
-            || observation.native_is_default.is_some()
-            || observation.pending_restart.is_some()
-        {
-            return None;
-        }
-        Some(Setting {
-            name: observation.name.clone(),
-            value: observation.value_in_use.clone()?,
-            default_value: observation.default_value.clone(),
-            scope: "server".into(),
-        })
+        settings::project(
+            flavor,
+            GlobalVariableFields {
+                source: &self.source,
+                namespace: &self.namespace,
+                name: &self.name,
+                scope: self.scope,
+                configuration: self.nature == SettingNature::Configuration,
+                effective: self.value_in_use.as_deref(),
+                unit: self.unit.as_deref(),
+                context: self.native_context.as_deref(),
+                separate_values: self.value.is_some() || self.value_for_secondary.is_some(),
+                native_verdict: self.pending_restart.is_some() || self.native_is_default.is_some(),
+                default_value: self.default_value.as_deref(),
+                default_provenance: match self.default_source {
+                    SettingDefaultSource::EngineSpec => DefaultProvenance::Compiled,
+                    SettingDefaultSource::Unknown => DefaultProvenance::Unknown,
+                    SettingDefaultSource::NativeFlag | SettingDefaultSource::NativeValue => DefaultProvenance::Native,
+                },
+            },
+        )
     }
 }
 #[cfg(test)]

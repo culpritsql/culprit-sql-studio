@@ -2,7 +2,7 @@
 use super::*;
 use crate::{connect::Flavor, vars::VariableSet};
 use culprit_core::telemetry::SettingObservation;
-use culprit_mysql_knowledge::operations::setting_names;
+use culprit_mysql_knowledge::{operations::setting_names, settings::GlobalVariableReading};
 
 pub(crate) fn names(flavor: Flavor) -> Result<Vec<&'static str>> {
     Ok(setting_names(flavor).collect())
@@ -11,10 +11,7 @@ pub(crate) fn query(flavor: Flavor) -> Result<String> {
     Ok(VariableSet::Configuration.query(&names(flavor)?))
 }
 pub(crate) fn decode(row: &Rec, flavor: Flavor) -> Result<SettingObservation> {
-    let name = text(row, "variable_name")?.to_ascii_lowercase();
-    culprit_core::telemetry::NativeSettingsFormat::from(flavor)
-        .global_variable(&name, row.native_text("value")?)
-        .ok_or_else(invalid)
+    SettingObservation::from_mysql_global_variable(GlobalVariableReading::decode(flavor, row)?).ok_or_else(invalid)
 }
 
 #[cfg(test)]
@@ -35,11 +32,7 @@ mod tests {
             Rec::from_values(vec![("variable_name", "sort_buffer_size".into()), ("value", mysql_async::Value::NULL)]);
         let missing = decode(&missing, Flavor::Mysql).unwrap();
         assert!(missing.value_in_use.is_none());
-        assert!(
-            culprit_core::telemetry::NativeSettingsFormat::from(Flavor::Mysql)
-                .project_global_variable(&missing)
-                .is_none()
-        );
+        assert!(missing.mysql_global_setting(Flavor::Mysql).is_none());
     }
     #[test]
     fn existing_tagged_allowlist_shape_never_reads_credential_variables_or_repairs_foreign_rows() {

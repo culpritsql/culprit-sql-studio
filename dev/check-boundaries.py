@@ -2886,6 +2886,12 @@ def verify_mysql_native_ownership(root, rust):
             if match := declarations.search(mask_tokens(code, literals=True)):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native fact declaration belongs to Knowledge"))
+    mysql_settings = core / "telemetry/settings/mysql.rs"
+    if mysql_settings.is_file():
+        code = rust.read(mysql_settings).code
+        if match := re.search(r"\b(?:global_variables|setting_names|numeric_triplet)\s*\(", mask_tokens(code, literals=True)):
+            raise RuntimeError(location(mysql_settings.relative_to(root), code, match.start(),
+                                        "MySQL settings projection belongs to Knowledge"))
     provider = root / "crates/engines/mysql/provider/src"
     if (provider / "lib.rs").is_file():
         for path, code in rust.under(provider):
