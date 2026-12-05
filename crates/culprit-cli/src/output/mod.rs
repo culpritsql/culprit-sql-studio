@@ -25,7 +25,7 @@ use culprit_model::{
 use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate};
 use serde_json::{Value, json};
 
-use crate::TopBy;
+use culprit_core::analysis::QueryOrder;
 
 pub(crate) fn error_fields(mut fields: Value, error: &Error) -> Value {
     if let Some(diagnostic) = error.diagnostic() {
@@ -814,7 +814,7 @@ impl Out {
     pub fn top_in(
         &self,
         admitted: &culprit_core::ResolvedReport<'_>,
-        by: TopBy,
+        by: QueryOrder,
         limit: usize,
     ) -> culprit_core::Result<()> {
         let report = admitted.wire();
@@ -827,16 +827,7 @@ impl Out {
             println!("{why}");
             return Ok(());
         };
-        let mut queries: Vec<&QueryStat> = w.queries.iter().collect();
-        let key = |q: &QueryStat| match by {
-            // Its share as every surface states it: over Culprit's scans where they measured it.
-            TopBy::Time => w.statement_share(q),
-            TopBy::Cpu => q.cpu_time_ms.unwrap_or(0.0),
-            TopBy::Reads => q.logical_reads.unwrap_or(0.0),
-            TopBy::Executions => q.executions,
-        };
-        queries.sort_by(|a, b| key(b).total_cmp(&key(a)));
-        queries.truncate(limit);
+        let queries = by.ranked(w, limit);
         if self.format == Format::Json {
             let list = queries.iter().map(|q| query_json_in(admitted, q)).collect::<culprit_core::Result<Vec<_>>>()?;
             self.json(&json!({ "source": w.source, "window_hours": w.measurement_hours(), "queries": list }));

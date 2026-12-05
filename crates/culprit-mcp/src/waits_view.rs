@@ -348,17 +348,12 @@ pub fn sample_in(s: &WaitSample, profile: &culprit_core::Profile) -> Value {
     json!({
         "seconds": s.seconds.round(),
         "method": s.method,
-        "categories": s.categories.iter().map(|c| {
-            let key = culprit_core::waits::category_key(&c.category);
-            let duration = c.measured_wait_ms();
-            let share = duration.map(|ms| if s.total_ms > 0.0 { ms / s.total_ms } else { 0.0 });
-            json!({
-                "category": culprit_core::waits::category_info_in(key, profile).0,
-                "share": share.map(format::percent),
-                "time": duration.map(format::duration),
-                "top_wait": c.wait_type,
-            })
-        }).collect::<Vec<_>>(),
+        "categories": s.categories_in(profile).map(|category| json!({
+            "category": category.label,
+            "share": category.share.map(format::percent),
+            "time": category.duration_ms.map(format::duration),
+            "top_wait": category.top_wait,
+        })).collect::<Vec<_>>(),
         // An empty sum is -0.0; a count of sessions is never negative.
         "busy_sessions_on_average": s.active_sessions.map(|v| v.max(0.0)),
         "signals": s.signals.iter().map(signal).collect::<Vec<_>>(),

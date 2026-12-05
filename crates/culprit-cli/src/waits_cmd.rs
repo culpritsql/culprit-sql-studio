@@ -437,17 +437,14 @@ fn print_sample(name: &str, s: &WaitSample, profile: &culprit_core::Profile) {
     if s.categories.is_empty() {
         println!("{}", t!("cli.waits.nothing_waited"));
     }
-    for c in &s.categories {
-        let duration = c.measured_wait_ms();
-        let share = duration.map(|ms| if s.total_ms > 0.0 { ms / s.total_ms } else { 0.0 });
-        let (label, _) = culprit_core::waits::category_info_in(culprit_core::waits::category_key(&c.category), profile);
+    for category in s.categories_in(profile) {
         println!(
             "{:>5}  {:<20}  {:<22} {:>9}   {}",
-            share.map(format::percent).unwrap_or_else(|| t!("cli.unknown")),
-            share.map(bar).unwrap_or_default(),
-            label,
-            duration.map(format::duration).unwrap_or_else(|| t!("cli.unknown")),
-            c.wait_type.as_deref().unwrap_or("")
+            category.share.map(format::percent).unwrap_or_else(|| t!("cli.unknown")),
+            category.share.map(bar).unwrap_or_default(),
+            category.label,
+            category.duration_ms.map(format::duration).unwrap_or_else(|| t!("cli.unknown")),
+            category.top_wait.unwrap_or("")
         );
     }
     if let Some(a) = s.active_sessions {

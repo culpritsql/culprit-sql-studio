@@ -2,7 +2,7 @@
 //! open and the command to run next, the same as the app's dashboard.
 
 use clap::Args;
-use culprit_core::{Dashboard, Result, SnapshotOptions, Tile, TileKey, TileStatus};
+use culprit_core::{Dashboard, Result, SnapshotOptions, Tile, TileStatus, dashboard::TileAction};
 use culprit_workspace::Workspace;
 use serde_json::json;
 
@@ -113,49 +113,20 @@ fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_core::R
     Ok(())
 }
 
-/// The command that shows more of what a tile is about; none where the engine has nothing more to say (SQLite has no
-/// server to ask about sessions, waits or deadlocks, and no history to compare periods of).
 fn next(tile: &Tile, connection: &str, profile: &culprit_core::Profile) -> Option<String> {
-    let abilities = profile.abilities();
-    if tile.key == TileKey::Deadlocks && !abilities.deadlocks {
-        return None;
-    }
     let c = shell_word(connection);
-    if !abilities.sessions {
-        return match tile.key {
-            TileKey::Findings | TileKey::Failures => Some(format!("culprit findings {c}")),
-            TileKey::TopQueries => Some(format!("culprit top {c}")),
-            TileKey::Indexes => Some(format!("culprit indexes {c}")),
-            TileKey::Plans => {
-                let id = tile.items.first().and_then(|i| i.query_id.as_deref())?;
-                Some(format!("culprit explain {c} --query-id {}", shell_word(id)))
-            }
-            TileKey::Statistics if tile.status == TileStatus::Unavailable => {
-                Some(format!("culprit conn set {c} --query-log <file>"))
-            }
-            _ => None,
-        };
-    }
-    Some(match tile.key {
-        TileKey::DbTime => format!("culprit changes {c}"),
-        TileKey::Findings => format!("culprit findings {c}"),
-        TileKey::TopQueries => format!("culprit top {c}"),
-        TileKey::Waits | TileKey::Health => format!("culprit waits {c}"),
-        TileKey::Now
-            if tile.status == TileStatus::Bad || tile.metric("blocked").and_then(|m| m.value).unwrap_or(0.0) > 0.0 =>
-        {
-            format!("culprit blocking {c}")
-        }
-        TileKey::Now => format!("culprit live {c}"),
-        TileKey::Deadlocks => format!("culprit deadlocks {c}"),
-        TileKey::Indexes => format!("culprit indexes {c}"),
-        TileKey::Plans => {
-            let id = tile.items.first().and_then(|i| i.query_id.as_deref())?;
-            format!("culprit explain {c} --query-id {}", shell_word(id))
-        }
-        TileKey::Statistics => format!("culprit doctor {c}"),
-        TileKey::Storage | TileKey::Connections | TileKey::Replication => format!("culprit waits {c}"),
-        TileKey::Failures => format!("culprit findings {c}"),
+    Some(match tile.next_action(profile)? {
+        TileAction::Compare => format!("culprit changes {c}"),
+        TileAction::Findings => format!("culprit findings {c}"),
+        TileAction::TopQueries => format!("culprit top {c}"),
+        TileAction::Waits => format!("culprit waits {c}"),
+        TileAction::Blocking => format!("culprit blocking {c}"),
+        TileAction::Live => format!("culprit live {c}"),
+        TileAction::Deadlocks => format!("culprit deadlocks {c}"),
+        TileAction::IndexAdvice => format!("culprit indexes {c}"),
+        TileAction::Plan(id) => format!("culprit explain {c} --query-id {}", shell_word(id)),
+        TileAction::Statistics => format!("culprit doctor {c}"),
+        TileAction::ConfigureQueryLog => format!("culprit conn set {c} --query-log <file>"),
     })
 }
 
@@ -353,7 +324,7 @@ mod tests {
 
     #[test]
     fn a_dashboard_never_suggests_an_unsupported_deadlock_command() {
-        let tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, "History unavailable");
+        let tile = Tile::new(culprit_core::TileKey::Deadlocks, TileStatus::Unavailable, "History unavailable");
         let roster = culprit_portable_roster::builtin_roster();
         assert!(next(&tile, "native", roster.require(&culprit_core::engine_ids::YUGABYTE).unwrap().spec()).is_none());
         assert_eq!(
