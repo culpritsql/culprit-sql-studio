@@ -1,13 +1,14 @@
 //! One observed resource-name/time request reads warehouse originals without constructing a source provider.
 use crate::{
     bounded_output,
-    output::{Format, Out, observations},
+    output::{Format, Out},
 };
 use clap::Args;
 use culprit_core::{Result, t, telemetry::DeliveryProblem};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::IncidentRequest;
+use culprit_workspace::presentation::native;
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]
@@ -38,7 +39,7 @@ pub(crate) async fn run(args: IncidentArgs, out: &Out, roster: std::sync::Arc<cu
     let bytes = if out.format() == Format::Json {
         bounded_output::json(&result, args.max_output_bytes)?
     } else {
-        let text = observations::incidents(&result);
+        let text = native::incidents(&result);
         if text.len() > args.max_output_bytes {
             return Err(DeliveryProblem::Capacity.error());
         }

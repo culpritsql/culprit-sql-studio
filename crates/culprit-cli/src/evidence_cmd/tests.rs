@@ -408,7 +408,7 @@ fn maintenance_text_retains_native_phase_and_exact_counters_without_private_read
             verify: t!("view.maintenance_progress.verify"),
         }],
     };
-    let text = observations::maintenance_progress(&report);
+    let text = native::maintenance_progress(&report);
     assert!(text.contains(phase) && text.contains(&exact));
     assert!(text.contains(&t!("evidence.cli.source_partial")));
     assert!(!text.contains("private-maintenance-cli-route"));
@@ -469,7 +469,7 @@ fn tuning_text_uses_existing_source_qualification_and_bounded_titles_without_pay
         limitations: vec![Message::from("Unknown scope remains unknown")],
         entries: vec![entry; 20],
     };
-    let output = observations::tuning(&report);
+    let output = native::tuning(&report);
     assert_eq!(output.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     assert_eq!(
         output.chars().filter(|character| *character == 'x').count(),
@@ -525,7 +525,7 @@ fn cached_grant_text_preserves_independent_qualification_and_bounds_entry_explan
         limitations: vec![Message::from("Native lifetime counters do not identify current pressure owners")],
         entries: vec![entry; 20],
     };
-    let output = observations::statement_grants(&report);
+    let output = native::statement_grants(&report);
     assert_eq!(output.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     assert!(
         output.chars().filter(|character| *character == 'X').count()

@@ -1,10 +1,11 @@
 //! Explicit local-file intake does not open a workspace, source connection or telemetry destination.
 use crate::{
     bounded_output,
-    output::{Format, Out, observations},
+    output::{Format, Out},
 };
 use clap::{Args, ValueEnum};
 use culprit_core::{Error, NativeLogFormat, NativeLogLimits, Result, t};
+use culprit_workspace::presentation::native;
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]
@@ -70,7 +71,7 @@ pub(crate) async fn run(args: LogsArgs, out: &Out) -> Result<u8> {
         let bytes = bounded_output::json(&analysis, output_limit)?;
         std::io::stdout().lock().write_all(&bytes).map_err(|_| Error::internal(t!("cli.output_failed")))?;
     } else {
-        println!("{}", observations::retained(&analysis.report));
+        println!("{}", native::retained(&analysis.report));
         if let Some(events) = &analysis.native_events {
             for event in &events.timeline {
                 println!("{}: {}", event.when(), event.title.text());

@@ -1,6 +1,7 @@
 //! Presentation shared by the CLI and the tool server.
 
 pub mod findings;
+pub mod native;
 pub mod query_history;
 pub mod sections;
 pub mod statement;

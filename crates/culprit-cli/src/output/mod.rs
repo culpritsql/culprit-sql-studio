@@ -1,6 +1,5 @@
 mod diff;
 mod disclosure;
-pub(crate) mod observations;
 pub(crate) mod sarif;
 #[cfg(test)]
 mod section_tests;
@@ -18,7 +17,7 @@ use culprit_core::{
     error::{ErrorDiagnostic, FailureClass, HttpFailure},
     format, t,
 };
-use culprit_model::{disclosure::SqlDisclosure, presentation::section::markdown_text_block};
+use culprit_model::disclosure::SqlDisclosure;
 use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate, presentation::sections::ReportSections};
 use serde_json::{Value, json};
 
@@ -480,7 +479,7 @@ impl Out {
 
     pub(crate) fn current_acquisition(&self, report: &culprit_core::ProviderAcquisitionReport) {
         if self.format != Format::Json {
-            println!("{}", observations::provider_acquisition_brief(report));
+            println!("{}", culprit_workspace::presentation::native::provider_acquisition_brief(report));
         }
     }
     pub(crate) fn observed_probe(&self, attempt: &culprit_core::ObservedProbeAttempt) {
@@ -491,7 +490,7 @@ impl Out {
         if let culprit_core::ProbeOutcome::Connected { server } = &attempt.outcome {
             self.server(server);
         }
-        println!("{}", observations::provider_acquisition_brief(&attempt.acquisition));
+        println!("{}", culprit_workspace::presentation::native::provider_acquisition_brief(&attempt.acquisition));
     }
     pub(crate) fn acquisition_failure(
         &self,
@@ -501,7 +500,7 @@ impl Out {
         if self.format == Format::Json {
             self.json(&json!({"error":error,"provider_acquisition":summary}));
         } else {
-            println!("{}", observations::provider_acquisition_brief(summary));
+            println!("{}", culprit_workspace::presentation::native::provider_acquisition_brief(summary));
         }
     }
     pub fn scan(
@@ -561,7 +560,7 @@ impl Out {
         for section in ReportSections::prepared(&report.operational).iter() {
             println!("\n{}", section.text());
         }
-        for text in native_scan_sections(&report.operational, full) {
+        for text in culprit_workspace::presentation::native::scan_text(&report.operational, full) {
             println!("\n{text}");
         }
         if !s.notes.is_empty() {
@@ -922,60 +921,6 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
     }))
 }
 
-#[cfg(test)]
-pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_core::Profile) -> Value {
-    use culprit_workspace::presentation::query_history::Fragment;
-    let s = &report.snapshot;
-    json!({
-        "connection": s.connection,
-        "report_id": s.id,
-        "report_path": path,
-        "taken_at": s.taken_at,
-        "duration_ms": s.duration_ms,
-        "server": {
-            "engine": s.server.engine,
-            "product": s.server.product,
-            "version": s.server.version,
-            "edition": s.server.edition,
-            "cloud": s.server.cloud,
-            "database": s.server.database,
-        },
-        "workload": s.workload.as_ref().map(|w| json!({
-            "source": w.source,
-            "window_hours": w.measurement_hours(),
-            "total_time_ms": w.total_time_ms,
-            "query_count": w.query_count,
-            "total_executions": w.total_executions,
-        })),
-        "summary": report.summary,
-        "findings": report.findings,
-        "locked": report.locked,
-        "assessments": report.assessments,
-        "engine_limitations": profile.limitations(),
-        "numa_nodes":report.numa_nodes.as_ref().map(|reports|reports.iter().map(observations::compact_numa_nodes).collect::<Vec<_>>()),
-        "change_capture":{
-        "cdc":report.change_capture.cdc.as_ref().map(|reports|reports.iter().map(|report|observations::compact_change_capture(report.into())).collect::<Vec<_>>()),
-        "change_feed":report.change_capture.change_feed.as_ref().map(|reports|reports.iter().map(|report|observations::compact_change_capture(report.into())).collect::<Vec<_>>()),
-        },
-        "runtime_fragments": report.runtime_fragments.as_deref().map(|view| Fragment::Runtime(view).public_json().unwrap()),
-        "query_wait_fragments": report.query_wait_fragments.as_deref().map(|view| Fragment::Waits(view).public_json().unwrap()),
-        "index_configuration":report.index_configuration.iter().map(observations::compact_index_configuration).collect::<Vec<_>>(),
-        "indexed_views":report.indexed_views.iter().map(observations::compact_indexed_views).collect::<Vec<_>>(),
-        "source_acquisitions": report.source_acquisitions,
-        "provider_acquisition":report.provider_acquisition,
-        "table_memory": report.table_memory.as_ref().map(|reports|reports.iter().map(observations::compact_table_memory).collect::<Vec<_>>()),
-        "group_replication": report.group_replication.as_ref().map(|reports|reports.iter().map(observations::compact_group_replication).collect::<Vec<_>>()),
-        "galera": report.galera.as_ref().map(|reports|reports.iter().map(observations::compact_galera).collect::<Vec<_>>()),
-        "pool_settings": report.pool_settings.as_deref().map(observations::compact_pool_settings),
-        "managed_instance_resources":report.managed_instance_resources.as_deref().map(observations::compact_managed_instance_resources),
-        "performance_counters": report.performance_counters,
-        "sections": report.sections.as_ref().map(|sections| sections.iter().map(culprit_model::presentation::section::public_generic).collect::<Vec<_>>()),
-        "job_section": report.job_section.as_deref().map(culprit_model::presentation::section::public_jobs),
-        "notes": s.notes,
-        "next": report.findings.iter().take(3).map(|f| format!("culprit show {} '{}'", s.connection, f.id)).collect::<Vec<_>>(),
-    })
-}
-
 pub(super) fn markdown_report(report: &Report) -> String {
     markdown_report_with(report, &report.findings.iter().collect::<Vec<_>>())
 }
@@ -1018,45 +963,12 @@ fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
         out.push_str(&format!("\n## {}\n\n", t!("cli.findings.history", count = stopped.len().to_string())));
         table(&mut out, &stopped, active.len());
     }
-    for text in native_scan_sections(&report.operational, true) {
-        out.push_str(&markdown_text_block(&text));
-    }
+    out.push_str(&culprit_workspace::presentation::native::scan_markdown(&report.operational));
     for section in ReportSections::prepared(&report.operational).iter() {
         out.push('\n');
         out.push_str(&section.markdown());
     }
     out
-}
-
-fn native_scan_sections(report: &culprit_core::OperationalReports, full: bool) -> Vec<String> {
-    let mut sections = Vec::new();
-    sections.extend(report.managed_instance_resources.as_deref().map(observations::managed_instance_resources));
-    sections.extend(report.pool_settings.as_deref().map(observations::pool_settings));
-    sections.extend(report.numa_nodes.iter().flatten().map(observations::instance_resources));
-    sections.extend(report.change_capture.cdc.iter().flatten().map(observations::cdc));
-    sections.extend(report.change_capture.change_feed.iter().flatten().map(observations::change_feed));
-    sections.extend(report.group_replication.iter().flatten().map(observations::group_replication));
-    sections.extend(report.galera.iter().flatten().map(observations::galera));
-    sections.extend(
-        culprit_workspace::presentation::query_history::prepared(report).map(observations::query_history_fragment),
-    );
-    sections.extend(report.table_memory.iter().flatten().map(observations::table_memory));
-    if let Some(current) = &report.provider_acquisition {
-        sections.push(if full {
-            observations::provider_acquisition(current)
-        } else {
-            observations::provider_acquisition_brief(current)
-        });
-    }
-    if !report.source_acquisitions.is_empty() {
-        sections.push(observations::historical_source_overhead(&report.source_acquisitions));
-    }
-    sections.extend(report.indexed_views.iter().map(observations::indexed_views));
-    sections.extend(report.index_configuration.iter().map(observations::index_configuration));
-    if !report.performance_counters.is_empty() {
-        sections.push(observations::performance_counter_populations(&report.performance_counters));
-    }
-    sections
 }
 
 /// The engine as people know it: a MySQL connection whose last scan met MariaDB is MariaDB.

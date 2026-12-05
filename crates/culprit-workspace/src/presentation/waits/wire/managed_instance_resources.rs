@@ -1,5 +1,5 @@
 //! Compact canonical historical intervals; no original receipts/current member proof or unrelated pressure.
-use culprit_core::{ManagedInstanceResourceReport, Report, SourceState};
+use culprit_core::{ManagedInstanceResourceReport, SourceState};
 use serde_json::{Value, json};
 const INTERVAL_LIMIT: usize = 3;
 const FIELD_LIMIT: usize = 11;
@@ -13,11 +13,6 @@ pub fn value(report: &ManagedInstanceResourceReport) -> Value {
         "layout":report.layout,"native_rows":report.native_rows,"recorded_rows":report.recorded_rows,"observed_rows":report.observed_rows,"intervals_limited":report.intervals.len()>INTERVAL_LIMIT,
         "intervals":report.intervals.iter().filter(|_|admitted).take(INTERVAL_LIMIT).map(|interval|json!({"started_at":text(&interval.started_at),"ended_at":text(&interval.ended_at),"fields":interval.fields.iter().take(FIELD_LIMIT).map(|field|json!({"key":text(&field.key),"label":text(&field.label),"availability":field.availability,"native_value":field.native_value.as_deref().map(text),"value":field.value.as_deref().map(text),"missing_reason":field.missing_reason.as_deref().map(text)})).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         "limitations":report.limitations.iter().take(8).map(|value|text(value)).collect::<Vec<_>>(),"investigation":text(&report.investigation),"verify":text(&report.verify)})
-}
-pub(super) fn attach(response: &mut Value, report: &Report) {
-    if let Some(history) = &report.managed_instance_resources {
-        response["managed_instance_resources"] = value(history);
-    }
 }
 #[cfg(test)]
 mod tests;

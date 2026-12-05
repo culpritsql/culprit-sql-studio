@@ -51,10 +51,10 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     assert!(withdrawn.context.is_none() && withdrawn.populations.is_empty());
     assert!(!withdrawn.read_complete);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let engine = culprit_portable_roster::builtin_roster().require(&report.snapshot.server.engine).unwrap();
-    let compact = crate::output::compact_report_in(&report, &path, engine.spec());
-    assert_eq!(compact["numa_nodes"][0]["populations"].as_array().unwrap().len(), 2);
-    let text = crate::output::observations::instance_resources(view);
+    let mut compact = serde_json::json!({});
+    culprit_workspace::presentation::waits::wire::write_prepared(&mut compact, &report.operational);
+    assert_eq!(compact["numa_nodes"][0]["numa_nodes"]["populations"].as_array().unwrap().len(), 2);
+    let text = culprit_workspace::presentation::native::instance_resources(view);
     assert!(text.contains(&nodes.populations[0].title) && text.contains(&nodes.populations[1].title));
     assert!(!text.contains("source_sha256"));
 }

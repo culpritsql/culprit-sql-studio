@@ -103,7 +103,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
 #[test]
 fn human_incident_output_keeps_victim_candidate_and_culprit_fields_distinct_and_escapes_database_text() {
     let report = incident_report();
-    let text = observations::incidents(&report);
+    let text = native::incidents(&report);
     assert!(text.contains(&t!("incident.cli.culprit_unknown")));
     assert!(!text.contains("Supported culprit query:"));
     assert!(text.contains(&t!("incident.cli.candidate", query = "SELECT name FROM dbo.orders")));
@@ -160,7 +160,7 @@ fn human_incidents_preserve_context_and_evaluation_limitations_even_without_outp
     let mut report = incident_report();
     report.analyses = vec![analysis_context(&report)];
     assert!(report.analyses[0].description.output_coverage.limitations().is_empty());
-    let text = observations::incidents(&report);
+    let text = native::incidents(&report);
     for reason in report.analyses[0].description.limitations() {
         assert!(text.contains(&culprit_core::format::escaped_preview(&reason, 1024).text), "{reason}");
     }
@@ -171,7 +171,7 @@ fn human_incidents_preserve_context_and_evaluation_limitations_even_without_outp
     description.finding_evaluations = Default::default();
     description.analysis_id = description.expected_analysis_id().unwrap();
     assert!(description.is_valid());
-    let complete = observations::incidents(&report);
+    let complete = native::incidents(&report);
     assert!(!complete.contains(&t!("view.synthesis.context.limited_checks")));
     assert!(!complete.contains(&t!("incident.cli.inputs_partial")));
 }
@@ -212,7 +212,7 @@ fn human_incidents_keep_native_role_and_db_caller_separate_from_sql_and_render_c
     report.incidents[0].attribution_status = culprit_core::DerivedAttributionStatus::Established;
     let before = serde_json::to_value(&report).unwrap();
     culprit_core::i18n::scope("fr", || {
-        let text = observations::incidents(&report);
+        let text = native::incidents(&report);
         assert!(
             text.contains(&t!("incident.cli.causal_role", explanation = t!("view.synthesis.cause.blocking_owner")))
         );
@@ -245,7 +245,7 @@ fn human_native_role_and_caller_fields_escape_controls_and_truncate_unicode_with
     caller.session_context.as_deref_mut().unwrap().client_library = None;
     report.incidents[0].culprit_queries = vec![query];
     report.incidents[0].attribution_status = culprit_core::DerivedAttributionStatus::Established;
-    let text = observations::incidents(&report);
+    let text = native::incidents(&report);
     assert!(text.contains(&culprit_core::format::escaped_preview(&role, 1024).text));
     assert!(text.contains(&culprit_core::format::escaped_preview(&application, 100).text));
     assert!(text.contains("host\\n\\u{1b}label"));

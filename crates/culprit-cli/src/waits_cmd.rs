@@ -98,6 +98,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
         Format::Json => {
             let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });
             cluster.write_json(&mut value);
+            culprit_workspace::presentation::waits::wire::write_prepared(&mut value, &report.operational);
             history.write_json(&mut value)?;
             for detail in wait_sections::details(admitted) {
                 value[detail.key()] = match detail {
@@ -159,7 +160,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
                 }
             }
             for fragment in history.iter() {
-                let text = crate::output::observations::query_history_fragment(fragment);
+                let text = culprit_workspace::presentation::native::query_history_fragment(fragment);
                 if format == Format::Md {
                     println!("\n{}", culprit_model::presentation::section::markdown_text_block(&text));
                 } else {

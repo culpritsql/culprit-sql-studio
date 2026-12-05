@@ -47,6 +47,52 @@ mod compiler_admission_tests;
 #[cfg(test)]
 mod replication_tests;
 
+/// Bounded projections of the same prepared sections used in terminal and Markdown reports.
+pub fn write_prepared(response: &mut Value, report: &culprit_core::OperationalReports) {
+    use crate::presentation::native::{PreparedSection, prepared_sections};
+    let mut changes = json!({});
+    for section in prepared_sections(report) {
+        match section {
+            PreparedSection::ManagedInstance(view) => {
+                response["managed_instance_resources"] = managed_instance_resources::value(view)
+            }
+            PreparedSection::Pool(view) => response["pool_settings"] = pool_settings::value(view),
+            PreparedSection::Numa(views) => {
+                response["numa_nodes"] = json!(views.iter().map(instance_resources::value).collect::<Vec<_>>())
+            }
+            PreparedSection::Cdc(views) => {
+                changes["cdc"] = json!(views.iter().map(|view| change_capture::value(view.into())).collect::<Vec<_>>())
+            }
+            PreparedSection::ChangeFeed(views) => {
+                changes["change_feed"] =
+                    json!(views.iter().map(|view| change_capture::value(view.into())).collect::<Vec<_>>())
+            }
+            PreparedSection::GroupReplication(views) => {
+                response["group_replication"] = json!(views.iter().map(group_replication::value).collect::<Vec<_>>())
+            }
+            PreparedSection::Galera(views) => {
+                response["galera"] = json!(views.iter().map(galera::value).collect::<Vec<_>>())
+            }
+            PreparedSection::TableMemory(views) => {
+                response["table_memory"] = json!(views.iter().map(table_memory::value).collect::<Vec<_>>())
+            }
+            PreparedSection::IndexedViews(views) => {
+                response["indexed_views"] = json!(views.iter().map(indexed_views::value).collect::<Vec<_>>())
+            }
+            PreparedSection::IndexConfiguration(views) => {
+                response["index_configuration"] =
+                    json!(views.iter().map(index_configuration::value).collect::<Vec<_>>())
+            }
+            // Saved paths qualify these against the retained original or its coverage.
+            PreparedSection::QueryHistory(_)
+            | PreparedSection::HistoricalAcquisition(_)
+            | PreparedSection::ProviderAcquisition(_)
+            | PreparedSection::PerformanceCounters(_) => {}
+        }
+    }
+    response["change_capture"] = changes;
+}
+
 fn signal(s: &Signal) -> Value {
     json!({
         "key": s.key,
@@ -186,18 +232,11 @@ pub fn report_in(
     counter_ratios::attach(&mut response, report);
     wait_counters::attach(&mut response, report);
     performance_counters::attach(&mut response, report);
-    table_memory::attach(&mut response, report);
-    index_configuration::attach(&mut response, report);
-    indexed_views::attach(&mut response, report);
+    write_prepared(&mut response, &report.operational);
     crate::presentation::query_history::RetainedHistory::from_report(admitted)
         .write_json(&mut response)
         .inspect_err(|_| crate::RequestOperation::presentation_failed())?;
-    change_capture::attach(&mut response, report);
     source_acquisitions::attach(&mut response, report);
-    group_replication::attach(&mut response, report);
-    galera::attach(&mut response, report);
-    pool_settings::attach(&mut response, report);
-    managed_instance_resources::attach(&mut response, report);
     configured_log_rates::attach(&mut response, report);
     instance_resources::attach(&mut response, report);
     if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {

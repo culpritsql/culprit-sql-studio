@@ -1,5 +1,5 @@
 //! Public derived configuration only; original member GUIDs/receipts are never projected from a raw read.
-use culprit_core::{PoolSettingsReport, Report};
+use culprit_core::PoolSettingsReport;
 use serde_json::{Value, json};
 const FIELD_LIMIT: usize = 6;
 const TEXT_LIMIT: usize = 1024;
@@ -21,11 +21,6 @@ pub fn value(report: &PoolSettingsReport) -> Value {
         "observed_at":report.observed_at.as_deref().map(text),"fields_available":report.fields.len(),"fields_limited":report.fields.len()>FIELD_LIMIT,
         "fields":report.fields.iter().take(FIELD_LIMIT).map(|field|json!({"key":text(&field.key),"label":text(&field.label),"native_value":field.native_value.as_deref().map(text),"unit":text(&field.unit),"value":field.value.as_deref().map(text),"explanation":text(&field.explanation)})).collect::<Vec<_>>(),
         "limitations":report.limitations.iter().take(8).map(|value|text(value)).collect::<Vec<_>>(),"investigation":text(&report.investigation),"verify":text(&report.verify)})
-}
-pub(super) fn attach(response: &mut Value, report: &Report) {
-    if let Some(pool) = &report.pool_settings {
-        response["pool_settings"] = value(pool);
-    }
 }
 #[cfg(test)]
 mod tests;

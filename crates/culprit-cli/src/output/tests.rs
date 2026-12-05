@@ -1,6 +1,5 @@
 use super::*;
 use culprit_model::presentation::section::Section;
-use std::collections::BTreeSet;
 
 fn report() -> Report {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"))
@@ -8,104 +7,18 @@ fn report() -> Report {
     serde_json::from_str(&text).expect("report")
 }
 
-// The shared human formatter includes native families that the demo cannot populate all at once.
-fn human_scan_section_keys() -> BTreeSet<&'static str> {
-    let source = include_str!("mod.rs");
-    let (_, renderer) = source.split_once("fn native_scan_sections(").expect("scan renderer");
-    let (body, _) = renderer.split_once("\n}").expect("end of renderer");
-    for signature in ["fn scan_text(", "fn markdown_report("] {
-        let (_, renderer) = source.split_once(signature).unwrap();
-        let body = renderer.split("fn ").next().unwrap();
-        assert!(body.contains("native_scan_sections("));
-        assert!(body.contains("ReportSections::prepared("));
-    }
-    let mut keys: BTreeSet<_> = body
-        .lines()
-        .flat_map(|line| line.split("observations::").skip(1))
-        .map(|call| {
-            let formatter = call.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap();
-            match formatter {
-                "instance_resources" => "numa_nodes",
-                "cdc" => "change_capture.cdc",
-                "change_feed" => "change_capture.change_feed",
-                "historical_source_overhead" => "source_acquisitions",
-                "provider_acquisition_brief" => "provider_acquisition",
-                "performance_counter_populations" => "performance_counters",
-                key => key,
-            }
-        })
-        .collect();
-    assert!(keys.remove("query_history_fragment"));
-    keys.extend(["sections", "job_section", "runtime_fragments", "query_wait_fragments"]);
-    keys
-}
-
-fn assert_section_keys(renderer: &str, expected: &BTreeSet<&str>, actual: BTreeSet<&str>) {
-    assert!(
-        *expected == actual,
-        "{renderer} missing {:?}, extra {:?}",
-        expected.difference(&actual).collect::<Vec<_>>(),
-        actual.difference(expected).collect::<Vec<_>>(),
-    );
-}
-
 #[test]
-fn all_scan_renderers_cover_the_same_observation_sections() {
-    let expected = BTreeSet::from([
-        "change_capture.cdc",
-        "change_capture.change_feed",
-        "galera",
-        "group_replication",
-        "index_configuration",
-        "indexed_views",
-        "managed_instance_resources",
-        "numa_nodes",
-        "performance_counters",
-        "pool_settings",
-        "provider_acquisition",
-        "query_wait_fragments",
-        "runtime_fragments",
-        "source_acquisitions",
-        "sections",
-        "job_section",
-        "table_memory",
-    ]);
-    let report = report();
-    let engine = culprit_portable_roster::builtin_roster().require(&report.snapshot.server.engine).unwrap();
-    let compact = compact_report_in(&report, Path::new("scan.json"), engine.spec());
-    let mut keys = compact.as_object().unwrap().keys().cloned().collect::<BTreeSet<_>>();
-    for metadata in [
-        "connection",
-        "report_id",
-        "report_path",
-        "taken_at",
-        "duration_ms",
-        "server",
-        "workload",
-        "summary",
-        "findings",
-        "locked",
-        "assessments",
-        "engine_limitations",
-        "notes",
-        "next",
-    ] {
-        keys.remove(metadata);
-    }
-    keys.remove("change_capture");
-    keys.extend(compact["change_capture"].as_object().unwrap().keys().map(|key| format!("change_capture.{key}")));
-    assert_section_keys("compact JSON", &expected, keys.iter().map(String::as_str).collect());
-    assert_section_keys("shared human scan", &expected, human_scan_section_keys());
-}
+fn shared_prepared_json_distinguishes_an_empty_native_population_from_no_section() {
+    let mut report = report();
+    report.operational = Default::default();
+    let mut missing = json!({});
+    culprit_workspace::presentation::waits::wire::write_prepared(&mut missing, &report.operational);
+    assert!(missing.get("galera").is_none());
 
-pub(super) fn assert_markdown_scan_section(text: String, fence: &str, populate: impl FnOnce(&mut Report)) {
-    let mut scan = report();
-    scan.operational = Default::default();
-    let without_sections = markdown_report(&scan);
-    populate(&mut scan);
-    let markdown = markdown_report(&scan);
-    let added = markdown.strip_prefix(&without_sections).expect("existing Markdown preserved");
-    assert_eq!(added, format!("{fence}text\n{text}\n{fence}\n"));
+    report.galera = Some(Vec::new());
+    let mut measured = json!({});
+    culprit_workspace::presentation::waits::wire::write_prepared(&mut measured, &report.operational);
+    assert_eq!(measured["galera"], json!([]));
 }
 
 #[test]
@@ -156,8 +69,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
         &culprit_core::message!("view.performance_counters.sharing_withheld"),
     );
     report.performance_counters = vec![shared, selected];
-    let engine = culprit_portable_roster::builtin_roster().require(&report.snapshot.server.engine).unwrap();
-    let value = compact_report_in(&report, Path::new("saved-report.json"), engine.spec());
+    let value = serde_json::to_value(report_json(&report, Some(Path::new("saved-report.json")))).unwrap();
     assert_eq!(value["performance_counters"], serde_json::to_value(&report.performance_counters).unwrap());
     assert_eq!(value["performance_counters"][0]["population"], "shared-server");
     assert_eq!(value["performance_counters"][1]["population"], "selected-database");

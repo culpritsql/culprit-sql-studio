@@ -21,12 +21,6 @@ pub fn value(report: &GaleraReport) -> Value {
         "entries_limited":report.entries_limited || report.entries.len()>entries.len(),"entries":entries,
         "original_read_bounds":report.original.as_ref().map(|original|json!({"from":original.context.observed_from,"until":original.context.observed_until}))})
 }
-pub(super) fn attach(value: &mut Value, report: &culprit_core::Report) {
-    if let Some(reports) = &report.galera {
-        value["galera"] = json!(reports.iter().map(self::value).collect::<Vec<_>>());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
