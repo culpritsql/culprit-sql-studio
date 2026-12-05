@@ -47,9 +47,7 @@ pub(crate) fn analyze_settings_original_impl(
     if metadata.format == NativeSettingsFormat::AzureSqlManagedInstanceSettings {
         snapshot.server.set_platform_in(Some(crate::Platform::AzureSqlManagedInstance), owner)?;
     }
-    if let Some(read) = projection.postgres {
-        crate::facts::postgres::set_settings_read(&mut snapshot, Some(read));
-    }
+    snapshot.observations.extend(projection.native);
     let empty = snapshot.settings.is_empty();
     let outcome = snapshot
         .sources
@@ -123,7 +121,7 @@ pub fn settings_read(original: &dyn OriginalProjection<NativeProjection>) -> Res
 
 struct SettingsProjection {
     settings: Vec<crate::Setting>,
-    postgres: Option<Box<PostgresSettingsRead>>,
+    native: Option<Observation>,
     complete: bool,
     recovery_limited: bool,
 }
@@ -143,21 +141,26 @@ fn project_settings(original: &dyn OriginalProjection<NativeProjection>) -> Resu
                 .filter(|setting| setting.scope == MeasurementScope::Server)
                 .filter_map(|setting| read.settings_context.project(setting))
                 .collect();
-            Ok(SettingsProjection { settings, postgres: Some(Box::new(read)), complete, recovery_limited })
+            Ok(SettingsProjection {
+                settings,
+                native: Some(crate::facts::recorded_settings_read(read)),
+                complete,
+                recovery_limited,
+            })
         }
         NativeSettingsFormat::MysqlGlobalVariables | NativeSettingsFormat::MariaDbGlobalVariables => {
             let observations = observations(original)?;
             let settings: Vec<_> = observations.iter().filter_map(|setting| context.project(setting)).collect();
             let complete =
                 catalogs::complete(original) && !observations.is_empty() && settings.len() == observations.len();
-            Ok(SettingsProjection { settings, postgres: None, complete, recovery_limited: false })
+            Ok(SettingsProjection { settings, native: None, complete, recovery_limited: false })
         }
         NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
             let observations = observations(original)?;
             let settings: Vec<_> = observations.iter().filter_map(|setting| context.project(setting)).collect();
             let complete =
                 catalogs::complete(original) && !observations.is_empty() && settings.len() == observations.len();
-            Ok(SettingsProjection { settings, postgres: None, complete, recovery_limited: false })
+            Ok(SettingsProjection { settings, native: None, complete, recovery_limited: false })
         }
     }
 }

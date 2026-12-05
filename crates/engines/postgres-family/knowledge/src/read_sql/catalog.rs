@@ -577,3 +577,32 @@ mod tests {
         assert_eq!(DefinitionKind::ForeignKeys.object_type(), "foreign-key");
     }
 }
+
+/// Parses a `chr(31)`-separated PostgreSQL/YSQL `key_opclasses` string, returning `None` when every key uses defaults.
+pub fn index_opclasses(list: Option<&str>) -> Option<Vec<String>> {
+    let keys: Vec<String> = list?.split('\u{1f}').map(|k| k.trim().to_string()).collect();
+    keys.iter().any(|k| !k.is_empty()).then_some(keys)
+}
+
+/// Reconstructs per-key operator-class/collation markers from archived PostgreSQL/YSQL index catalog properties.
+/// Prefers human `key_opclasses` when present (`None` if all keys use defaults); falls back to raw `native_opclasses`
+/// and `native_collations` OID vectors on older captures so distinct operator classes never compare equal.
+pub fn archived_index_opclasses(
+    properties: &std::collections::BTreeMap<String, String>,
+    key_count: usize,
+) -> Option<Vec<String>> {
+    if let Some(raw) = properties.get("key_opclasses") {
+        return index_opclasses(Some(raw));
+    }
+    let opc: Vec<&str> = properties.get("native_opclasses").map_or("", String::as_str).split_whitespace().collect();
+    let coll: Vec<&str> = properties.get("native_collations").map_or("", String::as_str).split_whitespace().collect();
+    if opc.is_empty() && coll.is_empty() {
+        return None;
+    }
+    let n = key_count.max(opc.len()).max(coll.len());
+    Some(
+        (0..n)
+            .map(|i| format!("oid:{}:{}", opc.get(i).copied().unwrap_or("0"), coll.get(i).copied().unwrap_or("0")))
+            .collect(),
+    )
+}

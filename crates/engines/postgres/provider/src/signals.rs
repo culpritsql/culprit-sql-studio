@@ -4,28 +4,34 @@
 //! on (wal_compression, constraint_exclusion, max_slot_wal_keep_size). PostgreSQL keeps no per-statement error count.
 //! Each read is independent and cheap; a failure becomes a note, never a failed scan.
 
-use culprit_core::coverage::CoverageExt as _;
 use culprit_postgres_knowledge::maintenance::{ColumnLayout, bloat_bytes, bloat_sql};
 use std::collections::HashMap;
 
 use crate::read::QueryRead;
 use culprit_core::{
     ConstraintIssue, Coverage, FileIo, FileKind, Pressure, QueryStat, Setting, Signal, SignalScope, SignalUnit,
-    SnapshotDraft as Snapshot, TableStorage,
+    Workload,
 };
+use culprit_model::catalog::TableStorage;
+use culprit_postgres_knowledge::scan::ScanCatalog;
 
 use crate::probe::{Probe, StatementsAccess};
 use crate::read::{query, query_one};
 use crate::rows::{Row, iso};
 use crate::sources;
 
-/// Collect every signal into `snapshot`, each source read through `Coverage::read` (`crate::sources`): these add
-/// detail and lock nothing, so a failure is a note.
-pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut Snapshot) {
-    crate::operations::collect(client, probe.version_num, snapshot).await;
+/// Read additional catalog, workload and pressure measurements under their original coverage.
+pub async fn collect(
+    client: &mut impl QueryRead,
+    probe: &Probe,
+    catalog: &mut ScanCatalog,
+    workload: &mut Option<Workload>,
+    settings: &mut Vec<Setting>,
+    pressure: &mut Option<Pressure>,
+) -> Coverage {
     let mut coverage = Coverage::default();
     if let StatementsAccess::Usable { relation, .. } = &probe.statements
-        && let Some(workload) = snapshot.workload.as_mut()
+        && let Some(workload) = workload.as_mut()
     {
         coverage.read(
             &sources::QUERY_COSTS,
@@ -36,21 +42,21 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
     if let Some(by_table) = coverage
         .read(&culprit_postgres_knowledge::PostgresRead::HeapStorage.source(), storage(client, probe.version_num).await)
     {
-        for t in &mut snapshot.tables {
+        for t in &mut catalog.tables {
             if let Some(s) = by_table.get(&(t.schema.clone(), t.name.clone())) {
                 t.storage = Some(s.clone());
             }
         }
     }
     if let Some(list) = coverage.read(&sources::CONSTRAINTS, constraints(client).await) {
-        snapshot.constraints = list;
+        catalog.constraints = list;
     }
     for setting in coverage.read(&sources::ADVICE_SETTINGS, advice_settings(client).await).unwrap_or_default() {
-        if snapshot.setting(&setting.name).is_none() {
-            snapshot.settings.push(setting);
+        if !settings.iter().any(|current| current.name.eq_ignore_ascii_case(&setting.name)) {
+            settings.push(setting);
         }
     }
-    let pressure = snapshot.pressure.get_or_insert_with(Pressure::default);
+    let pressure = pressure.get_or_insert_with(Pressure::default);
     if let Some(files) = coverage.read(&sources::FILE_LATENCY, files(client, probe.version_num).await) {
         pressure.files = files;
     }
@@ -72,7 +78,7 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
         pressure.replicas = acquired.replicas;
         pressure.native.replication = Some(Box::new(acquired.snapshot));
     }
-    coverage.append_to(snapshot);
+    coverage
 }
 
 // ── per statement ──────────────────────────────────────────────────────────────────────────────────
@@ -223,8 +229,6 @@ async fn storage(
             Ok((
                 (native.schema_name, native.table_name),
                 TableStorage {
-                    docdb: None,
-                    hypertable: None,
                     hot_updates: native.hot_updates.map(|count| count.get() as f64),
                     new_page_updates: native.new_page_updates.map(|count| count.get() as f64),
                     fillfactor: Some(native.fillfactor.unwrap_or(100.0)),

@@ -3,7 +3,7 @@
 
 use crate::operations::SequenceCapacity;
 use crate::telemetry::{MeasurementValue, NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSet};
-use crate::{ColumnInfo, ConstraintIssue, TableStat};
+use crate::{ColumnInfo, ConstraintIssue};
 use std::collections::BTreeMap;
 
 /// Counter value as `f64` when present and parseable.
@@ -123,45 +123,6 @@ pub fn push_unique_constraint_issue(issues: &mut Vec<ConstraintIssue>, issue: Co
     }
 }
 
-/// Projects a PostgreSQL table `NativeCounterSet` into `TableStat`, keeping negative/uncounted row estimates as `None`.
-pub fn pg_table_stat(set: &NativeCounterSet) -> TableStat {
-    let label = |key: &str| set.properties.get(key).cloned().unwrap_or_default();
-    let optional_label = |key: &str| set.properties.get(key).cloned();
-    let flag = |key: &str| set.properties.get(key).is_some_and(|value| matches!(value.as_str(), "t" | "true"));
-    TableStat {
-        schema: label("schema_name"),
-        name: label("table_name"),
-        kind: None,
-        definition: None,
-        rows: counter_number(set, "rows").filter(|v| v.is_finite() && *v >= 0.0),
-        total_bytes: counter_number(set, "total_bytes"),
-        data_bytes: counter_number(set, "data_bytes"),
-        index_bytes: counter_number(set, "index_bytes"),
-        has_primary_key: flag("has_pk"),
-        is_heap: None,
-        seq_scans: counter_number(set, "seq_scan"),
-        seq_rows_read: counter_number(set, "seq_tup_read"),
-        index_scans: counter_number(set, "idx_scan"),
-        inserts: counter_number(set, "n_tup_ins"),
-        updates: counter_number(set, "n_tup_upd"),
-        deletes: counter_number(set, "n_tup_del"),
-        dead_rows: counter_number(set, "n_dead_tup"),
-        modifications_since_analyze: counter_number(set, "n_mod_since_analyze"),
-        last_vacuum: optional_label("last_vacuum"),
-        last_analyze: optional_label("last_analyze"),
-        forwarded_records: None,
-        forwarded_fetches: None,
-        xid_age: counter_number(set, "xid_age"),
-        storage: None,
-        mssql: None,
-        in_row_bytes: counter_number(set, "in_row_bytes"),
-        lob_bytes: counter_number(set, "lob_bytes"),
-        overflow_bytes: None,
-        partition_of: optional_label("partition_of"),
-        counters_since: None,
-    }
-}
-
 /// Projects a PostgreSQL `NativeCatalogCounters` (`sequence`) into `SequenceCapacity`.
 pub fn pg_sequence_capacity(reading: &NativeCatalogCounters) -> Option<SequenceCapacity> {
     let values = &reading.catalog.properties;
@@ -177,29 +138,7 @@ pub fn pg_sequence_capacity(reading: &NativeCatalogCounters) -> Option<SequenceC
     })
 }
 
-/// Parses a `chr(31)`-separated PostgreSQL/YSQL `key_opclasses` string, returning `None` when every key uses defaults.
-pub fn pg_opclasses_from_list(list: Option<&str>) -> Option<Vec<String>> {
-    let keys: Vec<String> = list?.split('\u{1f}').map(|k| k.trim().to_string()).collect();
-    keys.iter().any(|k| !k.is_empty()).then_some(keys)
-}
-
-/// Reconstructs per-key operator-class/collation markers from archived PostgreSQL/YSQL index catalog properties.
-/// Prefers human `key_opclasses` when present (`None` if all keys use defaults); falls back to raw `native_opclasses`
-/// and `native_collations` OID vectors on older captures so distinct operator classes never compare equal.
+/// Binds the receipt's saved catalog properties to the shared native index decoder.
 pub fn pg_archive_opclasses(def: &NativeCatalogDefinition, key_count: usize) -> Option<Vec<String>> {
-    if let Some(raw) = def.properties.get("key_opclasses") {
-        return pg_opclasses_from_list(Some(raw));
-    }
-    let opc: Vec<&str> = def.properties.get("native_opclasses").map_or("", String::as_str).split_whitespace().collect();
-    let coll: Vec<&str> =
-        def.properties.get("native_collations").map_or("", String::as_str).split_whitespace().collect();
-    if opc.is_empty() && coll.is_empty() {
-        return None;
-    }
-    let n = key_count.max(opc.len()).max(coll.len());
-    Some(
-        (0..n)
-            .map(|i| format!("oid:{}:{}", opc.get(i).copied().unwrap_or("0"), coll.get(i).copied().unwrap_or("0")))
-            .collect(),
-    )
+    culprit_postgres_family_knowledge::catalog::archived_index_opclasses(&def.properties, key_count)
 }

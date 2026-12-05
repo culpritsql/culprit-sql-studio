@@ -21,6 +21,7 @@ pub(crate) use clickhouse::{
 pub use mssql::MssqlFact;
 pub use mysql::MysqlFact;
 pub use postgres::PostgresFact;
+pub(crate) use postgres::recorded_settings_read;
 pub use sqlite::SqliteFact;
 use yugabyte::YugabyteEnvelope;
 pub use yugabyte::YugabyteFact;

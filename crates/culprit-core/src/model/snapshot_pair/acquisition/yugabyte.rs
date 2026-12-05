@@ -18,12 +18,30 @@ impl SnapshotAcquisition {
         options: &SnapshotOptions,
     ) -> Result<Self> {
         options.require_default_workload_population()?;
+        let scan_request = RecordedScanRequest::from_options(Some(options)).scan_request;
+        Ok(Self(Acquisition::Yugabyte(Box::new(YugabytePending { input, workload, scan_request }))))
+    }
+}
+
+pub(super) struct YugabytePending {
+    input: YugabyteAcquisition,
+    workload: Option<Workload>,
+    scan_request: Option<culprit_model::resources::ScanRequestSummary>,
+}
+
+impl YugabytePending {
+    pub(super) fn base(&self) -> &SnapshotBase {
+        self.input.base()
+    }
+
+    pub(super) fn compose(self) -> Result<Snapshot> {
+        let Self { input, workload, scan_request } = self;
         let (base, facts) = input.into_parts();
         let mut fields = base.into_fields();
         let mut native = SnapshotNative::empty(engine_ids::YUGABYTE);
         let (workload, workload_native) = workload_rows::split(workload)?;
         fields.workload = workload;
-        fields.scan_request = RecordedScanRequest::from_options(Some(options)).scan_request;
+        fields.scan_request = scan_request;
         native.workload = workload_native;
         native.pressure = fields.pressure.as_ref().map(|_| Default::default());
         let ScanFacts { storage, index_population, node_resources, activity, terminations } = facts;
@@ -76,7 +94,6 @@ impl SnapshotAcquisition {
         }
         require_source_ownership(&native)?;
         let base = SnapshotBase::assemble(fields, Default::default())?;
-        let snapshot = Snapshot::from_parts(base, native)?;
-        Ok(Self(Acquisition::Checked(Box::new(snapshot))))
+        Snapshot::from_parts(base, native)
     }
 }

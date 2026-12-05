@@ -24,23 +24,6 @@ pub fn statements_io_column(version_num: u32) -> &'static str {
     }
 }
 
-/// Native per-statement I/O totals. PostgreSQL accumulates parallel workers' BufferUsage timers in the leader:
-/// https://github.com/postgres/postgres/blob/REL_18_STABLE/src/backend/executor/instrument.c#L201-L227
-/// These timers can overlap elapsed execution, so subtraction cannot establish CPU, locks or an untimed residual.
-/// Shared WAL writer/commit timings have their own scope and are not included here.
-pub(crate) fn statement_io_waits(statements_io_ms: f64) -> Vec<WaitStat> {
-    if !statements_io_ms.is_finite() || statements_io_ms <= 0.0 {
-        return Vec::new();
-    }
-    vec![WaitStat {
-        mechanism: None,
-        category: "IO".into(),
-        wait_type: Some(t!("provider.postgres.wait.data_files")),
-        wait_ms: Some(statements_io_ms),
-        tasks: None,
-    }]
-}
-
 fn database_signals(read: &culprit_core::ConnectionOutcomeSnapshot, p: &mut Pressure) {
     use culprit_core::telemetry::{CounterNature, MeasurementValue};
     let Some(row) = read.observations.first() else { return };
@@ -522,8 +505,15 @@ mod tests {
         assert_eq!(statements_io_column(130_000), "(blk_read_time + blk_write_time)");
     }
 
-    fn category_ms(waits: &[WaitStat], category: &str) -> f64 {
-        waits.iter().filter(|w| w.category == category).filter_map(|w| w.measured_wait_ms()).sum()
+    use culprit_model::waits::WaitStat as PortableWaitStat;
+    use culprit_postgres_knowledge::scan::statement_io_waits;
+
+    fn category_ms(waits: &[PortableWaitStat], category: &str) -> f64 {
+        waits
+            .iter()
+            .filter(|w| w.category.is_some_and(|kind| kind.category() == category))
+            .filter_map(|w| w.measured_wait_ms())
+            .sum()
     }
 
     #[test]
@@ -558,7 +548,7 @@ mod tests {
     fn native_statement_io_names_in_english() {
         let waits = statement_io_waits(40.0);
         let named: Vec<(&str, &str)> =
-            waits.iter().map(|w| (w.category.as_str(), w.wait_type.as_deref().unwrap())).collect();
+            waits.iter().map(|w| (w.category.unwrap().category(), w.wait_type.as_deref().unwrap())).collect();
         assert_eq!(named, [("IO", "data file reads and writes")]);
     }
 

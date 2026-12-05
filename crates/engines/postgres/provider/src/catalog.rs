@@ -4,7 +4,8 @@ use crate::{
     probe::Probe,
     read::{query, query_one},
 };
-use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat};
+use culprit_core::{ColumnInfo, ForeignKey, Result, Setting};
+use culprit_model::catalog::{IndexStat, TableStat};
 
 use culprit_pgwire_host::helpers::invalid;
 use culprit_postgres_knowledge::family::catalog::{
@@ -12,11 +13,11 @@ use culprit_postgres_knowledge::family::catalog::{
 };
 
 pub(crate) async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Vec<TableStat>> {
-    let sql = crate::native::relations::table_query;
-    let rows = match query(client, &sql(version_num, crate::native::relations::SizeRead::Physical, None)).await {
+    use culprit_postgres_knowledge::catalog_scan::{SizeRead, table_query};
+    let rows = match query(client, &table_query(version_num, SizeRead::Physical, None)).await {
         Ok(rows) => rows,
         Err(error) if error.code == culprit_core::ErrorCode::Timeout => {
-            query(client, &sql(version_num, crate::native::relations::SizeRead::CatalogEstimate, None)).await?
+            query(client, &table_query(version_num, SizeRead::CatalogEstimate, None)).await?
         }
         Err(error) => return Err(error),
     };
@@ -27,22 +28,21 @@ pub(crate) async fn tables(client: &mut impl QueryRead, version_num: u32) -> Res
 }
 
 pub(crate) async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Vec<IndexStat>> {
-    let sql = crate::native::indexes::query(probe.version_num, probe.timescale_version.is_some(), true, None);
+    let sql = culprit_postgres_knowledge::catalog_scan::index_query(
+        probe.version_num,
+        probe.timescale_version.is_some(),
+        true,
+        None,
+    );
     let rows = query(client, &sql).await?;
     let mut indexes = rows
         .into_iter()
         .map(|row| crate::native::indexes::decode(row, None, probe.owner.grammar()))
-        .map(|result| result.map(|reading| crate::native::indexes::project(&reading)))
+        .map(|result| result.map(|reading| reading.portable))
         .collect::<Result<Vec<_>>>()?;
 
     // Exact sizes take a lock per index; fall back to the page-count estimate if any is held up.
-    let sizes = query(
-        client,
-        "SELECT n.nspname AS schema_name, i.relname AS index_name, pg_relation_size(x.indexrelid) AS bytes
-         FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_namespace n ON n.oid = i.relnamespace
-         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_toast%'",
-    )
-    .await;
+    let sizes = query(client, culprit_postgres_knowledge::catalog_scan::INDEX_SIZES_SQL).await;
     if let Ok(sizes) = sizes {
         for row in sizes {
             let (schema, name) = (row.string("schema_name"), row.string("index_name"));

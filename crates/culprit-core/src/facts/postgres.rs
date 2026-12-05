@@ -664,6 +664,13 @@ fn set_singleton(
     }
 }
 
+pub(crate) fn recorded_settings_read(read: PostgresSettingsRead) -> Observation {
+    Observation::database(
+        source_id::SETTINGS,
+        ObservationBody::Engine(PostgresFact::SettingsRead(Box::new(read)).into()),
+    )
+}
+
 pub fn settings_read(snapshot: &Snapshot) -> Option<&PostgresSettingsRead> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
         ObservationBody::Engine(EngineFact::Postgres(PostgresFact::SettingsRead(v))) => Some(v.as_ref()),
