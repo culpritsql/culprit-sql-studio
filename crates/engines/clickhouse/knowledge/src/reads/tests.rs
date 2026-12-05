@@ -301,18 +301,22 @@ fn retained_families_require_one_population_and_unique_families() {
 
 #[test]
 fn a_positive_fault_is_reported_despite_partial_coverage() {
+    use health::check::{decision, select_cases, verdict, words};
+
     let mut failed = replica(0);
     failed.is_readonly = 1;
     let points = [ClickHouseObservation::Replica(failed)];
-    let cases = health::cases(&points);
+    assert_eq!(points[0].incident(), Some(ClickHouseIncident::ReplicaReadOnly));
+    let mut cases = select_cases(None::<&culprit_model::workload::Workload>, points.iter().collect());
     assert_eq!(cases.len(), 1);
-    assert_eq!(cases[0].incident(), ClickHouseIncident::ReplicaReadOnly);
-    let words = health::word(&cases[0], &points, None, |_| 45.0);
-    assert_eq!(words.severity, culprit_model::Severity::High);
-    assert_eq!(words.subject, health::Subject::Table);
-    assert_eq!(words.subject_name, "demo.events");
-    assert_eq!(words.score, 45.0);
-    assert_eq!(health::dashboard_health(Some((words.severity, &words.title)), |_| None).status, DashboardStatus::Bad);
+    let decision = decision(cases.pop().unwrap(), |_| 45.0);
+    let verdict = verdict(&decision.case);
+    let words = words(&decision.case);
+    assert_eq!(verdict.severity, culprit_model::Severity::High);
+    assert_eq!(decision.subject.kind, culprit_model::finding::SubjectKind::Table);
+    assert_eq!(decision.subject.name, "demo.events");
+    assert_eq!(decision.evidence.impact.score, culprit_check_kit::ScoreBasis::Explicit(45.0));
+    assert_eq!(health::dashboard_health(Some((verdict.severity, &words.title)), |_| None).status, DashboardStatus::Bad);
     assert_eq!(health::dashboard_replication(&points, None, "ClickHouse").status, DashboardStatus::Watch);
     assert_eq!(health::dashboard_health(None, |_| Some(SourceState::Empty)).status, DashboardStatus::Info);
 }
@@ -412,7 +416,9 @@ fn a_measured_zero_minute_is_present_without_proving_pressure() {
     assert_eq!(pressure.len(), 1);
     assert_eq!(pressure[0].incident(), Some(ClickHouseIncident::SustainedCpu));
     // The node verdict may be shown on a shared-node panel, but never grades this database.
-    assert!(health::cases(&pressure).is_empty());
+    assert!(
+        health::check::select_cases(None::<&culprit_model::workload::Workload>, pressure.iter().collect()).is_empty()
+    );
     assert!(ClickHouseNodePressure::latest(&minutes(Some(0.95))[1..], last, 500).is_empty());
     assert!(ClickHouseNodePressure::latest(&minutes(Some(0.95)), last, 60).is_empty());
 }

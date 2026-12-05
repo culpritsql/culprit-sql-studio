@@ -140,12 +140,8 @@ pub fn check_operational<'a>(
     check_operational_header(description)?;
     let mut keys = BTreeSet::new();
     if read.rows.iter().any(|sample| {
-        !super::READS
-            .iter()
-            .any(|read| read.source.name == sample.row.source_name() && operational_accepts(read, &description.scope))
-            || !sample.row.fits(description)
-            || sample.source.as_str() != sample.row.source_name()
-            || !matches_native_key(sample, &mut keys)
+        !operational_row_matches(description, &sample.row, sample.source.as_str(), &sample.key)
+            || !keys.insert(sample.row.identity())
     }) {
         return Err(invalid_page());
     }
@@ -158,12 +154,17 @@ pub fn check_operational<'a>(
     Ok(CheckedCapture { read })
 }
 
-fn matches_native_key(
-    sample: &culprit_protocol::Sample<ClickHouseObservation>,
-    keys: &mut BTreeSet<culprit_model::NativeIdentity>,
+/// Match a native row to an already checked operational header and its original key.
+pub fn operational_row_matches(
+    description: &Description,
+    row: &ClickHouseObservation,
+    source: &str,
+    key: &str,
 ) -> bool {
-    let identity = sample.row.identity();
-    identity_key(&identity).is_ok_and(|key| key == sample.key) && keys.insert(identity)
+    row.source_name() == source
+        && super::READS.iter().any(|read| read.source.name == source && operational_accepts(read, &description.scope))
+        && row.fits(description)
+        && identity_key(&row.identity()).is_ok_and(|expected| expected == key)
 }
 
 impl Read {

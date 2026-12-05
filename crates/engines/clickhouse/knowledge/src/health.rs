@@ -1,7 +1,8 @@
 //! Health verdicts and native dashboard contributions shared by capture and replay.
 pub mod check;
+pub mod original;
 
-use culprit_model::{Severity, SourceOutcome, SourceState, format, t, workload::Workload};
+use culprit_model::{Severity, SourceOutcome, SourceState, format, t};
 
 use crate::{
     evidence::{
@@ -21,36 +22,12 @@ pub fn description() -> String {
     t!("provider.clickhouse.check_description")
 }
 
-pub struct Case<'a> {
+struct Case<'a> {
     point: &'a ClickHouseObservation,
     incident: ClickHouseIncident,
     key: String,
     observations: usize,
     failed_elapsed_ms: u64,
-}
-
-impl Case<'_> {
-    pub fn severity(&self) -> Severity {
-        match self.incident {
-            ClickHouseIncident::ReplicaReadOnly
-            | ClickHouseIncident::ReplicaSessionExpired
-            | ClickHouseIncident::DistributedSendBlocked => Severity::High,
-            _ => Severity::Medium,
-        }
-    }
-
-    pub fn incident(&self) -> ClickHouseIncident {
-        self.incident
-    }
-
-    pub fn score(&self, base: f64) -> f64 {
-        // Compressed counts order repeated captures without letting one noisy source dominate severity.
-        base + (self.observations as f64).log2().min(8.) + (self.failed_elapsed_ms as f64 / 1000.).ln_1p().min(8.)
-    }
-}
-
-pub fn cases(points: &[ClickHouseObservation]) -> Vec<Case<'_>> {
-    group_incidents(points.iter())
 }
 
 fn group_incidents<'a>(points: impl Iterator<Item = &'a ClickHouseObservation> + Clone) -> Vec<Case<'a>> {
@@ -80,92 +57,6 @@ fn group_incidents<'a>(points: impl Iterator<Item = &'a ClickHouseObservation> +
         }
     }
     cases.into_values().collect()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Subject {
-    Query,
-    Table,
-}
-
-/// Concrete wording and evidence. The report assembler attaches generic finding metadata and actions.
-pub struct Words {
-    pub key: String,
-    pub subject: Subject,
-    pub subject_name: String,
-    pub query_id: Option<String>,
-    pub severity: Severity,
-    pub score: f64,
-    pub title: String,
-    pub summary: String,
-    pub caveats: Vec<String>,
-    pub followup: String,
-    pub verify: String,
-}
-
-pub fn word(
-    case: &Case<'_>,
-    points: &[ClickHouseObservation],
-    workload: Option<&Workload>,
-    base_score: impl FnOnce(Severity) -> f64,
-) -> Words {
-    let identity = case.point.identity();
-    let label = |key: &str| identity.qualifiers.get(key).map(String::as_str).unwrap_or_default();
-    let node = label("node");
-    let database = label("database");
-    let (subject, subject_name) = match case.point {
-        ClickHouseObservation::Failure(row) => (Subject::Query, row.family.clone()),
-        ClickHouseObservation::DistributedRegression(row) => (Subject::Query, row.family.clone()),
-        ClickHouseObservation::ExecutionPressure(row) => (Subject::Query, row.family.clone()),
-        ClickHouseObservation::ViewEvent(row) => (Subject::Table, row.view_name.clone()),
-        _ => (Subject::Table, format!("{database}.{}", label("table"))),
-    };
-    let query_id = if subject == Subject::Query {
-        workload
-            .and_then(|workload| workload.queries.iter().find(|query| query.query_hash.as_ref() == Some(&subject_name)))
-            .map(|query| query.id.clone())
-    } else {
-        None
-    };
-    let mut caveats = Vec::new();
-    if case.incident == ClickHouseIncident::PartsLimit {
-        caveats.extend(
-            points
-                .iter()
-                .filter_map(|point| match point {
-                    ClickHouseObservation::PartsMinute(row) if case.point.preceding_parts(row) => Some(row.summary()),
-                    _ => None,
-                })
-                .take(5),
-        );
-    }
-    if let ClickHouseObservation::Replica(replica) = case.point
-        && let Some(task) = replica.oldest_postponement(points.iter())
-    {
-        caveats.push(task.postponement_summary());
-    }
-    if matches!(case.incident, ClickHouseIncident::MemoryLimit | ClickHouseIncident::Timeout) {
-        caveats.extend(points.iter().filter_map(|other| case.point.resource_context(other)));
-    }
-    let example = case.point.summary();
-    let summary = if case.observations > 1 {
-        t!("provider.clickhouse.repeated", example = example, observations = format::count(case.observations as f64))
-    } else {
-        example
-    };
-    Words {
-        key: case.key.clone(),
-        subject,
-        subject_name,
-        query_id,
-        severity: case.severity(),
-        score: case.score(base_score(case.severity())),
-        title: case.incident.title(),
-        summary,
-        caveats,
-        followup: case.incident.followup(),
-        verify: t!("provider.clickhouse.verify", node = node),
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

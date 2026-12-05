@@ -41,7 +41,15 @@ pub fn analyze_operational_original_in(
     roster: &Roster,
     owner: crate::ResolvedEngine,
 ) -> Result<RetainedOperationalAnalysis> {
-    analyze_operational_original_registered(original, catalogs, pipeline, roster, owner, None)
+    let meaning = super::native_operations::NativeMeaning::default();
+    analyze_operational_original_registered(
+        original,
+        catalogs,
+        pipeline,
+        roster,
+        owner,
+        meaning.for_original(original.source())?,
+    )
 }
 
 pub(crate) fn analyze_operational_original_registered(
@@ -105,7 +113,7 @@ pub(crate) fn analyze_operational_original_registered(
         let identity = snapshot.database_identity();
         let id = snapshot.id.clone();
         let taken_at = snapshot.taken_at.clone();
-        populate_projection(projection, &read, &mut snapshot)?;
+        populate_projection(projection, &read, &mut snapshot, roster)?;
         if snapshot.database_identity() != identity || snapshot.id != id || snapshot.taken_at != taken_at {
             return Err(locate_error!(invalid()));
         }
@@ -137,6 +145,7 @@ fn populate_projection(
     projection: &dyn super::native_operations::OperationalProjection,
     read: &CapturedOperationalRead,
     snapshot: &mut Snapshot,
+    roster: &Roster,
 ) -> Result<()> {
     let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let mut observed = BTreeMap::new();
@@ -161,14 +170,11 @@ fn populate_projection(
     if !observed.is_empty() {
         return Err(locate_error!(invalid()));
     }
-    projection.populate(read, snapshot)
+    projection.populate(read, snapshot, roster)
 }
 
 fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, snapshot: &mut Snapshot) -> Result<()> {
     let read = crate::retained_synthesis::original_projection::operational_read(original)?;
-    if let Some(projection) = super::native_operations::for_source(&read.description) {
-        return populate_projection(&projection, &read, snapshot);
-    }
     if read
         .description
         .observation

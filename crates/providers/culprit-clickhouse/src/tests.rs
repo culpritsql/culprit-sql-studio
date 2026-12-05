@@ -49,6 +49,15 @@ async fn disposable_http_source() {
         "{:?}",
         snapshot.notes
     );
+    let report = culprit_core::analysis::Pipeline::builtin()
+        .run_admitted(snapshot.clone(), &roster, roster.require(&engine_ids::CLICKHOUSE).unwrap())
+        .unwrap();
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|finding| finding.check == "clickhouse-health" && finding.summary.contains("TOO_MANY_PARTS"))
+    );
     assert!(
         snapshot.workload.as_ref().and_then(|w| w.timeline.as_ref()).is_some_and(|t| !t.is_empty()),
         "missing timeline: {:?}",

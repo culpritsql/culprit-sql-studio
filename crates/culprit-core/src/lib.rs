@@ -43,7 +43,6 @@ pub mod retained_synthesis;
 pub mod serialization;
 pub mod signals;
 pub mod sql;
-pub mod synthesis_operational;
 pub mod synthesis_report;
 pub mod telemetry;
 pub mod wait_resources;

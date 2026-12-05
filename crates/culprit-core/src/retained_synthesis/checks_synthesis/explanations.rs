@@ -8,7 +8,6 @@ mod mysql;
 mod postgres;
 use mssql::agent_steps;
 mod clickhouse;
-use clickhouse::RetainedOperationalCondition;
 mod job_history;
 use super::incidents::resolve;
 use super::*;
@@ -463,7 +462,7 @@ fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjecti
                     .is_some()
             }),
             SnapshotDataset::Operational if is_clickhouse_operational_source(&source.source) => {
-                ClickHouseObservation::accepts_retained_observation(source, record)
+                clickhouse::accepts_retained_observation(source, record)
             }
             SnapshotDataset::Mssql(dataset) => dataset.accepts_retained_observation(fact),
             _ => true,
@@ -504,7 +503,7 @@ fn original_observation_impl(
         },
         SnapshotDataset::NativeFailures => native_failure_observation(original, position),
         SnapshotDataset::Operational if is_clickhouse_operational_source(&original.source().source) => {
-            ClickHouseObservation::explain_retained_original(original, position)
+            clickhouse::explain_retained_original(original, position)
         }
         _ => Ok(Explanation::default()),
     }

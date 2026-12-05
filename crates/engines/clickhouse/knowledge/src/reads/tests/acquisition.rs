@@ -83,6 +83,47 @@ const SINCE: &str = "2026-01-02 03:03:00.000000";
 const CLOCK: &str = "2026-01-02 03:04:00.000000";
 const SQL: &str = "SELECT * FROM events WHERE category = 'private-one'";
 
+#[test]
+fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() {
+    let owner = fixture();
+    let until = owner.clock().unwrap();
+    let window = Window::ending(until, 1).unwrap();
+    let started_us = until.timestamp_micros() - 3_000_000;
+    let failure = ClickHouseFailure {
+        node: owner.node.clone(),
+        database: owner.database.clone(),
+        query_id: "failed-insert".into(),
+        initial_query_id: "failed-insert".into(),
+        family: "42".into(),
+        started_us,
+        ended_us: started_us + 2_000_000,
+        outcome: "ExceptionWhileProcessing".into(),
+        exception_code: 252,
+        exception_name: "TOO_MANY_PARTS".into(),
+        query_duration_ms: 2000,
+        read_rows: 0,
+        read_bytes: 0,
+        written_rows: 0,
+        written_bytes: 0,
+        memory_usage: 128,
+        tables: vec!["demo.events".into()],
+        total_tables: 1,
+        profile: Default::default(),
+    };
+    let script = Script::new([ExpectedQuery::new(
+        include_str!("../sql/failures.sql"),
+        vec![("since", SINCE.into()), ("until", CLOCK.into()), ("row_limit", "2".into()), profile_events()],
+        [&failure],
+    )]);
+    let captured = complete(Failures::READ.capture_health(&script, &owner, &window, 1)).unwrap();
+    assert!(captured.complete);
+    assert_eq!(captured.rows, [ClickHouseObservation::Failure(failure)]);
+    let point = &captured.rows[0];
+    assert_eq!(point.incident(), Some(ClickHouseIncident::PartsLimit));
+    assert!(crate::health::original::explain(point).unwrap().mechanism.contains("TOO_MANY_PARTS"));
+    script.assert_drained();
+}
+
 fn family() -> FamilyRow {
     FamilyRow {
         node: "node".into(),

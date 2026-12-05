@@ -1,59 +1,19 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::*;
 use crate::{
-    Capability, DerivedQuery, Finding, Result, WindowClickHouseCapture, WindowTelemetry, locate_error,
-    synthesis_operational::OperationalFacts,
+    Capability, DerivedQuery, Finding, Result, WindowClickHouseCapture, WindowTelemetry,
+    evidence::{EvidenceCapture, NativeProjection},
+    locate_error,
+    retained_synthesis::collected_evidence::native_operations::OperationalProjection,
 };
-use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::{OperationalMeaning, OperationalRows, OperationalWindow};
+use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::{Roster, error_detail::DeliveryProblem};
 
-pub(crate) static RECORDED_PROJECTION: Projection = Projection { roster: None };
+pub(crate) struct Projection;
 
-pub(crate) struct Projection {
-    roster: Option<std::sync::Arc<culprit_model::Roster>>,
-}
-
-impl Projection {
-    pub(crate) fn declared(roster: std::sync::Arc<culprit_model::Roster>) -> Self {
-        Self { roster: Some(roster) }
-    }
-}
-
-fn validated<'a>(row: &'a crate::Observation, source: &CollectionDescription) -> Result<&'a ClickHouseObservation> {
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
-        crate::facts::ClickhouseFact::Observation(point),
-    )) = &row.body
-    else {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
-    };
-    if point.is_valid()
-        && point.fits_source(source)
-        && row.source == point.source_name()
-        && point.identity().key()? == row.key
-    {
-        Ok(point)
-    } else {
-        Err(locate_error!(DeliveryProblem::Integrity.error()))
-    }
-}
-
-impl OperationalMeaning<OperationalFacts> for Projection {
-    fn populate(&self, read: &CapturedOperationalRead, snapshot: &mut Snapshot) -> Result<()> {
-        if let Some(roster) = &self.roster {
-            let source = &read.description;
-            if read.read_complete {
-                let records = read.observations.iter().cloned().map(TelemetryRecord::Operational).collect::<Vec<_>>();
-                crate::facts::clickhouse::check_operational_capture(source, &records, roster)?;
-            } else {
-                crate::facts::clickhouse::check_operational_header(source)?;
-            }
-        }
-
-        let observations = read
-            .observations
-            .iter()
-            .map(|row| validated(row, &read.description).cloned())
-            .collect::<Result<Vec<_>>>()?;
+impl OperationalProjection for Projection {
+    fn populate(&self, read: &CapturedOperationalRead, snapshot: &mut Snapshot, roster: &Roster) -> Result<()> {
+        let observations = checked_rows(&read.description, &read.observations, read.read_complete, roster)?;
         let (workload, native) =
             super::split_workload(ClickHouseObservation::project_captured_workload(&observations)?)?;
         snapshot.set_portable_workload(workload, native)?;
@@ -75,13 +35,13 @@ impl OperationalMeaning<OperationalFacts> for Projection {
     /// A representative belongs to a single recorded family and its own capture interval.
     fn representative(
         &self,
-        original: &dyn OperationalRows<TelemetryRecord>,
+        original: &dyn OriginalProjection<NativeProjection>,
         finding: &Finding,
     ) -> Result<Option<DerivedQuery>> {
         let [query] = finding.queries.as_slice() else {
             return Ok(None);
         };
-        for (position, row) in original.rows().enumerate() {
+        for (position, row) in original.records().iter().map(|row| &row.row().record).enumerate() {
             if let Some(point @ ClickHouseObservation::QueryFamily(family)) = row.clickhouse_observation()
                 && family.family == query.id
             {
@@ -100,33 +60,32 @@ impl OperationalMeaning<OperationalFacts> for Projection {
 
     fn append_window(
         &self,
-        capture: OperationalWindow<'_, CollectionDescription, TelemetryRecord>,
+        capture: &EvidenceCapture,
+        original: DiagnosticCaptureRef,
         window: &mut WindowTelemetry,
+        roster: &Roster,
     ) -> Result<()> {
-        let source = capture.source;
+        let source = capture.source();
+        roster.require(&source.target.engine())?;
         let header = source.observation.snapshot().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let observations = capture
-            .rows
-            .filter_map(|record| match record {
-                TelemetryRecord::Operational(row)
-                    if matches!(
-                        row.body,
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
-                            crate::facts::ClickhouseFact::Observation(_)
-                        ))
-                    ) =>
-                {
-                    Some(validated(row, source).cloned())
-                }
-                _ => None,
+            .records()
+            .iter()
+            .filter_map(|record| {
+                let record = &record.row().record;
+                record.clickhouse_observation()?;
+                record.operational()
+            })
+            .map(|row| {
+                checked_observation(source, row).cloned().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
             })
             .collect::<Result<_>>()?;
         window.clickhouse.push(WindowClickHouseCapture {
-            original: capture.original,
+            original,
             observed_from: header.observed_from.clone(),
             observed_until: header.observed_until.clone(),
             sources: header.sources.clone(),
-            read_complete: capture.read_complete,
+            read_complete: capture.is_read_complete(),
             observations,
         });
         Ok(())

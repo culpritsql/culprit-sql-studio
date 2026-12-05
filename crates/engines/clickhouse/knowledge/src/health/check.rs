@@ -149,27 +149,25 @@ pub fn decision(case: Case, base_score: impl FnOnce(Severity) -> f64) -> Decisio
 }
 
 pub fn words(case: &Case) -> Words {
-    let identity = case.point.identity();
-    let node = identity.qualifiers.get("node").map(String::as_str).unwrap_or_default();
-    let summary = case.point.summary();
+    let native = super::original::words(&case.point, case.incident);
     let mut caveats: Vec<_> = case.context.iter().map(IncidentContext::summary).collect();
     if let Some(points) = &case.resource_points {
         caveats.extend(points.iter().filter_map(|point| case.point.resource_context(point)));
     }
     Words {
-        title: case.incident.title(),
+        title: native.title,
         summary: if case.observations > 1 {
             t!(
                 "provider.clickhouse.repeated",
-                example = summary,
+                example = native.mechanism,
                 observations = format::count(case.observations as f64)
             )
         } else {
-            summary
+            native.mechanism
         },
         caveats,
-        fix: Some(Fix { summary: case.incident.followup(), sql: None, cost: None }),
-        verify: vec![t!("provider.clickhouse.verify", node = node)],
+        fix: Some(Fix { summary: native.action, sql: None, cost: None }),
+        verify: vec![native.verify],
         ..Default::default()
     }
 }
