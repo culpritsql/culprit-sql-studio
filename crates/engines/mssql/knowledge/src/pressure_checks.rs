@@ -11,13 +11,13 @@ pub mod utilization;
 
 static OWNERS: &[EngineId] = &[culprit_mssql_portable::ID];
 
-fn declaration(id: CheckId, category: Category) -> CheckDecl {
+pub(super) fn declaration(id: CheckId, category: Category) -> CheckDecl {
     let mut declaration = CheckDecl::new(id, category);
     declaration.applicability = Applicability::Engines(OWNERS);
     declaration
 }
 
-fn decision<T>(case: T, key: &str, kind: SubjectKind, subject: &str) -> Decision<T> {
+pub(super) fn decision<T>(case: T, key: &str, kind: SubjectKind, subject: &str) -> Decision<T> {
     Decision {
         case,
         subject_key: key.to_owned(),
@@ -29,18 +29,18 @@ fn decision<T>(case: T, key: &str, kind: SubjectKind, subject: &str) -> Decision
     }
 }
 
-fn verdict(category: Category, severity: Severity, confidence: Confidence) -> Verdict {
+pub(super) fn verdict(category: Category, severity: Severity, confidence: Confidence) -> Verdict {
     Verdict { category, severity, confidence, actionability: Default::default() }
 }
 
-fn metric(key: &str, value: f64, unit: Unit) -> MetricEvidence {
+pub(super) fn metric(key: &str, value: f64, unit: Unit) -> MetricEvidence {
     MetricEvidence {
         key: Some(MetricKey::parse(key).expect("declared check metric")),
         value: MetricValue::Number { value, unit },
     }
 }
 
-fn metric_labels(metrics: &[MetricEvidence]) -> Vec<String> {
+pub(super) fn metric_labels(metrics: &[MetricEvidence]) -> Vec<String> {
     metrics
         .iter()
         .map(|metric| {

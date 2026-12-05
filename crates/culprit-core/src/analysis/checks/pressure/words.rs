@@ -333,12 +333,12 @@ fn memory_queue_words() {
     database.pressure.as_mut().unwrap().signals.clear();
     pin(
         vec![
-            ("one-pending", said(&MemoryQueueCheck, &pending(1.0))),
-            ("pending", said(&MemoryQueueCheck, &pending(6.0))),
-            ("grant-history", said(&MemoryQueueCheck, &grants)),
-            ("windowed", said(&MemoryQueueCheck, &windowed)),
-            ("shared", said(&MemoryQueueCheck, &shared)),
-            ("database", said(&MemoryQueueCheck, &database)),
+            ("one-pending", said_kit(memory_queue(&pending(1.0)))),
+            ("pending", said_kit(memory_queue(&pending(6.0)))),
+            ("grant-history", said_kit(memory_queue(&grants))),
+            ("windowed", said_kit(memory_queue(&windowed))),
+            ("shared", said_kit(memory_queue(&shared))),
+            ("database", said_kit(memory_queue(&database))),
         ],
         MEMORY_QUEUE,
     );

@@ -1,10 +1,13 @@
 use super::*;
+use crate::analysis::checks::KitCheck;
 use crate::analysis::statement_grant_fixture;
 use crate::{
     RuntimePopulation, RuntimePopulationCatalog, SnapshotOptions,
     i18n::Message,
     telemetry::{NativeIdentity, SourceObservation, SourcePartition},
 };
+use culprit_model::finding::Actionability;
+use std::collections::BTreeSet;
 
 fn snapshot() -> Snapshot {
     let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
@@ -207,7 +210,7 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::evidence_in(&MemoryGrantCheck, snapshot, crate::EngineAccess::admitted(owner))
+            KitCheck::evidence_in(&MemoryGrantCheck, snapshot, crate::EngineAccess::admitted(owner))
         },
         crate::CheckEvidence::Insufficient(_)
     ));
@@ -218,7 +221,7 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::evidence_in(&MemoryGrantCheck, snapshot, crate::EngineAccess::admitted(owner))
+            KitCheck::evidence_in(&MemoryGrantCheck, snapshot, crate::EngineAccess::admitted(owner))
         },
         crate::CheckEvidence::Insufficient(_)
     ));
@@ -226,6 +229,34 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     source.state = crate::SourceState::Unavailable;
     source.reason = Some("Original cache source was denied".into());
     assert!(
-        matches!({ let snapshot: &crate::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); crate::Check::evidence_in(&MemoryGrantCheck, snapshot, crate::EngineAccess::admitted(owner)) }, crate::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
+        matches!({ let snapshot: &crate::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); KitCheck::evidence_in(&MemoryGrantCheck, snapshot, crate::EngineAccess::admitted(owner)) }, crate::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
     );
+}
+
+#[test]
+fn registered_memory_grant_replay_keeps_the_exact_cache_receipt() {
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+
+    let mut snapshot = snapshot();
+    let mut newer = snapshot.pressure.as_ref().unwrap().native.grants[0].clone();
+    newer.capture.observation_id = "second-cache-read".into();
+    newer.observations[0].total_grant_kibibytes = Some("90000000".into());
+    let selected_id = newer.capture.clone();
+    snapshot.pressure.as_mut().unwrap().native.grants.push(newer);
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let contributions = culprit_check_kit::Contributions::default();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let retained = culprit_protocol::assemble_report::<RetainedReportParts, _>(
+        ReportInput { snapshot: snapshot.clone(), roster: &roster, owner, contributions: &contributions },
+        |input| pipeline.build(input),
+    )
+    .unwrap();
+    let live = pipeline.run_with_contributions(snapshot, &roster, owner, &contributions).unwrap();
+    for report in [&live.findings, &retained.findings] {
+        let grants = report.iter().filter_map(|finding| finding.facts.statement_grant.as_ref()).collect::<Vec<_>>();
+        assert_eq!(grants.len(), 1);
+        assert_eq!(grants[0].capture, selected_id);
+    }
 }

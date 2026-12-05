@@ -38,10 +38,10 @@ pub use worker_pressure::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::{Kit, Legacy};
+    use super::BuiltinCheck::Kit;
     [
-        Legacy(&MemoryGrantCheck),
-        Legacy(&MemoryQueueCheck),
+        Kit(&MemoryGrantCheck),
+        Kit(&MemoryQueueCheck),
         Kit(&CompilePressureCheck),
         Kit(&CompileQueueCheck),
         Kit(&CompilationPolicyCheck),
@@ -64,12 +64,6 @@ pub(crate) fn pressure(snapshot: &Snapshot) -> Option<&Pressure> {
 
 pub(crate) fn signal(snapshot: &Snapshot, key: &str) -> Option<f64> {
     pressure(snapshot)?.signal(key).map(|s| s.value)
-}
-
-/// Hours the since-startup counters cover, when that is at least an hour: a rate over less is no rate (see
-/// [`counter_days_for_rate`]).
-pub(crate) fn counter_hours(snapshot: &Snapshot) -> Option<f64> {
-    pressure(snapshot)?.uptime_hours.filter(|h| *h >= crate::RATE_MIN_HOURS)
 }
 
 /// Normalize counters and their periods before checks; queue/cleanup grades then follow the final findings.

@@ -224,6 +224,15 @@ pub trait Diagnosis: Send + Sync {
 }
 
 pub fn run_diagnosis<D: Diagnosis>(diagnosis: &D, scan: &Scan<'_>) -> Result<Vec<Finding>> {
+    Ok(run_diagnosis_with(diagnosis, scan, |_| ())?.into_iter().map(|(finding, ())| finding).collect())
+}
+
+/// Carry a native custody reference from the same case used to construct the finding.
+pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
+    diagnosis: &D,
+    scan: &Scan<'_>,
+    receipt: impl Fn(&D::Case<'_>) -> Receipt,
+) -> Result<Vec<(Finding, Receipt)>> {
     let declaration = diagnosis.declaration();
     if !declaration.applies(scan.engine()) {
         return Ok(Vec::new());
@@ -236,7 +245,8 @@ pub fn run_diagnosis<D: Diagnosis>(diagnosis: &D, scan: &Scan<'_>) -> Result<Vec
             let verdict = diagnosis.verdict(&decision.case);
             let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
             let words = diagnosis.word(&wording, &decision.case);
-            build_finding(declaration, id, decision, verdict, words)
+            let anchor = receipt(&decision.case);
+            Ok((build_finding(declaration, id, decision, verdict, words)?, anchor))
         })
         .collect()
 }
