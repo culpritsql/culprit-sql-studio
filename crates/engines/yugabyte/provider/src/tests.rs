@@ -59,7 +59,12 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
             .map_err(culprit_pgwire_host::map_error)?;
         let probe = crate::probe::read(global.fixture_client()).await?;
         let mut coverage = culprit_core::Coverage::default();
-        crate::index_usage::read(&mut BorrowedRead::new(&global), &probe, &mut snapshot, &mut coverage).await;
+        let mut indexes = snapshot.checked_pair()?.base().fields().indexes.clone();
+        crate::index_usage::read(&mut BorrowedRead::new(&global), &probe, &mut indexes, &mut coverage).await;
+        for (index, reading) in snapshot.indexes.iter_mut().zip(indexes) {
+            index.reads = reading.reads;
+            index.counters_since = reading.counters_since;
+        }
         coverage.append_to(&mut snapshot);
         Ok::<_, Error>(snapshot)
     }
@@ -847,11 +852,12 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     let mut context = snapshot.clone();
     context.sources.retain(|source| source.source != culprit_core::source_id::DOCDB_INDEX_USAGE);
     let mut coverage = culprit_core::Coverage::default();
-    crate::index_usage::read(&mut BorrowedRead::new(&global), &probe, &mut context, &mut coverage).await;
+    let mut indexes = context.checked_pair().unwrap().base().fields().indexes.clone();
+    crate::index_usage::read(&mut BorrowedRead::new(&global), &probe, &mut indexes, &mut coverage).await;
     coverage.append_to(&mut context);
     assert!(context.server.has(culprit_core::Capability::IndexUsage));
     assert!(context.server.missing.iter().all(|missing| missing.capability != culprit_core::Capability::IndexUsage));
-    assert!(context.indexes.iter().all(|index| index.reads.is_some() && index.counters_since.is_none()));
+    assert!(indexes.iter().all(|index| index.reads.is_some() && index.counters_since.is_none()));
 
     let client = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     let (bounded, truncated) =

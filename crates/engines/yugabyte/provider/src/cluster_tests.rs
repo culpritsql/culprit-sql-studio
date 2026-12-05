@@ -401,7 +401,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
     let healthy = workload(&monitor).await;
     assert!(healthy.counter_set.as_ref().unwrap().epochs_known());
     let provider = YugabyteProvider::new(&spec(Endpoint::First, "culprit_cluster_monitor")).unwrap();
-    let mut snapshot = provider
+    let _snapshot = provider
         .acquire("cluster-failure-verification", &SnapshotOptions { plans: 0, ..Default::default() })
         .await
         .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
@@ -429,9 +429,11 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
         assert!(
             coverage.outcomes().iter().any(|o| o.source == sources::WORKLOAD.name && o.state == SourceState::Partial)
         );
-        snapshot.indexes = crate::catalog::indexes(&mut monitor.fixture_client(), &p).await?;
-        crate::index_usage::read(&mut BorrowedRead::new(&monitor), &p, &mut snapshot, &mut coverage).await;
-        assert!(snapshot.indexes.iter().all(|i| i.reads.is_none()));
+        let mut indexes = crate::catalog::indexes(&mut monitor.fixture_client()).await?;
+        let (population, _) =
+            crate::index_usage::read(&mut BorrowedRead::new(&monitor), &p, &mut indexes, &mut coverage).await;
+        assert_eq!(population, culprit_yugabyte_knowledge::scan::IndexPopulation::Unqualified);
+        assert!(indexes.iter().all(|i| i.reads.is_none()));
         assert!(
             coverage
                 .outcomes()

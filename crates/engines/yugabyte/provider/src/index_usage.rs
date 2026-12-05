@@ -1,6 +1,6 @@
 use crate::read::NoticeRead;
 use crate::{global, probe::Probe};
-use culprit_core::{Capability, Coverage, Pressure, Result, SnapshotDraft as Snapshot, SourceState, t};
+use culprit_model::{Capability, Coverage, Result, SourceState, catalog::IndexStat, t};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod tests;
@@ -8,6 +8,7 @@ mod tests;
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
     docdb::{CounterEpoch, NodeId, ReadOutcome, common_epoch, database_epochs_sql, index_reads, index_usage_sql},
+    scan::IndexPopulation,
 };
 
 async fn epochs(session: &mut impl NoticeRead, probe: &Probe) -> Result<Vec<CounterEpoch>> {
@@ -20,7 +21,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe) -> Result<Vec<Coun
         .iter()
         .map(|row| match DocdbRead::CounterEpochs.decode(|name| row.value(name))? {
             YugabyteRow::CounterEpochs(epoch) if ids.insert(epoch.node.clone()) => Ok(epoch),
-            _ => Err(crate::row::invalid()),
+            _ => Err(culprit_yugabyte_knowledge::row::invalid()),
         })
         .collect::<Result<Vec<_>>>()?;
     epochs.sort_by(|left, right| left.node.cmp(&right.node));
@@ -32,11 +33,10 @@ const MAX_NODES: usize = 1000;
 pub(crate) async fn read(
     session: &mut impl NoticeRead,
     probe: &Probe,
-    snapshot: &mut Snapshot,
+    indexes: &mut [IndexStat],
     coverage: &mut Coverage,
-) {
+) -> (IndexPopulation, Option<f64>) {
     // A previous successful global read cannot authorize absence after a later incomplete observation.
-    snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
     if !probe.global {
         coverage.recorded_message(
             &DocdbRead::IndexUsage.source(),
@@ -48,9 +48,8 @@ pub(crate) async fn read(
             culprit_core::message!("provider.yugabyte.capability.index_usage.local"),
             Some(t!("provider.yugabyte.capability.index_usage.global_views")),
         );
-        return;
+        return (IndexPopulation::LocalMember, None);
     }
-    snapshot.set_index_usage_scope(None);
     let notices = session.notices();
     let inventory = global::nodes_from(session).await;
     if let Err(error) = &inventory {
@@ -60,7 +59,7 @@ pub(crate) async fn read(
             culprit_core::message!("provider.yugabyte.capability.index_usage.contributors"),
             None,
         );
-        return;
+        return (IndexPopulation::Unqualified, None);
     }
     let before = epochs(session, probe).await;
     let limit = culprit_core::limits::MAX_RESULT_ROWS - 1;
@@ -98,7 +97,7 @@ pub(crate) async fn read(
             culprit_core::message!("provider.yugabyte.capability.index_usage.contributors"),
             None,
         );
-        return;
+        return (IndexPopulation::Unqualified, None);
     };
     let epochs = before.unwrap_or_default();
     let nodes = epochs.iter().map(|epoch| epoch.node.clone()).collect::<BTreeSet<NodeId>>();
@@ -122,7 +121,7 @@ pub(crate) async fn read(
             partial = true;
         }
     }
-    for index in &mut snapshot.indexes {
+    for index in indexes {
         let key = (index.schema.clone(), index.table.clone(), index.name.clone());
         if let Some(reads) = usage.get(&key) {
             index.reads = *reads;
@@ -131,7 +130,7 @@ pub(crate) async fn read(
             partial = true;
         }
     }
-    if partial {
+    let population = if partial {
         coverage.partial(
             &DocdbRead::IndexUsage.source(),
             culprit_core::message!("provider.yugabyte.coverage.index_usage_partial"),
@@ -141,24 +140,24 @@ pub(crate) async fn read(
             culprit_core::message!("provider.yugabyte.capability.index_usage.partial"),
             None,
         );
+        IndexPopulation::Unqualified
     } else {
         // This proves today's contributors. A member removed since these counters began can have unseen reads.
-        snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ObservedMembers));
         coverage.delivered(Capability::IndexUsage);
-    }
+        IndexPopulation::ObservedMembers
+    };
     let common_reset = reset.filter(|at| {
         observations.complete().is_some_and(|epochs| {
             epochs.iter().all(|epoch| epoch.reset.as_ref().is_some_and(|reset| reset.as_str() == *at))
         })
     });
-    if let Some(hours) = common_reset
+    let uptime_hours = common_reset
         .and_then(culprit_core::format::epoch_seconds)
         .zip(culprit_core::format::epoch_seconds(&probe.now))
         .map(|(a, b)| (b - a) / 3600.0)
-        .filter(|h| *h >= 0.0)
-    {
-        snapshot.pressure.get_or_insert_with(Pressure::default).uptime_hours = Some(hours);
-    } else {
+        .filter(|h| *h >= 0.0);
+    if uptime_hours.is_none() {
         coverage.note("YSQL index history", culprit_core::message!("provider.yugabyte.coverage.index_usage_epochs"));
     }
+    (population, uptime_hours)
 }

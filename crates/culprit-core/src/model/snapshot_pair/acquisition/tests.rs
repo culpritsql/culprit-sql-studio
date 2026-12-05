@@ -59,6 +59,55 @@ fn clickhouse_acquisition_refuses_another_node_of_the_same_database() {
 }
 
 #[test]
+fn yugabyte_scan_binds_docdb_storage_to_the_original_catalog_slot() {
+    use culprit_model::catalog::TableStorage;
+    use culprit_protocol::NativeRow;
+    use culprit_yugabyte_knowledge::{
+        catalog_scan::apply_storage,
+        scan::{ScanFacts, YugabyteAcquisition},
+    };
+
+    #[derive(Clone, Copy)]
+    struct Row<'a>(&'a [(&'a str, &'a str)]);
+    impl NativeRow for Row<'_> {
+        fn value(&self, name: &str) -> Option<Option<&str>> {
+            self.0.iter().find(|(key, _)| *key == name).map(|(_, value)| Some(*value))
+        }
+    }
+
+    let draft: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let mut fields = draft.checked_pair().unwrap().base().fields().clone();
+    fields.workload = None;
+    fields.tables.truncate(1);
+    fields.indexes.clear();
+    let schema = fields.tables[0].schema.clone();
+    let name = fields.tables[0].name.clone();
+    let props = Row(&[("schema", &schema), ("name", &name), ("is_colocated", "t"), ("num_tablets", "3")]);
+    let input = |changed| {
+        let mut fields = fields.clone();
+        let storage = apply_storage(&mut fields.tables, &mut fields.indexes, &[props], &[Row(&[])]);
+        fields.tables[0].storage = Some(TableStorage::default());
+        if changed {
+            fields.tables[0].name = "unrelated_relation".into();
+        }
+        let base = SnapshotBase::assemble(fields, Default::default()).unwrap();
+        YugabyteAcquisition::new(base, ScanFacts { storage, ..Default::default() }).unwrap()
+    };
+    let options = draft.options.as_ref().unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let reopened = SnapshotAcquisition::from_yugabyte(input(false), None, options)
+        .unwrap()
+        .compose(roster.require(&engine_ids::YUGABYTE).unwrap(), &roster)
+        .unwrap();
+    let storage = reopened.tables[0].storage.as_ref().unwrap().docdb.as_ref().unwrap();
+    assert!(storage.colocated);
+    assert_eq!(storage.tablets, Some(3));
+    assert_eq!(storage.hash_key_columns, None);
+    assert!(SnapshotAcquisition::from_yugabyte(input(true), None, options).is_err());
+}
+
+#[test]
 fn portable_input_cannot_smuggle_another_engines_native_observation() {
     let mut draft: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();

@@ -19,23 +19,7 @@ pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
 
 pub use culprit_yugabyte_portable::plan::DocdbMetrics;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DocdbTable {
-    pub tablets: Option<u32>,
-    pub hash_key_columns: Option<u32>,
-    pub colocated: bool,
-    pub tablegroup: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DocdbIndex {
-    pub hash_columns: Vec<String>,
-    pub tablets: Option<u32>,
-}
+pub use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 
 pub use culprit_model::FileKind;
 

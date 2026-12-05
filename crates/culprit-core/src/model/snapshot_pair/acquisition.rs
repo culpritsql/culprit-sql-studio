@@ -10,6 +10,7 @@ use super::Snapshot;
 
 mod clickhouse;
 mod sqlite;
+mod yugabyte;
 
 /// Settled provider input. Only the host opens it against the engine and roster chosen for the operation.
 pub struct SnapshotAcquisition(Acquisition);
