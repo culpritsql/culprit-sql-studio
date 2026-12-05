@@ -2,6 +2,7 @@ use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_core::Result;
 use culprit_workspace::Workspace;
+use serde_json::json;
 
 #[derive(Subcommand)]
 pub(crate) enum AdmissionCommand {
@@ -16,22 +17,30 @@ pub(crate) enum AdmissionCommand {
 }
 
 pub(crate) async fn run(workspace: &Workspace, command: AdmissionCommand, out: &Out) -> Result<u8> {
-    let status = match command {
-        AdmissionCommand::Status => workspace.collection_admission_status().await?,
+    match command {
+        AdmissionCommand::Status => {
+            let pending = workspace.collection_admission_summary().await?;
+            if out.format() == Format::Json {
+                out.value(&json!({ "pending": pending }));
+            } else if pending.is_empty() {
+                out.done(&culprit_core::t!("collection.admission.quiet"));
+            } else {
+                for record in pending {
+                    out.done(&status_message(&record.status)?.render());
+                }
+            }
+        }
         AdmissionCommand::Acknowledge { observation, source_quiescent } => {
             if !source_quiescent {
                 return Err(culprit_core::Error::invalid(culprit_core::t!("outbox.cli.source_quiescent")));
             }
-            workspace.acknowledge_collection_quiescence(&observation).await?
+            workspace.acknowledge_collection_quiescence(&observation).await?;
+            if out.format() == Format::Json {
+                out.value(&json!({ "observation_id": observation, "acknowledged": true }));
+            } else {
+                out.done(&culprit_core::t!("collection.admission.acknowledged", observation = observation));
+            }
         }
-    };
-    if out.format() == Format::Json {
-        out.value(
-            &serde_json::to_value(&status)
-                .map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.manifest_failed")))?,
-        );
-    } else {
-        out.done(&status_message(&status)?.render());
     }
     Ok(0)
 }
@@ -41,10 +50,7 @@ fn status_message(
 ) -> culprit_core::Result<culprit_core::i18n::Message> {
     use culprit_core::telemetry::SourceAdmissionRoute;
     if !status.source_quiescence_required {
-        if status.observation_id.is_some() || status.route.is_some() {
-            return Err(status_error());
-        }
-        return Ok(culprit_core::message!("collection.admission.quiet"));
+        return Err(status_error());
     }
     let observation = status.observation_id.as_ref().ok_or_else(status_error)?;
     let route = status.route.as_ref().filter(|route| route.is_valid()).ok_or_else(status_error)?;
@@ -104,6 +110,6 @@ mod tests {
         let inconsistent = CollectionAdmissionStatus { source_quiescence_required: false, ..pending };
         assert!(status_message(&inconsistent).is_err());
         let quiet = CollectionAdmissionStatus { observation_id: None, route: None, source_quiescence_required: false };
-        assert_eq!(status_message(&quiet).unwrap().render(), culprit_core::t!("collection.admission.quiet"));
+        assert!(status_message(&quiet).is_err());
     }
 }

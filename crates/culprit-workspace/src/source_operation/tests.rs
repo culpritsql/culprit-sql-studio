@@ -1885,6 +1885,90 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
 }
 
 #[tokio::test]
+async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse() {
+    use culprit_core::ObservedScanAttempt;
+
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    ws.add_connection(NewConnection {
+        name: "orders".into(),
+        input: "postgres://reader@fixture.invalid/orders".into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let connections = ws.connection_service();
+    let first = connections.saved_route("pilot").unwrap();
+    let second = connections.saved_route("orders").unwrap();
+    let first_target = scan_recovery_route(&first);
+    let second_target = scan_recovery_route(&second);
+    let operation = connections.source_operation_on(&first, ProviderOperationObservation::unobserved()).await.unwrap();
+    drop(operation);
+    let owning_second =
+        connections.source_operation_on(&second, ProviderOperationObservation::unobserved()).await.unwrap();
+    let first_id = ws.scan_recovery_status(&first_target).await.unwrap().record.status.observation_id.unwrap();
+    let second_id = ws.scan_recovery_status(&second_target).await.unwrap().record.status.observation_id.unwrap();
+    assert_ne!(first_id, second_id);
+    let busy = ws.acknowledge_scan_quiescence(&second_target, &second_id).await.unwrap_err();
+    assert_eq!(busy.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
+    drop(owning_second);
+
+    let (attempt, target) =
+        ws.observed_scan_with_recovery("orders", &SnapshotOptions::default(), None, None).await.unwrap();
+    let error = match attempt {
+        ObservedScanAttempt::Failed { error, .. } | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. } => error,
+        _ => panic!("a fenced route cannot start a scan"),
+    };
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    let target = target.unwrap();
+    assert_eq!(target, second_target);
+    let status = ws.scan_recovery_status(&target).await.unwrap();
+    assert!(status.can_retry);
+    assert_eq!(status.record.status.observation_id.as_deref(), Some(second_id.as_str()));
+    assert_eq!(ws.collection_admission_summary().await.unwrap().len(), 2);
+    assert!(ws.acknowledge_scan_quiescence(&target, &first_id).await.is_err());
+
+    ws.rename_connection("orders", "moved").unwrap();
+    ws.add_connection(NewConnection {
+        name: "orders".into(),
+        input: "postgres://reader@fixture.invalid/other".into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    drop(ws);
+    let ws = workspace(home.path(), &state);
+    let status = ws.scan_recovery_status(&target).await.unwrap();
+    assert_eq!(status.current_name.as_deref(), Some("moved"));
+    assert!(!status.can_retry);
+    assert_eq!(status.record.status.route.as_ref().and_then(SourceAdmissionRoute::saved_connection), Some("orders"));
+    assert_eq!(status.record.status.observation_id.as_deref(), Some(second_id.as_str()));
+    let replacement = scan_recovery_route(&ws.connection_service().saved_route("orders").unwrap());
+    assert!(ws.scan_recovery_status(&replacement).await.unwrap().can_retry);
+    assert!(ws.scan_recovery_status(&replacement).await.unwrap().record.status.observation_id.is_none());
+    ws.acknowledge_scan_quiescence(&target, &second_id).await.unwrap();
+    let pending = ws.collection_admission_summary().await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].status.observation_id.as_deref(), Some(first_id.as_str()));
+    for name in ["orders", "moved"] {
+        let (attempt, retry) =
+            ws.observed_scan_with_recovery(name, &SnapshotOptions::default(), None, Some(&target)).await.unwrap();
+        let ObservedScanAttempt::Failed { error, .. } = attempt else {
+            panic!("a stale recovery action must refuse before provider setup");
+        };
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert_eq!(retry.as_ref(), Some(&target));
+    }
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+    *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
+    assert_eq!(ws.wait_sample("orders", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(ws.collection_admission_summary().await.unwrap().len(), 1);
+    ws.acknowledge_scan_quiescence(&first_target, &first_id).await.unwrap();
+    assert!(ws.collection_admission_summary().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_fenced_saved_route_cannot_run_scheduled_discovery_but_another_route_can() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());

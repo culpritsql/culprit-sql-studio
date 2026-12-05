@@ -454,19 +454,21 @@ culprit collect outbox acknowledge ./telemetry-outbox OBSERVATION_ID \
   --source-quiescent --json
 ```
 
-The workspace also keeps a durable safety record for every capture, including standalone `--output` exports. Uncertain native work blocks all new collection in that workspace, even after restart or when using a different output directory or outbox. Inspect it without connecting to the database:
+The workspace also keeps a durable safety record for each saved connection, including standalone `--output` exports. Uncertain native work blocks that saved connection across restarts, renames, and changes of outbox or output directory. Other saved connections have independent records. Draft connection tests share a separate record. List pending observations without connecting to the database:
 
 ```sh
 culprit collect admission status --json
 ```
 
-After independently verifying that the listed observation's database work has stopped, acknowledge that exact observation:
+The `pending` list names each connection as it was recorded. After independently verifying that one observation's database work has stopped, acknowledge that observation:
 
 ```sh
 culprit collect admission acknowledge OBSERVATION_ID --source-quiescent --json
 ```
 
-For an outbox capture, acknowledge both the outbox and workspace records. These commands record the operator's assertion; they do not query or cancel the database, clear a different observation, or make an interrupted capture ready. An active owner prevents acknowledgement. SQL Studio shows the connection or connection test and its observation ID when a scan is paused. After checking database activity, confirm the request has stopped and select **Resume scanning**. Acknowledging in the same workspace instance also reopens its native gate. If another process acknowledges the record, reopen the paused application. This ownership applies only to processes using the same workspace directory; separate workspaces and hosts are not coordinated.
+For an outbox capture, acknowledge both the outbox and workspace records. The workspace command confirms the single acknowledgement. Run status again to see what remains. An active owner prevents acknowledgement. SQL Studio shows the observation for the connection the scan used, including the recorded name and any current saved name. After checking database activity, confirm the request has stopped. **Resume scanning** is available while the captured route is still current. After a rename or replacement, acknowledge the earlier request and open the intended saved connection separately. This ownership applies to processes using the same workspace directory. Separate workspaces and hosts are not coordinated.
+
+A workspace-wide safety journal from an unsupported version blocks new source work in that directory. Preserve its files and verify that prior database work has stopped before using a different workspace.
 
 Defaults retain up to 1 GiB of charged capture space and 256 attempts, including incomplete and quarantined attempts. `init --max-bytes` and `--max-captures` set these limits. Each attempt reserves its total-byte budget plus 256 KiB before source work; completed attempts are charged their artifact sizes plus 4 KiB. A full outbox refuses new collection before the provider starts. The SQLite database has a separate 16 MiB ceiling plus its WAL and shared-memory files. Status is paginated with `--limit` (1–500) and `--after` using the returned `next_cursor`. These local CLI commands do not automatically deliver or evict captures.
 

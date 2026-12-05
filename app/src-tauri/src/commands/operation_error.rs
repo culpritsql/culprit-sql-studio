@@ -24,17 +24,25 @@ pub(crate) struct DesktopAttempt<T> {
     attempt: T,
     #[serde(skip_serializing_if = "Option::is_none")]
     native_detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery_route: Option<culprit_workspace::ScanRecoveryRoute>,
 }
 
 impl DesktopAttempt<ObservedScanAttempt> {
-    pub(super) fn scan(attempt: ObservedScanAttempt, asked_for: Option<bool>) -> Self {
+    pub(super) fn scan(
+        attempt: ObservedScanAttempt,
+        asked_for: Option<bool>,
+        recovery_route: Option<culprit_workspace::ScanRecoveryRoute>,
+    ) -> Self {
         let native_detail = match &attempt {
             ObservedScanAttempt::Complete { .. } => None,
             ObservedScanAttempt::Failed { error, .. }
             | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. }
             | ObservedScanAttempt::FinalizationFailed { error, .. } => operation_detail(error, asked_for),
         };
-        Self { attempt, native_detail }
+        let recovery_route =
+            if matches!(attempt, ObservedScanAttempt::Complete { .. }) { None } else { recovery_route };
+        Self { attempt, native_detail, recovery_route }
     }
 }
 
@@ -46,7 +54,7 @@ impl DesktopAttempt<ObservedProbeAttempt> {
             | ProbeOutcome::NativeWorkUnconfirmed { error, .. }
             | ProbeOutcome::FinalizationFailed { error, .. } => operation_detail(error, asked_for),
         };
-        Self { attempt, native_detail }
+        Self { attempt, native_detail, recovery_route: None }
     }
 }
 

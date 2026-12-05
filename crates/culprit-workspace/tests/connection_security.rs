@@ -475,9 +475,9 @@ async fn postgres_family_system_ca_refuses_weak_settings_and_raw_routes() {
         let error = ws.set_connection_settings_in("legacy", &settings).unwrap_err();
         assert_unsupported_certificates(error);
 
-        let error = probe_draft(&ws, &legacy()).await.err().expect("raw input must fail before opening a provider");
+        let error = probe_draft(&ws, &legacy()).await.expect_err("raw input must fail before opening a provider");
         assert_unsupported_certificates(error);
-        let error = probe_saved(&ws, "legacy").await.err().expect("the stored row must fail before opening a provider");
+        let error = probe_saved(&ws, "legacy").await.expect_err("the stored row must fail before opening a provider");
         assert_unsupported_certificates(error);
         assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
     }
@@ -506,9 +506,9 @@ async fn sql_server_ca_and_trust_override_are_refused_in_settings_and_at_open() 
         }),
     };
     assert_unsupported_certificates(ws.set_connection_settings_in("legacy", &settings).unwrap_err());
-    let error = probe_draft(&ws, &legacy()).await.err().expect("raw input must fail before opening a provider");
+    let error = probe_draft(&ws, &legacy()).await.expect_err("raw input must fail before opening a provider");
     assert_unsupported_certificates(error);
-    let error = probe_saved(&ws, "legacy").await.err().expect("the stored row must fail before opening a provider");
+    let error = probe_saved(&ws, "legacy").await.expect_err("the stored row must fail before opening a provider");
     assert_unsupported_certificates(error);
     assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
 }

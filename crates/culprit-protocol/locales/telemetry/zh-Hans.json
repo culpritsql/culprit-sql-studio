@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.admission.pending": "599e888073545324c629fb728c4e1877a4d3511efbe445c9efeb34986e1245f2",
       "collection.file_error": "46acb0668de80cc109e3ab211dc5079bfc41ae8ebf98185f4ef04507732fc1c5",
       "delivery.journal.unsupported_format": "90d333ba5071f873534bc478b87ee66f906a07bcff8a9795a68ad5da3f40d0ee",
       "native_events.context": "26e0b0ddf9ebfcb2e4418d0d832733b5caf5205cba6ca7acccf898a798acf8ed",
@@ -31,6 +32,7 @@
       "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
     }
   },
+  "collection.admission.pending": "观察 {observation} 阻止了对记录名称为 {connection} 的已保存连接进行采集。",
   "collection.file_error": "无法保存遥测导出文件。",
   "delivery.journal.unsupported_format": "此交付日志使用不受支持的格式。",
   "native_events.context": "数据库和客户端标签仅代表捕获时的上下文，不能用于确定应用服务或引发该事件的语句。",

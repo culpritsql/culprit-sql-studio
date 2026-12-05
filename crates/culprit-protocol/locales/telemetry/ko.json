@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.admission.pending": "599e888073545324c629fb728c4e1877a4d3511efbe445c9efeb34986e1245f2",
       "collection.file_error": "46acb0668de80cc109e3ab211dc5079bfc41ae8ebf98185f4ef04507732fc1c5",
       "delivery.journal.unsupported_format": "90d333ba5071f873534bc478b87ee66f906a07bcff8a9795a68ad5da3f40d0ee",
       "native_events.context": "26e0b0ddf9ebfcb2e4418d0d832733b5caf5205cba6ca7acccf898a798acf8ed",
@@ -31,6 +32,7 @@
       "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
     }
   },
+  "collection.admission.pending": "관측 {observation} 때문에 {connection}(으)로 기록된 저장된 연결의 수집이 차단되었습니다.",
   "collection.file_error": "텔레메트리 내보내기 파일을 저장하지 못했습니다.",
   "delivery.journal.unsupported_format": "이 전송 저널은 지원되지 않는 형식을 사용합니다.",
   "native_events.context": "데이터베이스 및 클라이언트 레이블은 캡처된 컨텍스트입니다. 애플리케이션 서비스나 이벤트를 유발한 구문을 식별하지는 않습니다.",

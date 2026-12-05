@@ -1,5 +1,5 @@
-import type { CollectionAdmissionRecord } from "../../gen/CollectionAdmissionRecord";
-import type { CollectionAdmissionStatus } from "../../gen/CollectionAdmissionStatus";
+import type { ScanRecoveryRoute } from "../../gen/ScanRecoveryRoute";
+import type { ScanRecoveryStatus } from "../../gen/ScanRecoveryStatus";
 import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
 import type { ObservedScanAttempt } from "../../gen/ObservedScanAttempt";
 import type { Dashboard } from "../../gen/Dashboard";
@@ -15,11 +15,11 @@ import type { Invoke } from "../owned-requests";
 import { decodeDesktopAttempt, requireScan } from "../provider-acquisition";
 
 export interface ReportsApi {
-  collectionAdmissionRecord(): Promise<CollectionAdmissionRecord>;
-  acknowledgeCollectionQuiescence(observationId: string, sourceQuiescent: true): Promise<CollectionAdmissionStatus>;
+  scanRecoveryStatus(route: ScanRecoveryRoute): Promise<ScanRecoveryStatus>;
+  acknowledgeScanQuiescence(route: ScanRecoveryRoute, observationId: string, sourceQuiescent: true): Promise<void>;
   latestReport(name: string, windowMinutes: number | null, population: NativeIdentity | null): Promise<Report | null>;
   reportAt(name: string, reportId: string): Promise<Report>;
-  scan(name: string, windowMinutes: number | null, population: NativeIdentity | null, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean): Promise<Report>;
+  scan(name: string, windowMinutes: number | null, population: NativeIdentity | null, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean, recovery?: ScanRecovery): Promise<Report>;
   brief(name: string, reportId: string, findingId: string): Promise<string>;
   /** What differs between the latest scans of two connections of the same engine. */
   drift(a: string, b: string): Promise<Drift>;
@@ -32,15 +32,21 @@ export interface ReportsApi {
   exportFinding(name: string, reportId: string, findingId: string, format: ExportFormat, options: ExportOptions): Promise<ExportFile>;
 }
 
+type ScanRecovery = { retry?: ScanRecoveryRoute; captured(route: ScanRecoveryRoute): void };
+
 export function desktopReports(invoke: Invoke): ReportsApi {
   return {
-    collectionAdmissionRecord: () => invoke("collection_admission_record"),
-    acknowledgeCollectionQuiescence: (observationId, sourceQuiescent) => invoke("acknowledge_collection_quiescence", { observationId, sourceQuiescent }),
+    scanRecoveryStatus: (route) => invoke("scan_recovery_status", { route }),
+    acknowledgeScanQuiescence: (route, observationId, sourceQuiescent) => invoke("acknowledge_scan_quiescence", { route, observationId, sourceQuiescent }),
     latestReport: (name, windowMinutes, population) => invoke("latest_report", { name, windowMinutes, population }),
     reportAt: (name, reportId) => invoke("report_at", { name, reportId }),
-    scan: async (name, windowMinutes, population, acquisition, askedFor) => requireScan(
-      decodeDesktopAttempt<ObservedScanAttempt>(await invoke<unknown>("scan", { name, windowMinutes, population, askedFor })), acquisition,
-    ),
+    scan: async (name, windowMinutes, population, acquisition, askedFor, recovery) => {
+      const { recovery_route: route, ...wire } = await invoke<ObservedScanAttempt & { recovery_route?: ScanRecoveryRoute }>(
+        "scan", { name, windowMinutes, population, askedFor, retry: recovery?.retry },
+      );
+      if (route) recovery?.captured(route);
+      return requireScan(decodeDesktopAttempt<ObservedScanAttempt>(wire), acquisition);
+    },
     brief: (name, reportId, findingId) => invoke("brief", { name, reportId, findingId }),
     drift: (a, b) => invoke("drift", { a, b }),
     indexAdvice: (name, reportId) => invoke("index_advice", { name, reportId }),
