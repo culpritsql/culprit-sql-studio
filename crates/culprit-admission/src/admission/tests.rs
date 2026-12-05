@@ -23,7 +23,8 @@ async fn dropping_unsettled_work_preserves_debt_and_requires_the_exact_observati
     assert_eq!(pending.route.as_ref().and_then(SourceAdmissionRoute::saved_connection), Some("production"));
     assert!(SourceAdmission::acknowledge(root.clone(), SECOND, |_, _| None).await.is_err());
     assert!(SourceAdmission::inspect(root.clone()).await.unwrap().source_quiescence_required);
-    assert!(!SourceAdmission::acknowledge(root.clone(), FIRST, |_, _| None).await.unwrap().source_quiescence_required);
+    SourceAdmission::acknowledge(root.clone(), FIRST, |_, _| None).await.unwrap();
+    assert!(!SourceAdmission::inspect(root.clone()).await.unwrap().source_quiescence_required);
     assert!(SourceAdmission::acquire(root, saved()).await.is_ok());
 }
 
@@ -156,7 +157,8 @@ async fn unsaved_test_debt_retains_only_its_exact_invocation_route() {
     assert!(status.source_quiescence_required);
     assert!(SourceAdmission::acknowledge(root.clone(), SECOND, |_, _| None).await.is_err());
     assert!(SourceAdmission::acquire(root.clone(), SourceAdmissionScope::unsaved()).await.is_err());
-    assert!(!SourceAdmission::acknowledge(root, FIRST, |_, _| None).await.unwrap().source_quiescence_required);
+    SourceAdmission::acknowledge(root.clone(), FIRST, |_, _| None).await.unwrap();
+    assert!(!SourceAdmission::inspect(root).await.unwrap().source_quiescence_required);
 }
 
 #[tokio::test]
@@ -230,4 +232,29 @@ async fn a_saved_record_copied_into_another_scope_is_refused() {
     fs::copy(saved().directory(&root).join(STATE_FILE), other.directory(&root).join(STATE_FILE)).unwrap();
     let error = SourceAdmission::acquire(root, other).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::StorageFailed);
+}
+
+#[tokio::test]
+async fn workspace_wide_lock_or_state_refuses_before_creating_a_route_journal() {
+    for (name, bytes) in [
+        (LOCK_FILE, b"".as_slice()),
+        (STATE_FILE, br#"{"format":2,"work":{"state":"started"}}"#.as_slice()),
+        (".state.json.new", b"unpublished previous layout".as_slice()),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("admission");
+        create_directory(&root).unwrap();
+        let artifact = root.join(name);
+        fs::write(&artifact, bytes).unwrap();
+        let _previous_owner = (name == LOCK_FILE).then(|| durable_fs::own_file(&artifact).ok().expect("old owner"));
+
+        assert!(SourceAdmission::inspect_scope(root.clone(), saved()).await.is_err());
+        assert!(SourceAdmission::pending_records(root.clone()).await.is_err());
+        assert!(SourceAdmission::acknowledge_scope(root.clone(), saved(), FIRST, |_, _| None).await.is_err());
+        let error = SourceAdmission::acquire(root.clone(), saved()).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::StorageFailed);
+        assert_eq!(error.hint.as_deref(), Some(culprit_model::t!("collection.admission.unsupported_layout").as_str()));
+        assert!(!saved().directory(&root).exists());
+        assert_eq!(fs::read(artifact).unwrap(), bytes);
+    }
 }

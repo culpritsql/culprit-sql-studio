@@ -272,7 +272,7 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
         </>
       );
     }
-    return <div className="scan-failure-page"><ScanFailure key={name} name={name} error={state.error} nativeDetail={nativeDetail} acquisition={state.acquisition} /></div>;
+    return <div className="scan-failure-page"><ScanFailure key={name} name={name} error={state.error} nativeDetail={nativeDetail} acquisition={state.acquisition} recoveryRoute={state.scanRecovery} /></div>;
   }
   const report = state.report;
   let content: ReactNode;
@@ -296,7 +296,7 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
           <summary>{t("ui.scan_recovery.saved", { time: when(report.snapshot.taken_at).full })}
             <span className="saved-scan-reason">{scanNeedsVerification(state.scanError) ? t("ui.scan_recovery.paused") : scanFailureSummary(state.scanError)}</span>
           </summary>
-          <ScanFailure key={name} name={name} error={state.scanError} nativeDetail={nativeDetail} acquisition={state.scanAcquisition} />
+          <ScanFailure key={name} name={name} error={state.scanError} nativeDetail={nativeDetail} acquisition={state.scanAcquisition} recoveryRoute={state.scanRecovery} />
         </details>
       )}
       {content}

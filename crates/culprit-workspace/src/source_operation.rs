@@ -8,6 +8,7 @@ use culprit_core::{
     ProviderCall, ProviderOperationObservation, ProviderReadDisposition, Result, Roster,
     telemetry::{CollectionStop, ConnectionTestKind, SourceAdmissionRoute, SourceShutdown},
 };
+use culprit_protocol::{CollectionAdmissionRecord, ScanRecoveryRoute, ScanRecoveryStatus};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, Weak},
@@ -96,16 +97,41 @@ impl crate::Workspace {
     pub(crate) fn collection_admission_path(&self) -> std::path::PathBuf {
         admission_path(&self.paths)
     }
+    /// Oldest pending observation, for callers that only need to detect outstanding work.
     pub async fn collection_admission_status(&self) -> Result<culprit_core::telemetry::CollectionAdmissionStatus> {
         SourceAdmission::inspect(self.collection_admission_path()).await
     }
-    pub async fn collection_admission_record(&self) -> Result<culprit_core::telemetry::CollectionAdmissionRecord> {
-        SourceAdmission::inspect_record(self.collection_admission_path()).await
+
+    pub async fn collection_admission_summary(&self) -> Result<Vec<CollectionAdmissionRecord>> {
+        SourceAdmission::pending_records(self.collection_admission_path()).await
     }
-    pub async fn acknowledge_collection_quiescence(
-        &self,
-        observation_id: &str,
-    ) -> Result<culprit_core::telemetry::CollectionAdmissionStatus> {
+
+    /// An owner may inspect historical work even after the captured alias has been reused.
+    pub async fn scan_recovery_status(&self, target: &ScanRecoveryRoute) -> Result<ScanRecoveryStatus> {
+        crate::store::validate_name(&target.connection_id)?;
+        let scope = SourceAdmissionScope::saved(&target.connection_id);
+        let record = SourceAdmission::inspect_scope(self.collection_admission_path(), scope).await?;
+        let current = self.store.find_by_id(&target.connection_id)?;
+        let can_retry = match &current {
+            Some((name, row)) if *name == target.name => {
+                self.connection_service().revision_for(name, row)? == target.revision
+            }
+            _ => false,
+        };
+        Ok(ScanRecoveryStatus { record, current_name: current.map(|(name, _)| name), can_retry })
+    }
+
+    pub async fn acknowledge_scan_quiescence(&self, target: &ScanRecoveryRoute, observation_id: &str) -> Result<()> {
+        crate::store::validate_name(&target.connection_id)?;
+        let scope = SourceAdmissionScope::saved(&target.connection_id);
+        SourceAdmission::acknowledge_scope(self.collection_admission_path(), scope, observation_id, |scope, _| {
+            Some(self.source_gates.get(scope.clone()))
+        })
+        .await
+    }
+
+    /// Acknowledge one exact observation from the workspace summary.
+    pub async fn acknowledge_collection_quiescence(&self, observation_id: &str) -> Result<()> {
         SourceAdmission::acknowledge(self.collection_admission_path(), observation_id, |scope, _| {
             Some(self.source_gates.get(scope.clone()))
         })
@@ -119,6 +145,14 @@ impl crate::Workspace {
     #[cfg(test)]
     pub(crate) fn route_admission_path(&self, name: &str) -> std::path::PathBuf {
         SourceAdmissionScope::saved(&self.store.get(name).unwrap().id).directory(&self.collection_admission_path())
+    }
+}
+
+pub(crate) fn scan_recovery_route(route: &SavedRoute) -> ScanRecoveryRoute {
+    ScanRecoveryRoute {
+        connection_id: route.stored.id.clone(),
+        name: route.name.clone(),
+        revision: route.revision.clone(),
     }
 }
 

@@ -61,19 +61,22 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     let error = run_read_or_statement(&workspace, "shop", "SELECT 1", 10, None, Some(true)).await.err().unwrap();
     let public = serde_json::to_value(database_failure()).unwrap();
     assert_eq!(check_wire_detail(tauri::ipc::InvokeError::from(error).0), public);
-    let Ok(scan) = scan_report(&workspace, "shop", None, None, Some(true)).await else {
+    let Ok(scan) = scan_report(&workspace, "shop", None, None, Some(true), None).await else {
         panic!("a native scan failure travels inside a successful IPC result");
     };
     let wire = check_wire_detail(serde_json::to_value(scan).unwrap());
     assert_eq!(wire["kind"], "failed");
     assert_eq!(wire["error"], public);
     assert!(wire.get("acquisition").is_some());
+    assert_eq!(wire["recovery_route"]["connection_id"], workspace.connection_id("shop").unwrap());
+    assert_eq!(wire["recovery_route"]["name"], "shop");
+    assert!(wire["recovery_route"]["revision"].as_str().is_some_and(|revision| !revision.is_empty()));
     for asked_for in [None, Some(false)] {
         let error = read_live(&workspace, "shop", asked_for).await.err().unwrap();
         let background = tauri::ipc::InvokeError::from(error).0;
         assert_eq!(background, public);
         assert!(!background.to_string().contains(MARKER));
-        let Ok(attempt) = scan_report(&workspace, "shop", None, None, asked_for).await else {
+        let Ok(attempt) = scan_report(&workspace, "shop", None, None, asked_for, None).await else {
             panic!("a background scan also returns the failure inside a successful IPC result");
         };
         let background = serde_json::to_value(attempt).unwrap();
@@ -105,7 +108,7 @@ fn desktop_projection_preserves_the_base_shape_without_a_native_failure() {
     assert_eq!(serde_json::to_value(DesktopAttempt::probe(probe, Some(true))).unwrap(), expected);
     let success = ObservedScanAttempt::Complete { report: Box::new(report) };
     let expected = serde_json::to_value(&success).unwrap();
-    assert_eq!(serde_json::to_value(DesktopAttempt::scan(success, Some(true))).unwrap(), expected);
+    assert_eq!(serde_json::to_value(DesktopAttempt::scan(success, Some(true), None)).unwrap(), expected);
 }
 
 #[test]

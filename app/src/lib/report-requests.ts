@@ -1,5 +1,6 @@
 import type { ProviderAcquisitionReport } from "../gen/ProviderAcquisitionReport";
 import type { Report } from "../gen/Report";
+import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
 import type { NativeIdentity } from "../gen/NativeIdentity";
 import { errorMessage, operationError, type Api, type ApiError } from "./api";
 import { isActionable } from "./findings";
@@ -12,17 +13,17 @@ export type ReportState = { nativeDetail?: never } & (
   | { status: "none" }
   | { status: "loading" }
   | { status: "unsupported-engine"; engine: string }
-  | { status: "ready"; report: Report; scanning: boolean; scanError: ApiError | null; scanAcquisition?: ProviderAcquisitionReport | null }
-  | { status: "error"; error: ApiError; acquisition?: ProviderAcquisitionReport | null });
+  | { status: "ready"; report: Report; scanning: boolean; scanError: ApiError | null; scanAcquisition?: ProviderAcquisitionReport | null; scanRecovery?: ScanRecoveryRoute }
+  | { status: "error"; error: ApiError; acquisition?: ProviderAcquisitionReport | null; scanRecovery?: ScanRecoveryRoute });
 
 export function retainReportState(state: ReportState): ReportState {
   switch (state.status) {
     case "none": case "loading": return { status: state.status };
     case "unsupported-engine": return { status: state.status, engine: state.engine };
-    case "error": return { status: "error", error: errorMessage(state.error), acquisition: state.acquisition };
+    case "error": return { status: "error", error: errorMessage(state.error), acquisition: state.acquisition, scanRecovery: state.scanRecovery };
     case "ready": return {
       status: "ready", report: state.report, scanning: state.scanning,
-      scanError: state.scanError === null ? null : errorMessage(state.scanError), scanAcquisition: state.scanAcquisition,
+      scanError: state.scanError === null ? null : errorMessage(state.scanError), scanAcquisition: state.scanAcquisition, scanRecovery: state.scanRecovery,
     };
   }
 }
@@ -30,7 +31,7 @@ export function retainReportState(state: ReportState): ReportState {
 type Context = { active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null };
 type Update = { report: ReportState; finding?: string | null; selection?: ReportSelection };
 type Client = Pick<Api, "latestReport" | "reportAt" | "scan">;
-type Request = ReportSelection & { canPresent: () => boolean; current: () => boolean; acquisition?: ProviderAcquisitionReport };
+type Request = ReportSelection & { canPresent: () => boolean; current: () => boolean; acquisition?: ProviderAcquisitionReport; recovery?: ScanRecoveryRoute };
 export type ScanErrorDisplay = { report: ReportState; nativeDetail: string };
 type ReadIntent = "open" | "refresh" | "reread";
 
@@ -97,9 +98,10 @@ export class ReportRequests {
     }
   }
 
-  async scan(selection: ReportSelection, foreground = false): Promise<void> {
+  async scan(selection: ReportSelection, foreground = false, retry?: ScanRecoveryRoute): Promise<void> {
     const request = this.begin(selection, foreground);
     if (!request) return;
+    request.recovery = retry;
     this.scanning();
     try {
       const client = await this.options.client();
@@ -149,7 +151,7 @@ export class ReportRequests {
     const current = this.options.read().report;
     if (current.status === "loading" || (current.status === "ready" && current.scanning && !current.scanError)) return;
     this.options.publish({ report: current.status === "ready"
-      ? { ...current, scanning: true, scanError: null, scanAcquisition: null } : { status: "loading" } });
+      ? { ...current, scanning: true, scanError: null, scanAcquisition: null, scanRecovery: undefined } : { status: "loading" } });
   }
 
   private accept(report: Report, scanning: boolean, name: string): void {
@@ -172,7 +174,12 @@ export class ReportRequests {
     if (!request.current()) return;
     const report = await client.scan(request.name, request.windowMinutes, request.population, (acquisition) => {
       if (request.current()) request.acquisition = acquisition;
-    }, request.canPresent());
+    }, request.canPresent(), {
+      retry: request.recovery,
+      captured: (route) => {
+        if (request.current()) request.recovery = route;
+      },
+    });
     if (!request.current()) return;
     if (this.refuseUnknownEngine(report)) return;
     if (!reportMatchesSelection(report, request)) {
@@ -189,8 +196,8 @@ export class ReportRequests {
     const { error: plain, nativeDetail } = operationError(error);
     const previous = this.options.read().report;
     const report: ReportState = previous.status === "ready"
-      ? { ...previous, scanning: false, scanError: plain, scanAcquisition: request.acquisition ?? null }
-      : { status: "error", error: plain, acquisition: request.acquisition ?? null };
+      ? { ...previous, scanning: false, scanError: plain, scanAcquisition: request.acquisition ?? null, scanRecovery: request.recovery }
+      : { status: "error", error: plain, acquisition: request.acquisition ?? null, scanRecovery: request.recovery };
     this.options.publish({ report });
     if (request.canPresent() && nativeDetail !== undefined) {
       this.options.presentFailure?.({ report: this.options.read().report, nativeDetail });

@@ -277,6 +277,8 @@ fn export_protocol_declarations() {
     SourceAdmissionRoute::export(&config).unwrap();
     CollectionAdmissionRecord::export(&config).unwrap();
     CollectionAdmissionStatus::export(&config).unwrap();
+    ScanRecoveryRoute::export(&config).unwrap();
+    ScanRecoveryStatus::export(&config).unwrap();
     DeliveryBacklog::export(&config).unwrap();
     DeliveryEntry::export(&config).unwrap();
     DeliveryPhase::export(&config).unwrap();
