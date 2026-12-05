@@ -46,10 +46,14 @@ impl Provider for NativeProvider {
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(self.0.snapshots.requested.server.clone())
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         panic!("ordinary scans must use the same bounded batch acquisition")
     }
-    async fn snapshot_populations(&self, _: &str, options: &SnapshotOptions) -> Result<PopulationSnapshots> {
+    async fn acquire_populations(
+        &self,
+        _: &str,
+        options: &SnapshotOptions,
+    ) -> Result<culprit_core::PopulationAcquisition> {
         self.0.acquisitions.fetch_add(1, Ordering::SeqCst);
         if self.0.block_snapshots.load(Ordering::SeqCst) {
             self.0.snapshot_entered.notify_one();
@@ -66,13 +70,10 @@ impl Provider for NativeProvider {
                 })
                 .cloned()
                 .ok_or_else(|| Error::invalid("unknown fixture population"))?;
-            return Ok(PopulationSnapshots {
-                requested,
-                populations: vec![],
-                catalog: self.0.snapshots.catalog.clone(),
-            });
+            return PopulationSnapshots { requested, populations: vec![], catalog: self.0.snapshots.catalog.clone() }
+                .try_into();
         }
-        Ok(self.0.snapshots.clone())
+        self.0.snapshots.clone().try_into()
     }
     async fn deadlocks_in(&self, _: f64, engine: culprit_core::EngineAccess) -> Result<culprit_core::DeadlockReport> {
         self.0.deadlocks.fetch_add(1, Ordering::SeqCst);
@@ -289,15 +290,47 @@ async fn explicit_selection_acquires_and_publishes_only_the_requested_group() {
 
 #[tokio::test]
 async fn invalid_batch_membership_is_rejected_before_auxiliary_reads_analysis_or_persistence() {
+    let mut duplicate = snapshots();
+    duplicate.populations[1] = duplicate.populations[0].clone();
+    let mut foreign_target = snapshots();
+    let selected = &mut foreign_target.populations[1];
+    selected.bind_identity(DatabaseIdentity::server(
+        selected.server.engine.clone(),
+        &selected.server.database,
+        "different.invalid",
+        1433,
+        None,
+    ));
+    for batch in [duplicate, foreign_target] {
+        let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
+        let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+            workspace.scan_populations("shop", &options(), operation).await
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+        assert_eq!(state.deadlocks.load(Ordering::SeqCst), 0);
+        assert_eq!(state.events.load(Ordering::SeqCst), 0);
+        assert!(state.analyzed.lock().unwrap().is_empty());
+        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert_eq!(state.active.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn foreign_population_owner_is_rejected_before_auxiliary_reads_or_publication() {
     let mut batch = snapshots();
-    batch.populations[1] = batch.populations[0].clone();
+    let mut foreign: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+    foreign.options = batch.populations[1].options.clone();
+    batch.populations[1] = foreign;
     let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan_populations("shop", &options(), operation).await
     })
     .await
     .unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
     assert_eq!(state.deadlocks.load(Ordering::SeqCst), 0);
     assert_eq!(state.events.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());

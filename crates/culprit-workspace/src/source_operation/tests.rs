@@ -89,13 +89,15 @@ impl Provider for FixtureProvider {
     fn source_shutdown(&self) -> SourceShutdown {
         if self.0.uncertain.load(Ordering::Acquire) { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.0.entered.notify_one();
         if self.0.stop_snapshot.load(Ordering::Acquire) {
             std::future::pending::<()>().await;
         }
         self.0.uncertain.store(self.0.poison_snapshot.load(Ordering::Acquire), Ordering::Release);
-        Ok(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap())
+        culprit_core::SnapshotAcquisition::from_snapshot(
+            serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap(),
+        )
     }
     async fn recorded_changes_in(
         &self,

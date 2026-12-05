@@ -400,7 +400,11 @@ mod tests {
         })
         .unwrap();
         let options = SnapshotOptions { plans: 0, ..Default::default() };
-        let mut snapshot = provider.snapshot("test", &options).await.unwrap();
+        let mut snapshot = provider
+            .acquire("test", &options)
+            .await
+            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .unwrap();
         let path = root.join("log/production.log");
         std::fs::write(&path, format!("{{\"sql\":\"SELECT * FROM items\",\"ms\":1}}\n{}", "x".repeat(300 * 1024)))
             .unwrap();
@@ -409,7 +413,11 @@ mod tests {
         attach(&provider, &mut snapshot, &path, &options, false, engine, &|| Ok(())).await.unwrap();
         assert_eq!(snapshot.source_outcome("query log").unwrap().state, culprit_core::SourceState::Partial);
         assert_eq!(snapshot.workload.as_ref().unwrap().total_executions, 1.0);
-        let mut snapshot = provider.snapshot("test", &options).await.unwrap();
+        let mut snapshot = provider
+            .acquire("test", &options)
+            .await
+            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .unwrap();
         attach(&provider, &mut snapshot, &root.join("missing.log"), &options, false, engine, &|| Ok(())).await.unwrap();
         let listed = culprit_sqlite_provider::sources::QUERY_LOG;
         let outcome = snapshot.source_outcome(listed.name).unwrap();

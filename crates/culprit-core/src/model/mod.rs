@@ -20,7 +20,7 @@ pub use culprit_model::{
 pub use culprit_model::{SessionAction, session_number};
 pub use culprit_model::{SnapshotBase, SnapshotBaseFields};
 pub use server::{ServerInfo, version_at_least};
-pub use snapshot_pair::{IndexNative, Snapshot, SnapshotNative, TableNative};
+pub use snapshot_pair::{IndexNative, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative};
 
 pub use session_action::{SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget};
 

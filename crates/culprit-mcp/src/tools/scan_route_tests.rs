@@ -47,14 +47,14 @@ impl Provider for PausedScan {
         culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::SQLITE)).unwrap()
     }
 
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.probe.reads.fetch_add(1, Ordering::SeqCst);
         self.probe.entered.notify_one();
         self.probe.release.notified().await;
         if self.fails {
             return Err(Error::new(ErrorCode::QueryFailed, NATIVE_FAILURE));
         }
-        Ok((*self.snapshot).clone())
+        culprit_core::SnapshotAcquisition::from_snapshot((*self.snapshot).clone())
     }
 
     async fn probe(&self) -> Result<ServerInfo> {

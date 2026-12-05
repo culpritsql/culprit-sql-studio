@@ -1,6 +1,5 @@
 use super::*;
-use culprit_core::TelemetryProvider;
-use culprit_core::engine_ids;
+use culprit_core::{SnapshotDraft as Snapshot, TelemetryProvider, engine_ids};
 #[test]
 fn collector_declares_valid_database_recipes() {
     assert!(recipe_catalog_is_valid(&telemetry_recipes()));
@@ -26,14 +25,22 @@ async fn disposable_http_source() {
     // Losing workload visibility still leaves independently authorized catalog evidence.
     let restricted_spec = ConnectionSpec { user: Some("catalog_reader".into()), ..spec.copy_with_credentials() };
     let restricted = ClickHouseProvider::new(&restricted_spec, Default::default()).unwrap();
-    let catalog_only = restricted.snapshot("restricted", &SnapshotOptions::default()).await.unwrap();
+    let catalog_only = restricted
+        .acquire("restricted", &SnapshotOptions::default())
+        .await
+        .and_then(|input| input.compose(restricted.engine(), &culprit_portable_roster::builtin_roster()))
+        .unwrap();
     assert!(catalog_only.tables.iter().any(|t| t.name == "events"), "{:?}", catalog_only.notes);
     assert!(catalog_only.workload.is_none(), "{:?}", catalog_only.workload.as_ref().map(|w| w.query_count));
     assert_eq!(catalog_only.source_outcome("workload").unwrap().state, culprit_core::SourceState::Unavailable);
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
     let provider = ClickHouseProvider::new(&spec, Default::default()).unwrap();
     assert_eq!(provider.probe().await.unwrap().database, "orders");
-    let snapshot = provider.snapshot("test", &SnapshotOptions::default()).await.unwrap();
+    let snapshot = provider
+        .acquire("test", &SnapshotOptions::default())
+        .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .unwrap();
     verify_sampled_plans(&provider, &restricted, &snapshot).await;
     assert!(
         snapshot

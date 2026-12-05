@@ -41,7 +41,7 @@ use culprit_core::engine_ids;
 use culprit_core::limits::OBSERVE_TIMEOUT;
 use culprit_core::{
     AuthKind, ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions, t,
+    SnapshotAcquisition, SnapshotOptions, t,
 };
 use culprit_pgwire::{Connector, INTERACTIVE, SqlExecutor, query_one};
 
@@ -212,9 +212,10 @@ impl Provider for YugabyteProvider {
         let result = probe::read_from(&mut io).await.map(|probe| probe.server());
         io.finish(result).await
     }
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         options.require_default_workload_population()?;
-        collect::snapshot(self, connection, options).await
+        let snapshot = collect::snapshot(self, connection, options).await?;
+        SnapshotAcquisition::from_snapshot(snapshot)
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         if mode == ExplainMode::Analyze

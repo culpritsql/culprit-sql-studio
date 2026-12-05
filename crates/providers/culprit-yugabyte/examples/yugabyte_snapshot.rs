@@ -24,8 +24,9 @@ async fn main() {
             .await
             .map(|v| serde_json::to_string_pretty(&v).unwrap()),
         _ => provider
-            .snapshot("yugabyte-demo", &SnapshotOptions::default())
+            .acquire("yugabyte-demo", &SnapshotOptions::default())
             .await
+            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
             .map(|v| serde_json::to_string_pretty(&v).unwrap()),
     };
     match result {

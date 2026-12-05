@@ -83,13 +83,13 @@ impl Provider for NativeFailure {
         Err(self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err())
     }
 
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         let mut snapshot = self.fixture_snapshot();
         let mut coverage = Coverage::default();
         let failure = self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err();
         coverage.read::<()>(&Source::QUERY_LOG, Err(failure));
         coverage.append_to(&mut snapshot);
-        Ok(snapshot)
+        culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
 
     async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {

@@ -209,7 +209,10 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     let mut reader = crate::read::ReadSession::new(provider.connector.clone(), CollectionBudget::default());
     let result = read(&mut reader, Kind::Session, 180_000, MAX_RETENTION_HOLDERS).await;
     let shutdown = reader.close().await;
-    let scan = provider.snapshot("retention-fixture", &SnapshotOptions { plans: 0, ..Default::default() }).await;
+    let scan = provider
+        .acquire("retention-fixture", &SnapshotOptions { plans: 0, ..Default::default() })
+        .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()));
     holder.batch_execute(&crate::rows::tagged("ROLLBACK")).await.unwrap();
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let reading = result.unwrap();

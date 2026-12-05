@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use culprit_core::{
     Ability, ConnectionSpec, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions, t,
+    SnapshotAcquisition, SnapshotOptions, t,
 };
 #[cfg(test)]
 use rusqlite::Connection;
@@ -193,7 +193,7 @@ impl Provider for SqliteProvider {
         self.reader.execute(culprit_core::limits::OBSERVE_TIMEOUT, |conn, path| Ok(collect::probe(conn, path))).await
     }
 
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         options.require_default_workload_population()?;
         let (connection, environment) = (connection.to_string(), self.environment);
         let mut snapshot = self
@@ -210,7 +210,7 @@ impl Provider for SqliteProvider {
             coverage.request_memory_unavailable_in(self.engine.label());
         }
         coverage.append_to(&mut snapshot);
-        Ok(snapshot)
+        SnapshotAcquisition::from_snapshot(snapshot)
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
@@ -438,13 +438,21 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        let ordinary = provider.snapshot("file", &SnapshotOptions::default()).await.unwrap();
+        let ordinary = provider
+            .acquire("file", &SnapshotOptions::default())
+            .await
+            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .unwrap();
         assert!(
             ordinary.sources.iter().all(|source| source.source != culprit_core::source_id::SHARED_RESOURCE_DETAILS)
         );
         let options =
             SnapshotOptions { collect_shared_resources: true, collect_request_memory: true, ..Default::default() };
-        let requested = provider.snapshot("file", &options).await.unwrap();
+        let requested = provider
+            .acquire("file", &options)
+            .await
+            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .unwrap();
         let outcome = requested
             .sources
             .iter()

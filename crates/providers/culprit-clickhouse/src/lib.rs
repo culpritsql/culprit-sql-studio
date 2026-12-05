@@ -17,7 +17,7 @@ mod workload;
 use async_trait::async_trait;
 use culprit_core::{
     ConnectionSpec, Environment, ExplainMode, LiveState, Plan, Provider, ProviderReadContext, Result, ResultSet,
-    ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions, telemetry::*,
+    ServerInfo, SnapshotAcquisition, SnapshotOptions, telemetry::*,
 };
 pub use telemetry::telemetry_recipes;
 
@@ -123,8 +123,8 @@ impl Provider for ClickHouseProvider {
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(identity::server(&identity::read(&self.client).await?))
     }
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
-        collect::snapshot(self, connection, options).await
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+        collect::acquire(self, connection, options).await.map(SnapshotAcquisition::from_clickhouse)
     }
     async fn period_stats(
         &self,

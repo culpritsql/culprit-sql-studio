@@ -34,12 +34,11 @@ async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebindi
         let own = reader.finish(own).await?.and_then(|row| row.text("userid")).unwrap();
         let snapshot = case::admitted(
             &cancellation,
-            provider.snapshot(
-                "recorded-native-entry",
-                &SnapshotOptions { plans: 0, top_queries: 32, ..Default::default() },
-            ),
+            provider
+                .acquire("recorded-native-entry", &SnapshotOptions { plans: 0, top_queries: 32, ..Default::default() }),
         )
-        .await?;
+        .await?
+        .compose(provider.engine(), &culprit_portable_roster::builtin_roster())?;
         let query = snapshot
             .queries()
             .iter()

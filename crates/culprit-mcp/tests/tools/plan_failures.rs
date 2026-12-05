@@ -716,7 +716,7 @@ impl Provider for DeadlockDocument {
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("the fixture only reads a deadlock document")
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         unreachable!("the fixture only reads a deadlock document")
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

@@ -1,11 +1,9 @@
 use crate::{ClickHouseProvider as Provider, identity};
 use culprit_clickhouse_knowledge::{
-    evidence::ClickHouseNodePressure,
+    evidence::{ClickHouseAcquisition, ClickHouseNodePressure},
     reads::{DeclaredRead, LogTimeline, Window, WorkloadLog, instant, scan_health_reads},
 };
-use culprit_core::{
-    Capability, Coverage, Result, Snapshot, SnapshotDraft, SnapshotNative, SnapshotOptions, facts::clickhouse, message,
-};
+use culprit_core::{Capability, Coverage, Result, SnapshotOptions, message};
 use culprit_model::{
     UtcInstant,
     resources::{PopulationIntent, ScanRequestSummary},
@@ -13,11 +11,11 @@ use culprit_model::{
 };
 use std::time::Instant;
 
-pub(crate) async fn snapshot(
+pub(crate) async fn acquire(
     provider: &Provider,
     connection: &str,
     options: &SnapshotOptions,
-) -> Result<SnapshotDraft> {
+) -> Result<ClickHouseAcquisition> {
     options.require_default_workload_population()?;
     let client = provider.client.session()?;
     let started = Instant::now();
@@ -66,7 +64,6 @@ pub(crate) async fn snapshot(
         return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
     }
 
-    let (workload, workload_native) = clickhouse::split_workload(workload)?;
     let taken_at = instant(taken);
     let base = SnapshotBase::assemble(
         SnapshotBaseFields {
@@ -78,7 +75,7 @@ pub(crate) async fn snapshot(
             server: identity::server(&owner),
             identity: Some(target),
             scan_request: Some(request_summary(options)),
-            workload,
+            workload: None,
             tables,
             columns,
             runtime_populations: None,
@@ -101,15 +98,7 @@ pub(crate) async fn snapshot(
         },
         coverage,
     )?;
-    Snapshot::from_parts(
-        base,
-        SnapshotNative {
-            observations: points.into_iter().map(clickhouse::scan_observation).collect(),
-            workload: workload_native,
-            ..SnapshotNative::empty(client.engine().id())
-        },
-    )?
-    .into_draft()
+    ClickHouseAcquisition::new(base, workload, points)
 }
 
 fn request_summary(options: &SnapshotOptions) -> ScanRequestSummary {

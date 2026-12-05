@@ -10,10 +10,10 @@ use ts_rs::TS;
 use crate::actual::QueryProgress;
 use crate::error::{Error, ErrorCode, Result};
 use crate::model::{
-    LiveState, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget,
-    SnapshotDraft as Snapshot,
+    LiveState, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition,
 };
 use crate::plan::Plan;
+use crate::runtime_population::PopulationAcquisition;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
@@ -224,20 +224,15 @@ pub trait Provider: Send + Sync {
     /// The database label is the server's own statement about the session reached.
     async fn probe(&self) -> Result<ServerInfo>;
 
-    /// Collect a normalized snapshot. Reads statistics views only; must be safe on production. Bind the database's
-    /// identity on it (`Snapshot::bind_identity`, with `DatabaseLocation::Unknown` when the location can't be told): a
-    /// scan without identity compares with no other. Its query plans carry their facts, as [`Provider::explain`]'s do.
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot>;
+    /// Acquire settled facts from production-safe statistics and catalog reads. Bind the identity of the database
+    /// actually reached, using an unknown location when the source cannot establish it.
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition>;
 
     /// Acquire shared facts once and return independently selected native workload populations. The requested
     /// snapshot preserves the caller's exact selector; an unselected multi-population source cannot choose one.
     /// Implementations share one total native budget and settle every source before returning success.
-    async fn snapshot_populations(
-        &self,
-        connection: &str,
-        options: &SnapshotOptions,
-    ) -> Result<crate::PopulationSnapshots> {
-        crate::PopulationSnapshots::single(self.snapshot(connection, options).await?, options)
+    async fn acquire_populations(&self, connection: &str, options: &SnapshotOptions) -> Result<PopulationAcquisition> {
+        Ok(PopulationAcquisition::single(self.acquire(connection, options).await?))
     }
 
     /// The plan of `sql`. A plan carries its facts (`Plan::facts`, each step's `PlanNode::facts`): the inputs every

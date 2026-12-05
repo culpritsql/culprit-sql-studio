@@ -10,8 +10,8 @@ use std::{
 };
 
 use culprit_core::{
-    Check, CollectorNote, ErrorCode, PopulationSnapshots, Provider, Report, Result, RuntimePopulationCatalog,
-    SnapshotDraft as Snapshot, SnapshotOptIn, SnapshotOptions,
+    Check, CollectorNote, ErrorCode, PopulationAcquisition, PopulationSnapshots, Provider, Report, Result,
+    RuntimePopulationCatalog, SnapshotDraft as Snapshot, SnapshotOptIn, SnapshotOptions,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -72,22 +72,15 @@ impl<'a> Scan<'a> {
     pub async fn collect_inputs(
         self,
         provider: &dyn Provider,
-        snapshots: PopulationSnapshots,
+        acquisition: PopulationAcquisition,
         name: &str,
         options: &SnapshotOptions,
         log: Option<QueryLog<'_>>,
         authorize: &(dyn Fn() -> Result<()> + Sync),
     ) -> Result<CollectedPopulationScan> {
-        snapshots.validate(options)?;
+        let snapshots = acquisition.compose(self.engine, self.roster, options)?;
         let PopulationSnapshots { mut requested, populations, catalog } = snapshots;
-        for snapshot in std::iter::once(&requested).chain(&populations) {
-            culprit_core::ResolvedServer::open(&snapshot.server, self.engine)?;
-        }
         let snapshot = &mut requested;
-        // What was asked for, recorded once for every provider: the saved report is found by its window.
-        if snapshot.options.is_none() {
-            snapshot.options = Some(options.clone());
-        }
         record_unreported_optional_sources_in(snapshot, options, self.engine);
         // An application log has no native execution-group identity. It can supply the default view, while an
         // explicit native selection must retain its own unavailable evidence instead of borrowing log timings.

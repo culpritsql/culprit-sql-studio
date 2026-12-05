@@ -110,7 +110,7 @@ mod workload;
 use async_trait::async_trait;
 use culprit_core::{
     ConnectionSpec, Environment, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SessionAction,
-    SessionActionOutcome, SessionActionTarget, SnapshotDraft as Snapshot, SnapshotOptions,
+    SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions,
 };
 
 pub use ado::parse_ado;
@@ -270,16 +270,17 @@ impl Provider for MssqlProvider {
         Ok(probe::server_info(&probe, have, missing, self.pool.engine()))
     }
 
-    async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
-        collect::snapshot(self, connection, options).await
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+        let snapshot = collect::snapshot(self, connection, options).await?;
+        SnapshotAcquisition::from_snapshot(snapshot)
     }
 
-    async fn snapshot_populations(
+    async fn acquire_populations(
         &self,
         connection: &str,
         options: &SnapshotOptions,
-    ) -> Result<culprit_core::PopulationSnapshots> {
-        collect::snapshot_populations(self, connection, options).await
+    ) -> Result<culprit_core::PopulationAcquisition> {
+        collect::snapshot_populations(self, connection, options).await?.try_into()
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
