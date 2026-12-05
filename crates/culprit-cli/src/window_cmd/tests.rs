@@ -101,6 +101,67 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
 }
 
 #[test]
+fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
+    use culprit_core::evidence::test_support::{JobsCase, jobs_evidence};
+    use culprit_core::{telemetry::*, *};
+
+    let (source, records) = jobs_evidence(JobsCase::Failed);
+    let observed = source.observation.snapshot().unwrap();
+    let rows = records
+        .into_iter()
+        .map(|record| {
+            let TelemetryRecord::Operational(row) = record else { panic!("Timescale Jobs") };
+            row
+        })
+        .collect();
+    let read = facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[read.engine()]).unwrap();
+    let owner = roster.require(&read.engine()).unwrap();
+    let jobs = analysis::jobs::explain(&read, EngineAccess::admitted(owner), &roster).unwrap();
+    let section = analysis::jobs::retained_section(owner, &jobs).unwrap();
+    let incidents = crate::incident_cmd::tests::incident_report();
+    let report = WarehouseWindowReport {
+        request: WarehouseWindowQuery {
+            resource: PublishedResourceSelector {
+                namespace_id: telemetry::digest(b"namespace"),
+                database: incidents.database.clone(),
+            },
+            window: PublishedResourceWindow { from: incidents.from.clone(), until: incidents.until.clone() },
+            as_of: incidents.recorded_before.clone(),
+            view: WarehouseWindowView::CompatibleWorkload,
+            page_rows: 1,
+            after: None,
+        },
+        archive_work: incidents.archive_work.clone(),
+        discovery_complete: true,
+        incident_limitations: vec![],
+        originals: vec![],
+        workload: WindowWorkload::NotRequested,
+        next: None,
+        published: vec![],
+        gaps: vec![],
+        qualifications: vec![],
+        telemetry: Some(WindowTelemetry {
+            jobs: vec![WindowJobsPoint {
+                original: incidents.incidents[0].revision_reference.clone(),
+                native_clock: window_native_clock(&source),
+                read_complete: true,
+                section: culprit_model::presentation::section::public_jobs(&section),
+            }],
+            ..Default::default()
+        }),
+        incidents,
+    };
+    let text = observations::window(&report).unwrap();
+    assert!(text.contains(&t!("view.jobs.title")));
+    assert!(text.contains(&canonical_time(&observed.observed_from).unwrap()));
+    assert!(text.contains(&canonical_time(&observed.observed_until).unwrap()));
+    assert!(text.contains("53200"));
+    assert!(!text.contains("current_configuration_check"));
+    assert!(!text.contains("private-jobs-host.invalid"));
+}
+
+#[test]
 fn artifact_details_require_explicit_whole_recovery_opt_in_and_no_native_route_or_manual_range() {
     let parse = |extra: &[&str]| {
         let mut args = vec![

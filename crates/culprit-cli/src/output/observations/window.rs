@@ -70,6 +70,14 @@ pub(crate) fn window(report: &WarehouseWindowReport) -> Result<String> {
             }
         }
     }
+    if let Some(telemetry) = &report.telemetry {
+        for point in &telemetry.jobs {
+            if let culprit_core::WindowNativeClock::Observation { from, until } = &point.native_clock {
+                paragraphs.push(t!("window.cli.native_section", from = text(from), until = text(until)));
+            }
+            paragraphs.push(culprit_model::presentation::section::Section::Jobs(&point.section).text());
+        }
+    }
     for (index, choice) in culprit_workspace::evidence::window_artifact_choices(report).iter().enumerate() {
         paragraphs.push(t!(
             "artifact.cli.choice",

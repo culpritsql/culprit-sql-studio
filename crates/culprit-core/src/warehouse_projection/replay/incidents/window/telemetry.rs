@@ -225,14 +225,13 @@ pub(in crate::warehouse_projection::replay) fn project(
                     }
                 }
                 SnapshotDataset::Jobs => {
-                    if let Ok(analysis) = crate::retained_synthesis::collected_resources::jobs_in(capture, roster) {
-                        telemetry.jobs.push(WindowJobsPoint {
-                            original: super::reference(capture)?,
-                            native_clock: native_clock.clone(),
-                            read_complete: capture.is_read_complete(),
-                            report: analysis.report,
-                        });
-                    }
+                    let analysis = crate::retained_synthesis::collected_resources::jobs_in(capture, roster)?;
+                    telemetry.jobs.push(WindowJobsPoint {
+                        original: super::reference(capture)?,
+                        native_clock: native_clock.clone(),
+                        read_complete: capture.is_read_complete(),
+                        section: culprit_model::presentation::section::public_jobs(&analysis.section),
+                    });
                 }
                 dataset => {
                     if let Some(read) = projection.operational_read(dataset) {

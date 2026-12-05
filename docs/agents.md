@@ -111,6 +111,16 @@ clocks independently of local verification bytes. Details return at most five en
 counts; this does not truncate or relabel the original captured population. Compilation and completed-spill facts
 retain their historical native lifetimes, not current compiler ownership or a statement's elapsed-time cause.
 
+Jobs use the same public section for archived originals, selected warehouse windows and `waits`. For
+`analyze_capture`, `jobs.coverage` describes the source and `jobs.entries` contains bounded rows with an opaque
+original reference. In `waits`, the section is `job_section`; in a selected window it is
+`telemetry.jobs[].section`. Each Jobs row has an `entry` with `title` and `explanation` as localized text and
+`investigation` and `verification` as ordered arrays of localized text. `metrics` contains fields approved for
+the row's native source. A completed empty read has a measured count of zero; an unavailable read carries its
+source reason and an unknown count. The section provenance records the original Jobs read time. An occurrence
+time is available only for rows that the source placed in UTC. For `analyze_capture`, the saved route and current
+grant are checked both before opening the original and before returning it.
+
 `indexed_views` reads the same original Indexes catalog as table-index analysis. It keeps view indexes separate,
 including their native usage and partition configuration. Missing usage is not measured zero; retained totals alone
 do not justify dropping an index. Current scan metadata and earlier authenticated captures remain independent.
