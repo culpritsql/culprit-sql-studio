@@ -63,7 +63,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts
     LocalizedText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
     SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState
-    FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting SequenceCapacity
+    FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting SequenceCapacity CleanupHorizon
     OperationalCounter OperationalCounterKind ConnectionOutcomeRate CompilationMemory
     ResourceLimitBasis ResourceMetricSample ResourceStatistic ResourceUnit
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
@@ -177,7 +177,7 @@ def binding_owners():
             MaintenanceCommand
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
-            CleanupHorizon FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
+            FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
             PostgresLogDeadlockResource PostgresLogFailureObservation PostgresLogFailuresSnapshot

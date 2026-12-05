@@ -623,3 +623,49 @@ fn a_partial_recovery_horizon_remains_observed_context_without_exclusive_cleanup
     assert!(findings[0].fix.as_ref().unwrap().sql.is_none());
     assert!(findings[0].queries.is_empty());
 }
+
+#[test]
+fn registered_cleanup_uses_the_same_qualified_horizon_on_scan_and_replay() {
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+    use crate::telemetry::CleanupHorizon;
+
+    let mut snapshot = with_signals(crate::engine_ids::POSTGRES, vec![]);
+    crate::analysis::retention_fixture::install(
+        &mut snapshot,
+        OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("42", 7200.0) },
+    );
+    let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+    retention.sources[0].state = crate::SourceState::Partial;
+
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let contributions = culprit_check_kit::Contributions::default();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let replay = |snapshot| {
+        culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &contributions },
+            |input| pipeline.build(input),
+        )
+        .unwrap()
+    };
+    let live = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &contributions).unwrap();
+    let retained = replay(snapshot.clone());
+    let cleanup = |findings: &[Finding]| {
+        findings
+            .iter()
+            .filter(|finding| finding.facts.refine_role == Some(culprit_model::finding::FindingRole::HeldCleanup))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let live = cleanup(&live.findings);
+    let retained = cleanup(&retained.findings);
+    assert_eq!(live.len(), 1);
+    assert_eq!(serde_json::to_value(&retained).unwrap(), serde_json::to_value(&live).unwrap());
+    assert_eq!(live[0].facts.cleanup_horizon, Some(CleanupHorizon::Data));
+    assert_eq!(live[0].facts.cleanup_visibility_complete, Some(false));
+    assert!(live[0].fix.as_ref().unwrap().sql.is_none());
+
+    snapshot.pressure.as_mut().unwrap().native.retention = None;
+    assert!(cleanup(&replay(snapshot).findings).is_empty());
+}

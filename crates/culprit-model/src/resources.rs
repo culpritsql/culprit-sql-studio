@@ -1126,3 +1126,20 @@ impl SequenceCapacity {
         Some((remaining / step.unsigned_abs(), max.abs_diff(min) / step.unsigned_abs()))
     }
 }
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum CleanupHorizon {
+    Data,
+    /// Non-shared catalogs of the selected database.
+    Catalog,
+    /// Catalogs shared across databases; database-filtered session views cannot establish this boundary.
+    SharedCatalog,
+}
+
+/// Transaction distance warranting investigation of an observed cleanup retainer.
+pub const CLEANUP_SLOT_ATTENTION_XIDS: u64 = 1_000_000;
+/// Age warranting investigation of an observed cleanup retainer.
+pub const CLEANUP_ATTENTION_AGE_SECONDS: u64 = 30 * 60;

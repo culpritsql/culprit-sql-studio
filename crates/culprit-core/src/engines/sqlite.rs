@@ -72,6 +72,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources
 >(&culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES);
 
 impl NativeEngineSpec for Sqlite {
+    fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
+        Some(culprit_sqlite_knowledge::checks::CLEANUP_CHECK_WORDS)
+    }
+
     fn bind_scan_checks<'a>(
         &self,
         snapshot: &'a crate::SnapshotDraft,

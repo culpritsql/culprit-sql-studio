@@ -4,6 +4,17 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    fn cleanup_check_evidence(
+        &self,
+        _: crate::ResolvedSnapshot<'_>,
+    ) -> crate::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
+        Ok(Vec::new())
+    }
+
+    fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
+        None
+    }
+
     /// Optional native actions for the replication populations this owner can report.
     fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
         Default::default()
