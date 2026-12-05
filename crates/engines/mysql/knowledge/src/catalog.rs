@@ -7,7 +7,9 @@ use ts_rs::TS;
 use crate::{label, reads::Flavor};
 
 mod index_pages;
+mod innodb_dictionary;
 pub use index_pages::IndexPages;
+pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf, innodb_schema_path};
 
 /// Resolve one configured database to its catalog spelling under the server's identifier rules.
 /// The scalar result refuses an ambiguous lookup before exact native joins use the selected identity.
@@ -20,26 +22,25 @@ pub const RESOLVE_SCHEMA: &str = "SELECT s.SCHEMA_NAME FROM information_schema.S
 pub const TABLE_ENGINES: &str = "SELECT TABLE_NAME AS name, ENGINE AS engine
     FROM information_schema.TABLES WHERE TABLE_SCHEMA = CAST(? AS BINARY) AND TABLE_TYPE = 'BASE TABLE'";
 
-/// Persistent stats store decoded names (InnoDB's dict_fs2utf8), including the exact partition separators.
-/// Use the server's own case conversion on dictionary components. Keep the logical leaf alongside its stats key.
-pub fn innodb_statistics_keys(flavor: Flavor, version: &str) -> String {
-    let mysql_dictionary = flavor == Flavor::Mysql && culprit_model::version_at_least(version, [8, 0, 0]);
-    let (partition_marker, subpartition_marker, partition, subpartition) = if mysql_dictionary {
-        ("'#p#'", "'#sp#'", "LOWER(p.PARTITION_NAME)", "LOWER(p.SUBPARTITION_NAME)")
+/// The SQL catalog supplies the expected leaves and the server's case rules for schema/table names.
+pub const INNODB_LEAVES: &str = "SELECT p.TABLE_NAME AS name, p.PARTITION_NAME AS part, p.SUBPARTITION_NAME AS subpart,
+            CASE WHEN @@lower_case_table_names = 0 THEN p.TABLE_SCHEMA ELSE LOWER(p.TABLE_SCHEMA) END AS stats_schema,
+            CASE WHEN @@lower_case_table_names = 0 THEN p.TABLE_NAME ELSE LOWER(p.TABLE_NAME) END AS native_table
+       FROM information_schema.PARTITIONS p JOIN information_schema.TABLES t
+         ON t.TABLE_SCHEMA = CAST(p.TABLE_SCHEMA AS BINARY) AND t.TABLE_NAME = CAST(p.TABLE_NAME AS BINARY)
+      WHERE p.TABLE_SCHEMA = CAST(? AS BINARY) AND t.ENGINE = 'InnoDB'";
+
+/// PROCESS grants access to the dictionary independently of individual table grants. Only names from
+/// the selected native schema can cross this query. The server version selects the view, not the spelling.
+pub fn innodb_dictionary_query(flavor: Flavor, version: &str) -> String {
+    let view = if flavor == Flavor::Mysql && culprit_model::version_at_least(version, [8, 0, 0]) {
+        "INNODB_TABLES"
     } else {
-        ("'#P#'", "'#SP#'", "p.PARTITION_NAME", "p.SUBPARTITION_NAME")
+        "INNODB_SYS_TABLES"
     };
     format!(
-        "SELECT p.TABLE_NAME AS name, p.PARTITION_NAME AS part, p.SUBPARTITION_NAME AS subpart,
-                CASE WHEN @@lower_case_table_names = 0 THEN p.TABLE_SCHEMA ELSE LOWER(p.TABLE_SCHEMA) END AS stats_schema,
-                CONCAT(
-                    CASE WHEN @@lower_case_table_names = 0 THEN p.TABLE_NAME ELSE LOWER(p.TABLE_NAME) END,
-                    IFNULL(CONCAT({partition_marker}, {partition}), ''),
-                    IFNULL(CONCAT({subpartition_marker}, {subpartition}), '')
-                ) AS stats_table
-           FROM information_schema.PARTITIONS p JOIN information_schema.TABLES t
-             ON t.TABLE_SCHEMA = CAST(p.TABLE_SCHEMA AS BINARY) AND t.TABLE_NAME = CAST(p.TABLE_NAME AS BINARY)
-          WHERE p.TABLE_SCHEMA = CAST(? AS BINARY) AND t.ENGINE = 'InnoDB'"
+        "SELECT NAME AS dictionary_name FROM information_schema.{view}
+          WHERE LOCATE('/', NAME) > 0 AND SUBSTRING_INDEX(NAME, '/', 1) = CAST(? AS BINARY)"
     )
 }
 

@@ -72,17 +72,19 @@ fn portable_input_cannot_smuggle_another_engines_native_observation() {
 fn an_attached_plan_is_opened_under_its_own_admitted_owner() {
     let mut draft: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
+    let portable = crate::plan::plan_fixture(engine_ids::MSSQL);
+    let root_id = portable.root.id;
     let plan = crate::Plan::from_parts(
-        crate::plan::plan_fixture(engine_ids::MSSQL),
+        portable,
         Some(crate::AnyNativePlan::Mssql(Box::new(crate::MssqlPlanFacts {
             page_server_io: std::collections::BTreeMap::from([(
-                1,
+                root_id,
                 crate::PlanPageServerIo {
                     threads_observed: 1,
                     reads: Some("1".into()),
-                    read_aheads: None,
-                    lob_reads: None,
-                    lob_read_aheads: None,
+                    read_aheads: Some("0".into()),
+                    lob_reads: Some("0".into()),
+                    lob_read_aheads: Some("0".into()),
                     issues: vec![],
                 },
             )]),

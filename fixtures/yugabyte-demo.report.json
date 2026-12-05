@@ -525,7 +525,6 @@
       "facts": {
         "bloat": null,
         "explains_elapsed_time": "direct",
-        "fix_kind": "create-index",
         "focuses_plan_view": true,
         "histogram_columns": [],
         "index_advice": "add",

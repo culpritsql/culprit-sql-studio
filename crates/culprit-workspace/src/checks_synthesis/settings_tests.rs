@@ -471,7 +471,11 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
             assert_eq!(findings.len(), 1);
             findings[0].clone()
         };
-        assert_eq!(query_store(&report), query_store(&live));
+        let retained_finding = query_store(&report);
+        assert!(retained_finding.fix.as_ref().unwrap().sql.is_none());
+        let mut live_finding = query_store(&live);
+        assert!(live_finding.fix.as_mut().unwrap().sql.take().is_some());
+        assert_eq!(retained_finding, live_finding);
         assert_eq!(report.provenance.as_ref().unwrap().origin, culprit_core::AnalysisOrigin::RetainedInput);
         let compatibility_summary = |report: &culprit_core::Report| {
             report
