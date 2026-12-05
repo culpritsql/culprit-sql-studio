@@ -1,9 +1,7 @@
 //! An explicit statement policy explains repeated compilation; it does not establish harmful reuse or pressure.
 use crate::telemetry::{DefinitionPayload, MssqlQueryCompilation, StatementOrigin};
 
-const MIN_RECORDED_COMPILATIONS: u64 = 2;
-const MIN_AVERAGE_COMPILE_MICROSECONDS: f64 = 500_000.0;
-const MIN_TOTAL_COMPILE_MILLISECONDS: f64 = 5_000.0;
+pub(super) use culprit_mssql::pressure_checks::compilation_policy::has_material_compile_cost;
 
 #[derive(Clone, Copy)]
 pub(crate) struct RepeatedRecompile<'a> {
@@ -29,13 +27,6 @@ pub(super) fn with_statement<'a>(
     let total_milliseconds = native.average_duration_us / 1_000.0 * count as f64;
     has_material_compile_cost(count, native.average_duration_us, total_milliseconds)
         .then_some(RepeatedRecompile { total_milliseconds, statement })
-}
-
-pub(super) fn has_material_compile_cost(count: u64, average_microseconds: f64, total_milliseconds: f64) -> bool {
-    count >= MIN_RECORDED_COMPILATIONS
-        && average_microseconds >= MIN_AVERAGE_COMPILE_MICROSECONDS
-        && total_milliseconds.is_finite()
-        && total_milliseconds >= MIN_TOTAL_COMPILE_MILLISECONDS
 }
 
 pub(super) fn recompile_statement<'a>(

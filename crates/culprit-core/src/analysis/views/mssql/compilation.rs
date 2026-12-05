@@ -122,31 +122,22 @@ pub(crate) fn limitations(
     explicit_policy: bool,
     statement_unavailable: bool,
 ) -> Vec<String> {
-    let mut limitations = vec![
-        t!("view.compilation.limit.lifetime"),
-        t!("view.compilation.limit.population"),
-        if explicit_policy { t!("view.compilation.limit.policy") } else { t!("view.compilation.limit.causes") },
-        t!("check.planning_time.caveat.compile_memory"),
-        t!("view.compilation.limit.admission"),
-        t!("view.compilation.limit.stage_timings"),
-    ];
-    if observations.iter().any(|row| {
+    coverage(observations, source, statement_unavailable).limitations(explicit_policy)
+}
+
+pub(crate) fn coverage(
+    observations: &[&crate::Observation],
+    source: Option<&SourceOutcome>,
+    statement_unavailable: bool,
+) -> culprit_mssql::pressure_checks::compilation_policy::CompilationCoverage {
+    let clock_regression = observations.iter().any(|row| {
         matches!(&row.body, crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlQueryCompilation(native))) if native.seconds_since_first_compile < 0)
-    }) {
-        limitations.push(t!("view.compilation.limit.clock"));
+    });
+    culprit_mssql::pressure_checks::compilation_policy::CompilationCoverage {
+        source: source.map(|source| source.state),
+        clock_regression,
+        statement_unavailable,
     }
-    if statement_unavailable {
-        limitations.push(t!("view.compilation.limit.statement"));
-    }
-    match source.map(|source| source.state) {
-        None => limitations.push(t!("view.compilation.limit.source_unknown")),
-        Some(SourceState::Partial) => limitations.push(t!("view.compilation.limit.source_partial")),
-        Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-            limitations.push(t!("view.compilation.limit.source_unavailable"))
-        }
-        Some(SourceState::Collected | SourceState::Empty) => {}
-    }
-    limitations
 }
 
 pub(crate) struct QueryCompilation<'a> {

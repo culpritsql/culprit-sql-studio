@@ -90,3 +90,5 @@ pub mod compilation_queue;
 
 pub mod allocation;
 pub mod storage_capacity;
+
+pub mod compilation_policy;
