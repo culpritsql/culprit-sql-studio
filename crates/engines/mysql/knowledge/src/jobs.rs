@@ -18,6 +18,9 @@ use crate::{
     reads::{AvailabilityRule, DeclaredRead, MysqlDataset, Population, Read, ReadScope, ReadWitness, Scope, Sharing},
 };
 
+mod evidence;
+pub use evidence::{MysqlEventsMetadata, MysqlEventsSnapshot, ScheduledEventRecord, capture_events};
+
 mod sql;
 pub use sql::{COLUMNS, configuration_query, events_query, layout_query};
 

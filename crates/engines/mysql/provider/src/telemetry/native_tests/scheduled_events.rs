@@ -216,7 +216,7 @@ fn snapshot(captured: &capture::Capture) -> MysqlEventsSnapshot {
         })
         .collect();
     required(
-        MysqlEventsSnapshot::from_source(captured.manifest.description.as_ref().unwrap(), observations),
+        reopen_mysql_events(captured.manifest.description.as_ref().unwrap(), observations),
         "original event replay",
     )
 }

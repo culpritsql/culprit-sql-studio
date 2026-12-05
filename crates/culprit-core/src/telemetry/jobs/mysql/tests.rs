@@ -79,7 +79,7 @@ fn original_native_owner_context_and_null_last_start_roundtrip_without_a_result_
     let read = read();
     assert!(read.is_valid_read(true));
     let source = source(&read);
-    let recovered = MysqlEventsSnapshot::from_source(&source, read.observations.clone()).unwrap();
+    let recovered = reopen_mysql_events(&source, read.observations.clone()).unwrap();
     assert_eq!(read, recovered);
     let encoded = serde_json::to_string(&recovered).unwrap();
     let decoded: MysqlEventsSnapshot = serde_json::from_str(&encoded).unwrap();

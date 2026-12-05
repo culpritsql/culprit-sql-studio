@@ -2855,7 +2855,7 @@ def verify_mysql_native_ownership(root, rust):
     declarations = re.compile(
         r"\b(?:struct|enum)\s+(?:MysqlCurrentRequestWorkObservation|MetadataLockContextDescription|"
         r"MysqlMetadataLock(?:Availability|Origin|Point|Resource|Ticket)|MysqlMetadataTransactionEvent|"
-        r"MysqlSessionContext|MysqlStatusReading|MysqlConnectionRefusalInterval)\b"
+        r"MysqlSessionContext|MysqlStatusReading|MysqlConnectionRefusalInterval|MysqlEventsMetadata|MysqlEventsSnapshot)\b"
     )
     if (core / "lib.rs").is_file():
         for path, code in rust.under(core):

@@ -210,7 +210,7 @@ pub(crate) async fn capture<R: QueryRead>(
         return Err(CollectionStop::SourceChanged.error());
     }
     events.truncate(limit);
-    let snapshot = MysqlEventsSnapshot::from_event_rows(context, metadata, coverage, events, budget)?;
+    let snapshot = bind_mysql_event_rows(context, metadata, coverage, events, budget)?;
     if serde_json::to_vec(&snapshot).map_err(|_| invalid())?.len() > budget.total_bytes as usize {
         return Err(CollectionStop::ByteLimit.error());
     }
