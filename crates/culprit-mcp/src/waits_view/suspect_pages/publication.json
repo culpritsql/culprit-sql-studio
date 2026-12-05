@@ -1,0 +1,72 @@
+{
+  "suspect_pages": {
+    "header": {
+      "id": "suspect_pages",
+      "title": {
+        "text": "Retained page-error history"
+      },
+      "provenance": {
+        "engine": "mssql",
+        "scan_id": "20261011T120001.000Z",
+        "database": null,
+        "taken_at": "2026-10-11T12:00:01Z"
+      },
+      "status": "collected",
+      "sources": [
+        {
+          "source": "suspect_pages",
+          "state": "collected"
+        }
+      ],
+      "observed_rows": 1,
+      "unavailable_reasons": [],
+      "limitations": []
+    },
+    "body": {
+      "summary": {
+        "text": "Retained page-error entries: 3. Still marked with an error: 0."
+      },
+      "values": [
+        {
+          "key": "database",
+          "label": {
+            "text": "Database selected for this read"
+          },
+          "cell": {
+            "kind": "text",
+            "text": {
+              "text": "culprit_demo"
+            }
+          }
+        },
+        {
+          "key": "retained_rows",
+          "label": {
+            "text": "All retained history entries"
+          },
+          "cell": {
+            "kind": "text",
+            "text": {
+              "text": "3"
+            }
+          }
+        },
+        {
+          "key": "active_rows",
+          "label": {
+            "text": "Entries still marked with an error"
+          },
+          "cell": {
+            "kind": "text",
+            "text": {
+              "text": "0"
+            }
+          }
+        }
+      ],
+      "entries": [],
+      "tables": [],
+      "prose": []
+    }
+  }
+}

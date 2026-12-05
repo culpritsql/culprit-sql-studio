@@ -40,3 +40,14 @@ fn health_drilldown_preserves_positive_retained_history_without_a_checksum_event
     assert_eq!(shown[SECTION_ID], value(&history));
     SuspectPageHistoryCase::Active.assert_public_section(&shown[SECTION_ID], true);
 }
+
+#[test]
+fn waits_report_public_section_matches_the_mcp_golden() {
+    let report: Report = serde_json::from_str(include_str!(
+        "../../../../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json"
+    ))
+    .unwrap();
+    let response = crate::waits_view::render_fixture_report(&report).unwrap();
+    let expected: Value = serde_json::from_str(include_str!("publication.json")).unwrap();
+    assert_eq!(serde_json::json!({ "suspect_pages": response["suspect_pages"] }), expected);
+}
