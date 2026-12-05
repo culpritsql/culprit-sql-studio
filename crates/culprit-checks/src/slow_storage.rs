@@ -58,6 +58,8 @@ impl Diagnosis for SlowStorageDiagnosis {
     }
 }
 
+culprit_check_kit::diagnose!(SlowStorageDiagnosis);
+
 /// Large average requests need their size alongside their timing. The size does not identify the issuing workload.
 const BULK_IO_BYTES: f64 = 64.0 * 1024.0;
 

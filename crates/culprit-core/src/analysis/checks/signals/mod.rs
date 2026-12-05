@@ -6,8 +6,10 @@
 pub(crate) use std::collections::BTreeMap;
 
 pub(crate) use crate::analysis::support::*;
+#[cfg(test)]
+pub(crate) use crate::{FileIo, FileKind};
 pub(crate) use crate::{
-    EngineAccess, FileIo, FileKind, Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot, TableStat,
+    EngineAccess, Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot, TableStat,
 };
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
 pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format, key, t};

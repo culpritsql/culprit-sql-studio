@@ -144,6 +144,8 @@ impl Diagnosis for LockTimeDiagnosis {
     }
 }
 
+culprit_check_kit::diagnose!(LockTimeDiagnosis);
+
 fn decision(case: LockWait<'_>, complete: bool) -> Decision<LockWait<'_>> {
     let LockWait { ref question, recorded_ms, per_execution_ms, versioning_candidate, ranking_score, .. } = case;
     let query = question.query;

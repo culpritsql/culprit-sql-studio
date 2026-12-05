@@ -77,7 +77,7 @@ fn coherent_latency(files: &[FileIo], log: bool) -> Option<(f64, Waited)> {
     let first = *selected.first()?;
     if selected.iter().any(|file| {
         accounting(file) != IoAccounting::StorageOperation
-            || !crate::analysis::evidence::same_storage_population(first, file)
+            || !culprit_check_kit::storage::same_storage_population(first, file)
             || waited_latency(file).is_none()
     }) {
         return None;
@@ -90,7 +90,7 @@ fn coherent_latency(files: &[FileIo], log: bool) -> Option<(f64, Waited)> {
     }
     if !operations.is_finite()
         || !milliseconds.is_finite()
-        || operations < crate::analysis::evidence::STORAGE_MIN_OPERATIONS
+        || operations < culprit_check_kit::storage::STORAGE_MIN_OPERATIONS
     {
         return None;
     }
@@ -187,7 +187,7 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
                     t!("view.dashboard.storage.native")
                 } else if files.iter().any(|file| {
                     waited_latency(file).is_some_and(|(_, operations, _)| {
-                        operations >= crate::analysis::evidence::STORAGE_MIN_OPERATIONS
+                        operations >= culprit_check_kit::storage::STORAGE_MIN_OPERATIONS
                     })
                 }) {
                     t!("view.dashboard.storage.mixed")

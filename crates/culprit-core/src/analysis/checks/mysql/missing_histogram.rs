@@ -81,7 +81,7 @@ fn histogram_steps(snapshot: &Snapshot, query: &QueryStat, plan: &crate::Plan) -
                 .indexes
                 .iter()
                 .filter(|index| index.table.eq_ignore_ascii_case(object))
-                .filter_map(|index| index.key_names().first().cloned())
+                .filter_map(|index| index.key_names().first().map(|name| (*name).to_owned()))
                 .filter(|column| ordering_clauses.iter().any(|text| mentions_word(text, &column.to_ascii_lowercase())))
                 .collect();
             Some(HistogramStep {

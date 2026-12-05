@@ -175,6 +175,8 @@ impl Diagnosis for HistogramDiagnosis {
     }
 }
 
+culprit_check_kit::diagnose!(HistogramDiagnosis);
+
 /// Facts projected from an admitted plan. The owner chooses candidates and combines the observed catalog evidence.
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]

@@ -173,6 +173,8 @@ impl Diagnosis for FailureDiagnosis {
     }
 }
 
+culprit_check_kit::diagnose!(FailureDiagnosis);
+
 fn metrics(runs: &FailingRuns<'_>) -> Vec<MetricEvidence> {
     let q = runs.question.query;
     let mut metrics = vec![
