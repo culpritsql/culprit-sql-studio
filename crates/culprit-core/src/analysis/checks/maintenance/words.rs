@@ -2,7 +2,7 @@
 //! locales/en.json, and moving them there must not change a word of English.
 
 use super::*;
-use crate::analysis::checks::pressure::words::{pin, said};
+use crate::analysis::checks::pressure::words::pin;
 use crate::analysis::waits::snapshot_with;
 use crate::operations::FreezeAge;
 use crate::{CleanupHolder, OpenTransaction, Setting, StatisticsInfo, TableStorage};
@@ -242,7 +242,7 @@ fn stale_stats_words() {
         if !auto {
             set(&mut s, "is_auto_update_stats_on", "0");
         }
-        said(&StaleStatsCheck, &s)
+        said_slot("stale-stats", &s)
     };
     let products = |name: &str, at: Option<&str>, mods: f64| stat("products", name, at, 20_000.0, mods);
     let mut pg = snapshot_with(crate::engine_ids::POSTGRES);
@@ -289,7 +289,7 @@ fn stale_stats_words() {
                     vec![stat("ticket_events", "st_events", Some("2026-10-01T00:00:00Z"), 800_000.0, 300_000.0)],
                 ),
             ),
-            ("postgres", said(&StaleStatsCheck, &pg)),
+            ("postgres", said_slot("stale-stats", &pg)),
         ],
         STALE_STATS,
     );

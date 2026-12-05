@@ -214,7 +214,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(overlap),
         Box::new(over_indexed),
         Box::new(index_health::bind(source, scan.base())?),
-        Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans, inputs.base())),
+        Box::new(maintenance::stale_stats::bind(source, inputs.base())),
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
         Box::new(checks::queries::temp_spill::bind(source, scan)),
     ];

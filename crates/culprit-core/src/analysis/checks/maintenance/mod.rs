@@ -2,12 +2,11 @@
 //! What they share (autovacuum's thresholds for a table) is here; each check is a file of its own.
 
 pub(crate) use crate::analysis::support::*;
-pub(crate) use crate::{Check, Finding, SnapshotDraft as Snapshot};
+pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
 pub(crate) use culprit_check_kit::maintenance::cleanup_holders_phrase;
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
 pub(crate) use culprit_model::{Capability, Fix, Severity, Unit, format, t};
 
-pub(crate) mod kit;
 pub(crate) mod stale_stats;
 #[cfg(test)]
 mod words;
@@ -22,7 +21,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     use super::BuiltinCheck::{Kit, Legacy};
     [
         Kit(&crate::engines::COLUMNAR_HEALTH_CHECK),
-        Legacy(&StaleStatsCheck),
+        Kit(&StaleStatsCheck),
         Kit(&HeapTableCheck),
         Legacy(&DeadRowsCheck),
         Kit(&XidAgeCheck),

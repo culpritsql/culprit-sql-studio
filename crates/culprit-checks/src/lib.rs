@@ -6,6 +6,7 @@ mod plugin_scan;
 pub mod posture;
 pub mod query_family;
 pub mod repeated_request;
+pub mod stale_statistics;
 pub mod temporary_work;
 pub mod temporary_work_evidence;
 pub mod waits;
