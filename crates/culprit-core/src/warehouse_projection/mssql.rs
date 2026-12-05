@@ -2,32 +2,10 @@ use crate::{
     WindowSchemaCatalog,
     facts::{EngineFact, MssqlFact},
     telemetry::{
-        CatalogExpression, DefinitionPayload, MssqlDataset, MssqlIndexParentKind, MssqlIndexPresentation,
-        ObjectDefinitionFact, SnapshotDataset, TelemetryRecord,
+        CatalogExpression, DefinitionPayload, MssqlIndexParentKind, MssqlIndexPresentation, ObjectDefinitionFact,
+        SnapshotDataset, TelemetryRecord,
     },
 };
-use culprit_protocol::OperationalWindowRead;
-
-impl MssqlDataset {
-    fn warehouse_dataset(self) -> Option<culprit_mssql::warehouse_replay::Dataset> {
-        use culprit_mssql::warehouse_replay::Dataset;
-        match self {
-            Self::CurrentRequestMemory => Some(Dataset::RequestMemory),
-            Self::CachedRuntime => Some(Dataset::CachedRuntime),
-            Self::CachedDefinitions => Some(Dataset::CachedDefinitions),
-            _ => None,
-        }
-    }
-
-    pub(super) fn warehouse_operational_read(self) -> Option<OperationalWindowRead> {
-        self.warehouse_dataset()?.operational_read()
-    }
-
-    pub(super) fn warehouse_spill_definitions(self) -> bool {
-        self.warehouse_dataset().is_some_and(culprit_mssql::warehouse_replay::Dataset::supplies_spill_definitions)
-    }
-}
-
 impl TelemetryRecord {
     pub(in crate::warehouse_projection) fn append_warehouse_schema(
         &self,

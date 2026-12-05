@@ -1,13 +1,5 @@
 use super::*;
-source_questions!(MssqlQuestion,
-    CompilationHistory => (0, Logical, Some(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)), None, false, None),
-    HyperscaleLogComponents => (1, Logical, Some(SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents)), None, false, None),
-    TemporarySpaceContributors => (2, Local, Some(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)), None, true, Some(|| crate::t!("view.tempdb_question.question"))),
-    WorkerStarvation => (5, LocalOrShared, Some(SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation)), Some(crate::source_id::WORKER_QUEUE), true, Some(|| crate::t!("view.worker_starvation.question"))),
-    RelationalInputContext => (6, Local, Some(SnapshotDataset::RetainedPlans), None, false, Some(|| crate::t!("view.relational_input_question.question"))),
-    CurrentExecutionProfile => (7, Local, Some(SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile)), None, true, Some(|| crate::t!("view.execution_profile.question"))),
-    OutputGrantRetention => (8, Local, Some(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)), None, true, None),
-);
+pub use culprit_mssql::source_read::MssqlQuestion;
 
 mod execution_profile;
 mod output_grant;
@@ -55,18 +47,6 @@ pub(in crate::telemetry::source_read) fn cleanup_attention(row: &TelemetryRecord
         return false;
     };
     horizon.oldest_confirmed.as_deref().is_some_and(MssqlCleanupTransaction::needs_cleanup_investigation)
-}
-
-impl MssqlQuestion {
-    pub(super) fn requires_native_row(self) -> bool {
-        match self {
-            Self::CurrentExecutionProfile | Self::OutputGrantRetention | Self::WorkerStarvation => true,
-            Self::CompilationHistory
-            | Self::HyperscaleLogComponents
-            | Self::TemporarySpaceContributors
-            | Self::RelationalInputContext => false,
-        }
-    }
 }
 
 mod answers;

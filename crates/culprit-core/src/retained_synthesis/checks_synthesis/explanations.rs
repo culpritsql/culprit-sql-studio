@@ -464,7 +464,7 @@ fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjecti
             SnapshotDataset::Operational => {
                 declared_meaning(source)?.is_none_or(|meaning| meaning.accepts_original(source, record))
             }
-            SnapshotDataset::Mssql(dataset) => dataset.accepts_retained_observation(fact),
+            dataset @ SnapshotDataset::Mssql(_) => dataset.accepts_retained_observation(fact),
             _ => true,
         };
         if !valid {
@@ -484,7 +484,7 @@ fn original_observation_impl(
     }
     let Some(header) = original.source().observation.snapshot() else { return Ok(Explanation::default()) };
     match header.dataset {
-        SnapshotDataset::Mssql(dataset) => dataset.explain_retained_observation(original, position, engine),
+        dataset @ SnapshotDataset::Mssql(_) => dataset.explain_retained_observation(original, position, engine),
         SnapshotDataset::Cleanup => match original
             .records()
             .get(position)

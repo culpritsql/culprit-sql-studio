@@ -128,7 +128,7 @@ impl DiagnosticEpisode {
         }
         let originals = SourceReadOriginals { intent, original_source, original, source, capture, rows };
         match focus.question {
-            SourceReadQuestion::Mssql(question) => question.complete(self, focus, &originals),
+            SourceReadQuestion::Mssql(question) => self.complete_mssql_question(question, focus, &originals),
             SourceReadQuestion::Mysql(question) => question.complete(self, &originals),
             SourceReadQuestion::Postgres(question) => question.complete(self, &originals),
             SourceReadQuestion::ReadableSecondaryRecovery => {

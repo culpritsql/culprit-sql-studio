@@ -1,5 +1,4 @@
 use super::super::*;
-use super::*;
 
 fn point() -> ConfiguredLogRateLimits {
     ConfiguredLogRateLimits {

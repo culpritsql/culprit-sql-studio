@@ -101,7 +101,7 @@ pub mod source_id {
     pub const CLEANUP_SLOTS: &str = "cleanup slots";
     pub const CLEANUP_PREPARED: &str = "cleanup prepared";
     pub const PENDING_GRANTS: &str = "memory grants";
-    pub const WORKER_QUEUE: &str = "worker queue";
+    pub const WORKER_QUEUE: &str = culprit_mssql::source_read::WORKER_QUEUE_SOURCE;
     pub const COMPILATION_QUEUE: &str = "compilation queue";
     pub const COMPILATION_GATEWAYS: &str = "compilation gateways";
     pub const VERSION_STORE: &str = "version store";

@@ -22,15 +22,15 @@ impl MssqlAnswer {
     }
 }
 
-impl MssqlQuestion {
-    pub(in crate::telemetry::source_read) fn complete(
-        self,
-        episode: &DiagnosticEpisode,
+impl DiagnosticEpisode {
+    pub(in crate::telemetry::source_read) fn complete_mssql_question(
+        &self,
+        question: MssqlQuestion,
         focus: &SourceReadFocus,
         originals: &SourceReadOriginals<'_>,
     ) -> Result<DiagnosticEpisode> {
-        match self {
-            Self::TemporarySpaceContributors => episode.complete_temporary_resource_read(
+        match question {
+            MssqlQuestion::TemporarySpaceContributors => self.complete_temporary_resource_read(
                 originals.intent,
                 originals.original_source,
                 originals.original,
@@ -38,13 +38,13 @@ impl MssqlQuestion {
                 originals.capture,
                 originals.rows,
             ),
-            Self::CompilationHistory
+            MssqlQuestion::CompilationHistory
                 if matches!(
                     focus.prerequisite,
                     SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { .. })
                 ) =>
             {
-                episode.complete_query_compilation_read(
+                self.complete_query_compilation_read(
                     originals.intent,
                     originals.original_source,
                     originals.original,
@@ -53,7 +53,7 @@ impl MssqlQuestion {
                     originals.rows,
                 )
             }
-            Self::WorkerStarvation => episode.complete_worker_starvation_read(
+            MssqlQuestion::WorkerStarvation => self.complete_worker_starvation_read(
                 originals.intent,
                 originals.original_source,
                 originals.original,
@@ -61,7 +61,7 @@ impl MssqlQuestion {
                 originals.capture,
                 originals.rows,
             ),
-            Self::RelationalInputContext => episode.complete_relational_input_read(
+            MssqlQuestion::RelationalInputContext => self.complete_relational_input_read(
                 originals.intent,
                 originals.original_source,
                 originals.original,
@@ -69,7 +69,7 @@ impl MssqlQuestion {
                 originals.capture,
                 originals.rows,
             ),
-            Self::CurrentExecutionProfile => episode.complete_current_execution_profile_read(
+            MssqlQuestion::CurrentExecutionProfile => self.complete_current_execution_profile_read(
                 originals.intent,
                 originals.original_source,
                 originals.original,
@@ -77,7 +77,7 @@ impl MssqlQuestion {
                 originals.capture,
                 originals.rows,
             ),
-            Self::OutputGrantRetention => episode.complete_output_grant_read(
+            MssqlQuestion::OutputGrantRetention => self.complete_output_grant_read(
                 originals.intent,
                 originals.original_source,
                 originals.original,
@@ -85,10 +85,12 @@ impl MssqlQuestion {
                 originals.capture,
                 originals.rows,
             ),
-            Self::CompilationHistory | Self::HyperscaleLogComponents if originals.rows.is_empty() => {
-                episode.complete_source_read(originals.intent, originals.source, originals.capture)
+            MssqlQuestion::CompilationHistory | MssqlQuestion::HyperscaleLogComponents if originals.rows.is_empty() => {
+                self.complete_source_read(originals.intent, originals.source, originals.capture)
             }
-            Self::CompilationHistory | Self::HyperscaleLogComponents => Err(crate::locate_error!(invalid())),
+            MssqlQuestion::CompilationHistory | MssqlQuestion::HyperscaleLogComponents => {
+                Err(crate::locate_error!(invalid()))
+            }
         }
     }
 }
@@ -96,11 +98,5 @@ impl MssqlQuestion {
 impl MssqlAnswer {
     pub(crate) fn history_next_step(&self) -> Option<String> {
         matches!(self, Self::TemporaryResources(_)).then(culprit_mssql::incident_history::temporary_resource_followup)
-    }
-}
-
-impl MssqlQuestion {
-    pub(crate) fn history_reuse(self) -> Option<(String, [String; 2])> {
-        (self == Self::CurrentExecutionProfile).then(culprit_mssql::incident_history::reused_execution_profile)
     }
 }

@@ -518,21 +518,23 @@ impl DiagnosticEpisode {
     }
 }
 
-impl MssqlDataset {
+impl SnapshotDataset {
     pub(super) fn explain_retained_observation(
         self,
         original: &dyn OriginalProjection<NativeProjection>,
         position: usize,
         access: RetainedAccess<'_>,
     ) -> Result<Explanation> {
-        match dataset_observer(self) {
+        let Self::Mssql(dataset) = self else { return Ok(Explanation::default()) };
+        match dataset_observer(dataset) {
             Some(observer) => (observer.explain)(original, position, access),
             None => Ok(Explanation::default()),
         }
     }
 
     pub(super) fn accepts_retained_observation(self, fact: Option<&EngineFact>) -> bool {
-        dataset_observer(self)
+        let Self::Mssql(dataset) = self else { return true };
+        dataset_observer(dataset)
             .is_none_or(|observer| matches!(fact, Some(EngineFact::Mssql(fact)) if (observer.accepts)(fact)))
     }
 }
@@ -618,10 +620,10 @@ mod dataset_tests {
         let memory = memory[0].operational().unwrap().body.engine_fact();
         let task_dataset = MssqlDataset::TaskSpace;
         let memory_dataset = MssqlDataset::MemoryFailures;
-        assert!(task_dataset.accepts_retained_observation(task));
-        assert!(memory_dataset.accepts_retained_observation(memory));
-        assert!(!task_dataset.accepts_retained_observation(memory));
-        assert!(!memory_dataset.accepts_retained_observation(task));
-        assert!(!task_dataset.accepts_retained_observation(None));
+        assert!(SnapshotDataset::Mssql(task_dataset).accepts_retained_observation(task));
+        assert!(SnapshotDataset::Mssql(memory_dataset).accepts_retained_observation(memory));
+        assert!(!SnapshotDataset::Mssql(task_dataset).accepts_retained_observation(memory));
+        assert!(!SnapshotDataset::Mssql(memory_dataset).accepts_retained_observation(task));
+        assert!(!SnapshotDataset::Mssql(task_dataset).accepts_retained_observation(None));
     }
 }

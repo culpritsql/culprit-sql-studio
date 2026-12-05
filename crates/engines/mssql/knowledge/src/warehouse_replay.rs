@@ -1,22 +1,16 @@
 //! Native datasets and evidence eligibility for warehouse replay.
 use culprit_protocol::OperationalWindowRead;
 
-pub enum Dataset {
-    RequestMemory,
-    CachedRuntime,
-    CachedDefinitions,
-}
-
-impl Dataset {
-    pub fn operational_read(self) -> Option<OperationalWindowRead> {
+impl crate::dataset::MssqlDataset {
+    pub fn warehouse_operational_read(self) -> Option<OperationalWindowRead> {
         match self {
-            Self::RequestMemory => Some(OperationalWindowRead::RequestGrants),
+            Self::CurrentRequestMemory => Some(OperationalWindowRead::RequestGrants),
             Self::CachedRuntime => Some(OperationalWindowRead::CompletedSpills),
-            Self::CachedDefinitions => None,
+            _ => None,
         }
     }
 
-    pub fn supplies_spill_definitions(self) -> bool {
+    pub fn warehouse_spill_definitions(self) -> bool {
         matches!(self, Self::CachedDefinitions)
     }
 }

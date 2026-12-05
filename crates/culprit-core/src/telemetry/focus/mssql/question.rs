@@ -123,26 +123,27 @@ impl MssqlDiagnosticFocus {
         references
     }
 }
-impl MssqlDataset {
-    pub(in crate::telemetry::focus) fn diagnostic_focus(
-        self,
+impl MssqlDiagnosticFocus {
+    pub(in crate::telemetry::focus) fn from_dataset(
+        dataset: MssqlDataset,
         focus: &SnapshotSelectionFocus,
         partitioned: bool,
     ) -> Option<DiagnosticFocus> {
-        Some(DiagnosticFocus::Mssql(match (self, focus) {
-            (Self::PageWaitTargets, SnapshotSelectionFocus::Wait(focus)) => {
+        Some(DiagnosticFocus::Mssql(match (dataset, focus) {
+            (MssqlDataset::PageWaitTargets, SnapshotSelectionFocus::Wait(focus)) => {
                 MssqlDiagnosticFocus::PageWait { focus: focus.clone() }
             }
-            (Self::CurrentRequestMemory, SnapshotSelectionFocus::Request(focus)) if !partitioned => {
+            (MssqlDataset::CurrentRequestMemory, SnapshotSelectionFocus::Request(focus)) if !partitioned => {
                 MssqlDiagnosticFocus::RequestMemory { focus: focus.clone() }
             }
-            (Self::CompilerAdmission, SnapshotSelectionFocus::Request(focus)) => {
+            (MssqlDataset::CompilerAdmission, SnapshotSelectionFocus::Request(focus)) => {
                 MssqlDiagnosticFocus::CompilationAdmission { focus: focus.clone() }
             }
             _ => return None,
         }))
     }
 }
+
 impl DiagnosticFocus {
     pub fn page_wait(&self) -> Option<&ActivityWaitFocus> {
         match self {

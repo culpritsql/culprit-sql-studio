@@ -112,14 +112,6 @@ pub use triggers::*;
 pub use tuning::*;
 pub use worker_starvation::*;
 
-pub(in crate::telemetry) fn supports_process_cpu_subject(subject: &CollectionSubject) -> bool {
-    matches!(
-        subject,
-        CollectionSubject::Shared { resource }
-            if resource.engine == crate::engine_ids::MSSQL && resource.kind == SharedResourceKind::Instance
-    )
-}
-
 pub(in crate::telemetry) fn is_valid_source_snapshot_selection(
     subject: &CollectionSubject,
     dataset: SnapshotDataset,
@@ -133,14 +125,6 @@ pub(in crate::telemetry) fn is_valid_source_snapshot_selection(
                 CollectionSubject::Shared { resource }
                     if resource.engine == crate::engine_ids::MSSQL && resource.kind == SharedResourceKind::Pool
             ))
-}
-
-pub(in crate::telemetry) fn forbids_pool_wait_counters(target: &CollectionTarget) -> bool {
-    matches!(
-        target,
-        CollectionTarget::Shared(pool)
-            if pool.engine == crate::engine_ids::MSSQL && pool.kind == SharedResourceKind::Pool
-    )
 }
 
 pub(in crate::telemetry) fn supports_unidentified_member_database_events(
