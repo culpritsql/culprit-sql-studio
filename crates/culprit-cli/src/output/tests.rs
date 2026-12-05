@@ -169,6 +169,8 @@ fn public_section_headers_withhold_the_original_database_address_and_preserve_th
     let admitted = culprit_workspace::resolve_report(&scan, &roster).unwrap();
     let published = disclosure::report(&admitted).unwrap();
     let output = serde_json::to_value(report_json(&published, None)).unwrap();
+    let golden: Value = serde_json::from_str(include_str!("../../tests/said/sections.json")).unwrap();
+    assert_eq!(json!({ "sections": output["sections"], "job_section": output["job_section"] }), golden);
     let original = serde_json::to_value(&scan).unwrap();
     for path in ["/sections/0", "/job_section"] {
         let mut expected = original.pointer(path).unwrap().clone();
