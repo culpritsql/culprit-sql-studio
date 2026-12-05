@@ -4,6 +4,6 @@ import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { StateSourceCoverage } from "./StateSourceCoverage";
 
 /**
- * Each selected original stands on its own acquisition clock. Its family totals can overlap another original.
+ * One verified original with its own clock and coverage. Family totals can overlap another original.
  */
 export type WindowClickHouseCapture = { original: DiagnosticCaptureRef, observed_from: string, observed_until: string, read_complete: boolean, sources: Array<StateSourceCoverage>, observations: Array<ClickHouseObservation>, };

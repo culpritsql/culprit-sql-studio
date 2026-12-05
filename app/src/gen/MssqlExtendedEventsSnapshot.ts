@@ -3,6 +3,6 @@ import type { MssqlExtendedEventObservation } from "./MssqlExtendedEventObservat
 import type { SharedResourceIdentity } from "./SharedResourceIdentity";
 
 /**
- * Capture bounds qualify intake, not native event clocks or historical completeness.
+ * Capture bounds qualify intake, independently of native event clocks and historical coverage.
  */
 export type MssqlExtendedEventsSnapshot = { source: string, observed_from: string, observed_until: string, resource: SharedResourceIdentity | null, observations: Array<MssqlExtendedEventObservation>, };
