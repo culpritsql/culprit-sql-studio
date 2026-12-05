@@ -12,7 +12,7 @@ pub(crate) fn layout() -> Vec<Rec> {
         (STATISTICS, "MEMBER_ID"),
         (STATISTICS, "VIEW_ID"),
     ];
-    fields.extend(Counter::ALL.map(|field| (STATISTICS, field.native())));
+    fields.extend(GroupCounter::ALL.map(|field| (STATISTICS, field.native())));
     fields
         .into_iter()
         .map(|(table, column)| {
@@ -73,11 +73,11 @@ pub(crate) fn frame() -> Vec<Result<Vec<Rec>>> {
 async fn native_member_identity_role_and_exact_gauges_totals_keep_null_zero_and_wide_u64() {
     let mut reader = Read::with(context_rows("2026-11-13T10:00:00.123456Z"));
     let (context, _) = super::context(&mut reader).await.unwrap();
-    let point = Kind::Members.decode(&member(), &context).unwrap();
+    let point = decode(GroupKind::Members, &member(), &context).unwrap();
     let MysqlGroupReplicationPoint::Member(member) = point else { panic!() };
     assert_eq!(member.role.as_deref(), Some("PRIMARY"));
     assert_eq!(member.state, "ONLINE");
-    let MysqlGroupReplicationPoint::Statistics(stats) = Kind::Statistics.decode(&statistics(), &context).unwrap()
+    let MysqlGroupReplicationPoint::Statistics(stats) = decode(GroupKind::Statistics, &statistics(), &context).unwrap()
     else {
         panic!()
     };
@@ -108,11 +108,11 @@ async fn optional_native_layout_columns_are_not_compiled_and_never_filled_from_r
         .collect();
     rows[3] = Ok(retained);
     let (context, _) = super::context(&mut Read::with(rows)).await.unwrap();
-    let sql = context.layout.query(Kind::Members);
+    let sql = context.layout.query(GroupKind::Members);
     assert!(sql.contains("NULL AS member_role"));
     assert!(!sql.contains("MEMBER_ROLE AS"));
-    assert!(context.layout.query(Kind::Statistics).contains("NULL AS remote_applied"));
-    for sql in [sql, context.layout.query(Kind::Statistics)] {
+    assert!(context.layout.query(GroupKind::Statistics).contains("NULL AS remote_applied"));
+    for sql in [sql, context.layout.query(GroupKind::Statistics)] {
         assert!(sql.ends_with("LIMIT ?"));
         assert!(!sql.contains("JOIN"));
         assert!(!sql.contains("TRANSACTIONS_COMMITTED_ALL_MEMBERS"));
@@ -128,7 +128,7 @@ async fn foreign_observer_group_malformed_native_id_duplicate_points_or_fraction
         ("checked", Value::from("1.5")),
     ] {
         let row = statistics().with_fields(&[(field, value)]);
-        assert!(Kind::Statistics.decode(&row, &context).is_err(), "{field}");
+        assert!(decode(GroupKind::Statistics, &row, &context).is_err(), "{field}");
     }
     let mut reader = Read::with(vec![Ok(vec![member(), member()])]);
     assert!(super::read(&mut reader, &context, 128).await.is_err());

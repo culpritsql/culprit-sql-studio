@@ -18,12 +18,11 @@ fn point() -> MysqlGroupReplicationPoint {
     }))
 }
 fn source() -> CollectionDescription {
-    let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MYSQL,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("mysql-server"),
-        native: NativeIdentity::new("original-member"),
-    };
+    let member = culprit_mysql_knowledge::instance::resource(
+        culprit_mysql_knowledge::reads::Flavor::Mysql,
+        "aaaaaaaa-0000-4000-8000-000000000001",
+    )
+    .unwrap();
     CollectionDescription {
         target: CollectionTarget::Shared(member.clone()),
         partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("original-process".into()) },
@@ -66,7 +65,7 @@ fn native_group_points_keep_wide_integer_null_zero_and_independent_member_identi
     let roster = culprit_portable_roster::builtin_roster();
     let point = point();
     let source = source();
-    assert!(point.fits_source(&source));
+    assert!(group_point_fits_source(&point, &source));
     assert_eq!(
         serde_json::from_value::<MysqlGroupReplicationPoint>(serde_json::to_value(&point).unwrap()).unwrap(),
         point
@@ -251,4 +250,14 @@ fn membership_failures_require_a_native_adverse_state_in_the_observed_group() {
             "{state} in {group}"
         );
     }
+}
+
+#[test]
+fn replacing_the_observer_namespace_invalidates_its_group_receipt() {
+    let mut source = source();
+    let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
+    target.namespace = NativeIdentity::new("mariadb-server-uid");
+    let SourcePartition::InstanceLocal { member, .. } = &mut source.partition else { panic!() };
+    *member = Some(target.clone());
+    assert!(group_replication_context(&source).is_err());
 }

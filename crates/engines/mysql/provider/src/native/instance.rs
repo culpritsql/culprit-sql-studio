@@ -1,8 +1,8 @@
 //! Native hosting identity shared by explicit instance readers. A route alias never establishes resource ownership.
 use super::{flag, integer, invalid, one, text};
 use crate::{connect::Flavor, read::QueryRead, rows::Rec};
-use culprit_core::engine_ids;
 use culprit_core::{Result, telemetry::*};
+pub(crate) use culprit_mysql_knowledge::instance::resource;
 
 pub(crate) struct Platform {
     pub version: String,
@@ -81,50 +81,6 @@ impl Platform {
             server_name: self.server_name.clone(),
         })
     }
-}
-
-/// Decode the native member independently of a process/read; callers must retain their own native bounds.
-pub(crate) fn resource(flavor: Flavor, value: &str) -> Result<SharedResourceIdentity> {
-    let resource = match flavor {
-        Flavor::Mysql => {
-            let uuid = value.to_ascii_lowercase();
-            if !valid_uuid(&uuid) {
-                return Err(invalid());
-            }
-            SharedResourceIdentity {
-                engine: engine_ids::MYSQL,
-                kind: SharedResourceKind::Instance,
-                namespace: NativeIdentity::new("mysql-server").qualified("server_uuid", &uuid),
-                native: NativeIdentity::new(uuid),
-            }
-        }
-        Flavor::Mariadb => {
-            if value.len() != 28
-                || !value.ends_with('=')
-                || !value[..27].bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
-            {
-                return Err(invalid());
-            }
-            SharedResourceIdentity {
-                engine: engine_ids::MYSQL,
-                kind: SharedResourceKind::Instance,
-                namespace: NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE),
-                native: NativeIdentity::new(value),
-            }
-        }
-    };
-    if !resource.is_valid() {
-        return Err(invalid());
-    }
-    Ok(resource)
-}
-
-fn valid_uuid(uuid: &str) -> bool {
-    uuid.len() == 36
-        && uuid.bytes().any(|value| value.is_ascii_hexdigit() && value != b'0')
-        && uuid.bytes().enumerate().all(|(offset, value)| {
-            if matches!(offset, 8 | 13 | 18 | 23) { value == b'-' } else { value.is_ascii_hexdigit() }
-        })
 }
 
 pub(crate) fn member_expression(flavor: Flavor, version: &str) -> &'static str {

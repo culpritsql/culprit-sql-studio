@@ -184,7 +184,6 @@ MysqlAnswer.ts MysqlCaptureAnalysis.ts MysqlConnectionRefusalInterval.ts MysqlCu
 MysqlCurrentRequestWorkObservation.ts MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
 MysqlEventCatalogLayout.ts MysqlEventSchedulerSetting.ts
 MysqlEventStatus.ts MysqlEventType.ts MysqlEventsMetadata.ts MysqlEventsSnapshot.ts MysqlFact.ts
-MysqlGroupMember.ts MysqlGroupReplicationMetadata.ts MysqlGroupReplicationPoint.ts MysqlGroupStatistics.ts
 MysqlMetadataLockAvailability.ts MysqlMetadataLockOrigin.ts MysqlMetadataLockPoint.ts
 MysqlMetadataLockResource.ts MysqlMetadataLockTicket.ts MysqlMetadataTransactionEvent.ts MysqlPrerequisite.ts
 MysqlQuestion.ts MysqlScheduledEvent.ts MysqlSessionContext.ts MysqlStageEvent.ts MysqlStageObservation.ts

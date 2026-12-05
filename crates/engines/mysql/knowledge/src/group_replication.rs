@@ -1,0 +1,224 @@
+//! MySQL Group Replication configuration, member evidence and view-scoped counters.
+use crate::invalid;
+use culprit_model::{Result, ids::valid_evidence_key as valid_key, plan::digest, time::ObservationBounds};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+pub use crate::operations::{
+    GROUP_MEMBERS_SOURCE as MYSQL_GROUP_MEMBERS_SOURCE, GROUP_STATISTICS_SOURCE as MYSQL_GROUP_STATISTICS_SOURCE,
+};
+pub use crate::reads::GROUP_REPLICATION_SOURCE as MYSQL_GROUP_REPLICATION_SOURCE;
+pub const MYSQL_GROUP_MAX_MEMBERS: usize = 128;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct MysqlGroupReplicationMetadata {
+    pub observed_at: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub group_id: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub plugin_status: Option<String>,
+    pub members_layout: bool,
+    pub statistics_layout: bool,
+}
+impl MysqlGroupReplicationMetadata {
+    pub fn is_valid(&self) -> bool {
+        clock(&self.observed_at)
+            && self.group_id.as_deref().is_none_or(valid_key)
+            && self.plugin_status.as_deref().is_none_or(valid_key)
+    }
+    pub fn same_configuration(&self, other: &Self) -> bool {
+        let Self { observed_at: _, group_id, plugin_status, members_layout, statistics_layout } = self;
+        group_id == &other.group_id
+            && plugin_status == &other.plugin_status
+            && members_layout == &other.members_layout
+            && statistics_layout == &other.statistics_layout
+    }
+    pub fn available(&self, source: &str) -> bool {
+        self.plugin_status.as_deref() == Some("ACTIVE")
+            && self.group_id.is_some()
+            && match source {
+                MYSQL_GROUP_MEMBERS_SOURCE => self.members_layout,
+                MYSQL_GROUP_STATISTICS_SOURCE => self.statistics_layout,
+                _ => false,
+            }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct MysqlGroupMember {
+    pub group_id: String,
+    pub member_id: String,
+    pub channel: String,
+    pub observed_at: String,
+    pub state: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub role: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub version: Option<String>,
+}
+
+/// Exact native integers. Queues/rows-validating are gauges; the other totals have unknown reset history.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct MysqlGroupStatistics {
+    pub group_id: String,
+    pub member_id: String,
+    pub channel: String,
+    pub observed_at: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub view_id: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub certification_queue: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub checked: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub conflicts: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub rows_validating: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub applier_queue: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub remote_applied: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub local_proposed: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub local_rollback: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub enum MysqlGroupReplicationPoint {
+    Member(Box<MysqlGroupMember>),
+    Statistics(Box<MysqlGroupStatistics>),
+}
+impl MysqlGroupReplicationPoint {
+    pub fn source(&self) -> &'static str {
+        match self {
+            Self::Member(_) => MYSQL_GROUP_MEMBERS_SOURCE,
+            Self::Statistics(_) => MYSQL_GROUP_STATISTICS_SOURCE,
+        }
+    }
+    pub fn group_id(&self) -> &str {
+        match self {
+            Self::Member(row) => &row.group_id,
+            Self::Statistics(row) => &row.group_id,
+        }
+    }
+    pub fn member_id(&self) -> &str {
+        match self {
+            Self::Member(row) => &row.member_id,
+            Self::Statistics(row) => &row.member_id,
+        }
+    }
+    pub fn channel(&self) -> &str {
+        match self {
+            Self::Member(row) => &row.channel,
+            Self::Statistics(row) => &row.channel,
+        }
+    }
+    pub fn observed_at(&self) -> &str {
+        match self {
+            Self::Member(row) => &row.observed_at,
+            Self::Statistics(row) => &row.observed_at,
+        }
+    }
+    pub fn is_valid(&self) -> bool {
+        valid_key(self.group_id())
+            && valid_key(self.member_id())
+            && valid_key(self.channel())
+            && clock(self.observed_at())
+            && match self {
+                Self::Member(row) => {
+                    valid_key(&row.state)
+                        && row.role.as_deref().is_none_or(valid_key)
+                        && row.version.as_deref().is_none_or(valid_key)
+                }
+                Self::Statistics(row) => {
+                    row.view_id.as_deref().is_none_or(valid_key)
+                        && [
+                            &row.certification_queue,
+                            &row.checked,
+                            &row.conflicts,
+                            &row.rows_validating,
+                            &row.applier_queue,
+                            &row.remote_applied,
+                            &row.local_proposed,
+                            &row.local_rollback,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .all(|value| value.parse::<u64>().is_ok_and(|n| n.to_string() == *value))
+                }
+            }
+    }
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        mysql_group_point_key(self.source(), self.group_id(), self.channel(), self.member_id())
+    }
+    pub fn fits_capture(&self, metadata: &MysqlGroupReplicationMetadata, from: &str, until: &str) -> bool {
+        self.is_valid()
+            && metadata.available(self.source())
+            && metadata.group_id.as_deref() == Some(self.group_id())
+            && ObservationBounds::new(from, until).is_some_and(|bounds| bounds.contains(self.observed_at()))
+    }
+}
+
+pub fn mysql_group_point_key(source: &str, group: &str, channel: &str, member: &str) -> Result<String> {
+    Ok(digest(
+        &serde_json::to_vec(&(source, group, channel, member)).map_err(|_| culprit_model::locate_error!(invalid()))?,
+    ))
+}
+
+fn clock(value: &str) -> bool {
+    value.len() <= 64 && ObservationBounds::new(value, value).is_some()
+}
+
+/// A member row as seen by the authenticated server observing the group.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+#[serde(deny_unknown_fields)]
+pub struct GroupRow {
+    pub observer: String,
+    pub point: MysqlGroupReplicationPoint,
+}
+
+impl GroupRow {
+    pub fn validate_for(&self, group: &str, observer: &str) -> Result<()> {
+        if self.observer != observer || self.point.group_id() != group {
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+        }
+        if !crate::label(observer) || !self.point.is_valid() {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
+        self.observer = mask_name(&self.observer);
+        let (group, member, channel) = match &mut self.point {
+            MysqlGroupReplicationPoint::Member(row) => (&mut row.group_id, &mut row.member_id, &mut row.channel),
+            MysqlGroupReplicationPoint::Statistics(row) => {
+                if let Some(view) = &mut row.view_id {
+                    *view = mask_name(view);
+                }
+                (&mut row.group_id, &mut row.member_id, &mut row.channel)
+            }
+        };
+        for name in [group, member, channel] {
+            *name = mask_name(name);
+        }
+        self
+    }
+}

@@ -419,7 +419,7 @@ impl MysqlFact {
             },
             Self::GroupReplicationScope { .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mysql(Self::MysqlGroupReplication(point))) => {
-                    Ok(Some(point.fits_source(source)))
+                    Ok(Some(group_point_fits_source(point, source)))
                 }
                 _ => Ok(Some(false)),
             },
@@ -458,7 +458,7 @@ impl MysqlFact {
         match self {
             Self::CurrentRequestWork(_) => false,
             Self::MysqlScheduledEvent(event) => event.fits_source(source),
-            Self::MysqlGroupReplication(point) => point.fits_source(source),
+            Self::MysqlGroupReplication(point) => group_point_fits_source(point, source),
             Self::MariadbGalera(point) => galera_point_fits_source(point, source),
             _ => true,
         }

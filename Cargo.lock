@@ -1408,6 +1408,7 @@ dependencies = [
  "culprit-mysql-portable",
  "culprit-protocol",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 

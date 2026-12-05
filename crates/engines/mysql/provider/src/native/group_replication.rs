@@ -7,7 +7,8 @@ use super::{instance, invalid, one, text};
 use crate::{connect::Flavor, read::QueryRead, rows::Rec};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 use culprit_mysql_knowledge::{
-    operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
+    group_replication::GroupRow,
+    operations::{GROUP_LAYOUT, GroupCounter, GroupKind, GroupLayout},
     reads::{Availability, AvailabilityRule, ServerFeatures},
 };
 use mysql_async::Value;
@@ -41,11 +42,8 @@ impl Layout {
         self.0.statistics()
     }
 
-    pub(crate) fn query(&self, kind: Kind) -> String {
-        self.0.query(match kind {
-            Kind::Members => GroupKind::Members,
-            Kind::Statistics => GroupKind::Statistics,
-        })
+    pub(crate) fn query(&self, kind: GroupKind) -> String {
+        self.0.query(kind)
     }
 }
 
@@ -61,7 +59,7 @@ impl Context {
             && self.layout == other.layout
             && self.metadata.same_configuration(&other.metadata)
     }
-    pub(crate) fn available(&self, kind: Kind) -> bool {
+    pub(crate) fn available(&self, kind: GroupKind) -> bool {
         self.metadata.available(kind.source())
     }
 }
@@ -107,108 +105,44 @@ pub(crate) fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_core::message!("provider.mysql.group_replication.unsupported"))
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Kind {
-    Members,
-    Statistics,
+fn decode(kind: GroupKind, row: &Rec, context: &Context) -> Result<MysqlGroupReplicationPoint> {
+    let group_id = uuid(&text(row, "group_id")?)?;
+    let observer = uuid(&text(row, "observer_id")?)?;
+    let member_id = uuid(&text(row, "member_id")?)?;
+    let channel = text(row, "channel")?;
+    let observed_at = text(row, "observed_at")?;
+    let point = match kind {
+        GroupKind::Members => MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
+            group_id,
+            member_id,
+            channel,
+            observed_at,
+            state: text(row, "member_state")?,
+            role: row.native_text("member_role")?.filter(|value| !value.is_empty()),
+            version: row.native_text("member_version")?.filter(|value| !value.is_empty()),
+        })),
+        GroupKind::Statistics => MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
+            group_id,
+            member_id,
+            channel,
+            observed_at,
+            view_id: row.native_text("view_id")?.filter(|value| !value.is_empty()),
+            certification_queue: count(row, GroupCounter::CertificationQueue)?,
+            checked: count(row, GroupCounter::Checked)?,
+            conflicts: count(row, GroupCounter::Conflicts)?,
+            rows_validating: count(row, GroupCounter::RowsValidating)?,
+            applier_queue: count(row, GroupCounter::ApplierQueue)?,
+            remote_applied: count(row, GroupCounter::RemoteApplied)?,
+            local_proposed: count(row, GroupCounter::LocalProposed)?,
+            local_rollback: count(row, GroupCounter::LocalRollback)?,
+        })),
+    };
+    let row = GroupRow { observer, point };
+    let group = context.metadata.group_id.as_deref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
+    row.validate_for(group, &context.instance.resource.native.id)?;
+    Ok(row.point)
 }
-impl Kind {
-    pub(crate) const ALL: [Self; 2] = [Self::Members, Self::Statistics];
-    pub(crate) fn source(self) -> &'static str {
-        match self {
-            Self::Members => MYSQL_GROUP_MEMBERS_SOURCE,
-            Self::Statistics => MYSQL_GROUP_STATISTICS_SOURCE,
-        }
-    }
-    pub(crate) fn decode(self, row: &Rec, context: &Context) -> Result<MysqlGroupReplicationPoint> {
-        let group_id = uuid(&text(row, "group_id")?)?;
-        if Some(&group_id) != context.metadata.group_id.as_ref()
-            || uuid(&text(row, "observer_id")?)? != context.instance.resource.native.id
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        let member_id = uuid(&text(row, "member_id")?)?;
-        let channel = text(row, "channel")?;
-        let observed_at = text(row, "observed_at")?;
-        let point = match self {
-            Self::Members => MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
-                group_id,
-                member_id,
-                channel,
-                observed_at,
-                state: text(row, "member_state")?,
-                role: row.native_text("member_role")?.filter(|value| !value.is_empty()),
-                version: row.native_text("member_version")?.filter(|value| !value.is_empty()),
-            })),
-            Self::Statistics => MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
-                group_id,
-                member_id,
-                channel,
-                observed_at,
-                view_id: row.native_text("view_id")?.filter(|value| !value.is_empty()),
-                certification_queue: count(row, Counter::CertificationQueue)?,
-                checked: count(row, Counter::Checked)?,
-                conflicts: count(row, Counter::Conflicts)?,
-                rows_validating: count(row, Counter::RowsValidating)?,
-                applier_queue: count(row, Counter::ApplierQueue)?,
-                remote_applied: count(row, Counter::RemoteApplied)?,
-                local_proposed: count(row, Counter::LocalProposed)?,
-                local_rollback: count(row, Counter::LocalRollback)?,
-            })),
-        };
-        point.is_valid().then_some(point).ok_or_else(invalid)
-    }
-}
-#[derive(Clone, Copy)]
-enum Counter {
-    CertificationQueue,
-    Checked,
-    Conflicts,
-    RowsValidating,
-    ApplierQueue,
-    RemoteApplied,
-    LocalProposed,
-    LocalRollback,
-}
-impl Counter {
-    #[cfg(test)]
-    const ALL: [Self; 8] = [
-        Self::CertificationQueue,
-        Self::Checked,
-        Self::Conflicts,
-        Self::RowsValidating,
-        Self::ApplierQueue,
-        Self::RemoteApplied,
-        Self::LocalProposed,
-        Self::LocalRollback,
-    ];
-    #[cfg(test)]
-    fn native(self) -> &'static str {
-        match self {
-            Self::CertificationQueue => "COUNT_TRANSACTIONS_IN_QUEUE",
-            Self::Checked => "COUNT_TRANSACTIONS_CHECKED",
-            Self::Conflicts => "COUNT_CONFLICTS_DETECTED",
-            Self::RowsValidating => "COUNT_TRANSACTIONS_ROWS_VALIDATING",
-            Self::ApplierQueue => "COUNT_TRANSACTIONS_REMOTE_IN_APPLIER_QUEUE",
-            Self::RemoteApplied => "COUNT_TRANSACTIONS_REMOTE_APPLIED",
-            Self::LocalProposed => "COUNT_TRANSACTIONS_LOCAL_PROPOSED",
-            Self::LocalRollback => "COUNT_TRANSACTIONS_LOCAL_ROLLBACK",
-        }
-    }
-    fn alias(self) -> &'static str {
-        match self {
-            Self::CertificationQueue => "certification_queue",
-            Self::Checked => "checked",
-            Self::Conflicts => "conflicts",
-            Self::RowsValidating => "rows_validating",
-            Self::ApplierQueue => "applier_queue",
-            Self::RemoteApplied => "remote_applied",
-            Self::LocalProposed => "local_proposed",
-            Self::LocalRollback => "local_rollback",
-        }
-    }
-}
-fn count(row: &Rec, counter: Counter) -> Result<Option<String>> {
+fn count(row: &Rec, counter: GroupCounter) -> Result<Option<String>> {
     Ok(row.unsigned(counter.alias())?.map(|value| value.to_string()))
 }
 fn uuid(value: &str) -> Result<String> {
@@ -224,7 +158,7 @@ pub(crate) async fn read(reader: &mut impl QueryRead, context: &Context, limit: 
         return Err(CollectionStop::RowLimit.error());
     }
     let mut observations = Observations { rows: Vec::new(), coverage: Vec::new() };
-    for kind in Kind::ALL {
+    for kind in GroupKind::ALL {
         if !context.available(kind) {
             observations.coverage.push(unavailable(kind, ErrorCode::Unsupported));
             continue;
@@ -243,7 +177,7 @@ pub(crate) async fn read(reader: &mut impl QueryRead, context: &Context, limit: 
         let mut keys = BTreeSet::new();
         let mut decoded = Vec::new();
         for row in rows {
-            let point = kind.decode(&row, context)?;
+            let point = decode(kind, &row, context)?;
             let key = point.key()?;
             if !keys.insert(key.clone()) {
                 return Err(invalid());
@@ -265,7 +199,7 @@ pub(crate) async fn read(reader: &mut impl QueryRead, context: &Context, limit: 
     }
     Ok(observations)
 }
-fn unavailable(kind: Kind, error: ErrorCode) -> StateSourceCoverage {
+fn unavailable(kind: GroupKind, error: ErrorCode) -> StateSourceCoverage {
     StateSourceCoverage {
         source: kind.source().into(),
         state: culprit_core::SourceState::Unavailable,

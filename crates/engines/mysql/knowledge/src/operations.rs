@@ -419,8 +419,18 @@ pub enum GroupKind {
     Members,
     Statistics,
 }
+impl GroupKind {
+    pub const ALL: [Self; 2] = [Self::Members, Self::Statistics];
+    pub fn source(self) -> &'static str {
+        match self {
+            Self::Members => GROUP_MEMBERS_SOURCE,
+            Self::Statistics => GROUP_STATISTICS_SOURCE,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
-enum GroupCounter {
+pub enum GroupCounter {
     CertificationQueue,
     Checked,
     Conflicts,
@@ -431,7 +441,7 @@ enum GroupCounter {
     LocalRollback,
 }
 impl GroupCounter {
-    const ALL: [Self; 8] = [
+    pub const ALL: [Self; 8] = [
         Self::CertificationQueue,
         Self::Checked,
         Self::Conflicts,
@@ -441,7 +451,7 @@ impl GroupCounter {
         Self::LocalProposed,
         Self::LocalRollback,
     ];
-    fn native(self) -> &'static str {
+    pub fn native(self) -> &'static str {
         match self {
             Self::CertificationQueue => "COUNT_TRANSACTIONS_IN_QUEUE",
             Self::Checked => "COUNT_TRANSACTIONS_CHECKED",
@@ -453,7 +463,7 @@ impl GroupCounter {
             Self::LocalRollback => "COUNT_TRANSACTIONS_LOCAL_ROLLBACK",
         }
     }
-    fn alias(self) -> &'static str {
+    pub fn alias(self) -> &'static str {
         match self {
             Self::CertificationQueue => "certification_queue",
             Self::Checked => "checked",
@@ -472,67 +482,6 @@ pub const GROUP_LAYOUT: &str = "/* culprit */ SELECT TABLE_NAME AS table_name, C
     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='performance_schema'
     AND TABLE_NAME IN ('replication_group_members','replication_group_member_stats') LIMIT 65";
 pub use crate::galera::galera_status_query;
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum GroupRow {
-    Member {
-        group: String,
-        observer: String,
-        member: String,
-        channel: String,
-        state: String,
-        role: Option<String>,
-        version: Option<String>,
-    },
-    Statistics {
-        group: String,
-        observer: String,
-        member: String,
-        channel: String,
-        view_id: Option<String>,
-        certification_queue: Option<Counter>,
-        checked: Option<Counter>,
-        conflicts: Option<Counter>,
-        rows_validating: Option<Counter>,
-        applier_queue: Option<Counter>,
-        remote_applied: Option<Counter>,
-        local_proposed: Option<Counter>,
-        local_rollback: Option<Counter>,
-    },
-}
-impl GroupRow {
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        match &mut self {
-            Self::Member { group, observer, member, channel, .. }
-            | Self::Statistics { group, observer, member, channel, .. } => {
-                for value in [group, observer, member, channel] {
-                    *value = mask_name(value);
-                }
-            }
-        }
-        if let Self::Statistics { view_id: Some(view), .. } = &mut self {
-            *view = mask_name(view);
-        }
-        self
-    }
-}
-
-impl GroupRow {
-    pub fn valid_for(&self, declared_group: &str, declared_observer: &str) -> bool {
-        let (group, observer, member, channel) = match self {
-            Self::Member { group, observer, member, channel, .. }
-            | Self::Statistics { group, observer, member, channel, .. } => (group, observer, member, channel),
-        };
-        group == declared_group
-            && observer == declared_observer
-            && label(group)
-            && label(observer)
-            && label(member)
-            && label(channel)
-    }
-}
 
 /// Upper-bound literal from a catalog's range partition declaration.
 pub fn range_upper_literal(bound: &str) -> Option<&str> {

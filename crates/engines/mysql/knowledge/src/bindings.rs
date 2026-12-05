@@ -1,6 +1,9 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
 
 use crate::galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint};
+use crate::group_replication::{
+    MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
+};
 use crate::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading};
 use crate::innodb_waits::{InnodbWait, InnodbWaitInterval, InnodbWaitReading};
 use crate::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
@@ -11,6 +14,10 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    MysqlGroupMember::export(&config).unwrap();
+    MysqlGroupReplicationMetadata::export(&config).unwrap();
+    MysqlGroupReplicationPoint::export(&config).unwrap();
+    MysqlGroupStatistics::export(&config).unwrap();
     SessionMemoryContext::export(&config).unwrap();
     SessionMemoryObservation::export(&config).unwrap();
     SessionMemorySnapshot::export(&config).unwrap();

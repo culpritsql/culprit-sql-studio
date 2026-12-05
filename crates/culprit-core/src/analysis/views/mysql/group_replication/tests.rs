@@ -18,12 +18,11 @@ fn point() -> MysqlGroupReplicationPoint {
     }))
 }
 fn source_with_statistics() -> CollectionDescription {
-    let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MYSQL,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("mysql-server"),
-        native: NativeIdentity::new("original-member"),
-    };
+    let member = culprit_mysql_knowledge::instance::resource(
+        culprit_mysql_knowledge::reads::Flavor::Mysql,
+        "aaaaaaaa-0000-4000-8000-000000000001",
+    )
+    .unwrap();
     CollectionDescription {
         target: CollectionTarget::Shared(member.clone()),
         partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("original-process".into()) },

@@ -58,8 +58,10 @@ pub(super) fn group_statistics<'a>(
     point: &'a MysqlGroupReplicationPoint,
 ) -> Option<&'a MysqlGroupStatistics> {
     let MysqlGroupReplicationPoint::Statistics(stats) = point else { return None };
-    (point.fits_source(source) && row.source == point.source() && point.key().as_ref().ok() == Some(&row.key))
-        .then_some(stats)
+    (crate::telemetry::group_point_fits_source(point, source)
+        && row.source == point.source()
+        && point.key().as_ref().ok() == Some(&row.key))
+    .then_some(stats)
 }
 
 pub(in crate::telemetry::replication_trends) fn member_guid(id: &str) -> bool {

@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use culprit_model::{
-    DatabaseIdentity, EngineOwners, Error, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind, SourceId,
-    UtcInstant, t, version_at_least,
+    DatabaseIdentity, EngineOwners, Error, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind, SourceId, t,
+    version_at_least,
 };
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionTarget, EngineTypes, ObservationFrame, SourcePartition,
@@ -372,7 +372,7 @@ where
         Self::READ.source
     }
 
-    fn observed_clock(_row: &Self::Row) -> Option<&UtcInstant> {
+    fn observed_clock(_row: &Self::Row) -> Option<&str> {
         None
     }
 
@@ -388,7 +388,7 @@ where
                 && Self::READ.population != Population::Window
             || read.rows.iter().any(|sample| {
                 sample.source != Self::expected_sample_source(&sample.row)
-                    || Self::observed_clock(&sample.row).is_some_and(|clock| clock != &sample.observed_at)
+                    || Self::observed_clock(&sample.row).is_some_and(|clock| clock != sample.observed_at.as_str())
                     || !Self::valid_row(&description.scope, &sample.row)
             })
         {
@@ -465,7 +465,7 @@ macro_rules! reads {
                 };
                 fn valid_row(scope: &ReadScope, row: &Self::Row) -> bool { ($check)(scope, row) }
 
-                $(fn observed_clock(row: &Self::Row) -> Option<&UtcInstant> { Some(&row.$clock) })?
+                $(fn observed_clock(row: &Self::Row) -> Option<&str> { Some(row.$clock.as_str()) })?
             }
         )+
         pub const READS: &[Read] = &[$($name::READ),+, GroupReplication::READ, jobs::ScheduledEvents::READ];
@@ -511,7 +511,7 @@ reads! {
 
 pub struct GroupReplication;
 impl EngineTypes for GroupReplication {
-    type Row = operations::GroupRow;
+    type Row = crate::group_replication::GroupRow;
     type Scope = ReadScope;
     type Target = ReadScope;
     type Dataset = MysqlDataset;
@@ -528,17 +528,17 @@ impl DeclaredRead for GroupReplication {
         budget: group_budget,
     };
     fn valid_row(scope: &ReadScope, row: &Self::Row) -> bool {
-        scope
-            .group_id
-            .as_deref()
-            .zip(scope.member.as_ref())
-            .is_some_and(|(group, member)| scope.flavor == Flavor::Mysql && row.valid_for(group, &member.native.id))
+        scope.group_id.as_deref().zip(scope.member.as_ref()).is_some_and(|(group, member)| {
+            scope.flavor == Flavor::Mysql
+                && crate::instance::identifies(Flavor::Mysql, member)
+                && row.validate_for(group, &member.native.id).is_ok()
+        })
     }
     fn expected_sample_source(row: &Self::Row) -> &'static str {
-        match row {
-            operations::GroupRow::Member { .. } => operations::GROUP_MEMBERS_SOURCE,
-            operations::GroupRow::Statistics { .. } => operations::GROUP_STATISTICS_SOURCE,
-        }
+        row.point.source()
+    }
+    fn observed_clock(row: &Self::Row) -> Option<&str> {
+        Some(row.point.observed_at())
     }
 }
 
