@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::analysis::waits::snapshot_with;
-use crate::{OpenTransaction, ResourceSample, Setting, Signal, WaitStat};
+use crate::{Check, OpenTransaction, ResourceSample, Setting, Signal, WaitStat};
 use culprit_model::SignalScope;
 
 /// Every word a finding shows, a part a line, with what it concludes beside: what these tests pin.
