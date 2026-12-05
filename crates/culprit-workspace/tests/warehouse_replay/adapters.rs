@@ -96,8 +96,11 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
         .unwrap();
     let adx_names: BTreeSet<&str> = adx.examples.iter().map(|ex| ex.name).collect();
     let ch_names: BTreeSet<&str> = ch.examples.iter().map(|ex| ex.name).collect();
-    assert_eq!(adx_names, ch_names);
-    assert!(!adx_names.contains("opt-in-adx-queued-batching"));
+    const BATCHING: &str = "opt-in-adx-queued-batching";
+    let common_adx_names: BTreeSet<_> = adx_names.iter().copied().filter(|name| *name != BATCHING).collect();
+    assert_eq!(common_adx_names, ch_names);
+    assert!(!ch_names.contains(BATCHING));
+    assert!(!adx.script.contains("ingestionbatching"));
 
     // Verify all three Gold tables and independent freshness/availability wrappers appear in both helper scripts,
     // with PublicationTimeKnown=false honesty and zero inline CPU/latency threshold detector duplication.

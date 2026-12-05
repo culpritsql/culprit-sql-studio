@@ -1970,7 +1970,7 @@ fn file(name: &str, db: &str, kind: FileKind, reads: (f64, f64, f64), writes: (f
     culprit_core::FileIo {
         context: culprit_core::FileIoContext::STORAGE,
         name: name.into(),
-        name_token: None,
+        name_token: Some(super::fixture_file_token(name)),
         kind,
         database: Some(db.into()),
         reads: reads.0,

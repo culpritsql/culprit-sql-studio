@@ -3,9 +3,7 @@ use super::*;
 use culprit_core::Report;
 use culprit_core::evidence::test_support::MemoryClerkCase;
 use culprit_core::evidence::test_support::memory_clerk_evidence;
-use culprit_workspace::{
-    LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalMemoryClerks, OutboxCaptureReader,
-};
+use culprit_workspace::LocalMemoryClerks;
 
 async fn capture(partial: bool) -> Captured {
     let (mut source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
@@ -30,29 +28,12 @@ fn input<'a>(
         ..captured.input(delivery, cancellation)
     }
 }
-async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalMemoryClerks {
-    let reader = OutboxCaptureReader::delivery(
-        captured.outbox.delivery(),
-        CompletedCaptureBudget::default(),
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-    )
-    .unwrap();
-    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
-    let result = workspace
-        .analyze_local_capture(
-            &reader,
-            LocalCaptureRequest {
-                route: Some(local_capture_fixture_route("shop")),
-                connection: "shop",
-                observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
-                ),
-                operation: guard.handle(),
-            },
-        )
-        .await
-        .unwrap();
+async fn analyze(captured: &Captured) -> LocalMemoryClerks {
+    let result = captured
+        .analyze(LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+        ))
+        .await;
     let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(result)) = result else {
         panic!("clerk result")
     };
@@ -134,7 +115,7 @@ async fn opaque_local_result_preserves_historical_shared_scope_when_current_data
     batch.populations.clear();
     batch.catalog = None;
     let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-    let original = analyze(&workspace, &captured).await;
+    let original = analyze(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan_with_captured_memory_clerks("shop", &options(), None, original, operation).await
     })
@@ -171,7 +152,7 @@ async fn original_journal_connection_is_checked_before_a_scan_provider_is_constr
 async fn an_opaque_result_cannot_be_reassigned_to_a_different_saved_connection() {
     let captured = capture(false).await;
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze(&workspace, &captured).await;
+    let original = analyze(&captured).await;
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan_with_captured_memory_clerks("another-connection", &options(), None, original, operation).await
     })
@@ -302,16 +283,17 @@ impl culprit_workspace::LocalCaptureReader for WrongAnalysis {
 async fn the_workspace_facade_rejects_a_different_family_returned_by_an_injected_reader() {
     let captured = capture(false).await;
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze(&workspace, &captured).await;
+    let original = analyze(&captured).await;
     let reader = WrongAnalysis(Mutex::new(Some(LocalCapturedAnalysis::Mssql(
         culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(original),
     ))));
     let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let route = culprit_workspace::store::Store::new(workspace.paths()).get("shop").unwrap();
     let error = workspace
         .analyze_local_capture(
             &reader,
             LocalCaptureRequest {
-                route: Some(local_capture_fixture_route("shop")),
+                route: Some(LocalCaptureRoute { id: &route.id, generation: &route.generation }),
                 connection: "shop",
                 observation_id: &captured.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(

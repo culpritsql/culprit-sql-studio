@@ -453,7 +453,7 @@ impl DeferredCollection {
     }
 }
 
-fn check_collected_snapshot_shape(snapshot: &mut Value) -> ReadResult<()> {
+fn check_collected_snapshot_shape(snapshot: &mut Value) -> Result<(), SavedInputError> {
     // WireShape already checked the plan envelopes and nodes. Read the other snapshot fields with
     // the plan payloads set aside, so their native decoders run only if the collection is selected.
     let mut plans = Vec::new();
@@ -466,9 +466,7 @@ fn check_collected_snapshot_shape(snapshot: &mut Value) -> ReadResult<()> {
             }
         }
     }
-    // The remote derive reads the flat DTO. The Deserialize trait also validates the checked pair.
-    culprit_core::SnapshotDraft::deserialize(&*snapshot)
-        .map_err(|error| culprit_plans::json_parse_message(&error, None))?;
+    decode_snapshot(&*snapshot)?;
     if let Some(queries) = snapshot.pointer_mut("/workload/queries").and_then(Value::as_array_mut) {
         for (index, path, plan) in plans {
             *queries[index].pointer_mut(path).expect("the plan slot was only cleared") = plan;
@@ -510,7 +508,17 @@ pub(super) fn read_snapshot(
         }
         preflight_plans(&snapshot, Some(roster))?;
     }
-    read_value(snapshot).map_err(Into::into)
+    decode_snapshot(&snapshot)
+}
+
+fn decode_snapshot(snapshot: &Value) -> Result<Box<culprit_core::SnapshotDraft>, SavedInputError> {
+    // The remote derive reads the DTO. Pair validation stays separate from Serde so an invalid
+    // identity or native association has the same typed refusal on every roster.
+    let draft = culprit_core::SnapshotDraft::deserialize(snapshot)
+        .map_err(|error| culprit_plans::json_parse_message(&error, None))?;
+    culprit_core::Snapshot::try_from(draft.clone())
+        .map_err(|_| SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()))?;
+    Ok(Box::new(draft))
 }
 
 fn check_evidence_format(evidence: &Value) -> ReadResult<()> {
@@ -630,7 +638,17 @@ pub(super) fn replay_input(
             preflight_plans(&evidence["input"], Some(roster))?;
             preflight_plans(&evidence["collected"], Some(roster))?;
         }
-        crate::analysis::Input::retained(read_value(evidence)?)
+        let retained = match culprit_core::ReportEvidence::deserialize(&evidence) {
+            Ok(retained) => retained,
+            Err(error) => {
+                decode_snapshot(&evidence["input"])?;
+                if evidence["collected"].is_object() {
+                    decode_snapshot(&evidence["collected"])?;
+                }
+                return Err(culprit_plans::json_parse_message(&error, None).into());
+            }
+        };
+        crate::analysis::Input::retained(retained)
     } else {
         let snapshot =
             value.get_mut("snapshot").map(Value::take).ok_or_else(|| message!("engine.reports.no_snapshot"))?;

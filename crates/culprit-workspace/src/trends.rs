@@ -967,7 +967,7 @@ mod tests {
             s.workload.unwrap()
         };
         let mut unknown = workload("", vec![query("a", 200.0, 20.0)]);
-        unknown.window_hours = Some(0.0);
+        unknown.window_hours = None;
         assert!(unknown.window_unknown());
         // The scan before had narrowed its own window the same way: a bound, not a reset time.
         let mut before = workload("2026-09-01T00:00:00Z", vec![query("a", 100.0, 10.0)]);
@@ -986,7 +986,7 @@ mod tests {
 
         // The counters started over after the previous scan: the window is at most the time since it.
         let mut reset = workload("", vec![query("a", 5.0, 1.0)]);
-        reset.window_hours = Some(0.0);
+        reset.window_hours = None;
         let reset = infer(&reset, &before);
         assert_eq!(reset.window_start.as_deref(), Some("2026-10-10T00:00:00Z"));
         assert!((reset.window_hours.unwrap() - 24.0).abs() < 1e-6);
@@ -1001,7 +1001,7 @@ mod tests {
 
         // Kept counting from a start the scan before didn't know either: still unknown.
         let mut unknown_before = workload("", vec![query("a", 100.0, 10.0)]);
-        unknown_before.window_hours = Some(0.0);
+        unknown_before.window_hours = None;
         assert!(infer(&unknown, &unknown_before).window_unknown());
 
         // A digest table's totals come and go with its entries: shrinking says nothing of when they started.
@@ -1037,7 +1037,7 @@ mod tests {
     /// A PostgreSQL 13 workload whose totals started over since the scan before.
     fn reset_workload() -> Workload {
         let mut w = workload("", vec![query("a", 5.0, 1.0)]);
-        w.window_hours = Some(0.0);
+        w.window_hours = None;
         w
     }
 

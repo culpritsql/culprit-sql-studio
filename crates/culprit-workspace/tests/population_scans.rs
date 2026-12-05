@@ -16,6 +16,7 @@ use std::sync::{
 };
 
 struct NativeState {
+    owner: culprit_core::ResolvedEngine,
     snapshots: PopulationSnapshots,
     active: AtomicUsize,
     acquisitions: AtomicUsize,
@@ -37,7 +38,7 @@ impl Drop for NativeProvider {
 #[async_trait]
 impl Provider for NativeProvider {
     fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+        self.0.owner
     }
     fn source_shutdown(&self) -> SourceShutdown {
         self.0.shutdown
@@ -106,7 +107,7 @@ impl Check for OwnerCheck {
             id: culprit_core::CheckId::parse("fixture.owner").expect("declared check ID"),
             title: "Native lifecycle".into(),
             category: Category::Configuration,
-            engines: vec![culprit_core::engine_ids::MSSQL],
+            engines: vec![self.state.owner.id()],
             requires: vec![],
             description: "Proves the source owner has ended".into(),
         }
@@ -142,17 +143,22 @@ impl Check for OwnerCheck {
 }
 
 fn snapshots() -> PopulationSnapshots {
-    let mut requested: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
+    snapshots_from(include_str!("../../../fixtures/mssql-demo.json"))
+}
+
+fn snapshots_from(json: &str) -> PopulationSnapshots {
+    let mut requested: Snapshot = serde_json::from_str(json).unwrap();
+    let owner = culprit_portable_roster::builtin_roster().require(&requested.server.engine).unwrap();
     let identity = DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+        owner.id(),
         &requested.server.database,
         "fixture.invalid",
-        1433,
+        owner.spec().default_port().unwrap(),
         None,
     );
     let catalog = RuntimePopulationCatalog {
         membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
-        source: culprit_core::source_id::QUERY_STORE.into(),
+        source: requested.workload.as_ref().unwrap().evidence_source().into(),
         partitioned: true,
         requires_selection: true,
         populations: ["1", "7"]
@@ -191,20 +197,12 @@ fn workspace(
     snapshots: PopulationSnapshots,
     shutdown: SourceShutdown,
 ) -> (tempfile::TempDir, Workspace, Arc<NativeState>) {
-    workspace_with_roster(
-        snapshots,
-        shutdown,
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
-    )
-}
-
-fn workspace_with_roster(
-    snapshots: PopulationSnapshots,
-    shutdown: SourceShutdown,
-    roster: culprit_core::Roster,
-) -> (tempfile::TempDir, Workspace, Arc<NativeState>) {
+    let id = snapshots.requested.server.engine.clone();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
+    let owner = roster.require(&id).unwrap();
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(NativeState {
+        owner,
         snapshots,
         shutdown,
         block_snapshots: AtomicBool::new(false),
@@ -220,7 +218,7 @@ fn workspace_with_roster(
     let roster = Arc::new(roster);
     let workspace = Workspace::open_in(home.path(), roster.clone())
         .with_provider(
-            culprit_core::engine_ids::MSSQL,
+            id.clone(),
             ProviderRegistration::new(
                 Arc::new(move |_, _context| {
                     source.factories.fetch_add(1, Ordering::SeqCst);
@@ -236,7 +234,7 @@ fn workspace_with_roster(
     workspace
         .add_connection_in(NewConnection {
             name: "shop".into(),
-            input: "mssql://reader@fixture.invalid/shop".into(),
+            input: format!("{}://reader@fixture.invalid/shop", id.as_str()).into(),
             auth: Some(AuthKind::None),
             ..Default::default()
         })
