@@ -82,7 +82,7 @@ impl Fixture {
             outbox.diagnostic_input(&manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
         let [original] = input.rows.as_slice() else { panic!() };
         let TelemetryRecord::Activity(actor) = &original.row.record else { panic!() };
-        let read = NativeReadContext::from_activity(&input.source).unwrap();
+        let read = input.source.activity_read_context().unwrap();
         let execution = NativeSourceReadScope::from_context(&read).unwrap();
         let participant = ActivityRequestFocus {
             parent: original.reference.clone(),
@@ -271,7 +271,7 @@ async fn a_real_source_read_reuses_compilation_view_and_preserves_originals_with
     let source = read.source().clone();
     let rows = read.records().to_vec();
     let reference = read.reference(0).unwrap();
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     assert_eq!(context.partition, SourcePartition::Target);
     assert_eq!(context.database_writable, None);
     assert!(source.observation.execution_context().unwrap().has_qualified_local_owner());

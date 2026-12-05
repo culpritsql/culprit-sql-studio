@@ -32,7 +32,7 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
             SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
-            &NativeReadContext::from_activity(&harness.backend.activity.source).unwrap(),
+            &harness.backend.activity.source.activity_read_context().unwrap(),
         )
         .unwrap(),
     );

@@ -251,7 +251,7 @@ async fn single_and_pooled_database_originals_use_the_same_six_field_reader_and_
         assert_eq!(database.incarnation.as_deref(), Some("11111111-1111-1111-1111-111111111111"));
         let membership = mssql_pool_settings_membership(&original).unwrap().unwrap();
         assert_eq!(&membership.database, database);
-        assert_eq!(NativeReadContext::from_snapshot(&original).unwrap().database_writable, Some(true));
+        assert_eq!(original.snapshot_read_context().unwrap().database_writable, Some(true));
         assert_eq!(membership.elastic_pool.is_some(), pooled);
         assert_eq!(drain(&mut source).await.len(), 6);
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

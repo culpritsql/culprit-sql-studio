@@ -89,7 +89,7 @@ async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native
         test_support::assert_operational_capture(&capture, &source, &records);
         let analysis =
             collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
-        let context = NativeReadContext::from_snapshot(&source).unwrap();
+        let context = source.snapshot_read_context().unwrap();
         let coverage = &source.observation.snapshot().unwrap().sources[0];
         let rows = records
             .iter()

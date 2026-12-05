@@ -90,7 +90,7 @@ fn writable_hint(source: &CollectionDescription) -> Option<bool> {
         .observation
         .snapshot_acquisition_context()
         .and_then(|c| c.database_writable)
-        .or_else(|| NativeReadContext::from_snapshot(source).ok().and_then(|c| c.database_writable))
+        .or_else(|| source.snapshot_read_context().ok().and_then(|c| c.database_writable))
 }
 
 fn same_local_catalog_owner(primary: &CollectionDescription, catalog: &CollectionDescription) -> bool {
@@ -104,25 +104,22 @@ fn same_local_catalog_owner(primary: &CollectionDescription, catalog: &Collectio
     ) {
         return false;
     }
-    let Some(catalog_owner) = catalog
-        .observation
-        .snapshot_acquisition_context()
-        .cloned()
-        .or_else(|| NativeReadContext::from_snapshot(catalog).ok())
+    let Some(catalog_owner) =
+        catalog.observation.snapshot_acquisition_context().cloned().or_else(|| catalog.snapshot_read_context().ok())
     else {
         return false;
     };
     let primary_owner = if let Some(history) = primary.query_history() {
         history.acquisition_owner.as_deref().cloned()
     } else if primary.observation.activity().is_some() {
-        NativeReadContext::from_activity(primary).ok()
+        primary.activity_read_context().ok()
     } else {
         primary
             .observation
             .snapshot_acquisition_context()
             .cloned()
             .or_else(|| primary.observation.execution_context().cloned())
-            .or_else(|| NativeReadContext::from_snapshot(primary).ok())
+            .or_else(|| primary.snapshot_read_context().ok())
     };
     // Local partitions encode the source-observed DB recovery/file identity as well as its member/process.
     // Known equal endpoint roles do not establish continuous role or historical execution ownership.

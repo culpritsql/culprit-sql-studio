@@ -117,7 +117,7 @@ fn original_entry_references(
     records: &[TelemetryRecord],
 ) -> Vec<String> {
     let source = fixture.manifest.description.as_ref().unwrap();
-    let context = NativeReadContext::from_snapshot(source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     let observations = records
         .iter()
         .map(|record| {

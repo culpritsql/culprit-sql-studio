@@ -8,7 +8,7 @@ use culprit_core::telemetry::*;
 
 fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
     let case = compilation_definition_evidence_cases().into_iter().find(|case| case.name == name).unwrap();
-    let context = NativeReadContext::from_snapshot(&case.current.0).unwrap();
+    let context = case.current.0.snapshot_read_context().unwrap();
     let SourceObservation::Snapshot { snapshot, .. } = &case.current.0.observation else { panic!() };
     let coverage = &snapshot.sources[0];
     let outcome = SourceOutcome {

@@ -64,7 +64,7 @@ async fn metadata_action_retains_one_original_owner_and_canonical_feature_usage_
             .collect::<Vec<_>>();
         let expected = culprit_core::analysis::tempdb_metadata_memory::explain(
             culprit_core::analysis::tempdb_metadata_memory::TempdbMetadataMemoryEvidence {
-                context: &NativeReadContext::from_snapshot(&source).unwrap(),
+                context: &source.snapshot_read_context().unwrap(),
                 coverage: &source.observation.snapshot().unwrap().sources[0],
                 observations: &expected_rows,
                 read_complete: true,

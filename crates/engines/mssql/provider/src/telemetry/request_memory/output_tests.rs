@@ -48,7 +48,7 @@ fn output_request() -> CollectionRequest {
     assert!(native.matches_parent(&original, &native.original, &native.parent));
     let execution = SourceReadExecutionScope::from_context(
         SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
-        &NativeReadContext::from_activity(&original).unwrap(),
+        &original.activity_read_context().unwrap(),
     )
     .unwrap();
     let focus = SourceReadFocus {

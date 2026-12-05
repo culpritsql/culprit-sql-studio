@@ -89,7 +89,7 @@ pub(super) fn point(
     until: &str,
     sequence: u64,
 ) -> (CollectionDescription, ExportedRecord, DiagnosticEvidenceRef) {
-    let mut context = NativeReadContext::from_activity(source).unwrap();
+    let mut context = source.activity_read_context().unwrap();
     context.observed_from = from.into();
     context.observed_until = until.into();
     let source = CollectionDescription {

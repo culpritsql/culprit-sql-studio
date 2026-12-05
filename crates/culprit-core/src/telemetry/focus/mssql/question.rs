@@ -105,7 +105,7 @@ impl MssqlDiagnosticFocus {
     pub(in crate::telemetry::focus) fn matches_parent_context(&self, source: &CollectionDescription) -> bool {
         match self {
             Self::PageWaitTasks { original_context, .. } => {
-                NativeReadContext::from_activity(source).is_ok_and(|context| context == **original_context)
+                source.activity_read_context().is_ok_and(|context| context == **original_context)
             }
             _ => true,
         }

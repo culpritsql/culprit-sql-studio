@@ -110,11 +110,8 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
         .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
         .unwrap()
         .unwrap();
-    let execution = SourceReadExecutionScope::from_context(
-        focus.question,
-        &NativeReadContext::from_snapshot(&basis_source).unwrap(),
-    )
-    .unwrap();
+    let execution =
+        SourceReadExecutionScope::from_context(focus.question, &basis_source.snapshot_read_context().unwrap()).unwrap();
     let (result_source, result_records) = temporary_resource_result(
         &focus,
         &execution,

@@ -88,7 +88,7 @@ fn native_98_314_316_full_module_selects_only_its_exact_complete_source_fragment
     let mut to_end = context.clone();
     to_end.identity.statement_end_bytes = -1;
     assert!(original.captured_evidence(&original.full, &to_end).is_some());
-    let read = NativeReadContext::from_snapshot(&original.source).unwrap();
+    let read = original.source.snapshot_read_context().unwrap();
     assert!(
         original.evidence(&original.full, &context, PlanInputOrigin::OriginalNative { read: Some(&read) }).is_some()
     );

@@ -73,7 +73,7 @@ impl FocusedRequestResult {
             }
     }
 
-    /// Partition consistency delegates here; do not recurse through NativeReadContext::from_snapshot.
+    /// Partition consistency delegates here; do not recurse through CollectionDescription::snapshot_read_context.
     pub fn is_valid_source(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {
         let expected = match &source.observation {
             SourceObservation::Snapshot {

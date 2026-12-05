@@ -83,7 +83,7 @@ impl HyperscaleLogComponentRead {
         read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn context(&self) -> Result<NativeReadContext> {
-        NativeReadContext::from_snapshot(&self.description)
+        self.description.snapshot_read_context()
     }
     pub fn coverage(&self) -> Result<&StateSourceCoverage> {
         let header = self

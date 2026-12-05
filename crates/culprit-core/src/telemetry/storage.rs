@@ -72,7 +72,7 @@ impl StorageRead {
         let observations = observations.into_iter().filter(|row| Self::recognizes(&row.source)).collect();
         let read = Self {
             target: source.target.clone(),
-            context: ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) },
+            context: ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) },
             sources,
             observations,
             read_complete,
@@ -196,8 +196,7 @@ impl OperationalSpace {
 
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         if self.population == StoragePopulation::SharedTempdbTransactionLog
-            && !NativeReadContext::from_snapshot(source)
-                .is_ok_and(|context| self.has_shared_tempdb_log_owner(Some(&context)))
+            && !source.snapshot_read_context().is_ok_and(|context| self.has_shared_tempdb_log_owner(Some(&context)))
         {
             return false;
         }
@@ -235,7 +234,7 @@ pub(in crate::telemetry) fn storage_scope_fits_source(
         }
         _ => {
             source.observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::Operational)
-                && NativeReadContext::from_snapshot(source).is_ok_and(|context| {
+                && source.snapshot_read_context().is_ok_and(|context| {
                     ObservationBounds::new(&context.observed_from, &context.observed_until)
                         .is_some_and(|bounds| bounds.contains(at))
                 })

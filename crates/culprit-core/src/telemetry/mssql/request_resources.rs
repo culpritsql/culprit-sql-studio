@@ -34,7 +34,7 @@ impl RequestMemorySnapshot {
         if source.observation.source_read_header().is_some() {
             SourceReadExecutionScope::context_from_source(source)
         } else {
-            NativeReadContext::from_snapshot(source)
+            source.snapshot_read_context()
         }
     }
     pub fn is_valid(&self) -> bool {

@@ -21,7 +21,9 @@ pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompiler
     let snapshot = CompilerAdmissionSnapshot {
         source: input.coverage.source.clone(),
         context: Some(
-            NativeReadContext::from_snapshot(capture.source())
+            capture
+                .source()
+                .snapshot_read_context()
                 .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
         ),
         observations: rows.into_iter().cloned().collect(),

@@ -86,7 +86,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for BlockingRe
     }
     async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
         if let Some(profile) = &self.profile {
-            profile.verify_final(&NativeReadContext::from_activity(source)?, self.reader.connection_generation())?;
+            profile.verify_final(&source.activity_read_context()?, self.reader.connection_generation())?;
         }
         // The existing PendingActivityFrame completed the mandatory held native final recheck.
         Ok(self.verified.as_ref() == Some(source))

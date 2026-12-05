@@ -31,7 +31,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             .collect::<culprit_core::Result<Vec<_>>>()?;
         let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::Integrity.error())?;
         let coverage = &native.sources[0];
-        let context = NativeReadContext::from_snapshot(&source)?;
+        let context = source.snapshot_read_context()?;
         let outcome = SourceOutcome {
             source: culprit_core::coverage::SourceId::parse(&coverage.source)?,
             state: coverage.state,

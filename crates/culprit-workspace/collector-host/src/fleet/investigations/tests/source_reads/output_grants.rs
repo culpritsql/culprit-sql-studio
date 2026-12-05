@@ -19,7 +19,7 @@ async fn fixture(qualified: bool) -> Harness {
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
             SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
-            &NativeReadContext::from_activity(&fixture.backend.activity.source).unwrap(),
+            &fixture.backend.activity.source.activity_read_context().unwrap(),
         )
         .unwrap(),
     );

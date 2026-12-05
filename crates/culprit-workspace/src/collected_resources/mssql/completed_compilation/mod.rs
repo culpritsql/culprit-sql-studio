@@ -45,7 +45,7 @@ pub fn completed_compilation(
         })
         .collect::<Result<Vec<_>>>()?;
     let outcome = state::read_outcome(coverage, rows.len(), original.is_read_complete())?;
-    let context = NativeReadContext::from_snapshot(source)?;
+    let context = source.snapshot_read_context()?;
     let report = culprit_core::analysis::compilation::explain(CompilationEvidence {
         engine: culprit_core::EngineAccess::admitted(owner),
         context: Some(&context),

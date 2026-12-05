@@ -122,7 +122,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
     let mut tempdb_data_points = 0;
     let mut tempdb_metadata_features = 0;
     let mut tempdb_metadata_consumers = 0;
-    let context = NativeReadContext::from_snapshot(&description).unwrap();
+    let context = description.snapshot_read_context().unwrap();
     let mut cursor = None;
     let mut records = 0;
     loop {
@@ -226,7 +226,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                     )) => {
                         assert_eq!(source, INSTANCE_RESOURCES_SOURCE);
                         assert!(point.is_valid());
-                        assert!(point.matches_context(&NativeReadContext::from_snapshot(&description).unwrap()));
+                        assert!(point.matches_context(&description.snapshot_read_context().unwrap()));
                         instance_points += 1;
                     }
                     culprit_core::ObservationBody::OperationalSpace(space) => {
@@ -325,7 +325,7 @@ async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_thr
                 &factory,
             )
             .await?;
-        let source=captured.source()?;let context=NativeReadContext::from_snapshot(source)?;
+        let source=captured.source()?;let context=source.snapshot_read_context()?;
         assert!(context.has_qualified_local_owner());assert!(source.target.database().unwrap().incarnation.is_none());
         assert_eq!(source.target.database().unwrap().database,fixture.database);
         let sources=&source.observation.snapshot().unwrap().sources;

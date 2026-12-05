@@ -19,13 +19,10 @@ pub fn subject(subject: &CollectionSubject) -> Result<protocol::CollectionSubjec
 }
 
 pub fn context(context: &NativeReadContext) -> Result<protocol::NativeReadContext> {
-    Ok(protocol::NativeReadContext {
-        target: target(&context.target)?,
-        partition: context.partition.clone(),
-        observed_from: context.observed_from.clone(),
-        observed_until: context.observed_until.clone(),
-        database_writable: context.database_writable,
-    })
+    if matches!(context.target, CollectionTarget::ConfiguredConnection(_)) {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    Ok(context.clone())
 }
 
 pub fn local_database(identity: &NativeIdentity) -> Result<culprit_mssql::LocalDatabaseAuthority> {

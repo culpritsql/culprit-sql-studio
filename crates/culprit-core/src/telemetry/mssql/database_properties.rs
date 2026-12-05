@@ -213,7 +213,7 @@ impl DatabasePropertiesObservation {
                     .sources
                     .iter()
                     .any(|coverage| coverage.source == DATABASE_PROPERTIES_SOURCE && coverage.records == 1)
-        }) && NativeReadContext::from_snapshot(source).is_ok_and(|context| self.matches_context(&context))
+        }) && source.snapshot_read_context().is_ok_and(|context| self.matches_context(&context))
     }
 
     /// Native updateability describes this connected database at the point; it is not a general primary-role proof.
@@ -344,7 +344,7 @@ impl DatabasePropertiesRead {
             };
             observation = Some(point);
         }
-        let context = ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) };
+        let context = ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) };
         let read = Self { target: source.target.clone(), context, source: coverage, observation, read_complete };
         read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
     }

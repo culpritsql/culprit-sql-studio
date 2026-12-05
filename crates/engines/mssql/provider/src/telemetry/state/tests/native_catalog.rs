@@ -89,7 +89,7 @@ async fn native_missing_index_hints_use_the_existing_decoder_and_known_read_writ
             }
         ));
         assert!(description.target.database().unwrap().incarnation.is_none());
-        assert!(NativeReadContext::from_snapshot(&description).unwrap().has_qualified_local_owner());
+        assert!(description.snapshot_read_context().unwrap().has_qualified_local_owner());
         let rows = drain(&mut source).await;
         assert_eq!(rows.len(), 1);
         let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };

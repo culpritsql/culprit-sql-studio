@@ -51,7 +51,7 @@ async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) ->
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
             SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
-            &NativeReadContext::from_snapshot(&harness.backend.activity.source).unwrap(),
+            &harness.backend.activity.source.snapshot_read_context().unwrap(),
         )
         .unwrap(),
     );
@@ -267,7 +267,7 @@ async fn partial_native_allocations_answer_only_context_and_preserve_missing_com
         &original.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)).unwrap().focus;
     let execution = SourceReadExecutionScope::from_context(
         focus.question,
-        &NativeReadContext::from_snapshot(&runtime.fixture.backend.activity.source).unwrap(),
+        &runtime.fixture.backend.activity.source.snapshot_read_context().unwrap(),
     )
     .unwrap();
     let (source, records) = temporary_resource_result(focus, &execution, culprit_model::SourceState::Partial);

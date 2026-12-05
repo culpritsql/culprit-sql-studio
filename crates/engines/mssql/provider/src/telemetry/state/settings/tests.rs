@@ -129,7 +129,7 @@ async fn boxed_settings_reuse_four_native_families_with_local_authority_and_exac
     let roster = culprit_portable_roster::builtin_roster();
     let mut source = settings_source(replies(), &request());
     let description = source.describe().await.unwrap();
-    let context = NativeReadContext::from_snapshot(&description).unwrap();
+    let context = description.snapshot_read_context().unwrap();
     assert!(context.has_qualified_local_owner());
     assert!(description.target.database().unwrap().incarnation.is_none());
     let snapshot = description.observation.snapshot().unwrap();

@@ -45,7 +45,7 @@ fn report_with(
     };
     culprit_core::analysis::page_waits::explain_writers(
         focus,
-        &NativeReadContext::from_snapshot(&source).unwrap(),
+        &source.snapshot_read_context().unwrap(),
         row_available.then_some(&row),
         source_available.then_some(&outcome),
         culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),

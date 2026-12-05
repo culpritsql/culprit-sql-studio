@@ -71,7 +71,8 @@ impl PageTaskHolderFocus {
                 } => *activity == self.participant.parent.capture_ref(),
                 _ => true,
             }
-            && NativeReadContext::from_snapshot(source)
+            && source
+                .snapshot_read_context()
                 .is_ok_and(|context| context.database_writable == self.participant.database_writable)
             && source.captured_range().is_ok_and(|range| range.scope_id == reference.source_scope_id)
             && row.request.key == self.participant.original.key

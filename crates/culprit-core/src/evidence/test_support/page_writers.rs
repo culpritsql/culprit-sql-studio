@@ -186,7 +186,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
             crate::facts::MssqlFact::PageWaitWritersScope { focus: Box::new(focus), database_writable: Some(true) },
         ),
     };
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     let SourceObservation::Snapshot {
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. })),
         ..

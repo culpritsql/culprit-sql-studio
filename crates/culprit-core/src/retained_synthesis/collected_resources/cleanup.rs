@@ -52,7 +52,7 @@ pub fn from_original(original: &dyn OriginalProjection<NativeProjection>) -> Res
     let local_cleanup =
         native.dataset == SnapshotDataset::Cleanup && matches!(source.partition, SourcePartition::InstanceLocal { .. });
     if local_cleanup {
-        let context = NativeReadContext::from_snapshot(source)?;
+        let context = source.snapshot_read_context()?;
         if context.target.engine() != crate::engine_ids::MSSQL
             || !context.has_qualified_local_owner()
             || !matches!(context.partition, SourcePartition::InstanceLocal { member: Some(ref member), .. }

@@ -34,7 +34,7 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
         .collect::<Vec<_>>();
     culprit_core::analysis::request_memory::explain_in(
         culprit_core::analysis::request_memory::RequestMemoryEvidence {
-            context: &NativeReadContext::from_snapshot(source).unwrap(),
+            context: &source.snapshot_read_context().unwrap(),
             observations: &observations,
         },
         Some(&source_outcome(source)),

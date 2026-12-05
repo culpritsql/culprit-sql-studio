@@ -37,7 +37,7 @@ fn compilation_impl(
     input.bounds()?;
     let rows = input.rows()?;
     let source = input.outcome(rows.len())?;
-    let context = NativeReadContext::from_snapshot(capture.source())?;
+    let context = capture.source().snapshot_read_context()?;
     let definition_capture = definitions.map(QueryStoreDefinitionCapture::new).transpose()?;
     let definitions_read = definition_capture.as_ref().map(QueryStoreDefinitionCapture::evidence);
     let bind_error = |cause| remap_integrity(&cause, |error| locate_error!(error));
@@ -83,7 +83,7 @@ fn select_baseline(baseline: &EvidenceCapture) -> Result<CompilationBaseline> {
     let source = before.outcome(rows.len())?;
     CompilationBaseline::from_observations(
         &before.coverage.source,
-        Some(NativeReadContext::from_snapshot(baseline.source())?),
+        Some(baseline.source().snapshot_read_context()?),
         Some(source.state),
         &rows,
         None,

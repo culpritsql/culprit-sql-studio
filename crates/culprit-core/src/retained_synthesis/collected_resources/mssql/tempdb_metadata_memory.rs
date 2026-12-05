@@ -10,7 +10,9 @@ pub fn tempdb_metadata_memory(capture: &EvidenceCapture) -> Result<CollectedTemp
         .into_iter()
         .find(|input| input.coverage.source == crate::source_id::TEMPDB_METADATA_MEMORY)
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    let context = NativeReadContext::from_snapshot(capture.source())
+    let context = capture
+        .source()
+        .snapshot_read_context()
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let rows = input.rows()?;
     let report = culprit_core::analysis::tempdb_metadata_memory::explain(TempdbMetadataMemoryEvidence {

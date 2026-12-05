@@ -302,6 +302,46 @@ impl NativeReadContext {
             && self.target == other.target
             && self.partition == other.partition
     }
+
+    /// Bind a point to this original native instance, epoch and read interval. Endpoint agreement does not
+    /// establish continuous ownership or capacity between reads.
+    pub fn contains_instance_point(&self, engine: EngineId, instance_id: &str, epoch: &str, observed_at: &str) -> bool {
+        let (
+            CollectionTarget::Shared(owner),
+            SourcePartition::InstanceLocal { member: Some(member), epoch: Some(original_epoch) },
+        ) = (&self.target, &self.partition)
+        else {
+            return false;
+        };
+        self.has_qualified_local_owner()
+            && owner == member
+            && owner.engine == engine
+            && owner.kind == SharedResourceKind::Instance
+            && owner.telemetry_id().is_ok_and(|original| original == instance_id)
+            && original_epoch == epoch
+            && culprit_model::time::ObservationBounds::new(&self.observed_from, &self.observed_until)
+                .is_some_and(|bounds| bounds.contains(observed_at))
+    }
+
+    /// Cache identity for one observed native request; it grants neither admission nor incident attribution.
+    pub fn request_key(
+        &self,
+        actor: &culprit_model::identity::ActivityKey,
+        statement: &culprit_model::identity::NativeIdentity,
+    ) -> Option<String> {
+        if !self.has_qualified_local_owner() || !actor.is_valid() || actor.request.is_none() || !statement.is_valid() {
+            return None;
+        }
+        serde_json::to_vec(&(
+            self.target.telemetry_id().ok()?,
+            &self.partition,
+            self.database_writable,
+            actor,
+            statement,
+        ))
+        .ok()
+        .map(|bytes| culprit_model::plan::digest(&bytes))
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

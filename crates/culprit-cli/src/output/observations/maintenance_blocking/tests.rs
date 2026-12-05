@@ -47,7 +47,7 @@ fn report(
     let (snapshot, result) = fixture.maintenance_source.observation.maintenance_progress_result().unwrap();
     let progress = MaintenanceProgressSnapshot {
         source: snapshot.sources[0].source.clone(),
-        context: NativeReadContext::from_snapshot(&fixture.maintenance_source).unwrap(),
+        context: fixture.maintenance_source.snapshot_read_context().unwrap(),
         coverage: snapshot.sources[0].clone(),
         result: result.clone(),
         observations: fixture

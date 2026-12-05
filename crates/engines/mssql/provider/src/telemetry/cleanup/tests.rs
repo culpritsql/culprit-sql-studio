@@ -121,7 +121,7 @@ async fn original_cleanup_reader_keeps_local_authority_and_exact_adr_off_on_disp
     for adr in [false, true] {
         let (mut source, trace) = source(replies(adr), &request());
         let description = source.describe().await.unwrap();
-        assert!(NativeReadContext::from_snapshot(&description).unwrap().has_qualified_local_owner());
+        assert!(description.snapshot_read_context().unwrap().has_qualified_local_owner());
         assert_eq!(description.target.database().unwrap().incarnation, None);
         assert_eq!(description.continuity, SourceContinuity::Unverified);
         let snapshot = description.observation.snapshot().unwrap();

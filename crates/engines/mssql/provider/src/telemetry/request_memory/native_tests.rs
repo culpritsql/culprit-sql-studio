@@ -44,7 +44,7 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
         SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
             if member.kind == SharedResourceKind::Instance
     ));
-    assert!(NativeReadContext::from_snapshot(&description).unwrap().has_qualified_local_owner());
+    assert!(description.snapshot_read_context().unwrap().has_qualified_local_owner());
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory));
     assert_eq!(snapshot.records, 0, "the owned baseline has no application grant actors");

@@ -139,7 +139,7 @@ fn actor(
         }) else {
             continue;
         };
-        let context = NativeReadContext::from_activity(original.source)?;
+        let context = original.source.activity_read_context()?;
         if context.target != after.context.target
             || context.partition != after.context.partition
             || context.database_writable != after.context.database_writable

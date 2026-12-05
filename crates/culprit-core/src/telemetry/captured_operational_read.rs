@@ -33,7 +33,7 @@ impl CapturedOperationalRead {
     }
 
     pub fn context(&self) -> Result<NativeReadContext> {
-        NativeReadContext::from_snapshot(&self.description)
+        self.description.snapshot_read_context()
     }
 
     pub fn source_coverage(&self, name: &str) -> Option<&StateSourceCoverage> {

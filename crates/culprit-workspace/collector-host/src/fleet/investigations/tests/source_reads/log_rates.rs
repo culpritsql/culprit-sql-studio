@@ -41,11 +41,9 @@ async fn fixture(cost_qualified: bool) -> Harness {
     receipt.tested_budget.max_snapshot_rows = 64;
     receipt.tested_budget.page_rows = 64;
     receipt.scope = RecipeCostScope::NativeRead(
-        NativeSourceReadScope::from_context(
-            &NativeReadContext::from_activity(&harness.backend.activity.source).unwrap(),
-        )
-        .unwrap()
-        .into(),
+        NativeSourceReadScope::from_context(&harness.backend.activity.source.activity_read_context().unwrap())
+            .unwrap()
+            .into(),
     );
     if !cost_qualified {
         harness.backend.recipe.admission = RecipeAdmission::Unqualified;

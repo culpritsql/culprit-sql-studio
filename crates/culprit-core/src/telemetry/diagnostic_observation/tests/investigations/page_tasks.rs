@@ -174,7 +174,7 @@ fn paired_question_retains_the_full_native_frame_context_without_fabricating_a_c
         panic!()
     };
     assert!(focus.original.wait.is_none());
-    assert_eq!(**original_context, NativeReadContext::from_activity(&case.source).unwrap());
+    assert_eq!(**original_context, case.source.activity_read_context().unwrap());
     assert!(question.matches_parent(&case.source, &case.rows[0].1, &case.rows[0].0));
     assert_eq!(question.references().collect::<Vec<_>>(), [&case.rows[0].0]);
     let selection = question.activity_selection().unwrap();

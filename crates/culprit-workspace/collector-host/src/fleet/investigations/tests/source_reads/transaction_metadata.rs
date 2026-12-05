@@ -13,7 +13,7 @@ async fn fixture() -> Harness {
     let original = transaction_metadata_original(TransactionMetadataWait::Subtransaction);
     let mut fixture =
         Harness::with_activity(Frame { source: original.source, records: vec![original.original.record] }).await;
-    let context = NativeReadContext::from_activity(&fixture.backend.activity.source).unwrap();
+    let context = fixture.backend.activity.source.activity_read_context().unwrap();
     let recipe = &mut fixture.backend.recipe;
     recipe.id = "controlled.transaction-metadata".into();
     recipe.version = 2;

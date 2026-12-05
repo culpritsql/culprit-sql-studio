@@ -247,7 +247,7 @@ impl SourceReadFocus {
     pub fn original_context(&self, source: &CollectionDescription) -> Result<NativeReadContext> {
         match &self.prerequisite {
             SourceReadPrerequisite::Mssql(proof) => proof.original_context(source),
-            _ => NativeReadContext::from_activity(source),
+            _ => source.activity_read_context(),
         }
     }
     fn original_condition_matches(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {

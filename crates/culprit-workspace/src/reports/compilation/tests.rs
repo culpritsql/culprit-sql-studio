@@ -8,7 +8,7 @@ use culprit_core::{
 
 fn snapshot(point: usize) -> Snapshot {
     let (source, records) = compilation_interval_evidence().into_iter().nth(point).unwrap();
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     let database = context.target.database().unwrap().clone();
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))

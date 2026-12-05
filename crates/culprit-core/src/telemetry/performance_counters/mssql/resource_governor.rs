@@ -147,7 +147,8 @@ pub fn resource_governor_fits_source(sample: &NativeCounterSet, source: &Collect
         return false;
     }
     match observer(sample) {
-        Ok(Observer::Instance { .. }) => NativeReadContext::from_snapshot(source)
+        Ok(Observer::Instance { .. }) => source
+            .snapshot_read_context()
             .is_ok_and(|context| MssqlResourceGovernorCounterSet::fits_context(sample, &context)),
         Ok(Observer::Pool) => mssql_pool_current_authority(source)
             .is_ok_and(|authority| authority.is_some_and(|authority| authority.accepts_governor_sample(sample))),

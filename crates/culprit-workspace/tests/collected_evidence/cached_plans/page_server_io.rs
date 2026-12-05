@@ -102,7 +102,7 @@ fn verify_plan(
         _ => unreachable!(),
     }
     if case == Case::UnqualifiedOwner {
-        assert!(!NativeReadContext::from_snapshot(source).unwrap().has_qualified_local_owner());
+        assert!(!source.snapshot_read_context().unwrap().has_qualified_local_owner());
     }
     assert!(plan.insights.as_ref().unwrap().items.iter().all(|insight| insight.fix_sql.is_none()));
 }

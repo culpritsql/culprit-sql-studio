@@ -18,7 +18,7 @@ async fn prepared(qualified: bool) -> Runtime {
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
             SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
-            &NativeReadContext::from_activity(&harness.backend.activity.source).unwrap(),
+            &harness.backend.activity.source.activity_read_context().unwrap(),
         )
         .unwrap(),
     );

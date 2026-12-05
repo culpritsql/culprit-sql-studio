@@ -84,11 +84,9 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
         .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
         .unwrap()
         .unwrap();
-    let execution = SourceReadExecutionScope::from_context(
-        focus.question,
-        &NativeReadContext::from_snapshot(basis_orig.source()).unwrap(),
-    )
-    .unwrap();
+    let execution =
+        SourceReadExecutionScope::from_context(focus.question, &basis_orig.source().snapshot_read_context().unwrap())
+            .unwrap();
 
     let base_state =
         if case == TaskFollowupCase::UnavailableSource { SourceState::Unavailable } else { SourceState::Collected };

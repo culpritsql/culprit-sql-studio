@@ -15,7 +15,7 @@ impl MssqlCatalogEvidence<'_> {
             _ => return Err(locate_error!(invalid())),
         };
         let native = self.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        let context = NativeReadContext::from_snapshot(self.description)?;
+        let context = self.description.snapshot_read_context()?;
         let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
         if native.dataset != expected
             || context.target.engine() != crate::engine_ids::MSSQL

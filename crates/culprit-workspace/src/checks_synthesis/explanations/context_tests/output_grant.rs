@@ -290,7 +290,7 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
     assert_eq!(result.source().partition, SourcePartition::Target);
     assert_eq!(RequestMemorySnapshot::acquisition_context(result.source()).unwrap(), answer.result_context);
     assert_eq!(
-        NativeReadContext::from_snapshot(result.source()).unwrap().partition,
+        result.source().snapshot_read_context().unwrap().partition,
         SourcePartition::Target,
         "logical snapshot semantics remain unchanged"
     );

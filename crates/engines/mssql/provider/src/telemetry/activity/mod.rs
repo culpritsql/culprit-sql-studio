@@ -79,8 +79,7 @@ impl<R: crate::read::NativeRead> culprit_core::read_adapter::ObservationReader f
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         if let Some(profile) = &self.profile {
-            profile
-                .verify_final(&NativeReadContext::from_activity(description)?, self.reader.connection_generation())?;
+            profile.verify_final(&description.activity_read_context()?, self.reader.connection_generation())?;
         }
         Ok(self.verified.as_ref() == Some(description))
     }

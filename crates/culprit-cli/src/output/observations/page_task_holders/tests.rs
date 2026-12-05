@@ -35,7 +35,7 @@ fn report(case: PageTaskHolderCase, row_available: bool, source_available: bool)
     };
     culprit_core::analysis::page_waits::explain_task_holders(
         focus,
-        &NativeReadContext::from_snapshot(&source).unwrap(),
+        &source.snapshot_read_context().unwrap(),
         row_available.then_some(row.as_ref()),
         source_available.then_some(&outcome),
     )

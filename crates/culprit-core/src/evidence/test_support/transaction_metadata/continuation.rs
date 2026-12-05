@@ -220,11 +220,8 @@ pub fn transaction_metadata_continuation_history(
     )
     .unwrap()
     .unwrap();
-    let execution = SourceReadExecutionScope::from_context(
-        focus.question,
-        &NativeReadContext::from_activity(&fresh.source).unwrap(),
-    )
-    .unwrap();
+    let execution =
+        SourceReadExecutionScope::from_context(focus.question, &fresh.source.activity_read_context().unwrap()).unwrap();
     let (source, values) =
         transaction_metadata_continuation_result(&focus, &execution, case, TransactionMetadataObservation::Continued);
     let (capture, results, refs) = original(&source, &values, 4);

@@ -660,7 +660,8 @@ impl MssqlFact {
                     ) => {
                         request.subject == CollectionSubject::Database
                             && original_activity.as_ref() == Some(activity)
-                            && NativeReadContext::from_snapshot(source)
+                            && source
+                                .snapshot_read_context()
                                 .is_ok_and(|current| current.matches_earlier_scope(original_context))
                     }
                     (SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets), None, None, None, None) => {
@@ -805,13 +806,13 @@ impl MssqlFact {
             Self::MssqlAgentJobsScope { metadata } => Ok(Some(metadata.accepts(snapshot, row))),
             Self::PageTaskHoldersScope { focus, .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::PageTaskHolders(point))) => {
-                    Ok(Some(focus.accepts_observation(&NativeReadContext::from_snapshot(source)?, point)))
+                    Ok(Some(focus.accepts_observation(&source.snapshot_read_context()?, point)))
                 }
                 _ => Ok(Some(false)),
             },
             Self::PageWaitWritersScope { focus, .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::PageWaitWriters(point))) => {
-                    Ok(Some(focus.accepts_observation(&NativeReadContext::from_snapshot(source)?, point)))
+                    Ok(Some(focus.accepts_observation(&source.snapshot_read_context()?, point)))
                 }
                 _ => Ok(Some(false)),
             },

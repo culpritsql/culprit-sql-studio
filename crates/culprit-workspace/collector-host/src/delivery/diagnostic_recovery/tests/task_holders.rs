@@ -222,7 +222,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
         capture,
         request(culprit_core::facts::MssqlFact::page_wait_tasks_selection(
             other,
-            Box::new(NativeReadContext::from_activity(&fixture.original.source).unwrap()),
+            Box::new(fixture.original.source.activity_read_context().unwrap()),
             {
                 let original = load_diagnostic_input(&fixture.store, &fixture.original.range_id).await.unwrap();
                 let rows = super::super::input_rows(&original).unwrap();

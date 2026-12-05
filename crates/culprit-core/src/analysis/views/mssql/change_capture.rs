@@ -14,7 +14,7 @@ pub(super) fn qualify<'a>(
     read_complete: bool,
 ) -> Result<QualifiedCapture<'a>> {
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let fallback = NativeReadContext::from_snapshot(source)?;
+    let fallback = source.snapshot_read_context()?;
     if !family.valid_header(header)
         || source.target.engine() != crate::engine_ids::MSSQL
         || !fallback.has_qualified_local_owner()

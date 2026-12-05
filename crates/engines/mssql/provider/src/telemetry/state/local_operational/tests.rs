@@ -140,7 +140,7 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
     for (edition, writable) in [(2, true), (3, true), (4, true), (8, true), (3, false), (8, false)] {
         let mut source = file_source(replies(edition, writable), &request());
         let description = source.describe().await.unwrap();
-        let context = NativeReadContext::from_snapshot(&description).unwrap();
+        let context = description.snapshot_read_context().unwrap();
         assert!(context.has_qualified_local_owner(), "edition {edition}, writable {writable}");
         assert!(description.target.database().unwrap().incarnation.is_none());
         assert_eq!(context.database_writable, None, "ordinary Snapshot does not borrow acquisition role");

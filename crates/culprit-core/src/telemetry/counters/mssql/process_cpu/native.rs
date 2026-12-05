@@ -260,7 +260,7 @@ pub fn cpu_profile_observation_fits(row: &crate::Observation, source: &Collectio
     if !cpu_profile_header_is_valid(source) || !row.is_valid() {
         return false;
     }
-    let Ok(context) = NativeReadContext::from_snapshot(source) else { return false };
+    let Ok(context) = source.snapshot_read_context() else { return false };
     match &row.body {
         crate::ObservationBody::CounterSet(sample) if cpu_pool_candidate(sample) => {
             row.source == MSSQL_CPU_POOLS_SOURCE && MssqlCpuPoolPoint::from_original(sample, &context).is_ok()

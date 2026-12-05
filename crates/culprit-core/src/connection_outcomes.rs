@@ -137,7 +137,7 @@ impl ConnectionOutcomeSnapshot {
         }
         let snapshot = Self {
             target: source.target.clone(),
-            context: ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) },
+            context: ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) },
             sources: native.sources.clone(),
             observations: observations
                 .iter()

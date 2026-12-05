@@ -25,7 +25,7 @@ async fn genuine_ready_component_captures_keep_original_native_coverage_all_bodi
         );
         let original = source.observation.snapshot().unwrap();
         assert_eq!(input.source_coverage(HYPERSCALE_LOG_COMPONENTS_SOURCE), original.sources.first());
-        assert_eq!(input.context().unwrap(), NativeReadContext::from_snapshot(&source).unwrap());
+        assert_eq!(input.context().unwrap(), source.snapshot_read_context().unwrap());
     }
 }
 #[tokio::test]

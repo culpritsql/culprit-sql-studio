@@ -49,7 +49,7 @@ impl<'a> CapturedEntries<'a> {
         else {
             return Err(locate_error!(invalid()));
         };
-        let mut context = NativeReadContext::from_snapshot(capture.source())?;
+        let mut context = capture.source().snapshot_read_context()?;
         // The canonical source header binds this original focus to the same target/member/process. The provider
         // separately verifies a known original role before its frame and at settlement; unknown stays unknown.
         context.database_writable = focus.context.database_writable;

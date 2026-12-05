@@ -49,7 +49,7 @@ async fn mi_current_settings_preserve_database_and_server_scopes_in_eighteen_tot
         let original = source.describe().await.unwrap();
         assert!(original.matches_request(&requested).is_ok());
         assert!(original.target.database().unwrap().incarnation.is_none());
-        let context = NativeReadContext::from_snapshot(&original).unwrap();
+        let context = original.snapshot_read_context().unwrap();
         assert!(context.has_qualified_local_owner());
         let SourcePartition::InstanceLocal { member: Some(instance), epoch: Some(epoch) } = &original.partition else {
             panic!()

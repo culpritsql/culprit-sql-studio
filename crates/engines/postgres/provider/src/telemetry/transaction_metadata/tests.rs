@@ -104,7 +104,7 @@ async fn original_at(at: &str) -> (CollectionDescription, ActivityObservation) {
 }
 async fn request() -> CollectionRequest {
     let (source, original) = original_at(AT).await;
-    let context = NativeReadContext::from_activity(&source).unwrap();
+    let context = source.activity_read_context().unwrap();
     let parent = fixture::focus_from(&source, original.clone());
     let focus = SourceReadFocus {
         basis: Box::new(parent.parent),
@@ -392,8 +392,7 @@ async fn continuation_request() -> CollectionRequest {
         }),
     };
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &NativeReadContext::from_activity(&source).unwrap())
-            .unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &source.activity_read_context().unwrap()).unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },

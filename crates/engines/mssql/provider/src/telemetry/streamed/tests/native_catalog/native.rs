@@ -44,7 +44,7 @@ async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
         let captured =
             captures.capture_with_cancellation(CollectionSelection::plain_snapshot(dataset), cancellation).await?;
         let source = captured.source()?;
-        let context = NativeReadContext::from_snapshot(source)?;
+        let context = source.snapshot_read_context()?;
         assert_eq!(captured.manifest.status, CollectionStatus::Complete, "{dataset:?}");
         assert!(context.has_qualified_local_owner(), "{dataset:?}");
         assert_eq!(context.database_writable, Some(true), "{dataset:?}");

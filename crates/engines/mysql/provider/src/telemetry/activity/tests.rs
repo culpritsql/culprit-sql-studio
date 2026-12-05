@@ -282,7 +282,7 @@ async fn source_owned_baseline_admission_binds_both_supported_native_members_and
         admitted(&mut reader, &request);
         let mut source = FrozenSource::new(reader, &request).unwrap();
         let description = source.describe().await.unwrap();
-        assert!(NativeReadContext::from_activity(&description).unwrap().has_qualified_local_owner());
+        assert!(description.activity_read_context().unwrap().has_qualified_local_owner());
         assert!(description.observation.activity().unwrap().coverage.complete_scope);
         let CollectionRead::Page { next_cursor: None, .. } =
             source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap()

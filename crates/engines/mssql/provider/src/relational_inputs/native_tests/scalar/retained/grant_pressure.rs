@@ -451,7 +451,7 @@ fn grants(captured: &Captured) -> Vec<&ExecutionGrantObservation> {
 
 fn grant_report(captured: &Captured) -> culprit_core::Result<culprit_core::MemoryParticipantsReport> {
     let source = captured.source()?;
-    let context = NativeReadContext::from_snapshot(source)?;
+    let context = source.snapshot_read_context()?;
     let coverage = &source.observation.snapshot().ok_or_else(crate::read::invalid_data)?.sources[0];
     let outcome = SourceOutcome {
         source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),

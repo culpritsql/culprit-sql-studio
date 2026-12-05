@@ -19,7 +19,7 @@ pub fn analyze_diagnostic_page_task_holders(
     else {
         return Err(crate::locate_error!(invalid()));
     };
-    let context = NativeReadContext::from_snapshot(source)?;
+    let context = source.snapshot_read_context()?;
     if !source.observation.covers_request()
         || !input.is_valid()
         || !previous.is_valid()

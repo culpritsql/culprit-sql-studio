@@ -20,7 +20,7 @@ pub fn explain(evidence: PoolSettingsEvidence<'_>) -> Result<PoolSettingsReport>
     report.member_database = Some(membership.database.database.clone());
     report.logical_server = Some(membership.member.id.clone());
     report.context =
-        Some(ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(evidence.source)?) });
+        Some(ObservationReadContext::Native { context: Box::new(evidence.source.snapshot_read_context()?) });
     report.native_source = Some(source.clone());
     report.source_state =
         if !evidence.read_complete && source.records > 0 { SourceState::Partial } else { source.state };

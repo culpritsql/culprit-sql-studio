@@ -58,7 +58,7 @@ impl ConfiguredLogRateLimits {
 
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
-            && NativeReadContext::from_snapshot(source).is_ok_and(|context| self.matches_context(&context))
+            && source.snapshot_read_context().is_ok_and(|context| self.matches_context(&context))
     }
 }
 
@@ -84,7 +84,7 @@ impl ConfiguredLogRateRead {
             .find(|source| source.source == CONFIGURED_LOG_RATES_SOURCE)
             .ok_or_else(|| crate::locate_error!(invalid()))?;
         let read = Self {
-            context: NativeReadContext::from_snapshot(source)?,
+            context: source.snapshot_read_context()?,
             source: declared.clone(),
             observation: observation.map(Box::new),
         };

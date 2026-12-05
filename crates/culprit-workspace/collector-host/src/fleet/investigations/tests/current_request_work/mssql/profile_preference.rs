@@ -26,7 +26,7 @@ fn followup_recipe(harness: &Harness, question: SourceReadQuestion, id: &str) ->
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
             question,
-            &NativeReadContext::from_activity(&harness.backend.activity.source).unwrap(),
+            &harness.backend.activity.source.activity_read_context().unwrap(),
         )
         .unwrap(),
     );

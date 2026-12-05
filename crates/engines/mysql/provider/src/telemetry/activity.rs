@@ -74,7 +74,7 @@ impl<R: crate::read::OwnedRead> ObservationReader for ActivityReader<R> {
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         if let Some(profile) = self.connector.profile() {
-            profile.verify_final(&NativeReadContext::from_activity(description)?, self.io.connection_generation())?;
+            profile.verify_final(&description.activity_read_context()?, self.io.connection_generation())?;
         }
         Ok(self.verified.as_ref() == Some(description)
             && self.generation.is_some()

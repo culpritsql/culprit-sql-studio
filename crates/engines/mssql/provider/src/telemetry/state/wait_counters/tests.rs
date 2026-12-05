@@ -73,7 +73,7 @@ async fn boxed_and_mi_instance_waits_reuse_server_reader_and_seal_exact_scope_an
         };
         assert_eq!(target, owner);
         assert!(valid_digest(epoch));
-        let context = NativeReadContext::from_snapshot(&original).unwrap();
+        let context = original.snapshot_read_context().unwrap();
         assert!(context.database_writable.is_none(), "shared server waits do not borrow a member database role");
         let records = drain(&mut source).await;
         assert_eq!(records.len(), 2, "idle types stay in raw evidence");

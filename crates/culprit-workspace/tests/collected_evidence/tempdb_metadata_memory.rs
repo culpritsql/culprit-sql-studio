@@ -29,7 +29,7 @@ async fn authenticated_tempdb_metadata_points_preserve_native_scope_nullable_fea
             })
             .collect::<Vec<_>>();
         let expected = explain(TempdbMetadataMemoryEvidence {
-            context: &NativeReadContext::from_snapshot(&source).unwrap(),
+            context: &source.snapshot_read_context().unwrap(),
             coverage: &source.observation.snapshot().unwrap().sources[0],
             observations: &rows,
             read_complete: true,

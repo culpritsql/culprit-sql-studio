@@ -133,7 +133,7 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     };
     let mut foreign = read.clone();
     foreign.context =
-        Some(ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(&source).unwrap()) });
+        Some(ObservationReadContext::Native { context: Box::new(source.snapshot_read_context().unwrap()) });
     snapshot.pressure.as_mut().unwrap().native.wait_counters = Some(Box::new(foreign));
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
@@ -196,8 +196,7 @@ fn unknown_original_namespace_keeps_independent_waits_with_an_explicit_qualifica
             sources: read.sources.clone(),
         }),
     };
-    read.context =
-        Some(ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(&source).unwrap()) });
+    read.context = Some(ObservationReadContext::Native { context: Box::new(source.snapshot_read_context().unwrap()) });
     let original = read.context.clone();
     snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(Box::new(read));
     let report = explain_snapshot(&snapshot).unwrap().unwrap();

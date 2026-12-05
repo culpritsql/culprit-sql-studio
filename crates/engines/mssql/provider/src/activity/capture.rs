@@ -271,8 +271,7 @@ impl PendingActivityFrame {
             observation: SourceObservation::plain_activity(activity),
         };
         if let Some(profile) = profile {
-            profile
-                .verify_final(&NativeReadContext::from_activity(&description)?, reader.io.connection_generation())?;
+            profile.verify_final(&description.activity_read_context()?, reader.io.connection_generation())?;
         }
         Ok(CompletedActivityFrame { description, frame: baseline.frame, action_context })
     }

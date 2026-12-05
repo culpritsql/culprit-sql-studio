@@ -14,7 +14,7 @@ pub(super) fn explain_source(
     observations: &[&crate::Observation],
     read_complete: bool,
 ) -> Result<SchedulerReport> {
-    let context = NativeReadContext::from_snapshot(source)?;
+    let context = source.snapshot_read_context()?;
     let pool = mssql_pool_current_authority(source)?.filter(|authority| authority.native.is_some());
     let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     if !valid_owner(&context) && pool.is_none()

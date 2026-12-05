@@ -68,7 +68,7 @@ fn original_governor_output_keeps_native_ids_local_clock_and_partial_unknown_val
 
 fn report(case: PerformanceCounterCase, missing: bool) -> PerformanceCounterReport {
     let (source, records) = performance_counter_evidence(case);
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     let coverage = &source.observation.snapshot().unwrap().sources[0];
     let rows = records
         .iter()

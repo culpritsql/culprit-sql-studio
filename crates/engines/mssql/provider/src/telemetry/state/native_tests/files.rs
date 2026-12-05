@@ -75,7 +75,7 @@ async fn capture_native_file_census() {
     );
     assert!(captured.manifest.source_queries < 22, "include the existing separately reserved setup allowance");
     let source = captured.source().unwrap();
-    let context = NativeReadContext::from_snapshot(source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     assert!(context.has_qualified_local_owner());
     assert!(source.target.database().unwrap().incarnation.is_none());
     assert_eq!(context.database_writable, None, "original Snapshot does not borrow an acquisition role");

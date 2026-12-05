@@ -153,7 +153,7 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
         member.engine = engine.clone();
         assert!(source.partition_is_consistent());
         assert!(
-            NativeReadContext::from_snapshot(&source).unwrap().has_qualified_local_owner(),
+            source.snapshot_read_context().unwrap().has_qualified_local_owner(),
             "qualified local ownership is vendor-neutral"
         );
         let fixture = Fixture::for_foreign_owner_refusal(source, records.clone()).await;

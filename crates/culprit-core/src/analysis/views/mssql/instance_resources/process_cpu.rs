@@ -12,7 +12,7 @@ pub fn explain_source(
     observations: &[&crate::Observation],
     read_complete: bool,
 ) -> Result<ProcessCpuReport> {
-    let context = NativeReadContext::from_snapshot(source)?;
+    let context = source.snapshot_read_context()?;
     if context.target.engine() != crate::engine_ids::MSSQL
         || source.observation.snapshot().is_none_or(|snapshot| {
             snapshot.dataset != SnapshotDataset::Operational || !snapshot.sources.iter().any(|value| value == coverage)

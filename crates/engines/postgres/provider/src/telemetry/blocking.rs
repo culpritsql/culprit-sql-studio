@@ -92,7 +92,7 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
     }
     async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
         if let Some(profile) = &self.profile {
-            profile.verify_final(&NativeReadContext::from_activity(source)?, self.io.connection_generation())?;
+            profile.verify_final(&source.activity_read_context()?, self.io.connection_generation())?;
         }
         Ok(self.verified.as_ref() == Some(source))
     }

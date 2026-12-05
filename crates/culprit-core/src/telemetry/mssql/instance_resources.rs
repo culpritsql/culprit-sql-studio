@@ -187,7 +187,7 @@ impl MssqlInstanceResourceObservation {
                         && coverage.records == 1
                         && (!coverage.complete_scope || self.has_complete_population())
                 })
-        }) && NativeReadContext::from_snapshot(source).is_ok_and(|context| self.matches_context(&context))
+        }) && source.snapshot_read_context().is_ok_and(|context| self.matches_context(&context))
     }
 
     fn exact_values(&self) -> [Option<&str>; 11] {
@@ -275,7 +275,7 @@ impl InstanceResourceRead {
             return Err(crate::locate_error!(invalid()));
         }
         let read = Self {
-            context: ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) },
+            context: ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) },
             source: coverage,
             observation,
             read_complete,

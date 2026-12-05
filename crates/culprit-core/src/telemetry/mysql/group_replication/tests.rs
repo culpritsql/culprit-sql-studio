@@ -80,7 +80,7 @@ fn native_group_points_keep_wide_integer_null_zero_and_independent_member_identi
     )
     .unwrap();
     assert_eq!(exported.record, row(point));
-    assert_eq!(NativeReadContext::from_snapshot(&source).unwrap().database_writable, None);
+    assert_eq!(source.snapshot_read_context().unwrap().database_writable, None);
     assert!(source.target.database().is_none());
 }
 #[test]

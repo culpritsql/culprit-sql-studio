@@ -92,7 +92,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
         reason: None,
     });
     scan.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
-        context: NativeReadContext::from_snapshot(source).unwrap(),
+        context: source.snapshot_read_context().unwrap(),
         source: coverage.source.clone(),
         observed_at: native.observed_from.clone(),
         observations: observations(rows).into_iter().cloned().collect(),
@@ -171,7 +171,7 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
         .into_iter()
         .find(|(_, rows)| observations(rows).iter().any(|row| row.resource_observation.is_some()))
         .expect("native shared-resource corpus");
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     assert!(context.has_qualified_local_owner());
     assert!(matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
         if member.kind == SharedResourceKind::Instance));
@@ -333,7 +333,7 @@ async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_b
         for native_statement_observed in [false, true] {
             let recovery_only = matches!(&statement, DefinitionPayload::Available { text, .. } if text.len() > 1024);
             let (source, mut rows) = request_memory_evidence(statement.clone(), true);
-            assert!(NativeReadContext::from_snapshot(&source).unwrap().has_qualified_local_owner());
+            assert!(source.snapshot_read_context().unwrap().has_qualified_local_owner());
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

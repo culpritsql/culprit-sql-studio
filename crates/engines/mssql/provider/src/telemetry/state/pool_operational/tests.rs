@@ -466,7 +466,7 @@ async fn a_known_readonly_operational_anchor_keeps_its_role_and_unknown_or_chang
     }
     let mut source = scripted_source(data, 22);
     let original = source.describe().await.unwrap();
-    assert_eq!(NativeReadContext::from_snapshot(&original).unwrap().database_writable, Some(false));
+    assert_eq!(original.snapshot_read_context().unwrap().database_writable, Some(false));
     drain(&mut source).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     let _ = source.close().await;

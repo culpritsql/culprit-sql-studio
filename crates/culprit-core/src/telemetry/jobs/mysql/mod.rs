@@ -195,7 +195,7 @@ impl MysqlEventsSnapshot {
             return Err(crate::locate_error!(invalid()));
         }
         let read = Self {
-            context: NativeReadContext::from_snapshot(source)?,
+            context: source.snapshot_read_context()?,
             metadata: metadata.as_ref().clone(),
             sources: snapshot.sources.clone(),
             observations,

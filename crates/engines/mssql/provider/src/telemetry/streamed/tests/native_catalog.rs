@@ -80,7 +80,7 @@ async fn completes<D: SnapshotRecipe>(recipe: D, row: Rec, edition: i64, writabl
     assert!(next_cursor.is_none());
     let completion = source.finish().await.unwrap();
     let completed = initial.completed(completion).unwrap().unwrap();
-    let context = NativeReadContext::from_snapshot(&completed).unwrap();
+    let context = completed.snapshot_read_context().unwrap();
     assert!(context.has_qualified_local_owner());
     assert_eq!(context.database_writable, Some(writable));
     assert_eq!(context.observed_from, canonical_time(FROM).unwrap());

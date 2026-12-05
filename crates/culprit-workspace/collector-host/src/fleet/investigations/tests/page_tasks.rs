@@ -104,7 +104,7 @@ pub(super) fn population_frame(
     point.task_wait.as_mut().unwrap().observed_at = at(0);
     row.key = point.key().unwrap();
     assert!(point.fits_source_scope(&source));
-    assert!(NativeReadContext::from_snapshot(&source).unwrap().matches_earlier_scope(original));
+    assert!(source.snapshot_read_context().unwrap().matches_earlier_scope(original));
     Frame { source, records }
 }
 

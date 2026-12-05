@@ -202,7 +202,7 @@ MysqlQuestion.ts MysqlScheduledEvent.ts MysqlSessionContext.ts MysqlStageEvent.t
 MysqlStageUnavailable.ts MysqlStatusReading.ts NamedRule.ts NativeBlockingOwnerContext.ts
 NativeCatalogCounters.ts NativeCatalogDefinition.ts NativeCounterRatio.ts NativeCounterSample.ts
 NativeCounterSet.ts NativeDefinitionReference.ts NativeForcedPlan.ts NativeLockEvidence.ts NativeLogAnalysis.ts
-NativeLogArtifact.ts NativeLogFormat.ts NativeMeasurementKey.ts NativeQueryHint.ts NativeReadContext.ts
+NativeLogArtifact.ts NativeLogFormat.ts NativeMeasurementKey.ts NativeQueryHint.ts
 NativeReadOwnerBinding.ts NativeReadSettlement.ts NativeReadWorkIssue.ts NativeReadWorkState.ts
 NativeRecordIdentity.ts NativeRelationLockEdge.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
 NativeRetainedPlan.ts NativeRuntimePopulation.ts NativeRuntimePopulationCatalog.ts
@@ -210,7 +210,7 @@ NativeSessionIntervalSummary.ts NativeSessionReadSummary.ts NativeSessionReadWor
 NativeSettingsFormat.ts NativeSourceReadScope.ts NativeTuningRecommendation.ts NativeWaitMeaning.ts
 NodeResource.ts NodeResources.ts NothingToCheck.ts NumaNodeEntry.ts NumaNodeField.ts
 NumaNodeFieldAvailability.ts NumaNodePopulationReport.ts NumaNodeReport.ts ObjectDefinitionFact.ts
-ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservationReadContext.ts ObservedProbeAttempt.ts
+ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
 ObservedScanAttempt.ts ObservedWaitResource.ts OpenTransaction.ts OperationalCounter.ts
 OperationalCounterKind.ts OperationalReports.ts OperationalSpace.ts OriginalObservationVerdict.ts
 OriginalProbeResult.ts OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts

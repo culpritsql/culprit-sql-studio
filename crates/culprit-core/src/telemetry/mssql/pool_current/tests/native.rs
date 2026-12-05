@@ -100,7 +100,7 @@ fn actual_readonly_role_is_operational_context_and_cannot_promote_the_primary_on
     assert!(!authority.before.is_valid());
     assert!(authority.before.is_valid_for_operational());
     assert!(original.partition_is_consistent());
-    assert_eq!(NativeReadContext::from_snapshot(&original).unwrap().database_writable, Some(false));
+    assert_eq!(original.snapshot_read_context().unwrap().database_writable, Some(false));
     let mut wait = source();
     let SourceObservation::Snapshot {
         header: None,

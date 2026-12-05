@@ -91,7 +91,7 @@ pub(super) fn explain_source(
     };
     report.numa_nodes = Some(Box::new(NumaNodeReport {
         scope: crate::MeasurementScope::Server,
-        context: Some(ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) }),
+        context: Some(ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) }),
         read_complete: complete,
         title: report.title.clone(),
         summary: report.summary.clone(),

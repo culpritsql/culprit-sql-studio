@@ -76,7 +76,7 @@ fn ordinary_snapshot_retains_its_actual_read_owner_without_rebinding_the_data_na
         assert!(actual.has_qualified_local_owner());
         assert_eq!(actual.database_writable, Some(writable));
         assert!(matches!(&actual.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
-        let data_context = NativeReadContext::from_snapshot(&completed).unwrap();
+        let data_context = completed.snapshot_read_context().unwrap();
         assert_eq!(data_context.partition, SourcePartition::Target);
         assert_eq!(data_context.database_writable, None, "the global accessor cannot borrow acquisition role");
         assert!(!data_context.has_qualified_local_owner());

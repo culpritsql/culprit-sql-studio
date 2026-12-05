@@ -22,7 +22,7 @@ pub fn assert_tempdb_metadata_memory_capture(
 ) {
     assert_operational_capture(capture, source, records);
     assert!(capture.is_read_complete(), "native partial coverage is independent from archived body completeness");
-    let context = NativeReadContext::from_snapshot(capture.source()).unwrap();
+    let context = capture.source().snapshot_read_context().unwrap();
     assert!(tempdb_metadata_memory_owner_is_qualified(&context));
     let sets = capture
         .records()

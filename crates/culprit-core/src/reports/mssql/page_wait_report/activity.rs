@@ -107,7 +107,7 @@ fn validate_tasks(source: &CollectionDescription, frame: &ActivityFrameEvidence<
     else {
         return Err(CollectionStop::InvalidPage.error());
     };
-    let context = NativeReadContext::from_snapshot(source)?;
+    let context = source.snapshot_read_context()?;
     if !original.is_valid()
         || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
         || source.target.engine() != crate::engine_ids::MSSQL

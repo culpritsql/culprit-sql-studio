@@ -250,7 +250,7 @@ async fn inspect_holder(
         captures.capture(culprit_core::facts::MssqlFact::page_task_holders_selection(Box::new(focus.clone()))).await?;
     require_readable_capture(&captured)?;
     let source = captured.source()?;
-    let context = NativeReadContext::from_snapshot(source)?;
+    let context = source.snapshot_read_context()?;
     let [row] = captured.records.as_slice() else {
         return Err(invalid("native holder capture did not retain one aggregate"));
     };

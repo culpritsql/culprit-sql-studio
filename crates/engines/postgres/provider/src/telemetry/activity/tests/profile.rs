@@ -53,7 +53,7 @@ fn native(writable: bool) -> Read {
 }
 async fn context(writable: bool) -> NativeReadContext {
     let capture = capture(&mut native(writable), "fixture.invalid", 5432, &request()).await.unwrap();
-    NativeReadContext::from_activity(&capture.description).unwrap()
+    capture.description.activity_read_context().unwrap()
 }
 fn profiled(expected: &NativeReadContext, writable: bool) -> (ProfiledRead, SourceProfileGuard, Arc<AtomicBool>) {
     let active = Arc::new(AtomicBool::new(true));
@@ -82,7 +82,7 @@ async fn a_native_local_profile_reuses_five_reads_and_accepts_only_its_known_ori
         let (mut reader, profile, _) = profiled(&expected, writable);
         let captured =
             capture_with_profile(&mut reader, "fixture.invalid", 5432, &request(), Some(&profile)).await.unwrap();
-        assert_eq!(NativeReadContext::from_activity(&captured.description).unwrap().database_writable, Some(writable));
+        assert_eq!(captured.description.activity_read_context().unwrap().database_writable, Some(writable));
         assert_eq!(reader.original.calls.len(), 5);
         assert_eq!(captured.records.len(), 1);
     }
@@ -242,7 +242,7 @@ async fn builtin_activity_binds_the_actual_native_reader_without_any_measured_re
         let (mut reader, profile, admission) = builtin_profiled(writable);
         let captured =
             capture_with_profile(&mut reader, "fixture.invalid", 5432, &request(), Some(&profile)).await.unwrap();
-        let context = NativeReadContext::from_activity(&captured.description).unwrap();
+        let context = captured.description.activity_read_context().unwrap();
         assert!(context.has_qualified_local_owner());
         assert!(context.target.database().unwrap().incarnation.is_none());
         assert_eq!(context.database_writable, Some(writable));

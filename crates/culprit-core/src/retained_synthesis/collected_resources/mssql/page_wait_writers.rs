@@ -19,7 +19,9 @@ pub fn page_wait_writers(capture: &EvidenceCapture, roster: &crate::Roster) -> R
         return Err(locate_error!(invalid()));
     }
     let row = input.single_row()?;
-    let context = NativeReadContext::from_snapshot(capture.source())
+    let context = capture
+        .source()
+        .snapshot_read_context()
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let observation = row
         .map(|row| {

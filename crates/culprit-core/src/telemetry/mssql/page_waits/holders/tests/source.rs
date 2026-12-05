@@ -59,7 +59,7 @@ fn exact_holder_source_selection_and_export_preserve_original_receipts_and_all_s
     let request = request(&focus);
     assert!(source.matches_request(&request).is_ok());
     assert!(source.observation.covers_request());
-    assert_eq!(NativeReadContext::from_snapshot(&source).unwrap(), context);
+    assert_eq!(source.snapshot_read_context().unwrap(), context);
     let question = DiagnosticFocus::from_selection(&request.selection).unwrap();
     assert_eq!(
         question.selector(),

@@ -187,7 +187,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
 #[test]
 fn original_native_owner_requires_real_database_incarnation_member_process_and_updateability() {
     let original = original();
-    let context = NativeReadContext::from_activity(&original.source).unwrap();
+    let context = original.source.activity_read_context().unwrap();
     assert!(original.execution.matches_context(&context));
     for missing in ["database-incarnation", "member", "epoch", "updateability", "target"] {
         let mut changed = context.clone();
@@ -214,7 +214,7 @@ fn original_native_owner_requires_real_database_incarnation_member_process_and_u
 #[test]
 fn scope_matches_native_database_aliases_without_borrowing_new_member_epoch_or_updateability() {
     let original = original();
-    let mut context = NativeReadContext::from_activity(&original.source).unwrap();
+    let mut context = original.source.activity_read_context().unwrap();
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
     let crate::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
     *host = "another-owned-route.invalid".into();
@@ -396,7 +396,7 @@ fn typed_result_keeps_logical_counter_scope_separate_from_qualified_execution_up
     };
     assert!(source.matches_request(&request).is_ok());
     assert!(source.observation.covers_request());
-    let dataset_context = NativeReadContext::from_snapshot(&source).unwrap();
+    let dataset_context = source.snapshot_read_context().unwrap();
     assert_eq!(dataset_context.partition, SourcePartition::Target);
     assert_eq!(dataset_context.database_writable, None);
     assert!(!dataset_context.has_qualified_local_owner());
@@ -796,7 +796,7 @@ fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_inv
         !profile.matches_request(&selected),
         "a baseline receipt cannot admit a focused investigation even on its exact native owner"
     );
-    assert!(profile.matches_native_context(&NativeReadContext::from_activity(&original.source).unwrap()));
+    assert!(profile.matches_native_context(&original.source.activity_read_context().unwrap()));
     assert!(
         DiagnosticInvestigationIntent::new_source_read(
             &original.episode,
@@ -826,7 +826,7 @@ fn baseline_profile_refuses_unknown_role_foreign_native_owner_changed_epoch_and_
         || true,
     )
     .unwrap();
-    let context = NativeReadContext::from_activity(&original.source).unwrap();
+    let context = original.source.activity_read_context().unwrap();
     for field in ["unknown-role", "changed-role", "epoch", "database", "member", "clock"] {
         let mut changed = context.clone();
         match field {

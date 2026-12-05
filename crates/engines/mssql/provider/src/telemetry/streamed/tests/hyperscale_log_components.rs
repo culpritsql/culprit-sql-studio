@@ -145,7 +145,7 @@ fn log_rate_request() -> CollectionRequest {
     .unwrap();
     let focus =
         episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents)).unwrap().unwrap();
-    let execution = NativeSourceReadScope::from_context(&NativeReadContext::from_activity(&source).unwrap()).unwrap();
+    let execution = NativeSourceReadScope::from_context(&source.activity_read_context().unwrap()).unwrap();
     assert!(focus.matches_basis(&source, &row, &execution.clone().into()));
     CollectionRequest {
         subject: CollectionSubject::Database,

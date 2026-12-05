@@ -12,7 +12,7 @@ pub(crate) fn explain(
         return Err(locate_error!(invalid()));
     }
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let context = NativeReadContext::from_snapshot(source)?;
+    let context = source.snapshot_read_context()?;
     let mut keys = std::collections::BTreeSet::new();
     for row in observations {
         if !cpu_profile_observation_fits(row, source) || !keys.insert((row.source.as_str(), row.key.as_str())) {

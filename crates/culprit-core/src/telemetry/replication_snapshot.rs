@@ -23,7 +23,7 @@ impl ReplicationSnapshot {
             return Err(crate::locate_error!(invalid()));
         }
         let snapshot = Self {
-            context: ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) },
+            context: ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) },
             mssql_scope: mssql_replication_scope(source)?.cloned().map(Box::new),
             sources: native.sources.clone(),
             observations,

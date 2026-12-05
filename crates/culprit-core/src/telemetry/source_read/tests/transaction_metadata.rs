@@ -274,8 +274,7 @@ fn actual_intent_uses_the_same_exact_observation_key_and_unqualified_or_foreign_
     let focus = continuation(&episode, &source, &row, &reference);
     let episode = episode.enroll_source_read(focus.clone()).unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &NativeReadContext::from_activity(&source).unwrap())
-            .unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &source.activity_read_context().unwrap()).unwrap();
     let (mut recipe, component) = super::recipe(&super::original());
     recipe.id = "fixture.transaction-metadata".into();
     recipe.selector = focus.question.selector();

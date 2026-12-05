@@ -180,7 +180,7 @@ pub(in crate::telemetry) fn counter_set_fits_source(
     }
     if sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_PROCESS_CPU_KIND) {
         return Ok(row.source == crate::source_id::PROCESSOR_TOPOLOGY
-            && MssqlProcessCpuPoint::from_original(sample, &NativeReadContext::from_snapshot(source)?).is_ok());
+            && MssqlProcessCpuPoint::from_original(sample, &source.snapshot_read_context()?).is_ok());
     }
     Ok(true)
 }

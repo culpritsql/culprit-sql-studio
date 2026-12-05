@@ -54,11 +54,9 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
     )
     .unwrap()
     .unwrap();
-    let execution = SourceReadExecutionScope::from_context(
-        focus.question,
-        &NativeReadContext::from_activity(fresh.source()).unwrap(),
-    )
-    .unwrap();
+    let execution =
+        SourceReadExecutionScope::from_context(focus.question, &fresh.source().activity_read_context().unwrap())
+            .unwrap();
     let (source, records) =
         test_support::transaction_metadata_continuation_result(&focus, &execution, case, Observation::Continued);
     let second = retained(source, records, sequence + 3).await;

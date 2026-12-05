@@ -92,7 +92,7 @@ async fn observe(
     );
     let captured = capture::read_capture(manifest, &budget, output);
     let source = captured.manifest.description.as_ref().expect("original native source");
-    let context = NativeReadContext::from_snapshot(source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     assert_eq!(context.has_qualified_local_owner(), source.observation.snapshot_acquisition_context().is_some());
     assert_eq!(source.continuity, SourceContinuity::Unverified);
     if source.observation.snapshot_acquisition_context().is_some() {

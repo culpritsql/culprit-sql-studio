@@ -161,8 +161,7 @@ impl MssqlSessionReadInterval {
             if self.context.partition != source.partition {
                 return NativeReadOwnerBinding::Contradictory;
             }
-            let original =
-                NativeReadContext::from_activity(source).or_else(|_| NativeReadContext::from_snapshot(source));
+            let original = source.activity_read_context().or_else(|_| source.snapshot_read_context());
             if original
                 .ok()
                 .and_then(|context| context.database_writable)

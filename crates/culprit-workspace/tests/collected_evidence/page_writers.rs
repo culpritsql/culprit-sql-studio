@@ -77,7 +77,7 @@ async fn authenticated_writer_rosters_replay_the_same_native_access_relationship
     for case in PageWriterCase::ALL {
         let (source, records) = page_writer_evidence(case);
         let (focus, native) = native(&source, &records);
-        let context = NativeReadContext::from_snapshot(&source).unwrap();
+        let context = source.snapshot_read_context().unwrap();
         let coverage = &source.observation.snapshot().unwrap().sources[0];
         let outcome = SourceOutcome {
             source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
@@ -172,7 +172,7 @@ fn writer_content(report: &culprit_core::PageWaitWriterReport) -> String {
 fn privacy_guard_excludes_only_focus_identity_and_still_catches_literal_content() {
     let (source, records) = page_writer_evidence(PageWriterCase::ReadOnly);
     let (focus, native) = native(&source, &records);
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     let mut report = culprit_core::analysis::page_waits::explain_writers(
         focus,
         &context,

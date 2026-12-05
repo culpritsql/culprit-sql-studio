@@ -28,7 +28,7 @@ pub fn append(
     }
     let read = crate::retained_synthesis::original_projection::operational_read(result_original)?;
     let outcome = super::super::super::source(&read, crate::source_id::QUERY_COMPILATION)?;
-    let context = NativeReadContext::from_snapshot(result_original.source())?;
+    let context = result_original.source().snapshot_read_context()?;
     let observations = read.observations.iter().collect::<Vec<_>>();
     let engine = EngineAccess::admitted(roster.require(&context.target.engine())?);
     let report = culprit_core::analysis::compilation::explain(CompilationEvidence {

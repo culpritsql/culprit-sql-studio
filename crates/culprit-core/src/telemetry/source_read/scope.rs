@@ -83,7 +83,7 @@ impl SourceReadExecutionScope {
             }
             return Ok(context.clone());
         }
-        NativeReadContext::from_activity(source).or_else(|_| NativeReadContext::from_snapshot(source))
+        source.activity_read_context().or_else(|_| source.snapshot_read_context())
     }
     pub fn from_context(question: SourceReadQuestion, context: &NativeReadContext) -> Result<Self> {
         let scope = match question.authority() {

@@ -161,7 +161,7 @@ impl Captured {
     }
 
     pub fn activity_context(&self) -> Result<NativeReadContext> {
-        NativeReadContext::from_activity(self.source()?)
+        self.source()?.activity_read_context()
     }
 
     pub fn with_activity_frame<T>(&self, inspect: impl FnOnce(&ActivityFrameEvidence<'_>) -> Result<T>) -> Result<T> {

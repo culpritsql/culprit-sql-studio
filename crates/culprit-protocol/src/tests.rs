@@ -291,6 +291,8 @@ fn export_protocol_declarations() {
     CollectionTarget::export(&config).unwrap();
     CollectionSubject::export(&config).unwrap();
     SourcePartition::export(&config).unwrap();
+    NativeReadContext::export(&config).unwrap();
+    ObservationReadContext::export(&config).unwrap();
     OutboxLimits::export(&config).unwrap();
     OutboxRecovery::export(&config).unwrap();
     OutboxReplay::export(&config).unwrap();

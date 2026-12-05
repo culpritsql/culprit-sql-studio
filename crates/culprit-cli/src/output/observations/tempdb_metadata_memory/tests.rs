@@ -16,7 +16,7 @@ fn report(case: TempdbMetadataMemoryCase) -> TempdbMetadataMemoryReport {
         })
         .collect::<Vec<_>>();
     explain(TempdbMetadataMemoryEvidence {
-        context: &NativeReadContext::from_snapshot(&source).unwrap(),
+        context: &source.snapshot_read_context().unwrap(),
         coverage: &source.observation.snapshot().unwrap().sources[0],
         observations: &rows,
         read_complete: true,

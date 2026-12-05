@@ -285,11 +285,11 @@ pub(super) fn fact_fits_source(fact: &ReplicationFact, source: &CollectionDescri
     match fact {
         ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(point))) => {
             let Ok(Some(scope)) = mssql_replication_scope(source) else { return false };
-            NativeReadContext::from_snapshot(source).is_ok_and(|context| point.fits_read(scope, &context))
+            source.snapshot_read_context().is_ok_and(|context| point.fits_read(scope, &context))
         }
         ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(point))) => {
             let Ok(Some(scope)) = mssql_replication_scope(source) else { return false };
-            NativeReadContext::from_snapshot(source).is_ok_and(|context| point.fits_read(scope, &context))
+            source.snapshot_read_context().is_ok_and(|context| point.fits_read(scope, &context))
         }
         _ => true,
     }

@@ -31,7 +31,7 @@ async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts
         );
         assert_eq!(analysis.context.records.len(), records.len());
         let coverage = &source.observation.snapshot().unwrap().sources[0];
-        let context = NativeReadContext::from_snapshot(&source).unwrap();
+        let context = source.snapshot_read_context().unwrap();
         let rows = records
             .iter()
             .filter_map(|record| {

@@ -52,7 +52,7 @@ pub(super) fn captured(analysis: &LocalBlockingAnalysis) -> Result<Value> {
 fn input(read: &LocalActivityRead) -> Result<Value> {
     let source = read.source();
     let native = source.observation.activity().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    let context = NativeReadContext::from_activity(source)?;
+    let context = source.activity_read_context()?;
     Ok(json!({
         "reference": reference(read, "capture"),
         "native_read_bounds": {"from":native.observed_from,"until":native.observed_until},

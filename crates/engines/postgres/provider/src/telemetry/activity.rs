@@ -89,7 +89,7 @@ impl<R: crate::read::NativeRead> ObservationReader for ActivityReader<R> {
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         // Required source checks already bracket the frozen native observation. Paging performs no more SQL.
         if let Some(profile) = &self.profile {
-            profile.verify_final(&NativeReadContext::from_activity(description)?, self.io.connection_generation())?;
+            profile.verify_final(&description.activity_read_context()?, self.io.connection_generation())?;
         }
         Ok(self.verified.as_ref() == Some(description))
     }

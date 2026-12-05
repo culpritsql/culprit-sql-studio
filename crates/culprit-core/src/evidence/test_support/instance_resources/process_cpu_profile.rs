@@ -337,7 +337,7 @@ pub fn assert_process_cpu_history_capture(capture: &crate::evidence::EvidenceCap
     );
     let [row] = history.as_slice() else { panic!("one original scheduler record") };
     let crate::ObservationBody::CounterSet(sample) = &row.body else { panic!() };
-    let context = NativeReadContext::from_snapshot(capture.source()).unwrap();
+    let context = capture.source().snapshot_read_context().unwrap();
     let point = MssqlCpuHistoryPoint::from_original(sample, &context).unwrap();
     let (process, idle) = case.history_values();
     assert_eq!(point.raw_process(), process);

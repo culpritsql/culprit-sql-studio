@@ -279,8 +279,8 @@ mod collector_connection_tests {
             assert!(public["data"].get(field).is_none(), "{field}");
         }
         assert!(serde_json::from_value::<SourceObservation>(public).is_err());
-        assert!(NativeReadContext::from_activity(&source).is_err());
-        assert!(NativeReadContext::from_snapshot(&source).is_err());
+        assert!(source.activity_read_context().is_err());
+        assert!(source.snapshot_read_context().is_err());
         assert!(!source.is_partition_qualified());
         assert!(source.target.database().is_none());
     }

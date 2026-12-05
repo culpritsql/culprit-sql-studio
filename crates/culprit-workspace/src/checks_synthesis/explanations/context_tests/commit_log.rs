@@ -288,7 +288,7 @@ async fn local_recovery_epoch_supports_exact_endpoint_differences_without_a_glob
                     .await,
             );
         }
-        let initial = NativeReadContext::from_activity(originals[0].source()).unwrap();
+        let initial = originals[0].source().activity_read_context().unwrap();
         assert!(initial.has_qualified_local_owner());
         assert!(LocalResourceReadScope::from_context(&initial).is_ok());
         assert!(NativeSourceReadScope::from_context(&initial).is_err());

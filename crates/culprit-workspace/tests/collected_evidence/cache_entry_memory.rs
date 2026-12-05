@@ -30,7 +30,7 @@ async fn authenticated_cache_objects_reuse_the_pure_view_and_preserve_exact_focu
             state: native.sources[0].state,
             reason: None,
         };
-        let context = NativeReadContext::from_snapshot(&source).unwrap();
+        let context = source.snapshot_read_context().unwrap();
         let expected =
             culprit_core::analysis::cache_entry_memory::explain(&context, &observations(&records), Some(&outcome))
                 .unwrap();

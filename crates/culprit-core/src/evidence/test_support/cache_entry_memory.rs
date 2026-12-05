@@ -53,7 +53,7 @@ pub fn cache_entry_memory_evidence(case: CacheEntryMemoryCase) -> (CollectionDes
     else {
         unreachable!()
     };
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     let statements = statements(&grant.context, case);
     let entry = MssqlCacheEntryMemory {
         observed_at: "2020-01-01T06:00:02Z".into(),

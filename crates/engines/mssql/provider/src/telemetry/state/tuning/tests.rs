@@ -99,7 +99,7 @@ async fn drain(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
 async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_native_fact_decoder() {
     let mut source = source_with_replies(replies(), &request());
     let description = source.describe().await.unwrap();
-    let owner = NativeReadContext::from_snapshot(&description).unwrap();
+    let owner = description.snapshot_read_context().unwrap();
     assert!(owner.has_qualified_local_owner());
     assert_eq!(description.target.database().unwrap().incarnation, None);
     assert!(

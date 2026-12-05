@@ -133,7 +133,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
     }
     async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
         if let Some(profile) = self.connector.profile() {
-            profile.verify_final(&NativeReadContext::from_snapshot(source)?, self.io.connection_generation())?;
+            profile.verify_final(&source.snapshot_read_context()?, self.io.connection_generation())?;
         }
         Ok(self.verified.as_ref() == Some(source)
             && (self.connector.profile().is_none()

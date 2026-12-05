@@ -254,7 +254,7 @@ mod paging_tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(completed.observation.local_resource_writable().map(|(_, w)| w), Some(writable));
-            assert_eq!(NativeReadContext::from_snapshot(&completed).unwrap(), execution);
+            assert_eq!(completed.snapshot_read_context().unwrap(), execution);
             assert_eq!(completed.target, original.target);
             assert_eq!(completed.partition, original.partition);
             assert!(completed.target.database().unwrap().incarnation.is_none());

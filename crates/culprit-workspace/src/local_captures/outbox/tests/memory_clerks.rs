@@ -38,7 +38,7 @@ fn reader(fixture: &LocalCaptureFixture) -> OutboxCaptureReader {
 #[tokio::test]
 async fn shared_originals_reach_the_same_view_with_exact_counts_positions_and_independent_clocks() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let expected_context = NativeReadContext::from_snapshot(&source).unwrap();
+    let expected_context = source.snapshot_read_context().unwrap();
     let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
     let result = clerks(&reader(&fixture), &fixture.manifest.capture.observation_id).await.unwrap();
     assert_eq!(result.original().connection(), "local-evidence");

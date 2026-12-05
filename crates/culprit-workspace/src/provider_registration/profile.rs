@@ -51,7 +51,7 @@ mod tests {
     async fn retirement_observed_by_the_outer_gate_cannot_be_healed_before_the_native_guard_or_close() {
         let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed);
         let request = fixture.request();
-        let context = NativeReadContext::from_activity(&fixture.source).unwrap();
+        let context = fixture.source.activity_read_context().unwrap();
         let active = Arc::new(AtomicBool::new(true));
         let flag = active.clone();
         let admission = baseline_profile_expectation(&request, &context, move || flag.load(Ordering::Acquire));

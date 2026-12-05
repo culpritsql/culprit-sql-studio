@@ -36,7 +36,7 @@ pub(in crate::fleet::investigations) fn focused_frame(focus: &PageTaskHolderFocu
     };
     point.focus_key = focus.key().unwrap();
     row.key = point.key().unwrap();
-    assert!(focus.accepts_observation(&NativeReadContext::from_snapshot(&source).unwrap(), point));
+    assert!(focus.accepts_observation(&source.snapshot_read_context().unwrap(), point));
     Frame { source, records }
 }
 

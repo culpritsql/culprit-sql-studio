@@ -47,7 +47,7 @@ async fn operational_conversion_keeps_all_original_rows_shared_scope_clocks_and_
     assert!(retained.read_complete);
     assert_eq!(retained.origin.capture, expected_capture);
     assert_eq!(retained.description, fixture.manifest.description.clone().unwrap());
-    assert_eq!(retained.context().unwrap(), NativeReadContext::from_snapshot(&retained.description).unwrap());
+    assert_eq!(retained.context().unwrap(), retained.description.snapshot_read_context().unwrap());
     assert!(matches!(retained.description.target, CollectionTarget::Shared(_)));
     assert_eq!(retained.observations.len(), 3, "unrelated source rows remain part of the original capture");
     assert_eq!(

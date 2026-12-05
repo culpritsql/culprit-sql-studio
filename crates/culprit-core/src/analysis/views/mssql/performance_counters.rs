@@ -83,7 +83,7 @@ fn explain_source_with(
     read_complete: bool,
     engine: crate::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
-    let context = NativeReadContext::from_snapshot(source).map_err(|_| locate_error!(invalid()))?;
+    let context = source.snapshot_read_context().map_err(|_| locate_error!(invalid()))?;
     let evidence = match source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset {
         SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => {
             PerformanceCounterEvidence::Database { source, coverage, observations, read_complete }
@@ -133,7 +133,7 @@ fn explain_with(
             {
                 return Err(locate_error!(invalid()));
             }
-            let context = NativeReadContext::from_snapshot(source)?;
+            let context = source.snapshot_read_context()?;
             let mut report = captured(
                 &context,
                 id,

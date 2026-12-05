@@ -6,7 +6,7 @@ use culprit_core::telemetry::*;
 
 fn report(case: MemoryClerkCase, missing: bool) -> MemoryClerkReport {
     let (source, records) = memory_clerk_evidence(case);
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     let coverage = &source.observation.snapshot().unwrap().sources[0];
     let rows = records
         .iter()
@@ -85,7 +85,7 @@ fn printed_detail_cap_never_changes_original_observed_or_backend_presentation_co
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 300;
     snapshot.sources = vec![StateSourceCoverage::collected(culprit_core::source_id::MEMORY_CLERKS.into(), 300)];
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     let rows = observations.iter().collect::<Vec<_>>();
     let report = culprit_core::analysis::memory_clerks::explain(MemoryClerkEvidence::Captured {
         context: &context,

@@ -206,8 +206,8 @@ impl MssqlPrerequisite {
             Self::ObservedQueryHistoryFailure { .. } | Self::ObservedWorkerQueue => {
                 SourceReadExecutionScope::context_from_source(source)
             }
-            Self::ObservedCleanupBoundary { .. } => NativeReadContext::from_snapshot(source),
-            _ => NativeReadContext::from_activity(source),
+            Self::ObservedCleanupBoundary { .. } => source.snapshot_read_context(),
+            _ => source.activity_read_context(),
         }
     }
 }
@@ -232,7 +232,7 @@ impl MssqlPrerequisite {
             _ => return false,
         };
         let (Ok(original), Some(result), TelemetryRecord::Activity(actor)) = (
-            NativeReadContext::from_activity(original_source),
+            original_source.activity_read_context(),
             source.observation.focused_compilation_admission(),
             &original_row.record,
         ) else {

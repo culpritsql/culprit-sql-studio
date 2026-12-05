@@ -127,7 +127,7 @@ mod reply_admission_tests {
         let mut progress = crate::QueryProgress::unobserved("51", crate::engine_ids::MSSQL, String::new());
         assert_eq!(roster.admit_value(&progress), Ok(()));
 
-        let context = NativeReadContext::from_activity(&postgres.source).unwrap();
+        let context = postgres.source.activity_read_context().unwrap();
         progress.session_context = Some(Box::new(crate::actual::SessionProgressContext {
             source: "fixture".into(),
             observed_at: context.observed_until.clone(),

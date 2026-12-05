@@ -6,7 +6,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &input.source.observation else {
         return Err(locate_error!(invalid()));
     };
-    let context = NativeReadContext::from_snapshot(input.source).map_err(|_| locate_error!(invalid()))?;
+    let context = input.source.snapshot_read_context().map_err(|_| locate_error!(invalid()))?;
     if !valid_digest(input.read_id)
         || snapshot.dataset != dataset
         || input.source.target.engine() != crate::engine_ids::MSSQL

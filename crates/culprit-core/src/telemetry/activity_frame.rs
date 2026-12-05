@@ -35,7 +35,7 @@ impl<'a> ActivityFrameEvidence<'a> {
         let index = ActivityIndex::new(rows.iter().map(|row| row.observation))?;
         let references = validate_reference_shape(native, rows)?;
 
-        let context = NativeReadContext::from_activity(source).map_err(|_| crate::locate_error!(context_error()))?;
+        let context = source.activity_read_context().map_err(|_| crate::locate_error!(context_error()))?;
         let scope = source.captured_range().map_err(|_| crate::locate_error!(context_error()))?.scope_id;
         for row in rows {
             if !row.observation.native_locks_fit_source(source)

@@ -387,7 +387,7 @@ async fn original_page_source_retains_only_the_already_read_native_database_role
             panic!("native page role header")
         };
         assert_eq!(*database_writable, expected);
-        assert_eq!(NativeReadContext::from_snapshot(&description).unwrap().database_writable, expected);
+        assert_eq!(description.snapshot_read_context().unwrap().database_writable, expected);
         assert!(description.matches_request(&request()).is_ok());
         assert_eq!(snapshot.records, 0);
         assert!(!snapshot.sources[0].complete_scope);

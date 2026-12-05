@@ -226,7 +226,7 @@ fn contribution(
 fn local_scope_uses_original_native_generation_without_inventing_global_history_identity() {
     let original = fixture(true);
     assert!(original.source.target.database().unwrap().incarnation.is_none());
-    let context = NativeReadContext::from_snapshot(&original.source).unwrap();
+    let context = original.source.snapshot_read_context().unwrap();
     assert!(NativeSourceReadScope::from_context(&context).is_err());
     assert!(original.execution.matches_context(&context));
     assert!(original.focus.matches_basis(&original.source, &original.original, &original.execution));
@@ -256,7 +256,7 @@ fn historical_unknown_or_changed_role_is_not_repaired_by_new_execution_authority
     let original = fixture(true);
     let mut historical = original.source.clone();
     historical.observation = SourceObservation::plain_snapshot(historical.observation.snapshot().unwrap().clone());
-    let before = NativeReadContext::from_snapshot(&historical).unwrap();
+    let before = historical.snapshot_read_context().unwrap();
     assert_eq!(before.database_writable, None);
     assert!(original.execution.matches_original_context(&before));
     let mut current = before.clone();

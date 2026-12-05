@@ -134,7 +134,7 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
         let context = if source.observation.activity().is_some() {
             retained.activity_context()?
         } else {
-            NativeReadContext::from_snapshot(source)?
+            source.snapshot_read_context()?
         };
         let same_role = match &source.observation {
             SourceObservation::Snapshot {
@@ -265,7 +265,7 @@ fn page(captured: &Captured) -> Result<Option<&PageWaitObservation>> {
 }
 
 fn writers<'a>(captured: &'a Captured, focus: &PageWaitWriterFocus) -> Result<&'a PageWaitWriterObservation> {
-    let context = NativeReadContext::from_snapshot(captured.source()?)?;
+    let context = captured.source()?.snapshot_read_context()?;
     let [row] = captured.records.as_slice() else {
         return Err(invalid("native writer source did not return one aggregate"));
     };
@@ -437,7 +437,7 @@ mod tests {
                 culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result.clone()) },
             ),
         };
-        let generic = NativeReadContext::from_snapshot(&source).unwrap();
+        let generic = source.snapshot_read_context().unwrap();
         assert_eq!(generic.database_writable, None);
         assert!(focused_role_matches(&result, &writer.waiter, page, Some(true)));
         assert_eq!(generic.database_writable, None, "focused admission never fills the generic role");

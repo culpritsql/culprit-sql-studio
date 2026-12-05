@@ -7,7 +7,7 @@ use culprit_model::locate_error;
 
 pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedTuningAnalysis> {
     if matches!(capture.source().partition, SourcePartition::InstanceLocal { .. }) {
-        let original = NativeReadContext::from_snapshot(capture.source())?;
+        let original = capture.source().snapshot_read_context()?;
         if original.target.engine() != crate::engine_ids::MSSQL
             || !original.has_qualified_local_owner()
             || !matches!(original.partition,SourcePartition::InstanceLocal{member:Some(ref member),..} if member.kind==SharedResourceKind::Instance)

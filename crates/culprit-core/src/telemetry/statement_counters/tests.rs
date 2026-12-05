@@ -380,7 +380,7 @@ fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_
     let restored = StatementCounterSnapshot::from_source(&source, input.observations.clone()).unwrap();
     assert!(restored.is_valid());
     assert_eq!(restored.context, input.context);
-    assert_eq!(NativeReadContext::from_snapshot(&source).unwrap().database_writable, None);
+    assert_eq!(source.snapshot_read_context().unwrap().database_writable, None);
     let record = TelemetryRecord::Operational(input.observations[0].clone());
     let capture = CaptureIdentity { observation_id: "native-counter-acquisition".into(), revision: None };
     assert!(

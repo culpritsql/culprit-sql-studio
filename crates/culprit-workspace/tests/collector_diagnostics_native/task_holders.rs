@@ -93,7 +93,7 @@ impl Scenario {
         };
         point.focus_key = focus.key().unwrap();
         row.key = point.key().unwrap();
-        assert!(focus.accepts_observation(&NativeReadContext::from_snapshot(&result.source).unwrap(), point));
+        assert!(focus.accepts_observation(&result.source.snapshot_read_context().unwrap(), point));
         Self { harness, original, page, result, focus: *focus }
     }
     async fn admit(&mut self) -> DiagnosticEpisode {

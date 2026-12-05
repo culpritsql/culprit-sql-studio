@@ -32,9 +32,7 @@ impl WaitCounterSnapshot {
         }
         let read = Self {
             pool_current: mssql_pool_current_authority(source)?.cloned().map(Box::new),
-            context: Some(ObservationReadContext::Native {
-                context: Box::new(NativeReadContext::from_snapshot(source)?),
-            }),
+            context: Some(ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) }),
             sources: snapshot.sources.clone(),
             observations,
             read_complete,

@@ -285,11 +285,9 @@ fn adverse_original_and_exact_current_plan_share_local_scope_without_manufacture
     assert!(f.focus.target.database().unwrap().incarnation.is_none());
     let TelemetryRecord::Operational(work) = &f.work.record else { panic!() };
     assert!(f.focus.matches_prerequisite_input(&f.basis_source, &f.basis, &f.work_source, [(&f.work_ref, work)]));
-    let execution = SourceReadExecutionScope::from_context(
-        f.focus.question,
-        &NativeReadContext::from_activity(&f.basis_source).unwrap(),
-    )
-    .unwrap();
+    let execution =
+        SourceReadExecutionScope::from_context(f.focus.question, &f.basis_source.activity_read_context().unwrap())
+            .unwrap();
     assert!(matches!(execution, SourceReadExecutionScope::Local(_)));
     assert!(f.focus.matches_basis(&f.basis_source, &f.basis, &execution));
 }

@@ -40,7 +40,7 @@ async fn authenticated_compiler_context_reuses_scan_explanation_and_keeps_exact_
         &mut scan,
         Some(CompilerAdmissionSnapshot {
             source: coverage.source.clone(),
-            context: Some(NativeReadContext::from_snapshot(&source).unwrap()),
+            context: Some(source.snapshot_read_context().unwrap()),
             observations,
         }),
     );

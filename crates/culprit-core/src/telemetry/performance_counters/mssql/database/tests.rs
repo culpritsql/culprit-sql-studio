@@ -95,7 +95,7 @@ fn exact_database_population_preserves_native_key_wide_values_and_unknown_reset_
     assert!(source.partition_is_consistent());
     assert_eq!(sample.key().unwrap(), sample.identity.key().unwrap());
     assert_eq!(sample.key().unwrap(), digest(&serde_json::to_vec(&sample.identity).unwrap()));
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     assert!(context.has_qualified_local_owner());
     assert_eq!(context.database_writable, Some(true));
     assert!(context.target.database().unwrap().incarnation.is_none());
@@ -230,7 +230,7 @@ fn unavailable_original_header_retains_known_database_and_never_establishes_zero
         None,
     )];
     assert!(source.partition_is_consistent());
-    assert!(NativeReadContext::from_snapshot(&source).unwrap().has_qualified_local_owner());
+    assert!(source.snapshot_read_context().unwrap().has_qualified_local_owner());
     for name in ["", " shop", "shop ", "_Total", "_tOtAl", &"x".repeat(128), &"𐐀".repeat(64)] {
         assert!(!database_performance_name_is_admissible(name));
     }

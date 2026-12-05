@@ -40,8 +40,7 @@ pub fn explain_source(
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut report = unavailable();
-        report.context =
-            Some(ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) });
+        report.context = Some(ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) });
         report.source_state = snapshot.coverage_state()?;
         report.read_complete = Some(read_complete);
         report.limitations.push(t!("view.pool_operational.limit.scope"));

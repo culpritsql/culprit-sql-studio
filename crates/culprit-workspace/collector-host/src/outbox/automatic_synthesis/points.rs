@@ -293,7 +293,7 @@ fn activity_anchor(capture: &SynthesisCapture, purpose: Purpose) -> Result<Ancho
     if ObservationBounds::new(&header.at, &header.at).is_none() {
         return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnknownPointClock));
     }
-    let context = NativeReadContext::from_activity(capture.source())?;
+    let context = capture.source().activity_read_context()?;
     Ok(AnchorSelection::Ready(Box::new(Anchor {
         context,
         at: instant(&header.at).ok_or_else(|| locate_error!(integrity()))?,

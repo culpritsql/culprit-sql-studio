@@ -108,9 +108,11 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
         crate::facts::MssqlFact::PageWaitTargetsScope { database_writable: Some(true), original_activity: None },
     );
     assert!(
-        NativeReadContext::from_snapshot(&original.page_source)
+        original
+            .page_source
+            .snapshot_read_context()
             .unwrap()
-            .matches_earlier_scope(&NativeReadContext::from_activity(&original.activity_source).unwrap())
+            .matches_earlier_scope(&original.activity_source.activity_read_context().unwrap())
     );
     original.page_rows = vec![page_record(page.clone())];
     let focus = focus(&original, &page, task.clone());
@@ -181,7 +183,7 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
             crate::facts::MssqlFact::PageTaskHoldersScope { focus: Box::new(focus), database_writable: Some(true) },
         ),
     };
-    let context = NativeReadContext::from_snapshot(&source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     let SourceObservation::Snapshot {
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope { focus, .. })),
         ..

@@ -285,5 +285,5 @@ pub fn assert_connection_outcome_capture(
     assert_eq!(restored.target, source.target);
     assert_eq!(restored.sources, source.observation.snapshot().unwrap().sources);
     let ObservationReadContext::Native { context } = &restored.context else { panic!("original native descriptor") };
-    assert_eq!(context.as_ref(), &NativeReadContext::from_snapshot(source).unwrap());
+    assert_eq!(context.as_ref(), &source.snapshot_read_context().unwrap());
 }

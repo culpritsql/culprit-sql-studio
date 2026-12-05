@@ -84,7 +84,7 @@ impl StatementCounterSample {
                 && ObservationBounds::new(&header.observed_from, &self.observed_at).is_some()
                 && self.matches_partition(&source.partition, source.partition.is_qualified());
         }
-        NativeReadContext::from_snapshot(source).is_ok_and(|context| {
+        source.snapshot_read_context().is_ok_and(|context| {
             source.observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::StatementCounters)
                 && ObservationBounds::new(&context.observed_from, &context.observed_until)
                     .is_some_and(|bounds| bounds.contains(&self.observed_at))
@@ -185,7 +185,7 @@ impl StatementCounterSnapshot {
             source: frame.sources[0].source.clone(),
             context: Some(Box::new(match source.observation.snapshot_acquisition_context() {
                 Some(context) => context.clone(),
-                None => NativeReadContext::from_snapshot(source)?,
+                None => source.snapshot_read_context()?,
             })),
             coverage: frame.sources[0].clone(),
             observations,

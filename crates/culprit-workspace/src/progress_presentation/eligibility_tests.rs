@@ -135,7 +135,7 @@ fn a_negative_peer_clears_action_targets_for_the_exact_whole_identity_but_not_an
         native.coverage.records = 2;
         native.database_writable = Some(true);
         let target = culprit_core::SessionActionTarget {
-            context: NativeReadContext::from_activity(&read.source).unwrap(),
+            context: read.source.activity_read_context().unwrap(),
             activity: read.observations[0].key.clone(),
             statement: None,
         };

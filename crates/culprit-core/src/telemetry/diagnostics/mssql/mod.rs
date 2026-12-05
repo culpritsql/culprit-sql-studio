@@ -210,8 +210,7 @@ pub(super) fn report_matches_mssql_observation(
             episode.matches_page_wait_writer_focus(focus)
                 && page.as_ref() == &focus.page
                 && candidates.iter().eq(focus.candidates.iter().map(|candidate| &candidate.parent))
-                && NativeReadContext::from_snapshot(source)
-                    .is_ok_and(|context| focus.accepts_observation(&context, point)),
+                && source.snapshot_read_context().is_ok_and(|context| focus.accepts_observation(&context, point)),
         ),
         (
             DiagnosticReport::PageTaskHolders { page, parent, .. },
@@ -232,8 +231,7 @@ pub(super) fn report_matches_mssql_observation(
             episode.matches_page_task_holder_focus(focus)
                 && page.as_ref() == &focus.page
                 && parent.as_ref() == &focus.participant.parent
-                && NativeReadContext::from_snapshot(source)
-                    .is_ok_and(|context| focus.accepts_observation(&context, point)),
+                && source.snapshot_read_context().is_ok_and(|context| focus.accepts_observation(&context, point)),
         ),
         (
             DiagnosticReport::CompilationAdmission { .. },
@@ -313,7 +311,7 @@ pub(super) fn report_matches_writer_input<'a>(
     else {
         return false;
     };
-    let Ok(context) = NativeReadContext::from_snapshot(source) else { return false };
+    let Ok(context) = source.snapshot_read_context() else { return false };
     let mut rows = rows.into_iter();
     let Some((reference, row)) = rows.next() else { return false };
     report.is_valid()
@@ -340,7 +338,7 @@ pub(super) fn report_matches_task_holder_input<'a>(
     else {
         return false;
     };
-    let Ok(context) = NativeReadContext::from_snapshot(source) else { return false };
+    let Ok(context) = source.snapshot_read_context() else { return false };
     let mut rows = rows.into_iter();
     let Some((reference, row)) = rows.next() else { return false };
     report.is_valid()

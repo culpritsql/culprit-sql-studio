@@ -134,7 +134,7 @@ fn snapshot_source(context: &NativeReadContext) -> CollectionDescription {
 fn snapshot_conversion_preserves_native_partition_and_partial_unknowns_without_inventing_role() {
     let original = read_context();
     let source = snapshot_source(&original);
-    let read = NativeReadContext::from_snapshot(&source).unwrap();
+    let read = source.snapshot_read_context().unwrap();
     assert_eq!(read.target, original.target);
     assert_eq!(read.partition, original.partition);
     assert_eq!(read.database_writable, None, "the snapshot did not record updateability");
@@ -145,19 +145,19 @@ fn snapshot_conversion_preserves_native_partition_and_partial_unknowns_without_i
     };
     snapshot.sources[0] = StateSourceCoverage::observed("owned-grants".into(), 1, false);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
-    let read = NativeReadContext::from_snapshot(&unknown).unwrap();
+    let read = unknown.snapshot_read_context().unwrap();
     assert!(!read.has_qualified_local_owner());
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut unknown.observation else {
         panic!()
     };
     snapshot.sources[0] = StateSourceCoverage::collected("owned-grants".into(), 1);
-    assert!(NativeReadContext::from_snapshot(&unknown).is_err(), "unknown owners cannot acquire complete scope");
+    assert!(unknown.snapshot_read_context().is_err(), "unknown owners cannot acquire complete scope");
     let mut backwards = source;
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut backwards.observation else {
         panic!()
     };
     snapshot.observed_until = "2020-01-01T11:59:59Z".into();
-    assert!(NativeReadContext::from_snapshot(&backwards).is_err());
+    assert!(backwards.snapshot_read_context().is_err());
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn a_current_member_and_role_cannot_supply_query_historys_native_population_tupl
 #[test]
 fn activity_header_and_frame_share_one_native_context_without_changing_unknown_ownership() {
     let source = super::super::activity_frame::tests::source(0);
-    let expected = NativeReadContext::from_activity(&source).unwrap();
+    let expected = source.activity_read_context().unwrap();
     let frame = ActivityFrameEvidence::new(&source, &[], true).unwrap();
     assert_eq!(expected, frame.context());
     assert_eq!(expected.partition, SourcePartition::Target);
@@ -192,7 +192,7 @@ fn activity_header_and_frame_share_one_native_context_without_changing_unknown_o
         panic!()
     };
     header.coverage.source = "different-native-source".into();
-    assert!(NativeReadContext::from_activity(&changed).is_err());
+    assert!(changed.activity_read_context().is_err());
     assert!(ActivityFrameEvidence::new(&changed, &[], true).is_err());
 }
 

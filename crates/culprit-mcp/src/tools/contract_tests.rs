@@ -1059,7 +1059,7 @@ fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection()
         "/../../fixtures/session-census.native.json"
     )))
     .unwrap();
-    let context = telemetry::NativeReadContext::from_activity(&census.source).unwrap();
+    let context = census.source.activity_read_context().unwrap();
     let database = context.target.database().unwrap().database.clone();
     let observed_at = context.observed_until.clone();
     let mut progress = QueryProgress::unobserved("42", culprit_core::engine_ids::POSTGRES, observed_at.clone());

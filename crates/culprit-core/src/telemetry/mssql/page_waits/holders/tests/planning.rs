@@ -283,7 +283,7 @@ fn io_tasks_and_absent_statement_binding_remain_distinct_from_an_admitted_holder
 fn original_page_role_is_native_context_and_cannot_be_filled_by_an_activity_or_holder_role() {
     let roster = culprit_portable_roster::builtin_roster();
     let scenario = Scenario::new();
-    assert_eq!(NativeReadContext::from_snapshot(&scenario.page_source).unwrap().database_writable, Some(true));
+    assert_eq!(scenario.page_source.snapshot_read_context().unwrap().database_writable, Some(true));
     for role in [None, Some(false)] {
         let mut changed = Scenario::new();
         let SourceObservation::Snapshot {
@@ -359,7 +359,7 @@ fn a_shared_page_header_cannot_borrow_the_application_databases_role_or_claim_a_
     *database_writable = None;
     *original_activity = None;
     assert!(shared.partition_is_consistent());
-    assert_eq!(NativeReadContext::from_snapshot(&shared).unwrap().database_writable, None);
+    assert_eq!(shared.snapshot_read_context().unwrap().database_writable, None);
     let SourceObservation::Snapshot {
         snapshot,
         header: None,

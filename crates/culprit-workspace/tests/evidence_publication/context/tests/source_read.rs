@@ -10,7 +10,7 @@ fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
     member.namespace.id = "private-source-read-namespace".into();
     member.native.id = "private-source-read-native-member".into();
-    let execution = NativeReadContext::from_activity(&source).unwrap();
+    let execution = source.activity_read_context().unwrap();
     let scope = SourceReadExecutionScope::from_context(
         SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
         &execution,

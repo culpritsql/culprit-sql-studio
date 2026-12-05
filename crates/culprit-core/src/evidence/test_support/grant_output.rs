@@ -96,7 +96,7 @@ pub fn assert_grant_output_capture(
         }
         TelemetryRecord::Operational(_) => {
             assert_memory_participants_capture(capture, source, records);
-            assert!(NativeReadContext::from_snapshot(source).unwrap().has_qualified_local_owner());
+            assert!(source.snapshot_read_context().unwrap().has_qualified_local_owner());
             let grants: Vec<_> = capture
                 .records()
                 .iter()

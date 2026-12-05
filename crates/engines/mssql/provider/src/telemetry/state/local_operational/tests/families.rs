@@ -68,7 +68,7 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
     for (edition, writable) in [(2, true), (3, true), (4, true), (8, true), (3, false), (8, false)] {
         let mut source = file_source(full_replies(edition, writable), &full_request());
         let description = source.describe().await.unwrap();
-        let context = NativeReadContext::from_snapshot(&description).unwrap();
+        let context = description.snapshot_read_context().unwrap();
         assert!(context.has_qualified_local_owner());
         assert!(description.target.database().unwrap().incarnation.is_none());
         assert_eq!(context.database_writable, None, "Snapshot retains its existing public role semantics");

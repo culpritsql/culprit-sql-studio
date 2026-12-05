@@ -89,11 +89,9 @@ async fn configured_fixture(activity: Frame, fence: Option<&culprit_evidence::de
     receipt.recipe_id = history.id.clone();
     receipt.selector = history.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
-        NativeSourceReadScope::from_context(
-            &NativeReadContext::from_activity(&fixture.backend.activity.source).unwrap(),
-        )
-        .unwrap()
-        .into(),
+        NativeSourceReadScope::from_context(&fixture.backend.activity.source.activity_read_context().unwrap())
+            .unwrap()
+            .into(),
     );
     fixture.backend.additional_recipes.push(history);
     fixture
@@ -157,7 +155,7 @@ async fn finite_native_history_question_preserves_gateway_answer_and_retains_one
     assert_eq!(control.parent, capture);
     assert!(control.rows.is_empty(), "history rows are not a diagnostic actor/result roster");
     assert_eq!(control.source.observation.snapshot().unwrap().records, 1);
-    let context = NativeReadContext::from_snapshot(&control.source).unwrap();
+    let context = control.source.snapshot_read_context().unwrap();
     assert_eq!(context.partition, SourcePartition::Target);
     assert_eq!(context.database_writable, None);
     assert_eq!(

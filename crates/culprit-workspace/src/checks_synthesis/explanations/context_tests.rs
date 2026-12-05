@@ -220,11 +220,9 @@ async fn temporary(
         .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
         .unwrap()
         .unwrap();
-    let execution = SourceReadExecutionScope::from_context(
-        focus.question,
-        &NativeReadContext::from_snapshot(original.source()).unwrap(),
-    )
-    .unwrap();
+    let execution =
+        SourceReadExecutionScope::from_context(focus.question, &original.source().snapshot_read_context().unwrap())
+            .unwrap();
     let (source, mut records) = test_support::temporary_resource_result(&focus, &execution, state);
     for record in &mut records {
         let TelemetryRecord::Operational(culprit_core::Observation {
@@ -284,7 +282,7 @@ async fn completed_tempdb_answer_retains_only_its_exact_checked_native_requests_
         let (basis, result, episode, answer) = temporary(state).await;
         let checked = answer.checked_task_contexts.clone();
         assert!(!checked.is_empty());
-        let data_context = NativeReadContext::from_snapshot(result.source()).unwrap();
+        let data_context = result.source().snapshot_read_context().unwrap();
         assert_eq!(data_context.partition, SourcePartition::Target);
         assert_eq!(data_context.database_writable, None);
         assert_ne!(data_context, answer.result_context);

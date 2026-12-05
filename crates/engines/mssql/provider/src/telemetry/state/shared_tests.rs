@@ -119,7 +119,7 @@ async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_fac
                 culprit_core::facts::MssqlFact::MssqlInstanceResources(point),
             )) => {
                 assert!(point.has_complete_population());
-                assert!(point.matches_context(&NativeReadContext::from_snapshot(&description).unwrap()));
+                assert!(point.matches_context(&description.snapshot_read_context().unwrap()));
             }
             _ => panic!("shared native resource family"),
         }

@@ -27,7 +27,7 @@ pub fn plan_page_task_holder_focus(
     {
         return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
     }
-    let page_context = NativeReadContext::from_snapshot(page_source)?;
+    let page_context = page_source.snapshot_read_context()?;
     if frame.native().database_writable.is_none() || page_context.database_writable.is_none() {
         return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable));
     }

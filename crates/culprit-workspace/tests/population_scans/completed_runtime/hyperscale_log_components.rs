@@ -40,7 +40,7 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
     assert!(read.is_valid());
     assert!(read.read_complete);
     assert_eq!(&read.description, source);
-    assert_eq!(read.context().unwrap(), NativeReadContext::from_snapshot(source).unwrap());
+    assert_eq!(read.context().unwrap(), source.snapshot_read_context().unwrap());
     let native = &source.observation.snapshot().unwrap().sources[0];
     let view = report.hyperscale_log_components.as_deref().unwrap();
     assert_eq!(view.native_source, *native);

@@ -51,7 +51,7 @@ fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation
         source_state: SourceState::Partial,
         read_complete: false,
         enabled: None,
-        context: Some(NativeReadContext::from_snapshot(&source).unwrap()),
+        context: Some(source.snapshot_read_context().unwrap()),
         limitations: vec![],
         entries: vec![entry; 7],
         sources: vec![culprit_core::telemetry::StateSourceCoverage::unavailable(

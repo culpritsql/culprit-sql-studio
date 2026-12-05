@@ -173,7 +173,7 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
         let mut captures = OwnedCaptures::new(fixture)?;
         let quiet = captures.capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets))).await?;
         let report = quiet_report(&quiet)?;
-        let quiet_context = NativeReadContext::from_snapshot(quiet.source()?)?;
+        let quiet_context = quiet.source()?.snapshot_read_context()?;
         if !quiet_context.has_qualified_local_owner()
             || quiet_context.target != before.context.authority.activity.database.clone().into()
             || quiet_context.partition != before.context.authority.source_partition()?

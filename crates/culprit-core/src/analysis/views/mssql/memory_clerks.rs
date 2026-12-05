@@ -72,7 +72,7 @@ pub fn explain_source(
     {
         return Err(locate_error!(invalid()));
     }
-    let context = NativeReadContext::from_snapshot(source)?;
+    let context = source.snapshot_read_context()?;
     let mut report =
         explain(MemoryClerkEvidence::Captured { context: &context, coverage, observations, read_complete })?;
     report.limitations.extend(super::pool_operational_context::limitations(source)?);

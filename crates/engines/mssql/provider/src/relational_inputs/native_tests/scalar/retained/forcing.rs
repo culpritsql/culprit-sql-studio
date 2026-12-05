@@ -55,7 +55,7 @@ async fn capture_tuning(owner: &mut OwnedCaptures, factory: &Factory) -> Capture
         .unwrap();
     assert_eq!(capture.manifest.status, CollectionStatus::Complete);
     assert_eq!(capture.source().unwrap().continuity, SourceContinuity::Unverified);
-    let context = NativeReadContext::from_snapshot(capture.source().unwrap()).unwrap();
+    let context = capture.source().unwrap().snapshot_read_context().unwrap();
     assert!(context.has_qualified_local_owner());
     assert_eq!(context.target.database().unwrap().incarnation, None);
     assert!(

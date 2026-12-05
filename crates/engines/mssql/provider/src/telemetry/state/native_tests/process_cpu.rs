@@ -57,7 +57,7 @@ async fn capture_original_profile() {
     let pools = header.sources.iter().find(|coverage| coverage.source == MSSQL_CPU_POOLS_SOURCE).unwrap();
     assert_eq!(pools.state, SourceState::Collected);
     assert!(pools.complete_scope && pools.records > 0 && pools.records <= MAX_MSSQL_CPU_POOLS);
-    let context = NativeReadContext::from_snapshot(source).unwrap();
+    let context = source.snapshot_read_context().unwrap();
     let rows = capture
         .records
         .iter()

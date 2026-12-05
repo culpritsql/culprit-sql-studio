@@ -123,7 +123,7 @@ async fn process_cpu_counter_sets_replay_original_nullable_totals_source_clock_a
         test_support::assert_operational_capture(&capture, &source, &rows);
         assert!(capture.is_read_complete());
         assert_eq!(capture.source(), &source);
-        let context = NativeReadContext::from_snapshot(&source).unwrap();
+        let context = source.snapshot_read_context().unwrap();
         let mut points = 0;
         for row in capture.records() {
             if let TelemetryRecord::Operational(observation) = &row.row().record

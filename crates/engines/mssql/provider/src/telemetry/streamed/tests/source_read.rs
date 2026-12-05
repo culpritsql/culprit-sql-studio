@@ -156,7 +156,7 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_qu
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
     ));
     assert!(final_source.matches_request(&request).is_ok());
-    let data = NativeReadContext::from_snapshot(&final_source).unwrap();
+    let data = final_source.snapshot_read_context().unwrap();
     assert_eq!(data.partition, SourcePartition::Target);
     assert_eq!(data.database_writable, None);
     assert_eq!(source.query_count(), 8);

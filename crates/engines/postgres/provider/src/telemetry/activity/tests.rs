@@ -120,7 +120,7 @@ async fn metadata_baseline_keeps_short_waits_and_ordinary_backends_before_any_op
     assert_eq!(native.population, ActivityPopulation::ClientBackends);
     assert_eq!(reader.calls.len(), 5);
     assert_eq!(reader.calls.iter().filter(|(sql, _)| sql.contains("pg_control_system")).count(), 2);
-    let context = NativeReadContext::from_activity(&capture.description).unwrap();
+    let context = capture.description.activity_read_context().unwrap();
     assert!(context.has_qualified_local_owner());
     assert_eq!(context.observed_from, "2020-01-01T06:00:00.000000000Z");
     assert_eq!(context.observed_until, "2020-01-01T06:00:00.250000000Z");
@@ -270,7 +270,7 @@ async fn hidden_activity_retains_independent_native_owner_without_claiming_compl
     assert_eq!(native.coverage.state, culprit_core::SourceState::Partial);
     assert_eq!(native.coverage.error_code, Some(ErrorCode::PermissionDenied));
     assert!(!native.coverage.complete_scope);
-    assert!(NativeReadContext::from_activity(&capture.description).unwrap().has_qualified_local_owner());
+    assert!(capture.description.activity_read_context().unwrap().has_qualified_local_owner());
     assert_eq!(capture.records.len(), 1);
     assert_eq!(reader.calls.len(), 5);
 }
@@ -325,7 +325,7 @@ async fn denied_or_unavailable_initial_native_identity_stays_partial_after_a_lat
         reader.replies[1] = initial;
         let captured = capture(&mut reader, "a-configured-route-is-not-a-member", 5432, &request(500)).await.unwrap();
         let frame = captured.description.observation.activity().unwrap();
-        let context = NativeReadContext::from_activity(&captured.description).unwrap();
+        let context = captured.description.activity_read_context().unwrap();
         assert!(!context.has_qualified_local_owner());
         assert!(matches!(context.partition, SourcePartition::InstanceLocal { member: None, epoch: Some(_) }));
         assert_eq!(frame.coverage.state, culprit_core::SourceState::Partial);
@@ -372,7 +372,7 @@ async fn lost_final_statistics_visibility_retains_the_owner_and_positive_rows_wi
     reader.replies[3] = Ok(vec![metadata("2020-01-01T06:00:00.200000Z", "2020-01-01T05:00:00Z", false)]);
     let captured = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.unwrap();
     let frame = captured.description.observation.activity().unwrap();
-    assert!(NativeReadContext::from_activity(&captured.description).unwrap().has_qualified_local_owner());
+    assert!(captured.description.activity_read_context().unwrap().has_qualified_local_owner());
     assert_eq!(frame.coverage.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(frame.coverage.state, culprit_core::SourceState::Partial);
     assert!(!frame.coverage.complete_scope);

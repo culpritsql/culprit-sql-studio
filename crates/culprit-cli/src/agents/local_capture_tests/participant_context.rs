@@ -22,7 +22,7 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
     cases.push((source, rows));
     for (source, rows) in cases {
         let expected = rows.clone();
-        let context = NativeReadContext::from_snapshot(&source).unwrap();
+        let context = source.snapshot_read_context().unwrap();
         let observations = expected
             .iter()
             .map(|row| {
@@ -300,7 +300,7 @@ async fn focused_work_keeps_original_client_context_separate_from_the_native_poi
 #[tokio::test]
 async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without_a_native_requery() {
     for (index, (source, rows)) in reservation_demand_evidence_cases().into_iter().enumerate() {
-        let context = NativeReadContext::from_snapshot(&source).unwrap();
+        let context = source.snapshot_read_context().unwrap();
         let observations = rows
             .iter()
             .map(|row| {

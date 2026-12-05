@@ -165,7 +165,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     )
     .unwrap()
     .unwrap();
-    let mut execution = NativeReadContext::from_activity(&activity_source).unwrap();
+    let mut execution = activity_source.activity_read_context().unwrap();
     execution.observed_from = "2020-01-01T12:00:03Z".into();
     execution.observed_until = "2020-01-01T12:00:04Z".into();
     let source = CollectionDescription {

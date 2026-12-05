@@ -8,7 +8,7 @@ fn context() -> NativeReadContext {
     let read = crate::analysis::statement_grant_fixture::read(&crate::analysis::waits::snapshot_with(
         crate::engine_ids::MSSQL,
     ));
-    NativeReadContext::from_snapshot(&read.description).unwrap()
+    read.description.snapshot_read_context().unwrap()
 }
 
 fn observation(plan: &str, options: Option<&str>) -> crate::Observation {
