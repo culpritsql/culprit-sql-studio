@@ -19,7 +19,7 @@ async fn persisted_event_status_last_start_nulls_and_native_clocks_share_one_bou
     assert_eq!(point.status, Some(MysqlEventStatus::Disabled));
     assert_eq!(point.last_started_without_offset, None);
     assert_eq!(point.time_zone.as_deref(), Some("SYSTEM"));
-    assert!(point.observed_at.ends_with('Z'));
+    assert!(point.observed_at.as_str().ends_with('Z'));
     assert!(point.created_without_offset.as_ref().is_some_and(|time| !time.ends_with('Z')));
     assert_eq!(io.queries.len(), 8);
     assert_eq!(io.close().await, SourceShutdown::Quiescent);
@@ -130,9 +130,9 @@ async fn terminal_native_fences_never_continue_into_a_later_source_or_context() 
 #[test]
 fn native_scheduler_and_replica_statuses_preserve_null_and_unknown_instead_of_a_failure_result() {
     for (native, expected) in [
-        ("REPLICA_SIDE_DISABLED", Status::ReplicaSideDisabled),
-        ("SLAVESIDE_DISABLED", Status::SlavesideDisabled),
-        ("NEW_NATIVE_STATE", Status::Unknown),
+        ("REPLICA_SIDE_DISABLED", MysqlEventStatus::ReplicaSideDisabled),
+        ("SLAVESIDE_DISABLED", MysqlEventStatus::SlavesideDisabled),
+        ("NEW_NATIVE_STATE", MysqlEventStatus::Unknown),
     ] {
         let row = event("one").with_fields(&[("status", Value::from(native))]);
         assert_eq!(decode(&row, "shop").unwrap().status, Some(expected));
