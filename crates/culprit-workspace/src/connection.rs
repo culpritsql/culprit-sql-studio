@@ -520,7 +520,7 @@ impl Connections<'_> {
         settings: &ConnectionSettings,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        self.probe_saved_route(self.saved_route(name), SavedProbe::Settings(settings), observation, None).await
+        self.probe_saved(name, SavedProbe::Settings(settings), observation, None).await
     }
 
     async fn settings_spec(
@@ -1263,7 +1263,7 @@ impl Connections<'_> {
         ssh: Option<culprit_core::SshConfig>,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        self.probe_saved_route(self.saved_route(name), SavedProbe::Ssh(ssh), observation, None).await
+        self.probe_saved(name, SavedProbe::Ssh(ssh), observation, None).await
     }
 
     async fn spec_for_with_roster(
@@ -1284,19 +1284,29 @@ impl Connections<'_> {
         name: &str,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        self.probe_saved_route(self.saved_route(name), SavedProbe::Current, observation, None).await
+        self.probe_saved(name, SavedProbe::Current, observation, None).await
+    }
+
+    async fn probe_saved(
+        &self,
+        name: &str,
+        probe: SavedProbe<'_>,
+        observation: culprit_core::ProviderOperationObservation,
+        roster: Option<&Roster>,
+    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
+        observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
+        let route = self.saved_route(name)?;
+        self.probe_saved_route(route, probe, observation, roster).await
     }
 
     async fn probe_saved_route(
         &self,
-        selected: Result<SavedRoute>,
+        mut route: SavedRoute,
         probe: SavedProbe<'_>,
         observation: culprit_core::ProviderOperationObservation,
         roster: Option<&Roster>,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
         use culprit_core::telemetry::ConnectionTestKind;
-        observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
-        let mut route = selected?;
         route.changed = store::connection_not_found;
         let test = match &probe {
             SavedProbe::Current => None,
@@ -1523,9 +1533,7 @@ impl crate::Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
         let connections = self.connection_service();
-        connections
-            .probe_saved_route(connections.saved_route(name), SavedProbe::Ssh(ssh), observation, Some(self.roster()))
-            .await
+        connections.probe_saved(name, SavedProbe::Ssh(ssh), observation, Some(self.roster())).await
     }
 
     pub async fn probe_in(
@@ -1534,8 +1542,7 @@ impl crate::Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
         let connections = self.connection_service();
-        let selected = connections.saved_route(name);
-        connections.probe_saved_route(selected, SavedProbe::Current, observation, Some(self.roster())).await
+        connections.probe_saved(name, SavedProbe::Current, observation, Some(self.roster())).await
     }
 
     /// Keep the presentation metadata and the probe on the same captured connection.
@@ -1548,8 +1555,7 @@ impl crate::Workspace {
         let connections = self.connection_service();
         let route = connections.saved_route(name)?;
         let (info, _) = connections.connection_at_route_in(&route, self.roster())?;
-        let call =
-            connections.probe_saved_route(Ok(route), SavedProbe::Current, observation, Some(self.roster())).await?;
+        let call = connections.probe_saved_route(route, SavedProbe::Current, observation, Some(self.roster())).await?;
         Ok((info, call))
     }
 
@@ -1621,14 +1627,7 @@ impl crate::Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
         let connections = self.connection_service();
-        connections
-            .probe_saved_route(
-                connections.saved_route(name),
-                SavedProbe::Settings(settings),
-                observation,
-                Some(self.roster()),
-            )
-            .await
+        connections.probe_saved(name, SavedProbe::Settings(settings), observation, Some(self.roster())).await
     }
 }
 

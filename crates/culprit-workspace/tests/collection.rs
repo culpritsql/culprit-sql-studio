@@ -2250,7 +2250,11 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
         "a new gate is no closure proof for an older owner's durable debt"
     );
     assert!(outcome.attempt.is_none(), "an old source debt must reject the new operation before allocation");
-    assert_eq!(CollectionStop::from_error(&outcome.result.unwrap_err()), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(
+        CollectionStop::from_error(&outcome.result.unwrap_err()),
+        CollectionStop::SourceUnavailable,
+        "the scheduled attempt never started and other routes can still run"
+    );
     assert_eq!(fresh.factories.load(Ordering::SeqCst), 0);
     assert_eq!(fresh.polls.load(Ordering::SeqCst), 0);
     assert_eq!(fresh.calls.load(Ordering::SeqCst), 0);
