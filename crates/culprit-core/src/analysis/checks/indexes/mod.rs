@@ -4,10 +4,9 @@ pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, Subject
 pub(crate) use culprit_model::{Capability, EngineId, Fix, Severity, Unit, format, t};
 
 pub(crate) mod diagnosis;
-pub(crate) mod wording;
-pub use diagnosis::IndexEvidence;
 mod duplicate_index;
 mod filtered_scan;
+pub(crate) mod wording;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice;
 pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice_in;
@@ -25,10 +24,18 @@ pub use unindexed_fk::*;
 pub use unused_index::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[&dyn Check] =
-    &[&MissingIndexCheck, &FilteredScanCheck, &UnusedIndexCheck, &DuplicateIndexCheck, &UnindexedFkCheck];
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
+    use super::BuiltinCheck::Kit;
+    [
+        Kit(&MissingIndexCheck),
+        Kit(&FilteredScanCheck),
+        Kit(&UnusedIndexCheck),
+        Kit(&DuplicateIndexCheck),
+        Kit(&UnindexedFkCheck),
+    ]
+};
 
-pub(crate) const MAX_INCLUDE: usize = 6;
+pub(crate) use culprit_mssql::optimizer_index_check::MAX_INCLUDE;
 
 pub(crate) use crate::engines::ExistingIndexAdvice as Widening;
 
@@ -230,7 +237,7 @@ impl<'a> NewIndexAdvice<'a> {
             kind: IndexCatalogRows::from_snapshot(snapshot).table(schema, table).and_then(|row| row.kind.as_deref()),
             profile,
             online: if supports_online_index_in(snapshot, profile) { crate::Online::Yes } else { crate::Online::No },
-            write_cost: if gone { None } else { IndexWriteCost::from_snapshot(snapshot, access, schema, table) },
+            write_cost: if gone { None } else { index_write_cost(snapshot, access, schema, table) },
             gone,
         }
     }
@@ -250,10 +257,6 @@ impl<'a> NewIndexAdvice<'a> {
 
     fn write_cost(&self) -> Option<String> {
         self.write_cost.as_ref().map(IndexWriteCost::for_new_index)
-    }
-
-    fn create_role(&self, keys: &[String], include: &[String]) -> Option<crate::FixActionKind> {
-        (!self.gone && self.sql(None, keys, include).is_some()).then_some(crate::FixActionKind::CreateIndex)
     }
 
     fn word(
@@ -302,7 +305,7 @@ pub(crate) fn write_cost_in(
     schema: &str,
     table: &str,
 ) -> Option<String> {
-    IndexWriteCost::from_snapshot(snapshot, access, schema, table).as_ref().map(IndexWriteCost::for_new_index)
+    index_write_cost(snapshot, access, schema, table).as_ref().map(IndexWriteCost::for_new_index)
 }
 
 #[cfg(test)]
@@ -313,76 +316,28 @@ fn write_cost_of_in(
     table: &str,
     index: &str,
 ) -> Option<String> {
-    IndexWriteCost::from_snapshot(snapshot, access, schema, table).map(|cost| cost.word(index))
+    index_write_cost(snapshot, access, schema, table).map(|cost| cost.word(index))
 }
 
-/// The table writes behind an index's cost. The decision retains the measured period and
-/// distinguishes a complete zero, a possible reset, and a counter too young to infer absence.
-pub(crate) struct IndexWriteCost {
-    table: String,
-    period: wording::CounterPeriod,
-    observation: WriteCostObservation,
-}
+pub(crate) use culprit_checks::indexes::wording::IndexWriteCost;
 
-enum WriteCostObservation {
-    NoWrites,
-    PossiblyReset,
-    ShortWindow(f64),
-    Writes { total: f64, days: f64, measured_per_day: bool },
-}
-
-impl IndexWriteCost {
-    pub fn from_snapshot(snapshot: &Snapshot, access: crate::EngineAccess, schema: &str, table: &str) -> Option<Self> {
-        let (writes, days) = measured_writes(snapshot, schema, table)?;
-        let profile = access.profile();
-        let observation = if writes <= 0.0 && watched_long_enough_in(snapshot, profile) {
-            WriteCostObservation::NoWrites
-        } else if writes <= 0.0 && counters_may_be_reset_in(snapshot, profile) {
-            WriteCostObservation::PossiblyReset
-        } else if writes <= 0.0 {
-            WriteCostObservation::ShortWindow(days)
-        } else {
-            WriteCostObservation::Writes {
-                total: writes,
-                days,
-                measured_per_day: counters_measure_a_day_in(snapshot, days, profile),
-            }
-        };
-        Some(Self {
-            table: format!("{schema}.{table}"),
-            period: wording::CounterPeriod::from_snapshot(snapshot, access),
-            observation,
-        })
-    }
-
-    fn for_new_index(&self) -> String {
-        self.word(&t!("common.write_cost.this_index"))
-    }
-
-    pub fn word(&self, index: &str) -> String {
-        let name = &self.table;
-        match self.observation {
-            WriteCostObservation::NoWrites => {
-                let since = self.period.say();
-                t!("common.write_cost.none", table = name, since = since, index = index)
-            }
-            WriteCostObservation::PossiblyReset => {
-                t!("common.write_cost.none_maybe_reset", table = name, index = index)
-            }
-            WriteCostObservation::ShortWindow(days) => t!(
-                "common.write_cost.none_too_short",
-                table = name,
-                span = format::duration(days * 86_400_000.0),
-                index = index
-            ),
-            WriteCostObservation::Writes { total, days, measured_per_day } => t!(
-                "common.write_cost.some",
-                table = name,
-                how_many = self.period.how_many(total, days, crate::key!("common.noun.write"), measured_per_day),
-                index = index
-            ),
-        }
-    }
+pub(crate) fn index_write_cost(
+    snapshot: &Snapshot,
+    access: crate::EngineAccess,
+    schema: &str,
+    table: &str,
+) -> Option<IndexWriteCost> {
+    let (writes, days) = measured_writes(snapshot, schema, table)?;
+    let profile = access.profile();
+    Some(IndexWriteCost::observed(
+        format!("{schema}.{table}"),
+        wording::CounterPeriod::from_snapshot(snapshot, access).portable(),
+        writes,
+        days,
+        watched_long_enough_in(snapshot, profile),
+        counters_may_be_reset_in(snapshot, profile),
+        counters_measure_a_day_in(snapshot, days, profile),
+    ))
 }
 
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least half an
@@ -412,13 +367,7 @@ fn is_unused(snapshot: &Snapshot, i: &IndexStat) -> bool {
 }
 
 pub(crate) fn is_unused_in(snapshot: &Snapshot, i: &IndexStat, profile: &crate::Profile) -> bool {
-    let is_candidate = !i.is_primary_key && !i.is_unique && !i.is_clustered && !i.is_disabled && !is_partition_copy(i);
-    is_candidate
-        && index_usage_covers_all_read_members(snapshot)
-        && i.reads == Some(0.0)
-        && i.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
-        && !too_new(snapshot, i)
-        && watched_long_enough_in(snapshot, profile)
+    diagnosis::usage(snapshot, profile).proves_unused(&diagnosis::search_index(i), &snapshot.taken_at)
 }
 
 /// Local zero or low counts cannot establish that other read-serving members do not use an index.
@@ -427,7 +376,7 @@ pub(crate) fn index_usage_covers_all_read_members(snapshot: &Snapshot) -> bool {
 }
 
 /// Days an index, and the counters watching it, must have existed before no reads says anything about it.
-pub(crate) const MIN_INDEX_DAYS: f64 = 7.0;
+pub(crate) use culprit_checks::indexes::catalog::MIN_INDEX_DAYS;
 
 /// Whether the usage counters have counted for a week ([`MIN_INDEX_DAYS`]). Unknown counts as not. On counters
 /// performance_schema may have reset since the server started, the week is the statement digests' own counting
@@ -448,7 +397,7 @@ pub(crate) fn watched_long_enough_in(snapshot: &Snapshot, profile: &crate::Profi
 
 /// Days since the latest it may have been created, when a scan found reason to think it may be new.
 fn index_age_days(snapshot: &Snapshot, i: &IndexStat) -> Option<f64> {
-    days_between(i.created_at_latest.as_deref()?, &snapshot.taken_at).map(|d| d.max(0.0))
+    diagnosis::search_index(i).age_days(&snapshot.taken_at)
 }
 
 /// It may have been created less than a week ago, so its usage counters say little yet.
@@ -462,19 +411,14 @@ pub(crate) fn definitions(list: &[&IndexStat]) -> Option<String> {
 }
 
 pub(crate) fn same_keys(a: &IndexStat, b: &IndexStat) -> bool {
-    a.columns.len() == b.columns.len()
-        && a.columns.iter().zip(&b.columns).all(|(x, y)| x.eq_ignore_ascii_case(y))
-        && same_opclasses(a, b, a.columns.len())
+    diagnosis::search_index(a).same_keys(&diagnosis::search_index(b))
 }
 
 /// Whether the first `n` keys of `a` and `b` use the same operator class and collation. On the same column,
 /// `text_pattern_ops` (or `COLLATE "C"`) serves `LIKE 'abc%'` and the default serves ORDER BY and range reads: two
 /// indexes that differ there serve different queries, and neither duplicates the other.
 pub(crate) fn same_opclasses(a: &IndexStat, b: &IndexStat, n: usize) -> bool {
-    let class = |i: &IndexStat, k: usize| {
-        i.opclasses.as_ref().and_then(|v| v.get(k)).map(|c| c.trim().to_ascii_lowercase()).unwrap_or_default()
-    };
-    a.same_sharding(b) && (0..n).all(|k| class(a, k) == class(b, k))
+    diagnosis::search_index(a).same_opclasses(&diagnosis::search_index(b), n)
 }
 
 /// Whether the index is a partition's copy of a partitioned index (PostgreSQL). Every partition gets one, and a cold
@@ -484,61 +428,16 @@ pub(crate) fn is_partition_copy(i: &IndexStat) -> bool {
     i.partition_of.is_some()
 }
 
-/// `b` makes `a` redundant when a's keys are a leading prefix of b's keys and everything a includes is available in b.
-/// A hash index finds a whole key only, never a prefix of one: a longer hash index serves none of a shorter one's
-/// lookups (only the same keys make one redundant).
-fn makes_redundant(b: &IndexStat, a: &IndexStat) -> bool {
-    if b.columns.len() < a.columns.len() {
-        return false;
-    }
-    let hash = |i: &IndexStat| i.kind.to_ascii_lowercase().contains("hash");
-    if (hash(a) || hash(b)) && b.columns.len() != a.columns.len() {
-        return false;
-    }
-    let prefix = a.columns.iter().zip(&b.columns).all(|(x, y)| x.eq_ignore_ascii_case(y))
-        && same_opclasses(a, b, a.columns.len());
-    let available: Vec<String> = b.key_names().iter().map(|s| s.to_string()).chain(b.include.iter().cloned()).collect();
-    let includes_ok = a.include.iter().all(|c| available.iter().any(|x| x.eq_ignore_ascii_case(c)));
-    prefix && includes_ok
-}
-
-/// Between two identical indexes, drop the one that is less used, then the one with the later name, so exactly one finding is produced.
-fn prefer_drop(a: &IndexStat, b: &IndexStat) -> bool {
-    if b.is_unique || b.is_primary_key {
-        return true;
-    }
-    let (ra, rb) = (a.reads.unwrap_or(0.0), b.reads.unwrap_or(0.0));
-    if ra != rb {
-        return ra < rb;
-    }
-    a.name > b.name
-}
-
 pub(crate) fn redundant_indexes_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> Vec<(&IndexStat, &IndexStat)> {
-    let postgres = engine.profile().supports_vacuum_and_not_valid_constraints();
-    let mut out = Vec::new();
-    for a in &snapshot.indexes {
-        if a.is_primary_key
-            || (a.is_unique && !(postgres && a.is_disabled))
-            || a.is_clustered
-            || (a.is_disabled && !postgres)
-            || a.columns.is_empty()
-            || is_partition_copy(a)
-        {
-            continue;
-        }
-        let keeper = snapshot
-            .indexes_on(&a.schema, &a.table)
-            .filter(|b| b.name != a.name && !b.is_disabled && !b.is_clustered && b.same_filter(a) && b.kind == a.kind)
-            .filter(|b| !a.is_unique || (b.is_unique && same_keys(a, b)))
-            .find(|b| makes_redundant(b, a) && (a.is_disabled || !same_keys(a, b) || prefer_drop(a, b)))
-            // A read index isn't redundant to one nothing reads: drop the unread one instead (the unused check says so).
-            .filter(|b| {
-                a.is_disabled || !(is_unused_in(snapshot, b, engine.profile()) && a.reads.is_some_and(|r| r > 0.0))
-            });
-        if let Some(b) = keeper {
-            out.push((a, b));
-        }
-    }
-    out
+    let rows = diagnosis::search_rows(snapshot);
+    let profile = engine.profile();
+    culprit_checks::indexes::catalog::redundant(
+        &rows,
+        diagnosis::usage(snapshot, profile),
+        &snapshot.taken_at,
+        profile.supports_vacuum_and_not_valid_constraints(),
+    )
+    .into_iter()
+    .map(|(a, b)| (&snapshot.indexes[a], &snapshot.indexes[b]))
+    .collect()
 }

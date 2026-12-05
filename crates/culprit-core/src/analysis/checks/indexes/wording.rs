@@ -1,9 +1,9 @@
 //! Narrow wording inputs for index advice shared by the check and legacy presentation paths.
 
-use crate::analysis::support::{counted, counter_days, counters_may_be_reset_in, days_between, days_counted};
+use crate::analysis::support::{counter_days, counters_may_be_reset_in, days_between};
 use crate::{EngineAccess, SnapshotDraft as Snapshot};
-use culprit_model::i18n::{CatalogKey, Message};
-use culprit_model::{format, key, t};
+use culprit_model::i18n::CatalogKey;
+use culprit_model::{key, t};
 
 #[derive(Clone, Copy)]
 pub(crate) struct CounterPeriod {
@@ -43,58 +43,23 @@ impl CounterPeriod {
         Self { start, days }
     }
 
+    pub fn portable(self) -> culprit_checks::indexes::CounterPeriod {
+        culprit_checks::indexes::CounterPeriod { start: self.start, days: self.days }
+    }
+
     pub fn say(self) -> String {
-        let since = Message::catalog(self.start, &[]).render();
-        match self.days {
-            Some(days) if days >= 2.0 => t!("support.since.days", days = days_counted(days), since = since),
-            Some(days) if days * 24.0 < 1.0 => {
-                t!("support.since.minutes", n = (days * 24.0 * 60.0).round().max(1.0), since = since)
-            }
-            Some(days) => t!("support.since.hours", n = (days * 24.0).round(), since = since),
-            None => since,
-        }
+        self.portable().say()
     }
 
     pub fn how_many(self, total: f64, days: f64, noun: &str, per_day: bool) -> String {
-        if per_day {
-            let rate = total / days;
-            t!("common.how_many.per_day", count = format::count(rate), noun = counted(noun, rate.round()))
-        } else {
-            t!("common.how_many.since", count = format::count(total), noun = counted(noun, total), since = self.say())
-        }
+        self.portable().how_many(total, days, noun, per_day)
     }
 }
 
-pub(crate) struct BetweenScans(Option<Message>);
+pub(crate) use culprit_checks::indexes::wording::BetweenScans;
 
-impl BetweenScans {
-    pub fn for_snapshot(snapshot: &Snapshot) -> Self {
-        Self(snapshot.workload.as_ref().filter(|w| !w.is_windowed()).map(|w| w.source_message()))
-    }
-
-    pub fn applies(&self) -> bool {
-        self.0.is_some()
-    }
-
-    pub fn verify(&self, queries: &str, between: &str) -> Option<String> {
-        let source = self.0.as_ref()?.render();
-        Some(
-            [
-                t!("queries.verify.running_totals", source = source, queries = queries),
-                t!(
-                    "queries.verify.what_changed",
-                    command = crate::analysis::queries::WHAT_CHANGED_COMMAND,
-                    between = between
-                ),
-            ]
-            .join(" "),
-        )
-    }
-}
-
-pub(crate) fn counter_rate_basis(measured: bool, days: f64) -> culprit_check_kit::evidence::RateBasis {
-    use culprit_check_kit::evidence::RateBasis;
-    if measured { RateBasis::CounterHours(days * 24.0) } else { RateBasis::ObservedTotal }
+pub(crate) fn between_scans(snapshot: &Snapshot) -> BetweenScans {
+    BetweenScans::new(snapshot.workload.as_ref().filter(|w| !w.is_windowed()).map(|w| w.source_message()))
 }
 
 #[cfg(test)]

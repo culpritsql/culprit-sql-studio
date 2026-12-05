@@ -2,58 +2,38 @@
 
 use super::wording::BetweenScans;
 use super::*;
-use crate::analysis::checks::indexes::diagnosis::share_words;
-use crate::analysis::checks::indexes::diagnosis::{
-    IndexCase, IndexDecision, IndexMetric, index_diagnosis, legacy_finding,
-};
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::{Applicability, CheckDecl, Decision, Words};
-use culprit_check_kit::{Tense, Wording};
+use culprit_checks::indexes::filtered_scan as portable;
+use culprit_model::catalog::IndexStat as PortableIndex;
 use culprit_model::t;
+use culprit_model::workload::QueryStat as PortableQuery;
+
+const ID: &str = "filtered-scan";
+
+fn declared_id() -> culprit_model::CheckId {
+    culprit_model::CheckId::parse(ID).expect("declared check ID")
+}
 
 pub fn filtered_scan_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let crate::CheckEngines::Admitted(roster) = engines;
-    declaration().info(
-        roster.engines(),
-        t!("check.filtered_scan.info.title"),
-        t!("check.filtered_scan.info.description"),
-    )
+    let declaration = portable::declaration(declared_id());
+    CheckInfo {
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        category: Category::Indexes,
+        title: t!("check.filtered_scan.info.title"),
+        description: t!("check.filtered_scan.info.description"),
+        engines: roster.engines().filter(|owner| declaration.applies(*owner)).map(|owner| owner.id()).collect(),
+        requires: vec![Capability::QueryPlans],
+    }
 }
 
 check!(
-    FilteredScanCheck: filtered_scan_info, select = roster,
-    decide = filtered_scans, policy = plans,
-    render = filtered_scan_finding,
-    case<'s> = FilteredScan<'s>,
+    FilteredScanCheck: filtered_scan_info,
+    kit = run,
     evidence = &[Evidence::IndexCatalog, Evidence::Query(crate::analysis::evidence::QueryMeasure::Plans)],
 );
 
-pub(crate) struct ScanGroup<'a> {
-    pub(crate) schema: String,
-    pub(crate) table: String,
-    pub(crate) keys: Vec<String>,
-    pub(crate) predicate: String,
-    pub(crate) rows: f64,
-    pub(crate) queries: Vec<(&'a QueryStat, u32)>,
-}
-
-impl ScanGroup<'_> {
-    /// Keep compilation-time cardinality apart from the catalog collected for this scan. This value is a basis for
-    /// selectivity, not a measurement of every execution's reads (TOP, parameters and repeated scans can differ).
-    pub(crate) fn row_basis(&self, snapshot: &Snapshot) -> String {
-        self.word_row_basis(snapshot.table(&self.schema, &self.table).and_then(|t| t.rows))
-    }
-
-    fn word_row_basis(&self, table_rows: Option<f64>) -> String {
-        let rows = format::count(self.rows);
-        match table_rows {
-            Some(table_rows) => {
-                t!("check.filtered_scan.row_basis", rows = rows, table_rows = format::count(table_rows))
-            }
-            None => t!("check.filtered_scan.row_basis_unknown", rows = rows),
-        }
-    }
-}
+pub(crate) type ScanGroup<'a> = culprit_checks::indexes::filter_groups::ScanGroup<'a, QueryStat>;
 
 /// The filtered-scan findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
@@ -62,8 +42,8 @@ pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
         let snapshot: &crate::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &FilteredScanCheck,
+        super::diagnosis::run_registered(
+            ID,
             snapshot,
             crate::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
@@ -93,126 +73,51 @@ fn scan_groups_for<'s>(
     queries: impl Iterator<Item = &'s QueryStat>,
     plans: Option<crate::CheckPlans<'_>>,
 ) -> Vec<ScanGroup<'s>> {
+    use culprit_checks::indexes::filter_groups::{self, PlanReading};
+    let reading = queries.filter_map(|query| {
+        let plan = check_query_plan(query, plans)?.wire().portable();
+        let share = query_impact(snapshot, &[query])?.share;
+        Some(PlanReading { query, plan, share })
+    });
     let profile = access.profile();
-    let native = crate::native_spec(access.resolved());
-    let mut groups: Vec<ScanGroup> = Vec::new();
-    for q in queries {
-        let Some(plan) = crate::analysis::support::check_query_plan(q, plans).map(|p| p.wire()) else { continue };
-        if query_impact(snapshot, &[q]).is_none_or(|i| i.share < 0.005) {
-            continue;
-        }
-        for node in plan.nodes() {
-            if culprit_plans::insights::original_indexed_view_input(node) {
-                continue;
-            }
-            if !matches!(node.kind, crate::NodeKind::Scan | crate::NodeKind::Seek) {
-                continue;
-            }
-            if node.kind == crate::NodeKind::Seek && node.seek_predicate.is_none() {
-                continue;
-            }
-            let filter_parent =
-                plan.nodes().into_iter().find(|p| p.op == "Filter" && p.children.iter().any(|c| c.id == node.id));
-            let predicate = node.predicate.as_ref().or_else(|| filter_parent.and_then(|p| p.predicate.as_ref()));
-            let Some(predicate) = predicate else { continue };
-            // A partition a run would prune isn't read; a columnstore is read by segments, never sought.
-            if node.facts().partition_pruning.is_some()
-                || node.facts().storage.as_ref().is_some_and(|s| s.eq_ignore_ascii_case("ColumnStore"))
-            {
-                continue;
-            }
-            let Some((schema, table)) = plan_target(snapshot, node) else { continue };
-            if !native.permits_table_index_advice(snapshot, &schema, &table) {
-                continue;
-            }
-            let rows = scan_rows(snapshot, node, &schema, &table)
-                .or_else(|| filter_parent.and(node.act_rows).map(|read| read / node.runs()))
-                .unwrap_or(0.0);
-            // An estimate is the optimizer's word only where it isn't a default guess: PostgreSQL's for a parameter
-            // compared by range, MySQL's fixed 10% for an equality it has no statistics for.
-            // This estimate is judged under the snapshot's read units, just like the workload counters below.
-            // For a plan owned by another engine those units can differ from the plan owner's.
-            let guessed = node.facts().selectivity_guess.is_some()
-                || (profile.statement_metrics().reads == crate::ReadUnit::RowsExamined
-                    && node.facts().estimated_filtered_percent.is_some_and(|f| {
-                        culprit_plans::insights::fixed_filtered_guess(
-                            f,
-                            culprit_plans::insights::condition_count(predicate),
-                        )
-                    }));
-            let kept_share = if let (Some(read), Some(filter)) = (node.act_rows, filter_parent)
-                && node.rows_read.is_none()
-            {
-                filter.act_rows.filter(|_| read > 0.0).map(|kept| (kept / read).min(1.0))
-            } else {
-                node.kept_share()
-            };
-            let estimate_keeps_few = if node.act_rows.is_some() {
-                kept_share.is_some_and(|kept| kept <= crate::INDEX_KEEPS_AT_MOST)
-            } else if node.kind == crate::NodeKind::Seek {
-                !guessed && kept_share.is_some_and(|kept| kept <= crate::INDEX_KEEPS_AT_MOST)
-            } else {
-                !guessed && node.est_rows_total() <= rows * node.est_executions.max(1.0) * crate::INDEX_KEEPS_AT_MOST
-            };
-            // What the runs measured, where they can say, outweighs the estimate either way.
-            let keeps_few = if node.kind == crate::NodeKind::Seek {
-                estimate_keeps_few
-            } else {
-                measured_keeps_few(profile, q, rows).unwrap_or(estimate_keeps_few)
-            };
-            if rows < 10_000.0 || !keeps_few {
-                continue;
-            }
-            let keys = if node.kind == crate::NodeKind::Seek {
-                let Some(seek_pred) = node.seek_predicate.as_deref() else { continue };
-                let seek_cols = predicate_columns(seek_pred);
-                let filter_cols = predicate_columns(predicate);
-                let seek_all: Vec<&String> = seek_cols.equality.iter().chain(&seek_cols.range).collect();
-                let filter_all: Vec<&String> = filter_cols.equality.iter().chain(&filter_cols.range).collect();
-                if seek_all.is_empty()
-                    || filter_all.is_empty()
-                    || filter_all.iter().all(|fc| seek_all.iter().any(|sc| sc.eq_ignore_ascii_case(fc)))
-                {
-                    continue;
-                }
-                let combined = format!("{seek_pred} AND {predicate}");
-                let cols = predicate_columns(&combined);
-                let mut keys = cols.equality.clone();
-                keys.extend(cols.range.into_iter().take(1));
-                if keys.is_empty() || leading_index_exists(snapshot, &schema, &table, &keys, &keys) {
-                    continue;
-                }
-                keys
-            } else {
-                let cols = predicate_columns(predicate);
-                let mut keys = cols.equality.clone();
-                keys.extend(cols.range.into_iter().take(1));
-                if keys.is_empty() || leading_index_exists(snapshot, &schema, &table, &cols.equality, &keys) {
-                    continue;
-                }
-                keys
-            };
-            match groups
-                .iter_mut()
-                .find(|g| g.schema == schema && g.table == table && lower_set(&g.keys) == lower_set(&keys))
-            {
-                Some(g) => {
-                    if !g.queries.iter().any(|(x, _)| x.id == q.id) {
-                        g.queries.push((q, node.id));
-                    }
-                }
-                None => groups.push(ScanGroup {
-                    schema,
-                    table,
-                    keys,
-                    predicate: predicate.clone(),
-                    rows,
-                    queries: vec![(q, node.id)],
-                }),
-            }
-        }
+    filter_groups::select(
+        reading,
+        profile.statement_metrics().reads == crate::ReadUnit::RowsExamined,
+        &FilterMeasurements { snapshot, access },
+    )
+}
+
+struct FilterMeasurements<'a> {
+    snapshot: &'a Snapshot,
+    access: crate::EngineAccess,
+}
+
+impl culprit_checks::indexes::filter_groups::Measurements<QueryStat> for FilterMeasurements<'_> {
+    fn query_id<'a>(&self, query: &'a QueryStat) -> &'a str {
+        &query.id
     }
-    groups
+    fn original_indexed_view_input(&self, node: &crate::PlanNode) -> bool {
+        culprit_plans::insights::original_indexed_view_input(node)
+    }
+    fn scan_target(&self, node: &crate::PlanNode) -> Option<(String, String)> {
+        plan_target(self.snapshot, node)
+    }
+    fn permits_table(&self, schema: &str, table: &str) -> bool {
+        crate::native_spec(self.access.resolved()).permits_table_index_advice(self.snapshot, schema, table)
+    }
+    fn scan_rows(&self, node: &crate::PlanNode, schema: &str, table: &str) -> Option<f64> {
+        scan_rows(self.snapshot, node, schema, table)
+    }
+    fn measured_keeps_few(&self, query: &QueryStat, rows: f64) -> Option<bool> {
+        measured_keeps_few(self.access.profile(), query, rows)
+    }
+    fn predicate_columns(&self, predicate: &str) -> culprit_checks::indexes::filter_groups::PredicateColumns {
+        let columns = predicate_columns(predicate);
+        culprit_checks::indexes::filter_groups::PredicateColumns { equality: columns.equality, range: columns.range }
+    }
+    fn existing_leading_index(&self, schema: &str, table: &str, equality: &[String], keys: &[String]) -> bool {
+        leading_index_exists(self.snapshot, schema, table, equality, keys)
+    }
 }
 
 /// Rows a plan's scan reads. A scan of a filtered index reads only that index's rows, which the plan's estimate of
@@ -367,47 +272,6 @@ fn returns_every_kept_row(text: &str, grammar: &crate::dialect::GrammarProfile) 
         && crate::sql::tables_in_for_grammar(text, grammar).len() == 1
 }
 
-/// An index on a scan's first key that a statement in the workload created and the catalog doesn't hold now.
-pub(super) struct DroppedIndex {
-    /// The key and the index's name, as the statement wrote them (without brackets or quotes, in lowercase).
-    key: String,
-    name: String,
-    /// The statement, as far as 200 characters, and where the workload recorded it.
-    statement: String,
-    source: String,
-    first_seen: Option<String>,
-}
-
-/// The index led by `first_key` that a statement in the workload created (`CREATE [UNIQUE] [NONCLUSTERED] INDEX
-/// [CONCURRENTLY] [IF NOT EXISTS] <name> ON <table> (<first key>, …)`) and the catalog doesn't hold now: it existed,
-/// and was dropped. `None` when the workload shows no such statement, or the index is still there.
-fn dropped_index(snapshot: &Snapshot, schema: &str, table: &str, first_key: &str) -> Option<DroppedIndex> {
-    let clean = |w: &str| w.replace(['[', ']', '"', '`'], "").to_ascii_lowercase();
-    let (schema, table, first_key) = (schema.to_ascii_lowercase(), table.to_ascii_lowercase(), clean(first_key));
-    let source = snapshot.workload.as_ref()?.source.clone();
-    snapshot.queries().iter().find_map(|q| {
-        let text = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let (head, columns) = text.split_once('(')?;
-        let words: Vec<String> = head.split_whitespace().map(clean).collect();
-        let index_at =
-            words.iter().position(|w| w == "index").filter(|_| words.first().is_some_and(|w| w == "create"))?;
-        let on_at = words.iter().skip(index_at).position(|w| w == "on")? + index_at;
-        let name = words.get(on_at - 1).filter(|_| on_at > index_at + 1)?;
-        let object = words[on_at + 1..].iter().find(|w| *w != "only")?;
-        let (in_schema, in_table) = object.rsplit_once('.').map_or((None, object.as_str()), |(s, t)| (Some(s), t));
-        let first = clean(columns.split([',', ')']).next()?.split_whitespace().next()?);
-        let same = in_table == table && in_schema.is_none_or(|s| s.rsplit('.').next() == Some(schema.as_str()));
-        let kept = snapshot.indexes.iter().any(|i| i.table.eq_ignore_ascii_case(&table) && clean(&i.name) == *name);
-        (same && first == first_key && !kept).then(|| DroppedIndex {
-            key: first_key.clone(),
-            name: name.clone(),
-            statement: text.chars().take(200).collect(),
-            source: source.clone(),
-            first_seen: q.first_seen.clone(),
-        })
-    })
-}
-
 pub(crate) fn plan_target(snapshot: &Snapshot, node: &crate::PlanNode) -> Option<(String, String)> {
     relation_target(snapshot, culprit_plans::insights::actionable_relation(node)?)
 }
@@ -421,7 +285,10 @@ pub(crate) fn relation_target(snapshot: &Snapshot, name: &crate::PlanRelationNam
 
 /// A disabled index that would lead with the scan's columns ([`leading_index`]'s rule): the fix is to bring it back,
 /// not to build its twin.
-pub(crate) fn disabled_leading_index<'a>(snapshot: &'a Snapshot, g: &ScanGroup) -> Option<&'a IndexStat> {
+pub(crate) fn disabled_leading_index<'a, Q>(
+    snapshot: &'a Snapshot,
+    g: &culprit_checks::indexes::filter_groups::ScanGroup<'_, Q>,
+) -> Option<&'a IndexStat> {
     let cols = predicate_columns(&g.predicate);
     let wanted: &[String] = if g.keys.len() > cols.equality.len() + cols.range.len().min(1) {
         &g.keys
@@ -474,291 +341,134 @@ pub(crate) fn leading_index<'a>(
     })
 }
 
-/// A full scan of a large table that keeps few rows by a filter no index leads with, and what its finding concludes.
-pub struct FilteredScan<'s> {
-    access: crate::EngineAccess,
-    server: &'s crate::ServerInfo,
-    catalog_rows: Option<f64>,
-    between_scans: BetweenScans,
-    create_index: NewIndexAdvice<'s>,
-    group: ScanGroup<'s>,
-    impact: QueryImpact,
-    severity: Severity,
-    confidence: Confidence,
-    /// The statements stopped (or ran once): told in the past.
-    history: bool,
-    /// A disabled index that would lead with the keys: the fix brings it back.
-    disabled: Option<&'s IndexStat>,
-    /// The foreign key whose columns the keys are.
-    foreign_key: Option<&'s crate::ForeignKey>,
-    /// The table is no longer in the catalog: its plans speak for it.
-    gone: bool,
-    /// An index on the first key that the workload shows created, and the catalog doesn't hold now.
-    dropped: Option<DroppedIndex>,
-    /// The columns the scan's own index requests ask the index to carry, less those too large to.
-    include: Vec<String>,
-    large: Option<LargeIncludes>,
-}
-
-fn filtered_scans<'s>(
-    snapshot: &'s Snapshot,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'_>,
-) -> Vec<FilteredScan<'s>> {
-    scan_groups_in(snapshot, access, Some(plans)).into_iter().map(|g| decide(snapshot, g, access, plans)).collect()
-}
-
-fn decide<'s>(
-    snapshot: &'s Snapshot,
-    g: ScanGroup<'s>,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'_>,
-) -> FilteredScan<'s> {
-    let queries: Vec<&QueryStat> = g.queries.iter().map(|(q, _)| *q).collect();
-    let impact = query_impact(snapshot, &queries).expect("queries have workload");
-    // Graded on the scan's part of each statement, by its share of the plan's cost: a 12K-row lookup table scanned by
-    // a heavy star join is a sliver of that join's time. A plan without costs (SQLite) gives the statement's.
-    let time_ms: f64 = g
-        .queries
-        .iter()
-        .map(|(q, node)| {
-            let part = check_query_plan(q, Some(plans)).map(|p| p.wire()).filter(|p| p.weighed()).and_then(|p| {
-                let total = p.total_cost.max(p.root.subtree_cost);
-                let n = p.nodes().into_iter().find(|n| n.id == *node)?;
-                (total > 0.0).then(|| (n.subtree_cost.max(n.self_cost) / total).clamp(0.0, 1.0))
-            });
-            q.total_time_ms * part.unwrap_or(1.0)
-        })
-        .sum();
-    let total = snapshot.workload.as_ref().map_or(0.0, |w| w.total_time_ms);
-    let scan_share = if total > 0.0 { (time_ms / total).min(impact.share) } else { impact.share };
-    let severity = severity_for_time_of(snapshot, &queries, time_ms, scan_share);
-    // Statements that stopped (or ran once) are told in the past, all of it: title and summary decide it once. A table
-    // that is gone has no catalog left to say which indexes it had, so only the plans speak for it.
-    let history = queries.iter().all(|q| crate::analysis::query_is_history(snapshot, q));
-    let disabled = disabled_leading_index(snapshot, &g);
-    let foreign_key = snapshot.foreign_keys.iter().find(|fk| {
-        fk.schema.eq_ignore_ascii_case(&g.schema)
-            && fk.table.eq_ignore_ascii_case(&g.table)
-            && !fk.columns.is_empty()
-            && fk.columns.iter().all(|c| g.keys.iter().any(|k| k.eq_ignore_ascii_case(c)))
-    });
-    // A table the catalog no longer lists: the plans read it before it was dropped or renamed.
-    let gone = table_gone(snapshot, &g.table, &queries);
-    // An index on the key that the workload shows being created, and the catalog doesn't hold now: it was dropped.
-    let dropped = g.keys.first().and_then(|key| dropped_index(snapshot, &g.schema, &g.table, key));
-    // A scan's own index request also says which returned columns the index must carry to avoid lookups. Keep those
-    // columns when the filtered-scan finding absorbs the plan's request.
-    let mut include = Vec::new();
-    for hint in queries.iter().filter_map(|q| check_query_plan(q, Some(plans))).flat_map(|p| &p.wire().index_hints) {
-        let Some((schema, table)) = hint.target.as_ref().and_then(|name| relation_target(snapshot, name)) else {
-            continue;
-        };
-        let keys: Vec<_> = hint.equality.iter().chain(&hint.inequality).map(|key| key.as_str().to_owned()).collect();
-        if schema.eq_ignore_ascii_case(&g.schema)
-            && table.eq_ignore_ascii_case(&g.table)
-            && lower_set(&keys) == lower_set(&g.keys)
-        {
-            for column in &hint.include {
-                if !g.keys.iter().chain(&include).any(|k| k.eq_ignore_ascii_case(column.as_str())) {
-                    include.push(column.as_str().to_owned());
-                }
-            }
-        }
-    }
-    let large = large_includes_in(snapshot, access.id(), &g.schema, &g.table, &mut include);
-    let create_index = NewIndexAdvice::for_catalog(snapshot, access, &g.schema, &g.table, gone);
-    FilteredScan {
-        access,
-        server: &snapshot.server,
-        catalog_rows: snapshot.table(&g.schema, &g.table).and_then(|table| table.rows),
-        between_scans: BetweenScans::for_snapshot(snapshot),
-        create_index,
-        group: g,
-        impact,
-        severity,
-        confidence: Confidence::High,
-        history,
-        disabled,
-        foreign_key,
-        gone,
-        dropped,
-        include,
-        large,
-    }
-}
-
-fn declaration() -> CheckDecl {
-    let mut declaration =
-        CheckDecl::new(culprit_model::CheckId::parse("filtered-scan").expect("literal check id"), Category::Indexes);
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
-    declaration.capabilities = &[Capability::QueryPlans];
-    declaration.requires = &[
-        culprit_check_kit::evidence::Requirement::Observed(
-            crate::analysis::checks::indexes::diagnosis::has_index_catalog,
-        ),
-        culprit_check_kit::evidence::Requirement::Observed(
-            crate::analysis::checks::indexes::diagnosis::has_plan_evidence,
-        ),
-    ];
-    declaration.refine_role = Some(crate::FindingRole::FilteredScan);
-    declaration.index_advice = Some(crate::IndexAdviceRole::Add);
-    declaration.explains_elapsed_time = Some(crate::ElapsedTimeExplanation::Direct);
-    declaration
-}
-
-index_diagnosis!(
-    FilteredScanDiagnosis,
-    FilteredScan,
-    declaration,
-    filtered_scans,
-    filtered_scan_finding_decision,
-    word_filtered_scan,
-    plans_ddl
-);
-
 pub(crate) fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<crate::FindingId> {
     let table = format!("{}.{}", group.schema, group.table);
-    crate::FindingId::new(&declaration().id, &super::diagnosis::index_columns_subject_key(&table, &group.keys)).ok()
+    crate::FindingId::new(&declared_id(), &super::diagnosis::index_columns_subject_key(&table, &group.keys)).ok()
 }
 
-fn filtered_scan_finding(snapshot: &Snapshot, case: FilteredScan<'_>) -> Finding {
-    legacy_finding(&declaration(), filtered_scan_finding_decision(snapshot, case), |case| {
-        word_filtered_scan(case, None)
-    })
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> crate::Result<Vec<Finding>> {
+    let check = bind_filtered(source, scan.base());
+    Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
 }
 
-fn filtered_scan_finding_decision<'s>(
-    _snapshot: &'s Snapshot,
-    s: FilteredScan<'s>,
-) -> Decision<IndexCase<FilteredScan<'s>>> {
-    let g = &s.group;
-    let table_name = format!("{}.{}", g.schema, g.table);
-    let key = super::diagnosis::index_columns_subject_key(&table_name, &g.keys);
-    let mut decision = IndexDecision::new(key, subject(SubjectKind::Table, &table_name));
-    decision.facts.focuses_plan_view = true;
-    decision.facts.workload_dependency = Some(crate::WorkloadDependency::CurrentStatements);
-    decision.facts.index_keys = g.keys.clone();
-    decision.set_query_impact(&s.impact);
-    decision.severity = s.severity;
-    decision.confidence = s.confidence;
-    decision.tense = if s.history { Tense::Historical } else { Tense::Current };
-    if s.gone {
-        decision.actionability = crate::Actionability::History;
-        decision.facts.nothing_to_check = Some(crate::NothingToCheck::Gone);
-    }
-    decision.facts.advice.running_totals_explained = s.between_scans.applies();
-    decision.evidence.queries = g
-        .queries
-        .iter()
-        .map(|(q, node)| crate::QueryRef { id: q.id.clone(), plan_node: Some(*node), note: None })
-        .collect();
-    decision.metrics.push(IndexMetric::said(
-        crate::key!("common.metric.share_of_db_time"),
-        s.impact.share,
-        Unit::Ratio,
-    ));
-    if let Some(per_day_ms) = s.impact.per_day_ms {
-        decision.metrics.push(IndexMetric::said(crate::key!("common.metric.db_time_per_day"), per_day_ms, Unit::Ms));
-    }
-    decision.metrics.push(IndexMetric::said(crate::key!("check.filtered_scan.metric.size_basis"), g.rows, Unit::Rows));
-    decision.metrics.push(IndexMetric::said(
-        crate::key!("check.filtered_scan.metric.queries"),
-        g.queries.len() as f64,
-        Unit::Count,
-    ));
-    if s.disabled.is_none() {
-        decision.facts.fix_kind = s.create_index.create_role(&g.keys, &s.include);
-    }
-    decision.finish(s)
+pub(crate) fn bind_filtered<'a>(
+    source: crate::ResolvedSnapshot<'a>,
+    base: &'a crate::SnapshotBase,
+) -> portable::FilteredCheck<'a, impl portable::Measurements<'a>> {
+    let snapshot = source.wire();
+    let access = crate::EngineAccess::admitted(source.engine());
+    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
+    portable::FilteredCheck::bind(base, PreparedFilter { snapshot, access, plans, base }, declared_id())
 }
 
-fn word_filtered_scan(s: &FilteredScan<'_>, wording: Option<&Wording<'_>>) -> Words {
-    let g = &s.group;
-    let table_name = format!("{}.{}", g.schema, g.table);
-    let key_text = format::list(&g.keys);
-    let n = g.queries.len().to_string();
-    let tense = if s.history { "past" } else { "present" };
-    let mut words = Words {
-        title: t!("check.filtered_scan.title", table = &g.table, tense = tense, keys = &key_text),
-        ..Words::default()
-    };
-    let mut summary = vec![
-        t!(
-            "check.filtered_scan.summary.reads",
-            tense = tense,
-            n = &n,
-            table = &table_name,
-            predicate = g.predicate.trim()
-        ),
-        g.word_row_basis(s.catalog_rows),
-        match s.disabled {
-            Some(i) => t!("check.filtered_scan.summary.disabled", index = &i.name, keys = &key_text, tense = tense),
-            None if s.gone => t!("check.filtered_scan.summary.gone_plans", n = &n, keys = &key_text),
-            None => t!("check.filtered_scan.summary.no_index", keys = &key_text, tense = tense),
-        },
-        t!("check.filtered_scan.summary.share", n = &n, tense = tense, share = format::percent(s.impact.share)),
-    ];
-    if let Some(fk) = s.foreign_key {
-        summary.push(t!("check.filtered_scan.summary.foreign_key", keys = &key_text, parent = &fk.ref_table));
+type PortableGroup<'a> = culprit_checks::indexes::filter_groups::ScanGroup<'a, PortableQuery>;
+
+struct PreparedFilter<'a> {
+    snapshot: &'a Snapshot,
+    access: crate::EngineAccess,
+    plans: crate::CheckPlans<'a>,
+    base: &'a crate::SnapshotBase,
+}
+
+impl<'a> PreparedFilter<'a> {
+    fn native_query(&self, query: &PortableQuery) -> Option<&'a QueryStat> {
+        let position = self.base.queries().iter().position(|row| std::ptr::eq(row, query))?;
+        self.snapshot.queries().get(position)
     }
-    if s.gone {
-        summary.push(t!("check.filtered_scan.summary.gone", table = &table_name));
+
+    fn native_queries(&self, queries: &[&PortableQuery]) -> Option<Vec<&'a QueryStat>> {
+        queries.iter().map(|query| self.native_query(query)).collect()
     }
-    if let Some(d) = &s.dropped {
-        let (dated, when) = match &d.first_seen {
-            Some(at) => ("yes", crate::analysis::queries::when_phrase(at)),
-            None => ("no", String::new()),
-        };
-        summary.push(if s.gone {
-            t!(
-                "check.filtered_scan.summary.dropped_with_table",
-                key = &d.key,
-                source = &d.source,
-                statement = &d.statement,
-                dated = dated,
-                when = &when
-            )
-        } else {
-            t!(
-                "check.filtered_scan.summary.dropped",
-                key = &d.key,
-                source = &d.source,
-                statement = &d.statement,
-                dated = dated,
-                when = &when,
-                index = &d.name
-            )
-        });
+}
+
+impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
+    fn groups(&self) -> Vec<PortableGroup<'a>> {
+        scan_groups_in(self.snapshot, self.access, Some(self.plans))
+            .into_iter()
+            .filter_map(|group| {
+                let queries = group
+                    .queries
+                    .into_iter()
+                    .map(|(query, node)| {
+                        let position = self.snapshot.queries().iter().position(|row| std::ptr::eq(row, query))?;
+                        Some((self.base.queries().get(position)?, node))
+                    })
+                    .collect::<Option<_>>()?;
+                Some(PortableGroup {
+                    schema: group.schema,
+                    table: group.table,
+                    keys: group.keys,
+                    predicate: group.predicate,
+                    rows: group.rows,
+                    queries,
+                })
+            })
+            .collect()
     }
-    words.summary = summary.join(" ");
-    if let Some(large) = &s.large {
-        words.caveats.push(large.note(&g.schema, &g.table));
+
+    fn plan(&self, query: &PortableQuery) -> Option<&'a culprit_model::plan::PortablePlan> {
+        Some(check_query_plan(self.native_query(query)?, Some(self.plans))?.wire().portable())
     }
-    share_words(&mut words, &s.impact);
-    words.fix = Some(match s.disabled {
-        Some(index) => widen_fix_for(s.server, s.access, index, &s.include),
-        None => {
-            s.create_index.word(wording, &g.keys, &s.include, t!("check.filtered_scan.fix", keys = &key_text, n = &n))
-        }
-    });
-    words.verify = if s.gone {
-        vec![t!("check.filtered_scan.verify.gone", table = &table_name)]
-    } else {
-        vec![
-            match s.disabled {
-                Some(i) => t!("check.filtered_scan.verify.plan_index", n = &n, table = &g.table, index = &i.name),
-                None => t!("check.filtered_scan.verify.plan_new", n = &n, table = &g.table),
-            },
-            // On running totals the share holds every run from before the index: What changed shows the runs since.
-            match s.between_scans.verify(
-                &t!("check.filtered_scan.verify.queries", n = &n),
-                &t!("check.filtered_scan.verify.compare", n = &n),
-            ) {
-                Some(between) => [between, t!("check.filtered_scan.verify.counters")].join(" "),
-                None => t!("check.filtered_scan.verify.rescan"),
-            },
-        ]
-    };
-    words
+
+    fn impact(&self, queries: &[&PortableQuery]) -> Option<portable::QueryImpact> {
+        let impact = query_impact(self.snapshot, &self.native_queries(queries)?)?;
+        Some(portable::QueryImpact { share: impact.share, per_day_ms: impact.per_day_ms })
+    }
+
+    fn severity(&self, queries: &[&PortableQuery], time_ms: f64, share: f64) -> Severity {
+        self.native_queries(queries)
+            .map_or(Severity::Low, |queries| severity_for_time_of(self.snapshot, &queries, time_ms, share))
+    }
+
+    fn history(&self, query: &PortableQuery) -> bool {
+        self.native_query(query).is_some_and(|query| crate::analysis::query_is_history(self.snapshot, query))
+    }
+
+    fn disabled(&self, group: &PortableGroup<'_>) -> Option<&'a PortableIndex> {
+        let row = disabled_leading_index(self.snapshot, group)?;
+        let position = self.snapshot.indexes.iter().position(|index| std::ptr::eq(row, index))?;
+        self.base.fields().indexes.get(position)
+    }
+
+    fn relation_target(&self, relation: &crate::PlanRelationName) -> Option<(String, String)> {
+        relation_target(self.snapshot, relation)
+    }
+
+    fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<culprit_model::i18n::Message> {
+        large_includes_in(self.snapshot, self.access.id(), schema, table, include)
+            .map(|note| note.message(schema, table))
+    }
+
+    fn create_sql(&self, schema: &str, table: &str, keys: &[String], include: &[String]) -> Option<String> {
+        let profile = self.access.profile();
+        let target = IndexCatalogRows::from_snapshot(self.snapshot).target(schema, table);
+        let online =
+            if supports_online_index_in(self.snapshot, profile) { crate::Online::Yes } else { crate::Online::No };
+        target.create_index(profile, online, keys, include, None)
+    }
+
+    fn restore(&self, index: &PortableIndex, include: &[String]) -> Fix {
+        let restored = self
+            .base
+            .fields()
+            .indexes
+            .iter()
+            .position(|row| std::ptr::eq(row, index))
+            .and_then(|position| self.snapshot.indexes.get(position));
+        restored.map_or_else(
+            || Fix { summary: t!("view.plan_advice.index.definitions_unavailable"), sql: None, cost: None },
+            |index| widen_fix_in(self.snapshot, self.access, index, include),
+        )
+    }
+
+    fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
+        index_write_cost(self.snapshot, self.access, schema, table)
+    }
+
+    fn engine_cost(&self) -> Option<culprit_model::i18n::Message> {
+        self.access
+            .profile()
+            .requires_docdb_sharding_for_index_catalog()
+            .then(|| crate::message!("common.new_index.ysql_cost"))
+    }
 }

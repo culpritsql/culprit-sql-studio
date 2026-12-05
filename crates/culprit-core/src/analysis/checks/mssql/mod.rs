@@ -21,12 +21,13 @@ pub(crate) mod sync_stats_refresh;
 pub(crate) mod tier_limit;
 pub(crate) mod tuning_advice;
 
-pub(crate) fn query_store_checks<'a>(
+pub(crate) fn optimizer_checks<'a>(
     source: crate::ResolvedSnapshot<'a>,
     base: &'a crate::SnapshotBase,
-) -> crate::Result<Option<[Box<dyn culprit_check_kit::Check + 'a>; 2]>> {
-    if source.engine().id() != crate::engine_ids::MSSQL {
-        return Ok(None);
-    }
-    Ok(Some([Box::new(plan_regression::bind(source, base)), Box::new(tuning_advice::bind(source, base)?)]))
+) -> crate::Result<[Box<dyn culprit_check_kit::Check + 'a>; 3]> {
+    Ok([
+        Box::new(missing_index::bind(source, base)),
+        Box::new(plan_regression::bind(source, base)),
+        Box::new(tuning_advice::bind(source, base)?),
+    ])
 }

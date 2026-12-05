@@ -1,5 +1,6 @@
 //! Portable analysis over an admitted scan with host-supplied check declarations.
 
+pub mod indexes;
 mod plugin_scan;
 pub mod waits;
 

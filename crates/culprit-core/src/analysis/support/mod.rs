@@ -138,7 +138,7 @@ pub fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
 
 /// Ranking score for findings measured in database time: √share keeps a 4% query above a 1% one without letting one giant query flatten everything else.
 pub fn score_for_share(share: f64) -> f64 {
-    (share.clamp(0.0, 1.0).sqrt() * 100.0).min(100.0)
+    culprit_check_kit::share_score(share).min(100.0)
 }
 
 pub fn severity_for_share(share: f64) -> Severity {

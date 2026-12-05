@@ -1,0 +1,824 @@
+//! Evaluate the optimizer's recorded index requests against the admitted scan.
+use crate::included_columns::LargeIncludes;
+use crate::optimizer_requests::lower_set;
+use crate::optimizer_requests::{Candidate, merge_candidates, too_small_to_index};
+use culprit_check_kit::evidence::{Requirement, silent_long_enough};
+use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric};
+use culprit_check_kit::{Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words};
+use culprit_model::catalog::{IndexStat, MissingIndex};
+use culprit_model::finding::{
+    Actionability, Category, Confidence, ElapsedTimeExplanation, FindingRole, IndexAdviceRole, NothingToCheck,
+    QueryRef, Subject, SubjectKind, WorkloadDependency,
+};
+use culprit_model::workload::{QueryStat, Workload};
+use culprit_model::{
+    Capability, CheckId, EngineRefusal, Fix, Result, Severity, SnapshotBase, Unit, UtcInstant, format, key, t,
+};
+
+const DAYS_WITHOUT_WORKLOAD: f64 = 7.0;
+const SCAN_ROWS: f64 = culprit_model::plan::SCAN_ROWS;
+pub const MAX_INCLUDE: usize = 6;
+const MEASURED_READS: f64 = 100.0;
+
+pub fn declaration(id: CheckId) -> CheckDecl {
+    let mut decl = CheckDecl::new(id, Category::Indexes);
+    decl.applicability = Applicability::Engines(&[culprit_mssql_portable::ID]);
+    decl.capabilities = &[Capability::MissingIndexes];
+    decl.requires = &[
+        Requirement::Observed(|scan| !scan.base().fields().indexes.is_empty()),
+        Requirement::Source(crate::read_sources::catalog::MISSING_INDEXES.id),
+    ];
+    decl.refine_role = Some(FindingRole::MissingIndex);
+    decl.index_advice = Some(IndexAdviceRole::Add);
+    decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    decl
+}
+
+pub struct Impact {
+    pub share: f64,
+    pub per_day_ms: Option<f64>,
+}
+
+pub struct CandidateFix {
+    pub fix: Fix,
+    pub widens: Option<String>,
+}
+
+/// Native evidence and fix operations whose storage representation belongs to the scan host.
+pub trait Measurements<'a>: Send + Sync {
+    fn requests(&self) -> &[&'a MissingIndex];
+    fn linked(&self, candidate: &Candidate) -> Vec<&'a QueryStat>;
+    fn parameterized(&self, candidate: &Candidate, linked: &[&QueryStat]) -> Option<FilteredIndex<'a>>;
+    fn all_stopped(&self, linked: &[&QueryStat]) -> bool;
+    fn impact(&self, linked: &[&QueryStat]) -> Option<Impact>;
+    fn severity_for_share(&self, linked: &[&QueryStat], share: f64) -> Severity;
+    fn lookups_per_day(&self, lookups: f64) -> Option<f64>;
+    fn recommendation(&self, candidate: &Candidate) -> Option<Option<f64>>;
+    fn writes(&self, candidate: &Candidate) -> Option<(f64, f64)>;
+    fn serving(&self, candidate: &Candidate) -> Option<(&'a IndexStat, Vec<String>)>;
+    fn large_includes(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<LargeIncludes>;
+    fn candidate_fix(&self, candidate: &Candidate, linked: &[&QueryStat]) -> CandidateFix;
+    fn remainder_sql(&self, index: &FilteredIndex<'_>, remainder: &Remainder) -> Option<String>;
+    fn new_index_cost(&self, candidate: &Candidate) -> Option<String>;
+    fn since(&self) -> String;
+    fn describe_writes(&self, total: f64, days: f64) -> String;
+    fn readable_filter(&self, filter: &str) -> String;
+}
+
+pub struct OptimizerIndexes<'a, M> {
+    base: &'a SnapshotBase,
+    measurements: M,
+    declaration: CheckDecl,
+}
+
+impl<'a, M: Measurements<'a>> OptimizerIndexes<'a, M> {
+    pub fn bind(base: &'a SnapshotBase, measurements: M, id: CheckId) -> Self {
+        Self { base, measurements, declaration: declaration(id) }
+    }
+}
+
+impl<'a, M: Measurements<'a>> Diagnosis for OptimizerIndexes<'a, M> {
+    type Case<'s> = IndexCase<IndexRequest<'a>>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &self.declaration
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        if scan.engine().id() != culprit_mssql_portable::ID || !std::ptr::eq(scan.base(), self.base) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        let m = &self.measurements;
+        Ok(merge_candidates(m.requests().iter().copied())
+            .into_iter()
+            .map(|candidate| decision(decide(self.base, m, candidate)))
+            .collect())
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        case.verdict
+    }
+
+    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        let context = RequestWords {
+            workload: self.base.fields().workload.as_ref(),
+            taken_at: self.base.fields().taken_at.as_str(),
+            measurements: &self.measurements,
+        };
+        case.words(|value| match value {
+            IndexRequest::Literal(literal) => {
+                let sql = self.measurements.remainder_sql(&literal.miss, &literal.remainder);
+                let cost = sql.as_ref().and_then(|_| self.measurements.new_index_cost(&literal.c));
+                literal_words(literal, &context, sql, cost)
+            }
+            IndexRequest::Request(request) => {
+                let fix = matches!(request.shape, Shape::Advice { .. })
+                    .then(|| self.measurements.candidate_fix(&request.c, &request.linked));
+                request_words(request, &context, fix)
+            }
+        })
+    }
+}
+
+impl<'a, M: Measurements<'a>> culprit_check_kit::Check for OptimizerIndexes<'a, M> {
+    fn declaration(&self) -> &CheckDecl {
+        &self.declaration
+    }
+    fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
+        culprit_check_kit::run_diagnosis(self, scan)
+    }
+}
+
+pub struct FilteredIndex<'a> {
+    pub index: &'a IndexStat,
+    pub conditions: Vec<(String, String)>,
+    pub keys: Vec<String>,
+    pub missing_range: Vec<String>,
+}
+pub enum Remainder {
+    /// The index serves it all.
+    Nothing,
+    /// The index with these columns included: it has the keys, and reads them from the table for each row it finds.
+    Include(Vec<String>),
+    /// An index on these keys and included columns, filtered like the existing one: it has no key for the range.
+    Index { keys: Vec<String>, include: Vec<String> },
+}
+
+impl FilteredIndex<'_> {
+    pub fn columns(&self) -> Vec<String> {
+        self.conditions.iter().map(|(column, _)| column.clone()).collect()
+    }
+
+    /// The filter as people write it: "is_deleted = 0".
+    pub fn literals(&self) -> String {
+        format::list(&self.conditions.iter().map(|(column, value)| format!("{column} = {value}")).collect::<Vec<_>>())
+    }
+
+    /// What's left of the request once the queries use the literal, given the columns it should include (`include`,
+    /// already trimmed of large and surplus ones).
+    pub fn remainder(&self, include: &[String]) -> Remainder {
+        remaining_columns(
+            &self.conditions,
+            &self.keys,
+            &self.missing_range,
+            self.index.key_names().as_slice(),
+            &self.index.include,
+            include,
+        )
+    }
+}
+
+pub fn remaining_columns(
+    conditions: &[(String, String)],
+    keys: &[String],
+    missing_range: &[String],
+    existing_keys: &[&str],
+    existing_includes: &[String],
+    include: &[String],
+) -> Remainder {
+    let filtered = |c: &String| conditions.iter().any(|(column, _)| column.eq_ignore_ascii_case(c));
+    if !missing_range.is_empty() {
+        let include = include
+            .iter()
+            .filter(|c| !filtered(c) && !keys.iter().any(|k| k.eq_ignore_ascii_case(c)))
+            .cloned()
+            .collect();
+        return Remainder::Index { keys: keys.to_vec(), include };
+    }
+    let has = |c: &String| {
+        existing_keys.iter().any(|k| k.eq_ignore_ascii_case(c))
+            || existing_includes.iter().any(|i| i.eq_ignore_ascii_case(c))
+    };
+    let missing: Vec<String> = include.iter().filter(|c| !filtered(c) && !has(c)).cloned().collect();
+    if missing.is_empty() { Remainder::Nothing } else { Remainder::Include(missing) }
+}
+
+/// What the missing-index check concludes about one of the optimizer's requests (merged with those it serves).
+pub enum IndexRequest<'s> {
+    /// A filtered index serves it once the queries write its filter's literal.
+    Literal(LiteralFilter<'s>),
+    Request(Request<'s>),
+}
+
+/// An optimizer request, and what its finding concludes.
+pub struct Request<'s> {
+    c: Candidate,
+    /// The window's queries that asked for it.
+    linked: Vec<&'s QueryStat>,
+    rows: Option<f64>,
+    /// When the optimizer last asked for it, where that is before the window.
+    asked: Option<LastAsked>,
+    /// The statements behind it stopped (or the requests did): told in the past.
+    history: bool,
+    /// The linked queries' share of database time.
+    impact: Option<Impact>,
+    /// Azure SQL's automatic tuning recommends the same index, with its score.
+    azure: Option<Option<f64>>,
+    severity: Severity,
+    score: f64,
+    confidence: Confidence,
+    /// Where it isn't advice: history, or context.
+    actionability: Option<Actionability>,
+    inactive: bool,
+    last_seen: Option<UtcInstant>,
+    shape: Shape<'s>,
+}
+
+/// What a request's finding advises.
+enum Shape<'s> {
+    /// The table is too small for an index to pay.
+    TooSmall(TooSmall<'s>),
+    /// Asked for only before the window: context, not advice.
+    Previous,
+    /// The statements that wanted it stopped running: nothing to create unless they come back, and the writes an index
+    /// would add to.
+    Stopped { writes: Option<(f64, f64)> },
+    /// An index to create, widen or check: the included columns left out for their size, and how many more the
+    /// optimizer suggested than an index should carry.
+    Advice { large: Option<LargeIncludes>, wide: Option<usize> },
+}
+
+fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate) -> IndexRequest<'s> {
+    let linked = m.linked(&c);
+    if let Some(miss) = m.parameterized(&c, &linked) {
+        return IndexRequest::Literal(literal_filter(m, c, linked, miss));
+    }
+    let rows = base.table(&c.schema, &c.table).and_then(|t| t.rows);
+    let lookups = c.seeks + c.scans;
+    // Asked for only before the window: history once that is a day back, otherwise said and kept active.
+    let asked = wanted_before_window(base, m.requests(), &c);
+    // Asked for by statements that all stopped running: told in the past, as refine then marks it.
+    let all_stopped = m.all_stopped(&linked);
+    let history = all_stopped || asked.as_ref().is_some_and(LastAsked::stopped);
+    let impact = m.impact(&linked);
+    let mut severity = request_severity(
+        &c,
+        impact.as_ref().map(|impact| impact.share),
+        |share| m.severity_for_share(&linked, share),
+        |lookups| m.lookups_per_day(lookups),
+    );
+    let (mut score, mut confidence) = match &impact {
+        Some(impact) => {
+            // What the index saves is the queries' time times the optimizer's estimate of the gain: 11% of a query at
+            // 0.01% of database time is nothing to rank or raise above Low.
+            let gain = (c.impact_pct / 100.0).clamp(0.0, 1.0);
+            // How sure, not how much (the severity says that): the optimizer's estimate is a share of what its
+            // queries read. Where their runs measured real reading ([`MEASURED_READS`] pages a run) of a table of
+            // SCAN_ROWS rows or more, a large gain is certain; on a small table, or runs that read a few pages, a
+            // large share of very little is a guess.
+            let measured = reads_per_run(&linked).is_some_and(|pages| pages >= MEASURED_READS);
+            let confidence = if c.impact_pct >= 50.0 && measured && rows.is_some_and(|r| r >= SCAN_ROWS) {
+                Confidence::High
+            } else {
+                Confidence::Medium
+            };
+            (culprit_check_kit::share_score(impact.share * gain), confidence)
+        }
+        None => (
+            (6.0 * (c.weight + 1.0).log10()).clamp(4.0, 40.0),
+            if lookups >= 1000.0 { Confidence::Medium } else { Confidence::Low },
+        ),
+    };
+    // Azure SQL weighs the same index over a longer history than the optimizer's counters, which reset on restart.
+    let azure = m.recommendation(&c);
+    if azure.is_some() {
+        confidence = Confidence::High;
+    }
+    let small = too_small_to_index(rows, || severity, || azure.is_some());
+    let mut actionability = None;
+    let (mut inactive, mut last_seen) = (false, None);
+    if let Some(a) = asked.as_ref().filter(|a| a.stopped()) {
+        // An old request is history even if an associated query hash still runs with another plan.
+        actionability = Some(Actionability::History);
+        inactive = all_stopped;
+        severity = Severity::Low;
+        score *= 0.25;
+        last_seen = UtcInstant::parse(&a.last).ok();
+    }
+    let shape = if small {
+        actionability = Some(Actionability::Information);
+        severity = Severity::Low;
+        confidence = Confidence::Medium;
+        score *= 0.25;
+        Shape::TooSmall(TooSmall {
+            rows: rows.unwrap_or_default(),
+            stopped: all_stopped,
+            writes: m.writes(&c),
+            serving: m.serving(&c),
+            inactive,
+        })
+    } else if let Some(a) = asked.as_ref().filter(|_| !inactive) {
+        actionability = Some(if a.stopped() { Actionability::History } else { Actionability::Information });
+        severity = Severity::Low;
+        score = culprit_check_kit::severity_score(Severity::Low);
+        Shape::Previous
+    } else if inactive {
+        // A request no query in the window made is history: it gets no index of its own.
+        Shape::Stopped { writes: m.writes(&c) }
+    } else {
+        // Columns to include matter only for an index worth creating.
+        let large = m.large_includes(&c.schema, &c.table, &mut c.include);
+        let wide = (c.include.len() > MAX_INCLUDE).then_some(c.include.len());
+        if wide.is_some() {
+            c.include.clear();
+        }
+        Shape::Advice { large, wide }
+    };
+    IndexRequest::Request(Request {
+        c,
+        linked,
+        rows,
+        asked,
+        history,
+        impact,
+        azure,
+        severity,
+        score,
+        confidence,
+        actionability,
+        inactive,
+        last_seen,
+        shape,
+    })
+}
+
+fn decision(case: IndexRequest<'_>) -> Decision<IndexCase<IndexRequest<'_>>> {
+    let (candidate, linked, severity, confidence, score) = match &case {
+        IndexRequest::Literal(literal) => {
+            (&literal.c, &literal.linked, literal.severity, literal.confidence, literal.score)
+        }
+        IndexRequest::Request(request) => {
+            (&request.c, &request.linked, request.severity, request.confidence, request.score)
+        }
+    };
+    let table = format!("{}.{}", candidate.schema, candidate.table);
+    let keys = candidate.keys();
+    let mut out = IndexDecision::new(
+        culprit_check_kit::index_columns_subject_key(&table, &keys),
+        Subject { kind: SubjectKind::Table, name: table },
+    );
+    out.severity = severity;
+    out.confidence = confidence;
+    out.evidence.impact.score = ScoreBasis::Explicit(score);
+    out.facts.workload_dependency = Some(WorkloadDependency::CurrentStatements);
+    out.facts.index_keys = keys;
+    out.facts.focuses_plan_view = true;
+    out.evidence.queries =
+        linked.iter().map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None }).collect();
+    if let IndexRequest::Request(request) = &case {
+        out.actionability = request.actionability.unwrap_or_default();
+        if let Some(impact) = request.impact.as_ref().filter(|_| !matches!(request.shape, Shape::Previous)) {
+            out.metrics.push(IndexMetric::said(key!("common.metric.share_of_db_time"), impact.share, Unit::Ratio));
+            out.evidence.impact.db_time_share = Some(impact.share);
+            out.evidence.impact.time_ms_per_day = impact.per_day_ms;
+        }
+        out.facts.nothing_to_check = match request.shape {
+            Shape::TooSmall(_) => Some(NothingToCheck::WhileSmall),
+            Shape::Stopped { .. } => Some(NothingToCheck::UntilItReturns),
+            _ => None,
+        };
+        out.evidence.inactive = request.inactive;
+        out.evidence.last_seen = request.last_seen.clone();
+    }
+    out.metrics.extend([
+        IndexMetric::said(key!("check.missing_index.metric.lookups"), candidate.seeks + candidate.scans, Unit::Count),
+        IndexMetric::said(key!("check.missing_index.metric.improvement"), candidate.impact_pct / 100.0, Unit::Ratio),
+    ]);
+    if let IndexRequest::Request(request) = &case
+        && let Some(rows) = request.rows
+    {
+        out.metrics.push(IndexMetric::said(key!("common.metric.rows_in_table"), rows, Unit::Rows));
+    }
+    out.finish(case)
+}
+struct LastAsked {
+    /// The latest of the merged requests' last use.
+    last: String,
+    /// Seconds from then to the end of the scan's data.
+    silence: f64,
+}
+
+impl LastAsked {
+    /// History: the queries that wanted it stopped, said only once the silence covers a day
+    /// ([`silent_long_enough`], the rule for statements too).
+    fn stopped(&self) -> bool {
+        silent_long_enough(self.silence)
+    }
+
+    /// The window it was asked for before, as words ("the last 2 hours"): the workload's, or, without query history,
+    /// the last week.
+    fn window(&self, workload: Option<&Workload>) -> String {
+        match workload {
+            Some(w) => w.window_phrase(),
+            None => t!("check.missing_index.window.last_week"),
+        }
+    }
+
+    /// [`LastAsked::window`] as a sentence names what belongs to it, before a noun ("the last 2 hours'").
+    fn window_possessive(&self, workload: Option<&Workload>) -> String {
+        match workload {
+            Some(w) => w.window_possessive(),
+            None => t!("check.missing_index.window_of.last_week"),
+        }
+    }
+}
+
+/// When SQL Server's optimizer last wanted the index, when that is before the scan's window (or, without query
+/// history, before the last week: a weekly job has had its chance): none of the window's queries wanted it. `None`
+/// when one of the merged requests was wanted within it, or when it isn't known when.
+fn wanted_before_window(base: &SnapshotBase, requests: &[&MissingIndex], c: &Candidate) -> Option<LastAsked> {
+    let taken_at = base.fields().taken_at.as_str();
+    let (end, start) = match &base.fields().workload {
+        Some(w) => {
+            let end = format::epoch_seconds(w.window_end.as_deref().unwrap_or(taken_at))?;
+            (end, end - w.measurement_hours().unwrap_or_default() * 3600.0)
+        }
+        None => {
+            let end = format::epoch_seconds(taken_at)?;
+            (end, end - DAYS_WITHOUT_WORKLOAD * 86_400.0)
+        }
+    };
+    let mut latest: Option<(f64, &str)> = None;
+    // Even a request below the candidate's count threshold proves that this same key was wanted more recently.
+    let same_key = requests.iter().copied().filter(|m| {
+        m.schema.eq_ignore_ascii_case(&c.schema)
+            && m.table.eq_ignore_ascii_case(&c.table)
+            && lower_set(&m.equality) == lower_set(&c.equality)
+            && m.inequality.len() == c.inequality.len()
+            && m.inequality.iter().zip(&c.inequality).all(|(a, b)| a.eq_ignore_ascii_case(b))
+    });
+    for m in c.requests.iter().chain(same_key) {
+        let text = m.last_used.as_deref()?;
+        let at = format::epoch_seconds(text)?;
+        if latest.is_none_or(|(l, _)| at > l) {
+            latest = Some((at, text));
+        }
+    }
+    let (at, text) = latest?;
+    (at < start).then(|| LastAsked { last: text.to_string(), silence: end - at })
+}
+
+fn reads_per_run(linked: &[&QueryStat]) -> Option<f64> {
+    let runs: f64 = linked.iter().map(|q| q.executions).sum();
+    let reads: f64 = linked.iter().map(|q| q.logical_reads).sum::<Option<f64>>()?;
+    (runs > 0.0).then(|| reads / runs)
+}
+
+pub fn request_severity(
+    c: &Candidate,
+    share: Option<f64>,
+    severity_for_share: impl FnOnce(f64) -> Severity,
+    lookups_per_day: impl FnOnce(f64) -> Option<f64>,
+) -> Severity {
+    if let Some(share) = share {
+        let gain = (c.impact_pct / 100.0).clamp(0.0, 1.0);
+        return severity_for_share(share * gain);
+    }
+    let often = lookups_per_day(c.seeks + c.scans).is_some_and(|daily| daily >= 1000.0);
+    if c.impact_pct >= 70.0 && often { Severity::Medium } else { Severity::Low }
+}
+
+struct TooSmall<'a> {
+    rows: f64,
+    /// The requests, or the statements that made them, stopped: told in the past.
+    stopped: bool,
+    /// The table's writes, and the days they cover.
+    writes: Option<(f64, f64)>,
+    /// An index the table has that already narrows these lookups by most of their columns: what they can use
+    /// meanwhile, and the columns it leads with.
+    serving: Option<(&'a IndexStat, Vec<String>)>,
+    /// The statements that wanted it stopped running.
+    inactive: bool,
+}
+
+fn too_small_words(
+    f: &mut culprit_check_kit::Words,
+    c: &Candidate,
+    linked: &[&QueryStat],
+    small: &TooSmall<'_>,
+    context: &RequestWords<'_, '_>,
+) {
+    let table_name = format!("{}.{}", c.schema, c.table);
+    f.title = t!(
+        "check.missing_index.title.too_small",
+        table = &c.table,
+        tense = if small.stopped { "past" } else { "present" }
+    );
+    let time_ms: f64 = linked.iter().map(|q| q.total_time_ms).sum();
+    let (took, window) = match (linked.len(), context.workload) {
+        (0, _) | (_, None) => ("no", String::new()),
+        (_, Some(w)) => ("yes", w.window_phrase()),
+    };
+    let mut summary = vec![t!(
+        "check.missing_index.fix.too_small",
+        table = &table_name,
+        rows = format::count(small.rows),
+        took = took,
+        n = linked.len().to_string(),
+        time = format::duration(time_ms),
+        window = window,
+        keys = format::list(&c.keys()),
+        written = if small.writes.is_some() { "yes" } else { "no" },
+        how_many = small.writes.map(|(writes, days)| context.writes(writes, days)).unwrap_or_default()
+    )];
+    if let Some((i, seeks)) = &small.serving {
+        let (filtered, filter) = i
+            .filter
+            .as_deref()
+            .map_or_else(|| ("no", String::new()), |filter| ("yes", context.measurements.readable_filter(filter)));
+        summary.push(t!(
+            "check.missing_index.fix.too_small_serving",
+            index = &i.name,
+            seeks = format::list(seeks),
+            filtered = filtered,
+            filter = &filter
+        ));
+    }
+    let rows = format::count(SCAN_ROWS);
+    summary.push(if small.inactive {
+        t!("check.missing_index.fix.too_small_reconsider", rows = &rows)
+    } else {
+        t!("check.missing_index.fix.too_small_create", rows = &rows)
+    });
+    f.fix = Some(Fix { summary: summary.join(" "), sql: None, cost: None });
+    f.verify = vec![t!("check.missing_index.verify.too_small", table = &table_name, rows = &rows)];
+    f.caveats.push(t!("check.missing_index.caveat.per_query"));
+}
+
+/// Under a day: none of the window's statements asked for it, too soon to say they stopped.
+fn lately_sentence(workload: Option<&Workload>, a: &LastAsked) -> String {
+    t!(
+        "check.missing_index.lately",
+        window = a.window_possessive(workload),
+        when = format::when_phrase(&a.last),
+        silence = format::duration(a.silence * 1000.0)
+    )
+}
+
+struct RequestWords<'a, 'e> {
+    workload: Option<&'a Workload>,
+    taken_at: &'a str,
+    measurements: &'a dyn Measurements<'e>,
+}
+
+impl RequestWords<'_, '_> {
+    fn writes(&self, total: f64, days: f64) -> String {
+        self.measurements.describe_writes(total, days)
+    }
+}
+fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Option<CandidateFix>) -> Words {
+    let c = &r.c;
+    let linked = &r.linked;
+    let keys = c.keys();
+    let table_name = format!("{}.{}", c.schema, c.table);
+    let key_text = format::list(&keys);
+    let lookups = c.seeks + c.scans;
+    let tense = if r.history { "past" } else { "present" };
+    let mut f = Words::default();
+    f.title = t!("check.missing_index.title", table = &c.table, keys = &key_text, tense = tense);
+    let mut summary = vec![
+        t!(
+            "check.missing_index.summary.asked",
+            table = &table_name,
+            keys = &key_text,
+            lookups = format::count(lookups),
+            since = context.measurements.since()
+        ),
+        t!(
+            "check.missing_index.summary.reads_more",
+            tense = tense,
+            table = &table_name,
+            counted = if r.rows.is_some() { "yes" } else { "no" },
+            rows = r.rows.map(format::count).unwrap_or_default()
+        ),
+        t!("check.missing_index.summary.estimate", tense = tense, percent = format!("{:.0}", c.impact_pct)),
+    ];
+    match &r.impact {
+        Some(impact) => {
+            summary.push(t!(
+                "check.missing_index.summary.share",
+                n = linked.len().to_string(),
+                tense = tense,
+                share = format::percent(impact.share)
+            ));
+            f.impact_label = share_label(impact.share);
+            f.impact_label_key = key!("support.impact.share").into();
+        }
+        None => {
+            if linked.is_empty() && context.workload.is_some() {
+                summary.push(match r.asked.as_ref().filter(|a| !a.stopped()) {
+                    Some(a) => lately_sentence(context.workload, a),
+                    None => t!("check.missing_index.summary.no_query"),
+                });
+            }
+            f.impact_label = t!("check.missing_index.impact.lookups", lookups = format::count(lookups));
+        }
+    }
+    if let Some(score) = r.azure {
+        summary.push(t!(
+            "check.missing_index.summary.azure",
+            scored = if score.is_some() { "yes" } else { "no" },
+            score = score.map(|s| format!("{s:.0}")).unwrap_or_default()
+        ));
+    }
+    f.summary = summary.join(" ");
+    match &r.asked {
+        Some(a) if a.stopped() => f.caveats.push(t!(
+            "check.missing_index.caveat.last_asked",
+            date = format::friendly_date(&a.last, context.taken_at),
+            silence = format::duration(a.silence * 1000.0)
+        )),
+        // Said in the summary when no query of the window is linked to it; beside linked ones, as a caveat.
+        Some(a) if !linked.is_empty() => f.caveats.push(lately_sentence(context.workload, a)),
+        _ => {}
+    }
+    match &r.shape {
+        Shape::TooSmall(small) => too_small_words(&mut f, c, linked, small, context),
+        Shape::Previous => {
+            let a = r.asked.as_ref().expect("a request made before the window");
+            f.title = t!("check.missing_index.title.previous", table = &c.table, keys = &key_text);
+            f.summary = t!(
+                "check.missing_index.summary.previous",
+                when = format::when_phrase(&a.last),
+                window = a.window(context.workload),
+                lookups = format::count(lookups),
+                since = context.measurements.since()
+            );
+            f.impact_label = t!("check.missing_index.impact.previous");
+            f.impact_label_key.clear();
+            f.query_notes = (0..linked.len()).map(|_| Some(t!("check.missing_index.query_note.previous"))).collect();
+            f.fix = Some(Fix { summary: t!("check.missing_index.fix.previous"), sql: None, cost: None });
+            f.verify = vec![t!("check.missing_index.verify.previous")];
+        }
+        Shape::Stopped { writes } => {
+            f.fix = Some(Fix {
+                summary: match writes {
+                    Some((writes, days)) => t!(
+                        "check.missing_index.fix.stopped_written",
+                        keys = &key_text,
+                        table = &table_name,
+                        how_many = context.writes(*writes, *days)
+                    ),
+                    None => t!("check.missing_index.fix.stopped"),
+                },
+                sql: None,
+                cost: None,
+            });
+            f.verify = vec![t!("check.missing_index.verify.stopped")];
+        }
+        Shape::Advice { large, wide, .. } => {
+            if let Some(large) = large {
+                f.caveats.push(large.note(&c.schema, &c.table));
+            }
+            if let Some(more) = wide {
+                f.caveats.push(t!("check.missing_index.caveat.wide_include", count = more.to_string()));
+            }
+            let CandidateFix { fix, widens } = native_fix.expect("the qualified host supplies index advice");
+            // A widen rebuilds an existing index under its own name: the queries seek that one, not a new one.
+            f.verify = vec![match (&widens, fix.sql.is_some()) {
+                (Some(name), true) => t!("check.missing_index.verify.rebuilt", index = name),
+                (Some(name), false) => t!("check.missing_index.verify.existing", index = name),
+                (None, _) => t!("check.missing_index.verify.candidate"),
+            }];
+            if !linked.is_empty() {
+                f.verify.push(match &widens {
+                    Some(name) => t!("check.missing_index.verify.queries_use", index = name),
+                    None => t!("check.missing_index.verify.queries_use_new"),
+                });
+            }
+            f.fix = Some(fix);
+            f.caveats.push(t!("check.missing_index.caveat.per_query"));
+        }
+    }
+    f
+}
+pub struct LiteralFilter<'s> {
+    c: Candidate,
+    linked: Vec<&'s QueryStat>,
+    miss: FilteredIndex<'s>,
+    /// The included columns left out because they hold large objects.
+    large: Option<LargeIncludes>,
+    remainder: Remainder,
+    severity: Severity,
+    score: f64,
+    confidence: Confidence,
+}
+
+fn literal_filter<'s>(
+    m: &dyn Measurements<'s>,
+    c: Candidate,
+    linked: Vec<&'s QueryStat>,
+    miss: FilteredIndex<'s>,
+) -> LiteralFilter<'s> {
+    let mut include = c.include.clone();
+    let large = m.large_includes(&c.schema, &c.table, &mut include);
+    if include.len() > MAX_INCLUDE {
+        include.clear();
+    }
+    let remainder = miss.remainder(&include);
+    LiteralFilter {
+        // Whether the rest is worth an index of its own is only known once the queries use the one there is.
+        confidence: if matches!(remainder, Remainder::Index { .. }) { Confidence::Low } else { Confidence::Medium },
+        score: (4.0 * (c.weight + 1.0).log10()).clamp(2.0, 20.0),
+        severity: Severity::Low,
+        c,
+        linked,
+        miss,
+        large,
+        remainder,
+    }
+}
+
+fn literal_words(
+    l: &LiteralFilter<'_>,
+    context: &RequestWords<'_, '_>,
+    sql: Option<String>,
+    cost: Option<String>,
+) -> Words {
+    let (c, linked, miss) = (&l.c, &l.linked, &l.miss);
+    let mut f = Words::default();
+    let index = miss.index;
+    let columns = format::list(&miss.columns());
+    let literals = miss.literals();
+    let lookups = c.seeks + c.scans;
+    let n = linked.len().to_string();
+    let index_keys: Vec<String> = index.key_names().iter().map(|k| k.to_string()).collect();
+    let equality = &miss.keys[..miss.keys.len() - miss.missing_range.len()];
+    let partial = !matches!(l.remainder, Remainder::Nothing);
+    if let Some(large) = &l.large {
+        f.caveats.push(large.note(&c.schema, &c.table));
+    }
+
+    f.title =
+        t!("check.missing_index.title.literal", n = &n, table = &c.table, columns = &columns, index = &index.name);
+    let table = format!("{}.{}", c.schema, c.table);
+    let asked = if miss.missing_range.is_empty() {
+        t!(
+            "check.missing_index.summary.literal_serves",
+            table = &table,
+            keys = format::list(&c.keys()),
+            lookups = format::count(lookups),
+            since = context.measurements.since(),
+            index = &index.name,
+            index_keys = format::list(&index_keys),
+            literals = &literals
+        )
+    } else {
+        t!(
+            "check.missing_index.summary.literal_finds",
+            table = &table,
+            keys = format::list(&c.keys()),
+            lookups = format::count(lookups),
+            since = context.measurements.since(),
+            index = &index.name,
+            index_keys = format::list(&index_keys),
+            literals = &literals,
+            equality = format::list(equality),
+            range = format::list(&miss.missing_range)
+        )
+    };
+    f.summary = [asked, t!("check.missing_index.summary.literal_filtered", n = &n, columns = &columns)].join(" ");
+    f.impact_label = t!("check.missing_index.impact.lookups", lookups = format::count(lookups));
+    let (summary, sql) = match (&l.remainder, sql) {
+        (Remainder::Index { include, .. }, Some(sql)) => {
+            let replaces = index_keys.len() == equality.len()
+                && !index.is_unique
+                && !index.is_primary_key
+                && index.include.iter().all(|i| include.iter().any(|c| c.eq_ignore_ascii_case(i)));
+            let mut summary = vec![t!(
+                "check.missing_index.fix.literal_index",
+                literals = &literals,
+                n = &n,
+                index = &index.name,
+                equality = format::list(equality),
+                range = format::list(&miss.missing_range),
+                columns = &columns
+            )];
+            if replaces {
+                summary.push(t!("check.missing_index.fix.literal_replaces", index = &index.name));
+            }
+            (summary.join(" "), Some(sql))
+        }
+        (Remainder::Include(missing), Some(sql)) => (
+            t!(
+                "check.missing_index.fix.literal_include",
+                literals = &literals,
+                n = &n,
+                index = &index.name,
+                missing = format::list(missing),
+                missing_n = missing.len()
+            ),
+            Some(sql),
+        ),
+        _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = &n, index = &index.name), None),
+    };
+    // The write cost of "this index" only beside the SQL that creates it.
+    f.fix = Some(Fix { summary, sql, cost });
+    f.verify = vec![if partial {
+        t!("check.missing_index.verify.literal_partial", index = &index.name)
+    } else {
+        t!("check.missing_index.verify.literal", index = &index.name)
+    }];
+    f.caveats.push(t!("check.missing_index.caveat.literal_values", n = &n, columns = &columns, index = &index.name));
+    f
+}

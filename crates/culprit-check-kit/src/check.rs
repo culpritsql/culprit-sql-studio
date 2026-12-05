@@ -155,6 +155,20 @@ pub struct Decision<Case> {
     pub tense: Tense,
 }
 
+impl<C> Decision<C> {
+    pub fn map_case<T>(self, map: impl FnOnce(C) -> T) -> Decision<T> {
+        Decision {
+            case: map(self.case),
+            subject_key: self.subject_key,
+            subject: self.subject,
+            facts: self.facts,
+            evidence: self.evidence,
+            rate_basis: self.rate_basis,
+            tense: self.tense,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Words {
     /// Optional display wording for a subject whose identity is supplied separately by the decision.
@@ -294,10 +308,14 @@ pub fn severity_score(severity: Severity) -> f64 {
     }
 }
 
+pub fn share_score(share: f64) -> f64 {
+    share.clamp(0.0, 1.0).sqrt() * 100.0
+}
+
 fn score(basis: ScoreBasis, severity: Severity) -> Result<f64> {
     let score = match basis {
         ScoreBasis::Severity => severity_score(severity),
-        ScoreBasis::DatabaseTimeShare(share) if share.is_finite() => share.clamp(0.0, 1.0).sqrt() * 100.0,
+        ScoreBasis::DatabaseTimeShare(share) if share.is_finite() => share_score(share),
         ScoreBasis::Explicit(score) if score.is_finite() => score,
         _ => return Err(EngineRefusal::InvalidSource.into()),
     };

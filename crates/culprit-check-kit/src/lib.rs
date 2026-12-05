@@ -24,6 +24,7 @@ extern crate self as culprit_check_kit;
 pub use culprit_model::{Result, finding::Finding};
 
 pub mod evidence;
+pub mod index_findings;
 pub mod preparation;
 pub mod replication;
 pub mod request_work;
@@ -38,7 +39,7 @@ mod wording;
 
 pub use check::{
     Applicability, Check, CheckDecl, Decision, Diagnosis, Evidence, GradedSignal, ImpactEvidence, MetricEvidence,
-    MetricValue, ScoreBasis, Tense, Verdict, Words, run_diagnosis, severity_score,
+    MetricValue, ScoreBasis, Tense, Verdict, Words, run_diagnosis, severity_score, share_score,
 };
 pub use scan::{CaptureModeRemedy, ConfigCase, Contributed, Contributions, DashboardSignal, Scan};
 pub use wording::{IndexTarget, Wording};

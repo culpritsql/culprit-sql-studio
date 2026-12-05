@@ -196,22 +196,23 @@ fn analyze_with_native_signals(
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
     use checks::{index_health, indexes, maintenance, mssql, mysql, postgres, sqlite};
-    let index = indexes::IndexEvidence::from_inputs(inputs);
+    let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
     let plans = CheckEngines::Admitted(source.roster()).plans();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
-        Box::new(indexes::FilteredScanDiagnosis::bind(index)),
-        Box::new(indexes::UnusedIndexDiagnosis::bind(index)),
-        Box::new(indexes::DuplicateIndexDiagnosis::bind(index)),
-        Box::new(indexes::UnindexedFkDiagnosis::bind(index)),
-        Box::new(index_health::OverlappingIndexDiagnosis::bind(index)),
-        Box::new(index_health::OverIndexedDiagnosis::bind(index)),
-        Box::new(index_health::ScanHeavyDiagnosis::bind(index)),
+        Box::new(indexes::bind_filtered(source, scan.base())),
+        Box::new(indexes::bind_unused(source, scan.base())?),
+        Box::new(duplicate),
+        Box::new(indexes::bind_foreign_keys(source, scan.base())?),
+        Box::new(overlap),
+        Box::new(over_indexed),
+        Box::new(index_health::bind(source, scan.base())?),
         Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans, inputs.base())),
         Box::new(checks::tuning::query_family::prepare_query_families(snapshot, access, plans, inputs.base())),
     ];
     result.extend(checks::posture::portable(snapshot, access, plans, inputs.base()));
+    result.extend(crate::native_spec(source.engine()).optimizer_checks(source, scan.base())?);
     use crate::engine_ids;
     let owner = source.engine().id();
     if owner == engine_ids::MSSQL {
@@ -236,9 +237,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
             mssql::lock_escalations::LockEscalationsCheck,
             mssql::last_page_insert::LastPageInsertCheck,
         );
-        if let Some(checks) = mssql::query_store_checks(source, scan.base())? {
-            result.extend(checks);
-        }
     } else if owner == engine_ids::POSTGRES {
         result.extend([
             Box::new(postgres::dead_rows::DeadRowsDiagnosis::from_snapshot(snapshot, access)?) as Box<dyn Check + 'a>,
