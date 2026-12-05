@@ -8,7 +8,7 @@ mod projection;
 use mssql::relational;
 pub(crate) use mssql::relational::Relations as SqlServerRelations;
 pub use projection::CatalogProjection;
-pub(crate) use projection::{PgFamilyCatalog, SettingsOnly};
+pub(crate) use projection::{PgFamilyCatalog, SettingsOnly, project_sqlite_catalog};
 pub mod selection;
 pub mod settings;
 

@@ -60,44 +60,48 @@ pub(super) fn join_tables(
     rows: Vec<catalog::TableStat>,
     mut facts: BTreeMap<usize, TableNative>,
 ) -> Vec<crate::TableStat> {
-    rows.into_iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let mut native = facts.remove(&i);
-            crate::TableStat {
-                schema: row.schema,
-                name: row.name,
-                rows: row.rows,
-                total_bytes: row.total_bytes,
-                data_bytes: row.data_bytes,
-                index_bytes: row.index_bytes,
-                has_primary_key: row.has_primary_key,
-                is_heap: row.is_heap,
-                seq_scans: row.seq_scans,
-                seq_rows_read: row.seq_rows_read,
-                index_scans: row.index_scans,
-                inserts: row.inserts,
-                updates: row.updates,
-                deletes: row.deletes,
-                dead_rows: row.dead_rows,
-                modifications_since_analyze: row.modifications_since_analyze,
-                last_vacuum: row.last_vacuum,
-                last_analyze: row.last_analyze,
-                forwarded_records: row.forwarded_records,
-                xid_age: row.xid_age,
-                forwarded_fetches: row.forwarded_fetches,
-                storage: row.storage.map(|storage| composed_storage(storage, native.as_mut())),
-                mssql: native.and_then(|facts| facts.mssql),
-                in_row_bytes: row.in_row_bytes,
-                lob_bytes: row.lob_bytes,
-                overflow_bytes: row.overflow_bytes,
-                partition_of: row.partition_of,
-                counters_since: row.counters_since,
-                kind: row.kind,
-                definition: row.definition,
-            }
-        })
-        .collect()
+    rows.into_iter().enumerate().map(|(i, row)| join_table(row, facts.remove(&i))).collect()
+}
+
+impl From<catalog::TableStat> for crate::TableStat {
+    fn from(row: catalog::TableStat) -> Self {
+        join_table(row, None)
+    }
+}
+
+fn join_table(row: catalog::TableStat, mut native: Option<TableNative>) -> crate::TableStat {
+    crate::TableStat {
+        schema: row.schema,
+        name: row.name,
+        rows: row.rows,
+        total_bytes: row.total_bytes,
+        data_bytes: row.data_bytes,
+        index_bytes: row.index_bytes,
+        has_primary_key: row.has_primary_key,
+        is_heap: row.is_heap,
+        seq_scans: row.seq_scans,
+        seq_rows_read: row.seq_rows_read,
+        index_scans: row.index_scans,
+        inserts: row.inserts,
+        updates: row.updates,
+        deletes: row.deletes,
+        dead_rows: row.dead_rows,
+        modifications_since_analyze: row.modifications_since_analyze,
+        last_vacuum: row.last_vacuum,
+        last_analyze: row.last_analyze,
+        forwarded_records: row.forwarded_records,
+        xid_age: row.xid_age,
+        forwarded_fetches: row.forwarded_fetches,
+        storage: row.storage.map(|storage| composed_storage(storage, native.as_mut())),
+        mssql: native.and_then(|facts| facts.mssql),
+        in_row_bytes: row.in_row_bytes,
+        lob_bytes: row.lob_bytes,
+        overflow_bytes: row.overflow_bytes,
+        partition_of: row.partition_of,
+        counters_since: row.counters_since,
+        kind: row.kind,
+        definition: row.definition,
+    }
 }
 
 fn portable_storage(row: crate::TableStorage) -> catalog::TableStorage {
@@ -183,44 +187,48 @@ pub(super) fn join_indexes(
     rows: Vec<catalog::IndexStat>,
     mut facts: BTreeMap<usize, IndexNative>,
 ) -> Vec<crate::IndexStat> {
-    rows.into_iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let mut native = facts.remove(&i);
-            crate::IndexStat {
-                mssql: native.as_mut().and_then(|facts| facts.mssql.take()),
-                schema: row.schema,
-                table: row.table,
-                name: row.name,
-                kind: row.kind,
-                columns: row.columns,
-                include: row.include,
-                filter: row.filter,
-                is_unique: row.is_unique,
-                is_primary_key: row.is_primary_key,
-                is_clustered: row.is_clustered,
-                is_disabled: row.is_disabled,
-                state: row.state,
-                maintained: row.maintained,
-                has_statistics: row.has_statistics,
-                size_bytes: row.size_bytes,
-                reads: row.reads,
-                writes: row.writes,
-                seeks: row.seeks,
-                scans: row.scans,
-                lookups: row.lookups,
-                last_read: row.last_read,
-                definition: row.definition,
-                contention: native.as_mut().and_then(|facts| facts.contention.take()),
-                created_at_latest: row.created_at_latest,
-                partition_of: row.partition_of,
-                opclasses: row.opclasses,
-                counters_since: row.counters_since,
-                filter_facts: row.filter_facts,
-                docdb: native.as_mut().and_then(|facts| facts.docdb.take()),
-            }
-        })
-        .collect()
+    rows.into_iter().enumerate().map(|(i, row)| join_index(row, facts.remove(&i))).collect()
+}
+
+impl From<catalog::IndexStat> for crate::IndexStat {
+    fn from(row: catalog::IndexStat) -> Self {
+        join_index(row, None)
+    }
+}
+
+fn join_index(row: catalog::IndexStat, mut native: Option<IndexNative>) -> crate::IndexStat {
+    crate::IndexStat {
+        mssql: native.as_mut().and_then(|facts| facts.mssql.take()),
+        schema: row.schema,
+        table: row.table,
+        name: row.name,
+        kind: row.kind,
+        columns: row.columns,
+        include: row.include,
+        filter: row.filter,
+        is_unique: row.is_unique,
+        is_primary_key: row.is_primary_key,
+        is_clustered: row.is_clustered,
+        is_disabled: row.is_disabled,
+        state: row.state,
+        maintained: row.maintained,
+        has_statistics: row.has_statistics,
+        size_bytes: row.size_bytes,
+        reads: row.reads,
+        writes: row.writes,
+        seeks: row.seeks,
+        scans: row.scans,
+        lookups: row.lookups,
+        last_read: row.last_read,
+        definition: row.definition,
+        contention: native.as_mut().and_then(|facts| facts.contention.take()),
+        created_at_latest: row.created_at_latest,
+        partition_of: row.partition_of,
+        opclasses: row.opclasses,
+        counters_since: row.counters_since,
+        filter_facts: row.filter_facts,
+        docdb: native.as_mut().and_then(|facts| facts.docdb.take()),
+    }
 }
 
 pub(super) fn split_resources(

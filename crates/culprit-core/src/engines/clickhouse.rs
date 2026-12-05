@@ -21,6 +21,7 @@ pub(crate) static COLUMNAR_HEALTH_CHECK: DeclaredScanCheck = DeclaredScanCheck {
 pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegistration {
     claims: health::original::owns_operational_meaning,
     projection: Some(&Projection),
+    catalog: None,
     setting: None,
     check_description: validation::check_header,
     check_record: validation::check_record,

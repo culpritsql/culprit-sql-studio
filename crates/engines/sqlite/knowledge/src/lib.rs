@@ -10,6 +10,7 @@ pub mod file;
 pub mod foreign_key_words;
 pub mod guidance;
 pub mod reads;
+pub mod retained_catalog;
 pub mod scan;
 pub mod selected;
 pub mod session;

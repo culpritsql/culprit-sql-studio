@@ -10,7 +10,7 @@ use culprit_model::{
 
 use crate::{
     ID,
-    catalog::{self, ForeignKeyRow, IndexOrigin, IndexRow, ObjectKind, SchemaRow, optional, value},
+    catalog::{self, ColumnRow, ForeignKeyRow, IndexOrigin, IndexRow, ObjectKind, SchemaRow, optional, value},
     file::{self, CLOCK_SQL, DBSTAT, DBSTAT_PROBE, FilePragma, JournalMode, PragmaValue, full_file_budget_ms},
     invalid,
     reads::{CATALOG_SOURCE, SETTINGS_SOURCE, SIZES_SOURCE, STAT_SOURCE, STATISTICS_SOURCE, WAL_SOURCE},
@@ -185,7 +185,9 @@ pub fn acquire(
         let mut index_bytes = 0.0;
         if !row.virtual_table {
             for index in catalog::indexes(session, name)? {
-                let mut projected = project_index(index, row.without_rowid.unwrap_or(false), &definitions, &sizes);
+                let sql = definitions.get(index.name.as_str()).copied();
+                let bytes = sizes.get(&index.name).copied();
+                let mut projected = project_index(index, row.without_rowid.unwrap_or(false), sql, bytes);
                 projected.has_statistics = analyzed_indexes.as_ref().map(|names| names.contains(&projected.name));
                 index_bytes += projected.size_bytes.unwrap_or_default();
                 indexes.push(projected);
@@ -193,16 +195,7 @@ pub fn acquire(
         }
         tables.push(table(row, rows.get(name).copied(), sizes.get(name).copied(), index_bytes, has_pk));
         for column in table_columns.into_iter().filter(|column| column.hidden != 1) {
-            columns.push(ColumnInfo {
-                schema: "main".into(),
-                table: name.clone(),
-                name: column.name,
-                data_type: column.declared_type,
-                nullable: !column.not_null && column.primary_key_position == 0,
-                default: column.default_expression,
-                generated: column.hidden >= 2,
-                ordinal: column.ordinal.checked_add(1).ok_or_else(invalid)?,
-            });
+            columns.push(project_column(column)?);
         }
         if !row.virtual_table {
             keys.extend(foreign_keys(session, name)?);
@@ -418,7 +411,7 @@ pub fn record_capabilities(coverage: &mut Coverage, stat1: bool, rows: std::resu
     coverage.lacking(Capability::Sessions, culprit_model::message!("provider.sqlite.capability.no_sessions"), None);
 }
 
-fn table(t: &SchemaRow, rows: Option<f64>, data: Option<f64>, index_bytes: f64, has_pk: bool) -> TableStat {
+pub(crate) fn table(t: &SchemaRow, rows: Option<f64>, data: Option<f64>, index_bytes: f64, has_pk: bool) -> TableStat {
     TableStat {
         schema: "main".into(),
         name: t.name.clone(),
@@ -453,14 +446,27 @@ fn table(t: &SchemaRow, rows: Option<f64>, data: Option<f64>, index_bytes: f64, 
     }
 }
 
-fn project_index(
+pub(crate) fn project_column(column: ColumnRow) -> Result<ColumnInfo> {
+    Ok(ColumnInfo {
+        schema: "main".into(),
+        table: column.table,
+        name: column.name,
+        data_type: column.declared_type,
+        nullable: !column.not_null && column.primary_key_position == 0,
+        default: column.default_expression,
+        generated: column.hidden >= 2,
+        ordinal: column.ordinal.checked_add(1).ok_or_else(invalid)?,
+    })
+}
+
+pub(crate) fn project_index(
     row: IndexRow,
     without_rowid: bool,
-    definitions: &HashMap<&str, &str>,
-    sizes: &HashMap<String, f64>,
+    definition: Option<&str>,
+    size_bytes: Option<f64>,
 ) -> IndexStat {
     let name = &row.name;
-    let sql = definitions.get(name.as_str()).copied().filter(|sql| !sql.is_empty()).map(str::to_owned);
+    let sql = definition.filter(|sql| !sql.is_empty()).map(str::to_owned);
     // An expression key is named by its expression, from the index's CREATE statement: `lower(email)` and
     // `substr(email, 1, 3)` are different indexes. One whose text can't be read is named after its index, so it
     // never matches another's. A key compared by a collation other than BINARY says so (NOCASE serves different
@@ -509,7 +515,7 @@ fn project_index(
         state: None,
         maintained: None,
         has_statistics: None,
-        size_bytes: sizes.get(name).copied(),
+        size_bytes,
         // SQLite keeps no usage counters: unknown, never zero.
         reads: None,
         writes: None,
@@ -594,10 +600,6 @@ fn foreign_keys(session: &mut impl Session, table: &str) -> Result<Vec<ForeignKe
         .into_iter()
         .map(|(id, rows)| {
             let row = &rows[0];
-            let delete_rule = match row.on_delete.as_str() {
-                "CASCADE" | "SET NULL" | "SET DEFAULT" | "RESTRICT" => Some(row.on_delete.clone()),
-                _ => None,
-            };
             let ref_columns = if rows.iter().all(|row| row.parent_column.is_some()) {
                 rows.iter().filter_map(|row| row.parent_column.clone()).collect()
             } else {
@@ -607,16 +609,30 @@ fn foreign_keys(session: &mut impl Session, table: &str) -> Result<Vec<ForeignKe
                     .map(|column| column.name)
                     .collect()
             };
-            Ok(ForeignKey {
-                name: format!("{table}_fk_{id}"),
-                schema: "main".into(),
-                table: table.into(),
-                columns: rows.iter().map(|row| row.column.clone()).collect(),
-                ref_schema: "main".into(),
-                ref_table: row.parent_table.clone(),
-                ref_columns,
-                delete_rule,
-            })
+            Ok(project_foreign_key(table, id, &rows, ref_columns))
         })
         .collect()
+}
+
+pub(crate) fn project_foreign_key(
+    table: &str,
+    id: u32,
+    rows: &[ForeignKeyRow],
+    ref_columns: Vec<String>,
+) -> ForeignKey {
+    let row = &rows[0];
+    let delete_rule = match row.on_delete.as_str() {
+        "CASCADE" | "SET NULL" | "SET DEFAULT" | "RESTRICT" => Some(row.on_delete.clone()),
+        _ => None,
+    };
+    ForeignKey {
+        name: format!("{table}_fk_{id}"),
+        schema: "main".into(),
+        table: table.into(),
+        columns: rows.iter().map(|row| row.column.clone()).collect(),
+        ref_schema: "main".into(),
+        ref_table: row.parent_table.clone(),
+        ref_columns,
+        delete_rule,
+    }
 }

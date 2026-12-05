@@ -338,13 +338,21 @@ fn schema(
         if selected {
             schema_rows.push(schema_row(row)?);
             // CHECK clauses stay in the hashed table definition; evaluating/deparsing SQL is never part of a poll.
-            let catalog = definition(
+            let mut catalog = definition(
                 kind,
                 name,
                 row,
                 &[(1, "name"), (3, "table_kind"), (4, "without_rowid"), (5, "table_name"), (6, "root_page")],
                 row[2].as_deref(),
             );
+            if dataset == FileDataset::Tables && row[3].as_deref() == Some("table") {
+                let key = reader.query(catalog::TABLE_PRIMARY_KEY, &[name])?;
+                let key = value(key.first().ok_or_else(invalid)?, 0)?;
+                if !matches!(key, "0" | "1") {
+                    return Err(invalid());
+                }
+                catalog.properties.insert("has_primary_key".into(), key.into());
+            }
             out.push(SelectedRow::Catalog { sample: catalog, with_counters: dataset == FileDataset::Tables });
         }
         if table && dataset == FileDataset::Indexes {
@@ -352,6 +360,9 @@ fn schema(
                 let index_name = value(&index, 0)?;
                 let mut properties = properties(&index, &[(0, "name"), (1, "unique"), (2, "origin"), (3, "partial")]);
                 properties.insert("table_name".into(), name.into());
+                if let Some(without_rowid) = row[4].as_ref() {
+                    properties.insert("without_rowid".into(), without_rowid.clone());
+                }
                 let keys = reader.query(catalog::INDEX_KEYS, &[index_name])?;
                 index_rows.push(index_row(name, &index, &keys)?);
                 properties.insert("keys".into(), serde_json::to_string(&keys).map_err(|_| invalid())?);

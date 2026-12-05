@@ -50,6 +50,8 @@ mod runtime_fragments;
 mod session_census;
 mod session_memory;
 mod source_partitions;
+#[cfg(feature = "sqlite")]
+mod sqlite_catalog;
 mod statement_grants;
 mod statement_work;
 mod suspect_pages;

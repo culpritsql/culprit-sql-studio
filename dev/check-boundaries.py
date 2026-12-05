@@ -2723,7 +2723,7 @@ SQLITE_SESSION_SETUP = {"/* culprit */ PRAGMA query_only=1", "/* culprit */ PRAG
 
 
 def verify_sqlite_read_ownership(root, rust):
-    provider = root / "crates/providers/culprit-sqlite"
+    provider = root / "crates/engines/sqlite/provider"
     if (provider / "src/lib.rs").is_file():
         for path, code in rust.under(provider):
             relative = path.relative_to(root)
@@ -2741,6 +2741,19 @@ def verify_sqlite_read_ownership(root, rust):
                     raise RuntimeError(location(relative, code, literal.start(),
                                                 "SQLite read SQL belongs to its Knowledge declaration"))
     verify_registered_capture_host(root, rust, "SQLite", r"sqlite")
+
+    projector = root / "crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/projection.rs"
+    if projector.is_file():
+        source = rust.read(projector).code
+        syntax = mask_tokens(source, literals=True)
+        binding = re.search(r"\bfn\s+project_sqlite_catalog\b[^{]*\{", syntax)
+        if binding:
+            end = after_balanced(syntax, binding.end(), BRACES, "{")
+            for literal in RUST_TOKENS.finditer(source, binding.end(), end):
+                if literal[0].startswith(('"', 'r"')) or re.match(r'r#+"', literal[0]):
+                    raise RuntimeError(location(projector.relative_to(root), source, literal.start(),
+                                                "SQLite retained catalog interpretation belongs to Knowledge"))
+
 
 
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")

@@ -182,7 +182,7 @@ macro_rules! reads {
 }
 
 reads! {
-    Tables: Tables, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Table, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA];
+    Tables: Tables, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Table, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA, catalog::TABLE_PRIMARY_KEY];
     Indexes: Indexes, SCHEMA_SOURCE, catalog::IndexRow, catalog::IndexRow::is_valid, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA, catalog::INDEXES, catalog::INDEX_KEYS];
     Columns: Columns, SCHEMA_SOURCE, catalog::ColumnRow, catalog::ColumnRow::is_valid, MaskCatalogAndOmitSql, false, 25_000, [catalog::SCHEMA, catalog::COLUMNS];
     ForeignKeys: ForeignKeys, SCHEMA_SOURCE, catalog::ForeignKeyRow, catalog::ForeignKeyRow::is_valid, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA, catalog::FOREIGN_KEYS];
