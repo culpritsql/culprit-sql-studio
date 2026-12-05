@@ -1,5 +1,8 @@
 //! ClickHouse declarations and interpretation. The host owns transport and session settlement.
 
+#[cfg(test)]
+mod bindings;
+
 pub mod evidence;
 pub mod guidance;
 pub mod health;

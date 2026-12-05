@@ -1,5 +1,8 @@
 //! PostgreSQL-owned reads, evidence and planning policies.
 
+#[cfg(test)]
+mod bindings;
+
 pub use culprit_postgres_portable::ID;
 
 const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[ID];

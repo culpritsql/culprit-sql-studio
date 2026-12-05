@@ -946,7 +946,7 @@ impl EngineFact {
             Self::Mssql(fact) => fact.is_maintenance_progress_sample(),
             Self::Postgres(fact) => fact.is_maintenance_progress_sample(),
             Self::Mysql(fact) => fact.is_maintenance_progress_sample(),
-            Self::Yugabyte(fact) => matches!(fact, YugabyteFact::MaintenanceProgress(_)),
+            Self::Yugabyte(fact) => fact.maintenance_point().is_some(),
             Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
@@ -1234,7 +1234,7 @@ impl EngineFact {
     }
 
     fn has_member_progress(&self) -> bool {
-        matches!(self, Self::Yugabyte(YugabyteFact::MaintenanceProgress(_)))
+        matches!(self, Self::Yugabyte(fact) if fact.maintenance_point().is_some())
     }
 
     fn maintenance_work(&self) -> Option<&crate::telemetry::PostgresMaintenanceWork> {

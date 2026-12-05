@@ -132,9 +132,13 @@ WRITERS = {
     "yugabyte": ("culprit-yugabyte-portable", ("export_bindings_",)),
     "clickhouse": ("culprit-clickhouse-portable", ("export_bindings_",)),
     "postgres": ("culprit-postgres-portable", ("export_bindings_",)),
+    "postgres-family-knowledge": ("culprit-postgres-family-knowledge", ("bindings::export_engine_declarations",)),
+    "postgres-knowledge": ("culprit-postgres-knowledge", ("bindings::export_engine_declarations",)),
+    "yugabyte-knowledge": ("culprit-yugabyte-knowledge", ("bindings::export_engine_declarations",)),
+    "clickhouse-knowledge": ("culprit-clickhouse-knowledge", ("bindings::export_engine_declarations",)),
     "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations",)),
     "mysql-knowledge": ("culprit-mysql-knowledge", ("bindings::export_engine_declarations",)),
-    "sqlite-knowledge": ("culprit-sqlite-knowledge", ("export_bindings_",)),
+    "sqlite-knowledge": ("culprit-sqlite-knowledge", ("bindings::export_engine_declarations",)),
     "core": ("culprit-core", ("export_bindings_", "export_source_catalog", "export_clickhouse_observation_sources")),
     "core-replies": ("culprit-core", ("export_composed_reply_types",)),
     "workspace": ("culprit-workspace", ("::export_types",)),
@@ -145,12 +149,17 @@ OWNER_ENV = {
     "model": "CULPRIT_MODEL_EXPORT_DIR",
     "protocol": "CULPRIT_PROTOCOL_EXPORT_DIR",
     "roster": "CULPRIT_ROSTER_EXPORT_DIR",
+    "postgres-family-knowledge": "CULPRIT_POSTGRES_FAMILY_KNOWLEDGE_EXPORT_DIR",
+    "postgres-knowledge": "CULPRIT_POSTGRES_KNOWLEDGE_EXPORT_DIR",
+    "yugabyte-knowledge": "CULPRIT_YUGABYTE_KNOWLEDGE_EXPORT_DIR",
+    "clickhouse-knowledge": "CULPRIT_CLICKHOUSE_KNOWLEDGE_EXPORT_DIR",
+    "sqlite-knowledge": "CULPRIT_SQLITE_KNOWLEDGE_EXPORT_DIR",
     "mssql-knowledge": "CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR",
     "mysql-knowledge": "CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR",
 }
 RECURSIVE_REFERENCES = {
-    "core": {"core-replies", "model", "plans", "protocol", "roster", "sqlite-knowledge", "mssql-knowledge", "mysql-knowledge", *NATIVE_PLAN},
-    "sqlite-knowledge": {"model"},
+    "core": {"core-replies", "model", "plans", "protocol", "roster", *NATIVE_PLAN,
+             *(owner for owner in WRITERS if owner.endswith("-knowledge"))},
     **{owner: {"model", "roster"} for owner in NATIVE_PLAN},
 }
 
@@ -164,13 +173,47 @@ def binding_owners():
         raise ValueError(f"{manifest}: repeated file")
     return {
         "core": frozenset(names),
+        "postgres-family-knowledge": frozenset(name + ".ts" for name in """
+            MaintenanceCommand
+        """.split()),
+        "postgres-knowledge": frozenset(name + ".ts" for name in """
+            CleanupHorizon FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
+            PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
+            PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
+            PostgresLogDeadlockResource PostgresLogFailureObservation PostgresLogFailuresSnapshot
+            PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind
+            PostgresVacuumProgress RecoveryConflictChange RecoveryConflictDeltaGap RetentionCoverage
+            RetentionHorizon RetentionObservation RetentionQueryContext RetentionQueryRelationship
+            RetentionSnapshot RetentionSourceCoverage RetentionTransactionContext
+        """.split()),
+        "yugabyte-knowledge": frozenset(name + ".ts" for name in """
+            DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
+            TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
+            YsqlTerminationObservation YugabyteFact
+        """.split()),
+        "clickhouse-knowledge": frozenset(name + ".ts" for name in """
+            ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCurrentRequestWorkObservation
+            ClickHouseDiskSpace ClickHouseDistributedQueue ClickHouseDistributedRegression
+            ClickHouseExecution ClickHouseExecutionPressure ClickHouseFailure ClickHouseIncident
+            ClickHouseInvestigation ClickHouseMerge ClickHouseMutation ClickHouseNodeMinute
+            ClickHouseNodePressure ClickHouseObservation ClickHousePartEvent ClickHousePartRetention
+            ClickHouseParts ClickHousePartsMinute ClickHousePlanComparison ClickHousePopulation
+            ClickHousePostponement ClickHousePressureEvent ClickHousePressureMetric
+            ClickHouseProcessInterval ClickHouseQueryFamily ClickHouseQueryResources ClickHouseQuerySample
+            ClickHouseReplica ClickHouseReplicationTask ClickHouseRequestIdentity ClickHouseViewEvent
+            ClickHouseWorkerExecution ClickHouseWorkerPoolMinute ClickHouseWorkerPoolWindow ClickhouseFact
+            ClickHouseOriginalCondition WindowClickHouseCapture
+        """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
             ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
             MssqlCatalogAvailability MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
             MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
         """.split()),
-        "mysql-knowledge": frozenset({"ClusterHealth.ts", "MariadbGaleraMetadata.ts", "MariadbGaleraPoint.ts", "InnodbPurgeBacklog.ts", "InnodbPurgeReading.ts", "InnodbWait.ts", "InnodbWaitInterval.ts", "InnodbWaitReading.ts"}),
-        "sqlite-knowledge": frozenset({"SqliteFileHealth.ts"}),
+        "mysql-knowledge": frozenset(name + ".ts" for name in """
+            ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
+            InnodbWait InnodbWaitInterval InnodbWaitReading
+        """.split()),
+        "sqlite-knowledge": frozenset({"SqliteFact.ts", "SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,
         "roster": ROSTER,
         "model": MODEL | {"format-cases.json"},

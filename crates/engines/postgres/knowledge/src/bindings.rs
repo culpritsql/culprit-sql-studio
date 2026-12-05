@@ -1,0 +1,38 @@
+//! Export this engine's public declarations without recursively taking ownership of their dependencies.
+
+use ts_rs::{Config, TS};
+
+#[test]
+fn export_engine_declarations() {
+    let Some(directory) = std::env::var_os("CULPRIT_POSTGRES_KNOWLEDGE_EXPORT_DIR") else { return };
+    let config = Config::from_env().with_out_dir(directory);
+    crate::retention::CleanupHorizon::export(&config).unwrap();
+    crate::maintenance::FreezeAge::export(&config).unwrap();
+    crate::maintenance_progress::PostgresAnalyzeProgress::export(&config).unwrap();
+    crate::maintenance_progress::PostgresClusterProgress::export(&config).unwrap();
+    crate::request_work::PostgresCopyCommand::export(&config).unwrap();
+    crate::request_work::PostgresCopyIo::export(&config).unwrap();
+    crate::request_work::PostgresCopyProgress::export(&config).unwrap();
+    crate::maintenance_progress::PostgresIndexBuildProgress::export(&config).unwrap();
+    crate::maintenance_progress::PostgresIndexBuildWait::export(&config).unwrap();
+    crate::maintenance_progress::PostgresIndexWaitPhase::export(&config).unwrap();
+    crate::native_failures::log::PostgresLogDeadlock::export(&config).unwrap();
+    crate::native_failures::log::PostgresLogDeadlockProcess::export(&config).unwrap();
+    crate::native_failures::log::PostgresLogDeadlockResource::export(&config).unwrap();
+    crate::native_failures::log::PostgresLogFailureObservation::export(&config).unwrap();
+    crate::native_failures::log::PostgresLogFailuresSnapshot::export(&config).unwrap();
+    crate::maintenance_progress::PostgresMaintenanceProgressObservation::export(&config).unwrap();
+    crate::maintenance_progress::PostgresMaintenanceWork::export(&config).unwrap();
+    crate::secondary_recovery::PostgresRecoveryConflictKind::export(&config).unwrap();
+    crate::maintenance_progress::PostgresVacuumProgress::export(&config).unwrap();
+    crate::secondary_recovery::RecoveryConflictChange::export(&config).unwrap();
+    crate::secondary_recovery::RecoveryConflictDeltaGap::export(&config).unwrap();
+    crate::retention::RetentionCoverage::export(&config).unwrap();
+    crate::retention::RetentionHorizon::export(&config).unwrap();
+    crate::retention::RetentionObservation::export(&config).unwrap();
+    crate::retention::RetentionQueryContext::export(&config).unwrap();
+    crate::retention::RetentionQueryRelationship::export(&config).unwrap();
+    crate::retention::RetentionSnapshot::export(&config).unwrap();
+    crate::retention::RetentionSourceCoverage::export(&config).unwrap();
+    crate::retention::RetentionTransactionContext::export(&config).unwrap();
+}

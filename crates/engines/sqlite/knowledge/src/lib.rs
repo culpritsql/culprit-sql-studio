@@ -1,6 +1,9 @@
 //! Declared SQLite reads and pure interpretation of their typed results.
 //! The provider supplies the native session, authenticates the source, and settles the read.
 
+#[cfg(test)]
+mod bindings;
+
 use culprit_protocol::CollectionStop;
 pub use culprit_sqlite_portable::ID;
 
