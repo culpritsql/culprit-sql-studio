@@ -199,7 +199,7 @@ reads! {
     PlanComparison: CLICKHOUSE_PLAN_COMPARISON, catalog_key!("provider.clickhouse.source.plan_comparison"), [],
     TerminalPlanRow => ClickHousePlanComparison, RecordedRequest, Use::Recorded, 1, Observation,
     [PLAN_AVAILABILITY_SQL, include_str!("sql/recorded_plans.sql")];
-    QueryFamilies: CLICKHOUSE_QUERY_FAMILIES, catalog_key!("provider.clickhouse.history"), [],
+    QueryFamilies: CLICKHOUSE_QUERY_FAMILIES, catalog_key!("provider.clickhouse.scope"), [],
     FamilyRow => ClickHouseQueryFamily, Database, Use::QueryFamilies, 128, Observation, [include_str!("sql/workload.sql")];
 }
 

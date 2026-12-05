@@ -76,6 +76,7 @@ fn evidence<'a>(error: LoggedError<'a>, query: Option<&str>) -> Decision<LoggedE
     let mut decision =
         kit::decision(error, format!("{}:{}", e.query_id, e.code), subject(SubjectKind::Query, e.query_id));
     decision.facts.workload_dependency = Some(culprit_model::finding::WorkloadDependency::Independent);
+    decision.facts.signal_slot = Some(culprit_model::finding::DashboardSignalSlot::LoggedErrors);
     decision.evidence.metrics = vec![
         kit::text("check.logged_errors.metric.code", e.code),
         kit::text("check.logged_errors.metric.statement", e.statement),
