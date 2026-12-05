@@ -199,7 +199,7 @@ impl DerivedFinding {
             .chain(self.cause.iter().flat_map(|cause| cause.evidence.iter()))
     }
     pub fn key(&self) -> String {
-        self.finding.id.clone()
+        self.finding.id.to_string()
     }
     pub fn is_valid(&self) -> bool {
         public_context(&self.analysis_id, &self.database, &self.display)

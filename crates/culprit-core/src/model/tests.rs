@@ -366,9 +366,11 @@ fn running_totals(runs: f64, time_ms: f64) -> (Workload, QueryStat) {
         }
     }))
     .unwrap();
-    w.window_hours = (crate::format::epoch_seconds("2026-10-11T12:00:00Z").unwrap()
-        - crate::format::epoch_seconds("2026-01-01T00:00:00Z").unwrap())
-        / 3600.0;
+    w.window_hours = Some(
+        (crate::format::epoch_seconds("2026-10-11T12:00:00Z").unwrap()
+            - crate::format::epoch_seconds("2026-01-01T00:00:00Z").unwrap())
+            / 3600.0,
+    );
     // 283.5 days at 388 runs a day, a third of all the time.
     let mut q = statement(110_000.0, None, None);
     q.total_time_ms = 333_333.0;
