@@ -4,7 +4,7 @@ use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdent
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const SOURCE: &str = "global-status";
+pub use crate::operations::GLOBAL_STATUS as SOURCE;
 pub const REFUSALS: &str = "Connection_errors_max_connections";
 pub const FLUSH_AGE: &str = "Uptime_since_flush_status";
 

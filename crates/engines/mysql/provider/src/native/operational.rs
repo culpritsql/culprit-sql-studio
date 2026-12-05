@@ -213,16 +213,13 @@ impl Kind {
 }
 
 fn status_observation(row: &Rec, member: Option<&SharedResourceIdentity>) -> Result<culprit_core::Observation> {
-    let name = text(row, "variable_name")?;
-    let spec = owner::STATUS.iter().find(|spec| spec.name.eq_ignore_ascii_case(&name)).ok_or_else(invalid)?;
+    let (name, spec, value) = owner::decode_status(row)?;
     let scope = MeasurementScope::Server;
-    let counters = row
-        .unsigned("value")?
+    let counters = value
         .map(|value| {
-            let measured = owner::StatusRow { name: name.clone(), value: Counter::new(value) };
             counter(
                 spec.name,
-                measured.value.get(),
+                value.get(),
                 counter_unit(spec.unit),
                 counter_nature(spec.nature),
                 Kind::Status.source(),

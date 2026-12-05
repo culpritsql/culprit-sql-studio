@@ -8,14 +8,20 @@ use culprit_model::{
     message, parse_utc_instant,
     sections::{JobEntryRow, SectionEntry},
     t,
+    time::canonical_time,
 };
-use culprit_protocol::{CapturedRead, CollectionBudget, EngineTypes, ObservationFrame, SourcePartition};
+use culprit_protocol::{
+    CapturedRead, CollectionBudget, CollectionStop, EngineTypes, ObservationFrame, SourcePartition,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
     invalid,
-    reads::{AvailabilityRule, DeclaredRead, MysqlDataset, Population, Read, ReadScope, ReadWitness, Scope, Sharing},
+    reads::{
+        AvailabilityRule, DeclaredRead, MysqlDataset, NativeEvidenceRow, Population, Read, ReadScope, ReadWitness,
+        Scope, Sharing,
+    },
 };
 
 mod evidence;
@@ -257,6 +263,31 @@ impl DeclaredRead for ScheduledEvents {
     fn valid_row(scope: &JobsScope, row: &MysqlScheduledEvent) -> bool {
         scope.native.database_name().is_some_and(|database| row.valid_for(database))
     }
+}
+
+pub fn decode_event(row: &impl NativeEvidenceRow, database: &str) -> Result<MysqlScheduledEvent> {
+    let text = |field| row.native_text(field)?.filter(|value| !value.is_empty()).ok_or_else(invalid);
+    let schema = text("event_schema")?;
+    if schema != database {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let event = MysqlScheduledEvent {
+        observed_at: UtcInstant::try_from(canonical_time(&text("observed_at")?)?)?,
+        schema,
+        name: text("event_name")?,
+        status: row.native_text("status")?.map(|value| MysqlEventStatus::from_native(&value)),
+        event_type: row.native_text("event_type")?.map(|value| MysqlEventType::from_native(&value)),
+        time_zone: row.native_text("time_zone")?,
+        interval_value: row.native_text("interval_value")?,
+        interval_field: row.native_text("interval_field")?,
+        execute_at_without_offset: row.native_text("execute_at")?,
+        starts_without_offset: row.native_text("starts")?,
+        ends_without_offset: row.native_text("ends")?,
+        last_started_without_offset: row.native_text("last_started")?,
+        created_without_offset: row.native_text("created")?,
+        altered_without_offset: row.native_text("last_altered")?,
+    };
+    event.valid_for(database).then_some(event).ok_or_else(invalid)
 }
 
 /// A reader can turn native layout rows into a capability without guessing from a version string.

@@ -135,7 +135,7 @@ fn native_scheduler_and_replica_statuses_preserve_null_and_unknown_instead_of_a_
         ("NEW_NATIVE_STATE", Status::Unknown),
     ] {
         let row = event("one").with_fields(&[("status", Value::from(native))]);
-        assert_eq!(decode(&row, "shop").unwrap().status, Some(expected));
+        assert_eq!(jobs::decode_event(&row, "shop").unwrap().status, Some(expected));
     }
     assert!(!supported(Flavor::Mariadb, "10.5.25-MariaDB"));
     assert!(supported(Flavor::Mariadb, "11.8.9-MariaDB"));
