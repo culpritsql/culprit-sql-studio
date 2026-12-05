@@ -94,7 +94,7 @@ fn scan_groups_for<'s>(
     plans: Option<crate::CheckPlans<'_>>,
 ) -> Vec<ScanGroup<'s>> {
     let profile = access.profile();
-    let native = crate::native_spec(access.resolved().expect("check access is admitted"));
+    let native = crate::native_spec(access.resolved());
     let mut groups: Vec<ScanGroup> = Vec::new();
     for q in queries {
         let Some(plan) = crate::analysis::support::check_query_plan(q, plans).map(|p| p.wire()) else { continue };

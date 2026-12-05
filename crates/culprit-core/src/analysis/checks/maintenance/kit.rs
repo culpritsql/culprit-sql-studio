@@ -34,7 +34,7 @@ pub(crate) fn legacy_info(
     title: String,
     description: String,
 ) -> crate::CheckInfo {
-    let engines = engines.roster().into_iter().flat_map(|roster| roster.engines());
+    let engines = engines.roster().engines();
     declaration.info(engines, title, description)
 }
 
@@ -61,7 +61,7 @@ macro_rules! kit_entry {
                     access: crate::EngineAccess,
                     plans: crate::CheckPlans<'_>,
                 ) -> Vec<crate::Finding> {
-                    let Some(owner) = access.resolved() else { return Vec::new() };
+                    let owner = access.resolved();
                     let contributions = culprit_check_kit::Contributions::default();
                     let Ok(paired) = snapshot.checked_pair() else { return Vec::new() };
                     let Ok(scan) = culprit_check_kit::Scan::open(paired.base(), owner, &contributions) else {

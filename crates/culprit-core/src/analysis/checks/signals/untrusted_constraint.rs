@@ -101,11 +101,7 @@ pub enum Unvalidated {
 fn untrusted_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<UntrustedTable<'_>> {
     let exclusion_on =
         snapshot.setting("constraint_exclusion").is_some_and(|setting| crate::analysis::config::is_on(&setting.value));
-    tables_with_untrusted_constraints(
-        &snapshot.constraints,
-        access.resolved().expect("check access is admitted"),
-        exclusion_on,
-    )
+    tables_with_untrusted_constraints(&snapshot.constraints, access.resolved(), exclusion_on)
 }
 
 fn tables_with_untrusted_constraints(

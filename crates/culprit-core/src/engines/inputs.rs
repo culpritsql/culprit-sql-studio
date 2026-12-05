@@ -19,8 +19,8 @@ impl EngineAccess {
         Self { engine }
     }
 
-    pub fn resolved(self) -> Option<ResolvedEngine> {
-        Some(self.engine)
+    pub fn resolved(self) -> ResolvedEngine {
+        self.engine
     }
 
     pub fn id(self) -> EngineId {
@@ -267,7 +267,7 @@ mod tests {
         assert!(access.after_prepare(crate::engine_ids::POSTGRES).is_err());
         assert_eq!(access.id(), crate::engine_ids::SQLITE);
         access.after_prepare(crate::engine_ids::SQLITE).unwrap();
-        assert!(std::ptr::eq(access.resolved().unwrap().spec(), engine.spec()));
+        assert!(std::ptr::eq(access.resolved().spec(), engine.spec()));
     }
 
     #[test]

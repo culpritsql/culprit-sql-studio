@@ -576,7 +576,7 @@ mod tests {
             (crate::engine_ids::MSSQL, shrinks),
         ] {
             let snapshot = crate::analysis::waits::snapshot_with(engine.clone());
-            let owner = crate::analysis::test_engine_access(&snapshot).resolved().unwrap();
+            let owner = crate::analysis::test_engine_access(&snapshot).resolved();
             let contributions = culprit_check_kit::Contributions::default();
             let paired = snapshot.checked_pair().unwrap();
             let scan = Scan::open(paired.base(), owner, &contributions).unwrap();

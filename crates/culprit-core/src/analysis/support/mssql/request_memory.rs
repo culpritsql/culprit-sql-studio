@@ -116,12 +116,7 @@ pub(crate) fn qualified_participants_in<'a>(
     engine: crate::EngineAccess,
 ) -> Result<Vec<Participant<'a>>> {
     engine.require_owner(context.target.engine())?;
-    qualified_participants_with_id(
-        context,
-        observations,
-        source,
-        engine.resolved().expect("request memory access is admitted"),
-    )
+    qualified_participants_with_id(context, observations, source, engine.resolved())
 }
 
 fn qualified_participants_with_id<'a>(

@@ -111,7 +111,7 @@ fn explain_with(
     let context = frame.context();
     let owner = original.source.target.engine();
     engine.require_owner(owner)?;
-    let owner = engine.resolved().expect("commit pipeline access is admitted");
+    let owner = engine.resolved();
     let native_wait = actor.wait.as_ref().and_then(|wait| wait.native_type.clone());
     let qualified = original.read_complete
         && frame.is_qualified()

@@ -27,8 +27,7 @@ fn explain_with(
             engine.require_owner(id)?;
             Ok::<_, crate::Error>(engine.resolved())
         })
-        .transpose()?
-        .flatten();
+        .transpose()?;
     let mut entries = Vec::with_capacity(snapshot.observations.len());
     for observation in &snapshot.observations {
         let crate::ObservationBody::StatementCounters(sample) = &observation.body else {

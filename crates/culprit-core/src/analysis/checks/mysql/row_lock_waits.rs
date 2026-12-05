@@ -103,8 +103,7 @@ fn row_lock_input(snapshot: &Snapshot, access: EngineAccess) -> Option<RowLockIn
         .iter()
         .any(|n| snapshot.setting(n).is_some_and(|s| s.value.to_ascii_uppercase().contains("SERIALIZABLE")));
     let owner = access.resolved();
-    let takes_row_locks =
-        |q: &QueryStat| serializable || owner.is_some_and(|owner| !crate::sql::reads_only_for_grammar(&q.text, owner));
+    let takes_row_locks = |q: &QueryStat| serializable || !crate::sql::reads_only_for_grammar(&q.text, owner);
     // A statement whose own time is mostly lock waits is where they show; one with a little lock time isn't named
     // as their cause, nor one whose lock time MariaDB made of its whole run.
     let top = app_queries_in(snapshot, access)

@@ -848,21 +848,17 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
 }
 
 #[derive(Default)]
-struct CheckScopeProbe(std::sync::Mutex<Vec<Option<Vec<EngineId>>>>);
+struct CheckScopeProbe(std::sync::Mutex<Vec<Vec<EngineId>>>);
 
 impl crate::Check for CheckScopeProbe {
     fn info_in(&self, engines: crate::CheckEngines<'_>) -> crate::CheckInfo {
-        self.0.lock().unwrap().push(engines.roster().map(|roster| roster.engines().map(|owner| owner.id()).collect()));
+        self.0.lock().unwrap().push(engines.roster().engines().map(|owner| owner.id()).collect());
         crate::CheckInfo {
             id: crate::CheckId::parse("archive-check-scope").expect("declared check ID"),
             title: "Archive check scope".into(),
             category: crate::Category::Queries,
             engines: engines.where_supported(|_| true),
-            requires: vec![if engines.roster().is_some() {
-                crate::Capability::GenericPlans
-            } else {
-                crate::Capability::QueryPlans
-            }],
+            requires: vec![crate::Capability::GenericPlans],
             description: "Records the scope of archive check metadata".into(),
         }
     }
@@ -923,7 +919,7 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     assert_eq!(full.len(), 1);
     let calls = std::mem::take(&mut *check.0.lock().unwrap());
     assert!(!calls.is_empty());
-    assert!(calls.iter().all(|scope| scope.as_deref() == Some(expected_owners.as_slice())), "{calls:?}");
+    assert!(calls.iter().all(|scope| scope == &expected_owners), "{calls:?}");
 
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let mut scoped_missing = vec![];
@@ -935,7 +931,7 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     assert_eq!(scoped_missing, full);
     let calls = std::mem::take(&mut *check.0.lock().unwrap());
     assert!(!calls.is_empty());
-    assert!(calls.iter().all(|scope| scope.as_deref() == Some(&[crate::engine_ids::POSTGRES][..])), "{calls:?}");
+    assert!(calls.iter().all(|scope| scope.as_slice() == [crate::engine_ids::POSTGRES]), "{calls:?}");
 }
 
 struct HeaderOnlyOriginal<'a>(&'a dyn OriginalProjection<NativeProjection>, Option<&'a CollectionDescription>);

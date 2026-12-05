@@ -27,7 +27,7 @@ const MIN_QUERY_WEIGHT: f64 = 0.005;
 const BIG_RESULT_ROWS: f64 = 10_000.0;
 
 pub fn explain_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> Option<WaitsReport> {
-    explain_with(snapshot, engine.resolved()?, engine.profile())
+    explain_with(snapshot, engine.resolved(), engine.profile())
 }
 
 pub(crate) fn explain_with(

@@ -54,9 +54,9 @@ pub enum CheckEngines<'a> {
 }
 
 impl<'a> CheckEngines<'a> {
-    pub fn roster(self) -> Option<&'a Roster> {
+    pub fn roster(self) -> &'a Roster {
         let Self::Admitted(roster) = self;
-        Some(roster)
+        roster
     }
 
     pub fn plans(self) -> CheckPlans<'a> {

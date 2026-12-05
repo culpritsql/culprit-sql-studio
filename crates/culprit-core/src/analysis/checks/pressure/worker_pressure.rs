@@ -148,7 +148,7 @@ impl Diagnosis for WorkerPressureDiagnosis<'_> {
 culprit_check_kit::diagnose!(WorkerPressureDiagnosis<'_>);
 
 pub(crate) fn worker_queue(snapshot: &Snapshot, access: EngineAccess) -> Vec<WorkerPressure> {
-    let owner = access.resolved().expect("check access is admitted");
+    let owner = access.resolved();
     crate::native_spec(owner)
         .worker_queue(snapshot, access)
         .into_iter()
@@ -165,12 +165,7 @@ pub(crate) fn worker_queue(snapshot: &Snapshot, access: EngineAccess) -> Vec<Wor
 
 fn worker_limits(snapshot: &Snapshot, access: EngineAccess) -> Vec<WorkerCase<'_>> {
     let threadpool = worker_queue(snapshot, access);
-    cases(
-        &snapshot.server,
-        access.resolved().expect("check access is admitted"),
-        snapshot.pressure.as_ref().map(|pressure| &pressure.base),
-        threadpool,
-    )
+    cases(&snapshot.server, access.resolved(), snapshot.pressure.as_ref().map(|pressure| &pressure.base), threadpool)
 }
 
 fn cases<'s>(
