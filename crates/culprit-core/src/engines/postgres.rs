@@ -90,6 +90,13 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+        culprit_checks::replica_lag::NativeAdvice {
+            inspect_slot: Some(culprit_postgres_family_knowledge::replica_view::slot_inspection_sql),
+            ..Default::default()
+        }
+    }
+
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,

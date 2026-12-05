@@ -74,7 +74,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Legacy(&LargeRowsCheck),
         Legacy(&SlowStorageCheck),
         Kit(&ConnectionChurnCheck),
-        Legacy(&ReplicaLagCheck),
+        Kit(&ReplicaLagCheck),
     ]
 };
 

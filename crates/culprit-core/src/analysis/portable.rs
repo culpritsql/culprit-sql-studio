@@ -19,7 +19,6 @@ fn analyze_builtins(
         &repeated,
         &checks::queries::RegressionDiagnosis { snapshot: evidence },
         &deadlocks,
-        &checks::signals::replica_lag::ReplicaLagDiagnosis,
         &*checks::postgres::checkpoint_pressure::CHECKPOINT_DIAGNOSIS,
         &checks::mssql::actual::PortableLastActualPlans,
     ];
@@ -202,6 +201,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::signals::connection_churn::bind(source, scan.base())),
         Box::new(checks::signals::planning_time::bind(source, scan.base())),
         Box::new(checks::signals::big_result::bind(source, scan.base())),
+        Box::new(checks::signals::replica_lag::bind(source)),
         Box::new(checks::signals::untrusted_constraint::bind(source, scan.base())),
         Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
     ];

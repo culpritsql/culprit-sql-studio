@@ -11,6 +11,7 @@ mod plugin_scan;
 pub mod posture;
 pub mod query_family;
 pub mod repeated_request;
+pub mod replica_lag;
 pub mod runtime_variation;
 pub mod stale_statistics;
 pub mod temporary_work;

@@ -1190,3 +1190,7 @@ pub fn word_missing_histogram(engine: &str, guessed: GuessedFilter<'_>) -> Resul
     f.verify = vec![t!("check.missing_histogram.verify")];
     Ok(f)
 }
+
+pub fn stopped_replica_advice() -> String {
+    t!("check.replica_lag.fix.stopped_mysql")
+}

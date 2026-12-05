@@ -320,3 +320,13 @@ fn replay_is_paused(sample: &NativeSample) -> bool {
             .is_some_and(|version| (100_000..140_000).contains(&version))
             && property(sample, "replay_paused") == Some("true"))
 }
+
+pub fn slot_inspection_sql(name: &str) -> String {
+    let quoted_name = name.replace('\'', "''");
+    format!(
+        "SELECT slot_name,slot_type,active,active_pid,restart_lsn,confirmed_flush_lsn \
+        ,pg_catalog.to_jsonb(s)->>'wal_status' AS wal_status \
+        ,pg_catalog.to_jsonb(s)->>'invalidation_reason' AS invalidation_reason \
+        FROM pg_catalog.pg_replication_slots s WHERE slot_name='{quoted_name}';"
+    )
+}

@@ -1795,20 +1795,8 @@ fn replicas_lagging_stopped_and_slots() {
             r("old_etl", ReplicaRole::Slot, C::SlotInactive, None, None, Some(14.0 * GB)),
         ];
     });
-    let titles: Vec<String> = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &ReplicaLagCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
-    .into_iter()
-    .map(|f| f.base.title)
-    .collect();
+    let titles: Vec<String> =
+        crate::analysis::checks::test_kit_run(&ReplicaLagCheck, &s).into_iter().map(|f| f.base.title).collect();
     assert_eq!(
         titles,
         vec![
@@ -1818,37 +1806,13 @@ fn replicas_lagging_stopped_and_slots() {
     );
     // What it finds holds in another language: it decides on the conditions, not on their words.
     let ids = |s: &Snapshot| {
-        {
-            let snapshot: &crate::SnapshotDraft = s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &ReplicaLagCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .into_iter()
-        .map(|f| f.base.id)
-        .collect::<Vec<_>>()
+        crate::analysis::checks::test_kit_run(&ReplicaLagCheck, s).into_iter().map(|f| f.base.id).collect::<Vec<_>>()
     };
     assert_eq!(crate::i18n::scope("fr", || ids(&s)), ids(&s));
     let mut stopped = r("from 10.0.0.5", ReplicaRole::ThisServer, C::ApplyingStopped, None, None, None);
     stopped.error = Some("1062 duplicate key".into());
     let s = with_pressure(crate::engine_ids::MYSQL, |p| p.replicas = vec![stopped]);
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &ReplicaLagCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&ReplicaLagCheck, &s);
     assert_eq!(f[0].title, "Replication to this server has stopped (applying stopped (SQL thread))");
     assert!(f[0].summary.contains("1062 duplicate key"));
 }
