@@ -360,10 +360,12 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
                 )
             })
             .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
         let explanation = explanations::mssql::request_memory(
             &orig,
             waiter_pos,
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            &roster,
         )
         .unwrap();
         if idx == 0 {
@@ -415,12 +417,9 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             )
         })
         .unwrap();
-    let gov_exp = explanations::mssql::request_memory(
-        &gov_orig,
-        gov_waiter,
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
-    )
-    .unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let gov_exp = explanations::mssql::request_memory(&gov_orig, gov_waiter, owner, &roster).unwrap();
     assert!(gov_exp.mechanism.as_deref().unwrap().contains(&t!("view.request_memory.tempdb.violations", count = "3")));
     assert!(gov_exp.action.as_deref().unwrap().contains(&t!("view.request_memory.tempdb.investigation")));
     assert!(gov_exp.limitations.contains(&t!("view.request_memory.tempdb.limit")));
@@ -447,12 +446,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             )
         })
         .unwrap();
-    let maint_exp = explanations::mssql::request_memory(
-        &maint_orig,
-        maint_waiter,
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
-    )
-    .unwrap();
+    let maint_exp = explanations::mssql::request_memory(&maint_orig, maint_waiter, owner, &roster).unwrap();
     assert_eq!(maint_exp.candidates.len(), 1);
     let DefinitionPayload::Available { text, .. } = &maint_exp.candidates[0].sql else { panic!() };
     assert!(text.contains("ALTER INDEX"));

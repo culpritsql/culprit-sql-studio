@@ -37,6 +37,32 @@ impl JobsCase {
 pub fn jobs_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     JobsCase::ALL.iter().copied().map(jobs_evidence).collect()
 }
+
+/// A checked scan retains the same-owner original as evidence while marking its Jobs interpretation unavailable.
+pub fn saved_waits_with_unavailable_jobs() -> crate::Report {
+    let recorded: crate::Report =
+        serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
+    let mut snapshot = recorded.snapshot;
+    let (source, records) = jobs_evidence(JobsCase::Failed);
+    let observations = records
+        .into_iter()
+        .map(|record| {
+            let TelemetryRecord::Operational(row) = record else { panic!("native Jobs observation") };
+            row
+        })
+        .collect();
+    let read = crate::facts::EngineFact::jobs_from_source(&source, observations, true).unwrap();
+    assert!(read.is_valid_jobs_read());
+    snapshot.set_jobs_fact(Some(read));
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+    assert!(report.jobs.is_none());
+    assert_eq!(report.job_section.as_ref().unwrap().header.status, culprit_model::SectionStatus::Unavailable);
+    assert!(report.snapshot.waits.iter().any(|wait| wait.wait_ms.is_some_and(|ms| ms > 0.0)));
+    report
+}
+
 pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let mut metadata = metadata();
     let mut rows = Vec::new();

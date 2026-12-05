@@ -237,7 +237,7 @@ mod jobs;
 mod mysql_events;
 pub use mysql_events::{MysqlEventsCase, mysql_events_evidence, mysql_events_evidence_cases};
 mod mssql_agent_jobs;
-pub use jobs::{JobsCase, assert_jobs_capture, jobs_evidence, jobs_evidence_cases};
+pub use jobs::{JobsCase, assert_jobs_capture, jobs_evidence, jobs_evidence_cases, saved_waits_with_unavailable_jobs};
 pub use mssql_agent_jobs::{MssqlAgentJobsCase, mssql_agent_jobs_evidence, mssql_agent_jobs_evidence_cases};
 mod maintenance_progress;
 pub use maintenance_progress::maintenance_progress_evidence_cases;

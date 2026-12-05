@@ -307,11 +307,22 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     let kind = crate::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::RequestMemory);
     let mut local =
         crate::retained_synthesis::original_projection::operational_read(&empty.verified_original().unwrap()).unwrap();
+    let owner = full.require(&local.description.target.engine()).unwrap();
     assert!(matches!(
-        crate::retained_synthesis::operational_reports::explain(kind, &local, culprit_portable_roster::builtin_roster().require(&(local).description.target.engine()).unwrap()).unwrap(),
+        crate::retained_synthesis::operational_reports::explain_in(kind, &local, owner, &full, &Default::default())
+            .unwrap(),
         crate::LocalSnapshotReport::Mssql(crate::local_capture_analysis::MssqlSnapshotReport::RequestMemory(report))
             if report.entries.is_empty()
     ));
+    let refused = crate::retained_synthesis::operational_reports::explain_in(
+        kind,
+        &local,
+        owner,
+        &excluding,
+        &Default::default(),
+    )
+    .unwrap_err();
+    assert_owner_refusal(refused, &excluding, crate::engine_ids::MSSQL);
     let CollectionTarget::Database(target) = &mut local.description.target else { panic!("database read") };
     target.engine = crate::engine_ids::POSTGRES;
     if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut local.description.partition {
@@ -329,10 +340,12 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
         crate::retained_synthesis::original_projection::operational_read(&foreign.verified_original().unwrap())
             .unwrap();
     assert_eq!(
-        crate::retained_synthesis::operational_reports::explain(
+        crate::retained_synthesis::operational_reports::explain_in(
             kind,
             &foreign,
-            culprit_portable_roster::builtin_roster().require(&(foreign).description.target.engine()).unwrap()
+            full.require(&foreign.description.target.engine()).unwrap(),
+            &full,
+            &Default::default(),
         )
         .unwrap_err()
         .detail,

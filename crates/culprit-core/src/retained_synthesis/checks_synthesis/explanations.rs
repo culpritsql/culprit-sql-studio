@@ -172,7 +172,9 @@ fn from_report(
     }
     match report {
         DiagnosticReport::Blocking { .. } => blocking_impl(original, engine),
-        DiagnosticReport::CurrentRequestWork { .. } => current_work(original, position, engine.owner()),
+        DiagnosticReport::CurrentRequestWork { .. } => {
+            current_work(original, position, engine.owner(), engine.roster())
+        }
         DiagnosticReport::OriginalObservation { .. } => {
             if let DiagnosticSignal::OriginalObservation {
                 condition: DiagnosticOriginalCondition::Provider { incident },
@@ -204,7 +206,7 @@ fn from_report(
             .observation
             .engine_scope()
             .ok_or_else(|| locate_error!(invalid()))?
-            .retained_focused_explanation(report, original, position, engine.owner()),
+            .retained_focused_explanation(report, original, position, engine.owner(), engine.roster()),
     }
 }
 pub fn native_rows(original: &dyn OriginalProjection<NativeProjection>) -> Result<CapturedOperationalRead> {
@@ -219,13 +221,19 @@ pub fn current_work(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     owner: ResolvedEngine,
+    roster: &Roster,
 ) -> Result<Explanation> {
     let read = native_rows(original)?;
     let TelemetryRecord::Operational(point) = &original.records()[position].row().record else {
         return Err(locate_error!(invalid()));
     };
-    let LocalSnapshotReport::CurrentRequestWork(report) =
-        crate::retained_synthesis::operational_reports::explain(Kind::CurrentRequestWork, &read, owner)?
+    let LocalSnapshotReport::CurrentRequestWork(report) = crate::retained_synthesis::operational_reports::explain_in(
+        Kind::CurrentRequestWork,
+        &read,
+        owner,
+        roster,
+        &Default::default(),
+    )?
     else {
         return Err(locate_error!(invalid()));
     };
@@ -476,7 +484,7 @@ fn original_observation_impl(
     }
     let Some(header) = original.source().observation.snapshot() else { return Ok(Explanation::default()) };
     match header.dataset {
-        SnapshotDataset::Mssql(dataset) => dataset.explain_retained_observation(original, position, engine.owner()),
+        SnapshotDataset::Mssql(dataset) => dataset.explain_retained_observation(original, position, engine),
         SnapshotDataset::Cleanup => match original
             .records()
             .get(position)

@@ -428,6 +428,26 @@ fn waits_file_json_keeps_both_sessions_and_existing_native_source_gaps_without_f
 }
 
 #[test]
+fn saved_waits_file_keeps_measured_waits_and_unavailable_jobs() {
+    let h = home("waits-unavailable-jobs");
+    let report = culprit_core::evidence::test_support::saved_waits_with_unavailable_jobs();
+    let path = h.0.join("saved-waits.report.json");
+    std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+
+    let output = execute(&h, &["--format", "json", "waits", "--file", path.to_str().unwrap()], None);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let wait = &reply["waits"]["categories"][0];
+    assert_eq!(wait["top_wait"], "data file reads and writes");
+    assert!(wait["wait_ms"].as_f64().unwrap() > 0.0);
+    let jobs = &reply["job_section"];
+    assert_eq!(jobs["header"]["status"], "unavailable");
+    assert_eq!(jobs["header"]["unavailable_reasons"][0]["message"]["text"], culprit_core::t!("view.jobs.invalid"));
+    assert!(jobs["header"]["observed_rows"].is_null());
+    assert_eq!(jobs["rows"], serde_json::json!([]));
+}
+
+#[test]
 fn raw_add_refuses_a_ca_the_native_mode_ignores() {
     let h = home("tls-ca-applicability");
     for url in [

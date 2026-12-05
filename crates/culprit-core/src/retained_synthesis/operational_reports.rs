@@ -8,40 +8,13 @@ use crate::{
     ResolvedEngine, locate_error, telemetry::*,
 };
 use culprit_core::analysis::compilation::CompilationEvidence;
-use culprit_model::{Engine, Result, Roster, error_detail::DeliveryProblem};
-
-pub fn explain(
-    kind: LocalCaptureAnalysisKind,
-    read: &CapturedOperationalRead,
-    owner: ResolvedEngine,
-) -> Result<LocalSnapshotReport> {
-    explain_registered(kind, read, owner, None, &NativeMeaning::default())
-}
+use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 
 pub fn explain_in(
     kind: LocalCaptureAnalysisKind,
     read: &CapturedOperationalRead,
     owner: ResolvedEngine,
     roster: &Roster,
-) -> Result<LocalSnapshotReport> {
-    explain_with_meaning(kind, read, owner, roster, &NativeMeaning::default())
-}
-
-pub fn explain_with_meaning(
-    kind: LocalCaptureAnalysisKind,
-    read: &CapturedOperationalRead,
-    owner: Engine,
-    roster: &Roster,
-    meaning: &NativeMeaning,
-) -> Result<LocalSnapshotReport> {
-    explain_registered(kind, read, owner, Some(roster), meaning)
-}
-
-fn explain_registered(
-    kind: LocalCaptureAnalysisKind,
-    read: &CapturedOperationalRead,
-    owner: Engine,
-    roster: Option<&Roster>,
     meaning: &NativeMeaning,
 ) -> Result<LocalSnapshotReport> {
     if !read.is_valid() {
@@ -55,6 +28,12 @@ fn explain_registered(
     let context = read.context()?;
     let access = EngineAccess::admitted(owner);
     access.require_owner(source.target.engine())?;
+    let claims = culprit_model::roster::collect_claims(read).map_err(|_| locate_error!(invalid()))?;
+    let admitted = roster.require(&owner.id())?;
+    if !std::ptr::eq(owner.spec(), admitted.spec()) {
+        return Err(locate_error!(invalid()));
+    }
+    culprit_model::roster::admit_claims(claims, |id| roster.resolve(id).map(|_| ()))?;
     if let Some(projection) = meaning.for_original(source)? {
         let expected = owner.id();
         OwnerVisitor::walk(read, &mut |id| *id == expected).map_err(|_| locate_error!(invalid()))?;
@@ -74,7 +53,6 @@ fn explain_registered(
             )?)))
         }
         LocalCaptureAnalysisKind::Jobs => {
-            let roster = roster.ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
             let native =
                 crate::facts::EngineFact::jobs_from_source(source, read.observations.clone(), read.read_complete)?;
             Ok(LocalSnapshotReport::Jobs(Box::new(culprit_core::analysis::jobs::explain(&native, access, roster)?)))

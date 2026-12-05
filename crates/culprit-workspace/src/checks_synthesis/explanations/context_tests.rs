@@ -374,12 +374,10 @@ async fn request_memory_candidates_preserve_native_session_context_without_bypas
         let original = captured.verified_original().unwrap();
         let position = original.records().iter().position(|row| matches!(&row.row().record,
             TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(grant))), .. }) if grant.state==ExecutionGrantState::Waiting)).unwrap();
-        let explanation = request_memory(
-            &original,
-            position,
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
-        )
-        .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let explanation =
+            request_memory(&original, position, roster.require(&culprit_core::engine_ids::MSSQL).unwrap(), &roster)
+                .unwrap();
         assert_eq!(explanation.candidates.len(), expected, "{case:?}");
         for query in &explanation.candidates {
             assert_native_caller(query);
@@ -481,22 +479,21 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
     let captured = retained(source, records, 910_001).await;
     let original = captured.verified_original().unwrap();
     let read = native_rows(&original).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&original.source().target.engine()).unwrap();
     let LocalSnapshotReport::CurrentRequestWork(report) =
-        culprit_core::retained_synthesis::operational_reports::explain(
+        culprit_core::retained_synthesis::operational_reports::explain_in(
             Kind::CurrentRequestWork,
             &read,
-            culprit_portable_roster::builtin_roster().require(&original.source().target.engine()).unwrap(),
+            owner,
+            &roster,
+            &Default::default(),
         )
         .unwrap()
     else {
         panic!()
     };
-    let explanation = current_work(
-        &original,
-        0,
-        culprit_portable_roster::builtin_roster().require(&original.source().target.engine()).unwrap(),
-    )
-    .unwrap();
+    let explanation = current_work(&original, 0, owner, &roster).unwrap();
     assert!(!report.limitations.is_empty());
     assert_eq!(explanation.limitations, report.limitations);
     assert!(explanation.candidates.is_empty());
@@ -520,12 +517,9 @@ async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() 
     row.key = point.key().unwrap();
     let captured = retained(source, records, 910_002).await;
     let original = captured.verified_original().unwrap();
-    let explanation = current_work(
-        &original,
-        0,
-        culprit_portable_roster::builtin_roster().require(&original.source().target.engine()).unwrap(),
-    )
-    .unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&original.source().target.engine()).unwrap();
+    let explanation = current_work(&original, 0, owner, &roster).unwrap();
     let measured =
         t!("view.current_request_work.stage.disk_temp_timed", elapsed = culprit_core::format::duration(250.0));
     assert!(explanation.mechanism.unwrap().contains(&measured));
