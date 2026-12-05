@@ -1,11 +1,10 @@
 //! Point observations retain native facts and per-source coverage, independently of displayed wording.
 use super::*;
 mod mssql;
-mod mysql;
 mod postgres;
 use crate::{FileKind, FileScope, SourceState};
+pub use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 pub use mssql::MssqlDataset;
-pub use mysql::MysqlDataset;
 pub use postgres::PostgresDataset;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

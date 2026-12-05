@@ -12,7 +12,7 @@ pub fn append(
         return Err(locate_error!(invalid()));
     }
     if !original.is_read_complete() {
-        super::note_missing(explanation);
+        explanation.limitations.push(culprit_mysql_knowledge::incident_history::missing_metadata_lock_context());
         return Ok(());
     }
     let rows = original

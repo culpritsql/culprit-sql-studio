@@ -289,8 +289,9 @@ impl ProviderIncident {
         }
         let incident = match (family, &row.body) {
             (ProviderIncidentSource::MariaThreadPool, crate::ObservationBody::CounterSet(_)) => {
-                let point = MariadbThreadGroup::from_observation(header, row)?;
-                if !point.stalled || point.queued == 0 {
+                let snapshot = header.observation.snapshot()?;
+                let point = culprit_mysql_knowledge::thread_pool::read_group(snapshot.records, &snapshot.sources, row)?;
+                if !point.stalled_with_waiters() {
                     return None;
                 }
                 Self::ThreadPoolGroupStalled { group: point.group }

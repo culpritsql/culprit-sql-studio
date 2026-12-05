@@ -1,5 +1,5 @@
 //! A closed answer preserves one source family's interpretation without a generic payload or second lifecycle.
-use super::{postgres::PostgresQuestionReceipts, *};
+use super::{mysql::MysqlQuestionReceipts, postgres::PostgresQuestionReceipts, *};
 
 macro_rules! native_answers {
     ($name:ident, $question:ident, $( $variant:ident($body:ty) => $identity:ident ),+ $(,)?) => {
@@ -63,7 +63,7 @@ impl SourceReadAnswer {
             Self::ReadableSecondaryRecovery(value) => value.is_valid(),
             Self::Mssql(answer) => answer.is_valid(),
             Self::Postgres(answer) => answer.is_valid(),
-            Self::Mysql(answer) => answer.is_valid(),
+            Self::Mysql(answer) => answer.metadata_lock().is_valid(),
         }
     }
     pub fn question(&self) -> SourceReadQuestion {
@@ -79,7 +79,7 @@ impl SourceReadAnswer {
             Self::ReadableSecondaryRecovery(value) => &value.basis,
             Self::Mssql(answer) => answer.basis(),
             Self::Postgres(answer) => answer.basis(),
-            Self::Mysql(answer) => answer.basis(),
+            Self::Mysql(answer) => &answer.metadata_lock().basis,
         }
     }
     pub fn result(&self) -> &DiagnosticCaptureRef {
@@ -87,7 +87,7 @@ impl SourceReadAnswer {
             Self::ReadableSecondaryRecovery(value) => &value.result,
             Self::Mssql(answer) => answer.result(),
             Self::Postgres(answer) => answer.result(),
-            Self::Mysql(answer) => answer.result(),
+            Self::Mysql(answer) => &answer.metadata_lock().result,
         }
     }
     pub fn references(&self) -> std::vec::IntoIter<&DiagnosticEvidenceRef> {
@@ -95,7 +95,7 @@ impl SourceReadAnswer {
             Self::ReadableSecondaryRecovery(value) => value.references().collect::<Vec<_>>().into_iter(),
             Self::Mssql(answer) => answer.references(),
             Self::Postgres(answer) => answer.references(),
-            Self::Mysql(answer) => answer.references(),
+            Self::Mysql(answer) => answer.metadata_lock().references().collect::<Vec<_>>().into_iter(),
         }
     }
     pub fn matches_focus(&self, focus: &SourceReadFocus) -> bool {
@@ -106,7 +106,18 @@ impl SourceReadAnswer {
                 Self::ReadableSecondaryRecovery(_) => true,
                 Self::Mssql(answer) => answer.matches_participant(focus),
                 Self::Postgres(answer) => answer.matches_participant(focus),
-                Self::Mysql(answer) => answer.matches_participant(focus),
+                Self::Mysql(answer) => {
+                    let SourceReadPrerequisite::Mysql(proof) = &focus.prerequisite else { return false };
+                    let request = proof.request();
+                    request.is_metadata_lock_focus()
+                        && answer.metadata_lock().matches_basis(
+                            &request.parent,
+                            &request.target,
+                            &request.partition,
+                            request.database_writable,
+                            &request.original_observed_at,
+                        )
+                }
             }
     }
 }

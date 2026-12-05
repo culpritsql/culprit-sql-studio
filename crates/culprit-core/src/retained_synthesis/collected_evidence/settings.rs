@@ -2,7 +2,7 @@
 use super::*;
 use crate::evidence::NativeProjection;
 use crate::{Report, locate_error, telemetry::*};
-use culprit_postgres::settings::cohort::RecordedConfigurationCoverage;
+use culprit_postgres_knowledge::settings::cohort::RecordedConfigurationCoverage;
 use std::collections::BTreeSet;
 
 pub struct RetainedSettingsAnalysis {

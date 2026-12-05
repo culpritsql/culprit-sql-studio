@@ -10,6 +10,7 @@ mod bindings;
 pub mod activity;
 pub mod admission_history;
 pub mod auto_increment;
+pub mod capture_dataset;
 pub mod catalog;
 pub mod checks;
 pub mod connection_limit_words;
@@ -29,6 +30,8 @@ pub mod replication;
 pub mod request_work;
 pub mod session_context;
 pub mod session_memory;
+pub mod source_question;
+pub mod thread_pool;
 pub mod workload;
 
 fn invalid() -> culprit_model::Error {

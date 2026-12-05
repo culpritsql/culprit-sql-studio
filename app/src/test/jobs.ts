@@ -2,10 +2,10 @@ import type { JobEntry } from "../gen/JobEntry";
 import type { JobExecutionProjection } from "../gen/JobExecutionProjection";
 import type { JobsReport } from "../gen/JobsReport";
 import type { MssqlAgentJobsSnapshot } from "../gen/MssqlAgentJobsSnapshot";
-import type { MysqlEventsSnapshot } from "../gen/MysqlEventsSnapshot";
 import type { Observation } from "../gen/Observation";
 import type { TimescaleJobsSnapshot } from "../gen/TimescaleJobsSnapshot";
 import { fromNativeJobsFact, type JobsViewEvidence } from "../views/engine-registry";
+import type { MysqlEvents } from "../views/mysql";
 import { partial } from "./fixtures";
 
 export const JOBS_SOURCE = "timescale-jobs";
@@ -157,7 +157,7 @@ export function mysqlEventEvidence(): JobsViewEvidence {
       },
     },
   });
-  const snapshot: MysqlEventsSnapshot = {
+  const snapshot: MysqlEvents["snapshot"] = {
     context,
     metadata: { scheduler_setting: "off", scheduler_observed_at: context.observed_from, database_event_visibility: true, layout: "available", session_time_zone: "+00:00", database_writable: true },
     sources: [{ source: "mysql-scheduled-events", records: 1, state: "collected", complete_scope: true, error_code: null, stopped: null }],

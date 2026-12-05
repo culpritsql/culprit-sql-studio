@@ -9,7 +9,7 @@ use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationRea
 use culprit_core::{ErrorCode, Result, telemetry::*};
 use std::{collections::BTreeMap, sync::Arc};
 
-const MAX_GROUPS: u32 = 128;
+use culprit_mysql_knowledge::thread_pool::{CONFIGURATION_QUERY, MAX_GROUPS, groups_query};
 
 pub(super) fn supported(platform: &instance::Platform) -> bool {
     platform.flavor == Flavor::Mariadb && local_context::has_mariadb_uid(&platform.version)
@@ -56,9 +56,7 @@ impl Pool {
                 culprit_core::message!("collection.unsupported"),
             ));
         }
-        let row = native::one(io, "SELECT @@global.server_uid AS server_uid, @@global.thread_handling AS handling,
-            (SELECT VARIABLE_VALUE FROM information_schema.GLOBAL_VARIABLES WHERE VARIABLE_NAME='THREAD_POOL_SIZE') AS groups_configured,
-            EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA='information_schema' AND TABLE_NAME='THREAD_POOL_GROUPS') AS groups_visible", vec![]).await?;
+        let row = native::one(io, CONFIGURATION_QUERY, vec![]).await?;
         let handling = native::text(&row, "handling")?;
         let groups = row
             .native_text("groups_configured")?
@@ -87,12 +85,7 @@ impl Pool {
                 StateSourceCoverage::unavailable(source, ErrorCode::Unsupported, Some(CollectionStop::RowLimit)),
             ));
         }
-        // The queue-detail table enumerates clients under a group mutex. This summary reads per-group gauges.
-        let sql = format!(
-            "SELECT GROUP_ID, ACTIVE_THREADS, STANDBY_THREADS, QUEUE_LENGTH, IS_STALLED
-            FROM information_schema.THREAD_POOL_GROUPS WHERE GROUP_ID < @@global.thread_pool_size LIMIT {MAX_GROUPS}"
-        );
-        let rows = match io.read(&sql, vec![], count as usize).await {
+        let rows = match io.read(&groups_query(), vec![], count as usize).await {
             Err(error) if local_context::unavailable(&error) => {
                 return Ok((vec![], StateSourceCoverage::unavailable(source, error.code, None)));
             }
@@ -100,16 +93,8 @@ impl Pool {
         };
         let mut records = BTreeMap::new();
         for row in rows {
-            let group = native::integer(&row, "group_id")?.try_into().map_err(|_| native::invalid())?;
-            let point = MariadbThreadGroup {
-                group,
-                group_count: count,
-                active: native::integer(&row, "active_threads")?,
-                standby: native::integer(&row, "standby_threads")?,
-                queued: native::integer(&row, "queue_length")?,
-                stalled: native::flag(&row, "is_stalled")?,
-            };
-            if records.insert(group, point.into_record()?).is_some() {
+            let point = MariadbThreadGroup::from_native(&row, count)?;
+            if records.insert(point.group, bind_mariadb_thread_group(point)?).is_some() {
                 return Err(native::invalid());
             }
         }
