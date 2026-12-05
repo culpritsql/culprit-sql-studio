@@ -5,6 +5,7 @@ use crate::native::{
     metadata,
 };
 use culprit_core::{Error, Setting};
+use culprit_postgres_knowledge::settings::SCAN;
 
 pub(crate) struct CollectedSettings {
     pub read: PostgresSettingsRead,
@@ -61,12 +62,14 @@ pub(crate) async fn scan<R: QueryRead>(reader: &mut R, host: &str, port: u16) ->
         Some(owner) => owner.read_context()?,
         None => local_context::unknown(&before_metadata, &before_metadata.at)?,
     };
-    let observations = held
-        .query_array_rows(&query(SETTINGS, 1_000), parameter(SETTINGS.iter().copied()), 1_000)
-        .await?
-        .iter()
-        .map(decode)
-        .collect::<Result<Vec<_>>>()?;
+    let current = &mut held;
+    let rows = SCAN
+        .acquire(1_000, move |sql, names, limit| async move {
+            current.query_array_rows(&sql, parameter(names), limit).await
+        })
+        .await?;
+    let observations =
+        rows.into_iter().map(|row| SettingObservation::from_family_setting(row, None)).collect::<Result<Vec<_>>>()?;
     let after_metadata = match metadata::activity(&mut held, host, port).await {
         Ok(metadata) => metadata,
         Err(error) => {

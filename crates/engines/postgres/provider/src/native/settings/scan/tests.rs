@@ -27,7 +27,7 @@ impl QueryRead for Read {
         limit: usize,
     ) -> Result<Vec<Row>> {
         let culprit_pgwire_host::ArrayParameter::Text(names) = values else { panic!("expected bound setting names") };
-        assert!(names.iter().map(String::as_str).eq(SETTINGS.iter().copied()));
+        assert!(names.iter().map(String::as_str).eq(SCAN.names()));
         assert!(sql.contains("name=ANY($1::text[])"));
         self.query(sql, limit).await
     }
@@ -108,7 +108,7 @@ async fn scan_pays_four_paired_context_statements_and_preserves_primary_or_recov
             6,
             "four context statements plus original Settings and independent database age"
         );
-        assert_eq!(reader.original.calls[2], query(SETTINGS, 1_000));
+        assert_eq!(reader.original.calls[2], SCAN.sql(1_000));
         assert_eq!(collected.values.len(), 2);
         assert_eq!(collected.read.observations[0].value_in_use.as_deref(), Some("off"));
         let PostgresSettingsAcquisition::Completed { context } = &collected.read.acquisition else { panic!() };
