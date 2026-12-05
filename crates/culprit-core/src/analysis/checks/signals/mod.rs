@@ -8,7 +8,7 @@ pub(crate) use std::collections::BTreeMap;
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::{
     Check, ConstraintIssue, ConstraintKind, EngineAccess, FileIo, FileKind, Finding, IndexStat, QueryStat, Replica,
-    ReplicaCondition, ReplicaRole, SnapshotDraft as Snapshot, TableStat, signals::plan_row_bytes,
+    ReplicaCondition, ReplicaRole, SnapshotDraft as Snapshot, TableStat,
 };
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
 pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format, key, t};
@@ -63,7 +63,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Legacy(&JitOverheadCheck),
         Legacy(&LogVolumeCheck),
         Legacy(&LockTimeCheck),
-        Legacy(&BigResultCheck),
+        Kit(&BigResultCheck),
         Legacy(&HotRowsCheck),
         Legacy(&LockEscalationsCheck),
         Legacy(&LastPageInsertCheck),
@@ -180,24 +180,6 @@ pub(crate) fn returns_rows(q: &QueryStat) -> bool {
         }
     }
     true
-}
-
-/// Identify reads that copy out a whole table, including infrequent unfiltered exports.
-fn workload_export<P, C, V, W, T>(
-    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
-) -> bool {
-    let lower = q.text.to_ascii_lowercase();
-    if lower.contains("sql_no_cache") {
-        return true;
-    }
-    let unfiltered = !lower.contains(" where ") && !lower.contains(" limit ") && !lower.contains(" top ");
-    // A few a day at the pace it ran: a burst's own total, never spread over the window.
-    let few_a_day = workload
-        .filter(|w| w.measurement_hours().is_some_and(|hours| hours >= crate::PER_DAY_MIN_HOURS))
-        .and_then(|w| w.rate_per_day_of(q, q.executions))
-        .is_some_and(|d| d <= 4.0);
-    unfiltered && few_a_day
 }
 
 pub(crate) fn is_write(q: &QueryStat) -> bool {

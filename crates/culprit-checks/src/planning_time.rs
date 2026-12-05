@@ -3,11 +3,10 @@
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Tense, Verdict,
-    Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped},
     statement_handle::Handle,
-    workload_finding::{share_words, statement_evidence, workload_at_least, workload_ran_phrase},
+    workload_finding::{number, share_words, statement_evidence, workload_at_least, workload_ran_phrase},
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, Subject, SubjectKind,
@@ -15,8 +14,7 @@ use culprit_model::finding::{
 use culprit_model::resources::CompilationMemory;
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
-    CheckId, Engine, EngineOwners, EngineRefusal, Fix, MetricKey, PlanningStep, Result, ServerInfo, Severity, Unit,
-    format, key, t,
+    CheckId, Engine, EngineOwners, EngineRefusal, Fix, PlanningStep, Result, ServerInfo, Severity, Unit, format, key, t,
 };
 
 #[derive(Clone, Copy, EngineOwners)]
@@ -90,13 +88,6 @@ impl Diagnosis for PlanningTimeDiagnosis {
 }
 
 culprit_check_kit::diagnose!(PlanningTimeDiagnosis);
-
-fn number(key: &str, value: f64, unit: Unit) -> MetricEvidence {
-    MetricEvidence {
-        key: Some(MetricKey::parse(key).expect("declared check metric")),
-        value: MetricValue::Number { value, unit },
-    }
-}
 
 /// A statement that spends a quarter or more of its time, and five seconds or more in all, being planned.
 pub struct PlanningTime<'s> {

@@ -440,18 +440,30 @@ fn big_results_with_bytes_from_the_plan_width() {
     q.executions = 200.0;
     q.rows = Some(200.0 * 80_000.0);
     q.costs = Some(QueryCosts { row_bytes: Some(150.0), ..Default::default() });
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &BigResultCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&BigResultCheck, &s);
     assert_eq!(f[0].title, "A read from orders returns 80K rows (≈ 11.4 MB) per run");
+}
+
+#[test]
+fn result_volume_requires_observed_positive_rows_returned_to_the_client() {
+    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    for (sql, rows, expected) in [
+        ("SELECT id FROM orders WHERE id > $1", None, false),
+        ("SELECT id FROM orders WHERE id > $1", Some(0.0), false),
+        ("SELECT id INTO archived_orders FROM orders", Some(2_000_000.0), false),
+        ("SELECT id FROM orders WHERE id > $1", Some(2_000_000.0), true),
+    ] {
+        let query = first_query(&mut snapshot);
+        query.text = sql.into();
+        query.executions = 100.0;
+        query.rows = rows;
+        let findings = crate::analysis::checks::test_kit_run(&BigResultCheck, &snapshot);
+        assert_eq!(!findings.is_empty(), expected, "{sql} {rows:?}");
+        if let Some(finding) = findings.first() {
+            assert_eq!(finding.facts.cause, Some(crate::FindingCause::ResultVolume));
+            assert!(finding.fix.as_ref().unwrap().sql.is_none());
+        }
+    }
 }
 
 fn with_pressure(engine: crate::EngineId, f: impl FnOnce(&mut Pressure)) -> Snapshot {

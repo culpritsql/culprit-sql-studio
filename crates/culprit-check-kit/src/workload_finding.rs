@@ -94,3 +94,29 @@ pub fn statement_evidence<P, C, V, W, T>(
         ..Default::default()
     }
 }
+
+/// Identify reads that copy out a whole table, including infrequent unfiltered exports.
+pub fn workload_export<P, C, V, W, T>(
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+) -> bool {
+    let lower = q.text.to_ascii_lowercase();
+    if lower.contains("sql_no_cache") {
+        return true;
+    }
+    let unfiltered = !lower.contains(" where ") && !lower.contains(" limit ") && !lower.contains(" top ");
+    // A few a day at the pace it ran: a burst's own total, never spread over the window.
+    let few_a_day = workload
+        .filter(|w| w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS))
+        .and_then(|w| w.rate_per_day_of(q, q.executions))
+        .is_some_and(|d| d <= 4.0);
+    unfiltered && few_a_day
+}
+
+/// A numeric workload measurement whose label is supplied by its diagnosis.
+pub fn number(key: &str, value: f64, unit: culprit_model::Unit) -> crate::MetricEvidence {
+    crate::MetricEvidence {
+        key: Some(culprit_model::MetricKey::parse(key).expect("declared check metric")),
+        value: crate::MetricValue::Number { value, unit },
+    }
+}
