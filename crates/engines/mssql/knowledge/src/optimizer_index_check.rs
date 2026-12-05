@@ -578,8 +578,10 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Op
     let key_text = format::list(&keys);
     let lookups = c.seeks + c.scans;
     let tense = if r.history { "past" } else { "present" };
-    let mut f = Words::default();
-    f.title = t!("check.missing_index.title", table = &c.table, keys = &key_text, tense = tense);
+    let mut f = Words {
+        title: t!("check.missing_index.title", table = &c.table, keys = &key_text, tense = tense),
+        ..Words::default()
+    };
     let mut summary = vec![
         t!(
             "check.missing_index.summary.asked",

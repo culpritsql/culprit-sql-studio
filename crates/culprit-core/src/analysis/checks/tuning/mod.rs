@@ -1,10 +1,7 @@
 //! What the engine already knows: SQL Server's own tuning recommendations, forced plans that stopped applying, and
 //! statements the application sends with literals baked in (so each is compiled and tracked on its own).
 
-pub(crate) use crate::analysis::support::*;
-pub(crate) use crate::{QueryStat, SnapshotDraft as Snapshot};
-pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
-pub(crate) use culprit_model::{Fix, Severity, Unit, format};
+use crate::SnapshotDraft as Snapshot;
 
 pub use crate::analysis::views::tuning::explain;
 pub(crate) mod query_family;
@@ -17,7 +14,7 @@ pub use query_family::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] =
-    &[super::BuiltinCheck::Kit(&TuningAdviceCheck), super::BuiltinCheck::Legacy(&QueryFamilyCheck)];
+    &[super::BuiltinCheck::Kit(&TuningAdviceCheck), super::BuiltinCheck::Kit(&QueryFamilyCheck)];
 
 /// Whether SQL Server's automatic plan correction (FORCE_LAST_GOOD_PLAN) runs for this database, as it reports it
 /// (`actual_state`): `None` where the scan didn't read it.

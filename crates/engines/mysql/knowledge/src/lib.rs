@@ -7,6 +7,7 @@ use culprit_protocol::CollectionStop;
 pub mod activity;
 pub mod catalog;
 pub mod checks;
+pub mod connection_limit_words;
 pub mod galera;
 pub mod jobs;
 pub mod native_failures;

@@ -1,0 +1,164 @@
+//! Recognize requested checkpoints without attributing them to WAL volume.
+
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Diagnosis, GradedSignal, MetricEvidence, MetricValue, Scan, Verdict, Wording,
+    Words, evidence::Requirement,
+};
+use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
+use culprit_model::{CheckId, Fix, MetricKey, Severity, Unit, format, resources::signal_id, t};
+
+const WAL_SIZE: &str = "max_wal_size";
+
+/// The server's checkpoints, many of them requested rather than timed, and the WAL room a confirmed cause would need.
+pub struct RequestedCheckpoints<'s> {
+    /// Requested checkpoints, as a percentage of all of them.
+    requested: f64,
+    /// Checkpoints since the counters were reset.
+    total: f64,
+    /// max_wal_size as the server reports it.
+    current: Option<&'s str>,
+    /// More room than it has now: 8GB, or twice the current size when that's already at least 8GB.
+    proposed: String,
+}
+
+fn checkpoint_case<'a>(
+    server: &culprit_model::ServerInfo,
+    requested: Option<f64>,
+    total: Option<f64>,
+    current: Option<&'a str>,
+) -> Option<RequestedCheckpoints<'a>> {
+    let (requested, total) = requested.zip(total)?;
+    if requested < 30.0 || total < 10.0 || server.platform().is_some_and(|p| p.applies_wal_in_storage()) {
+        return None;
+    }
+    let proposed_mb = current.and_then(size_in_mb).map_or(8192.0, |mb| (mb * 2.0).max(8192.0));
+    let proposed = if proposed_mb >= 1024.0 && proposed_mb % 1024.0 == 0.0 {
+        format!("{:.0}GB", proposed_mb / 1024.0)
+    } else {
+        format!("{proposed_mb:.0}MB")
+    };
+    Some(RequestedCheckpoints { requested, total, current, proposed })
+}
+
+const VERDICT: Verdict = Verdict {
+    category: Category::Configuration,
+    severity: Severity::Low,
+    confidence: Confidence::Medium,
+    actionability: culprit_model::finding::Actionability::OptionalImprovement,
+};
+
+fn evidence(case: RequestedCheckpoints<'_>) -> Decision<RequestedCheckpoints<'_>> {
+    let mut decision = Decision {
+        case,
+        subject_key: WAL_SIZE.into(),
+        subject: Subject { kind: SubjectKind::Setting, name: WAL_SIZE.into() },
+        evidence: Default::default(),
+        facts: Default::default(),
+        rate_basis: Default::default(),
+        tense: culprit_check_kit::Tense::Current,
+    };
+    let c = &decision.case;
+    decision.evidence.impact.score =
+        culprit_check_kit::ScoreBasis::Explicit(culprit_check_kit::severity_score(Severity::Low) + c.requested / 10.0);
+    decision.evidence.metrics = vec![
+        numeric("check.checkpoint_pressure.metric.requested", c.requested / 100.0, Unit::Ratio),
+        numeric("check.checkpoint_pressure.metric.checkpoints", c.total, Unit::Count),
+    ];
+    decision
+}
+
+fn words(c: &RequestedCheckpoints<'_>, how: String) -> Words {
+    let percent = format!("{:.0}", c.requested);
+    Words {
+        title: t!("check.checkpoint_pressure.title", percent = &percent),
+        summary: [
+            t!(
+                "check.checkpoint_pressure.summary.requested",
+                requested = format::count(c.total * c.requested / 100.0),
+                total = format::count(c.total)
+            ),
+            match c.current {
+                Some(size) => t!("check.checkpoint_pressure.summary.causes_at", size = size),
+                None => t!("check.checkpoint_pressure.summary.causes"),
+            },
+            t!("check.checkpoint_pressure.summary.not_proof"),
+        ]
+        .join(" "),
+        impact_label: t!("check.checkpoint_pressure.impact", percent = &percent),
+        metric_labels: vec![
+            t!("check.checkpoint_pressure.metric.requested"),
+            t!("check.checkpoint_pressure.metric.checkpoints"),
+        ],
+        fix: Some(Fix {
+            summary: t!("check.checkpoint_pressure.fix", how = how),
+            sql: None,
+            cost: Some(t!("check.checkpoint_pressure.fix_cost")),
+        }),
+        verify: vec![t!("check.checkpoint_pressure.verify")],
+        ..Words::default()
+    }
+}
+
+pub struct CheckpointPressureDiagnosis(CheckDecl);
+
+impl CheckpointPressureDiagnosis {
+    pub fn new(id: CheckId) -> Self {
+        let mut declaration = CheckDecl::new(id, Category::Configuration);
+        declaration.applicability = Applicability::Engines(&[culprit_postgres_portable::ID]);
+        declaration.requires = &[Requirement::Source("checkpoints")];
+        declaration.graded_signal =
+            Some(GradedSignal { key: MetricKey::parse(signal_id::CHECKPOINTS_REQUESTED).expect("signal key") });
+        Self(declaration)
+    }
+}
+
+fn numeric(key: &str, value: f64, unit: Unit) -> MetricEvidence {
+    MetricEvidence { key: Some(MetricKey::parse(key).expect("metric key")), value: MetricValue::Number { value, unit } }
+}
+
+impl Diagnosis for CheckpointPressureDiagnosis {
+    type Case<'s> = RequestedCheckpoints<'s>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &self.0
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Self::Case<'s>>>> {
+        let fields = scan.base().fields();
+        let signal = |key| fields.pressure.as_ref()?.signal(key).map(|signal| signal.value);
+        Ok(checkpoint_case(
+            scan.server(),
+            signal(signal_id::CHECKPOINTS_REQUESTED),
+            signal(signal_id::CHECKPOINTS),
+            fields.settings.iter().find(|setting| setting.name == WAL_SIZE).map(|setting| setting.value.as_str()),
+        )
+        .map(evidence)
+        .into_iter()
+        .collect())
+    }
+
+    fn verdict(&self, _case: &Self::Case<'_>) -> Verdict {
+        VERDICT
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case, wording.setting_change(WAL_SIZE, &case.proposed).how)
+    }
+}
+
+culprit_check_kit::diagnose!(CheckpointPressureDiagnosis);
+
+/// A PostgreSQL size setting ("1GB", "512MB", "64kB", or a bare number of MB as `max_wal_size` reports it) in MB.
+fn size_in_mb(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let digits = text.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(text.len());
+    let number: f64 = text[..digits].parse().ok()?;
+    let factor = match text[digits..].trim().to_ascii_lowercase().as_str() {
+        "" | "mb" => 1.0,
+        "kb" => 1.0 / 1024.0,
+        "gb" => 1024.0,
+        "tb" => 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some(number * factor)
+}

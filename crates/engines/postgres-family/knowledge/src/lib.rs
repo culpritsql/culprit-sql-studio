@@ -2,12 +2,14 @@
 
 mod read_sql;
 pub use read_sql::{activity, catalog, settings};
+pub mod connection_limit_words;
 pub mod foreign_key_words;
 pub mod hypopg;
 pub mod invalid_index;
 pub mod maintenance_command;
 pub mod replica_view;
 pub mod session;
+pub mod statement_family;
 pub mod statements;
 
 use culprit_model::{DatabaseIdentity, Source};

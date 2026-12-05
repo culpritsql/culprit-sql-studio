@@ -203,8 +203,10 @@ pub(super) fn create_index_words<'a>(
     let CreateIndex { r, ix, filtering, large, heavy, picked, low, advice, .. } = c;
     let table_name = format!("{}.{}", ix.schema, ix.table);
     let columns = format::list(&ix.columns);
-    let mut f = Words::default();
-    f.title = t!("check.tuning_advice.create.title", table = &ix.table, columns = &columns);
+    let mut f = Words {
+        title: t!("check.tuning_advice.create.title", table = &ix.table, columns = &columns),
+        ..Words::default()
+    };
     let keys = if ix.columns.len() == 1 {
         columns.clone()
     } else {
@@ -313,7 +315,7 @@ pub(super) fn create_index_words<'a>(
                 "check.tuning_advice.create.fix.already_there",
                 index = &existing.name,
                 keys = leads(existing, ix),
-                large = format::list(&large)
+                large = format::list(large)
             )),
             sql: None,
             cost: None,
@@ -614,8 +616,10 @@ pub(super) fn drop_index_advice<'s>(
 
 pub(super) fn drop_index_words<'a>(d: &DropIndex<'a>, taken_at: &str, evidence: &dyn Measurements<'a>) -> Words {
     let DropIndex { r, ix, existing, disable_sql } = d;
-    let mut f = Words::default();
-    f.title = t!("check.tuning_advice.drop.title", index = &existing.name, table = &ix.table);
+    let mut f = Words {
+        title: t!("check.tuning_advice.drop.title", index = &existing.name, table = &ix.table),
+        ..Words::default()
+    };
     let reason = r.reason.as_deref().filter(|s| !s.is_empty());
     f.summary = t!(
         "check.tuning_advice.drop.summary",

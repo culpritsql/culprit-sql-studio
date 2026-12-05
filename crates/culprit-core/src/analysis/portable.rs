@@ -18,16 +18,17 @@ fn analyze_builtins(
         snapshot: evidence,
         plans: CheckEngines::Admitted(roster).plans(),
     };
+    let deadlocks = checks::deadlocks::bind();
     let portable: &[&dyn Check] = &[
         &parameter,
         &big_result,
         &checks::queries::RegressionDiagnosis { snapshot: evidence },
         &checks::queries::TempSpillDiagnosis { snapshot: evidence },
-        &checks::deadlocks::DeadlocksDiagnosis,
+        &deadlocks,
         &checks::signals::replica_lag::ReplicaLagDiagnosis,
         &checks::signals::untrusted_constraint::UntrustedConstraintDiagnosis,
         &checks::pressure::network_wait::NetworkWaitDiagnosis { snapshot: evidence },
-        &checks::postgres::checkpoint_pressure::CheckpointPressureDiagnosis,
+        &*checks::postgres::checkpoint_pressure::CHECKPOINT_DIAGNOSIS,
         &checks::mssql::actual::PortableLastActualPlans,
     ];
     let ordered =
@@ -156,7 +157,7 @@ fn analyze_with_native_signals(
         .as_ref()
         .and_then(|pressure| pressure.native.retention.clone())
         .map(|value| ScanEvidence::new(origin.clone(), value));
-    let threadpool = ScanEvidence::new(origin.clone(), pressure::worker_pressure::worker_queue(snapshot, access));
+    let workers = pressure::worker_pressure::bind(source)?;
     let native = crate::native_spec(engine).bind_scan_checks(snapshot)?;
     let retries = ScanEvidence::new(
         origin.clone(),
@@ -181,7 +182,7 @@ fn analyze_with_native_signals(
         &signals::connection_churn::ConnectionChurnDiagnosis { period: period.as_ref() },
         &signals::operational_errors::OperationalErrorsDiagnosis { counters: &counters },
         &pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() },
-        &pressure::worker_pressure::WorkerPressureDiagnosis { threadpool: Some(&threadpool) },
+        &workers,
         &yugabyte::internal_retries::InternalRetriesDiagnosis { evidence: &retries },
     ];
     let checks = signals
@@ -209,9 +210,9 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(over_indexed),
         Box::new(index_health::bind(source, scan.base())?),
         Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans, inputs.base())),
-        Box::new(checks::tuning::query_family::prepare_query_families(snapshot, access, plans, inputs.base())),
+        Box::new(checks::tuning::query_family::bind(source, inputs.base())),
     ];
-    result.extend(checks::posture::portable(snapshot, access, plans, inputs.base()));
+    result.extend(checks::posture::portable(snapshot, inputs.base()));
     result.extend(crate::native_spec(source.engine()).optimizer_checks(source, scan.base())?);
     use crate::engine_ids;
     let owner = source.engine().id();
