@@ -202,6 +202,10 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
                     let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
                     assert_eq!(json["context"]["collected_from"], analysis.context.collected_from);
                     assert_eq!(json["context"]["collected_until"], analysis.context.collected_until);
+                    let original = analysis.context.source.observation.snapshot().unwrap();
+                    assert_eq!(json["context"]["native_read_bounds"]["from"], original.observed_from);
+                    assert_eq!(json["context"]["native_read_bounds"]["until"], original.observed_until);
+                    assert!(json["context"]["native_history_window"].is_null());
                     assert_eq!(json["report"]["native_rows"], analysis.report.native_rows);
                     assert_eq!(
                         json["report"]["entries"][0]["waiting_tasks_count"],
