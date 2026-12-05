@@ -98,7 +98,7 @@ impl CatalogContext {
                         modifications: table.modifications_since_analyze,
                         auto_created: false,
                     });
-                    self.tables.push(table);
+                    self.tables.push(table.into());
                 }
                 self.set_canonical_source(source_id::TABLES, self.tables.is_empty(), !ok);
             }

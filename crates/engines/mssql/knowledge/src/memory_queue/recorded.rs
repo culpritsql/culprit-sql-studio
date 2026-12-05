@@ -51,8 +51,8 @@ pub(super) fn decide(point: &QueuePoint) -> Option<RecordedQueue> {
 }
 
 const MAX_AFFECTED_REQUESTS: usize = 3;
-const MAX_DISPLAYED_CONTEXTS: usize = 5;
-const MAX_STATEMENT_CHARACTERS: usize = 512;
+pub const MAX_DISPLAYED_CONTEXTS: usize = 5;
+pub const MAX_STATEMENT_CHARACTERS: usize = 512;
 const MIN_CONCURRENT_RESERVATIONS: usize = 2;
 
 pub(super) struct RecordedQueue {

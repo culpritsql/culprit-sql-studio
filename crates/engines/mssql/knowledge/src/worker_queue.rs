@@ -7,7 +7,8 @@ use culprit_model::{Severity, finding::Confidence};
 pub const QUALIFYING_WAIT_MS: f64 = 60_000.0;
 
 pub fn assess(waiting: f64, total: Option<f64>, hours: Option<f64>, database_history: bool) -> Option<WorkerQueue> {
-    let per_hour = total.zip(hours).map(|(total, hours)| total / hours);
+    let measured_hours = hours.filter(|hours| hours.is_finite() && *hours >= culprit_model::time::RATE_MIN_HOURS);
+    let per_hour = total.zip(measured_hours).map(|(total, hours)| total / hours);
     let history = database_history && per_hour.is_some_and(|rate| rate >= 10_000.0);
     if waiting <= 0.0 && !history {
         return None;

@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 use super::pressure_checks as kit;
 
 mod recorded;
-pub use recorded::{QueueParticipant, QueuePoint};
+pub use recorded::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS, QueueParticipant, QueuePoint};
 
 const MINUTE_MS: f64 = 60_000.0;
 
@@ -160,8 +160,7 @@ fn aggregate_queues(scan: &Scan<'_>, windowed: bool) -> Vec<AggregateQueue> {
     // Memory grants alone (RESOURCE_SEMAPHORE), from the wait totals since the server started. The Memory category
     // also holds allocation waits (CMEMTHREAD, MEMORY_ALLOCATION_EXT), which no grant change helps.
     let grant_ms = signal(signal_id::GRANT_WAIT_MS).unwrap_or(0.0);
-    let grants_per_hour =
-        uptime.filter(|hours| *hours >= culprit_model::time::RATE_MIN_HOURS).map(|h| grant_ms / h);
+    let grants_per_hour = uptime.filter(|hours| *hours >= culprit_model::time::RATE_MIN_HOURS).map(|h| grant_ms / h);
     let instance = !scan.server().on(Platform::AzureSqlDatabase);
     let grants = !instance && grants_per_hour.is_some_and(|g| g >= MINUTE_MS);
     let pending = signal(signal_id::MEMORY_GRANTS_PENDING).unwrap_or(0.0);

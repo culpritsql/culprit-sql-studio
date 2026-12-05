@@ -37,7 +37,10 @@ pub(super) fn from_operational_record(
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
                 crate::facts::MysqlFact::MysqlGroupReplication(point),
             )),
-        ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
+        ) if row.source == point.source()
+            && row.key == point.key().ok()?
+            && crate::telemetry::group_point_fits_source(point, header) =>
+        {
             let MysqlGroupReplicationPoint::Member(member) = point.as_ref() else { return None };
             match member.state.as_str() {
                 "ERROR" => Some(ProviderIncident::GroupMemberError { member: member.member_id.clone() }),
@@ -121,7 +124,7 @@ pub(super) fn observes_healthy_operational(
             )),
         ) => {
             row.source == point.source()
-                && point.fits_source(header)
+                && crate::telemetry::group_point_fits_source(point, header)
                 && matches!(point.as_ref(), MysqlGroupReplicationPoint::Member(member) if member.state == "ONLINE")
         }
         _ => false,

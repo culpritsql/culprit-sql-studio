@@ -191,7 +191,7 @@ impl NativeEngineSpec for Mssql {
         snapshot: &crate::SnapshotDraft,
         access: crate::EngineAccess,
     ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
-        use crate::analysis::pressure::{app_queries_in, counter_hours, signal};
+        use crate::analysis::pressure::{app_queries_in, signal};
         use culprit_mssql::worker_queue::{QUALIFYING_WAIT_MS, assess};
         let waiting = signal(snapshot, crate::signal_id::THREADPOOL_WAITING).unwrap_or(0.0);
         let total = signal(snapshot, crate::signal_id::THREADPOOL_WAIT_MS);
@@ -201,7 +201,7 @@ impl NativeEngineSpec for Mssql {
                     .observed_wait_ms(crate::telemetry::WaitClass::Workers)
                     .is_some_and(|wait_ms| wait_ms >= QUALIFYING_WAIT_MS)
             });
-        assess(waiting, total, counter_hours(snapshot), database_history)
+        assess(waiting, total, snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours), database_history)
     }
 
     fn stale_statistics(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_check_kit::statistics::StaleStatistics> {

@@ -3,6 +3,7 @@ use crate::analysis::checks::KitCheck;
 use crate::analysis::views::request_memory::tests::{associated, context, observation};
 use crate::{CheckStatus, OpenTransaction, SourceOutcome, TransactionActivity};
 use culprit_model::finding::Actionability;
+use culprit_mssql::memory_queue::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS};
 use serde_json::json;
 
 fn grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {

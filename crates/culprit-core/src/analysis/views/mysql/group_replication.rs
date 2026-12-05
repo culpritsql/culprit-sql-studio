@@ -49,7 +49,7 @@ pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicatio
             .find(|source| source.source == row.source)
             .ok_or_else(|| locate_error!(invalid()))?;
         if !row.is_valid()
-            || !point.fits_source(evidence.source)
+            || !crate::telemetry::group_point_fits_source(point, evidence.source)
             || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
             || !keys.insert((&row.source, &row.key))
         {
