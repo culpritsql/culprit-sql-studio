@@ -5,6 +5,7 @@ pub mod indexes;
 mod plugin_scan;
 pub mod posture;
 pub mod query_family;
+pub mod repeated_request;
 pub mod waits;
 pub mod worker_pressure;
 

@@ -19,7 +19,9 @@ fn analyze_builtins(
         plans: CheckEngines::Admitted(roster).plans(),
     };
     let deadlocks = checks::deadlocks::bind();
+    let repeated = checks::queries::repeated_request::bind();
     let portable: &[&dyn Check] = &[
+        &repeated,
         &parameter,
         &big_result,
         &checks::queries::RegressionDiagnosis { snapshot: evidence },
@@ -31,8 +33,7 @@ fn analyze_builtins(
         &*checks::postgres::checkpoint_pressure::CHECKPOINT_DIAGNOSIS,
         &checks::mssql::actual::PortableLastActualPlans,
     ];
-    let ordered =
-        checks::ordered_portable(roster, checks::queries::PORTABLE_CHECKS.iter().chain(portable).chain(extra).copied());
+    let ordered = checks::ordered_portable(roster, portable.iter().chain(extra).copied());
     plugin_scan::analyze(scan, roster, &ordered)
 }
 

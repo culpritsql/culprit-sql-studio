@@ -17,7 +17,7 @@ mod plan_insights;
 mod plan_warnings;
 pub(crate) mod recorded_waits;
 mod regression;
-mod repeated_request;
+pub(crate) mod repeated_request;
 mod temp_spill;
 mod unstable_query;
 #[cfg(test)]
@@ -40,7 +40,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     use super::BuiltinCheck::{Kit, Legacy};
     [
         Legacy(&crate::analysis::checks::sqlite::logged_errors::LoggedErrorsCheck),
-        Legacy(&repeated_request::RepeatedRequestCheck),
+        Kit(&repeated_request::RepeatedRequestCheck),
         Legacy(&HeavyQueryCheck),
         Legacy(&crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck),
         Legacy(&ChattyQueryCheck),
@@ -54,9 +54,6 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Legacy(&TempSpillCheck),
     ]
 };
-
-/// Completed portable registrations, in the same relative order as the legacy query checks.
-pub(crate) const PORTABLE_CHECKS: &[&dyn culprit_check_kit::Check] = &[&repeated_request::RepeatedRequestDiagnosis];
 
 pub(crate) const HEAVY_SHARE: f64 = 0.05;
 
