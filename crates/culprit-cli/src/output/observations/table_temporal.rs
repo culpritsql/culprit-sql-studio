@@ -16,7 +16,7 @@ pub(crate) fn table_temporal(report: &TableTemporalReport) -> String {
             let entries = report
                 .entries
                 .iter()
-                .take(super::super::BRIEF_FINDING_LIMIT)
+                .take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
                 .map(|entry| {
                     let fields = entry
                         .fields
@@ -32,7 +32,11 @@ pub(crate) fn table_temporal(report: &TableTemporalReport) -> String {
                     )
                 })
                 .collect::<Vec<_>>();
-            super::super::append_brief_details(text, entries.iter().map(String::as_str), OBSERVATION_DETAIL_CHARS);
+            culprit_workspace::presentation::text::append_brief_details(
+                text,
+                entries.iter().map(String::as_str),
+                OBSERVATION_DETAIL_CHARS,
+            );
         },
     )
 }

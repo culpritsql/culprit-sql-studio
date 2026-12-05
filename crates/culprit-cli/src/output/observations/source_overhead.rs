@@ -45,18 +45,18 @@ pub(crate) fn collected_source_overhead(analysis: &CollectedSourceOverheadAnalys
 /// Saved history uses the existing bounded template formatter; unavailable originals never get fake clocks.
 pub(crate) fn historical_source_overhead(reports: &[culprit_core::HistoricalSourceOverhead]) -> String {
     let mut text = t!("view.source_overhead.saved_summary");
-    for report in reports.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+    for report in reports.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
         text.push_str("\n\n");
         match report {
             culprit_core::HistoricalSourceOverhead::Available { report, .. } => text.push_str(&source_overhead(report)),
             culprit_core::HistoricalSourceOverhead::Unavailable { reason } => text.push_str(reason),
         }
     }
-    if reports.len() > super::super::BRIEF_FINDING_LIMIT {
+    if reports.len() > culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT {
         text.push('\n');
         text.push_str(&t!(
             "view.source_overhead.history_overflow",
-            shown = format::digits(super::super::BRIEF_FINDING_LIMIT.to_string()),
+            shown = format::digits(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT.to_string()),
             recorded = format::digits(reports.len().to_string())
         ));
     }

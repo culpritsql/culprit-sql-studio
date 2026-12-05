@@ -43,7 +43,7 @@ fn recorded_context(
 ) -> Value {
     json!({
         "historical_context":true, "observed_at":at, "request":request,
-        "statement":crate::statement_context::statement(sql), "client":client,
+        "statement":culprit_workspace::presentation::statement::public_json(sql), "client":client,
     })
 }
 

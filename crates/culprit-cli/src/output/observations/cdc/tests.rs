@@ -43,7 +43,7 @@ fn cdc_human_output_preserves_original_actions_qualifications_and_unavailable_st
 fn cdc_human_native_values_are_escaped_and_entry_display_remains_bounded() {
     let mut report = report(CdcCase::ErrorAndProgress);
     let mut entry = report.entries[0].clone();
-    while report.entries.len() < crate::output::BRIEF_FINDING_LIMIT {
+    while report.entries.len() < culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT {
         report.entries.push(entry.clone());
     }
     entry.title = "omitted-native-entry".into();

@@ -1,5 +1,4 @@
 //! Compact database-reported context. Callers supply the existing typed relationship; names never establish owners.
-use crate::statement_context::statement;
 use culprit_core::{
     Result, SessionStatementContext,
     telemetry::{
@@ -8,6 +7,7 @@ use culprit_core::{
     },
 };
 use culprit_workspace::LocalSnapshotAnalysis;
+use culprit_workspace::presentation::statement::public_json as statement;
 use serde_json::{Value, json};
 
 /// This is one observed request's context, never an allocator, business service or source-code ownership claim.

@@ -15,7 +15,7 @@ pub(crate) fn current_request(request: &TaskSpaceCurrentRequest) -> Value {
     json!({
         "request":request.request,
         "request_check_bounds":{"from":request.observed_from,"until":request.observed_until},
-        "statement":crate::statement_context::statement(&request.statement), "client":request.client,
+        "statement":culprit_workspace::presentation::statement::public_json(&request.statement), "client":request.client,
         "qualification":culprit_core::t!("view.task_space.current_request.qualification"),
     })
 }

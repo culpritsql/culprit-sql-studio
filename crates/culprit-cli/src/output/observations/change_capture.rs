@@ -10,7 +10,7 @@ pub(super) fn render(history: ChangeCaptureHistory<'_>) -> String {
             source: SourceQualification::Single { state: Some(history.source_state), reason: None },
             limitations: history.limitations,
         },
-        history.entries(super::super::BRIEF_FINDING_LIMIT, DISPLAY_FIELDS).map(|entry| {
+        history.entries(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT, DISPLAY_FIELDS).map(|entry| {
             let mut details = vec![entry.explanation.to_owned()];
             details.extend(entry.fields.iter().map(|field| {
                 t!(
@@ -38,7 +38,7 @@ pub(super) fn render(history: ChangeCaptureHistory<'_>) -> String {
 #[cfg(test)]
 pub(crate) fn compact(history: ChangeCaptureHistory<'_>) -> serde_json::Value {
     let displayed = history
-        .entries(super::super::BRIEF_FINDING_LIMIT, DISPLAY_FIELDS)
+        .entries(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT, DISPLAY_FIELDS)
         .map(|entry| {
             serde_json::json!({
                 "title":entry.title,"explanation":entry.explanation,"observed_at":entry.observed_at,

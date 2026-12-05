@@ -18,7 +18,9 @@ pub(crate) fn storage(report: &StorageReport) -> String {
                 native = format::digits(report.native_rows.to_string()),
                 observed = format::digits(report.observed_rows.to_string()),
                 presented = format::digits(report.presented_rows.to_string()),
-                printed = format::digits(report.entries.len().min(super::super::BRIEF_FINDING_LIMIT).to_string())
+                printed = format::digits(
+                    report.entries.len().min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).to_string()
+                )
             ));
             if let Some(summary) = &report.file_summary {
                 text.push_str("\n\n");
@@ -39,7 +41,7 @@ pub(crate) fn storage(report: &StorageReport) -> String {
                     text.push_str(qualification);
                 }
             }
-            for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+            for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
                 text.push_str("\n\n");
                 text.push_str(&entry.title);
                 text.push('\n');

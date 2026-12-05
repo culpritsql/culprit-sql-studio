@@ -17,14 +17,16 @@ pub(crate) fn wait_counters(report: &WaitCounterReport) -> String {
                 native = format::digits(report.native_rows.to_string()),
                 observed = format::digits(report.observed_rows.to_string()),
                 presented = format::digits(report.presented_rows.to_string()),
-                printed = format::digits(report.entries.len().min(super::super::BRIEF_FINDING_LIMIT).to_string())
+                printed = format::digits(
+                    report.entries.len().min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).to_string()
+                )
             ));
             if let Some(context) = &report.context {
                 let (from, until) = context.bounds();
                 text.push('\n');
                 text.push_str(&t!("view.wait_counters.bounds", from = from, until = until));
             }
-            for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+            for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
                 text.push_str("\n\n");
                 text.push_str(&entry.title);
                 text.push('\n');
@@ -38,7 +40,7 @@ pub(crate) fn wait_counters(report: &WaitCounterReport) -> String {
                     ));
                 }
             }
-            if report.entries.len() > super::super::BRIEF_FINDING_LIMIT {
+            if report.entries.len() > culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT {
                 text.push('\n');
                 text.push_str(&t!("view.wait_counters.limit.presentation"));
             }

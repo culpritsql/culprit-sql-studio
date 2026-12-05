@@ -6,15 +6,17 @@ const MAX_CACHE_ENTRY_METRICS: usize = 3;
 const MAX_CACHE_ENTRY_LIMITATIONS: usize = 8;
 
 pub(crate) fn cache_entry_memory(report: &CacheEntryMemoryReport) -> String {
-    let title = super::super::brief_detail(&report.title, OBSERVATION_DETAIL_CHARS);
-    let summary = super::super::brief_detail(&report.summary, OBSERVATION_DETAIL_CHARS);
-    let reason =
-        report.source_reason.as_deref().map(|reason| super::super::brief_detail(reason, OBSERVATION_DETAIL_CHARS));
+    let title = culprit_workspace::presentation::text::brief_detail(&report.title, OBSERVATION_DETAIL_CHARS);
+    let summary = culprit_workspace::presentation::text::brief_detail(&report.summary, OBSERVATION_DETAIL_CHARS);
+    let reason = report
+        .source_reason
+        .as_deref()
+        .map(|reason| culprit_workspace::presentation::text::brief_detail(reason, OBSERVATION_DETAIL_CHARS));
     let limitations = report
         .limitations
         .iter()
         .take(MAX_CACHE_ENTRY_LIMITATIONS)
-        .map(|limitation| super::super::brief_detail(limitation, OBSERVATION_DETAIL_CHARS))
+        .map(|limitation| culprit_workspace::presentation::text::brief_detail(limitation, OBSERVATION_DETAIL_CHARS))
         .collect::<Vec<_>>();
     let mut text = native_work_summary(
         Summary {
@@ -31,7 +33,7 @@ pub(crate) fn cache_entry_memory(report: &CacheEntryMemoryReport) -> String {
         }),
     );
     let comparisons = report.context_differences.iter().filter_map(|difference| comparison(report, difference));
-    let comparisons = comparisons.take(super::super::BRIEF_FINDING_LIMIT).collect::<Vec<_>>();
+    let comparisons = comparisons.take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).collect::<Vec<_>>();
     append_native_work_entries(&mut text, comparisons.iter().map(|(title, fields)| (title.as_str(), fields.clone())));
     append_population_comparison(&mut text, report);
     append_remaining_limitations(&mut text, &limitations);
@@ -66,7 +68,8 @@ fn append_population_comparison(text: &mut String, report: &CacheEntryMemoryRepo
             vec![difference.explanation.clone(), difference.investigation.clone()],
         ))
     });
-    let entries = additional.chain(retained).take(super::super::BRIEF_FINDING_LIMIT).collect::<Vec<_>>();
+    let entries =
+        additional.chain(retained).take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).collect::<Vec<_>>();
     append_native_work_entries(text, entries.iter().map(|(title, fields)| (title.as_str(), fields.clone())));
 }
 
@@ -103,8 +106,14 @@ fn comparison(
     Some((
         t!(
             "evidence.cli.cache_entry_memory.context_pair",
-            left = super::super::brief_detail(left, super::super::BRIEF_TITLE_CHARS),
-            right = super::super::brief_detail(right, super::super::BRIEF_TITLE_CHARS)
+            left = culprit_workspace::presentation::text::brief_detail(
+                left,
+                culprit_workspace::presentation::text::BRIEF_TITLE_CHARS
+            ),
+            right = culprit_workspace::presentation::text::brief_detail(
+                right,
+                culprit_workspace::presentation::text::BRIEF_TITLE_CHARS
+            )
         ),
         vec![difference.explanation.clone(), difference.investigation.clone()],
     ))
@@ -113,7 +122,8 @@ fn comparison(
 fn displayed_entry_title<'a>(report: &'a CacheEntryMemoryReport, key: &str) -> Option<&'a str> {
     let mut matches = report.entries.iter().enumerate().filter(|(_, entry)| entry.observation_key == key);
     let (index, entry) = matches.next()?;
-    (index < super::super::BRIEF_FINDING_LIMIT && matches.next().is_none()).then_some(entry.title.as_str())
+    (index < culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT && matches.next().is_none())
+        .then_some(entry.title.as_str())
 }
 
 #[cfg(test)]

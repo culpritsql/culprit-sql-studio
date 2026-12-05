@@ -12,10 +12,10 @@ pub(crate) fn tempdb_metadata_memory(report: &TempdbMetadataMemoryReport) -> Str
         },
         |text| {
             append_profile(text, report);
-            for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+            for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
                 append_consumer(text, entry);
             }
-            if report.entries.len() > super::super::BRIEF_FINDING_LIMIT {
+            if report.entries.len() > culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT {
                 text.push('\n');
                 text.push_str(&t!("view.tempdb_metadata_memory.limit.presentation"));
             }
@@ -38,7 +38,9 @@ fn append_profile(text: &mut String, report: &TempdbMetadataMemoryReport) {
         native = format::digits(report.native_rows.to_string()),
         observed = format::digits(report.observed_rows.to_string()),
         presented = format::digits(report.entries.len().to_string()),
-        printed = format::digits(report.entries.len().min(super::super::BRIEF_FINDING_LIMIT).to_string())
+        printed = format::digits(
+            report.entries.len().min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).to_string()
+        )
     ));
     field(
         text,
@@ -79,7 +81,7 @@ fn field(text: &mut String, label: &str, value: Option<String>) {
     ));
 }
 fn detail(value: &str) -> String {
-    super::super::brief_detail(value, super::OBSERVATION_DETAIL_CHARS)
+    culprit_workspace::presentation::text::brief_detail(value, super::OBSERVATION_DETAIL_CHARS)
 }
 
 #[cfg(test)]

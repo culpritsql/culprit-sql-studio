@@ -7,7 +7,6 @@
 mod audit;
 mod init;
 mod locks;
-mod statement_context;
 mod warehouse;
 pub use warehouse::WarehouseDelegation;
 mod disclosure;

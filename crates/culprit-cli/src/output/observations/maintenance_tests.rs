@@ -33,7 +33,13 @@ fn maintenance_cli_preserves_canonical_actions_for_blocking_affected_mixed_and_u
         let text = maintenance(&report);
         for entry in &report.entries {
             for field in [&entry.title, &entry.explanation, &entry.investigation, &entry.verify] {
-                assert!(text.contains(&super::super::brief_detail(field, OBSERVATION_DETAIL_CHARS)), "{field}");
+                assert!(
+                    text.contains(&culprit_workspace::presentation::text::brief_detail(
+                        field,
+                        OBSERVATION_DETAIL_CHARS
+                    )),
+                    "{field}"
+                );
             }
         }
         if let Some(limitation) = report.limitations.first() {
@@ -76,11 +82,11 @@ fn maintenance_entries_keep_the_shared_three_entry_and_per_field_unicode_limits(
         })
         .collect();
     let text = maintenance(&report);
-    assert_eq!(text.matches('•').count(), super::super::BRIEF_FINDING_LIMIT);
+    assert_eq!(text.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     for character in ['é', 'λ', '界'] {
         assert_eq!(
             text.chars().filter(|value| *value == character).count(),
-            super::super::BRIEF_FINDING_LIMIT * OBSERVATION_DETAIL_CHARS
+            culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT * OBSERVATION_DETAIL_CHARS
         );
     }
     assert!(!text.contains("maintenance-3"));

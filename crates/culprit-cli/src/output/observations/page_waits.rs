@@ -17,7 +17,7 @@ pub(crate) fn page_waits(report: &PageWaitReport) -> String {
             if let Some(incident) = &report.recorded_incident {
                 recorded_incident(text, incident);
             }
-            for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+            for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
                 append_entry(text, entry);
             }
         },
@@ -48,7 +48,7 @@ fn append_entry(text: &mut String, entry: &PageWaitExplanation) {
         resource = entry.resource.native.id.as_str()
     );
     let Some(request) = &entry.recorded_request else {
-        super::super::append_brief_titles(text, std::iter::once(title.as_str()));
+        culprit_workspace::presentation::text::append_brief_titles(text, std::iter::once(title.as_str()));
         return;
     };
     let mut detail = statement::preview(&title);
@@ -65,7 +65,11 @@ fn append_entry(text: &mut String, entry: &PageWaitExplanation) {
     // Qualify the earlier context before any optional client text can reach the common output ceiling.
     line(&mut detail, &t!("view.page_waits.recorded_request.qualification"));
     append_statement_context(&mut detail, &request.sql, request.client.as_ref());
-    super::super::append_brief_details(text, std::iter::once(detail.as_str()), super::OBSERVATION_DETAIL_CHARS);
+    culprit_workspace::presentation::text::append_brief_details(
+        text,
+        std::iter::once(detail.as_str()),
+        super::OBSERVATION_DETAIL_CHARS,
+    );
 }
 
 fn append_statement_context(text: &mut String, sql: &DefinitionPayload, client: Option<&ActivityClient>) {

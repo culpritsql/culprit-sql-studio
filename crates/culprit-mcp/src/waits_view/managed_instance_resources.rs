@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 const INTERVAL_LIMIT: usize = 3;
 const FIELD_LIMIT: usize = 11;
 fn text(value: &str) -> String {
-    crate::statement_context::bounded_text(value, 1024)
+    culprit_workspace::presentation::statement::bounded_text(value, 1024)
 }
 pub(crate) fn value(report: &ManagedInstanceResourceReport) -> Value {
     let admitted = matches!(report.source_state, SourceState::Collected | SourceState::Partial);

@@ -1,9 +1,9 @@
 //! Bounded historical report values and proven redacted statement previews, without private receipt internals.
-use crate::statement_context::statement as statement_context;
 use culprit_core::{
     Result,
     telemetry::{CollectionTarget, DeliveryProblem, GrantStatementRelationship, digest},
 };
+use culprit_workspace::presentation::statement::public_json as statement_context;
 use culprit_workspace::{LocalSnapshotAnalysis, LocalSnapshotReport};
 use serde_json::{Value, json};
 

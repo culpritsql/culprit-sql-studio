@@ -20,11 +20,17 @@ pub(crate) fn page_wait_writers(report: &PageWaitWriterReport) -> String {
                 text,
                 &t!(
                     "evidence.cli.page_writers.counts",
-                    shown = format::digits(report.entries.len().min(super::super::BRIEF_FINDING_LIMIT).to_string()),
+                    shown = format::digits(
+                        report
+                            .entries
+                            .len()
+                            .min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
+                            .to_string()
+                    ),
                     total = format::digits(report.entries.len().to_string())
                 ),
             );
-            for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+            for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
                 candidate(text, entry);
             }
             for limitation in report.limitations.iter().take(MAX_WRITER_LIMITATIONS) {

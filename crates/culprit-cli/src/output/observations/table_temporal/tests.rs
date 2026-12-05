@@ -48,7 +48,7 @@ fn existing_entry_and_unicode_bounds_escape_native_labels_without_printing_origi
     report.entries[0].schema = "schema\n\u{1b}[31m".into();
     report.entries[0].table = "界".repeat(2048);
     let text = table_temporal(&report);
-    assert_eq!(text.matches('•').count(), super::super::super::BRIEF_FINDING_LIMIT);
+    assert_eq!(text.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     assert!(!text.contains('\u{1b}'));
     assert!(text.contains("schema\\n\\u{1b}[31m"));
     assert!(!text.contains(&report.entries[0].table));

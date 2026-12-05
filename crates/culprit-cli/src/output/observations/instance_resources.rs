@@ -87,7 +87,7 @@ pub(crate) fn instance_resources(report: &InstanceResourceReport) -> String {
                 text.push_str(&cpu_text(cpu));
             }
             if let Some(originals) = &report.process_cpu_originals {
-                for original in originals.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+                for original in originals.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
                     text.push('\n');
                     text.push_str(&cpu_text(original));
                 }
@@ -189,7 +189,9 @@ fn scheduler_text(report: &SchedulerReport) -> String {
     text.push('\n');
     text.push_str(&t!(
         "view.schedulers.entries_displayed",
-        shown = format::digits(report.entries.len().min(super::super::BRIEF_FINDING_LIMIT).to_string()),
+        shown = format::digits(
+            report.entries.len().min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).to_string()
+        ),
         available = format::digits(report.entries.len().to_string())
     ));
     for limitation in report.limitations.iter().skip(1).take(MAX_SCHEDULER_LIMITATIONS - 1) {
@@ -206,7 +208,7 @@ pub(crate) fn compact_numa_nodes(report: &InstanceResourceReport) -> serde_json:
         "read_complete":nodes.map(|nodes|nodes.read_complete),
         "original_read_bounds":nodes.and_then(|nodes|nodes.context.as_ref()).map(|context|{let(from,until)=context.bounds();serde_json::json!({"from":from,"until":until})}),
         "populations":nodes.map(|nodes|nodes.populations.iter().take(2).map(|population|serde_json::json!({"kind":population.kind,"title":population.title,"summary":population.summary,"native_source":population.native_source,"source_state":population.source_state,"native_rows":population.native_rows,"observed_rows":population.observed_rows,"entries_limited":population.entries_limited,
-            "entries":population.entries.iter().take(super::super::BRIEF_FINDING_LIMIT).map(|entry|serde_json::json!({"node_id":entry.node_id,"title":entry.title,"fields":entry.fields.iter().take(NUMA_FIELD_LIMIT).map(|field|serde_json::json!({"native_name":statement::preview(&field.native_name),"label":statement::preview(&field.label),"value":field.value.as_deref().map(statement::preview),"availability":field.availability,"unit":field.unit,"nature":field.nature,"reset":field.reset})).collect::<Vec<_>>()})).collect::<Vec<_>>()
+            "entries":population.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).map(|entry|serde_json::json!({"node_id":entry.node_id,"title":entry.title,"fields":entry.fields.iter().take(NUMA_FIELD_LIMIT).map(|field|serde_json::json!({"native_name":statement::preview(&field.native_name),"label":statement::preview(&field.label),"value":field.value.as_deref().map(statement::preview),"availability":field.availability,"unit":field.unit,"nature":field.nature,"reset":field.reset})).collect::<Vec<_>>()})).collect::<Vec<_>>()
         })).collect::<Vec<_>>())})
 }
 

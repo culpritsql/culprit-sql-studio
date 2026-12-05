@@ -194,7 +194,10 @@ fn task_request_output_preserves_common_count_and_unicode_detail_limits() {
         report.entries.push(row);
     }
     let output = page_waits(&report);
-    assert_eq!(output.lines().filter(|line| line.starts_with("• ")).count(), super::super::super::BRIEF_FINDING_LIMIT);
+    assert_eq!(
+        output.lines().filter(|line| line.starts_with("• ")).count(),
+        culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT
+    );
     assert!(!output.contains("task-3") && !output.contains("hidden_sql_tail"));
     assert!(!output.contains('\x1b'));
     assert!(output.contains("label\\n\\u{1b}[31m"));

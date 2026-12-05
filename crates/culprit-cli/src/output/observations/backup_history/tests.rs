@@ -27,7 +27,7 @@ fn human_backup_text_reuses_the_canonical_retention_clocks_and_unavailable_quali
         for limitation in &report.limitations {
             assert!(text.contains(limitation));
         }
-        for entry in report.entries.iter().take(crate::output::BRIEF_FINDING_LIMIT) {
+        for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
             assert!(text.contains(&entry.title));
             assert!(text.contains(&entry.explanation));
             assert!(text.contains(&entry.investigation));
@@ -42,7 +42,7 @@ fn human_backup_text_reuses_the_canonical_retention_clocks_and_unavailable_quali
 fn backup_entry_bound_retains_finite_whole_report_caveats() {
     let mut report = report(BackupHistoryCase::MsdbNative);
     let mut extra = report.entries[0].clone();
-    while report.entries.len() < crate::output::BRIEF_FINDING_LIMIT {
+    while report.entries.len() < culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT {
         report.entries.push(extra.clone());
     }
     extra.title = "omitted-backup-entry".into();

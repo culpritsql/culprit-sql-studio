@@ -85,7 +85,7 @@ fn human_metadata_output_limits_three_entries_and_each_unicode_detail_without_pr
         })
         .collect();
     let text = tempdb_metadata_memory(&report);
-    for index in 0..super::super::super::BRIEF_FINDING_LIMIT {
+    for index in 0..culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT {
         assert!(text.contains(&format!("consumer-{index}")));
     }
     assert!(!text.contains("consumer-3"));

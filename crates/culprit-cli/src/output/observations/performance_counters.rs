@@ -39,14 +39,16 @@ pub(crate) fn performance_counters(report: &PerformanceCounterReport) -> String 
     text.push('\n');
     text.push_str(&t!(
         "view.performance_counters.cli.printed",
-        printed = format::digits(report.entries.len().min(super::super::BRIEF_FINDING_LIMIT).to_string())
+        printed = format::digits(
+            report.entries.len().min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).to_string()
+        )
     ));
     if let Some(context) = &report.context {
         let (from, until) = context.bounds();
         text.push('\n');
         text.push_str(&t!("view.wait_counters.bounds", from = from, until = until));
     }
-    for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+    for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
         text.push_str("\n\n");
         text.push_str(&entry.family_label);
         text.push('\n');

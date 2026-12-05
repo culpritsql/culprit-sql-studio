@@ -50,7 +50,7 @@ fn existing_three_entry_control_and_unicode_bounds_apply_to_table_catalog_contex
     report.entries[0].schema = "schema\n\u{1b}[31m".into();
     report.entries[0].table = "界".repeat(2048);
     let output = table_full_text(&report);
-    assert_eq!(output.matches('•').count(), super::super::super::BRIEF_FINDING_LIMIT);
+    assert_eq!(output.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     assert!(
         output
             .lines()
@@ -60,5 +60,8 @@ fn existing_three_entry_control_and_unicode_bounds_apply_to_table_catalog_contex
     assert!(!output.contains(&report.entries[0].table));
     assert!(!output.contains('\u{1b}'));
     assert!(output.contains("schema\\n\\u{1b}[31m"));
-    assert_eq!(output.lines().filter(|line| line.starts_with("• ")).count(), super::super::super::BRIEF_FINDING_LIMIT);
+    assert_eq!(
+        output.lines().filter(|line| line.starts_with("• ")).count(),
+        culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT
+    );
 }

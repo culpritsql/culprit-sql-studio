@@ -128,11 +128,11 @@ fn human_counter_output_keeps_exact_native_units_original_counts_clocks_and_ever
     let text = performance_counters(&report);
     assert!(text.contains("9007199254740993 KiB"));
     let byte = report.entries.iter().position(|entry| entry.field == "log_bytes_flushed").unwrap();
-    assert!(byte >= super::super::super::BRIEF_FINDING_LIMIT);
+    assert!(byte >= culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     assert!(!text.contains("9007199254740993 B"), "the bounded prefix must not print later native detail");
     assert!(text.contains("2020-01-01T12:00:00.500000000Z"));
     assert!(text.contains("2020-01-01T12:00:00.000000000Z"));
-    for entry in report.entries.iter().take(super::super::super::BRIEF_FINDING_LIMIT) {
+    for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
         assert!(text.contains(&entry.metric.label));
         assert!(text.contains(entry.metric.text.as_deref().unwrap()));
     }
@@ -141,7 +141,7 @@ fn human_counter_output_keeps_exact_native_units_original_counts_clocks_and_ever
     }
     assert!(text.contains(&t!(
         "view.performance_counters.cli.printed",
-        printed = format::digits(super::super::super::BRIEF_FINDING_LIMIT.to_string())
+        printed = format::digits(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT.to_string())
     )));
     assert_eq!(report.native_counter_rows, Some(11));
 }
@@ -185,9 +185,9 @@ fn a_byte_counter_in_the_printed_prefix_keeps_exact_units_without_changing_sourc
     assert_eq!(report.presented_counter_rows, 11);
     assert!(text.contains(&t!(
         "view.performance_counters.cli.printed",
-        printed = format::digits(super::super::super::BRIEF_FINDING_LIMIT.to_string())
+        printed = format::digits(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT.to_string())
     )));
-    let first_omitted = &report.entries[super::super::super::BRIEF_FINDING_LIMIT];
+    let first_omitted = &report.entries[culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT];
     assert!(!text.contains(&first_omitted.native_name));
 }
 
@@ -306,7 +306,7 @@ fn common_counter_text_uses_the_canonical_fraction_and_keeps_partial_missing_and
         let text = performance_counters(&report);
         assert_eq!(serde_json::to_value(&report).unwrap(), original);
         assert!(text.contains(&report.summary));
-        for entry in report.entries.iter().take(super::super::super::BRIEF_FINDING_LIMIT) {
+        for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
             assert!(text.contains(&entry.metric.label));
             assert!(text.contains(entry.metric.text.as_deref().unwrap()));
         }
