@@ -1,4 +1,7 @@
 //! Source semantics exposed to consumers. Every engine explicitly supplies these facts; there is no fallback engine.
+#[cfg(not(culprit_browser_catalog))]
+pub mod section;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

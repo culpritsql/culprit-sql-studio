@@ -509,5 +509,11 @@ fn snapshot_report(
     owner: culprit_core::ResolvedEngine,
 ) -> Result<LocalCapturedAnalysis> {
     let report = super::explain_operational_report(kind, original.read(), owner)?;
-    Ok(LocalCapturedAnalysis::Snapshot(LocalSnapshotAnalysis { original, report }))
+    let job_section = match &report {
+        culprit_core::LocalSnapshotReport::Jobs(jobs) => {
+            Some(culprit_core::analysis::jobs::retained_section(owner, jobs)?)
+        }
+        _ => None,
+    };
+    Ok(LocalCapturedAnalysis::Snapshot(LocalSnapshotAnalysis { original, report, job_section }))
 }

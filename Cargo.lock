@@ -1311,6 +1311,7 @@ dependencies = [
  "culprit-admission",
  "culprit-cloud",
  "culprit-collector-host",
+ "culprit-check-kit",
  "culprit-core",
  "culprit-evidence",
  "culprit-model",

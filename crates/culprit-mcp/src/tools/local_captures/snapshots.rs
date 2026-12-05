@@ -50,7 +50,7 @@ fn report_value(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
         LocalSnapshotReport::Mssql(report) => return mssql::report_value(analysis, report),
         LocalSnapshotReport::Mysql(report) => return mysql::report_value(analysis, report),
         LocalSnapshotReport::ConnectionOutcomes(report) => connection_outcomes(analysis, report),
-        LocalSnapshotReport::Jobs(report) => jobs(analysis, report),
+        LocalSnapshotReport::Jobs(report) => jobs(analysis, report)?,
         LocalSnapshotReport::CurrentRequestWork(report) => current_request_work(analysis, report)?,
         LocalSnapshotReport::StatementWork(report) => statement_work(analysis, report),
         LocalSnapshotReport::MaintenanceProgress(report) => maintenance_progress(analysis, report),
@@ -93,33 +93,44 @@ fn connection_outcomes(analysis: &LocalSnapshotAnalysis, report: &culprit_core::
     value
 }
 
-fn jobs(analysis: &LocalSnapshotAnalysis, report: &culprit_core::JobsReport) -> Value {
+fn jobs(analysis: &LocalSnapshotAnalysis, report: &culprit_core::JobsReport) -> Result<Value> {
+    use culprit_model::presentation::section::public_jobs;
+
+    let section = analysis.job_section().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+    let section = public_jobs(section);
+    let entries = section
+        .rows
+        .iter()
+        .take(ENTRY_LIMIT)
+        .map(|row| {
+            let kind = report
+                .entries
+                .iter()
+                .find(|entry| entry.row.source == row.source && entry.row.observation_key == row.observation_key)
+                .ok_or_else(|| DeliveryProblem::Integrity.error())?
+                .kind;
+            let words = &row.entry;
+            Ok(json!({
+                "reference":reference(analysis,&row.observation_key),"job_id":row.job_id,"kind":kind,
+                "state":row.state,"occurred_at":row.occurred_at,
+                "title":words.title.text(),"explanation":words.explanation.text(),"metrics":row.metrics,
+                "investigation":words.investigation.iter().map(|text| text.text()).collect::<Vec<_>>(),
+                "verify":words.verification.iter().map(|text| text.text()).collect::<Vec<_>>(),
+            }))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut value = summary(
-        &report.title,
+        section.header.title.text(),
         &report.summary,
         None,
         &None,
         &report.limitations,
-        report.entries.len(),
-        report
-            .entries
-            .iter()
-            .take(ENTRY_LIMIT)
-            .map(|entry| {
-                let row = &entry.row;
-                let words = &row.entry;
-                json!({
-                    "reference":reference(analysis,&row.observation_key),"job_id":row.job_id,"kind":entry.kind,
-                    "title":words.title.text(),"explanation":words.explanation.text(),"metrics":row.metrics,
-                    "investigation":words.investigation.iter().map(|text| text.text()).collect::<Vec<_>>(),
-                    "verify":words.verification.iter().map(|text| text.text()).collect::<Vec<_>>(),
-                })
-            })
-            .collect(),
+        section.rows.len(),
+        entries,
     );
-    value["entries_limited"] = json!(report.entries_limited || report.entries.len() > ENTRY_LIMIT);
-
-    value
+    value["coverage"] = json!(section.header);
+    value["entries_limited"] = json!(report.entries_limited || section.rows.len() > ENTRY_LIMIT);
+    Ok(value)
 }
 
 fn current_request_work(

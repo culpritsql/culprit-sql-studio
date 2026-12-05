@@ -1,11 +1,12 @@
-use super::*;
 use culprit_core::evidence::test_support::{SuspectPageHistoryCase, suspect_page_history_section as report};
+use culprit_core::{format, t};
+use culprit_model::presentation::section::Section;
 
 #[test]
 fn human_original_history_preserves_counts_native_local_time_and_all_historical_limits() {
     for case in SuspectPageHistoryCase::ALL {
         let report = report(case);
-        let text = suspect_pages(&report);
+        let text = Section::Generic(&report).text();
         assert!(text.contains(&report.body.summary.as_ref().unwrap().to_string()));
         for limitation in &report.header.limitations {
             assert!(text.contains(&limitation.to_string()));
@@ -26,7 +27,7 @@ fn native_database_labels_are_escaped_without_changing_the_original_report() {
     let database = report.body.values.iter_mut().find(|value| value.key == "database").unwrap();
     database.cell = culprit_core::SectionCell::Text { text: "shop\n\u{1b}[31m🧪".into() };
     let before = serde_json::to_value(&report).unwrap();
-    let text = suspect_pages(&report);
+    let text = Section::Generic(&report).text();
     assert!(!text.contains("shop\n"));
     assert!(!text.contains('\u{1b}'));
     assert!(text.contains("🧪"));
@@ -43,7 +44,7 @@ fn point_utc_and_last_active_native_local_time_keep_separate_labels_and_values()
     assert_ne!(point, from);
     assert_ne!(point, until);
     let before = serde_json::to_value(&report).unwrap();
-    let text = suspect_pages(&report);
+    let text = Section::Generic(&report).text();
     assert!(text.contains(&t!(
         "view.counter_ratios.cli.metric",
         label = t!("view.database_properties.native_clock"),

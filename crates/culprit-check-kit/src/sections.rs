@@ -10,12 +10,15 @@ use culprit_model::{
 
 pub const JOBS_SECTION_ID: &str = "jobs";
 
+type SourceFields<'a> = &'a [(&'a str, &'a [&'a str])];
+
 /// One native scheduler's publication policy. The owner qualifies observations before supplying rows.
 pub struct JobsDecl {
     owner: EngineId,
     sources: &'static [&'static str],
     title: CatalogKey<'static>,
     public_fields: &'static [&'static str],
+    source_fields: SourceFields<'static>,
 }
 
 pub struct JobsContent<Row> {
@@ -32,7 +35,12 @@ impl JobsDecl {
         title: CatalogKey<'static>,
         public_fields: &'static [&'static str],
     ) -> Self {
-        Self { owner, sources, title, public_fields }
+        Self { owner, sources, title, public_fields, source_fields: &[] }
+    }
+
+    pub const fn with_source_fields(mut self, fields: SourceFields<'static>) -> Self {
+        self.source_fields = fields;
+        self
     }
 
     pub fn owns(&self, engine: &EngineId, source: &str) -> bool {
@@ -64,23 +72,18 @@ impl JobsDecl {
                     Some(content.observed_rows),
                     content.limitations,
                 );
-                jobs(input, content.rows)
+                jobs_with_source_fields(input, content.rows, self.source_fields)
             }
             None => {
-                // Coverage without a native body can explain absence or refusal, but cannot supply observed rows.
-                let known: Vec<_> = outcomes
-                    .iter()
-                    .filter(|outcome| {
-                        sources.contains(&outcome.source)
-                            && matches!(
-                                outcome.state,
-                                SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable
-                            )
-                    })
-                    .cloned()
-                    .collect();
+                // Keep the original outcome even when there is no qualified row projection.
+                let known: Vec<_> =
+                    outcomes.iter().filter(|outcome| sources.contains(&outcome.source)).cloned().collect();
+                let mut limitations = Vec::new();
+                if known.iter().any(|outcome| matches!(outcome.state, SourceState::Collected | SourceState::Partial)) {
+                    limitations.push(culprit_model::message!("view.jobs.invalid").into());
+                }
                 let title = Message::catalog(self.title, &[]).into();
-                jobs(declaration.header_from_outcomes(title, origin, &known, None, vec![]), vec![])
+                jobs(declaration.header_from_outcomes(title, origin, &known, None, limitations), vec![])
             }
         };
         Ok((section.header.status != SectionStatus::Unknown).then_some(section))
@@ -198,7 +201,15 @@ pub fn generic(input: SectionInput<'_>, mut body: SectionBody) -> GenericSection
 }
 
 /// Publish only rows from an observed source with the declaration's permitted metrics.
-pub fn jobs<Row: JobRow>(input: SectionInput<'_>, mut rows: Vec<Row>) -> JobsSection<Row> {
+pub fn jobs<Row: JobRow>(input: SectionInput<'_>, rows: Vec<Row>) -> JobsSection<Row> {
+    jobs_with_source_fields(input, rows, &[])
+}
+
+fn jobs_with_source_fields<Row: JobRow>(
+    input: SectionInput<'_>,
+    mut rows: Vec<Row>,
+    source_fields: SourceFields<'_>,
+) -> JobsSection<Row> {
     rows.retain(|row| {
         input.header.sources.iter().any(|source| {
             source.source == *row.source()
@@ -206,7 +217,11 @@ pub fn jobs<Row: JobRow>(input: SectionInput<'_>, mut rows: Vec<Row>) -> JobsSec
         })
     });
     for row in &mut rows {
-        row.retain_metrics(&|key| input.public_fields.contains(&key));
+        let additional = source_fields
+            .iter()
+            .find(|(source, _)| *source == row.source().as_str())
+            .map_or(&[][..], |(_, fields)| *fields);
+        row.retain_metrics(&|key| input.public_fields.contains(&key) || additional.contains(&key));
     }
     JobsSection { header: input.header, rows }
 }

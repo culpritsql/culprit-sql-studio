@@ -124,12 +124,6 @@ pub struct GenericSection {
 }
 
 impl GenericSection {
-    pub fn public_projection(&self) -> Self {
-        let mut section = self.clone();
-        section.header.withhold_database_identity();
-        section
-    }
-
     pub fn text(&self, key: &str) -> Option<&LocalizedText> {
         self.body.values.iter().find_map(|value| match &value.cell {
             SectionCell::Text { text } if value.key == key => Some(text),

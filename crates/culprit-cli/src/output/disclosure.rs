@@ -31,6 +31,8 @@ pub(super) fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     if let Some(section) = &mut report.job_section {
         section.header.withhold_database_identity();
     }
+    // The owner-qualified Jobs section already carries the public rows.
+    report.jobs = None;
     report.summary.headline = policy.opaque(&report.summary.headline).into();
     report.summary.headline_message = None;
     report.summary.takeaway = report.summary.takeaway.as_deref().map(|text| policy.opaque(text).into());
