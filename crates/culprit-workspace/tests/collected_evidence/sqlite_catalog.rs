@@ -126,3 +126,147 @@ async fn selected_file_catalog_reopens_with_only_observed_structure() {
     assert_eq!(provenance.len(), 1);
     assert_eq!(provenance[0].0, 3);
 }
+
+#[tokio::test]
+async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("details.sqlite");
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer
+        .execute_batch(
+            "CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT DEFAULT 'private-default');
+         CREATE INDEX ix_label ON items(label);
+         CREATE TRIGGER items_update AFTER UPDATE ON items BEGIN SELECT 'private-body'; END;
+         INSERT INTO items VALUES (9007199254740993, 'a');
+         ANALYZE;",
+        )
+        .unwrap();
+    drop(writer);
+
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let provider = SqliteProvider::new(&culprit_core::ConnectionSpec {
+        engine: Some(culprit_core::engine_ids::SQLITE),
+        database: Some(path.to_string_lossy().into()),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let mut archives = Vec::new();
+    for kind in
+        [SnapshotDataset::Objects, SnapshotDataset::Triggers, SnapshotDataset::Statistics, SnapshotDataset::Sequences]
+    {
+        let request = CollectionRequest {
+            subject: CollectionSubject::Database,
+            selection: CollectionSelection::plain_snapshot(kind),
+            budget: CollectionBudget::default(),
+        };
+        let mut source = provider.telemetry_source(&request).unwrap();
+        let initial = source.describe().await.unwrap();
+        let CollectionRead::Page { records, next_cursor: None } = source.read_page(kind.stream(), None).await.unwrap()
+        else {
+            panic!("catalog point must fit on one page")
+        };
+        let native = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let family = if matches!(kind, SnapshotDataset::Objects | SnapshotDataset::Triggers) {
+            EvidenceFamily::ObjectDefinitions
+        } else {
+            EvidenceFamily::OperationalSamples
+        };
+        #[cfg(feature = "collector")]
+        let local = culprit_collector_host::analytical::test_support::LocalCaptureFixture::snapshot(
+            native.clone(),
+            records.clone(),
+        )
+        .await;
+        let header = native.observation.snapshot().unwrap();
+        let fixture =
+            Fixture::with_collector_bounds(native.clone(), records, &header.observed_from, &header.observed_until)
+                .await
+                .unwrap();
+        let capture = fixture.read_families(&[family]).await;
+        #[cfg(feature = "collector")]
+        assert_local_catalog_matches_archive(kind, &local, &capture, &roster).await;
+        archives.push((kind, capture, fixture));
+    }
+    std::fs::remove_file(path).unwrap();
+
+    for (kind, archive, fixture) in archives {
+        let section = culprit_workspace::collected_resources::catalog_section_in(&archive, &roster).unwrap();
+        assert_eq!(section.header.status, culprit_core::SectionStatus::Collected);
+        assert!(section.header.observed_rows.unwrap() > 0);
+        let wire = serde_json::to_string(&culprit_model::presentation::section::public_generic(&section)).unwrap();
+        for secret in ["private-body", "private-default", "details.sqlite", "CREATE TRIGGER"] {
+            assert!(!wire.contains(secret), "{wire}");
+        }
+        let entry = |name| section.body.entries.iter().find(|row| row.title.text() == name).unwrap();
+        match kind {
+            SnapshotDataset::Objects => {
+                let trigger = entry("items_update");
+                assert!(trigger.values.iter().any(|value| value.key == "relation"));
+                assert!(!trigger.values.iter().any(|value| value.key == "root-page"));
+                entry("ix_label");
+            }
+            SnapshotDataset::Triggers => assert_eq!(entry("items_update").values.len(), 1),
+            SnapshotDataset::Statistics => assert!(wire.contains("row-estimate") && wire.contains("ix_label")),
+            SnapshotDataset::Sequences => {
+                assert_eq!(
+                    entry("items").values[0].cell,
+                    culprit_model::SectionCell::Text { text: culprit_model::LocalizedText::raw("9007199254740993") },
+                );
+                fixture.remove_first_row(TelemetryStream::OperationalSamples);
+                let read = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
+                let missing = culprit_workspace::collected_resources::catalog_section_in(&read, &roster).unwrap();
+                assert_eq!(missing.header.status, culprit_core::SectionStatus::Partial);
+                assert!(missing.body.entries.is_empty());
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[cfg(feature = "collector")]
+async fn assert_local_catalog_matches_archive(
+    kind: SnapshotDataset,
+    fixture: &culprit_collector_host::analytical::test_support::LocalCaptureFixture,
+    archive: &culprit_core::evidence::EvidenceCapture,
+    roster: &culprit_core::Roster,
+) {
+    use culprit_collector_host::{analytical::test_support::FIXTURE_ROUTE_GENERATION, outbox::CompletedCaptureBudget};
+    use culprit_core::limits::OperationGuard;
+    use culprit_workspace::{
+        LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCaptureRoute, LocalCapturedAnalysis,
+        OutboxCaptureReader,
+    };
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()),
+    )
+    .unwrap();
+    let analysis = if matches!(kind, SnapshotDataset::Objects | SnapshotDataset::Triggers) {
+        LocalCaptureAnalysisKind::CatalogObjects
+    } else {
+        LocalCaptureAnalysisKind::CatalogMeasurements
+    };
+    let request = |operation| LocalCaptureRequest {
+        connection: "local-evidence",
+        route: Some(LocalCaptureRoute { id: "local-evidence", generation: FIXTURE_ROUTE_GENERATION }),
+        observation_id: &fixture.manifest.capture.observation_id,
+        analysis,
+        operation,
+    };
+    let guard = OperationGuard::new(reader.timeout()).unwrap();
+    let output = reader.analyze(request(guard.handle())).await.unwrap();
+    assert_eq!(output.kind(), analysis);
+    let LocalCapturedAnalysis::Catalog(local) = output else { panic!("catalog section") };
+    assert_eq!(local.original().capture, fixture.manifest.capture);
+    assert_eq!(local.collected_from(), fixture.manifest.started_at);
+    assert_eq!(Some(local.collected_until()), fixture.manifest.finished_at.as_deref());
+    assert_eq!(local.section(), &culprit_workspace::collected_resources::catalog_section_in(archive, roster).unwrap());
+
+    let operation = guard.handle();
+    drop(guard);
+    let stopped = reader.analyze(request(operation)).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&stopped), CollectionStop::Cancelled);
+}

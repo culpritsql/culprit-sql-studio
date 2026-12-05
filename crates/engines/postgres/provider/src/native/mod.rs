@@ -2,7 +2,7 @@
 pub(crate) mod activity;
 pub(crate) mod catalog {
     pub use culprit_pgwire_host::catalog::*;
-    pub use culprit_postgres_knowledge::family::catalog::{definitions as query, statistics_visibility};
+    pub use culprit_postgres_knowledge::family::catalog::{DefinitionRead, DefinitionText, statistics_visible};
 }
 pub(crate) mod cleanup;
 pub(crate) mod indexes;

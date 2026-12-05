@@ -2756,6 +2756,23 @@ def verify_sqlite_read_ownership(root, rust):
 
 
 
+def verify_family_catalog_wire_binding(root, rust):
+    bindings = {
+        "crates/culprit-pgwire-host/src": {"catalog.rs"},
+        "crates/engines/postgres/provider/src": {"catalog.rs", "signals.rs", "telemetry/mod.rs"},
+        "crates/engines/yugabyte/provider/src": {"catalog.rs", "native/schema.rs", "telemetry.rs"},
+    }
+    native_read = re.compile(r'"(?:native_values|has_definition)"|\bpg_catalog\.row_security_active\(')
+    for directory, files in bindings.items():
+        directory = root / directory
+        if not (directory / "lib.rs").is_file():
+            continue
+        for path, code in rust.under(directory):
+            if path.relative_to(directory).as_posix() in files and (match := native_read.search(code)):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "family catalog read and decoding belong to Knowledge"))
+
+
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
 LOCATOR_MACRO = re.compile(r"\bmacro_rules!\s+locate_error\s*\{")
 LOCATOR_CTOR = re.compile(r"\b__new_code_rule_locator\b")
@@ -3279,6 +3296,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_declared_source_descriptors(root, rust)
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
+    verify_family_catalog_wire_binding(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)
@@ -3485,13 +3503,13 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureAnalysisKind",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "ConnectionOutcomes",
           "Jobs", "Replication", "CurrentRequestWork", "StatementWork", "MaintenanceProgress", "Storage",
-          "Blocking", "SessionCensus"} | ENGINE_VARIANTS),
+          "Blocking", "SessionCensus", "CatalogObjects", "CatalogMeasurements"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureReadPlan",
          {"IncidentHistory", "SourceOverhead", "ResourceSamples", "Replication", "Activity", "QueryRuntime",
           "QueryWaits", "Snapshot", "Blocking"}),
         ("crates/culprit-workspace/src/local_captures.rs", "LocalCapturedAnalysis",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "Replication",
-          "Snapshot", "Blocking", "SessionCensus"} | ENGINE_VARIANTS),
+          "Snapshot", "Blocking", "SessionCensus", "Catalog"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalSnapshotReport",
          {"ConnectionOutcomes", "Jobs", "CurrentRequestWork", "StatementWork", "MaintenanceProgress",
           "Storage"} | ENGINE_VARIANTS),

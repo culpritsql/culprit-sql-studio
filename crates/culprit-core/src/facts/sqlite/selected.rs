@@ -229,6 +229,114 @@ pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRec
     accepted.then_some(()).ok_or_else(invalid)
 }
 
+/// Unwrap the admitted stream records. Native identity, values and wording all belong to SQLite Knowledge.
+pub(crate) fn catalog_section(
+    source: &CollectionDescription,
+    records: &[&TelemetryRecord],
+    read_complete: bool,
+) -> Result<Option<crate::GenericSection>> {
+    use culprit_model::{SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SourceState};
+    use culprit_sqlite_knowledge::catalog_section::{self, CatalogObject, CatalogRows};
+
+    let dataset = dataset(source)?;
+    let rows = match dataset {
+        FileDataset::Objects | FileDataset::Triggers => {
+            let objects = records
+                .iter()
+                .map(|record| {
+                    let TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
+                        fact: ObjectDefinitionFact::NativeCatalog(row),
+                        ..
+                    }) = record
+                    else {
+                        return Err(invalid());
+                    };
+                    CatalogObject::from_record(
+                        dataset,
+                        culprit_sqlite_knowledge::retained_catalog::RecordedRow {
+                            identity: &row.identity,
+                            kind: &row.object_type,
+                            properties: &row.properties,
+                        },
+                    )
+                })
+                .collect::<Result<_>>()?;
+            if dataset == FileDataset::Objects { CatalogRows::Objects(objects) } else { CatalogRows::Triggers(objects) }
+        }
+        FileDataset::Statistics => CatalogRows::Statistics(
+            records
+                .iter()
+                .map(|record| {
+                    let (identity, gauges) = catalog_gauges(record)?;
+                    catalog_section::statistics(identity, &gauges)
+                })
+                .collect::<Result<_>>()?,
+        ),
+        FileDataset::Sequences => CatalogRows::Sequences(
+            records
+                .iter()
+                .map(|record| {
+                    let (identity, gauges) = catalog_gauges(record)?;
+                    catalog_section::sequence(identity, &gauges)
+                })
+                .collect::<Result<_>>()?,
+        ),
+        _ => return Ok(None),
+    };
+    let native = source.observation.snapshot().ok_or_else(invalid)?;
+    let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
+    let outcome = crate::retained_synthesis::collected_resources::read_outcome(coverage, records.len(), read_complete)?;
+    let status = match outcome.state {
+        SourceState::Collected => SectionStatus::Collected,
+        SourceState::Empty => SectionStatus::Empty,
+        SourceState::Partial => SectionStatus::Partial,
+        SourceState::Unavailable => SectionStatus::Unavailable,
+        SourceState::NotApplicable => SectionStatus::NotApplicable,
+    };
+    let observed_rows = matches!(status, SectionStatus::Collected | SectionStatus::Empty | SectionStatus::Partial)
+        .then_some(records.len() as u32);
+    let unavailable_reasons =
+        outcome.reason.into_iter().map(|message| SectionReason { source: outcome.source.clone(), message }).collect();
+    Ok(Some(rows.word(SectionHeader {
+        id: String::new(),
+        title: culprit_model::LocalizedText::raw(""),
+        provenance: SectionProvenance {
+            engine: source.target.engine(),
+            scan_id: None,
+            database: source.target.database().cloned(),
+            taken_at: culprit_model::UtcInstant::parse(&native.observed_until)?,
+        },
+        status,
+        sources: vec![SectionSource { source: outcome.source, state: Some(outcome.state) }],
+        observed_rows,
+        unavailable_reasons,
+        limitations: vec![],
+    })))
+}
+
+fn catalog_gauges(
+    record: &TelemetryRecord,
+) -> Result<(&NativeIdentity, Vec<culprit_sqlite_knowledge::catalog_section::RecordedGauge<'_>>)> {
+    use culprit_sqlite_knowledge::catalog_section::RecordedGauge;
+    let TelemetryRecord::Operational(Observation { body: ObservationBody::CounterSet(point), .. }) = record else {
+        return Err(invalid());
+    };
+    let gauges = point
+        .counters
+        .iter()
+        .map(|sample| {
+            let MeasurementValue::Integer(value) = &sample.value else { return Err(invalid()) };
+            Ok(RecordedGauge {
+                key: &sample.key,
+                object: &sample.native_object,
+                field: &sample.native_name,
+                value: culprit_model::Counter::new(value.parse().map_err(|_| invalid())?),
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok((&point.identity, gauges))
+}
+
 pub(crate) struct WalProjection;
 
 impl crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection for WalProjection {

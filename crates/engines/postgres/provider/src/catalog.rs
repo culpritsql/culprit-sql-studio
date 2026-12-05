@@ -4,11 +4,12 @@ use crate::{
     probe::Probe,
     read::{query, query_one},
 };
-use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat, dialect::GrammarProfile};
-use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
+use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat};
 
 use culprit_pgwire_host::helpers::invalid;
-use culprit_postgres_knowledge::family::catalog as family_catalog;
+use culprit_postgres_knowledge::family::catalog::{
+    self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText,
+};
 
 pub(crate) async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Vec<TableStat>> {
     let sql = crate::native::relations::table_query;
@@ -53,46 +54,21 @@ pub(crate) async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Resul
     Ok(indexes)
 }
 
-pub(crate) async fn columns(
-    client: &mut impl QueryRead,
-    version: u32,
-    grammar: &GrammarProfile,
-) -> Result<Vec<ColumnInfo>> {
-    let kind = crate::native::catalog::Kind::Columns;
-    query(client, &crate::native::catalog::query(kind, version, true, 100_001))
+pub(crate) async fn columns(client: &mut impl QueryRead, version: u32) -> Result<Vec<ColumnInfo>> {
+    DefinitionRead::new(DefinitionKind::Columns, version, DefinitionText::Observed, 100_001)
+        .acquire(|sql, limit| async move { client.query(&sql, limit).await })
         .await?
         .into_iter()
-        .map(|row| {
-            crate::native::catalog::decode(
-                kind.object_type(),
-                row,
-                None,
-                culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
-                grammar,
-            )
-        })
-        .map(|result| {
-            let reading = result?;
-            family_catalog::project_column(&reading.definition.properties, reading.scan_definition())
-                .ok_or_else(invalid)
-        })
+        .map(|row| family_catalog::project_column(&row.properties, row.definition).ok_or_else(invalid))
         .collect()
 }
-pub(crate) async fn foreign_keys(client: &mut impl QueryRead, grammar: &GrammarProfile) -> Result<Vec<ForeignKey>> {
-    let kind = crate::native::catalog::Kind::ForeignKeys;
-    query(client, &crate::native::catalog::query(kind, 110_000, false, 100_001))
+
+pub(crate) async fn foreign_keys(client: &mut impl QueryRead) -> Result<Vec<ForeignKey>> {
+    DefinitionRead::new(DefinitionKind::ForeignKeys, 110_000, DefinitionText::Withheld, 100_001)
+        .acquire(|sql, limit| async move { client.query(&sql, limit).await })
         .await?
         .into_iter()
-        .map(|row| {
-            crate::native::catalog::decode(
-                kind.object_type(),
-                row,
-                None,
-                culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
-                grammar,
-            )
-        })
-        .map(|result| family_catalog::project_foreign_key(&result?.definition.properties).ok_or_else(invalid))
+        .map(|row| family_catalog::project_foreign_key(&row.properties).ok_or_else(invalid))
         .collect()
 }
 
@@ -117,4 +93,43 @@ pub(crate) async fn settings(
         Err(error) => collected.failure = Some(error),
     }
     Ok(collected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rows::Row;
+    use culprit_core::telemetry::CollectionStop;
+
+    struct CatalogSession(Result<Vec<Row>>);
+
+    #[async_trait::async_trait]
+    impl QueryRead for CatalogSession {
+        async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
+            assert!(sql.contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
+            assert!(sql.ends_with("LIMIT 100000"));
+            assert_eq!(limit, culprit_core::limits::MAX_RESULT_ROWS);
+            std::mem::replace(&mut self.0, Err(CollectionStop::InvalidPage.error()))
+        }
+    }
+
+    #[tokio::test]
+    async fn live_columns_keep_private_defaults_and_propagate_native_shutdown() {
+        let row = Row::from_fields([
+            ("native_id".into(), Some("42:1".into())),
+            ("native_values".into(), Some(
+                r#"{"ordinal":"1","schema_name":"public","table_name":"items","column_name":"id","data_type":"text","nullable":false}"#.into()
+            )),
+            ("has_definition".into(), Some("t".into())),
+            ("definition".into(), Some("'local default'::text".into())),
+        ]);
+        let list = columns(&mut CatalogSession(Ok(vec![row])), 160_000).await.unwrap();
+        assert_eq!(list[0].default.as_deref(), Some("'local default'::text"));
+        assert!(!list[0].nullable);
+
+        let error = columns(&mut CatalogSession(Err(CollectionStop::CancellationUnconfirmed.error())), 160_000)
+            .await
+            .unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    }
 }

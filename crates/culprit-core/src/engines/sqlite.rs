@@ -42,6 +42,7 @@ pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
     claims: selected::claims,
     projection: None,
     catalog: Some(crate::retained_synthesis::collected_evidence::catalogs::project_sqlite_catalog),
+    catalog_section: Some(selected::catalog_section),
     setting: Some(selected::project_setting),
     check_description: selected::check_description,
     check_record: selected::check_record,
@@ -52,6 +53,7 @@ pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
     claims: selected::claims_operational,
     projection: Some(&selected::WalProjection),
     catalog: None,
+    catalog_section: None,
     setting: None,
     ..SQLITE_FILE_READ
 };

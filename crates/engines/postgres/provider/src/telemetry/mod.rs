@@ -123,7 +123,13 @@ impl Recipe {
                 profile,
             )),
             Self::Settings => Ok(native::settings::capture_query(limit)),
-            Self::Catalog(kind) => Ok(native::catalog::query(kind, meta.version, false, limit)),
+            Self::Catalog(kind) => Ok(native::catalog::DefinitionRead::new(
+                kind,
+                meta.version,
+                native::catalog::DefinitionText::Withheld,
+                limit,
+            )
+            .sql()),
             Self::Sequences => Ok(native::sequences::query(Some(limit))),
             Self::Cleanup => native::cleanup::capture_query(meta.version, meta.standby, limit),
             Self::Replication => native::replication::query(
@@ -169,14 +175,14 @@ impl Recipe {
                 Ok((record.source.clone(), TelemetryRecord::ObjectDefinition(record)))
             }
             Self::Catalog(kind) => {
-                let definition = native::catalog::decode(
-                    kind.object_type(),
-                    row.clone(),
-                    Some(&meta.database_oid),
-                    budget.max_sql_bytes as usize,
-                    grammar,
-                )?
-                .definition;
+                let declared = native::catalog::DefinitionRead::new(
+                    kind,
+                    meta.version,
+                    native::catalog::DefinitionText::Withheld,
+                    budget.max_snapshot_rows as usize + 1,
+                );
+                let definition =
+                    NativeCatalogDefinition::from_family_catalog(kind, declared.decode(row)?, &meta.database_oid)?;
                 let source = kind.source().to_owned();
                 let record = if matches!(kind, native::catalog::Kind::Statistics) {
                     let counters = NativeCounterSet {
@@ -465,8 +471,12 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
         if matches!(self.recipe, Recipe::Replication | Recipe::Cleanup) && !meta.full_visibility {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
         }
+        let io = &mut self.io;
         if matches!(self.recipe, Recipe::Catalog(native::catalog::Kind::Statistics))
-            && !native::catalog::statistics_visible(&mut self.io, &native::catalog::statistics_visibility()).await?
+            && !native::catalog::statistics_visible(move |sql, limit| async move {
+                crate::read::QueryRead::query(io, &sql, limit).await
+            })
+            .await?
         {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
         }
@@ -578,7 +588,11 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
             None => true,
         };
         let complete_scope = if matches!(self.recipe, Recipe::Catalog(native::catalog::Kind::Statistics)) {
-            native::catalog::statistics_visible(&mut self.io, &native::catalog::statistics_visibility()).await?
+            let io = &mut self.io;
+            native::catalog::statistics_visible(move |sql, limit| async move {
+                crate::read::QueryRead::query(io, &sql, limit).await
+            })
+            .await?
         } else {
             true
         };

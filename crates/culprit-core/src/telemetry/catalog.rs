@@ -86,6 +86,30 @@ pub struct NativeCatalogDefinition {
     pub predicate: Option<CatalogExpression>,
 }
 impl NativeCatalogDefinition {
+    /// Bind one selected family row to its admitted database and existing record envelope.
+    pub fn from_family_catalog(
+        kind: culprit_protocol::CatalogDefinitionKind,
+        row: culprit_postgres_knowledge::family::catalog::CatalogRow,
+        database_oid: &str,
+    ) -> Result<Self> {
+        use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
+        if row.definition.is_some() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        let definition = row.has_definition.then_some(CatalogExpression {
+            native_sha256: None,
+            payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        });
+        let value = Self {
+            identity: NativeIdentity::new(row.native_id).qualified("database_oid", database_oid),
+            object_type: kind.object_type().into(),
+            properties: row.properties,
+            definition,
+            predicate: None,
+        };
+        value.is_valid().then_some(value).ok_or_else(|| CollectionStop::InvalidPage.error())
+    }
+
     pub fn key(&self) -> Result<String> {
         serde_json::to_vec(&self.identity)
             .map(|bytes| digest(&bytes))
@@ -255,5 +279,29 @@ mod tests {
         assert_ne!(first.key().unwrap(), recreated.key().unwrap());
         recreated.created_without_offset.push('Z');
         assert!(!recreated.is_valid());
+    }
+}
+
+#[cfg(test)]
+mod family_catalog_tests {
+    use super::*;
+    use culprit_postgres_knowledge::family::catalog::{CatalogRow, DefinitionKind};
+
+    #[test]
+    fn catalog_binding_records_withholding_without_fabricating_a_digest() {
+        let row = CatalogRow {
+            native_id: "42:1".into(),
+            properties: [("column_name".into(), "status".into())].into(),
+            definition: None,
+            has_definition: true,
+        };
+        let bound = NativeCatalogDefinition::from_family_catalog(DefinitionKind::Columns, row.clone(), "12").unwrap();
+        assert_eq!(bound.identity, NativeIdentity::new("42:1").qualified("database_oid", "12"));
+        assert_eq!(bound.object_type, "column");
+        let expression = bound.definition.unwrap();
+        assert!(expression.native_sha256.is_none());
+        assert_eq!(expression.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+        let private = CatalogRow { definition: Some("'private'".into()), ..row };
+        assert!(NativeCatalogDefinition::from_family_catalog(DefinitionKind::Columns, private, "12").is_err());
     }
 }

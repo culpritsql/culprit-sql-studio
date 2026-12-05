@@ -64,6 +64,7 @@ pub enum LocalCapturedAnalysis {
     QueryWaitFragments(Box<LocalQueryWaitFragments>),
     RuntimeFragments(Box<LocalRuntimeFragments>),
     Snapshot(LocalSnapshotAnalysis),
+    Catalog(Box<LocalCatalogAnalysis>),
     Blocking(Box<LocalBlockingAnalysis>),
     SessionCensus(Box<LocalSessionCensus>),
     Replication(Box<LocalReplication>),
@@ -78,10 +79,40 @@ impl LocalCapturedAnalysis {
             Self::RuntimeFragments(_) => LocalCaptureAnalysisKind::RuntimeFragments,
             Self::Mssql(analysis) => LocalCaptureAnalysisKind::Mssql(analysis.kind()),
             Self::Snapshot(analysis) => analysis.report().kind(),
+            Self::Catalog(analysis) => analysis.kind,
             Self::Blocking(_) => LocalCaptureAnalysisKind::Blocking,
             Self::SessionCensus(_) => LocalCaptureAnalysisKind::SessionCensus,
             Self::Replication(_) => LocalCaptureAnalysisKind::Replication,
         }
+    }
+}
+
+/// Presentation of one verified catalog capture, retaining its independent client and native clocks.
+#[derive(Debug)]
+pub struct LocalCatalogAnalysis {
+    kind: LocalCaptureAnalysisKind,
+    original: culprit_core::telemetry::DiagnosticCaptureRef,
+    collected_from: String,
+    collected_until: String,
+    bytes_read: u64,
+    section: culprit_core::GenericSection,
+}
+
+impl LocalCatalogAnalysis {
+    pub fn original(&self) -> &culprit_core::telemetry::DiagnosticCaptureRef {
+        &self.original
+    }
+    pub fn collected_from(&self) -> &str {
+        &self.collected_from
+    }
+    pub fn collected_until(&self) -> &str {
+        &self.collected_until
+    }
+    pub fn bytes_read(&self) -> u64 {
+        self.bytes_read
+    }
+    pub fn section(&self) -> &culprit_core::GenericSection {
+        &self.section
     }
 }
 

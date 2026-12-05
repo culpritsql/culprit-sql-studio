@@ -57,9 +57,10 @@ pub use local_capture_actions::LocalCaptureScan;
 pub use local_captures::{
     AuthorizedLocalCaptureRequest, LocalActivityRead, LocalBlockingAnalysis, LocalCaptureAnalysisKind,
     LocalCaptureReader, LocalCaptureRequest, LocalCaptureRoute, LocalCaptureTask, LocalCapturedAnalysis,
-    LocalHyperscaleLogComponents, LocalMemoryClerks, LocalOperationalCapture, LocalPageServerReads, LocalPoolSettings,
-    LocalQueryWaitFragments, LocalReplication, LocalRuntimeFragments, LocalSessionCensus, LocalSnapshotAnalysis,
-    LocalSnapshotReport, LocalSourceOverhead, LocalWaitCounters, MssqlCapturedAnalysis, capture_scope_denied,
+    LocalCatalogAnalysis, LocalHyperscaleLogComponents, LocalMemoryClerks, LocalOperationalCapture,
+    LocalPageServerReads, LocalPoolSettings, LocalQueryWaitFragments, LocalReplication, LocalRuntimeFragments,
+    LocalSessionCensus, LocalSnapshotAnalysis, LocalSnapshotReport, LocalSourceOverhead, LocalWaitCounters,
+    MssqlCapturedAnalysis, capture_scope_denied,
 };
 #[cfg(feature = "collector")]
 pub use local_captures::{

@@ -32,14 +32,11 @@ async fn observe(
     }
     let tables = coverage.read_rows(&sources::TABLES, catalog::tables(session).await).unwrap_or_default();
     let indexes = coverage.read_rows(&sources::INDEXES, catalog::indexes(session, &probe).await).unwrap_or_default();
-    let columns = coverage
-        .read_rows(&sources::COLUMNS, catalog::columns(session, &probe, profile.grammar()).await)
-        .unwrap_or_default();
-    let foreign_keys = coverage
-        .read_rows(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe, profile.grammar()).await)
-        .unwrap_or_default();
+    let columns = coverage.read_rows(&sources::COLUMNS, catalog::columns(session, &probe).await).unwrap_or_default();
+    let foreign_keys =
+        coverage.read_rows(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe).await).unwrap_or_default();
     let settings = coverage.read_rows(&sources::SETTINGS, catalog::settings(session).await).unwrap_or_default();
-    let constraints = catalog::constraints(session, probe.compatibility, profile.grammar()).await;
+    let constraints = catalog::constraints(session, probe.compatibility).await;
     let truncated = constraints.as_ref().is_ok_and(|(_, truncated)| *truncated);
     let constraints = coverage.read_rows(&sources::CONSTRAINTS, constraints.map(|(rows, _)| rows)).unwrap_or_default();
     if truncated {

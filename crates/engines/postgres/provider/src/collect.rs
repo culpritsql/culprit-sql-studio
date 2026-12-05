@@ -39,8 +39,8 @@ pub async fn snapshot(
             let result = Ok::<_, culprit_core::Error>((
                 tables(&mut client, probe.version_num).await,
                 indexes(&mut client, &probe).await,
-                foreign_keys(&mut client, probe.owner.grammar()).await,
-                columns(&mut client, probe.version_num, probe.owner.grammar()).await,
+                foreign_keys(&mut client).await,
+                columns(&mut client, probe.version_num).await,
             ));
             client.finish(result).await
         },

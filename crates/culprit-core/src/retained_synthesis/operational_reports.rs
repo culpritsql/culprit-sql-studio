@@ -78,6 +78,8 @@ pub fn explain_in(
         | LocalCaptureAnalysisKind::RuntimeFragments
         | LocalCaptureAnalysisKind::QueryWaitFragments
         | LocalCaptureAnalysisKind::SessionCensus
+        | LocalCaptureAnalysisKind::CatalogObjects
+        | LocalCaptureAnalysisKind::CatalogMeasurements
         | LocalCaptureAnalysisKind::Blocking => Err(DeliveryProblem::UnsupportedSchema.error()),
         LocalCaptureAnalysisKind::Mssql(kind) => kind.explain_retained_read(read, context, access),
         LocalCaptureAnalysisKind::Mysql(kind) => kind.explain_retained_read(read),

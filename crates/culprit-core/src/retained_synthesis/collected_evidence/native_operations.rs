@@ -61,10 +61,13 @@ type CatalogProjection = fn(
     &dyn OriginalProjection<NativeProjection>,
 ) -> Result<bool>;
 
+type CatalogSection = fn(&CollectionDescription, &[&TelemetryRecord], bool) -> Result<Option<crate::GenericSection>>;
+
 pub(crate) struct CaptureRegistration {
     pub(crate) claims: fn(&MeaningKey) -> Result<bool>,
     pub(crate) projection: Option<&'static dyn OperationalProjection>,
     pub(crate) catalog: Option<CatalogProjection>,
+    pub(crate) catalog_section: Option<CatalogSection>,
     pub(crate) setting: Option<fn(&SettingObservation, bool) -> Result<Option<crate::Setting>>>,
     pub(crate) check_description: fn(&CollectionDescription) -> Result<()>,
     pub(crate) check_record: fn(&CollectionDescription, &TelemetryRecord) -> Result<()>,
@@ -156,6 +159,25 @@ pub(super) fn project_declared_catalog(
     let Some(project) = read.registration.catalog else { return Ok(false) };
     read.check_description()?;
     project(context, native, input, original)
+}
+
+/// Present the authenticated native point supplied by the existing local or warehouse reader.
+pub fn catalog_section_in<'a>(
+    source: &CollectionDescription,
+    records: impl IntoIterator<Item = &'a ExportedRecord>,
+    read_complete: bool,
+    roster: &Roster,
+    owner: Engine,
+) -> Result<Option<crate::GenericSection>> {
+    roster.admit_value(source)?;
+    let Some(read) = DeclaredCapture::admit(source, owner)? else { return Ok(None) };
+    let Some(project) = read.registration.catalog_section else { return Ok(None) };
+    read.check_description()?;
+    let records = records.into_iter().collect::<Vec<_>>();
+    culprit_evidence::original_projection::validate_native_records(source, records.iter().copied())?;
+    culprit_evidence::original_projection::admit_records_in(source, records.iter().copied(), roster)?;
+    let rows = records.iter().map(|record| &record.record).collect::<Vec<_>>();
+    project(source, &rows, read_complete)
 }
 
 pub(crate) fn project_declared_setting(
