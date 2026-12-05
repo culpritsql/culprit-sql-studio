@@ -78,15 +78,21 @@ mod tests {
     #[test]
     fn capture_allowlist_excludes_credentials_and_retains_native_scope_and_units() {
         let sql = capture_query(1000);
-        assert!(!sql.contains("primary_conninfo"));
-        assert!(!sql.contains("password"));
-        assert!(sql.contains("track_io_timing"));
+        assert!(sql.contains("name=ANY($1::text[])"));
+        let culprit_pgwire::ArrayParameter::Text(names) = capture_parameter() else {
+            panic!("settings bind a text array");
+        };
+        assert!(names.iter().any(|name| name == "track_io_timing"));
+        for excluded in ["primary_conninfo", "password"] {
+            assert!(!sql.contains(excluded));
+            assert!(!names.iter().any(|name| name.contains(excluded)));
+        }
         let row = Row::from_fields(
             [
                 ("name", Some("work_mem")),
                 ("setting", Some("4096")),
                 ("unit", Some("kB")),
-                ("boot_val", Some("4096")),
+                ("boot_value", Some("4096")),
                 ("source", Some("session")),
                 ("context", Some("user")),
                 ("pending_restart", Some("f")),

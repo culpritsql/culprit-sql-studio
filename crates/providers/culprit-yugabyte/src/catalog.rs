@@ -337,6 +337,7 @@ mod tests {
                     .to_string(),
                 ),
             ),
+            ("definition".into(), None),
             ("has_definition".into(), Some("t".into())),
         ]);
         for extra_row in [false, true] {

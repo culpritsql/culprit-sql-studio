@@ -28,7 +28,11 @@ fn catalog_with_aggregates(granular: bool) -> Vec<Row> {
     result
 }
 fn aggregate(granular: Option<&str>) -> Row {
-    row(&[
+    aggregate_with_frontier(granular, None)
+}
+
+fn aggregate_with_frontier(granular: Option<&str>, frontier: Option<[&str; 3]>) -> Row {
+    let mut fields = vec![
         ("observed_at", Some(AT)),
         ("hypertable_schema", Some("public")),
         ("hypertable_name", Some("raw readings")),
@@ -40,7 +44,16 @@ fn aggregate(granular: Option<&str>) -> Row {
         ("materialization_hypertable_schema", Some("_timescaledb_internal")),
         ("materialization_hypertable_name", Some("_materialized_hypertable_2")),
         ("granular_refresh_enabled", granular),
-    ])
+    ];
+    if let Some([watermark, lowest, greatest]) = frontier {
+        fields.extend([
+            ("mat_hypertable_id", Some("2")),
+            ("watermark", Some(watermark)),
+            ("lowest_modified_value", Some(lowest)),
+            ("greatest_modified_value", Some(greatest)),
+        ]);
+    }
+    row(&fields)
 }
 fn reader_with_aggregates(rows: Vec<Row>, granular: bool) -> Reader {
     let mut io = reader();
@@ -175,32 +188,7 @@ async fn extension_or_view_replacement_discards_provisional_configuration_and_ze
 
 #[tokio::test]
 async fn a_qualified_materialization_read_preserves_the_finite_pending_range_but_drops_a_changed_catalog() {
-    let recorded = || {
-        Row::from_fields([
-            ("watermark".to_owned(), Some("1762000000000000".to_owned())),
-            ("lowest_modified_value".to_owned(), Some("1761900000000000".to_owned())),
-            ("greatest_modified_value".to_owned(), Some("1761903599999999".to_owned())),
-        ])
-    };
-    let native = recorded();
-    let config = aggregate(None);
-    let fields = [
-        "observed_at",
-        "hypertable_schema",
-        "hypertable_name",
-        "view_schema",
-        "view_name",
-        "view_owner",
-        "materialized_only",
-        "compression_enabled",
-        "materialization_hypertable_schema",
-        "materialization_hypertable_name",
-        "granular_refresh_enabled",
-        "watermark",
-        "lowest_modified_value",
-        "greatest_modified_value",
-    ];
-    let data = Row::from_fields(fields.iter().map(|key| (key.to_string(), config.text(key).or(native.text(key)))));
+    let data = aggregate_with_frontier(None, Some(["1762000000000000", "1761900000000000", "1761903599999999"]));
     for stable in [true, false] {
         let mut io = reader_with_aggregates(vec![data.clone()], false);
         for index in [1, 6] {
@@ -228,9 +216,7 @@ async fn a_qualified_materialization_read_preserves_the_finite_pending_range_but
 #[test]
 fn an_open_invalidation_or_missing_watermark_does_not_claim_a_changed_historical_bucket() {
     let aggregate = aggregate(None);
-    let open = replace(&aggregate, "watermark", Some("1762000000000000"));
-    let open = replace(&open, "lowest_modified_value", Some("1761900000000000"));
-    let open = replace(&open, "greatest_modified_value", Some("9223372036854775807"));
+    let open = aggregate_with_frontier(None, Some(["1762000000000000", "1761900000000000", "9223372036854775807"]));
     let open = jobs::ContinuousAggregateRow::decode(|name| open.value(name)).unwrap();
     let state = open.materialization.unwrap();
     let projected = TimescaleMaterialization::from_native_micros(state.watermark, state.modified_range).unwrap();

@@ -11,6 +11,7 @@ fn fresh_snapshot() -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.server.database = "sample".into();
+    snapshot.identity = target().database().cloned();
     snapshot.observations.clear();
     snapshot.sources.clear();
     snapshot
@@ -117,7 +118,6 @@ async fn scan_retained_history(active: i64, retained: i64, at: &str) -> Snapshot
     responses[4] = Ok(vec![native::suspect_pages::tests::row(active, retained)]);
     let mut io = FakeRead::new(responses);
     let mut snapshot = fresh_snapshot();
-    snapshot.identity = target().database().cloned();
     snapshot.taken_at = at.into();
     let probe = crate::probe::tests::probe(3, false);
     collect_with(&mut io, &probe, target(), &mut snapshot).await;
