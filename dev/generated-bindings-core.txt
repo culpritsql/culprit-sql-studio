@@ -84,7 +84,8 @@ CurrentExecutionProfileAnswer.ts CurrentExecutionProfileEvidence.ts CurrentExecu
 CurrentRequestWorkEntry.ts CurrentRequestWorkProfile.ts CurrentRequestWorkReport.ts
 CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts DatabasePropertiesObservation.ts
 DatabasePropertiesRead.ts DatabasePropertiesReport.ts DatabasePropertyCode.ts DatabasePropertyCodeKind.ts
-DatabasePropertyField.ts DatabasePropertyState.ts DeadlockEvent.ts DefaultGenerator.ts DefinitionCoverage.ts
+DatabasePropertyField.ts DatabasePropertyState.ts DeadlockEvent.ts DeclaredSample.ts DefaultGenerator.ts
+DefinitionCoverage.ts
 DeliveryProblem.ts DerivedAttributionStatus.ts DerivedCaller.ts DerivedCatalogProvenance.ts
 DerivedCatalogTime.ts DerivedCausalRole.ts DerivedCausalRoleKind.ts DerivedCause.ts DerivedChange.ts
 DerivedChangeEvaluation.ts DerivedCheckEvaluation.ts DerivedContextIssue.ts DerivedDiagnosis.ts
@@ -307,7 +308,7 @@ StatementGrantStatistics.ts StatementOrigin.ts StatementOutcomeCounts.ts Stateme
 StatementReferences.ts StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts StorageField.ts
 StorageFileSizeBasis.ts StorageFileSummary.ts StoragePointRef.ts StoragePopulation.ts StorageRead.ts
-StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPagePoint.ts SuspectPageRow.ts SuspectPagesScope.ts
+StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts TableFullTextEntry.ts TableFullTextReport.ts
 TableMemoryOrigin.ts TableMemoryReport.ts TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts
 TableTemporalEntry.ts TableTemporalField.ts TableTemporalReport.ts TaskAllocationActivity.ts TaskRequestCheck.ts

@@ -101,7 +101,7 @@ pub use storage::{MssqlDatabaseFile, MssqlDatabaseFileProfile};
 pub(in crate::telemetry) use storage::{database_file_observation, is_shared_tempdb_log_owner};
 pub(crate) use suspect_pages::retained_suspect_pages_from_captured;
 pub use suspect_pages::{
-    SUSPECT_PAGES_CAPTURE, SuspectPagePoint, retained_suspect_pages, suspect_page_context,
+    SUSPECT_PAGES_CAPTURE, retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample,
     suspect_pages_header_is_valid,
 };
 pub use table_memory::*;

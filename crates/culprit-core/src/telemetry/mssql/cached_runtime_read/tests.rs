@@ -280,10 +280,9 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         if malformed_key {
             read.observations[0].key = digest(b"changed-original-key");
         } else {
-            read.observations[0].body = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::SuspectPagesSample(Box::new(SuspectPagePoint {
-                    observed_at: crate::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
-                    row: culprit_mssql::suspect_pages::SuspectPageRow {
+            read.observations[0].body = suspect_page_observation(
+                culprit_mssql::suspect_pages::sample(
+                    culprit_mssql::suspect_pages::SuspectPageRow {
                         database: "private-foreign-cache-fact".into(),
                         native_database_id: 7,
                         database_writable: Some(true),
@@ -291,8 +290,11 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
                         retained_rows: culprit_model::Counter::new(1),
                         last_reported_time_without_offset: None,
                     },
-                })),
-            ));
+                    crate::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
+                )
+                .unwrap(),
+            )
+            .body;
         }
         assert!(!read.is_valid());
         let original = snapshot(read);

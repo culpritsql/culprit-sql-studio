@@ -1,8 +1,4 @@
-use culprit_core::{
-    ErrorCode, SourceState,
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
+use culprit_core::{ErrorCode, SourceState, observation::DeclaredSample, telemetry::*};
 use culprit_evidence::analytical::{
     RowProjection,
     evidence::{EvidenceFamily, EvidenceReadBudget},
@@ -28,7 +24,7 @@ pub(super) fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecor
         let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else {
             panic!("expected one retained history point");
         };
-        let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPagesSample(point))) = &mut row.body else {
+        let ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(point)) = &mut row.body else {
             panic!("expected a retained history point");
         };
         point.row.retained_rows = culprit_model::Counter::parse(ACTIVE_RETAINED_ROWS).unwrap();
@@ -124,6 +120,7 @@ pub(super) fn assert_readback(
     assert_eq!(point.row.last_reported_time_without_offset.as_deref(), native_at);
     assert_eq!(observations[0].key, point.key);
     assert_eq!(observations[0].source, culprit_core::source_id::SUSPECT_PAGES);
+    assert_eq!(suspect_page_sample(observations[0]).unwrap(), point);
 
     let row = &capture.records()[0];
     let receipt = &batch.rows[0];

@@ -74,7 +74,7 @@ pub(crate) struct SequenceFact {
     pub key: String,
     pub capacity: SequenceCapacity,
 }
-type SuspectPages = culprit_core::telemetry::SuspectPagePoint;
+type SuspectPages = culprit_mssql_knowledge::suspect_pages::SuspectPageSample;
 #[derive(Clone)]
 pub(crate) enum Facts {
     Spaces(Vec<SpaceFact>),

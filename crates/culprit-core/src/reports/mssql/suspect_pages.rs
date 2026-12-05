@@ -1,11 +1,8 @@
 //! Public section from a settled scan or authenticated original, using the owner's one interpretation.
 use crate::facts::mssql::read_contract;
-use crate::{Result, SnapshotDraft as Snapshot, SourceOutcome, message, telemetry::CollectionStop};
-use culprit_model::{
-    GenericSection, LocalizedText, SectionBody, SectionCell, SectionHeader, SectionProvenance, SectionReason,
-    SectionSource, SectionStatus, SectionValue, UtcInstant,
-};
-use culprit_mssql::suspect_pages::{READ, SuspectPagesRead, SuspectPagesScope, SuspectPagesSection};
+use crate::{Result, SnapshotDraft as Snapshot, SourceOutcome, telemetry::CollectionStop};
+use culprit_model::{GenericSection, SectionProvenance, UtcInstant};
+use culprit_mssql::suspect_pages::{READ, SuspectPagesRead, SuspectPagesScope, build_section};
 use culprit_protocol::ObservationFrame;
 
 pub const SECTION_ID: &str = READ.source.name;
@@ -51,8 +48,7 @@ pub fn coverage_only(snapshot: &Snapshot, source: &SourceOutcome) -> Result<Gene
     } else {
         coverage.recorded(&READ.source, state, None);
     }
-    let words = (READ.meaning)(None, &coverage)?.ok_or_else(|| CollectionStop::InvalidPage.error())?;
-    Ok(project(words, scan_provenance(snapshot)?, None))
+    build_section(None, &coverage, scan_provenance(snapshot)?)?.ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
 /// Keep native target provenance inside the admitted report, out of the public evidence projection.
@@ -72,74 +68,6 @@ fn scan_provenance(snapshot: &Snapshot) -> Result<SectionProvenance> {
 }
 
 fn word_read(read: &SuspectPagesRead, origin: SectionProvenance) -> Result<GenericSection> {
-    let words = (READ.meaning)(Some(read), &culprit_model::Coverage::default())?
-        .ok_or_else(|| CollectionStop::InvalidPage.error())?;
-    Ok(project(words, origin, Some(read)))
-}
-
-fn project(
-    words: SuspectPagesSection,
-    provenance: SectionProvenance,
-    read: Option<&SuspectPagesRead>,
-) -> GenericSection {
-    use culprit_model::SourceState;
-
-    let status = match words.source_state {
-        SourceState::Collected => SectionStatus::Collected,
-        SourceState::Empty => SectionStatus::Empty,
-        SourceState::Partial => SectionStatus::Partial,
-        SourceState::Unavailable => SectionStatus::Unavailable,
-        SourceState::NotApplicable => SectionStatus::NotApplicable,
-    };
-    let source = READ.source_id();
-    let reasons =
-        words.unavailable_reason.into_iter().map(|message| SectionReason { source: source.clone(), message }).collect();
-    let observed_rows = read.and_then(|read| if read.rows.is_empty() { None } else { Some(1) });
-    let mut values = Vec::new();
-    if let Some(read) = read {
-        if let ObservationFrame::Snapshot { observed_from, observed_until, .. } = &read.description.observation {
-            values.extend([
-                text("observed_from", LocalizedText::raw(""), observed_from.to_string()),
-                text("observed_until", LocalizedText::raw(""), observed_until.to_string()),
-            ]);
-        }
-        if let Some(point) = read.rows.first() {
-            values.extend([
-                text("database", message!("view.suspect_pages.database"), point.row.database.clone()),
-                text(
-                    "native_database_id",
-                    message!("view.database_properties.native_database_id"),
-                    point.row.native_database_id.to_string(),
-                ),
-            ]);
-        }
-    }
-    if let Some(at) = words.observed_at {
-        values.push(text("observed_at", message!("view.database_properties.native_clock"), at.to_string()));
-    }
-    if let (Some(retained), Some(active)) = (words.retained_rows, words.active_rows) {
-        values.push(text("retained_rows", message!("view.suspect_pages.retained"), retained.get().to_string()));
-        values.push(text("active_rows", message!("view.suspect_pages.active"), active.get().to_string()));
-    }
-    if let Some(at) = words.last_reported_time_without_offset {
-        values.push(text("last_active_at", message!("view.suspect_pages.last_active_time"), at));
-    }
-
-    GenericSection {
-        header: SectionHeader {
-            id: SECTION_ID.into(),
-            title: words.title,
-            provenance,
-            status,
-            sources: vec![SectionSource { source, state: Some(words.source_state) }],
-            observed_rows,
-            unavailable_reasons: reasons,
-            limitations: words.limitations,
-        },
-        body: SectionBody { summary: Some(words.summary), values, ..Default::default() },
-    }
-}
-
-fn text(key: &str, label: impl Into<LocalizedText>, value: String) -> SectionValue {
-    SectionValue { key: key.into(), label: label.into(), cell: SectionCell::Text { text: LocalizedText::raw(value) } }
+    build_section(Some(read), &culprit_model::Coverage::default(), origin)?
+        .ok_or_else(|| CollectionStop::InvalidPage.error())
 }

@@ -3,7 +3,7 @@ use super::*;
 use crate::read::{database_writable, optional_text};
 use culprit_core::telemetry::*;
 use culprit_model::Counter;
-use culprit_mssql_knowledge::suspect_pages::{READ, SuspectPageRow};
+use culprit_mssql_knowledge::suspect_pages::{READ, SuspectPageRow, sample};
 
 pub(super) fn query() -> String {
     READ.query.to_owned()
@@ -27,10 +27,7 @@ pub(super) fn decode(rows: &[crate::value::Rec]) -> Result<SuspectPages> {
     let row_value = SuspectPageRow::from_batch(code, point).map_err(|error| {
         if CollectionStop::from_error(&error) == CollectionStop::InvalidPage { invalid_data() } else { error }
     })?;
-    Ok(SuspectPages {
-        row: row_value,
-        observed_at: culprit_model::UtcInstant::try_from(canonical_time(&text(row, "observed_at")?)?)?,
-    })
+    sample(row_value, culprit_model::UtcInstant::try_from(canonical_time(&text(row, "observed_at")?)?)?)
 }
 
 #[cfg(test)]

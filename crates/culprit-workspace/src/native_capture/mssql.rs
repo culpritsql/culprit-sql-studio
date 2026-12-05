@@ -1,9 +1,9 @@
 //! Validate the retained suspect-page declaration and its native rows.
 use culprit_core::{
-    Engine, ObservationBody, Result, engine_ids,
-    facts::{EngineFact, MssqlFact},
+    Engine, Result, engine_ids,
     telemetry::{
-        CollectionDescription, CollectionStop, MssqlDataset, SnapshotDataset, TelemetryRecord, suspect_page_context,
+        CollectionDescription, CollectionStop, MssqlDataset, SnapshotDataset, TelemetryRecord, retained_suspect_pages,
+        suspect_page_context,
     },
 };
 
@@ -18,11 +18,5 @@ pub(super) fn check_description(source: &CollectionDescription) -> Result<()> {
 pub(super) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
     let bad_row = || CollectionStop::InvalidPage.error();
     let TelemetryRecord::Operational(row) = record else { return Err(bad_row()) };
-    let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPagesSample(point))) = &row.body else {
-        return Err(bad_row());
-    };
-    if row.source != culprit_core::source_id::SUSPECT_PAGES || !point.fits_source(source) || point.key()? != row.key {
-        return Err(bad_row());
-    }
-    Ok(())
+    retained_suspect_pages(source, &[row], true).map(|_| ())
 }

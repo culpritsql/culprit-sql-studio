@@ -1,5 +1,5 @@
 use culprit_model::{DatabaseIdentity, EngineId, SourceContinuity};
-use culprit_protocol::{CollectionDescriptionFields, CollectionTarget, Sample};
+use culprit_protocol::{CollectionDescriptionFields, CollectionTarget};
 
 use super::*;
 use crate::authority::fixture::{local, point};
@@ -21,19 +21,20 @@ fn read() -> CapturedRead<SuspectPages> {
                 sources: vec![StateSourceCoverage::collected(SOURCE.into(), 1)],
             },
         },
-        rows: vec![Sample {
-            source: READ.source_id(),
-            key: "first".into(),
-            observed_at: point(2),
-            row: SuspectPageRow {
-                database: "shop".into(),
-                native_database_id: 7,
-                database_writable: None,
-                active_rows: Counter::new(0),
-                retained_rows: Counter::new(8),
-                last_reported_time_without_offset: None,
-            },
-        }],
+        rows: vec![
+            sample(
+                SuspectPageRow {
+                    database: "shop".into(),
+                    native_database_id: 7,
+                    database_writable: None,
+                    active_rows: Counter::new(0),
+                    retained_rows: Counter::new(8),
+                    last_reported_time_without_offset: None,
+                },
+                point(2),
+            )
+            .unwrap(),
+        ],
         read_complete: true,
     }
 }
@@ -134,9 +135,12 @@ fn selected_capture_requires_the_writable_primary_and_the_current_numeric_databa
     let coverage = Coverage::default();
     assert!((READ.meaning)(Some(&read), &coverage).is_ok());
 
-    read.rows[0].row.native_database_id = 8;
+    let original = read.rows[0].clone();
+    let mut row = original.row.clone();
+    row.native_database_id = 8;
+    read.rows[0] = sample(row, original.observed_at.clone()).unwrap();
     assert!((READ.meaning)(Some(&read), &coverage).is_err());
-    read.rows[0].row.native_database_id = 7;
+    read.rows[0] = original;
 
     let SuspectPagesScope::Selected { database_writable, .. } = &mut read.description.scope else { unreachable!() };
     *database_writable = false;
