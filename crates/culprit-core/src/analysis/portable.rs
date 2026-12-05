@@ -135,25 +135,12 @@ fn analyze_with_native_signals(
     scan: &Scan<'_>,
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
-    use checks::{pressure, signals, yugabyte};
+    use checks::{pressure, yugabyte};
     use pressure::kit::ScanEvidence;
 
     let snapshot = source.wire();
     let engine = source.engine();
-    let access = EngineAccess::admitted(engine);
-    let plans = CheckEngines::Admitted(source.roster()).plans();
     let origin = scan_origin(source, scan.base());
-    let workload = snapshot.workload.as_ref().map(|work| work.queries.as_slice()).unwrap_or_default();
-    let targets = ScanEvidence::new(
-        origin.clone(),
-        workload
-            .iter()
-            .enumerate()
-            .filter_map(|(position, query)| {
-                Some((position, signals::log_volume::log_target(snapshot, access, plans, query)?))
-            })
-            .collect(),
-    );
     let retention = snapshot
         .pressure
         .as_ref()
@@ -163,12 +150,8 @@ fn analyze_with_native_signals(
     let native = crate::native_spec(engine).bind_scan_checks(snapshot)?;
     let retries = yugabyte::internal_retries::bind(source)?;
     let snapshot_evidence = ScanEvidence::new(origin, snapshot);
-    let signals: &[&dyn Check] = &[
-        &signals::log_volume::LogVolumeDiagnosis { snapshot: &snapshot_evidence, targets: Some(&targets) },
-        &pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() },
-        &workers,
-        &retries,
-    ];
+    let signals: &[&dyn Check] =
+        &[&pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() }, &workers, &retries];
     let checks = signals
         .iter()
         .copied()
@@ -202,6 +185,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::signals::planning_time::bind(source, scan.base())),
         Box::new(checks::signals::big_result::bind(source, scan.base())),
         Box::new(checks::signals::replica_lag::bind(source)),
+        Box::new(checks::signals::log_volume::bind(source, scan.base())),
         Box::new(checks::queries::plan_insights::bind(source, scan.base())),
         Box::new(checks::signals::untrusted_constraint::bind(source, scan.base())),
         Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),

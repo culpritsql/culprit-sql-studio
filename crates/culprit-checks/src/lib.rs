@@ -4,6 +4,7 @@ pub mod big_result;
 pub mod connection_churn;
 pub mod deadlocks;
 pub mod indexes;
+pub mod log_volume;
 pub mod network_wait;
 pub mod operational_errors;
 pub mod plan_insights;

@@ -61,7 +61,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Legacy(&FailingQueryCheck),
         Kit(&PlanningTimeCheck),
         Kit(&JitOverheadCheck),
-        Legacy(&LogVolumeCheck),
+        Kit(&LogVolumeCheck),
         Legacy(&LockTimeCheck),
         Kit(&BigResultCheck),
         Legacy(&HotRowsCheck),

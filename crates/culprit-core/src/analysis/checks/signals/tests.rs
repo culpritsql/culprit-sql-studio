@@ -207,32 +207,12 @@ fn log_volume_per_row_and_share() {
         ..Default::default()
     });
     // Whether wal_compression is on decides both what the image count means and the advice: it was assumed off.
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LogVolumeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s);
     assert_eq!(f[0].title, "An update of orders writes 10.2 KB of WAL per row it changes");
     assert!(f[0].summary.contains("20K of its records are full-page images"), "{}", f[0].summary);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none(), "unknown wal_compression: no setting to change");
     set(&mut s, "wal_compression", "off");
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LogVolumeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s);
     assert!(f[0].summary.contains("Up to 78% of it is full-page images"), "{}", f[0].summary);
     assert_eq!(
         f[0].fix.as_ref().unwrap().sql.as_deref(),
@@ -240,17 +220,7 @@ fn log_volume_per_row_and_share() {
     );
     // Already compressed: the checkpoint interval is the lever, not the setting it already has.
     set(&mut s, "wal_compression", "lz4");
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LogVolumeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none());
     assert!(f[0].fix.as_ref().unwrap().summary.contains("wal_compression already shrinks"));
     // On a managed service the advice is the platform's control.
@@ -261,38 +231,11 @@ fn log_volume_per_row_and_share() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(crate::Platform::AmazonRds), owner).unwrap()
     };
-    let fix = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LogVolumeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }[0]
-    .fix
-    .clone()
-    .unwrap();
+    let fix = crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s)[0].fix.clone().unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
     // Reads are never log findings.
     first_query(&mut s).text = "SELECT 1".into();
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LogVolumeCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s).is_empty());
 }
 
 // A share of the log needs a measured volume a day: 30% of a few quiet minutes is nothing.
@@ -305,73 +248,17 @@ fn a_log_share_needs_a_daily_volume() {
     q.costs = Some(QueryCosts { log_bytes: Some(0.4 * GB), log_share: Some(0.6), ..Default::default() });
     s.workload.as_mut().unwrap().window_hours = Some(0.5);
     assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LogVolumeCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty(),
+        crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s).is_empty(),
         "0.4 GB in half an hour is a gigabyte a day only by stretching it"
     );
     // 2 GB inside half an hour are 2 GB inside that day: nothing is stretched.
     first_query(&mut s).costs.as_mut().unwrap().log_bytes = Some(2.0 * GB);
-    assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LogVolumeCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .len(),
-        1
-    );
+    assert_eq!(crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s).len(), 1);
     s.workload.as_mut().unwrap().window_hours = Some(24.0);
-    assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LogVolumeCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .severity,
-        Severity::Medium
-    );
+    assert_eq!(crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s)[0].severity, Severity::Medium);
     // pg_stat_statements before 14 can't say when its counts began: the window may be days longer.
     s.server.version = "13.16".into();
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &LogVolumeCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s).is_empty());
 }
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
