@@ -28,15 +28,11 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         "missing-index" => Some(FindingRole::MissingIndex),
         "unindexed-fk" => Some(FindingRole::UnindexedForeignKey),
         "regression" => Some(FindingRole::Regression),
-        "missing-histogram" => Some(FindingRole::MissingHistogram),
         "stale-stats" => Some(FindingRole::StaleStats),
-        "held-cleanup" => Some(FindingRole::HeldCleanup),
         _ => None,
     };
     let signal_slot = match check {
         "deadlocks" => Some(DashboardSignalSlot::Deadlocks),
-        "slow-storage" => Some(DashboardSignalSlot::SlowStorage),
-        "held-cleanup" => Some(DashboardSignalSlot::HeldCleanup),
         "failing-query" => Some(DashboardSignalSlot::FailingQuery),
         "multixact-age" => Some(DashboardSignalSlot::OperationalHealth),
         _ => None,
@@ -148,7 +144,10 @@ pub fn severity_for_impact(snapshot: &Snapshot, queries: &[&QueryStat], impact: 
 /// share and the amount a day it is of what the database ran in those scans ([`severity_over_scans`]); otherwise at the
 /// pace their runs came ([`severity_for_share_of`]). Never the scans' share with the time their totals hold.
 pub fn severity_for_statement_share(snapshot: &Snapshot, queries: &[&QueryStat], share: f64) -> Severity {
-    severity_over_scans(snapshot, queries, share).unwrap_or_else(|| severity_for_share_of(snapshot, queries, share))
+    snapshot.workload.as_ref().map_or_else(
+        || severity_for_share_of(snapshot, queries, share),
+        |workload| culprit_check_kit::workload_finding::severity_for_statement_share(workload, queries, share),
+    )
 }
 
 /// The amount alone of [`severity_for_statement_share`]: what `share` of database time spent by `queries` comes to a
@@ -921,21 +920,7 @@ pub fn rate_per_day(snapshot: &Snapshot, value: f64) -> Option<f64> {
 /// any). Every statement-level threshold a day (a "busy" bar, an amount behind a severity) is judged on it.
 pub fn rate_per_day_of(snapshot: &Snapshot, queries: &[&QueryStat], value: f64) -> Option<f64> {
     let w = snapshot.workload.as_ref()?;
-    let (time, runs): (f64, f64) = queries.iter().fold((0.0, 0.0), |(t, r), q| (t + q.total_time_ms, r + q.executions));
-    if queries.is_empty() {
-        return w.rate_per_day(value);
-    }
-    queries
-        .iter()
-        .map(|q| {
-            let part = match (time > 0.0, runs > 0.0) {
-                (true, _) => q.total_time_ms / time,
-                (false, true) => q.executions / runs,
-                _ => 1.0 / queries.len() as f64,
-            };
-            w.rate_per_day_of(q, value * part)
-        })
-        .sum()
+    culprit_check_kit::workload_finding::rate_per_day_of(w, queries, value)
 }
 
 /// Whether statement `q`'s `total` (its runs, rows, log…), counted over the workload window, comes to at least `per_day`

@@ -151,16 +151,7 @@ mod telemetry_signals {
 
     /// Stable within the source namespace only when workspace ingress bound the file label.
     pub fn file_reference_key(file: &FileReference) -> crate::Result<String> {
-        let mut identity = file.clone();
-        identity.name = identity
-            .name_token
-            .as_ref()
-            .ok_or_else(|| crate::telemetry::CollectionStop::InvalidPage.error())?
-            .as_str()
-            .to_owned();
-        serde_json::to_vec(&identity)
-            .map(|bytes| crate::telemetry::digest(&bytes))
-            .map_err(|_| crate::telemetry::CollectionStop::InvalidPage.error())
+        file.custody_key().ok_or_else(|| crate::telemetry::CollectionStop::InvalidPage.error())
     }
 
     /// Comparable pieces of the same log share counters and accounting. Keep individual file identities separately.

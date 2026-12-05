@@ -55,6 +55,7 @@ fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
     let mut report = report(vec![detached.clone(), detached.clone(), bound.clone()]);
     let mut finding =
         finding("slow-storage", "fixture", Category::Configuration, subject(SubjectKind::Database, "shop"));
+    finding.facts.signal_slot = Some(culprit_model::finding::DashboardSignalSlot::SlowStorage);
     finding.severity = Severity::High;
     finding.facts.storage_files = vec![detached.reference(), bound.reference()];
     report.findings.push(finding);

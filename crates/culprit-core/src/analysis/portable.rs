@@ -1,6 +1,6 @@
 //! Compose every available portable diagnosis using the same ordered check slots.
 
-use crate::{CheckEngines, EngineAccess, ResolvedSnapshot};
+use crate::{EngineAccess, ResolvedSnapshot};
 use culprit_check_kit::{Check, Contributed, Contributions, Scan};
 use culprit_model::{EngineRefusal, Result, Roster, SectionProvenance, SnapshotBase, finding::Finding};
 
@@ -160,8 +160,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
     use checks::{index_health, indexes, maintenance, mssql, mysql};
     let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
     let snapshot = source.wire();
-    let access = EngineAccess::admitted(source.engine());
-    let plans = CheckEngines::Admitted(source.roster()).plans();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
         Box::new(indexes::bind_filtered(source, scan.base())),
         Box::new(indexes::bind_unused(source, scan.base())?),
@@ -177,6 +175,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::pressure::held_cleanup::bind(source, scan.base())?),
         Box::new(checks::signals::operational_errors::bind(source, scan.base())),
         Box::new(checks::signals::connection_churn::bind(source, scan.base())),
+        Box::new(checks::signals::slow_storage::bind()),
         Box::new(checks::signals::planning_time::bind(source, scan.base())),
         Box::new(checks::signals::big_result::bind(source, scan.base())),
         Box::new(checks::signals::replica_lag::bind(source)),
@@ -204,9 +203,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
             mssql::lock_escalations::LockEscalationsCheck,
         );
     } else if owner == engine_ids::MYSQL {
-        result.push(Box::new(mysql::missing_histogram::MissingHistogramDiagnosis::from_snapshot(
-            snapshot, access, plans,
-        )?));
+        result.push(Box::new(mysql::missing_histogram::bind(source, scan.base())));
     }
     Ok(result)
 }

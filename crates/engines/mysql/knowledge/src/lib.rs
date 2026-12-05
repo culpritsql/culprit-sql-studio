@@ -12,6 +12,7 @@ pub mod catalog;
 pub mod checks;
 pub mod connection_limit_words;
 pub mod galera;
+pub mod histograms;
 pub mod jobs;
 pub mod native_failures;
 pub mod operational_sections;

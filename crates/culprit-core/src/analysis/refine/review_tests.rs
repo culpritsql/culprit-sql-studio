@@ -48,6 +48,7 @@ fn histogram_coverage_needs_an_actionable_leading_key() {
     let mut s = snapshot();
     let id = s.queries()[0].id.clone();
     let mut histogram = finding("missing-histogram", "shop.orders", &[&id]);
+    histogram.facts.refine_role = Some(culprit_model::finding::FindingRole::MissingHistogram);
     histogram.facts.histogram_columns = vec!["state".into(), "region".into()];
     histogram.metrics = vec![Metric::text("Renamed column label", "unrelated")];
     let mut index = finding("missing-index", "shop.orders(unrelated)", &[&id]);

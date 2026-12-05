@@ -576,6 +576,15 @@ pub struct FileReference {
     pub write_operation: Option<FileWriteOperation>,
 }
 
+impl FileReference {
+    /// Stable within the source namespace only when workspace ingress bound the file label.
+    pub fn custody_key(&self) -> Option<String> {
+        let mut identity = self.clone();
+        identity.name = identity.name_token.as_ref()?.as_str().to_owned();
+        serde_json::to_vec(&identity).ok().map(|bytes| crate::plan::digest(&bytes))
+    }
+}
+
 impl FileIo {
     pub fn reference(&self) -> FileReference {
         FileReference {
@@ -638,6 +647,13 @@ fn sum_exact(left: Option<Counter>, right: Option<Counter>) -> Option<Counter> {
 }
 
 impl FileIo {
+    pub fn has_recorded_details(&self) -> bool {
+        self.queued_read_ms.is_some()
+            || self.queued_write_ms.is_some()
+            || self.logical_size.is_some()
+            || self.maximum_size.is_some()
+    }
+
     /// Independent native facts for this exact file; none are a current bottleneck or a derived capacity verdict.
     pub fn recorded_details(&self) -> Vec<String> {
         let mut details = Vec::new();

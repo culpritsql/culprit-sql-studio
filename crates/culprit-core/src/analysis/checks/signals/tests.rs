@@ -458,20 +458,8 @@ fn slow_tempdb_and_log() {
             file("shop_log", "shop", FileKind::Log, 0.0, 0.0, 50_000.0, 600_000.0),
         ];
     });
-    let titles: Vec<String> = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &SlowStorageCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
-    .into_iter()
-    .map(|f| f.base.title)
-    .collect();
+    let titles: Vec<String> =
+        crate::analysis::checks::test_kit_run(&SlowStorageCheck, &s).into_iter().map(|f| f.base.title).collect();
     assert_eq!(
         titles,
         vec!["Recorded reads from tempdb averaged 45 ms", "Recorded log writes to shop's log averaged 12 ms"]
@@ -1291,17 +1279,7 @@ fn histograms_for_guessed_filter_columns() {
     // As the parser records it: the plan's facts, not its display properties, are what the checks read.
     crate::analysis::plan_fixture::edit(plan, |plan| plan.root.facts_mut().estimated_filtered_percent = Some(10.0));
     s.histograms = Some(vec![]);
-    let all = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &MissingHistogramCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let all = crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s);
     let f: Vec<&Finding> = all.iter().filter(|f| f.subject.name.ends_with(&format!(".{}", table.name))).collect();
     assert_eq!(f.len(), 1, "{all:?}");
     assert_eq!(f[0].title, format!("MySQL guesses how many {} rows match flavor: no histogram", table.name));
@@ -1314,40 +1292,14 @@ fn histograms_for_guessed_filter_columns() {
         buckets: Some(3.0),
     }]);
     assert!(
-        !{
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &MissingHistogramCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .iter()
-        .any(|f| f.title.contains("flavor"))
+        !crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s).iter().any(|f| f.title.contains("flavor"))
     );
     // MariaDB collects them with ANALYZE … PERSISTENT. Its guess is that the condition keeps every row: MySQL's 10%
     // isn't one there.
     s.histograms = Some(vec![]);
     s.server.product = "MariaDB 11.8.9".into();
     assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &MissingHistogramCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .iter()
-        .all(|f| !f.title.contains("flavor"))
+        crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s).iter().all(|f| !f.title.contains("flavor"))
     );
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
     crate::analysis::plan_fixture::edit(q.plan.as_mut().unwrap(), |fixture| {
@@ -1355,37 +1307,13 @@ fn histograms_for_guessed_filter_columns() {
         root.props.insert("filtered".into(), "100".into());
         root.facts_mut().estimated_filtered_percent = Some(100.0);
     });
-    let maria = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &MissingHistogramCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let maria = crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s);
     let f = maria.iter().find(|f| f.title.contains("flavor")).unwrap();
     assert!(f.title.starts_with("MariaDB guesses"));
     assert!(f.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("PERSISTENT FOR COLUMNS (`flavor`) INDEXES ()"));
     // MySQL 5.7 has no histograms: no finding at all.
     s.histograms = None;
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &MissingHistogramCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s).is_empty());
 }
 
 #[test]
