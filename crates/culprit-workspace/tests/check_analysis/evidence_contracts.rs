@@ -1148,7 +1148,8 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
 
     let snapshot = snapshot_with_slow_file();
-    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap());
+    let roster =
+        Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap());
     let engine = roster.require(&snapshot.server.engine).unwrap();
     let file = &snapshot.pressure.as_ref().unwrap().files[0];
     let token = file.name_token.clone().unwrap();
