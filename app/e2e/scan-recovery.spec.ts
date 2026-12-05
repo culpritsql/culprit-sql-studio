@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { ApiError } from "../src/lib/api";
 import english from "../../locales/en.json" with { type: "json" };
 import { openConnection, waitForReport } from "./demo";
 
@@ -15,7 +16,7 @@ for (const saved of [false, true]) {
       const { api } = await import(apiPath) as typeof import("../src/lib/api");
       const ready = getState().report;
       if (ready.status !== "ready") throw new Error("missing fixture report");
-      const error = { code: "connection_failed", message, hint };
+      const error: ApiError = { code: "connection_failed", message, hint };
       (await api()).scan = async () => ready.report;
       setState({ report: saved ? { ...ready, scanError: error } : { status: "error", error } });
     }, { saved, message, hint });
@@ -50,7 +51,7 @@ for (const saved of [false, true]) {
       const client = await api();
       const ready = getState().report;
       if (ready.status !== "ready") throw new Error("missing fixture report");
-      const error = { code: "query_failed", message: "native failure", hint: "CLI-only hint", detail: { "collection-stopped": "cancellation-unconfirmed" as const } };
+      const error: ApiError = { code: "query_failed", message: "native failure", hint: "CLI-only hint", detail: { "collection-stopped": "cancellation-unconfirmed" } };
       const acquisition = currentAcquisition(0);
       let pending = "a".repeat(32);
       let acknowledged = false;

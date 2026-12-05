@@ -14,11 +14,11 @@ import type { LocalizationApi } from "./api/localization";
 export type { UpdateInfo, UpdateProgress } from "./api/updates";
 export type { ScreenArea } from "./api/files";
 import { lazyResource } from "./requests";
-import type { ErrorDetail } from "../gen/ErrorDetail";
+import type { Error as BackendError } from "../gen/Error";
 
-export type ApiError = { code: string; message: string; hint: string | null; detail?: ErrorDetail | null; native_detail?: never };
+export type ApiError = BackendError & { native_detail?: never };
 
-export type DesktopWireError = Omit<ApiError, "native_detail"> & { native_detail?: string };
+export type DesktopWireError = BackendError & { native_detail?: string };
 
 /** An immediate desktop failure, separate from the error shape retained by the application. */
 export class DesktopError {
