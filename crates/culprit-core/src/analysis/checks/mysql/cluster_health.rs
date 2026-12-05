@@ -55,7 +55,7 @@ fn cluster_health_finding(s: &Snapshot, node: ClusterNode<'_>) -> Finding {
     let decision = cluster_decision(&s.server.database, node);
     let verdict = verdict(&decision.case);
     let words = cluster_health_words(&decision.case);
-    kit::legacy("cluster-health", decision, verdict, words)
+    kit::assemble_finding("cluster-health", decision, verdict, words)
 }
 
 fn cluster_decision<'s>(database: &str, node: ClusterNode<'s>) -> Decision<ClusterNode<'s>> {

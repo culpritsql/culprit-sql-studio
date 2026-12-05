@@ -286,7 +286,7 @@ fn disabled_autovacuum<'s>(snapshot: &'s Snapshot, behind: &[String]) -> Vec<Dis
 fn dead_rows_finding(_: &Snapshot, (access, case): (EngineAccess, DeadRows<'_>)) -> Finding {
     let words = words(&case, |schema, table| qualified_in(access.profile().dialect(), schema, table));
     let verdict = verdict(&case);
-    kit::legacy("dead-rows", evidence(case), verdict, words)
+    kit::assemble_finding("dead-rows", evidence(case), verdict, words)
 }
 
 fn verdict(case: &DeadRows<'_>) -> Verdict {

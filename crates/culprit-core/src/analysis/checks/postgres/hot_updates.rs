@@ -132,7 +132,7 @@ fn cold_updates_from<'s>(
 fn hot_updates_finding(_: &Snapshot, (access, cold): (EngineAccess, ColdUpdates<'_>)) -> Finding {
     let words = words(&cold, |schema, table| qualified_in(access.profile().dialect(), schema, table));
     let verdict = verdict(&cold);
-    kit::legacy("hot-updates", evidence(cold), verdict, words)
+    kit::assemble_finding("hot-updates", evidence(cold), verdict, words)
 }
 
 fn evidence(cold: ColdUpdates<'_>) -> Decision<ColdUpdates<'_>> {

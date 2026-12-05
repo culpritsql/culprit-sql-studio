@@ -53,7 +53,7 @@ fn multixact_age_finding(s: &Snapshot, case: MultixactAge<'_>) -> Finding {
     let decision = multixact_decision(&s.server.database, case);
     let verdict = multixact::verdict(&decision.case);
     let words = multixact::words(&decision.case);
-    kit::legacy("multixact-age", decision, verdict, words)
+    kit::assemble_finding("multixact-age", decision, verdict, words)
 }
 
 fn multixact_decision<'a>(database: &str, case: MultixactAge<'a>) -> Decision<MultixactAge<'a>> {

@@ -47,7 +47,7 @@ fn large_wal_from<'s>(bytes: Option<f64>, before: Option<&'s CounterReading>, ta
 fn sqlite_wal_finding(s: &Snapshot, wal: LargeWal<'_>) -> Finding {
     let decision = wal_decision(&s.server.database, wal);
     let words = wal_words(&decision.case);
-    kit::legacy("sqlite-wal", decision, VERDICT, words)
+    kit::assemble_finding("sqlite-wal", decision, VERDICT, words)
 }
 
 const VERDICT: Verdict = Verdict {

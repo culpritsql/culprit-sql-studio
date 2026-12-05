@@ -404,7 +404,7 @@ impl Pipeline {
         let contributions = inputs.contributions(supplied)?;
         let scan = inputs.scan(&contributions)?;
         if scan.jobs().is_some() || scan.dashboard_signals().is_some() {
-            return Err(crate::error_detail::DeliveryProblem::UnsupportedSchema.error());
+            return Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error());
         }
         for section in scan.sections() {
             let sections = operational.sections.get_or_insert_with(Vec::new);

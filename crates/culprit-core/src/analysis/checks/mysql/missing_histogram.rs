@@ -192,7 +192,7 @@ fn missing_histogram_finding(snapshot: &Snapshot, (access, case): (EngineAccess,
         |name| dialect.quote(name),
     );
     let verdict = verdict(&case);
-    kit::legacy("missing-histogram", evidence(case), verdict, words)
+    kit::assemble_finding("missing-histogram", evidence(case), verdict, words)
 }
 
 fn evidence(case: GuessedFilter<'_>) -> Decision<GuessedFilter<'_>> {

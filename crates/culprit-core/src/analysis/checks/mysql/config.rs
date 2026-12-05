@@ -137,7 +137,7 @@ fn health(snapshot: &Snapshot) -> Vec<Case<'_>> {
 fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
     let words = words(&case, &snapshot.server, access.profile(), kit::CounterClock::from_snapshot(snapshot, access));
     let verdict = verdict(&case);
-    kit::legacy("config", evidence(case), verdict, words)
+    kit::assemble_finding("config", evidence(case), verdict, words)
 }
 
 fn verdict(case: &Case<'_>) -> Verdict {

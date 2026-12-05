@@ -163,7 +163,7 @@ fn row_lock_cases(input: Option<RowLockInput<'_>>) -> Vec<RowLockWaits<'_>> {
 fn row_lock_waits_finding(snapshot: &Snapshot, r: RowLockWaits<'_>) -> Finding {
     let verdict = verdict(&r);
     let words = words(&r);
-    kit::legacy("row-lock-waits", evidence(r, &snapshot.server.database), verdict, words)
+    kit::assemble_finding("row-lock-waits", evidence(r, &snapshot.server.database), verdict, words)
 }
 
 fn evidence<'a>(r: RowLockWaits<'a>, database: &str) -> Decision<RowLockWaits<'a>> {

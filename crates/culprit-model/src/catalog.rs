@@ -213,7 +213,7 @@ pub struct MissingIndex {
     pub query_hashes: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct Setting {
     pub name: String,

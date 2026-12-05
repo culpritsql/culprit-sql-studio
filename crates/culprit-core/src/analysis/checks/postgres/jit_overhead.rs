@@ -115,7 +115,7 @@ fn jit_fix(current: Option<&str>) -> JitFix {
 fn jit_overhead_finding(snapshot: &Snapshot, (access, case): (EngineAccess, JitOverhead<'_>)) -> Finding {
     let words = words(&case, |name, value| setting_change_in(&snapshot.server, name, value, access.profile()));
     let verdict = verdict(&case);
-    kit::legacy("jit-overhead", evidence(case), verdict, words)
+    kit::assemble_finding("jit-overhead", evidence(case), verdict, words)
 }
 
 fn evidence(case: JitOverhead<'_>) -> Decision<JitOverhead<'_>> {

@@ -9,7 +9,6 @@ use culprit_model::{
 
 use super::*;
 
-#[cfg(test)]
 use culprit_model::{Metric, finding::Impact};
 
 pub(crate) static MSSQL: &[EngineId] = &[crate::engine_ids::MSSQL];
@@ -174,9 +173,8 @@ impl CounterClock {
     }
 }
 
-/// Assemble a single case for the focused word pins.
-#[cfg(test)]
-pub(crate) fn legacy<T>(id: &str, decision: Decision<T>, verdict: Verdict, words: Words) -> Finding {
+/// Assemble an owner decision and its wording into one finding for the native check.
+pub(crate) fn assemble_finding<T>(id: &str, decision: Decision<T>, verdict: Verdict, words: Words) -> Finding {
     assert_eq!(decision.evidence.metrics.len(), words.metric_labels.len(), "one label per metric");
     let mut found = finding(id, &decision.subject_key, verdict.category, decision.subject);
     found.severity = verdict.severity;

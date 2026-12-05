@@ -65,7 +65,7 @@ fn qualify(input: WorkerObservation<'_>) -> Option<Shortfall<'_>> {
 fn render(_: &Snapshot, case: Shortfall<'_>) -> Finding {
     let verdict = verdict(&case);
     let words = words(&case);
-    kit::legacy("parallel-worker-shortfall", evidence(case), verdict, words)
+    kit::assemble_finding("parallel-worker-shortfall", evidence(case), verdict, words)
 }
 
 fn evidence(case: Shortfall<'_>) -> Decision<Shortfall<'_>> {

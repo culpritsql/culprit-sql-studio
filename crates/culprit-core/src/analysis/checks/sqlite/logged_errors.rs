@@ -68,7 +68,7 @@ fn logged_error_finding(s: &Snapshot, error: LoggedError<'_>) -> Finding {
     let decision = evidence(error, query.map(|query| query.id.as_str()));
     let verdict = verdict(&decision.case);
     let words = logged_error_words(&decision.case);
-    kit::legacy("logged-errors", decision, verdict, words)
+    kit::assemble_finding("logged-errors", decision, verdict, words)
 }
 
 fn evidence<'a>(error: LoggedError<'a>, query: Option<&str>) -> Decision<LoggedError<'a>> {

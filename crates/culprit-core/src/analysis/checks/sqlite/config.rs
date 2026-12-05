@@ -120,7 +120,7 @@ fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding 
     let decision = evidence(case, &snapshot.server.database);
     let qualified = |schema: &str, table: &str| access.profile().dialect().qualified(&[schema, table]);
     let words = words(&decision.case, qualified);
-    kit::legacy("config", decision, VERDICT, words)
+    kit::assemble_finding("config", decision, VERDICT, words)
 }
 
 const VERDICT: Verdict = Verdict {

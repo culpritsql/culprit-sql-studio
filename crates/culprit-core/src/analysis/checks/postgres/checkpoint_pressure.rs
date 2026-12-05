@@ -97,7 +97,7 @@ fn checkpoint_pressure_finding(
     let decision = evidence(case);
     let change = setting_change_in(&snapshot.server, "max_wal_size", &decision.case.proposed, access.profile());
     let words = words(&decision.case, change.how);
-    kit::legacy("checkpoint-pressure", decision, VERDICT, words)
+    kit::assemble_finding("checkpoint-pressure", decision, VERDICT, words)
 }
 
 const VERDICT: Verdict = Verdict {

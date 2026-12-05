@@ -133,7 +133,7 @@ fn table_bloat_finding(_: &Snapshot, (access, case): (EngineAccess, TableBloat<'
     let dialect = access.profile().dialect();
     let words = words(&case, |schema, table| dialect.qualified(&[schema, table]), |ident| dialect.quote(ident));
     let verdict = verdict(&case);
-    kit::legacy("table-bloat", evidence(case), verdict, words)
+    kit::assemble_finding("table-bloat", evidence(case), verdict, words)
 }
 
 fn verdict(case: &TableBloat<'_>) -> Verdict {
@@ -279,7 +279,7 @@ impl ExpiringPartitionFinding for ExpiringPartition {
         let words = culprit_check_kit::partition_tail::expiring_partition_words(&e);
         let case = TableBloat::Expiring(e);
         let verdict = verdict(&case);
-        kit::legacy("table-bloat", evidence(case), verdict, words)
+        kit::assemble_finding("table-bloat", evidence(case), verdict, words)
     }
 }
 

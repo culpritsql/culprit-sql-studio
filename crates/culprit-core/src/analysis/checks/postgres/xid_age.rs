@@ -91,7 +91,7 @@ fn decide(snapshot: &Snapshot) -> Vec<XidAge<'_>> {
 fn xid_age_finding(snapshot: &Snapshot, (access, case): (EngineAccess, XidAge<'_>)) -> Finding {
     let words = words(&case, |schema, table| qualified_in(access.profile().dialect(), schema, table));
     let verdict = verdict(&case);
-    kit::legacy("xid-age", evidence(case, &snapshot.server.database), verdict, words)
+    kit::assemble_finding("xid-age", evidence(case, &snapshot.server.database), verdict, words)
 }
 
 fn evidence<'a>(case: XidAge<'a>, database: &str) -> Decision<XidAge<'a>> {
