@@ -475,7 +475,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.sample_coverage_state(header),
             Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(_) => Err(CollectionStop::InvalidPage.error()),
+            Self::Mysql(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }
@@ -837,7 +837,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.redact_replication_for_sharing(),
             Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(_) => Err(CollectionStop::InvalidPage.error()),
+            Self::Mysql(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }

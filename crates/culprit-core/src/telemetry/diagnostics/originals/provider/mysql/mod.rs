@@ -87,18 +87,6 @@ fn allocation_capacity(
     })
 }
 
-pub(super) fn auto_increment_capacity_title(name: &str, remaining_steps: Option<std::num::NonZeroU16>) -> String {
-    match remaining_steps {
-        None => crate::t!("incident.native.auto.boundary", name = name),
-        Some(steps) => crate::t!(
-            "incident.native.auto.near_boundary",
-            name = name,
-            n = steps.get(),
-            count = crate::format::digits(steps.to_string())
-        ),
-    }
-}
-
 pub(super) fn observes_healthy_operational(
     family: ProviderIncidentSource,
     header: &CollectionDescription,

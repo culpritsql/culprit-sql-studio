@@ -351,7 +351,7 @@ pub fn qualify_point(
             ticket.matched = true;
             ticket.settled = last.tickets.complete()
                 && last.tickets.tickets.iter().any(|next| same_ticket(ticket, next))
-                && last.actors.iter().any(|next| current == next);
+                && last.actors.contains(current);
         }
     }
     let complete = first.tickets.complete() && last.tickets.complete() && !limited && !first.limited && !last.limited;

@@ -3,7 +3,6 @@ use super::*;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::PostgresDataset;
 
-#[macro_use]
 mod question;
 #[macro_use]
 mod answer;
@@ -19,6 +18,7 @@ mod scope;
 pub use scope::{LocalResourceReadScope, SourceReadExecutionScope};
 mod mssql;
 mod mysql;
+use mysql::MysqlPrerequisiteReceipts;
 mod postgres;
 mod preference;
 pub use preference::SourceReadContextReuse;

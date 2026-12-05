@@ -1,0 +1,179 @@
+//! The native follow-up question and the typed witness it publishes.
+use std::collections::BTreeSet;
+
+use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, SourceState};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
+    SourcePartition, TelemetryStream,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-context";
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub enum MysqlQuestion {
+    MetadataLockContext,
+}
+
+impl MysqlQuestion {
+    pub const ALL: &[Self] = &[Self::MetadataLockContext];
+
+    pub const fn order(self) -> usize {
+        match self {
+            Self::MetadataLockContext => 9,
+        }
+    }
+
+    pub const fn source(self) -> &'static str {
+        match self {
+            Self::MetadataLockContext => MYSQL_METADATA_LOCK_CONTEXT_SOURCE,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub enum MysqlPrerequisite<Focus> {
+    ObservedMetadataLockWait { request: Box<Focus> },
+}
+
+impl<Focus> MysqlPrerequisite<Focus> {
+    pub fn request(&self) -> &Focus {
+        match self {
+            Self::ObservedMetadataLockWait { request } => request,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct MetadataLockContextAnswer<Evidence> {
+    pub basis: DiagnosticEvidenceRef,
+    pub basis_context: NativeReadContext,
+    pub result: DiagnosticCaptureRef,
+    pub result_context: NativeReadContext,
+    pub source_state: SourceState,
+    /// Whole authenticated selected Activity cohort, including zero rows for an ended original.
+    pub observations: Vec<DiagnosticEvidenceRef>,
+    pub evidence: Evidence,
+}
+
+/// The host queue projection must preserve the owner's restriction on pending blockers.
+pub trait MetadataLockQueueEvidence {
+    fn reports_no_pending_blocker_edges(&self) -> bool;
+}
+
+impl<Evidence: MetadataLockQueueEvidence> MetadataLockContextAnswer<Evidence> {
+    pub fn is_valid(&self) -> bool {
+        let mut keys = BTreeSet::new();
+        self.basis.is_valid()
+            && self.basis.stream == TelemetryStream::ActivityObservations
+            && self.result.is_valid()
+            && self.result.capture != self.basis.capture
+            && self.result.source_scope_id != self.basis.source_scope_id
+            && self.result_context.database_writable.is_some()
+            && self.result_context.same_local_database_owner(&self.basis_context)
+            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
+            && self.observations.len() <= MAX_BLOCKING_PARTICIPANTS as usize
+            && self.observations.iter().all(|reference| {
+                reference.is_valid()
+                    && reference.stream == TelemetryStream::ActivityObservations
+                    && reference.capture_ref() == self.result
+                    && reference.key().is_ok_and(|key| keys.insert(key))
+            })
+            && self.evidence.reports_no_pending_blocker_edges()
+    }
+}
+
+impl<Evidence> MetadataLockContextAnswer<Evidence> {
+    pub fn matches_basis(
+        &self,
+        parent: &DiagnosticEvidenceRef,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        database_writable: Option<bool>,
+        observed_at: &str,
+    ) -> bool {
+        *parent == self.basis
+            && *target == self.basis_context.target
+            && *partition == self.basis_context.partition
+            && database_writable == self.basis_context.database_writable
+            && ObservationBounds::new(&self.basis_context.observed_from, &self.basis_context.observed_until)
+                .is_some_and(|bounds| bounds.contains(observed_at))
+    }
+
+    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        std::iter::once(&self.basis).chain(&self.observations)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub enum MysqlAnswer<Evidence> {
+    MetadataLockContext(Box<MetadataLockContextAnswer<Evidence>>),
+}
+
+impl<Evidence> MysqlAnswer<Evidence> {
+    pub fn question(&self) -> MysqlQuestion {
+        match self {
+            Self::MetadataLockContext(_) => MysqlQuestion::MetadataLockContext,
+        }
+    }
+
+    pub fn metadata_lock(&self) -> &MetadataLockContextAnswer<Evidence> {
+        match self {
+            Self::MetadataLockContext(answer) => answer,
+        }
+    }
+
+    pub fn history_reason(&self) -> String {
+        match self {
+            Self::MetadataLockContext(_) => crate::incident_history::metadata_lock_context(),
+        }
+    }
+}
+
+/// Validate the native wait status and exact statement event before nominating the follow-up.
+pub fn is_selected_metadata_wait(
+    owner: &culprit_model::EngineId,
+    source: &str,
+    key: &ActivityKey,
+    statement: &NativeIdentity,
+    wait: Option<&str>,
+) -> bool {
+    *owner == crate::ID
+        && source == crate::activity::SOURCE
+        && key.request.as_ref().is_some_and(|request| {
+            crate::activity::activity_statement_identity(&key.session, request).as_ref() == Some(statement)
+        })
+        && wait.is_some_and(|native| native.eq_ignore_ascii_case("Waiting for table metadata lock"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{EngineId, NativeActivityIdentity};
+
+    #[test]
+    fn metadata_lock_question_requires_the_observed_native_wait_and_exact_statement() {
+        let session = NativeActivityIdentity { id: "2".into(), generation: "5".into() };
+        let request = NativeActivityIdentity { id: "9".into(), generation: "10".into() };
+        let statement = crate::activity::activity_statement_identity(&session, &request).unwrap();
+        let mut key = ActivityKey { session, request: Some(request), transaction: None };
+        let wait = Some("Waiting for table metadata lock");
+        let source = crate::activity::SOURCE;
+        assert!(is_selected_metadata_wait(&crate::ID, source, &key, &statement, wait));
+        assert!(!is_selected_metadata_wait(&crate::ID, source, &key, &statement, None));
+        let other_owner = EngineId::from_static("other");
+        assert!(!is_selected_metadata_wait(&other_owner, source, &key, &statement, wait));
+        key.request.as_mut().unwrap().id = "11".into();
+        assert!(!is_selected_metadata_wait(&crate::ID, source, &key, &statement, wait));
+    }
+}

@@ -201,7 +201,7 @@ fn native_answer(basis: &Captured, result: &Captured, focus: &SourceReadFocus) -
         basis.records.iter().find(|row| row.record.native_identity() == focus.basis.native_key).ok_or_else(invalid)?;
     let refs = (0..result.records.len()).map(|position| result.reference(position)).collect::<Result<Vec<_>>>()?;
     let rows = refs.iter().zip(&result.records).collect::<Vec<_>>();
-    MetadataLockContextAnswer::from_originals(
+    culprit_core::telemetry::reopen_mysql_metadata_lock_answer(
         focus,
         basis.source()?,
         original,

@@ -1,14 +1,49 @@
 use super::*;
-pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-context";
-source_questions!(MysqlQuestion,
-    MetadataLockContext => (9, Local, None, Some(MYSQL_METADATA_LOCK_CONTEXT_SOURCE), true, None),
-);
+pub use culprit_mysql_knowledge::source_question::{MYSQL_METADATA_LOCK_CONTEXT_SOURCE, MysqlQuestion};
+
+pub(super) trait MysqlQuestionReceipts {
+    fn complete(self, episode: &DiagnosticEpisode, originals: &SourceReadOriginals<'_>) -> Result<DiagnosticEpisode>;
+    fn nominate_followup(
+        self,
+        episode: &DiagnosticEpisode,
+        source: &CollectionDescription,
+        reference: &DiagnosticEvidenceRef,
+        row: &ExportedRecord,
+    ) -> Result<Option<SourceReadFocus>>;
+}
+
+impl MysqlQuestionReceipts for MysqlQuestion {
+    fn complete(self, episode: &DiagnosticEpisode, originals: &SourceReadOriginals<'_>) -> Result<DiagnosticEpisode> {
+        match self {
+            Self::MetadataLockContext => episode.complete_metadata_lock_read(
+                originals.intent,
+                originals.original_source,
+                originals.original,
+                originals.source,
+                originals.capture,
+                originals.rows,
+            ),
+        }
+    }
+
+    fn nominate_followup(
+        self,
+        episode: &DiagnosticEpisode,
+        source: &CollectionDescription,
+        reference: &DiagnosticEvidenceRef,
+        row: &ExportedRecord,
+    ) -> Result<Option<SourceReadFocus>> {
+        match self {
+            Self::MetadataLockContext => SourceReadFocus::from_metadata_lock_activity(episode, source, reference, row),
+        }
+    }
+}
 
 mod metadata_locks;
 pub use metadata_locks::*;
 
-mod answers;
-pub use answers::MysqlAnswer;
+pub type MysqlAnswer = culprit_mysql_knowledge::source_question::MysqlAnswer<crate::blocking::MetadataQueueEvidence>;
 
 mod prerequisite;
 pub use prerequisite::MysqlPrerequisite;
+pub(super) use prerequisite::MysqlPrerequisiteReceipts;
