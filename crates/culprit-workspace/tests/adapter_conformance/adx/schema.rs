@@ -2,8 +2,7 @@ use culprit_core::telemetry::{
     MeasurementValue, NativeDefinitionReference, NativeIdentity, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
     StatementReferences,
 };
-use culprit_model::{Result, error_detail::DeliveryProblem};
-use culprit_store_adx::projection::{self, KustoType, ScalarType};
+use culprit_store_adx::projection::{self, ScalarType};
 use culprit_store_adx::schema::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -148,7 +147,9 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
         first_execution_at: Some("2026-11-11T06:00:00Z".into()),
         last_execution_at: Some("2026-11-11T06:01:00Z".into()),
     };
-    let schema = Schema::from_logical(culprit_evidence::analytical::schema::queries::runtime(&[]).unwrap()).unwrap();
+    let logical = culprit_evidence::analytical::schema::queries::runtime(&[]).unwrap();
+    let mapped = logical.fields().iter().map(|field| field.pointer).collect::<BTreeSet<_>>();
+    let schema = Schema::from_logical(logical).unwrap();
     let input = json!({"record":{"data":native}});
     let projected = schema.project(&input).unwrap();
     let wire: Value = serde_json::from_slice(&schema.encode(&projected).unwrap()).unwrap();
@@ -160,7 +161,6 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
     assert_eq!(metric("logical-reads").unwrap()["unit"]["bytes_per_page"], 8192);
     assert_eq!(metric("log-bytes").unwrap()["average"], 23.5);
     assert!(metric("logical-writes").is_none());
-    let mapped = schema.fields.iter().map(|field| field.pointer).collect::<BTreeSet<_>>();
     for name in input["record"]["data"].as_object().unwrap().keys() {
         if name == "key" {
             assert!(mapped.contains("/record/data/key/native/id"));

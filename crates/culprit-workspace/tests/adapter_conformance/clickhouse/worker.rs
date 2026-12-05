@@ -1,6 +1,5 @@
-use culprit_model::Secret;
 use culprit_store_clickhouse::{
-    client::{ClickHouseConfig, Credentials, InsertData, QueryTransport},
+    client::{ClickHouseConfig, Credentials, InsertData},
     ingestion::{ClickHouseIngestor, IngestionTransport, WritePolicy},
 };
 use std::{io::Write, net::TcpListener, sync::Arc};

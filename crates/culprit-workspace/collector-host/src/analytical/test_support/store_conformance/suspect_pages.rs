@@ -36,8 +36,8 @@ pub async fn for_each_verified_suspect_page_history<H: StoreEvidenceHarness>(
 }
 pub async fn changed_retained_count_or_current_native_id_cannot_reuse_an_original_receipt<H: StoreEvidenceHarness>() {
     for (pointer, value) in [
-        ("/retained_rows", json!("5")),
-        ("/native_database_id", json!("8")),
+        ("/row/retained_rows", json!("5")),
+        ("/row/native_database_id", json!("8")),
         ("/observed_at", json!("2020-01-01T12:00:00.600000000Z")),
     ] {
         let (source, rows) = test_support::suspect_page_history_evidence(SuspectPageHistoryCase::Active);
@@ -47,7 +47,7 @@ pub async fn changed_retained_count_or_current_native_id_cannot_reuse_an_origina
         let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
         let mut rows = fixture.rows.clone();
         let mut details: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
-        *details.pointer_mut(pointer).unwrap() = value;
+        *details.pointer_mut(pointer).expect("current native history field") = value;
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
         fixture.replies(vec![rows]);
         let error = fixture

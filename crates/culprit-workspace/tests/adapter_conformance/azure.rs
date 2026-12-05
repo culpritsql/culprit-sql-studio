@@ -1,7 +1,5 @@
 use culprit_blob_azure::fixture_transport;
-use culprit_evidence::delivery::object_store::transport::{
-    ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
-};
+use culprit_evidence::delivery::object_store::transport::{ObjectReadTransport, ObjectTransport, WriteCondition};
 use culprit_model::error_detail::DeliveryProblem;
 use std::{io::Write, sync::Arc};
 fn server(response: Vec<u8>) -> (u16, std::thread::JoinHandle<String>) {
@@ -69,7 +67,7 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     for class in ["http.authentication", "http.throttled", "http.server"] {
         assert!(metrics.lines().any(|line| {
-            line.starts_with("culprit_collector_host_failure_diagnostics_total{operation=\"delivery\"")
+            line.starts_with("culprit_collector_failure_diagnostics_total{operation=\"delivery\"")
                 && line.contains(&format!("class=\"{class}\""))
         }));
     }
