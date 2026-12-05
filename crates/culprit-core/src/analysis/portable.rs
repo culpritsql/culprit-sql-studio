@@ -228,11 +228,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
             mssql::last_page_insert::LastPageInsertCheck,
         );
     } else if owner == engine_ids::POSTGRES {
-        result.extend([
-            Box::new(postgres::hot_updates::HotUpdatesDiagnosis::from_snapshot(snapshot, access)?)
-                as Box<dyn Check + 'a>,
-            Box::new(postgres::table_bloat::TableBloatDiagnosis::from_snapshot(snapshot, access)?),
-        ]);
+        result.push(Box::new(postgres::table_bloat::TableBloatDiagnosis::from_snapshot(snapshot, access)?));
     } else if owner == engine_ids::MYSQL {
         result.extend([
             Box::new(mysql::missing_histogram::MissingHistogramDiagnosis::from_snapshot(snapshot, access, plans)?)

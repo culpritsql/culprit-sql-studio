@@ -101,6 +101,7 @@ impl NativeEngineSpec for Postgres {
         Ok(vec![
             Box::new(xid_age::bind(source, base)),
             Box::new(jit_overhead::bind(source, base)),
+            Box::new(hot_updates::bind(source, base)),
             Box::new(multixact_age::bind(source, base)),
             Box::new(dead_rows::bind(source, base)),
             Box::new(parallel_worker_shortfall::bind(source, base)),

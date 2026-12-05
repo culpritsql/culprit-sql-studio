@@ -121,4 +121,5 @@ pub mod cleanup_view;
 
 pub mod incident_history;
 
+pub mod hot_updates;
 pub mod jit_overhead;
