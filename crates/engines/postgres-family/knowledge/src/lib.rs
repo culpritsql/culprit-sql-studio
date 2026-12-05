@@ -7,6 +7,7 @@ pub mod foreign_key_words;
 pub mod hypopg;
 pub mod invalid_index;
 pub mod maintenance_command;
+pub mod maintenance_progress;
 pub mod replica_view;
 pub mod session;
 pub mod statement_family;

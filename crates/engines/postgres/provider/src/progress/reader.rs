@@ -87,7 +87,7 @@ impl NativeProgress {
                 let observations = read
                     .observation
                     .into_iter()
-                    .map(|point| point.into_observation(source))
+                    .map(|point| bind_postgres_maintenance(point, source))
                     .collect::<Result<Vec<_>>>()?;
                 let snapshot =
                     MaintenanceProgressSnapshot { source: source.into(), context, coverage, result, observations };
@@ -100,7 +100,7 @@ impl NativeProgress {
                 let observations = read
                     .observation
                     .into_iter()
-                    .map(|point| point.into_observation(source))
+                    .map(|point| bind_postgres_maintenance(point, source))
                     .collect::<Result<Vec<_>>>()?;
                 let snapshot = CurrentRequestWorkSnapshot {
                     profile: CurrentRequestWorkProfile::PostgresCopy,

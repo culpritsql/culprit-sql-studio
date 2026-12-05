@@ -5,6 +5,7 @@ pub mod activity;
 pub mod activity_report;
 pub mod dashboard;
 pub mod docdb;
+pub mod evidence;
 pub mod hints;
 pub mod maintenance_progress;
 pub mod retries;
@@ -77,7 +78,7 @@ reads! {
     PlanHistory(docdb::PlanHistoryRow) => ("docdb-plan-history", catalog_key!("provider.yugabyte.source.plan_history"), &[]),
     ActivityHistory(docdb::ActivityRow) => ("docdb-activity-history", catalog_key!("provider.yugabyte.source.activity_history"), &[]),
     Terminations(docdb::TerminationRow) => ("docdb-terminations", catalog_key!("provider.yugabyte.source.terminations"), &[]),
-    NodeResources(docdb::NodeResources) => ("docdb-node-resources", catalog_key!("provider.yugabyte.source.node_resources"), &[]),
+    NodeResources(docdb::NodeResourceRow) => ("docdb-node-resources", catalog_key!("provider.yugabyte.source.node_resources"), &[]),
 }
 
 pub fn sources() -> impl Iterator<Item = Source> {

@@ -69,7 +69,13 @@ impl ProviderIncident {
         (limit > 0 && used >= limit).then(|| Self::TserverMemoryLimit { node: node.into() })
     }
     pub(super) fn termination(header: &CollectionDescription, point: &YsqlTerminationObservation) -> Option<Self> {
-        if !point.fits_source(header) || point.emitter_node.as_deref() != Some(point.node.as_str()) {
+        if !point.fits_capture(
+            &header.target,
+            &header.partition,
+            &header.source,
+            header.observation.snapshot().map(|snapshot| snapshot.observed_until.as_str()),
+        ) || point.emitter_node.as_deref() != Some(point.node.as_str())
+        {
             return None;
         }
         Some(Self::YsqlTermination { node: point.node.clone(), reason: point.reason, ended_at: point.ended_at.clone() })

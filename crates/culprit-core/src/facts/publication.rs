@@ -26,7 +26,10 @@ impl EngineFact {
                 DeliveryProblem::Integrity.error(),
                 "evidence.publication_context.sqlite_fact"
             )),
-            Self::Yugabyte(fact) => fact.project_observation(source),
+            Self::Yugabyte(_) => Err(crate::locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "evidence.publication_context.yugabyte_fact"
+            )),
         }
     }
 

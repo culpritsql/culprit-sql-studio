@@ -1,0 +1,69 @@
+//! Same native progress envelope for both wire family members.
+
+use crate::maintenance_command::MaintenanceCommand;
+use culprit_model::{ActivityKey, NativeIdentity, Result, plan::digest, time::canonical_time};
+use culprit_protocol::CollectionStop;
+
+pub const MAX_MAINTENANCE_PROGRESS_PHASE_BYTES: usize = 512;
+
+#[allow(clippy::too_many_arguments)]
+pub fn valid_maintenance_envelope(
+    observed_at: &str,
+    actor: &ActivityKey,
+    statement: Option<&NativeIdentity>,
+    database_oid: &str,
+    relation_oid: &str,
+    index_oid: Option<&str>,
+    has_index_reference: bool,
+    phase: &str,
+) -> bool {
+    valid_time(observed_at)
+        && actor.is_valid()
+        && actor.request.is_some()
+        && statement.is_none_or(NativeIdentity::is_valid)
+        && oid(database_oid)
+        && database_oid != "0"
+        && oid(relation_oid)
+        && index_oid.is_none_or(oid)
+        && (index_oid.is_some() == has_index_reference)
+        && !phase.is_empty()
+        && phase.len() <= MAX_MAINTENANCE_PROGRESS_PHASE_BYTES
+        && !phase.chars().any(char::is_control)
+}
+
+pub fn maintenance_key(
+    valid: bool,
+    actor: &ActivityKey,
+    database_oid: &str,
+    relation_oid: &str,
+    index_oid: &Option<String>,
+    command: MaintenanceCommand,
+    kind: &'static str,
+) -> Result<String> {
+    if !valid {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    serde_json::to_vec(&(actor, database_oid, relation_oid, index_oid, command, kind))
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+}
+
+pub fn maintenance_relation_reference(relation_oid: &str, database_oid: &str) -> Option<NativeIdentity> {
+    (relation_oid != "0").then(|| NativeIdentity::new(relation_oid).qualified("database_oid", database_oid))
+}
+
+pub fn maintenance_index_reference(index_oid: Option<&str>, database_oid: &str) -> Option<NativeIdentity> {
+    index_oid.filter(|oid| *oid != "0").map(|oid| NativeIdentity::new(oid).qualified("database_oid", database_oid))
+}
+
+pub fn valid_time(value: &str) -> bool {
+    value.len() <= 64 && canonical_time(value).is_ok()
+}
+
+pub fn canonical_counter(value: &str) -> bool {
+    culprit_model::Counter::parse(value).is_ok()
+}
+
+pub fn oid(value: &str) -> bool {
+    canonical_counter(value) && value.parse::<u32>().is_ok()
+}

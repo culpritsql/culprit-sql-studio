@@ -111,7 +111,7 @@ pub struct TerminationRow {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
-pub struct NodeResources {
+pub struct NodeResourceRow {
     pub uuid: NodeId,
     pub status: String,
     pub cpu_user: Option<f64>,
@@ -130,9 +130,9 @@ pub struct NodeResources {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
 #[serde(rename_all = "kebab-case")]
 pub enum TerminationReason {
+    TempFileLimit,
     Sigkill,
     Sigsegv,
-    TempFileLimit,
     Other,
 }
 
@@ -451,5 +451,16 @@ mod tests {
         assert_eq!(index_reads(&row, 1, true), Some(Counter::new(0)));
         assert!(index_usage_sql(false, 10).is_none());
         assert!(plan_history_sql(false, Visibility::OwnRole(10), 20, 2).is_err());
+    }
+}
+
+impl TerminationReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TempFileLimit => "Temporary-file limit exceeded",
+            Self::Sigkill => "Backend terminated by SIGKILL",
+            Self::Sigsegv => "Backend terminated by SIGSEGV",
+            Self::Other => "Other native termination",
+        }
     }
 }

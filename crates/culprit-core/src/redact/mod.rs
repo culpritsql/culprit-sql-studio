@@ -23,7 +23,6 @@ mod sensitive;
 mod sql;
 mod statement_work;
 mod wait_counters;
-pub(crate) mod yugabyte;
 
 pub use plan::is_showplan_xml_document;
 pub(crate) use plan::redact_mssql_parameter_context;
@@ -226,7 +225,7 @@ fn redact_scope(text: &str) -> String {
 }
 
 // Retained observation labels carry private scope identifiers separately from translated words.
-pub(in crate::redact) fn redact_scoped_message(message: &mut crate::i18n::Message) {
+pub(crate) fn redact_scoped_message(message: &mut crate::i18n::Message) {
     use crate::i18n::{Message, MessageValue};
     match message {
         Message::Text { text } => *text = redact_scope(text),

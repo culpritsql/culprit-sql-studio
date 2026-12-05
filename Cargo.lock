@@ -1892,12 +1892,14 @@ dependencies = [
 name = "culprit-yugabyte-knowledge"
 version = "0.6.5"
 dependencies = [
+ "chrono",
  "culprit-check-kit",
  "culprit-model",
  "culprit-postgres-family-knowledge",
  "culprit-protocol",
  "culprit-yugabyte-portable",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 
