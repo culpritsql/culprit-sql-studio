@@ -256,6 +256,128 @@ async fn unredacted_export_requires_query_access_before_selecting_a_report() {
 }
 
 #[tokio::test]
+async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
+    let host = Host::new();
+    let mut server = CulpritMcp::new(host.server.ws.clone(), Default::default());
+    let name = "activity-demo";
+    server
+        .ws
+        .add_connection(NewConnection {
+            name: name.into(),
+            input: "postgres://reader@fixture.invalid:5433/culprit_yugabyte".into(),
+            engine: Some(culprit_core::engine_ids::YUGABYTE),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    let mut saved: Report =
+        serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.report.json")).unwrap();
+    // Both display previews end inside the literal. Its full text is available in the saved workload.
+    let sql = format!("SELECT '{}' AS sample", "sample".repeat(40));
+    let wait = culprit_core::WaitStat {
+        category: "CPU".into(),
+        wait_type: Some("CPU".into()),
+        wait_ms: Some(75.0),
+        tasks: None,
+        mechanism: None,
+    };
+    saved.snapshot.waits = vec![culprit_core::WaitStat { wait_ms: Some(150.0), ..wait.clone() }];
+    let query = &mut saved.snapshot.workload.as_mut().unwrap().queries[0];
+    query.text.clone_from(&sql);
+    query.waits = vec![wait];
+    let id = query.id.clone();
+    culprit_core::facts::yugabyte::set_activity_history(
+        &mut saved.snapshot,
+        Some(culprit_core::ActivityHistory {
+            period: culprit_core::ActivityPeriod {
+                source: culprit_core::LocalizedText::raw("Fixture activity"),
+                requested_start: "2026-10-24T05:00:00Z".into(),
+                requested_end: "2026-10-24T06:00:00Z".into(),
+                first_sample: None,
+                last_sample: None,
+                scope: culprit_core::CounterScope::Node,
+                nodes: vec![],
+                observations: 1.0,
+                weighted_observations: 2.0,
+                partial: false,
+                notes: vec![],
+            },
+            events: vec![culprit_core::ActivityEvent {
+                category: "CPU".into(),
+                component: "YSQL".into(),
+                wait_event: "OnCpu_Active".into(),
+                query_id: Some(id.clone()),
+                node: None,
+                observations: 1.0,
+                weighted_observations: 2.0,
+            }],
+        }),
+    );
+    culprit_workspace::reports::save_for_connection(&server.ws, name, &saved).unwrap();
+    let path = server.ws.connection_reports_dir(name).join(format!("{}.json", saved.snapshot.id));
+    let original_bytes = std::fs::read(&path).unwrap();
+    let args = json!({"connection": name, "report_id": saved.snapshot.id}).as_object().unwrap().clone();
+
+    server.ws.set_agent_access(name, AgentAccess::Query).unwrap();
+    let reply = server.handle("contract", "waits", args.clone()).await;
+    let mut expected = body(&reply);
+    assert_ne!(reply.is_error, Some(true), "{expected}");
+    let recorded = &mut expected["categories"][0]["queries"][0];
+    assert_eq!(recorded["id"], id);
+    assert_eq!(recorded["recorded_ms"].as_f64(), Some(75.0));
+    assert_eq!(recorded["text"], sql.chars().take(140).collect::<String>());
+    recorded["text"] = json!("SELECT '?' AS sample");
+    let activity = &mut expected["activity"]["categories"][0]["queries"][0];
+    assert_eq!(activity["id"], id);
+    assert_eq!(activity["weighted_observations"].as_f64(), Some(2.0));
+    assert_eq!(activity["text"], sql.chars().take(200).collect::<String>());
+    activity["text"] = json!("SELECT '?' AS sample");
+
+    server.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
+    let reply = server.handle("contract", "waits", args.clone()).await;
+    assert_ne!(reply.is_error, Some(true), "{}", body(&reply));
+    assert_eq!(body(&reply), expected, "only query text should differ across grants");
+
+    server.ws.set_agent_access(name, AgentAccess::Query).unwrap();
+    let workspace = server.ws.clone();
+    server.saved_report_probe = Some(std::sync::Arc::new(move || {
+        workspace.set_agent_access(name, AgentAccess::Off).unwrap();
+    }));
+    let revoked = server.handle("contract", "waits", args.clone()).await;
+    assert_eq!(revoked.is_error, Some(true));
+    assert_eq!(body(&revoked)["error"], json!(hidden_connection(name)));
+    assert_eq!(body(&revoked), body(&server.handle("contract", "waits", args).await));
+    assert_eq!(std::fs::read(path).unwrap(), original_bytes);
+    host.assert_source_free();
+}
+
+#[tokio::test]
+async fn dashboard_capability_action_sql_is_query_only() {
+    let host = Host::new();
+    let server = CulpritMcp::new(host.server.ws.clone(), Default::default());
+    add_shop(&server);
+    let saved: Report =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo-staging.report.json")).unwrap();
+    culprit_workspace::reports::save_for_connection(&server.ws, "shop", &saved).unwrap();
+    let args = json!({"connection": "shop", "live": false}).as_object().unwrap().clone();
+
+    for (access, expected) in
+        [(AgentAccess::Query, json!("ALTER DATABASE CURRENT SET QUERY_STORE = ON;")), (AgentAccess::Stats, Value::Null)]
+    {
+        server.ws.set_agent_access("shop", access).unwrap();
+        let reply = server.handle("contract", "dashboard", args.clone()).await;
+        assert_ne!(reply.is_error, Some(true), "{}", body(&reply));
+        let reply = body(&reply);
+        let tile = reply["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "statistics").unwrap();
+        assert_eq!(tile["items"][0]["kind"], "capability");
+        assert_eq!(tile["items"][0]["id"], "query-store");
+        assert_eq!(tile["status"], "bad");
+        assert_eq!(tile.get("fix_sql"), Some(&expected));
+    }
+    host.assert_source_free();
+}
+
+#[tokio::test]
 async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();
