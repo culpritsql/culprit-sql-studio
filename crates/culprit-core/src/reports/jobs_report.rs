@@ -21,15 +21,31 @@ pub enum JobEntryKind {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct JobEntry {
-    pub source: String,
-    pub observation_key: String,
-    pub job_id: Option<String>,
     pub kind: JobEntryKind,
-    pub title: String,
-    pub explanation: String,
-    pub metrics: Vec<Metric>,
-    pub investigation: String,
-    pub verify: String,
+    pub row: culprit_model::JobEntryRow,
+}
+
+impl JobEntry {
+    pub(crate) fn from_observation(
+        observation: &crate::Observation,
+        kind: JobEntryKind,
+        job_id: Option<String>,
+        entry: culprit_model::SectionEntry,
+        metrics: Vec<Metric>,
+    ) -> culprit_model::Result<Self> {
+        Ok(Self {
+            kind,
+            row: culprit_model::JobEntryRow {
+                source: culprit_model::SourceId::parse(observation.source.as_str())?,
+                observation_key: observation.key.clone(),
+                job_id,
+                state: None,
+                occurred_at: None,
+                entry,
+                metrics,
+            },
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

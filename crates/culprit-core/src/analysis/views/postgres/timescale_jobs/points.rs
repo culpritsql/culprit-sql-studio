@@ -19,7 +19,7 @@ pub(super) fn priority(fact: &crate::ObservationBody) -> u8 {
         _ => 3,
     }
 }
-pub(super) fn state(row: &crate::Observation, point: &TimescaleJobState, duplicate: bool) -> JobEntry {
+pub(super) fn state(row: &crate::Observation, point: &TimescaleJobState, duplicate: bool) -> Result<JobEntry> {
     let mut explanation = match point.statistics.as_ref().and_then(|stats| stats.reported_job_state.as_ref()) {
         Some(TimescaleReportedJobState::Running) => t!("view.jobs.state.running"),
         Some(TimescaleReportedJobState::Scheduled) => t!("view.jobs.state.scheduled"),
@@ -112,7 +112,7 @@ pub(super) fn state(row: &crate::Observation, point: &TimescaleJobState, duplica
         metrics,
     )
 }
-pub(super) fn run(row: &crate::Observation, point: &TimescaleJobRun) -> JobEntry {
+pub(super) fn run(row: &crate::Observation, point: &TimescaleJobRun) -> Result<JobEntry> {
     let (title, mut explanation) = match super::timescale_status(point) {
         crate::JobExecutionStatus::Failed => {
             let mut explanation = t!("view.jobs.run.failed");

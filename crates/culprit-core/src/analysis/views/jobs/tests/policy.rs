@@ -72,7 +72,9 @@ fn valid_foreign_job_namespaces_are_rejected_without_invalidating_independent_ar
         assert!(explain_snapshot(&snapshot, crate::analysis::test_engine_access(&snapshot)).is_err(), "{change}");
         let independent = explain(read, crate::analysis::test_access(&crate::engine_ids::POSTGRES)).unwrap();
         assert_eq!((independent.native_rows, independent.observed_rows), (1, 1));
-        assert!(independent.entries[0].metrics.iter().any(|metric| metric.text.as_deref() == Some("9007199254740993")));
+        assert!(
+            independent.entries[0].row.metrics.iter().any(|metric| metric.text.as_deref() == Some("9007199254740993"))
+        );
         assert_eq!(serde_json::to_value(read).unwrap(), before);
     }
 }

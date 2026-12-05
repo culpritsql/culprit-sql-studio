@@ -435,11 +435,12 @@ pub(crate) fn jobs(report: &culprit_core::JobsReport) -> String {
             limitations: &report.limitations,
         },
         report.entries.iter().map(|entry| {
-            let mut details = vec![entry.explanation.clone()];
-            details.extend(native_metrics(&entry.metrics));
-            details.push(entry.investigation.clone());
-            details.push(entry.verify.clone());
-            (entry.title.as_str(), details)
+            let row = &entry.row;
+            let words = &row.entry;
+            let mut details = vec![words.explanation.to_string()];
+            details.extend(native_metrics(&row.metrics));
+            details.extend(words.investigation.iter().chain(&words.verification).map(ToString::to_string));
+            (words.title.text(), details)
         }),
     );
     text.push('\n');

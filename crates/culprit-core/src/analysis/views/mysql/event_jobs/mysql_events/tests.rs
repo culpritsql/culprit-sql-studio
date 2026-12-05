@@ -71,12 +71,16 @@ fn disabled_event_and_off_configuration_explain_only_recorded_definition_and_las
     let report = report(read);
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.entries[0].kind, JobEntryKind::State);
-    assert!(report.entries[0].job_id.is_none());
-    assert!(report.entries[0].explanation.contains(&t!("view.mysql_events.event.disabled")));
+    assert!(report.entries[0].row.job_id.is_none());
+    assert!(report.entries[0].row.entry.explanation.text().contains(&t!("view.mysql_events.event.disabled")));
     assert!(report.limitations.contains(&t!("view.mysql_events.limit.outcome")));
     assert!(report.limitations.contains(&t!("view.mysql_events.limit.setting")));
-    let last =
-        report.entries[0].metrics.iter().find(|metric| metric.key == "view.mysql_events.field.last_started").unwrap();
+    let last = report.entries[0]
+        .row
+        .metrics
+        .iter()
+        .find(|metric| metric.key == "view.mysql_events.field.last_started")
+        .unwrap();
     assert_eq!(last.text.as_deref(), Some(t!("view.mysql_events.unknown").as_str()));
 }
 #[test]
@@ -155,6 +159,33 @@ fn current_configured_on_and_replica_disabled_or_unknown_state_never_claim_an_ex
         assert_eq!(report.entries[0].kind, JobEntryKind::State);
         assert!(report.limitations.contains(&t!("view.mysql_events.limit.setting")));
     }
+}
+
+#[test]
+fn shared_section_preserves_the_native_wording_and_source_without_inventing_a_run() {
+    let read = read();
+    let target = read.context.target.database().unwrap().clone();
+    let key = read.observations[0].key.clone();
+    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL);
+    snapshot.server.database = target.database.clone();
+    snapshot.bind_identity(target);
+    snapshot.set_jobs_fact(Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
+        snapshot: Box::new(read),
+        read_complete: true,
+    })));
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
+    let report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+    let native = &report.jobs.as_ref().unwrap().entries[0].row;
+    let section = report.job_section.as_ref().unwrap();
+    let [published] = section.rows.as_slice() else { panic!("expected the observed scheduled event") };
+    assert_eq!(published.entry, native.entry);
+    assert_eq!(published.entry.title.source(), Some(&crate::message!("view.mysql_events.event.title")));
+    assert_eq!(published.entry.investigation[0].source(), Some(&crate::message!("view.mysql_events.investigate")));
+    assert_eq!(published.source.as_str(), MYSQL_SCHEDULED_EVENTS_SOURCE);
+    assert_eq!(published.observation_key, key);
+    assert_eq!((published.state, published.occurred_at.as_ref()), (None, None));
+    assert!(!published.metrics.iter().any(|metric| metric.is("view.mysql_events.field.name")));
 }
 
 #[test]

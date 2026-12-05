@@ -8,9 +8,7 @@ use crate::{
 };
 use culprit_check_kit::sections::{SectionDecl, jobs};
 use culprit_model::Result;
-use culprit_model::{
-    JobEntryRow, JobState, JobsSection, LocalizedText, SectionEntry, SectionProvenance, SourceId, UtcInstant,
-};
+use culprit_model::{JobEntryRow, JobState, JobsSection, LocalizedText, SectionProvenance, SourceId, UtcInstant};
 
 const PUBLIC_FIELDS: &[&str] = &[
     "view.mssql_agent_jobs.field.enabled",
@@ -38,15 +36,15 @@ pub fn section_snapshot(
     title: LocalizedText,
 ) -> Result<Option<JobsSection<JobEntryRow>>> {
     engine.require_owner(&snapshot.server.engine)?;
-    let report = super::explained_snapshot(snapshot, engine)?;
-    section_from_report(snapshot, declared_sources, title, report)
+    let report = super::explain_snapshot(snapshot, engine)?;
+    section_from_report(snapshot, declared_sources, title, report.as_ref())
 }
 
 pub(crate) fn section_from_report(
     snapshot: &Snapshot,
     declared_sources: &[SourceId],
     title: LocalizedText,
-    report: Option<(JobsReport, bool)>,
+    report: Option<&JobsReport>,
 ) -> Result<Option<JobsSection<JobEntryRow>>> {
     let origin = SectionProvenance {
         engine: snapshot.server.engine.clone(),
@@ -56,7 +54,7 @@ pub(crate) fn section_from_report(
     };
     let declaration = SectionDecl { id: "jobs", sources: declared_sources, public_fields: PUBLIC_FIELDS };
     match report {
-        Some((report, namespace_qualified)) => section(declaration, origin, report, namespace_qualified).map(Some),
+        Some(report) => Ok(Some(section(declaration, origin, report))),
         None => Ok(coverage_only(declaration, origin, title, &snapshot.sources)),
     }
 }
@@ -82,44 +80,27 @@ fn coverage_only(
     (section.header.status != SectionStatus::Unknown).then_some(section)
 }
 
-fn section(
-    declaration: SectionDecl<'_>,
-    origin: SectionProvenance,
-    report: JobsReport,
-    namespace_qualified: bool,
-) -> Result<JobsSection<JobEntryRow>> {
+fn section(declaration: SectionDecl<'_>, origin: SectionProvenance, report: &JobsReport) -> JobsSection<JobEntryRow> {
     let header = declaration.header_from_outcomes(
-        LocalizedText::raw(report.title),
+        LocalizedText::raw(report.title.clone()),
         origin,
         &report.sources,
         Some(report.observed_rows),
-        report.limitations.into_iter().map(LocalizedText::raw).collect(),
+        report.limitations.iter().map(LocalizedText::raw).collect(),
     );
+    jobs(header, report.entries.iter().map(|entry| entry.row.clone()).collect())
+}
+
+pub(super) fn place_executions(report: &mut JobsReport) -> Result<()> {
     let by_observation = execution_index(&report.executions.entries);
-    let rows = report
-        .entries
-        .into_iter()
-        .map(|entry| {
-            let exact = by_observation.get(&(entry.source.as_str(), entry.observation_key.as_str())).copied().flatten();
-            let (state, occurred_at) = exact.map_or(Ok((None, None)), placement)?;
-            Ok(JobEntryRow {
-                source: SourceId::parse(&entry.source)?,
-                job_id: entry.job_id,
-                observation_key: entry.observation_key,
-                state,
-                occurred_at: occurred_at.filter(|_| namespace_qualified),
-                entry: SectionEntry {
-                    title: LocalizedText::raw(entry.title),
-                    explanation: LocalizedText::raw(entry.explanation),
-                    investigation: vec![LocalizedText::raw(entry.investigation)],
-                    verification: vec![LocalizedText::raw(entry.verify)],
-                    values: vec![],
-                },
-                metrics: entry.metrics,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(jobs(header, rows))
+    for entry in &mut report.entries {
+        let row = &mut entry.row;
+        let key = (row.source.as_str(), row.observation_key.as_str());
+        if let Some(Some(execution)) = by_observation.get(&key) {
+            (row.state, row.occurred_at) = placement(execution)?;
+        }
+    }
+    Ok(())
 }
 
 fn execution_index(entries: &[JobExecution]) -> BTreeMap<(&str, &str), Option<&JobExecution>> {

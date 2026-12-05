@@ -28,8 +28,7 @@ fn agent_brief_preserves_exact_native_tokens_scope_limits_and_safe_verification_
     for limitation in &report.limitations {
         assert!(text.contains(limitation));
     }
-    assert!(text.contains(&report.entries[0].investigation));
-    assert!(text.contains(&report.entries[0].verify));
+    assert_guidance_is_included(&text, &report.entries[0].row.entry);
     assert!(!text.contains("sp_start_job"));
     assert!(!text.contains("THROW"));
 }
@@ -67,8 +66,7 @@ fn scheduled_event_brief_uses_canonical_status_and_escapes_native_controls_witho
     assert!(text.contains("\\n"));
     assert!(text.contains("\\u{1b}"));
     assert!(!text.contains('\u{1b}'));
-    assert!(text.contains(&report.entries[0].investigation));
-    assert!(text.contains(&report.entries[0].verify));
+    assert_guidance_is_included(&text, &report.entries[0].row.entry);
     assert!(text.contains(&culprit_core::t!("view.mysql_events.limit.outcome")));
     for forbidden in ["EVENT_DEFINITION", "DEFINER", "SHOW CREATE EVENT", "payload_sha256"] {
         assert!(!text.contains(forbidden));
@@ -107,5 +105,12 @@ fn job_execution_briefs_keep_scope_and_placement_when_retained_local_rows_cannot
         )));
         assert!(!text.contains("private-agent-machine"));
         assert!(!text.contains("sp_start_job"));
+    }
+}
+
+fn assert_guidance_is_included(text: &str, entry: &culprit_model::SectionEntry) {
+    assert!(!entry.investigation.is_empty() && !entry.verification.is_empty());
+    for line in entry.investigation.iter().chain(&entry.verification) {
+        assert!(text.contains(line.text()));
     }
 }

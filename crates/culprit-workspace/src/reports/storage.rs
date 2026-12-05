@@ -737,7 +737,7 @@ mod tests {
     }
 
     #[test]
-    fn selection_checks_the_format_65_workload_selector_binding() {
+    fn selection_checks_the_saved_workload_selector_binding() {
         let mut input: Value = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         input["scan_request"]["population"] = serde_json::json!("explicit");
         input["native_workload_selector"] =

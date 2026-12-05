@@ -10,20 +10,20 @@ pub(super) fn explain(
     let startup_source = snapshot.jobs_fact().and_then(crate::analysis::views::jobs::primary_source);
     let framed = match startup_source {
         Some(source) => {
-            let result = crate::analysis::views::jobs::explained_snapshot(snapshot, access)
+            let result = crate::analysis::views::jobs::explain_snapshot(snapshot, access)
                 .and_then(|report| report.ok_or_else(|| crate::Error::invalid(t!("view.jobs.invalid"))));
             admit_explanation(snapshot, source.into(), crate::message!("view.jobs.invalid"), result)
         }
         None => None,
     };
-    let section = section(snapshot, access, framed.clone()).ok().flatten().map(Box::new);
-    (framed.map(|(report, _)| Box::new(report)), section)
+    let section = section(snapshot, access, framed.as_ref()).ok().flatten().map(Box::new);
+    (framed.map(Box::new), section)
 }
 
 fn section(
     snapshot: &Snapshot,
     access: EngineAccess,
-    report: Option<(JobsReport, bool)>,
+    report: Option<&JobsReport>,
 ) -> Result<Option<JobsSection<JobEntryRow>>> {
     access.require_owner(&snapshot.server.engine)?;
     let owner = access.id();

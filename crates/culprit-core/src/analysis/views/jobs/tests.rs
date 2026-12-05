@@ -83,10 +83,10 @@ fn finished_native_failure_reuses_sqlstate_without_current_worker_pressure_or_hi
     let original = serde_json::to_value(&input).unwrap();
     let report = explain_native(&input, true).unwrap();
     let entry = &report.entries[0];
-    assert_eq!(entry.observation_key, input.observations[0].key);
-    assert!(entry.explanation.contains(&t!("view.native_failures.cause.allocation.explanation")));
-    assert!(entry.metrics.iter().any(|metric| metric.text.as_deref() == Some("9007199254740993")));
-    assert!(entry.explanation.contains(&t!("view.jobs.limit.labels")));
+    assert_eq!(entry.row.observation_key, input.observations[0].key);
+    assert!(entry.row.entry.explanation.text().contains(&t!("view.native_failures.cause.allocation.explanation")));
+    assert!(entry.row.metrics.iter().any(|metric| metric.text.as_deref() == Some("9007199254740993")));
+    assert!(entry.row.entry.explanation.text().contains(&t!("view.jobs.limit.labels")));
     assert!(!serde_json::to_string(&report).unwrap().contains("ActivityKey"));
     assert_eq!(serde_json::to_value(&input).unwrap(), original);
 }
@@ -115,8 +115,15 @@ fn null_outcome_or_unfinished_row_and_error_view_membership_do_not_become_failur
         }
         row.key = point.key().unwrap();
         let report = explain_native(&input, true).unwrap();
-        assert_eq!(report.entries[0].title, t!("view.jobs.run.unverified_title", job = "1000"));
-        assert!(!report.entries[0].explanation.contains(&t!("view.native_failures.cause.allocation.explanation")));
+        assert_eq!(report.entries[0].row.entry.title.text(), t!("view.jobs.run.unverified_title", job = "1000"));
+        assert!(
+            !report.entries[0]
+                .row
+                .entry
+                .explanation
+                .text()
+                .contains(&t!("view.native_failures.cause.allocation.explanation"))
+        );
     }
 }
 #[test]
@@ -167,7 +174,7 @@ fn presentation_limits_preserve_raw_counts_and_do_not_hide_a_late_recorded_failu
     let report = explain_native(&input, true).unwrap();
     assert!(report.entries_limited);
     assert_eq!(report.entries.len(), MAX_JOB_EXECUTION_ENTRIES);
-    assert_eq!(report.entries[0].observation_key, failure);
+    assert_eq!(report.entries[0].row.observation_key, failure);
     assert_eq!(report.observed_rows as usize, MAX_JOB_EXECUTION_ENTRIES + 11);
 }
 
@@ -187,9 +194,9 @@ fn a_stored_reported_label_is_available_without_becoming_a_definition_or_resourc
     point.procedure.as_mut().unwrap().origin = TimescaleJobProcedureOrigin::Stored;
     row.key = point.key().unwrap();
     let report = explain_native(&input, true).unwrap();
-    assert!(report.entries[0].explanation.contains(&t!("view.jobs.limit.stored_label")));
-    assert_eq!(report.entries[0].title, t!("view.jobs.run.unverified_title", job = "1000"));
-    assert!(!report.entries[0].metrics.iter().any(|metric| metric.is("view.jobs.metric.owner")));
+    assert!(report.entries[0].row.entry.explanation.text().contains(&t!("view.jobs.limit.stored_label")));
+    assert_eq!(report.entries[0].row.entry.title.text(), t!("view.jobs.run.unverified_title", job = "1000"));
+    assert!(!report.entries[0].row.metrics.iter().any(|metric| metric.is("view.jobs.metric.owner")));
 }
 
 mod policy;

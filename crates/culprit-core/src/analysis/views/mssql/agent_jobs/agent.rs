@@ -132,17 +132,19 @@ fn entry(row: &crate::Observation) -> Result<JobEntry> {
         ),
         _ => return Err(locate_error!(invalid())),
     };
-    Ok(JobEntry {
-        source: row.source.to_string(),
-        observation_key: row.key.clone(),
-        job_id,
+    JobEntry::from_observation(
+        row,
         kind,
-        title,
-        explanation,
+        job_id,
+        culprit_model::SectionEntry {
+            title: crate::LocalizedText::raw(title),
+            explanation: crate::LocalizedText::raw(explanation),
+            investigation: vec![crate::message!("view.mssql_agent_jobs.investigate").into()],
+            verification: vec![crate::message!("view.mssql_agent_jobs.verify").into()],
+            values: Vec::new(),
+        },
         metrics,
-        investigation: t!("view.mssql_agent_jobs.investigate"),
-        verify: t!("view.mssql_agent_jobs.verify"),
-    })
+    )
 }
 fn job_explanation(point: &MssqlAgentJob) -> String {
     let mut text = t!("view.mssql_agent_jobs.job.definition");

@@ -15,7 +15,7 @@ pub(crate) fn explain(
     let limit = max_entries.min(MAX_JOB_EXECUTION_ENTRIES);
     let entries = culprit_mysql_knowledge::jobs::project(&typed, &roster, &CollectionBudget::upper_limits(), limit)?
         .into_iter()
-        .map(entry)
+        .map(|row| JobEntry { kind: JobEntryKind::State, row })
         .collect();
     let row_count = typed.rows.len();
     let coverage = &read.sources[0];
@@ -68,19 +68,6 @@ fn setting(setting: Option<MysqlEventSchedulerSetting>) -> String {
         Some(MysqlEventSchedulerSetting::Off) => "OFF".into(),
         Some(MysqlEventSchedulerSetting::Disabled) => "DISABLED".into(),
         _ => t!("view.mysql_events.unknown"),
-    }
-}
-fn entry(row: culprit_model::sections::JobEntryRow) -> JobEntry {
-    JobEntry {
-        source: row.source.into_string(),
-        observation_key: row.observation_key,
-        job_id: row.job_id,
-        kind: JobEntryKind::State,
-        title: row.entry.title.text().to_owned(),
-        explanation: row.entry.explanation.text().to_owned(),
-        metrics: row.metrics,
-        investigation: row.entry.investigation.first().map_or_else(String::new, |text| text.text().to_owned()),
-        verify: row.entry.verification.first().map_or_else(String::new, |text| text.text().to_owned()),
     }
 }
 fn invalid() -> Error {

@@ -131,7 +131,7 @@ export const mysqlViews: NativeEngineViews = {
     && body.kind === "engine"
     && body.data.engine === "mysql"
     && body.data.fact.kind === "mysql-scheduled-event"
-    && entry.job_id === null,
+    && entry.row.job_id === null,
   renderJobExecutionTime: (time: JobExecutionTime) => {
     if (time.kind === "event-local") {
       return <>

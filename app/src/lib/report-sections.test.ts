@@ -4,7 +4,7 @@ import mysql from "../../../fixtures/report-sections/mysql-events.report.json";
 import coverage from "../../../fixtures/report-sections/mysql-events-coverage.json";
 
 test("the retained suspect-pages section records zero active rows in a collected sample", () => {
-  expect(mssql.snapshot.format).toBe(65);
+  expect(mssql.snapshot.format).toBe(66);
   expect(mssql.sections).toHaveLength(1);
   const section = mssql.sections[0]!;
   expect(section.header).toMatchObject({
@@ -30,7 +30,7 @@ test("Agent and Event Scheduler rows retain their own source and observation key
   ];
   for (const { report, engine, source, key } of receipts) {
     const { snapshot, job_section: section } = report;
-    expect(snapshot.format).toBe(65);
+    expect(snapshot.format).toBe(66);
     expect(section.header).toMatchObject({
       id: "jobs", status: "collected", observed_rows: 1, sources: [{ source, state: "collected" }],
       provenance: { engine, database: snapshot.identity, scan_id: snapshot.id, taken_at: snapshot.taken_at },

@@ -241,7 +241,7 @@ fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
 }
 
 #[test]
-fn format_65_preserves_a_native_suspect_pages_witness() {
+fn current_format_preserves_a_native_suspect_pages_witness() {
     let mut draft: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -250,7 +250,7 @@ fn format_65_preserves_a_native_suspect_pages_witness() {
 
     let pair = draft.checked_pair().unwrap();
     let flat = serde_json::to_value(&pair).unwrap();
-    assert_eq!(flat["format"], 65);
+    assert_eq!(flat["format"], crate::SNAPSHOT_FORMAT);
     assert_eq!(flat["suspect_pages"], serde_json::to_value(&read).unwrap());
     assert!(flat.get("native").is_none());
     let decoded: crate::Snapshot = serde_json::from_value(flat.clone()).unwrap();

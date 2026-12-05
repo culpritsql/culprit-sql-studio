@@ -445,7 +445,7 @@ mod tests {
         let checked = Snapshot::try_from(draft).unwrap();
         assert_eq!(checked.base().fields().server.engine, checked.native().owner);
         let wire = serde_json::to_value(&checked).unwrap();
-        assert_eq!(wire["format"], 65);
+        assert_eq!(wire["format"], crate::SNAPSHOT_FORMAT);
         assert!(wire.get("base").is_none());
         assert!(wire.get("native").is_none());
         assert_eq!(original, wire);

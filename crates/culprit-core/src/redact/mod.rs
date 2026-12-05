@@ -917,7 +917,7 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     assert_eq!(
         crate::telemetry::digest(serde_json::to_string(&redact_snapshot_in(&admitted).unwrap()).unwrap().as_bytes()),
-        "55f0851b3d2f50dec89488e4fa7fdf73166504c4192368f989a6e6653c863e1f"
+        "b6743b14f7f3654530ca72792349d3c67f901275316b553d7b2b24ec9ac3d5da"
     );
 }
 
@@ -929,7 +929,7 @@ fn admitted_postgres_snapshot_redaction_matches_saved_output() {
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     assert_eq!(
         crate::telemetry::digest(&serde_json::to_vec(&redact_snapshot_in(&admitted).unwrap()).unwrap()),
-        "7ef3a2720beb38f33e094d353e6c8319e595ef61bb3ba25b84f47e24b500cc1d"
+        "f5342a62c5bcc55d10820e95eb478f362ebd9c83d27cf2637dea7cab5faa0070"
     );
 }
 

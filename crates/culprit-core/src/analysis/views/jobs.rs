@@ -34,13 +34,6 @@ pub(crate) fn primary_source(fact: &EngineFact) -> Option<&'static str> {
 /// Ordinary scans may display independent native positives under unknown identity only with an explicit limit.
 /// A known namespace conflict cannot borrow the scan's database; archive explanation remains source-owned.
 pub fn explain_snapshot(snapshot: &crate::SnapshotDraft, engine: crate::EngineAccess) -> Result<Option<JobsReport>> {
-    Ok(explained_snapshot(snapshot, engine)?.map(|(report, _)| report))
-}
-
-pub(crate) fn explained_snapshot(
-    snapshot: &crate::SnapshotDraft,
-    engine: crate::EngineAccess,
-) -> Result<Option<(JobsReport, bool)>> {
     let Some(read) = snapshot.jobs_fact() else {
         return Ok(None);
     };
@@ -54,9 +47,12 @@ pub(crate) fn explained_snapshot(
     engine.require_owner(desc.context.target.engine())?;
     let mut report = explain_validated(read, MAX_JOB_EXECUTION_ENTRIES, engine)?;
     if namespace_unknown {
+        for entry in &mut report.entries {
+            entry.row.occurred_at = None;
+        }
         report.limitations.push(t!("view.observations.limit.namespace"));
     }
-    Ok(Some((report, !namespace_unknown)))
+    Ok(Some(report))
 }
 
 pub fn explain(fact: &EngineFact, engine: crate::EngineAccess) -> Result<JobsReport> {
@@ -78,6 +74,7 @@ fn explain_validated(fact: &EngineFact, max_entries: usize, engine: crate::Engin
     let executions = executions::project(fact, max_entries)?;
     let (schedule, read_complete) = fact.native_schedule().ok_or_else(|| locate_error!(invalid()))?;
     let mut report = schedule.explain(read_complete, max_entries, executions, engine)?;
+    shared::place_executions(&mut report)?;
     report.limitations.push(t!("view.jobs.execution.limit.records"));
     report.limitations.push(t!("view.jobs.execution.limit.cause"));
     report.limitations.push(t!(
@@ -151,18 +148,20 @@ pub(crate) fn entry(
     title: String,
     explanation: String,
     metrics: Vec<Metric>,
-) -> JobEntry {
-    JobEntry {
-        source: row.source.to_string(),
-        observation_key: row.key.clone(),
-        job_id: Some(job_id.into()),
+) -> Result<JobEntry> {
+    JobEntry::from_observation(
+        row,
         kind,
-        title,
-        explanation,
+        Some(job_id.into()),
+        culprit_model::SectionEntry {
+            title: crate::LocalizedText::raw(title),
+            explanation: crate::LocalizedText::raw(explanation),
+            investigation: vec![crate::message!("view.jobs.investigate").into()],
+            verification: vec![crate::message!("view.jobs.verify").into()],
+            values: Vec::new(),
+        },
         metrics,
-        investigation: t!("view.jobs.investigate"),
-        verify: t!("view.jobs.verify"),
-    }
+    )
 }
 
 #[cfg(test)]

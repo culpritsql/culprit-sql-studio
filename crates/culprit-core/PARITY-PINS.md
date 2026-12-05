@@ -31,3 +31,13 @@ against the pinned PostgreSQL projection with that bound and setting added.
 SQL Server pins the masked statements, preserved plan identity and timing,
 and stable wire round trip. The CTE test compares the complete snapshot to
 the format 65 input with only the intended changes applied.
+
+## Format 66 and canonical Jobs rows
+
+Format 66 stores a job's source, observation key, scheduler state, qualified
+UTC instant, metrics and localized guidance in one shared row. Five saved
+outputs cover whole-report replay and redaction of PostgreSQL, MySQL and
+mixed-engine plans. In each output, restoring only the serialized snapshot
+format number reproduced the previous SHA-256. The replay report contains two
+such fields because it retains its analysis input. The Jobs tests exercise
+the row payload on scans that actually contain scheduler observations.

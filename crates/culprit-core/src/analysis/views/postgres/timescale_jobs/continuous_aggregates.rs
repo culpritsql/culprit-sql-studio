@@ -4,7 +4,7 @@ pub(super) fn entry(
     row: &crate::Observation,
     point: &TimescaleContinuousAggregate,
     dialect: &dyn crate::dialect::Dialect,
-) -> JobEntry {
+) -> Result<JobEntry> {
     let mut metrics = vec![
         Metric::said_text(crate::key!("view.jobs.metric.observed_at"), &point.observed_at),
         Metric::said_text(crate::key!("view.jobs.metric.owner"), &point.owner),
@@ -43,21 +43,27 @@ pub(super) fn entry(
             ));
         }
     }
-    JobEntry {
-        source: row.source.to_string(),
-        observation_key: row.key.clone(),
-        job_id: None,
-        kind: JobEntryKind::ContinuousAggregate,
-        title: t!("view.jobs.continuous_aggregates.title", name = relation(dialect, &point.view)),
-        explanation: match &point.materialization {
-            Some(state) if state.pending.is_some() => t!("view.jobs.continuous_aggregates.changed_range"),
-            Some(_) => t!("view.jobs.continuous_aggregates.recorded_boundary"),
-            None => t!("view.jobs.continuous_aggregates.explanation"),
+    JobEntry::from_observation(
+        row,
+        JobEntryKind::ContinuousAggregate,
+        None,
+        culprit_model::SectionEntry {
+            title: crate::message!("view.jobs.continuous_aggregates.title", name = relation(dialect, &point.view))
+                .into(),
+            explanation: match &point.materialization {
+                Some(state) if state.pending.is_some() => {
+                    crate::message!("view.jobs.continuous_aggregates.changed_range")
+                }
+                Some(_) => crate::message!("view.jobs.continuous_aggregates.recorded_boundary"),
+                None => crate::message!("view.jobs.continuous_aggregates.explanation"),
+            }
+            .into(),
+            investigation: vec![crate::message!("view.jobs.continuous_aggregates.investigate").into()],
+            verification: vec![crate::message!("view.jobs.continuous_aggregates.verify").into()],
+            values: Vec::new(),
         },
         metrics,
-        investigation: t!("view.jobs.continuous_aggregates.investigate"),
-        verify: t!("view.jobs.continuous_aggregates.verify"),
-    }
+    )
 }
 fn relation(dialect: &dyn crate::dialect::Dialect, label: &TimescaleRelationLabel) -> String {
     crate::analysis::support::qualified_in(dialect, &label.schema, &label.name)

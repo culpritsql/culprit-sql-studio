@@ -97,7 +97,7 @@ fn each_native_history_status_has_its_own_explanation_without_current_failure_or
         let read = native(status);
         let original = serde_json::to_value(&read).unwrap();
         let report = explain_agent(read.clone(), true).unwrap();
-        assert_eq!(report.entries[0].explanation, expected);
+        assert_eq!(report.entries[0].row.entry.explanation.text(), expected);
         assert_eq!(report.context, read.context);
         let typed = &report.executions.entries[0];
         assert_eq!(typed.status, executions::agent_status(status));
@@ -106,9 +106,9 @@ fn each_native_history_status_has_its_own_explanation_without_current_failure_or
         };
         assert_eq!(*history_written_time, status == 4);
         assert_eq!(duration_seconds.as_deref(), Some("90061"));
-        assert_eq!(report.entries[0].observation_key, read.observations[0].key);
-        assert!(report.entries[0].metrics.iter().any(|metric| metric.text.as_deref() == Some("250101")));
-        assert!(report.entries[0].metrics.iter().any(|metric| metric.text.as_deref() == Some("0")));
+        assert_eq!(report.entries[0].row.observation_key, read.observations[0].key);
+        assert!(report.entries[0].row.metrics.iter().any(|metric| metric.text.as_deref() == Some("250101")));
+        assert!(report.entries[0].row.metrics.iter().any(|metric| metric.text.as_deref() == Some("0")));
         assert!(report.limitations.contains(&t!("view.mssql_agent_jobs.limit.local_clock")));
         assert!(report.limitations.contains(&t!("view.mssql_agent_jobs.limit.definition")));
         assert_eq!(serde_json::to_value(read).unwrap(), original);
@@ -158,7 +158,7 @@ fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_origina
     assert_eq!(report.entries.len(), 5);
     assert_eq!(report.observed_rows, MAX_JOB_EXECUTION_ENTRIES as u32 + 1);
     assert!(report.entries_limited);
-    assert_eq!(report.entries[0].explanation, t!("view.mssql_agent_jobs.history.failed"));
+    assert_eq!(report.entries[0].row.entry.explanation.text(), t!("view.mssql_agent_jobs.history.failed"));
     read.observations.last_mut().unwrap().key = digest(b"different-original-key");
     assert!(
         explain_bounded(

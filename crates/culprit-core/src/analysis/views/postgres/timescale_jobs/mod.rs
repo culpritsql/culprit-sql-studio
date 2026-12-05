@@ -103,13 +103,13 @@ pub(crate) fn explain_bounded(
         .map(|(_, _, _, row)| match &row.body {
             crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleJobState(point),
-            )) => Ok(points::state(row, point, state_ids.get(point.job_id.as_str()).copied().unwrap_or(0) > 1)),
+            )) => points::state(row, point, state_ids.get(point.job_id.as_str()).copied().unwrap_or(0) > 1),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleJobRun(point),
-            )) => Ok(points::run(row, point)),
+            )) => points::run(row, point),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
-            )) => Ok(continuous_aggregates::entry(row, point, engine.profile().dialect())),
+            )) => continuous_aggregates::entry(row, point, engine.profile().dialect()),
             _ => Err(locate_error!(Error::invalid(t!("view.jobs.invalid")))),
         })
         .collect::<Result<Vec<_>>>()?;

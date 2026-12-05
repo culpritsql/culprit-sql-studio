@@ -42,15 +42,15 @@ fn current_configuration_validation_is_named_separately_from_the_executing_proce
     let report = explain_native(&snapshot, true).unwrap();
     let state = report.entries.iter().find(|entry| entry.kind == JobEntryKind::State).unwrap();
     let run = report.entries.iter().find(|entry| entry.kind == JobEntryKind::RetainedRun).unwrap();
-    assert!(state.metrics.iter().any(|metric| metric.is("view.jobs.metric.configuration_check")
+    assert!(state.row.metrics.iter().any(|metric| metric.is("view.jobs.metric.configuration_check")
         && metric.text.as_deref() == Some("checks.validate_configuration")));
     assert!(
-        state.metrics.iter().any(|metric| metric.is("view.jobs.metric.procedure")
+        state.row.metrics.iter().any(|metric| metric.is("view.jobs.metric.procedure")
             && metric.text.as_deref() == Some("public.executed_procedure"))
     );
-    assert!(state.explanation.contains(&t!("view.jobs.configuration_check.recorded")));
-    assert!(run.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
-    assert!(!run.explanation.contains(&t!("view.jobs.configuration_check.recorded")));
+    assert!(state.row.entry.explanation.text().contains(&t!("view.jobs.configuration_check.recorded")));
+    assert!(run.row.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
+    assert!(!run.row.entry.explanation.text().contains(&t!("view.jobs.configuration_check.recorded")));
     assert_eq!(snapshot, original);
 }
 
@@ -59,9 +59,12 @@ fn an_unknown_optional_check_preserves_existing_state_words_without_an_invented_
     let snapshot = with_state(None);
     let report = explain_native(&snapshot, true).unwrap();
     let state = report.entries.iter().find(|entry| entry.kind == JobEntryKind::State).unwrap();
-    assert_eq!(state.explanation, format!("{} {}", t!("view.jobs.state.unknown"), t!("view.jobs.state.no_statistics")));
-    assert!(state.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
-    assert!(!state.explanation.contains(&t!("view.jobs.configuration_check.recorded")));
+    assert_eq!(
+        state.row.entry.explanation.text(),
+        format!("{} {}", t!("view.jobs.state.unknown"), t!("view.jobs.state.no_statistics"))
+    );
+    assert!(state.row.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
+    assert!(!state.row.entry.explanation.text().contains(&t!("view.jobs.configuration_check.recorded")));
 }
 
 #[test]
@@ -84,8 +87,8 @@ fn validation_registration_does_not_change_success_unfinished_or_failed_native_o
         }
         let report = explain_native(&snapshot, true).unwrap();
         let run = report.entries.iter().find(|entry| entry.kind == JobEntryKind::RetainedRun).unwrap();
-        assert_eq!(run.title, crate::i18n::t(title, &[("job", "1000".into())]));
-        assert!(run.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
+        assert_eq!(run.row.entry.title.text(), crate::i18n::t(title, &[("job", "1000".into())]));
+        assert!(run.row.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
     }
 }
 
@@ -100,10 +103,11 @@ fn partial_statistics_and_read_coverage_retain_the_recorded_check_but_invalid_na
     assert!(report.limitations.contains(&t!("view.jobs.limit.statistics")));
     assert!(report.limitations.contains(&t!("view.jobs.limit.read")));
     assert!(
-        report
-            .entries
+        report.entries.iter().any(|entry| entry
+            .row
+            .metrics
             .iter()
-            .any(|entry| entry.metrics.iter().any(|metric| metric.is("view.jobs.metric.configuration_check")))
+            .any(|metric| metric.is("view.jobs.metric.configuration_check")))
     );
     for change in ["clock", "view", "source"] {
         let mut invalid = snapshot.clone();

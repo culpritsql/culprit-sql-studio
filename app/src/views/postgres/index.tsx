@@ -131,7 +131,7 @@ export const postgresViews: NativeEngineViews = {
       || (entry.kind === "retained-run" && fact.kind === "timescale-job-run")
       || (entry.kind === "continuous-aggregate" && fact.kind === "timescale-continuous-aggregate");
     if (!shapeMatches) return false;
-    return "job_id" in fact.data ? fact.data.job_id === entry.job_id : entry.job_id === null;
+    return "job_id" in fact.data ? fact.data.job_id === entry.row.job_id : entry.row.job_id === null;
   },
   extractNativeFailures: (snapshot) => {
     for (const obs of snapshot.observations ?? []) {

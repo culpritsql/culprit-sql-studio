@@ -183,6 +183,7 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     report.jobs.as_mut().unwrap().summary = "STALE-PRIVATE-SUMMARY".into();
     report.jobs.as_mut().unwrap().native_rows = 999;
     report.jobs.as_mut().unwrap().entries[0]
+        .row
         .metrics
         .push(Metric::said_text("view.jobs.metric.total_runs", "STALE-PRIVATE-COUNT"));
     let mut actual = json!({});
@@ -421,21 +422,28 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
 #[test]
 fn agent_service_states_keep_their_native_labels_and_exclude_unselected_text() {
     let entry = JobEntry {
-        source: MSSQL_AGENT_CONTEXT_SOURCE.into(),
-        observation_key: "original-agent-context".into(),
-        job_id: None,
         kind: culprit_core::JobEntryKind::AgentContext,
-        title: "Agent context".into(),
-        explanation: "Original service observations".into(),
-        metrics: vec![
-            Metric::said_text("view.mssql_agent_jobs.field.service_name", "SQL Server Agent (instance A)"),
-            Metric::said_text("view.mssql_agent_jobs.field.service_status", "4"),
-            Metric::said_text("view.mssql_agent_jobs.field.service_name", "SQL Server (instance A)"),
-            Metric::said_text("view.mssql_agent_jobs.field.service_status", "1"),
-            Metric::said_text("unselected-command", "PRIVATE-COMMAND-CANARY"),
-        ],
-        investigation: "Inspect the recorded service state.".into(),
-        verify: "Compare a new bounded observation.".into(),
+        row: culprit_core::JobEntryRow {
+            source: culprit_model::SourceId::parse(MSSQL_AGENT_CONTEXT_SOURCE).unwrap(),
+            observation_key: "original-agent-context".into(),
+            job_id: None,
+            state: None,
+            occurred_at: None,
+            metrics: vec![
+                Metric::said_text("view.mssql_agent_jobs.field.service_name", "SQL Server Agent (instance A)"),
+                Metric::said_text("view.mssql_agent_jobs.field.service_status", "4"),
+                Metric::said_text("view.mssql_agent_jobs.field.service_name", "SQL Server (instance A)"),
+                Metric::said_text("view.mssql_agent_jobs.field.service_status", "1"),
+                Metric::said_text("unselected-command", "PRIVATE-COMMAND-CANARY"),
+            ],
+            entry: culprit_model::SectionEntry {
+                title: "Agent context".into(),
+                explanation: "Original service observations".into(),
+                values: vec![],
+                investigation: vec!["Inspect the recorded service state.".into()],
+                verification: vec!["Compare a new bounded observation.".into()],
+            },
+        },
     };
     let output = point(&entry);
     let metrics = output["metrics"].as_array().unwrap();
@@ -450,28 +458,35 @@ fn mysql_event_compact_output_uses_exact_original_reference_without_runtime_or_p
     let unknown = culprit_core::t!("view.mysql_events.unknown");
     for last_started in ["2026-11-19T13:00:00", unknown.as_str()] {
         let entry = JobEntry {
-            source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-            observation_key: "original-event-catalog-key".into(),
-            job_id: None,
             kind: culprit_core::JobEntryKind::State,
-            title: culprit_core::t!("view.mysql_events.event.title"),
-            explanation: culprit_core::t!("view.mysql_events.event.unknown"),
-            metrics: vec![
-                Metric::said_text("view.mysql_events.field.name", "nightly_event"),
-                Metric::said_text("view.mysql_events.field.schema", "shop"),
-                Metric::said_text("view.mysql_events.field.last_started", last_started),
-                Metric::said_text("view.mysql_events.field.time_zone", "SYSTEM"),
-                Metric::said_text("unselected-event-definition", "PRIVATE-EVENT-BODY-CANARY"),
-                Metric::said_text("unselected-event-definer", "PRIVATE-DEFINER-CANARY"),
-            ],
-            investigation: culprit_core::t!("view.mysql_events.investigate"),
-            verify: culprit_core::t!("view.mysql_events.verify"),
+            row: culprit_core::JobEntryRow {
+                source: culprit_model::SourceId::parse(MYSQL_SCHEDULED_EVENTS_SOURCE).unwrap(),
+                observation_key: "original-event-catalog-key".into(),
+                job_id: None,
+                state: None,
+                occurred_at: None,
+                metrics: vec![
+                    Metric::said_text("view.mysql_events.field.name", "nightly_event"),
+                    Metric::said_text("view.mysql_events.field.schema", "shop"),
+                    Metric::said_text("view.mysql_events.field.last_started", last_started),
+                    Metric::said_text("view.mysql_events.field.time_zone", "SYSTEM"),
+                    Metric::said_text("unselected-event-definition", "PRIVATE-EVENT-BODY-CANARY"),
+                    Metric::said_text("unselected-event-definer", "PRIVATE-DEFINER-CANARY"),
+                ],
+                entry: culprit_model::SectionEntry {
+                    title: culprit_core::t!("view.mysql_events.event.title").into(),
+                    explanation: culprit_core::t!("view.mysql_events.event.unknown").into(),
+                    values: vec![],
+                    investigation: vec![culprit_core::t!("view.mysql_events.investigate").into()],
+                    verification: vec![culprit_core::t!("view.mysql_events.verify").into()],
+                },
+            },
         };
         let output = point(&entry);
         assert_eq!(output["kind"], "state");
         assert!(output["job_id"].is_null());
         assert_eq!(output["reference"]["source"], MYSQL_SCHEDULED_EVENTS_SOURCE);
-        assert_eq!(output["reference"]["observation_key"], entry.observation_key);
+        assert_eq!(output["reference"]["observation_key"], entry.row.observation_key);
         let metrics = output["metrics"].as_array().unwrap();
         assert_eq!(metrics.len(), 4);
         assert_eq!(metrics[2]["key"], "view.mysql_events.field.last_started");

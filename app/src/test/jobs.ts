@@ -64,11 +64,19 @@ export function jobsReport(rows = [jobPoint()]): JobsReport {
       }
       const data = row.body.data.fact.data;
       return {
-        source: row.source, observation_key: row.key ?? "", job_id: data.job_id, kind: "state", title: `Native job ${data.job_id}`,
-        explanation: "The native view reports Running without an exact worker binding.", metrics: [
+        kind: "state",
+        row: {
+          source: row.source, observation_key: row.key ?? "", job_id: data.job_id, state: null, occurred_at: null,
+          entry: {
+            title: { text: `Native job ${data.job_id}` }, explanation: { text: "The native view reports Running without an exact worker binding." },
+            values: [], investigation: [{ text: "Inspect the original job point." }],
+            verification: [{ text: "Read the supported native view without executing the job." }],
+          },
+          metrics: [
           { label: "Native lifetime run counter", key: "view.jobs.metric.total_runs", value: 0, unit: "text", text: "9007199254740993" },
           { label: "Current reported procedure", key: "view.jobs.metric.procedure", value: 0, unit: "text", text: data.procedure.name },
-        ], investigation: "Inspect the original job point.", verify: "Read the supported native view without executing the job.",
+        ],
+        },
       };
     }),
   };
@@ -110,14 +118,19 @@ export function agentJobsReport(evidence = agentJobEvidence()): JobsReport {
     title: "Recorded SQL Server Agent jobs", summary: "Retained failure is independent from the current definition.",
     limitations: ["Job local times have no recorded offset.", "An old failure does not establish a current failing job."],
     entries: [{
-      source: "mssql-agent-job-history", observation_key: "original-agent-history", job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
-      kind: "retained-step", title: "Retained execution record", explanation: "This retained history row records failure, not a current failure.",
-      metrics: [
+      kind: "retained-step",
+      row: {
+        source: "mssql-agent-job-history", observation_key: "original-agent-history", job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb", state: null, occurred_at: null,
+        entry: {
+          title: { text: "Retained execution record" }, explanation: { text: "This retained history row records failure, not a current failure." }, values: [],
+          investigation: [{ text: "Inspect current definition and retained outcomes separately." }], verification: [{ text: "Take another bounded native read without executing jobs." }],
+        },
+        metrics: [
         { key: "view.mssql_agent_jobs.field.history_id", label: "Native history row ID", value: 0, unit: "text", text: "2147483647" },
         { key: "view.mssql_agent_jobs.field.duration", label: "Native duration (HHmmss)", value: 0, unit: "text", text: "250101" },
         { key: "view.mssql_agent_jobs.field.stored_step", label: "Stored historical label", value: 0, unit: "text", text: "stored <script>agent-canary</script>" },
       ],
-      investigation: "Inspect current definition and retained outcomes separately.", verify: "Take another bounded native read without executing jobs.",
+      },
     }],
   };
 }
@@ -165,10 +178,15 @@ export function mysqlEventsReport(evidence = mysqlEventEvidence()): JobsReport {
     title: "Scheduled events", summary: "Event Scheduler setting: OFF. This is configuration, not a runtime result.",
     limitations: ["Last start is not a success or failure outcome."],
     entries: [{
-      source: row.source, observation_key: row.key ?? "", job_id: null, kind: "state", title: "Recorded event",
-      explanation: "The event is recorded as disabled.",
-      metrics: [{ label: "Event", key: "view.mysql_events.field.name", value: 0, unit: "text", text: data.name }],
-      investigation: "Review the original event schedule.", verify: "Verify a specific run independently.",
+      kind: "state",
+      row: {
+        source: row.source, observation_key: row.key ?? "", job_id: null, state: null, occurred_at: null,
+        entry: {
+          title: { text: "Recorded event" }, explanation: { text: "The event is recorded as disabled." }, values: [],
+          investigation: [{ text: "Review the original event schedule." }], verification: [{ text: "Verify a specific run independently." }],
+        },
+        metrics: [{ label: "Event", key: "view.mysql_events.field.name", value: 0, unit: "text", text: data.name }],
+      },
     }],
   };
 }

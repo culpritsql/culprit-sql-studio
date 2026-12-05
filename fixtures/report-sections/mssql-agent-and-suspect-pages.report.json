@@ -12,7 +12,7 @@
         "reason": null
       }
     ],
-    "format": 65,
+    "format": 66,
     "id": "20261011T120001.000Z",
     "connection": "mssql-section-fixture",
     "environment": "local",

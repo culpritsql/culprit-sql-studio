@@ -375,7 +375,7 @@ export const mssqlViews: NativeEngineViews = {
       || (entry.kind === "retained-step" && fact.kind === "mssql-agent-history" && fact.data.step_id !== "0")
       || (entry.kind === "agent-context" && fact.kind === "mssql-agent-context");
     if (!shapeMatches) return false;
-    return "job_id" in fact.data ? fact.data.job_id === entry.job_id : entry.job_id === null;
+    return "job_id" in fact.data ? fact.data.job_id === entry.row.job_id : entry.row.job_id === null;
   },
   renderJobExecutionTime: (time: JobExecutionTime) => {
     if (time.kind === "mssql-agent-active") {

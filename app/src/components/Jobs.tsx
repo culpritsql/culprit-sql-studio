@@ -44,15 +44,16 @@ export function Jobs({ evidence, report, presentation }: { evidence: JobsViewEvi
     scope={header.scope} entriesLabel={t("ui.jobs.inspect")}
     time={<>{t("ui.memory_failures.read_between", { from: evidence.context.observed_from, until: evidence.context.observed_until })} {header.windowNote}</>}
     renderEntry={(entry) => {
-      const row = sources.get(entry.source)?.get(entry.observation_key);
-      const matched = Boolean(sameRead && row && matchEntry(entry, row.body));
-      const execution = sameRead ? report.executions.entries.find((value) => value.reference.source === entry.source && value.reference.observation_key === entry.observation_key && value.reference.acquisition.observed_from === evidence.context.observed_from && value.reference.acquisition.observed_until === evidence.context.observed_until) : undefined;
-      return matched ? <article className="operational-card" key={`${entry.source}:${entry.observation_key}`}>
-        <h4>{entry.title}</h4><p>{entry.explanation}</p>
+      const { row } = entry;
+      const original = sources.get(row.source)?.get(row.observation_key);
+      const matched = Boolean(sameRead && original && matchEntry(entry, original.body));
+      const execution = sameRead ? report.executions.entries.find((value) => value.reference.source === row.source && value.reference.observation_key === row.observation_key && value.reference.acquisition.observed_from === evidence.context.observed_from && value.reference.acquisition.observed_until === evidence.context.observed_until) : undefined;
+      return matched ? <article className="operational-card" key={`${row.source}:${row.observation_key}`}>
+        <h4>{row.entry.title.text}</h4><p>{row.entry.explanation.text}</p>
         {execution && <ExecutionFields entry={execution} renderLocalTime={renderLocalTime} />}
-        <dl>{entry.metrics.map((metric, index) => <NativeValue key={`${metric.key}:${index}`} label={metric.label} value={findingMetric(metric)} />)}</dl>
-        <details><summary>{t("ui.memory_failures.investigation")}</summary><p>{entry.investigation}</p><p>{entry.verify}</p></details>
-      </article> : <div className="operational-card" key={`${entry.source}:${entry.observation_key}`}><p>{t("ui.memory_failures.missing_row")}</p></div>;
+        <dl>{row.metrics.map((metric, index) => <NativeValue key={`${metric.key}:${index}`} label={metric.label} value={findingMetric(metric)} />)}</dl>
+        <details><summary>{t("ui.memory_failures.investigation")}</summary>{[...row.entry.investigation, ...row.entry.verification].map((line, index) => <p key={index}>{line.text}</p>)}</details>
+      </article> : <div className="operational-card" key={`${row.source}:${row.observation_key}`}><p>{t("ui.memory_failures.missing_row")}</p></div>;
     }} />;
 }
 

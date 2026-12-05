@@ -37,8 +37,16 @@ pub(super) fn attach(response: &mut Value, snapshot: &ResolvedSnapshot<'_>) {
         "limitations":view.limitations});
 }
 fn point(entry: &JobEntry) -> Value {
-    json!({"reference":{"source":entry.source,"observation_key":entry.observation_key},"job_id":entry.job_id,"kind":entry.kind,"title":entry.title,"explanation":entry.explanation,
-        "metrics":entry.metrics.iter().filter(|metric|safe_metric(metric)).collect::<Vec<_>>(),"investigation":entry.investigation,"verify":entry.verify})
+    let row = &entry.row;
+    let words = &row.entry;
+    json!({
+        "reference": {"source":row.source, "observation_key":row.observation_key},
+        "job_id":row.job_id, "kind":entry.kind,
+        "title":words.title.text(), "explanation":words.explanation.text(),
+        "metrics":row.metrics.iter().filter(|metric|safe_metric(metric)).collect::<Vec<_>>(),
+        "investigation":words.investigation.iter().map(|text| text.text()).collect::<Vec<_>>(),
+        "verify":words.verification.iter().map(|text| text.text()).collect::<Vec<_>>(),
+    })
 }
 fn safe_metric(metric: &Metric) -> bool {
     const KEYS: &[&str] = &[

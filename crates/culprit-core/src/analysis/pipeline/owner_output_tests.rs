@@ -116,10 +116,10 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     assert_eq!(analyzer.component, "culprit-checks");
     assert_eq!(analyzer.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(analyzer.revision.as_deref(), revision.filter(|value| !value.trim().is_empty()));
-    // The format-65 replay oracle includes the retained input and omits the build revision.
+    // The current replay oracle includes the retained input and omits the build revision.
     analyzer.revision = None;
     assert_eq!(
         crate::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "95089b85c9c9098d508a6732b6711baac4d94ef1544d5e9ccf13961ddd2d2185"
+        "37934f17e346c147a04f6a38f096283c89ad55c4e03f63e91ba24b3f2ccf14d8"
     );
 }

@@ -106,10 +106,13 @@ fn jobs(analysis: &LocalSnapshotAnalysis, report: &culprit_core::JobsReport) -> 
             .iter()
             .take(ENTRY_LIMIT)
             .map(|entry| {
+                let row = &entry.row;
+                let words = &row.entry;
                 json!({
-                    "reference":reference(analysis,&entry.observation_key),"job_id":entry.job_id,"kind":entry.kind,
-                    "title":entry.title,"explanation":entry.explanation,"metrics":entry.metrics,
-                    "investigation":entry.investigation,"verify":entry.verify,
+                    "reference":reference(analysis,&row.observation_key),"job_id":row.job_id,"kind":entry.kind,
+                    "title":words.title.text(),"explanation":words.explanation.text(),"metrics":row.metrics,
+                    "investigation":words.investigation.iter().map(|text| text.text()).collect::<Vec<_>>(),
+                    "verify":words.verification.iter().map(|text| text.text()).collect::<Vec<_>>(),
                 })
             })
             .collect(),

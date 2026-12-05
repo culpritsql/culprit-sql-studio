@@ -42,7 +42,7 @@ async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_p
         assert_eq!(fixture.recovery_object_reads(), opened);
         assert_eq!(capture.metrics().recovery_objects, 0);
         for entry in &analysis.report.entries {
-            assert!(records.iter().any(|record|matches!(record,TelemetryRecord::Operational(row) if row.source==entry.source&&row.key==entry.observation_key)));
+            assert!(records.iter().any(|record|matches!(record,TelemetryRecord::Operational(row) if row.source==entry.row.source.as_str()&&row.key==entry.row.observation_key)));
         }
     }
 }
@@ -84,19 +84,14 @@ async fn native_nulls_and_duplicate_job_ids_never_gain_worker_current_definition
         let capture = fixture.read_families(FAMILY).await;
         let analysis = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         if matches!(case, JobsCase::Unfinished | JobsCase::ErrorsOnly) {
+            assert!(analysis.report.entries.iter().all(|entry| entry.row.entry.title.text()
+                == culprit_core::t!("view.jobs.run.unverified_title", job = "1000")));
             assert!(
                 analysis
                     .report
                     .entries
                     .iter()
-                    .all(|entry| entry.title == culprit_core::t!("view.jobs.run.unverified_title", job = "1000"))
-            );
-            assert!(
-                analysis
-                    .report
-                    .entries
-                    .iter()
-                    .flat_map(|entry| &entry.metrics)
+                    .flat_map(|entry| &entry.row.metrics)
                     .all(|metric| !metric.is("view.jobs.metric.owner") && !metric.is("view.jobs.metric.procedure"))
             );
         }
@@ -105,11 +100,11 @@ async fn native_nulls_and_duplicate_job_ids_never_gain_worker_current_definition
             let text = serde_json::to_string(&analysis.report).unwrap();
             assert!(text.contains("9007199254740993"));
             assert!(
-                analysis
-                    .report
-                    .entries
+                analysis.report.entries.iter().any(|entry| entry
+                    .row
+                    .metrics
                     .iter()
-                    .any(|entry| entry.metrics.iter().any(|metric| metric.text.as_deref() == Some("9")))
+                    .any(|metric| metric.text.as_deref() == Some("9")))
             );
         }
         let wrong = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -132,12 +127,14 @@ async fn current_validation_function_survives_authenticated_readback_without_att
         assert_eq!(analysis.context.records.len(), original.len());
         let current =
             analysis.report.entries.iter().find(|entry| entry.kind == culprit_core::JobEntryKind::State).unwrap();
-        assert!(current.metrics.iter().any(|metric| metric.is("view.jobs.metric.configuration_check")
+        assert!(current.row.metrics.iter().any(|metric| metric.is("view.jobs.metric.configuration_check")
             && metric.text.as_deref() == Some("current_schema.current_configuration_check")));
         for run in analysis.report.entries.iter().filter(|entry| entry.kind == culprit_core::JobEntryKind::RetainedRun)
         {
-            assert!(run.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
-            assert!(!run.explanation.contains(&culprit_core::t!("view.jobs.configuration_check.recorded")));
+            assert!(run.row.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
+            assert!(
+                !run.row.entry.explanation.text().contains(&culprit_core::t!("view.jobs.configuration_check.recorded"))
+            );
         }
         let state = analysis
             .context

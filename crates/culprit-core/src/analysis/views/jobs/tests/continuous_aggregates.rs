@@ -31,18 +31,18 @@ fn current_configuration_has_no_job_binding_and_does_not_attach_to_the_retained_
     let original = read.clone();
     let report = explain_native(&read, true).unwrap();
     let entry = report.entries.iter().find(|entry| entry.kind == JobEntryKind::ContinuousAggregate).unwrap();
-    assert!(entry.job_id.is_none());
-    assert_eq!(entry.source, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE);
-    assert_eq!(entry.observation_key, read.observations[1].key);
+    assert!(entry.row.job_id.is_none());
+    assert_eq!(entry.row.source.as_str(), TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE);
+    assert_eq!(entry.row.observation_key, read.observations[1].key);
     assert_eq!(
-        entry.title,
+        entry.row.entry.title.text(),
         t!("view.jobs.continuous_aggregates.title", name = "\"schema.with.dot\".\"hourly\"\" readings<script>\"")
     );
-    assert!(entry.metrics.iter().any(|metric| metric.is("view.jobs.continuous_aggregates.source")
+    assert!(entry.row.metrics.iter().any(|metric| metric.is("view.jobs.continuous_aggregates.source")
         && metric.text.as_deref() == Some("public.\"raw readings\"")));
-    assert!(!entry.metrics.iter().any(|metric| metric.is("view.jobs.continuous_aggregates.granular")));
+    assert!(!entry.row.metrics.iter().any(|metric| metric.is("view.jobs.continuous_aggregates.granular")));
     let run = report.entries.iter().find(|entry| entry.kind == JobEntryKind::RetainedRun).unwrap();
-    assert!(run.metrics.iter().all(|metric| !metric.is("view.jobs.continuous_aggregates.source")
+    assert!(run.row.metrics.iter().all(|metric| !metric.is("view.jobs.continuous_aggregates.source")
         && !metric.is("view.jobs.continuous_aggregates.materialization")));
     assert!(report.limitations.contains(&t!("view.jobs.continuous_aggregates.limit")));
     assert_eq!((report.native_rows, report.observed_rows), (2, 2));
@@ -78,9 +78,9 @@ fn native_boolean_modes_are_localized_and_denied_catalogs_cannot_borrow_positive
     point.granular_refresh_enabled = Some(false);
     let report = explain_native(&read, true).unwrap();
     let entry = report.entries.iter().find(|entry| entry.kind == JobEntryKind::ContinuousAggregate).unwrap();
-    assert!(entry.metrics.iter().any(|metric| metric.is("view.jobs.continuous_aggregates.query_mode")
+    assert!(entry.row.metrics.iter().any(|metric| metric.is("view.jobs.continuous_aggregates.query_mode")
         && metric.text.as_deref() == Some(t!("view.jobs.continuous_aggregates.mode", materialized = "true").as_str())));
-    assert!(entry.metrics.iter().any(|metric| metric.is("view.jobs.continuous_aggregates.granular")
+    assert!(entry.row.metrics.iter().any(|metric| metric.is("view.jobs.continuous_aggregates.granular")
         && metric.text.as_deref() == Some(t!("view.jobs.continuous_aggregates.boolean", value = "false").as_str())));
     read.metadata.views[4].state = TimescaleJobViewState::PermissionDenied;
     assert!(explain_native(&read, true).is_err());

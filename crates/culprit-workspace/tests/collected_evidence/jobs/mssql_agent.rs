@@ -25,11 +25,11 @@ async fn agent_history_missing_bodies_and_instance_scope_remain_independent_from
             .any(|source| source.source == MSSQL_AGENT_CONTEXT_SOURCE && source.state == SourceState::Partial)
     );
     assert!(
-        analysis
-            .report
-            .entries
+        analysis.report.entries.iter().any(|entry| entry
+            .row
+            .metrics
             .iter()
-            .any(|entry| entry.metrics.iter().any(|metric| metric.text.as_deref() == Some("250101")))
+            .any(|metric| metric.text.as_deref() == Some("250101")))
     );
     fixture.unpublish();
     let capture = fixture.read_families(FAMILY).await;

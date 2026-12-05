@@ -18,8 +18,11 @@ test("continuous-aggregate settings render as exact folded text without becoming
   const evidence = jobsEvidence([row]);
   const report = jobsReport([]);
   report.native_rows = 1; report.observed_rows = 1;
-  report.entries = [{ source: row.source, observation_key: row.key ?? "", job_id: null, kind: "continuous-aggregate", title: "hourly <script>aggregate-canary</script>",
-    explanation: t("view.jobs.continuous_aggregates.explanation"), metrics: [], investigation: t("view.jobs.continuous_aggregates.investigate"), verify: t("view.jobs.continuous_aggregates.verify") }];
+  report.entries = [{ kind: "continuous-aggregate", row: {
+    source: row.source, observation_key: row.key ?? "", job_id: null, state: null, occurred_at: null, metrics: [],
+    entry: { title: { text: "hourly <script>aggregate-canary</script>" }, explanation: { text: t("view.jobs.continuous_aggregates.explanation") },
+      values: [], investigation: [{ text: t("view.jobs.continuous_aggregates.investigate") }], verification: [{ text: t("view.jobs.continuous_aggregates.verify") }] },
+  } }];
   const html = renderToStaticMarkup(<Jobs evidence={evidence} report={report} />);
   expect(html).toContain("hourly &lt;script&gt;aggregate-canary&lt;/script&gt;");
   expect(html).not.toContain("<script>");
@@ -196,7 +199,7 @@ test("unplaced in-progress history retains the write-clock role without turning 
   entry.time.run_date = raw.body.data.fact.data.run_date; entry.reference.native.run_date = raw.body.data.fact.data.run_date;
   entry.time.run_time = raw.body.data.fact.data.run_time; entry.reference.native.run_time = raw.body.data.fact.data.run_time;
   entry.time.started_without_offset = "2026-10-25T03:30:00"; entry.time.history_written_time = true;
-  report.entries[0]!.explanation = "This retained history write reports work in progress.";
+  report.entries[0]!.row.entry.explanation = { text: "This retained history write reports work in progress." };
   const html = renderToStaticMarkup(<JobComparisonContext evidence={evidence} report={report} />);
   expect(html).toContain(t("ui.jobs.execution.local_time_role", { role: "written" }));
   expect(html).toContain(t("ui.jobs.execution.status", { status: "progress" }));
@@ -280,15 +283,15 @@ test("source-qualified active Agent job renders bounded UTC window without addin
   const report = agentJobsReport(agentJobEvidence());
   report.context = evidence.context;
   report.entries = [{
-    source: "mssql-agent-jobs",
-    observation_key: "original-agent-job",
-    job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
     kind: "state",
-    title: "Active job",
-    explanation: "Reported active during this read.",
-    metrics: [],
-    investigation: "Inspect current activity.",
-    verify: "Re-read supported Agent views.",
+    row: {
+      source: "mssql-agent-jobs", observation_key: "original-agent-job", job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
+      state: null, occurred_at: null, metrics: [],
+      entry: {
+        title: { text: "Active job" }, explanation: { text: "Reported active during this read." }, values: [],
+        investigation: [{ text: "Inspect current activity." }], verification: [{ text: "Re-read supported Agent views." }],
+      },
+    },
   }];
   report.executions.assessment.step_records = 0;
   report.executions.assessment.active_window_records = 1;
