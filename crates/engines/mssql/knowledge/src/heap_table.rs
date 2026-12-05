@@ -8,9 +8,7 @@ use culprit_check_kit::{
 };
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{Category, Confidence, FindingRole, Subject, SubjectKind};
-use culprit_model::{
-    Capability, CheckId, EngineOwners, Fix, MetricKey, Result, Severity, Unit, format, key, t,
-};
+use culprit_model::{Capability, CheckId, EngineOwners, Fix, MetricKey, Result, Severity, Unit, format, key, t};
 
 const MIN_HEAP_ROWS: f64 = 100_000.0;
 const TITLE_FORWARDED_PER_DAY: f64 = 1_000.0;

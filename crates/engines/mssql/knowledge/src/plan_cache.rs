@@ -12,7 +12,6 @@ use culprit_model::{
     CheckId, EngineRefusal, FindingFacts, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, t,
 };
 
-
 const AD_HOC_SETTING: &str = "optimize for ad hoc workloads";
 const MATERIAL_SINGLE_USE_BYTES: f64 = 256.0 * 1024.0 * 1024.0;
 const MATERIAL_CACHE_SHARE: f64 = 0.25;

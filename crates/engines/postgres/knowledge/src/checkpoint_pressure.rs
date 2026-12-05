@@ -7,7 +7,6 @@ use culprit_check_kit::{
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
 use culprit_model::{CheckId, Fix, MetricKey, Severity, Unit, format, resources::signal_id, t};
 
-
 const WAL_SIZE: &str = "max_wal_size";
 
 /// The server's checkpoints, many of them requested rather than timed, and the WAL room a confirmed cause would need.
@@ -101,7 +100,6 @@ fn words(c: &RequestedCheckpoints<'_>, how: String) -> Words {
 }
 
 pub struct CheckpointPressureDiagnosis(CheckDecl);
-
 
 impl CheckpointPressureDiagnosis {
     pub fn new(id: CheckId) -> Self {

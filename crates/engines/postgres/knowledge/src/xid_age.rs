@@ -9,7 +9,6 @@ use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
 use culprit_model::resources::OpenTransaction;
 use culprit_model::{Capability, CheckId, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
 
-
 pub struct XidAgeDiagnosis {
     holders: Contributed<Vec<OpenTransaction>>,
     declaration: CheckDecl,

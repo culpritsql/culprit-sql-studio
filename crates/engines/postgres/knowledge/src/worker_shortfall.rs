@@ -10,7 +10,6 @@ use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subj
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{CheckId, EngineRefusal, Fix, Result, Severity, format, t};
 
-
 pub struct ParallelWorkerShortfallDiagnosis {
     declaration: CheckDecl,
     application_queries: Contributed<Vec<usize>>,

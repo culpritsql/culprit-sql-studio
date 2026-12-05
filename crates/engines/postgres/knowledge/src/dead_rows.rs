@@ -9,9 +9,7 @@ use culprit_model::finding::{
     Actionability, CatalogObjectRef, Category, Confidence, FindingCause, Subject, SubjectKind,
 };
 use culprit_model::resources::OpenTransaction;
-use culprit_model::{
-    Capability, CheckId, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t,
-};
+use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
 
 const DEAD_MARGIN: f64 = 2.0;
 
