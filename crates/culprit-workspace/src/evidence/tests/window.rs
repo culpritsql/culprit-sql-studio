@@ -583,9 +583,10 @@ mod clients;
 
 mod artifacts;
 
-#[tokio::test]
-async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family() {
-    let (source, rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
+async fn open_clickhouse_window(
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+) -> Result<WarehouseWindowReport> {
     let fixture = Fixture::capture(source, rows).await;
     let budget = EvidenceReadBudget::default();
     let cancel = CollectionCancellation::default();
@@ -598,7 +599,13 @@ async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family(
         after: None,
         page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
     };
-    let report = fixture.service.window(&request, budget, &cancel).await.unwrap();
+    fixture.service.window(&request, budget, &cancel).await
+}
+
+#[tokio::test]
+async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family() {
+    let (source, rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
+    let report = open_clickhouse_window(source, rows).await.unwrap();
     let captures = report.telemetry.unwrap().clickhouse;
     assert_eq!(captures.len(), 1);
     let sample = captures[0]
@@ -612,4 +619,43 @@ async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family(
     assert_eq!(sample.focus.query_id, "successful-insert");
     assert_eq!(sample.endpoint.as_deref(), Some("checkout"));
     assert_eq!(sample.profile.get("SelectedMarks"), Some(&2));
+}
+
+#[tokio::test]
+async fn clickhouse_window_requires_the_declared_observation_from_every_original_row() {
+    let (source, mut rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
+    let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
+    row.body = ObservationBody::CounterSample(NativeCounterSample::gauge(
+        "backlog",
+        3,
+        CounterUnit::Count,
+        MeasurementScope::Database,
+        "jobs",
+        "pending",
+    ));
+    let error = open_clickhouse_window(source, rows).await.unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+}
+
+#[tokio::test]
+async fn clickhouse_window_refuses_families_that_disagree_on_the_captured_population() {
+    let (mut source, mut rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
+    let mut second = rows.last().unwrap().clickhouse_observation().unwrap().clone();
+    let ClickHouseObservation::QueryFamily(family) = &mut second else { unreachable!() };
+    family.family = "941123".into();
+    family.resources = None;
+    family.population.executions += 1;
+    let declared_source = second.source_name();
+    rows.push(TelemetryRecord::Operational(Observation::sample(
+        declared_source,
+        second.identity().key().unwrap(),
+        ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+            culprit_core::facts::ClickhouseFact::Observation(Box::new(second)),
+        )),
+    )));
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    snapshot.records += 1;
+    snapshot.sources.iter_mut().find(|row| row.source == declared_source).unwrap().records += 1;
+    let error = open_clickhouse_window(source, rows).await.unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }

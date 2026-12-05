@@ -16,7 +16,7 @@ mod retained_plan;
 
 pub use checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
 
-fn remap_integrity(cause: &Error, locate: impl FnOnce(Error) -> Error) -> Error {
+pub(crate) fn remap_integrity(cause: &Error, locate: impl FnOnce(Error) -> Error) -> Error {
     let error = DeliveryProblem::Integrity.error();
     if cause.diagnostic().is_some() { error.with_diagnostic_from(cause) } else { locate(error) }
 }

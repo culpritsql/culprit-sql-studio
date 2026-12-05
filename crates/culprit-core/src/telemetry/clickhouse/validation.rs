@@ -98,8 +98,18 @@ pub(crate) fn check_capture(
     records: &[TelemetryRecord],
     roster: &crate::Roster,
 ) -> Result<()> {
-    let rows = records.iter().map(|record| record.operational().ok_or_else(invalid)).collect::<Result<Vec<_>>>()?;
-    checked_rows(source, rows, true, roster).map(|_| ())
+    captured_observations(source, records, true, roster).map(drop)
+}
+
+pub(crate) fn captured_observations<'a>(
+    source: &CollectionDescription,
+    records: impl IntoIterator<Item = &'a TelemetryRecord>,
+    read_complete: bool,
+    roster: &crate::Roster,
+) -> Result<Vec<ClickHouseObservation>> {
+    let rows =
+        records.into_iter().map(|record| record.operational().ok_or_else(invalid)).collect::<Result<Vec<_>>>()?;
+    checked_rows(source, rows, read_complete, roster)
 }
 
 pub(crate) fn checked_rows<'a>(

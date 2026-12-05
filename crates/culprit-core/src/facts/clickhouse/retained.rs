@@ -66,20 +66,20 @@ impl OperationalProjection for Projection {
         roster: &Roster,
     ) -> Result<()> {
         let source = capture.source();
-        roster.require(&source.target.engine())?;
         let header = source.observation.snapshot().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        let observations = capture
-            .records()
-            .iter()
-            .filter_map(|record| {
-                let record = &record.row().record;
-                record.clickhouse_observation()?;
-                record.operational()
-            })
-            .map(|row| {
-                checked_observation(source, row).cloned().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
-            })
-            .collect::<Result<_>>()?;
+        let observations = captured_observations(
+            source,
+            capture.records().iter().map(|record| &record.row().record),
+            capture.is_read_complete(),
+            roster,
+        )
+        .map_err(|error| {
+            if CollectionStop::from_error(&error) == CollectionStop::InvalidPage {
+                crate::retained_synthesis::remap_integrity(&error, |error| locate_error!(error))
+            } else {
+                error
+            }
+        })?;
         window.clickhouse.push(WindowClickHouseCapture {
             original,
             observed_from: header.observed_from.clone(),
