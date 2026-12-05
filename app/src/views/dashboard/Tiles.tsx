@@ -13,7 +13,7 @@ import { t } from "../../lib/i18n";
 import { keys } from "../../lib/keys";
 import { querySummary } from "../../lib/query-summary";
 import { currentReport, getState, scan, setState } from "../../lib/store";
-import { openLive } from "../Live";
+import { openDeadlockGraphs } from "../Live";
 import { slot, tx, withElements } from "../../lib/message-parts";
 import { initialQueryPlanId, rememberQueryTab } from "../Queries";
 import { askForPlanRead } from "../../lib/query-plan-reads";
@@ -206,14 +206,13 @@ export function SignalsTile({
 
 export function DeadlocksTile({ tile, report }: { tile: Tile; report: Report }) {
   const d = report.snapshot.deadlocks;
-  const open = () => openLive("deadlocks");
   if (databaseDeadlockGraphCount(d) === null) {
-    return <Frame tile={{ ...tile, status: "unavailable", takeaway: t("evidence.deadlocks.database_scope"), detail: d?.note ?? null, metrics: [], items: [], fix_sql: null }} action={t("ui.dashboard.action.deadlocks")} onOpen={open} />;
+    return <Frame tile={{ ...tile, status: "unavailable", takeaway: t("evidence.deadlocks.database_scope"), detail: d?.note ?? null, metrics: [], items: [], fix_sql: null }} action={t("ui.dashboard.action.deadlocks")} onOpen={openDeadlockGraphs} />;
   }
   if (tile.status === "unavailable" || !d) return <Frame tile={tile} />;
   if (d.counted != null && d.deadlocks.length === 0) {
     return (
-      <Frame tile={tile} action={t("ui.dashboard.action.deadlocks")} onOpen={open} foot={<p className="dash-detail">{t("ui.dashboard.deadlocks.paste")}</p>}>
+      <Frame tile={tile} action={t("ui.dashboard.action.deadlocks")} onOpen={openDeadlockGraphs} foot={<p className="dash-detail">{t("ui.dashboard.deadlocks.paste")}</p>}>
         <div className="dash-big">
           <b>{d.counted}</b>
           <span title={d.counted_since ? when(d.counted_since).full : undefined}>{d.counted_since ? t("ui.dashboard.deadlocks.counted_since", { time: when(d.counted_since).short }) : t("ui.dashboard.deadlocks.counted")}</span>
@@ -224,7 +223,7 @@ export function DeadlocksTile({ tile, report }: { tile: Tile; report: Report }) 
   const end = Date.parse(report.snapshot.taken_at);
   const start = end - d.since_hours * 3_600_000;
   return (
-    <Frame tile={tile} action={t("ui.dashboard.action.deadlocks")} onOpen={open}>
+    <Frame tile={tile} action={t("ui.dashboard.action.deadlocks")} onOpen={openDeadlockGraphs}>
       <div className="dash-ticks" role="img" aria-label={t("ui.dashboard.deadlocks.over", { n: d.deadlocks.length, count: String(d.deadlocks.length), h: d.since_hours, hours: String(d.since_hours) })}>
         {d.deadlocks.map((dl) => {
           const at = dl.at ? Date.parse(dl.at) : NaN;

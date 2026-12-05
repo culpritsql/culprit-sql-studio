@@ -2,7 +2,7 @@ import type { ClickHouseObservation } from "../../gen/ClickHouseObservation";
 import type { ClickHouseRequestIdentity } from "../../gen/ClickHouseRequestIdentity";
 import type { ClickHouseWorkerExecution } from "../../gen/ClickHouseWorkerExecution";
 import type { WindowClickHouseCapture } from "../../gen/WindowClickHouseCapture";
-import { CLICKHOUSE_OBSERVATION_SOURCES } from "./observation-sources";
+import { CLICKHOUSE_OBSERVATION_SOURCES, QUERY_FAMILY_OBSERVATION } from "./observation-sources";
 
 type MemberCapture = Pick<WindowClickHouseCapture, "observations" | "sources" | "read_complete">;
 
@@ -26,7 +26,7 @@ function requestsFor(row: ClickHouseObservation): ClickHouseRequestIdentity[] {
       return [row.observation.request];
     case "execution":
       return [row.observation.focus];
-    case "query-family":
+    case QUERY_FAMILY_OBSERVATION:
       return row.observation.resources?.examples.map(example => example.focus) ?? [];
     default:
       return [];

@@ -33,11 +33,11 @@ const RANK: Record<Status, number> = { bad: 0, watch: 1, good: 2, info: 3 };
 
 const COST_FINDINGS: Record<string, (finding: Finding) => boolean> = {
   unfinished: (finding) => finding.facts?.signal_slot === "failing-query",
-  planning: (finding) => finding.check === "planning-time",
-  jit: (finding) => finding.check === "jit-overhead",
+  planning: (finding) => finding.facts?.cause === "planning-overhead",
+  jit: (finding) => finding.facts?.cause === "jit-compilation",
   lock: (finding) => finding.facts?.refine_role === "lock-time",
   log: (finding) => finding.facts?.refine_role === "log-volume",
-  result: (finding) => finding.check === "big-result",
+  result: (finding) => finding.facts?.cause === "result-volume",
 };
 
 function engineName(report: Report): string {

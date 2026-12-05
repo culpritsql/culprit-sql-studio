@@ -15,10 +15,10 @@ const blockingIndex = partial<Finding>({
   fix: { sql: "CREATE INDEX CONCURRENTLY idx_lines_order ON public.lines (order_id);" },
 });
 const unindexedFk = partial<Finding>({
-  id: "sql-lint:unindexed-fk:public.orders.customer_id",
+  id: "plugin.foreign-key-support:public.orders.customer_id",
   summary: "The foreign key on orders has no index on its columns.",
   subject: { kind: "table", name: "public.orders" },
-  facts: { statement: { sql: doc.slice(0, doc.indexOf(";") + 1), start: 0, end: doc.indexOf(";") + 1, line: 1 } },
+  facts: { cause: "foreign-key-index", statement: { sql: doc.slice(0, doc.indexOf(";") + 1), start: 0, end: doc.indexOf(";") + 1, line: 1 } },
   fix: { sql: "CREATE INDEX CONCURRENTLY idx_orders_customer ON public.orders (customer_id);" },
 });
 
@@ -34,6 +34,9 @@ test("a quick fix rewrites its whole statement, or adds the supporting index bef
   const index = lintFix(doc, unindexedFk, doc)!;
   expect(index.message).toBe("Added supporting CREATE INDEX");
   expect(index.change).toEqual({ from: 0, to: 0, insert: `${unindexedFk.fix!.sql}\n` });
+  const untyped = { ...unindexedFk, id: "sql-lint:unindexed-fk:public.orders.customer_id", facts: { ...unindexedFk.facts! } };
+  delete untyped.facts.cause;
+  expect(lintFix(doc, untyped, doc)!.change).toEqual({ from: 0, to: doc.indexOf(";") + 1, insert: unindexedFk.fix!.sql! });
 
   expect(lintFix(doc, { ...blockingIndex, fix: null }, doc)).toBeNull();
   expect(lintFix(doc, { ...blockingIndex, fix: { ...blockingIndex.fix!, sql: "  " } }, doc)).toBeNull();
@@ -42,7 +45,7 @@ test("a quick fix rewrites its whole statement, or adds the supporting index bef
 });
 
 test("applying every fix edits each statement once, adds each index once, and keeps the rest", () => {
-  const { changes, applied } = allLintFixes(doc, [unindexedFk, blockingIndex, unindexedFk, { ...blockingIndex, id: "other", fix: null }], doc);
+  const { changes, applied } = allLintFixes(doc, [unindexedFk, blockingIndex, unindexedFk, { ...blockingIndex, fix: null }], doc);
   expect(applied).toBe(2);
   expect(apply(doc, changes)).toBe(`${unindexedFk.fix!.sql}
 ALTER TABLE public.orders

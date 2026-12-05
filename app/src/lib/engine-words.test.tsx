@@ -20,7 +20,7 @@ function check(ok: boolean, message: string) {
 function costFinding(id: "planning-time" | "log-volume", queryId: string): Finding {
   return partial<Finding>({
     check: id, severity: "high", actionability: "needs-attention",
-    facts: id === "log-volume" ? { refine_role: "log-volume" } : {},
+    facts: id === "log-volume" ? { refine_role: "log-volume" } : { cause: "planning-overhead" },
     queries: [{ id: queryId }],
   });
 }

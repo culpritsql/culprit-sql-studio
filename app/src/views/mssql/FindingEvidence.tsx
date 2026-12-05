@@ -61,9 +61,9 @@ export function FindingEvidence({ report, finding }: FindingEvidenceProps) {
       </section>
     );
   }
-  switch (finding.check) {
-    case "hot-rows":
-    case "last-page-insert": {
+  switch (finding.facts?.cause) {
+    case "row-lock-contention":
+    case "index-page-latch-contention": {
       const index = snapshot.indexes.find((i) => `${i.schema}.${i.table}.${i.name}` === finding.subject.name);
       const c = index?.contention;
       if (!index || !c) return null;

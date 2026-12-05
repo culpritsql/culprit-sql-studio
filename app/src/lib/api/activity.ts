@@ -24,6 +24,8 @@ export interface ActivityApi {
   parseDeadlock(text: string): Promise<Deadlock[]>;
 }
 
+const DEADLOCKS_COMMAND = "deadlocks" satisfies keyof ActivityApi;
+
 export function desktopActivity(invoke: Invoke): ActivityApi {
   return {
     dashboardLive: (name, dashboard, binding) => invoke("dashboard_live", { name, reportId: dashboard.report_id, binding }),
@@ -31,7 +33,7 @@ export function desktopActivity(invoke: Invoke): ActivityApi {
     waits: (name, windowMinutes, reportId) => invoke("waits", { name, windowMinutes, reportId }),
     waitSample: (name, seconds, askedFor) => invoke("wait_sample", { name, seconds, askedFor }),
     interruptSession: (request, askedFor) => invoke("interrupt_session", { request, askedFor }),
-    deadlocks: (name, sinceHours, askedFor) => invoke("deadlocks", { name, sinceHours, askedFor }),
+    deadlocks: (name, sinceHours, askedFor) => invoke(DEADLOCKS_COMMAND, { name, sinceHours, askedFor }),
     parseDeadlock: (text) => invoke("parse_deadlock", { text }),
   };
 }

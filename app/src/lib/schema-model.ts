@@ -11,11 +11,11 @@ export const tableKey = (t: { schema: string; name: string }) => `${t.schema}.${
 
 /** A table-level recommendation contributes one index to the advisor entry's add count. */
 export function isIndexAddition(finding: Finding): boolean {
-  return finding.subject.kind === "table" && (
-    finding.facts?.refine_role === "missing-index" ||
-    finding.facts?.refine_role === "filtered-scan" ||
-    finding.facts?.refine_role === "unindexed-foreign-key"
-  );
+  return finding.subject.kind === "table" && finding.facts?.index_advice === "add";
+}
+
+export function isIndexCleanup(finding: Finding): boolean {
+  return finding.facts?.index_advice === "cleanup";
 }
 
 const bare = (column: string) =>
