@@ -38,6 +38,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use culprit_auth::SignInEvent;
+use culprit_core::analysis::QueryOrder;
 use culprit_core::{Error, Report, Severity, SnapshotOptions, t};
 use culprit_workspace::Workspace;
 use output::{Format, Out};
@@ -336,8 +337,8 @@ struct FindingsArgs {
 #[derive(Args)]
 struct TopArgs {
     connection: String,
-    #[arg(long, value_enum, default_value = "time")]
-    by: TopBy,
+    #[arg(long, value_parser = query_order_parser(), default_value = "time")]
+    by: QueryOrder,
     #[arg(short = 'n', long, default_value_t = 15)]
     limit: usize,
     #[arg(long)]
@@ -445,12 +446,11 @@ pub(crate) enum SeverityArg {
     High,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub enum TopBy {
-    Time,
-    Cpu,
-    Reads,
-    Executions,
+fn query_order_parser() -> impl clap::builder::TypedValueParser<Value = QueryOrder> {
+    use clap::builder::{PossibleValuesParser, TypedValueParser};
+    PossibleValuesParser::new(QueryOrder::ALL.map(QueryOrder::name)).map(|name| {
+        QueryOrder::ALL.into_iter().find(|order| order.name() == name).expect("the parser accepts only query orders")
+    })
 }
 
 impl From<SeverityArg> for Severity {

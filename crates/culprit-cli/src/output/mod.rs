@@ -18,14 +18,11 @@ use culprit_core::{
     error::{ErrorDiagnostic, FailureClass, HttpFailure},
     format, t,
 };
-use culprit_model::{
-    disclosure::SqlDisclosure,
-    presentation::section::{Section, markdown_text_block},
-};
-use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate};
+use culprit_model::{disclosure::SqlDisclosure, presentation::section::markdown_text_block};
+use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate, section_presentation::ReportSections};
 use serde_json::{Value, json};
 
-use crate::TopBy;
+use culprit_core::analysis::QueryOrder;
 
 pub(crate) fn error_fields(mut fields: Value, error: &Error) -> Value {
     if let Some(diagnostic) = error.diagnostic() {
@@ -534,23 +531,29 @@ impl Out {
             println!("{}", observations::provider_acquisition_brief(summary));
         }
     }
-    pub fn scan(&self, admitted: &culprit_core::ResolvedReport<'_>, full: bool, dir: &Path) {
-        let report = match disclosure::report(admitted) {
-            Ok(report) => report,
-            Err(error) => return self.error(&error),
-        };
-        let report = &report;
+    pub fn scan(
+        &self,
+        admitted: &culprit_core::ResolvedReport<'_>,
+        full: bool,
+        dir: &Path,
+    ) -> culprit_core::Result<()> {
+        let report = &disclosure::report(admitted)?;
         let path = dir.join(format!("{}.json", report.snapshot.id));
-        if self.format == Format::Json {
-            return self.json(&report_json(report, (!full).then_some(path.as_path())));
+        match self.format {
+            Format::Json => self.json(&report_json(report, (!full).then_some(path.as_path()))),
+            Format::Sarif => {
+                let list: Vec<&Finding> = report.findings.iter().collect();
+                self.json(&sarif::findings_sarif(&list, None, None));
+            }
+            Format::Md => print!("{}", markdown_report(report)),
+            Format::Text => {
+                self.scan_text(report, full, &path);
+            }
         }
-        if self.format == Format::Sarif {
-            let list: Vec<&Finding> = report.findings.iter().collect();
-            return self.json(&sarif::findings_sarif(&list, None, None));
-        }
-        if self.format == Format::Md {
-            return print!("{}", markdown_report(report));
-        }
+        Ok(())
+    }
+
+    fn scan_text(&self, report: &Report, full: bool, path: &Path) {
         let s = &report.snapshot;
         println!(
             "{}",
@@ -582,60 +585,11 @@ impl Out {
         }
         println!();
         self.findings_published(report, Severity::Low);
-        for section in report_sections(report) {
+        for section in ReportSections::prepared(&report.operational).iter() {
             println!("\n{}", section.text());
         }
-        if let Some(history) = &report.managed_instance_resources {
-            println!("\n{}", observations::managed_instance_resources(history));
-        }
-        if let Some(pool) = &report.pool_settings {
-            println!("\n{}", observations::pool_settings(pool));
-        }
-        for nodes in report.numa_nodes.as_deref().unwrap_or_default() {
-            println!("\n{}", observations::instance_resources(nodes));
-        }
-        for history in report.change_capture.cdc.as_deref().unwrap_or_default() {
-            println!("\n{}", observations::cdc(history));
-        }
-        for history in report.change_capture.change_feed.as_deref().unwrap_or_default() {
-            println!("\n{}", observations::change_feed(history));
-        }
-        for group in report.group_replication.as_deref().unwrap_or_default() {
-            println!("\n{}", observations::group_replication(group));
-        }
-        for group in report.galera.as_deref().unwrap_or_default() {
-            println!("\n{}", observations::galera(group));
-        }
-        if let Some(runtime) = &report.runtime_fragments {
-            println!("\n{}", observations::runtime_fragments(runtime));
-        }
-        if let Some(waits) = &report.query_wait_fragments {
-            println!("\n{}", observations::query_wait_fragments(waits));
-        }
-        for memory in report.table_memory.as_deref().unwrap_or_default() {
-            println!("\n{}", observations::table_memory(memory));
-        }
-        if let Some(current) = &report.provider_acquisition {
-            println!(
-                "\n{}",
-                if full {
-                    observations::provider_acquisition(current)
-                } else {
-                    observations::provider_acquisition_brief(current)
-                }
-            );
-        }
-        if !report.source_acquisitions.is_empty() {
-            println!("\n{}", observations::historical_source_overhead(&report.source_acquisitions));
-        }
-        for view in &report.indexed_views {
-            println!("\n{}", observations::indexed_views(view));
-        }
-        for configuration in &report.index_configuration {
-            println!("\n{}", observations::index_configuration(configuration));
-        }
-        if !report.performance_counters.is_empty() {
-            println!("\n{}", observations::performance_counter_populations(&report.performance_counters));
+        for text in native_scan_sections(&report.operational, full) {
+            println!("\n{text}");
         }
         if !s.notes.is_empty() {
             println!();
@@ -814,7 +768,7 @@ impl Out {
     pub fn top_in(
         &self,
         admitted: &culprit_core::ResolvedReport<'_>,
-        by: TopBy,
+        by: QueryOrder,
         limit: usize,
     ) -> culprit_core::Result<()> {
         let report = admitted.wire();
@@ -827,16 +781,7 @@ impl Out {
             println!("{why}");
             return Ok(());
         };
-        let mut queries: Vec<&QueryStat> = w.queries.iter().collect();
-        let key = |q: &QueryStat| match by {
-            // Its share as every surface states it: over Culprit's scans where they measured it.
-            TopBy::Time => w.statement_share(q),
-            TopBy::Cpu => q.cpu_time_ms.unwrap_or(0.0),
-            TopBy::Reads => q.logical_reads.unwrap_or(0.0),
-            TopBy::Executions => q.executions,
-        };
-        queries.sort_by(|a, b| key(b).total_cmp(&key(a)));
-        queries.truncate(limit);
+        let queries = by.ranked(w, limit);
         if self.format == Format::Json {
             let list = queries.iter().map(|q| query_json_in(admitted, q)).collect::<culprit_core::Result<Vec<_>>>()?;
             self.json(&json!({ "source": w.source, "window_hours": w.measurement_hours(), "queries": list }));
@@ -1100,61 +1045,44 @@ pub(super) fn markdown_report(report: &Report) -> String {
         out.push_str(&format!("\n## {}\n\n", t!("cli.findings.history", count = stopped.len().to_string())));
         table(&mut out, &stopped, active.len());
     }
-    if let Some(history) = &report.managed_instance_resources {
-        out.push_str(&markdown_text_block(&observations::managed_instance_resources(history)));
+    for text in native_scan_sections(&report.operational, true) {
+        out.push_str(&markdown_text_block(&text));
     }
-    if let Some(pool) = &report.pool_settings {
-        out.push_str(&markdown_text_block(&observations::pool_settings(pool)));
-    }
-    for nodes in report.numa_nodes.as_deref().unwrap_or_default() {
-        out.push_str(&markdown_text_block(&observations::instance_resources(nodes)));
-    }
-    for history in report.change_capture.cdc.as_deref().unwrap_or_default() {
-        out.push_str(&markdown_text_block(&observations::cdc(history)));
-    }
-    for history in report.change_capture.change_feed.as_deref().unwrap_or_default() {
-        out.push_str(&markdown_text_block(&observations::change_feed(history)));
-    }
-    for group in report.group_replication.as_deref().unwrap_or_default() {
-        out.push_str(&markdown_text_block(&observations::group_replication(group)));
-    }
-    for group in report.galera.as_deref().unwrap_or_default() {
-        out.push_str(&markdown_text_block(&observations::galera(group)));
-    }
-    if let Some(runtime) = &report.runtime_fragments {
-        out.push_str(&markdown_text_block(&observations::runtime_fragments(runtime)));
-    }
-    if let Some(waits) = &report.query_wait_fragments {
-        out.push_str(&markdown_text_block(&observations::query_wait_fragments(waits)));
-    }
-    for memory in report.table_memory.as_deref().unwrap_or_default() {
-        out.push_str(&markdown_text_block(&observations::table_memory(memory)));
-    }
-    if let Some(current) = &report.provider_acquisition {
-        out.push_str(&markdown_text_block(&observations::provider_acquisition(current)));
-    }
-    if !report.source_acquisitions.is_empty() {
-        out.push_str(&markdown_text_block(&observations::historical_source_overhead(&report.source_acquisitions)));
-    }
-    for view in &report.indexed_views {
-        out.push_str(&markdown_text_block(&observations::indexed_views(view)));
-    }
-    for configuration in &report.index_configuration {
-        out.push_str(&markdown_text_block(&observations::index_configuration(configuration)));
-    }
-    if !report.performance_counters.is_empty() {
-        let counters = observations::performance_counter_populations(&report.performance_counters);
-        out.push_str(&markdown_text_block(&counters));
-    }
-    for section in report_sections(report) {
+    for section in ReportSections::prepared(&report.operational).iter() {
         out.push('\n');
         out.push_str(&section.markdown());
     }
     out
 }
 
-fn report_sections(report: &Report) -> impl Iterator<Item = Section<'_>> {
-    report.sections.iter().flatten().map(Section::Generic).chain(report.job_section.as_deref().map(Section::Jobs))
+fn native_scan_sections(report: &culprit_core::OperationalReports, full: bool) -> Vec<String> {
+    let mut sections = Vec::new();
+    sections.extend(report.managed_instance_resources.as_deref().map(observations::managed_instance_resources));
+    sections.extend(report.pool_settings.as_deref().map(observations::pool_settings));
+    sections.extend(report.numa_nodes.iter().flatten().map(observations::instance_resources));
+    sections.extend(report.change_capture.cdc.iter().flatten().map(observations::cdc));
+    sections.extend(report.change_capture.change_feed.iter().flatten().map(observations::change_feed));
+    sections.extend(report.group_replication.iter().flatten().map(observations::group_replication));
+    sections.extend(report.galera.iter().flatten().map(observations::galera));
+    sections.extend(report.runtime_fragments.as_deref().map(observations::runtime_fragments));
+    sections.extend(report.query_wait_fragments.as_deref().map(observations::query_wait_fragments));
+    sections.extend(report.table_memory.iter().flatten().map(observations::table_memory));
+    if let Some(current) = &report.provider_acquisition {
+        sections.push(if full {
+            observations::provider_acquisition(current)
+        } else {
+            observations::provider_acquisition_brief(current)
+        });
+    }
+    if !report.source_acquisitions.is_empty() {
+        sections.push(observations::historical_source_overhead(&report.source_acquisitions));
+    }
+    sections.extend(report.indexed_views.iter().map(observations::indexed_views));
+    sections.extend(report.index_configuration.iter().map(observations::index_configuration));
+    if !report.performance_counters.is_empty() {
+        sections.push(observations::performance_counter_populations(&report.performance_counters));
+    }
+    sections
 }
 
 /// The engine as people know it: a MySQL connection whose last scan met MariaDB is MariaDB.

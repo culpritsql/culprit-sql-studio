@@ -55,7 +55,7 @@ pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8
         }
     };
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    out.scan(&admitted, args.full, &ws.connection_reports_dir(&args.connection));
+    out.scan(&admitted, args.full, &ws.connection_reports_dir(&args.connection))?;
     Ok(fail_code(&report, args.fail_on))
 }
 

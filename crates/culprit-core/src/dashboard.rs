@@ -136,7 +136,53 @@ pub struct Tile {
     pub next: Option<String>,
 }
 
+/// The next operation supported by the admitted profile and the tile's evidence.
+pub enum TileAction<'a> {
+    Compare,
+    Findings,
+    TopQueries,
+    Waits,
+    Blocking,
+    Live,
+    Deadlocks,
+    IndexAdvice,
+    Plan(&'a str),
+    Statistics,
+    ConfigureQueryLog,
+}
+
 impl Tile {
+    pub fn next_action(&self, profile: &crate::Profile) -> Option<TileAction<'_>> {
+        let abilities = profile.abilities();
+        if self.key == TileKey::Deadlocks && !abilities.deadlocks {
+            return None;
+        }
+        let action = match self.key {
+            TileKey::Findings | TileKey::Failures => TileAction::Findings,
+            TileKey::TopQueries => TileAction::TopQueries,
+            TileKey::Indexes => TileAction::IndexAdvice,
+            TileKey::Plans => TileAction::Plan(self.items.first()?.query_id.as_deref()?),
+            TileKey::Statistics if !abilities.sessions && self.status == TileStatus::Unavailable => {
+                TileAction::ConfigureQueryLog
+            }
+            _ if !abilities.sessions => return None,
+            TileKey::DbTime => TileAction::Compare,
+            TileKey::Waits | TileKey::Health | TileKey::Storage | TileKey::Connections | TileKey::Replication => {
+                TileAction::Waits
+            }
+            TileKey::Now
+                if self.status == TileStatus::Bad
+                    || self.metric("blocked").and_then(|metric| metric.value).is_some_and(|blocked| blocked > 0.0) =>
+            {
+                TileAction::Blocking
+            }
+            TileKey::Now => TileAction::Live,
+            TileKey::Deadlocks => TileAction::Deadlocks,
+            TileKey::Statistics => TileAction::Statistics,
+        };
+        Some(action)
+    }
+
     pub fn new(key: TileKey, status: TileStatus, takeaway: impl Into<String>) -> Tile {
         Tile {
             key,

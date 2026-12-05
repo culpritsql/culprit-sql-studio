@@ -1,16 +1,23 @@
 //! A compact projection of the canonical shared view, never a second cache reader or native-owner join.
 use culprit_core::{CompletedSpillEntry, CompletedSpillReference, Report, Result, SourceOutcome, telemetry::*};
+use culprit_workspace::waits_presentation::{self, CompletedSpillsUnavailable};
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    let Ok(Some(view)) = culprit_workspace::explain_completed_spills(&report.snapshot) else {
-        unavailable(response, report);
-        return;
+    let view = match waits_presentation::completed_spills(report) {
+        Ok(Some(view)) => view,
+        Ok(None) => return,
+        Err(gap) => {
+            unavailable(response, gap);
+            return;
+        }
     };
     let Ok(entries) = view.entries.iter().take(ENTRY_LIMIT).map(point).collect::<Result<Vec<_>>>() else {
-        unavailable(response, report);
+        if let Some(gap) = waits_presentation::completed_spills_unavailable(report) {
+            unavailable(response, gap);
+        }
         return;
     };
     response["completed_spills"] = json!({
@@ -29,22 +36,10 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
     });
 }
 
-fn unavailable(response: &mut Value, report: &Report) {
-    let gaps = report
-        .snapshot
-        .sources
-        .iter()
-        .filter(|source| source.source == CACHED_RUNTIME_READ_SOURCE)
-        .cloned()
-        .collect::<Vec<_>>();
-    if culprit_core::facts::mssql::cached_runtime(&report.snapshot).is_some()
-        || report.completed_spills.is_some()
-        || !gaps.is_empty()
-    {
-        response["completed_spills_unavailable"] = json!({
-            "reason": culprit_core::t!("view.completed_spills.invalid"), "sources": sources(&gaps),
-        });
-    }
+fn unavailable(response: &mut Value, gap: CompletedSpillsUnavailable) {
+    response["completed_spills_unavailable"] = json!({
+        "reason": gap.reason, "sources": sources(&gap.sources),
+    });
 }
 
 fn point(entry: &CompletedSpillEntry) -> Result<Value> {

@@ -13,7 +13,8 @@ use culprit_model::disclosure::{SqlDisclosure, SqlFragment};
 use culprit_workspace::AgentAccess;
 use serde_json::{Value, json};
 
-use crate::{disclosure::unproven_fix_sql, tools::TopBy};
+use crate::disclosure::unproven_fix_sql;
+use culprit_core::analysis::QueryOrder;
 mod columnstore;
 mod table_catalog;
 mod type_schema;
@@ -64,42 +65,6 @@ fn scan_header(report: &Report) -> Value {
         "scanned_at": s.taken_at,
         "window": s.workload.as_ref().map(window),
         "headline": report.summary.headline,
-    })
-}
-
-pub fn next_tool_in(key: culprit_core::TileKey, profile: &culprit_core::Profile) -> Option<&'static str> {
-    use culprit_core::TileKey;
-    let abilities = profile.abilities();
-    if !abilities.sessions
-        && matches!(
-            key,
-            TileKey::DbTime
-                | TileKey::Waits
-                | TileKey::Health
-                | TileKey::Now
-                | TileKey::Deadlocks
-                | TileKey::Storage
-                | TileKey::Connections
-                | TileKey::Replication
-        )
-    {
-        return None;
-    }
-    if key == TileKey::Deadlocks && !abilities.deadlocks {
-        return None;
-    }
-    Some(match key {
-        TileKey::DbTime => "what_changed",
-        TileKey::Findings => "findings",
-        TileKey::TopQueries => "top_queries",
-        TileKey::Waits | TileKey::Health => "waits",
-        TileKey::Now => "blocking",
-        TileKey::Deadlocks => "deadlocks",
-        TileKey::Indexes => "index_advice",
-        TileKey::Plans => "plan_insights",
-        TileKey::Statistics => "scan",
-        TileKey::Storage | TileKey::Connections | TileKey::Replication => "waits",
-        TileKey::Failures => "findings",
     })
 }
 
@@ -221,23 +186,14 @@ fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
     })
 }
 
-pub fn top_queries(report: &Report, by: TopBy, limit: usize, policy: SqlDisclosure) -> Value {
+pub fn top_queries(report: &Report, by: QueryOrder, limit: usize, policy: SqlDisclosure) -> Value {
     let Some(w) = report.snapshot.workload.as_ref() else {
         let note = report.summary.no_workload.clone().unwrap_or_else(|| "This scan has no query history.".into());
         return json!({ "scan": scan_header(report), "queries": [], "note": note });
     };
-    let key = |q: &QueryStat| match by {
-        // Its share as every surface states it: over Culprit's scans where they measured it.
-        TopBy::Time => w.statement_share(q),
-        TopBy::Cpu => q.cpu_time_ms.unwrap_or(0.0),
-        TopBy::Reads => q.logical_reads.unwrap_or(0.0),
-        TopBy::Executions => q.executions,
-    };
-    let mut queries: Vec<&QueryStat> = w.queries.iter().collect();
-    queries.sort_by(|a, b| key(b).total_cmp(&key(a)));
     json!({
         "scan": scan_header(report),
-        "queries": queries.into_iter().take(limit).map(|q| query_row(w, q, policy)).collect::<Vec<_>>(),
+        "queries": by.ranked(w, limit).into_iter().map(|q| query_row(w, q, policy)).collect::<Vec<_>>(),
     })
 }
 

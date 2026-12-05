@@ -30,6 +30,28 @@ pub struct WaitSample {
     pub notes: Vec<String>,
 }
 
+/// A live category's label and measured share. An untimed row retains its native wait name.
+pub struct WaitSampleCategory<'a> {
+    pub label: String,
+    pub duration_ms: Option<f64>,
+    pub share: Option<f64>,
+    pub top_wait: Option<&'a str>,
+}
+
+impl WaitSample {
+    pub fn categories_in<'a>(&'a self, profile: &'a crate::Profile) -> impl Iterator<Item = WaitSampleCategory<'a>> {
+        self.categories.iter().map(move |category| {
+            let duration_ms = category.measured_wait_ms();
+            WaitSampleCategory {
+                label: category_info_in(category_key(&category.category), profile).0,
+                duration_ms,
+                share: duration_ms.map(|duration| if self.total_ms > 0.0 { duration / self.total_ms } else { 0.0 }),
+                top_wait: category.wait_type.as_deref(),
+            }
+        })
+    }
+}
+
 /// Pressure signals from cheap counters, collected with every scan.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
 #[ts(export)]

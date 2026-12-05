@@ -1,4 +1,4 @@
-use culprit_core::{Report, telemetry::INSTANCE_RESOURCES_SOURCE};
+use culprit_core::Report;
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 const NUMA_FIELD_LIMIT: usize = 13;
@@ -10,17 +10,10 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
     if let Some(originals) = &report.numa_nodes {
         response["numa_nodes"] = json!(originals.iter().map(value).collect::<Vec<_>>());
     }
-    if let Some(point) = report.instance_resources.as_deref() {
-        response["instance_resources"] = value(point);
-    } else if !culprit_core::facts::mssql::process_cpu_originals(&report.snapshot).is_empty()
-        || report.snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.instance_resources.is_some())
-        || report.snapshot.sources.iter().any(|source| {
-            matches!(source.source.as_str(), INSTANCE_RESOURCES_SOURCE | culprit_core::source_id::SCHEDULERS)
-        })
-    {
-        response["instance_resources"] = json!({
-            "available":false,"reason":culprit_core::t!("view.instance_resources.invalid"),
-        });
+    match culprit_workspace::waits_presentation::instance_resources(report) {
+        Ok(Some(view)) => response["instance_resources"] = value(view),
+        Ok(None) => {}
+        Err(reason) => response["instance_resources"] = json!({"available": false, "reason": reason}),
     }
 }
 

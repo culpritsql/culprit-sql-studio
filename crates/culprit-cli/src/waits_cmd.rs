@@ -8,7 +8,11 @@ use culprit_core::{
     Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit,
     SnapshotDraft as Snapshot, WaitSample, WaitsReport, format, t,
 };
-use culprit_workspace::Workspace;
+use culprit_workspace::{
+    Workspace,
+    section_presentation::ReportSections,
+    waits_presentation::{self, WaitDetail},
+};
 use serde_json::json;
 
 use crate::output::{Format, Out};
@@ -82,11 +86,10 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
 }
 
 fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) -> Result<()> {
-    use culprit_model::presentation::section::{Section, public_generic, public_jobs};
     let report = admitted.wire();
     let snapshot = admitted.snapshot().wire();
     let waits = culprit_workspace::explain_waits_in(admitted.snapshot());
-    let jobs = culprit_core::analysis::jobs::published_section(*admitted.snapshot())?;
+    let sections = ReportSections::retained(admitted)?;
     match out.format() {
         Format::Json => {
             let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });
@@ -96,45 +99,46 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
             if let Some(history) = culprit_core::facts::yugabyte::termination_history(snapshot) {
                 value["terminations"] = json!(history);
             }
-            if let Some(view) = &report.query_compilation {
-                value["query_compilation"] = json!(view);
+            for detail in waits_presentation::details(admitted) {
+                value[detail.key()] = match detail {
+                    WaitDetail::Compilation(view) => json!(view),
+                    WaitDetail::CompilerAdmission(view) => json!(view),
+                    WaitDetail::PageWaits(view) => json!(view),
+                    WaitDetail::TaskSpace(view) => json!(view),
+                    WaitDetail::Cleanup(view) => json!(view),
+                };
             }
-            if let Some(view) = &report.compiler_admission {
-                value["compiler_admission"] = json!(view);
+            match waits_presentation::connection_outcomes(report) {
+                Ok(Some(view)) => value["connection_outcomes"] = json!(view),
+                Ok(None) => {}
+                Err(reason) => value["connection_outcomes_unavailable"] = json!(reason),
             }
-            if let Some(view) = &report.page_waits {
-                value["page_waits"] = json!(view);
+            match waits_presentation::wait_counters(report) {
+                Ok(Some(view)) => value["wait_counters"] = json!(view),
+                Ok(None) => {}
+                Err(reason) => value["wait_counters_unavailable"] = json!(reason),
             }
-            if let Some(view) = &report.task_space {
-                value["task_space"] = json!(view);
+            match waits_presentation::performance_counters(report) {
+                Ok(Some(views)) => value["performance_counters"] = json!(views),
+                Ok(None) => {}
+                Err(reason) => value["performance_counters_unavailable"] = json!(reason),
             }
-            if let Some(view) = &report.cleanup {
-                value["cleanup"] = json!(view);
+            match waits_presentation::instance_resources(report) {
+                Ok(Some(view)) => value["instance_resources"] = json!(view),
+                Ok(None) => {}
+                Err(reason) => value["instance_resources"] = json!({ "available": false, "reason": reason }),
             }
-            if let Some(view) = &report.connection_outcomes {
-                value["connection_outcomes"] = json!(view);
+            match waits_presentation::completed_spills(report) {
+                Ok(Some(view)) => value["completed_spills"] = json!(view),
+                Ok(None) => {}
+                Err(gap) => value["completed_spills_unavailable"] = json!({ "reason": gap.reason }),
             }
-            if let Some(view) = &report.wait_counters {
-                value["wait_counters"] = json!(view);
+            match waits_presentation::statement_work(report) {
+                Ok(Some(read)) => value["statement_work"] = json!(read.view),
+                Ok(None) => {}
+                Err(reason) => value["statement_work_unavailable"] = json!(reason),
             }
-            if !report.performance_counters.is_empty() {
-                value["performance_counters"] = json!(report.performance_counters);
-            }
-            if let Some(view) = &report.instance_resources {
-                value["instance_resources"] = json!(view);
-            }
-            if let Some(view) = &report.completed_spills {
-                value["completed_spills"] = json!(view);
-            }
-            if let Some(view) = &report.statement_work {
-                value["statement_work"] = json!(view);
-            }
-            if let Some(sections) = &report.sections {
-                value["sections"] = json!(sections.iter().map(public_generic).collect::<Vec<_>>());
-            }
-            if let Some(section) = &jobs {
-                value["job_section"] = json!(public_jobs(section));
-            }
+            sections.write_json(&mut value, None);
             let mut notes = snapshot
                 .source_problem(&[
                     culprit_core::source_id::DOCDB_ACTIVITY_HISTORY,
@@ -151,9 +155,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
         }
         format => {
             print_report(name, snapshot, waits.as_ref());
-            for section in
-                report.sections.iter().flatten().map(Section::Generic).chain(jobs.as_ref().map(Section::Jobs))
-            {
+            for section in sections.iter() {
                 if format == Format::Md {
                     println!("\n{}", section.markdown());
                 } else {
@@ -437,17 +439,14 @@ fn print_sample(name: &str, s: &WaitSample, profile: &culprit_core::Profile) {
     if s.categories.is_empty() {
         println!("{}", t!("cli.waits.nothing_waited"));
     }
-    for c in &s.categories {
-        let duration = c.measured_wait_ms();
-        let share = duration.map(|ms| if s.total_ms > 0.0 { ms / s.total_ms } else { 0.0 });
-        let (label, _) = culprit_core::waits::category_info_in(culprit_core::waits::category_key(&c.category), profile);
+    for category in s.categories_in(profile) {
         println!(
             "{:>5}  {:<20}  {:<22} {:>9}   {}",
-            share.map(format::percent).unwrap_or_else(|| t!("cli.unknown")),
-            share.map(bar).unwrap_or_default(),
-            label,
-            duration.map(format::duration).unwrap_or_else(|| t!("cli.unknown")),
-            c.wait_type.as_deref().unwrap_or("")
+            category.share.map(format::percent).unwrap_or_else(|| t!("cli.unknown")),
+            category.share.map(bar).unwrap_or_default(),
+            category.label,
+            category.duration_ms.map(format::duration).unwrap_or_else(|| t!("cli.unknown")),
+            category.top_wait.unwrap_or("")
         );
     }
     if let Some(a) = s.active_sessions {

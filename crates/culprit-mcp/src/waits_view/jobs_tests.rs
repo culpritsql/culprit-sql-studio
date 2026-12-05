@@ -1,11 +1,20 @@
 use super::*;
+use culprit_core::ResolvedSnapshot;
 use culprit_core::{DatabaseIdentity, JobEntryRow, Metric, Report, SourceOutcome, SourceState, telemetry::*};
+use culprit_model::presentation::section::public_jobs;
 const FROM: &str = "2026-11-15T12:00:00.123456Z";
 const UNTIL: &str = "2026-11-15T12:00:01.123456Z";
 fn resolved(report: &Report) -> ResolvedSnapshot<'_> {
     static ROSTER: std::sync::LazyLock<culprit_core::Roster> =
         std::sync::LazyLock::new(culprit_portable_roster::builtin_roster);
     ResolvedSnapshot::open(&report.snapshot, &ROSTER, ROSTER.require(&report.snapshot.server.engine).unwrap()).unwrap()
+}
+
+fn publish(output: &mut Value, report: &Report) -> culprit_core::Result<()> {
+    let snapshot = resolved(report);
+    let admitted = culprit_workspace::resolve_report(report, snapshot.roster())?;
+    ReportSections::retained(&admitted)?.write_json(output, Some(JOB_ENTRY_LIMIT));
+    Ok(())
 }
 
 fn metadata() -> TimescaleJobsMetadata {
@@ -158,9 +167,9 @@ fn report() -> Box<Report> {
 fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_physical_context() {
     let report = report();
     let mut output = json!({});
-    attach(&mut output, &resolved(&report)).unwrap();
-    assert_eq!(output["job_section"]["rows"].as_array().unwrap().len(), ENTRY_LIMIT);
-    assert_eq!(output["job_rows"], json!({"available": 9, "presented": ENTRY_LIMIT}));
+    publish(&mut output, &report).unwrap();
+    assert_eq!(output["job_section"]["rows"].as_array().unwrap().len(), JOB_ENTRY_LIMIT);
+    assert_eq!(output["job_rows"], json!({"available": 9, "presented": JOB_ENTRY_LIMIT}));
     assert_eq!(output["job_section"]["header"]["observed_rows"], 9);
     assert_eq!(output["job_section"]["header"]["status"], "partial");
     assert!(output["job_section"]["header"]["provenance"]["database"].is_null());
@@ -183,8 +192,9 @@ fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_phy
 fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     let mut report = report();
     let mut expected = json!({});
-    attach(&mut expected, &resolved(&report)).unwrap();
+    publish(&mut expected, &report).unwrap();
     let mut stale = culprit_core::analysis::jobs::published_section(resolved(&report)).unwrap().unwrap();
+    stale.header.provenance.taken_at = culprit_core::UtcInstant::parse(&report.snapshot.taken_at).unwrap();
     stale.rows[0].entry.explanation = "STALE-PRIVATE-EXPLANATION".into();
     report.job_section = Some(Box::new(stale));
     report.jobs.as_mut().unwrap().title = "STALE-PRIVATE-TITLE".into();
@@ -195,11 +205,11 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
         .metrics
         .push(Metric::said_text("view.jobs.metric.total_runs", "STALE-PRIVATE-COUNT"));
     let mut actual = json!({});
-    attach(&mut actual, &resolved(&report)).unwrap();
+    publish(&mut actual, &report).unwrap();
     assert_eq!(actual, expected);
     report.jobs = None;
     let mut actual = json!({});
-    attach(&mut actual, &resolved(&report)).unwrap();
+    publish(&mut actual, &report).unwrap();
     assert_eq!(actual, expected);
 }
 #[test]
@@ -235,7 +245,7 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
         assert!(report.snapshot.jobs_fact().unwrap().is_valid_jobs_read());
         assert!(report.jobs.is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
-        let refusal = attach(&mut output, &resolved(&report)).unwrap_err();
+        let refusal = publish(&mut output, &report).unwrap_err();
         assert_eq!(refusal.code, culprit_core::ErrorCode::InvalidInput, "{changed}");
         assert!(output.get("job_section").is_none(), "{changed}");
     }
@@ -245,7 +255,7 @@ fn unknown_outer_identity_retains_independent_native_points_with_the_shared_name
     let mut report = report();
     report.snapshot.identity = None;
     let mut output = json!({});
-    attach(&mut output, &resolved(&report)).unwrap();
+    publish(&mut output, &report).unwrap();
     assert_eq!(output["job_section"]["header"]["observed_rows"], 9);
     assert!(
         output["job_section"]["header"]["limitations"]
@@ -270,7 +280,7 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
     });
     assert!(report.jobs.is_some());
     let mut output = json!({});
-    attach(&mut output, &resolved(&report)).unwrap();
+    publish(&mut output, &report).unwrap();
     let section = &output["job_section"];
     assert_eq!(section["header"]["status"], "unavailable");
     assert_eq!(section["header"]["unavailable_reasons"][0]["message"]["text"], "Native permission denied.");
@@ -400,7 +410,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
     )));
     report.jobs.as_mut().unwrap().summary = "PRIVATE-AGENT-CACHED-PROSE".into();
     let mut output = json!({});
-    attach(&mut output, &resolved(&report)).unwrap();
+    publish(&mut output, &report).unwrap();
     assert_eq!(output["job_section"]["header"]["observed_rows"], 3);
     assert_eq!(output["job_section"]["header"]["status"], "partial");
     assert!(output.to_string().contains("250101"));
