@@ -139,7 +139,7 @@ pub(super) fn project(
         };
         let episode = &revision.episode;
         let mut affected_queries = affected(originals, episode)?;
-        let roster = engine.roster().ok_or(EngineRefusal::InvalidSource)?;
+        let roster = engine.roster();
         let mut explanation = explanations.for_episode_in(episode, roster)?;
         affected_queries.extend(explanation.affected.iter().cloned());
         let mut affected_queries = distinct(affected_queries)?;
@@ -198,7 +198,7 @@ pub(super) fn project(
             caller,
             entry,
         };
-        incident.redact_for_grammar(engine.admitted_owner()?.grammar());
+        incident.redact_for_grammar(engine.owner().grammar());
         budget.admit(&incident)?;
         output.push(incident);
     }

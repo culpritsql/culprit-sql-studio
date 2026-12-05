@@ -49,7 +49,7 @@ impl<'a> JobExecutionPlan<'a> {
                 change: event.clone(),
                 inputs: vec![self.original.reference(position)?],
             };
-            row.redact_for_grammar(engine.admitted_owner()?.grammar());
+            row.redact_for_grammar(engine.owner().grammar());
             budget.admit(&row)?;
             changes.push(row);
         }

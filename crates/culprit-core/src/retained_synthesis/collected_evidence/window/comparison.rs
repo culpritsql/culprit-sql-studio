@@ -163,7 +163,7 @@ fn changes(
         ..Default::default()
     };
     let options = CompareOptions::default();
-    let changes = crate::changes::compare_in("", engine.admitted_owner()?, data, &options);
+    let changes = crate::changes::compare_in("", engine.owner(), data, &options);
     Ok(Some(changes))
 }
 fn queries(prepared: &PreparedPopulation) -> BTreeMap<&str, &QueryStat> {

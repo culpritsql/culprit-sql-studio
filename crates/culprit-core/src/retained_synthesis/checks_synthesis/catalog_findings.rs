@@ -16,13 +16,13 @@ pub(super) fn analyze(
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,
 ) -> Result<crate::retained_synthesis::collected_evidence::RetainedCatalogAnalysis> {
-    match engine {
-        RetainedAccess::Admitted { roster, owner } => {
-            crate::retained_synthesis::collected_evidence::analyze_catalog_originals_in(
-                primary, originals, pipeline, roster, owner,
-            )
-        }
-    }
+    crate::retained_synthesis::collected_evidence::analyze_catalog_originals_in(
+        primary,
+        originals,
+        pipeline,
+        engine.roster(),
+        engine.owner(),
+    )
 }
 
 pub(super) fn project(
@@ -36,7 +36,7 @@ pub(super) fn project(
     let default_schema = primary.source().target.database().map(|db| db.database.as_str()).unwrap_or_default();
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_catalog(&analysis, 0, &analysis.companion_inputs, engine.admitted_owner()?)?;
+    evaluations.add_catalog(&analysis, 0, &analysis.companion_inputs, engine.owner())?;
 
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {

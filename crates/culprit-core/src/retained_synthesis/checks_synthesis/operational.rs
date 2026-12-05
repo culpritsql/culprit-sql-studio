@@ -19,15 +19,16 @@ pub(super) fn findings(
     budget: &mut OutputBudget,
     meaning: Option<&dyn crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection>,
 ) -> Result<queries::FindingProjection> {
-    let analysis = match engine {
-        RetainedAccess::Admitted { roster, owner } => {
-            crate::retained_synthesis::collected_evidence::analyze_operational_original_registered(
-                primary, catalogs, pipeline, roster, owner, meaning,
-            )?
-        }
-    };
+    let analysis = crate::retained_synthesis::collected_evidence::analyze_operational_original_registered(
+        primary,
+        catalogs,
+        pipeline,
+        engine.roster(),
+        engine.owner(),
+        meaning,
+    )?;
     let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine.admitted_owner()?)?;
+    evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine.owner())?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let recorded = meaning
         .is_none()

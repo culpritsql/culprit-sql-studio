@@ -118,7 +118,7 @@ fn analyze_catalog_originals_impl(
     if projected_datasets.iter().any(|ds| matches!(ds, SnapshotDataset::Tables | SnapshotDataset::Indexes)) {
         grant_capability(&mut snapshot, Capability::TableStats);
     }
-    let tables_prove_statistics = engine.admitted_owner()?.tables_dataset_proves_statistics_coverage();
+    let tables_prove_statistics = engine.owner().tables_dataset_proves_statistics_coverage();
     if projected_datasets.contains(&SnapshotDataset::Statistics)
         || (tables_prove_statistics && projected_datasets.contains(&SnapshotDataset::Tables))
     {

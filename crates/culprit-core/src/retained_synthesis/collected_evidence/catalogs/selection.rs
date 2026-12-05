@@ -50,11 +50,7 @@ pub(crate) fn same_scope_with(
     {
         return false;
     }
-    let requires_local_owner = match engine {
-        RetainedAccess::Admitted { owner, .. } => {
-            crate::native_spec(owner).requires_local_catalog_owner_without_incarnation()
-        }
-    };
+    let requires_local_owner = crate::native_spec(engine.owner()).requires_local_catalog_owner_without_incarnation();
     let has_local_owner = requires_local_owner
         || matches!(primary.source().partition, SourcePartition::InstanceLocal { .. })
         || matches!(original.source().partition, SourcePartition::InstanceLocal { .. })
@@ -72,9 +68,7 @@ pub(crate) fn same_scope_with(
         };
     }
     if database.incarnation.is_some()
-        && match engine {
-            RetainedAccess::Admitted { owner, .. } => crate::native_spec(owner).shares_cluster_catalog_across_nodes(),
-        }
+        && crate::native_spec(engine.owner()).shares_cluster_catalog_across_nodes()
         && original.source().partition == SourcePartition::Target
         && dataset(original) != Some(SnapshotDataset::Settings)
     {
@@ -215,9 +209,7 @@ pub(super) fn heads_including_primary<'a, 'r>(
         let Some(ds) = dataset(original) else {
             continue;
         };
-        if let Some(roster) = engine.roster() {
-            roster.admit_value(original.source())?;
-        }
+        engine.roster().admit_value(original.source())?;
         let qualification = if same_scope_with(primary, original, engine) {
             validation::time(original.collected_until())
                 .map_err(|_| Issue::UnknownCatalogClock)

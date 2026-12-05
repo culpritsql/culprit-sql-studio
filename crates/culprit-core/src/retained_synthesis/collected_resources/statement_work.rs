@@ -25,7 +25,7 @@ fn statement_work_with(
     let report = culprit_core::analysis::statement_work::explain_in(
         &snapshot,
         capture.is_read_complete(),
-        crate::EngineAccess::admitted(engine.admitted_owner()?),
+        crate::EngineAccess::admitted(engine.owner()),
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedStatementWorkAnalysis {

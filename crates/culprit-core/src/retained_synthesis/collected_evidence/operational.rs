@@ -277,7 +277,7 @@ fn populate_deadlocks(
             event.processes.clone(),
             event.resources.clone(),
         );
-        crate::deadlock::redact_in(&mut graph, engine.admitted_owner()?.spec());
+        crate::deadlock::redact_in(&mut graph, engine.owner().spec());
         deadlocks.push(graph);
     }
     deadlocks.sort_by(|a, b| b.at.cmp(&a.at));

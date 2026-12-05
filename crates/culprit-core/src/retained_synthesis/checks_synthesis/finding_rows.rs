@@ -13,17 +13,6 @@ impl<'a> FindingRows<'a> {
     pub fn new() -> Self {
         Self { rows: vec![], identities: BTreeMap::new() }
     }
-    pub fn admit(
-        &mut self,
-        original: &'a Finding,
-        mut projected: DerivedFinding,
-        engine: ResolvedEngine,
-        budget: &mut OutputBudget,
-    ) -> Result<()> {
-        projected.redact_for_grammar(engine.grammar());
-        self.admit_projected(original, projected, budget)
-    }
-
     pub fn admit_from_snapshot(
         &mut self,
         original: &'a Finding,
@@ -32,7 +21,8 @@ impl<'a> FindingRows<'a> {
         engine: RetainedAccess<'_>,
         budget: &mut OutputBudget,
     ) -> Result<()> {
-        let RetainedAccess::Admitted { roster, owner } = engine;
+        let roster = engine.roster();
+        let owner = engine.owner();
         let snapshot = ResolvedSnapshot::open(snapshot, roster, owner)?;
         projected.finding = crate::redact::redact_finding_in(&projected.finding, &snapshot)?;
         redact_links(&mut projected, owner.grammar());
@@ -104,8 +94,7 @@ mod tests {
             culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap(),
             culprit_portable_roster::builtin_roster(),
         ] {
-            let access =
-                RetainedAccess::Admitted { roster: &roster, owner: roster.require(&crate::engine_ids::MYSQL).unwrap() };
+            let access = RetainedAccess::resolve(Some(&roster), crate::engine_ids::MYSQL).unwrap();
             let mut rows = FindingRows::new();
             let mut budget = OutputBudget::new(&envelope).unwrap();
             rows.admit_from_snapshot(&row.finding, row.clone(), &snapshot, access, &mut budget).unwrap();

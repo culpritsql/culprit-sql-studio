@@ -14,10 +14,10 @@ impl EngineFact {
         report: &DiagnosticReport,
         original: &dyn OriginalProjection<NativeProjection>,
         position: usize,
-        admitted_owner: impl FnOnce() -> Result<Engine>,
+        owner: Engine,
     ) -> Result<Explanation> {
         match self {
-            Self::Mssql(fact) => fact.focused_report(report, original, position, admitted_owner()?),
+            Self::Mssql(fact) => fact.focused_report(report, original, position, owner),
             _ => Err(crate::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())),
         }
     }
