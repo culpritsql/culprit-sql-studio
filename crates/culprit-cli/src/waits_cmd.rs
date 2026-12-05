@@ -10,7 +10,7 @@ use culprit_core::{
 };
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_workspace::presentation::query_history::RetainedHistory;
-use culprit_workspace::presentation::waits::yugabyte::{ClusterWaits, Source, shown_nodes, shown_terminations};
+use culprit_workspace::presentation::waits::yugabyte::ClusterWaits;
 use culprit_workspace::{Workspace, presentation::sections::ReportSections, presentation::waits::wire};
 use serde_json::json;
 
@@ -220,91 +220,13 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, cl
     if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::SESSIONS]) {
         println!("\n{}", t!("cli.note", note = reason));
     }
-    if let Source::Measured(history) = &cluster.terminations {
-        let n = history.events.len();
-        println!("\n{}", t!("cli.waits.terminations", source = &history.source, n = n, count = n.to_string()));
-        println!(
-            "{} {}. {}",
-            t!("cli.waits.requested", from = &history.requested_start, to = &history.requested_end),
-            history.visibility,
-            if history.partial { t!("cli.waits.partial") } else { String::new() }
-        );
-        for event in shown_terminations(history) {
-            let node = event.node.clone().unwrap_or_else(|| t!("cli.unknown"));
-            let query = event.query_id.clone().unwrap_or_else(|| t!("cli.waits.unresolved"));
-            println!(
-                "  {} · {} · {} · {}",
-                event.ended_at,
-                event.reason.label(),
-                t!("cli.waits.node", node = node),
-                t!("cli.waits.query", id = query)
-            );
-        }
-        if shown_terminations(history).count() < history.events.len() {
-            println!("  {}", t!("cli.waits.first_records"));
-        }
-        for note in &history.notes {
-            println!("  {note}");
-        }
-    } else if let Source::Unavailable(reason) = &cluster.terminations {
-        println!("{}", t!("cli.waits.terminations_unavailable", reason = reason));
-    }
+    print!("{}", cluster.termination_text());
     if let Some(p) = &snapshot.pressure {
         print_signals(&t!("cli.waits.health"), p, &p.signals);
         print_storage(&p.files);
         print_replicas(&p.replicas);
     }
-    if let Source::Measured(resources) = &cluster.nodes {
-        println!(
-            "\n{}",
-            t!(
-                "cli.waits.node_resources",
-                source = &resources.source,
-                from = &resources.observed_from,
-                to = &resources.observed_until
-            )
-        );
-        let limit = |limit: Option<culprit_core::MemoryLimit>| match limit {
-            Some(culprit_core::MemoryLimit::Unlimited) => t!("cli.waits.unlimited"),
-            Some(culprit_core::MemoryLimit::Bytes(n)) => format::bytes(n),
-            None => t!("cli.unknown"),
-        };
-        for node in shown_nodes(resources) {
-            if !node.available {
-                println!("  {}: {}", node.node, t!("cli.waits.node_unavailable"));
-                continue;
-            }
-            let unknown = || t!("cli.unknown");
-            let host = t!(
-                "cli.waits.host",
-                user = node.cpu_user_fraction.map_or_else(unknown, format::percent),
-                system = node.cpu_system_fraction.map_or_else(unknown, format::percent),
-                available = node.host_memory_available_bytes.map_or_else(unknown, format::bytes),
-                total = node.host_memory_total_bytes.map_or_else(unknown, format::bytes)
-            );
-            println!("  {}: {host}", node.node);
-            if let Some(memory) = &node.process_memory {
-                let tracked = t!(
-                    "cli.waits.process_memory",
-                    tracked = memory.tracked_bytes.map_or_else(unknown, format::bytes),
-                    soft = limit(memory.soft_limit),
-                    hard = limit(memory.hard_limit)
-                );
-                println!("    {}: {tracked}", memory.name);
-            }
-        }
-        if shown_nodes(resources).count() < resources.nodes.len() {
-            println!("  {}", t!("cli.waits.first_nodes"));
-        }
-        if resources.partial {
-            println!("  {}", t!("cli.waits.resources_partial"));
-        }
-        for note in &resources.notes {
-            println!("  {note}");
-        }
-    } else if let Source::Unavailable(reason) = &cluster.nodes {
-        println!("{}", t!("cli.waits.resources_unavailable", reason = reason));
-    }
+    print!("{}", cluster.node_resources_text());
     let o = snapshot.counters_summary();
     for space in o.spaces {
         let growth = match space.growth_enabled {

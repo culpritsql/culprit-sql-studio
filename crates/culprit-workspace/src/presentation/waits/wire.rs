@@ -95,10 +95,40 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::OperationalRe
 
 /// Acquisition bounds and coverage accompanying a verified selected archive view.
 pub fn collected_context(context: &culprit_core::collected_analysis::CollectedEvidenceContext) -> Value {
+    use culprit_core::telemetry::SourceObservationEnvelope;
+    let (native_read, native_history) = match context.source.observation.envelope() {
+        SourceObservationEnvelope::StateSnapshot(source) => {
+            (json!({"from":source.observed_from, "until":source.observed_until}), Value::Null)
+        }
+        SourceObservationEnvelope::PagedSnapshot(source) => {
+            (json!({"from":source.observed_from, "until":null}), Value::Null)
+        }
+        SourceObservationEnvelope::Activity(source) => {
+            (json!({"from":source.observed_from, "until":source.observed_until}), Value::Null)
+        }
+        SourceObservationEnvelope::QueryHistory(source) => (
+            source
+                .acquisition_owner
+                .as_ref()
+                .map_or(Value::Null, |owner| json!({"from":owner.observed_from, "until":owner.observed_until})),
+            json!({"from":source.interval.from, "until":source.interval.until}),
+        ),
+        SourceObservationEnvelope::SampleHistory(source) => {
+            (Value::Null, json!({"from":source.from(), "until":source.until()}))
+        }
+        SourceObservationEnvelope::EventHistory(source) => {
+            (Value::Null, json!({"from":source.from, "until":source.until}))
+        }
+        SourceObservationEnvelope::Diagnostics(_)
+        | SourceObservationEnvelope::DerivedDiagnosis(_)
+        | SourceObservationEnvelope::CollectorConnection(_) => (Value::Null, Value::Null),
+    };
     json!({
         "range_id": context.range_id,
         "collected_from": context.collected_from,
         "collected_until": context.collected_until,
+        "native_read_bounds": native_read,
+        "native_history_window": native_history,
         "selected_streams": context.selected_streams,
         "read_gaps": context.read_gaps.iter().map(|gap| json!({
             "stream": gap.stream,
@@ -399,6 +429,8 @@ pub fn replication_value(evidence: &culprit_core::ReplicationReport) -> Value {
         },
         "native_rows": evidence.native_rows, "observed_rows": evidence.observed_rows,
         "state_rows": evidence.state_rows, "presented_rows": evidence.presented_rows,
+        "entries_available": evidence.entries.len(),
+        "entries_presented": evidence.entries.len().min(REPLICATION_ENTRIES),
         "entries_limited": evidence.entries_limited || evidence.entries.len() > REPLICATION_ENTRIES,
         "entries": evidence.entries.iter().take(REPLICATION_ENTRIES).collect::<Vec<_>>(),
         "limitations": evidence.limitations,

@@ -626,8 +626,12 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         for key in ["node_resources", "terminations", "terminations_unavailable"] {
             assert_eq!(cli.get(key), mcp.get(key), "{key}");
         }
+        let text = execute(&h, &["--format", "text", "waits", name], None);
+        assert!(text.status.success(), "{}", String::from_utf8_lossy(&text.stderr));
+        let text = String::from_utf8(text.stdout).unwrap();
         let resources = &cli["node_resources"];
         assert_eq!(resources["observed_until"], "2026-10-01T10:00:01.999Z");
+        assert!(text.contains(resources["observed_until"].as_str().unwrap()));
         assert_eq!(resources["nodes_retained"], 13);
         assert_eq!(resources["nodes_presented"], 12);
         assert_eq!(resources["nodes"][0]["available"], false);
@@ -636,9 +640,11 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         if available {
             assert_eq!(cli["terminations"]["records_retained"], 0);
             assert_eq!(cli["terminations"]["requested_end"], "2026-10-01T10:00:00Z");
+            assert!(text.contains(cli["terminations"]["requested_end"].as_str().unwrap()));
             assert!(cli.get("terminations_unavailable").is_none());
         } else {
             assert_eq!(cli["terminations_unavailable"], "Native termination history unavailable.");
+            assert!(text.contains(cli["terminations_unavailable"].as_str().unwrap()));
             assert!(cli.get("terminations").is_none());
         }
     }
