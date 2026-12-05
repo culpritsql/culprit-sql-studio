@@ -39,6 +39,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     };
     SequenceCapacityDiagnosis::bind(
         CheckId::parse("sequence-capacity").expect("declared check ID"),
+        super::super::postgres::table_bloat::table_bloat_info(crate::CheckEngines::Admitted(source.roster())).id,
         Contributed::new(crate::analysis::portable::scan_origin(source, base), evidence),
     )
 }

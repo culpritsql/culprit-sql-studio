@@ -7,7 +7,9 @@ use culprit_check_kit::{
     statement_handle::Handle,
     workload_finding::{number, statement_evidence, workload_at_least},
 };
-use culprit_model::finding::{Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
+use culprit_model::finding::{
+    Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, Subject, SubjectKind,
+};
 use culprit_model::workload::{Cadence, QueryStat, Workload};
 use culprit_model::{CheckId, EngineRefusal, Fix, Result, SettingChange, Severity, Unit, format, key, t};
 
@@ -22,6 +24,7 @@ impl JitOverheadDiagnosis {
         let mut declaration =
             CheckDecl::new(CheckId::parse("jit-overhead").expect("declared check ID"), Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
         declaration.requires = &[Requirement::Observed(|scan| {
             scan.base().fields().workload.as_ref().is_some_and(|workload| {
                 workload.queries.iter().any(|query| query.costs.as_ref().is_some_and(|costs| costs.jit_ms.is_some()))

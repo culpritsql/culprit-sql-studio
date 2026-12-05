@@ -178,6 +178,8 @@ fn write_merges_keep_schemas_distinct_and_leave_ambiguous_names_alone() {
     q.costs = Some(QueryCosts { log_bytes: Some(10_000_000.0), ..Default::default() });
     let id = q.id.clone();
     let mut log = finding("log-volume", &id, &[&id]);
+    log.facts.refine_role = Some(culprit_model::finding::FindingRole::LogVolume);
+    log.facts.explains_elapsed_time = Some(culprit_model::finding::ElapsedTimeExplanation::Direct);
     log.facts.log_write = Some(FindingLogWrite { bytes: 10_000_000.0, per_row: Some(100_000.0) });
     let mut large = finding("large-rows", "tenant_one.orders", &[]);
     large.subject.name = "tenant_one.orders".into();

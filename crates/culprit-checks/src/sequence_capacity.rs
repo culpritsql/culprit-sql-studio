@@ -7,7 +7,9 @@ use culprit_check_kit::{
     workload_finding::number,
 };
 use culprit_model::catalog::{ColumnInfo, IndexStat, TableStat};
-use culprit_model::finding::{CatalogObjectRef, Category, Confidence, FindingFacts, FindingRole, Subject, SubjectKind};
+use culprit_model::finding::{
+    CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, FindingRole, Subject, SubjectKind,
+};
 use culprit_model::resources::{LowSequenceHeadroom, SequenceCapacity};
 use culprit_model::snapshot::SnapshotBaseFields;
 use culprit_model::{CheckId, Engine, EngineOwners, Fix, Result, Severity, Unit, format, key, t};
@@ -27,10 +29,10 @@ pub struct SequenceCapacityDiagnosis {
 }
 
 impl SequenceCapacityDiagnosis {
-    pub fn bind(id: CheckId, evidence: Contributed<CapacityEvidence>) -> Self {
+    pub fn bind(id: CheckId, partition_family: CheckId, evidence: Contributed<CapacityEvidence>) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Maintenance);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
-        Self { declaration, partition_family: CheckId::parse("table-bloat").expect("declared check ID"), evidence }
+        Self { declaration, partition_family, evidence }
     }
 }
 
@@ -235,6 +237,7 @@ fn decision(case: NearLimit<'_>) -> Decision<NearLimit<'_>> {
         facts: FindingFacts {
             catalog_refs,
             refine_role: matches!(&case, NearLimit::Partition(_)).then_some(FindingRole::TableBloat),
+            signal_slot: (!matches!(&case, NearLimit::Partition(_))).then_some(DashboardSignalSlot::OperationalHealth),
             ..Default::default()
         },
         case,

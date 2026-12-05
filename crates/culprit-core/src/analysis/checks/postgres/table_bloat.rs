@@ -9,9 +9,11 @@ use culprit_postgres_knowledge::table_bloat::TableBloatDiagnosis;
 
 pub use culprit_postgres_knowledge::table_bloat::DEAD_EXPLAINS_BLOAT;
 
+pub(crate) const ID: &str = "table-bloat";
+
 pub fn table_bloat_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     engines.restrict(CheckInfo {
-        id: CheckId::parse("table-bloat").expect("declared check ID"),
+        id: CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.table_bloat.info.title"),
         category: Category::Maintenance,
         engines: vec![crate::engine_ids::POSTGRES],

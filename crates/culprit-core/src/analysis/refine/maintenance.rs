@@ -302,7 +302,9 @@ mod tests {
             f.facts.cleanup_retention_key = Some(holder.key().unwrap());
             f
         };
-        let findings = vec![finding("held-cleanup"), finding("replica-lag")];
+        let mut replica = finding("replica-lag");
+        replica.facts.refine_role = Some(FindingRole::ReplicaLag);
+        let findings = vec![finding("held-cleanup"), replica];
         (s, findings)
     }
     #[test]
@@ -404,6 +406,7 @@ mod tests {
                 Category::Configuration,
                 support::subject(SubjectKind::Database, "shop"),
             );
+            pressure.facts.refine_role = Some(FindingRole::CompilePressure);
             pressure.metrics = vec![
                 compiles(key!("check.compile_pressure.metric.compiles")),
                 compiles(key!("check.compile_pressure.metric.per_minute")),
