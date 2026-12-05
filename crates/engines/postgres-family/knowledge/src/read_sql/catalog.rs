@@ -606,3 +606,56 @@ pub fn archived_index_opclasses(
             .collect(),
     )
 }
+
+pub fn resolve_index_columns(
+    table_oid: &str,
+    index_name: &str,
+    key_nums: &[i32],
+    key_count: usize,
+    options: &[i32],
+    expressions_md5: Option<&str>,
+    col_names_by_oid: &std::collections::BTreeMap<(String, u32), String>,
+) -> Option<(Vec<String>, Vec<String>)> {
+    if key_nums.is_empty() || key_nums.iter().any(|&attnum| attnum < 0) {
+        return None;
+    }
+    let mut key_cols = Vec::new();
+    let mut include_cols = Vec::new();
+    for (pos, &attnum) in key_nums.iter().enumerate() {
+        let col_name = if attnum == 0 {
+            match expressions_md5.filter(|s| !s.is_empty()) {
+                Some(md5) => format!("(expr:{md5}:{pos})"),
+                None => format!("(expr:{index_name}:{pos})"),
+            }
+        } else {
+            col_names_by_oid.get(&(table_oid.to_owned(), attnum as u32))?.clone()
+        };
+        if pos < key_count {
+            let desc = options.get(pos).is_some_and(|opt| (opt & 1) == 1);
+            key_cols.push(if desc { format!("{col_name} DESC") } else { col_name });
+        } else {
+            include_cols.push(col_name);
+        }
+    }
+    Some((key_cols, include_cols))
+}
+
+#[cfg(test)]
+mod retained_index_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn retained_index_keys_require_columns_from_the_original_relation() {
+        let columns = BTreeMap::from([
+            (("42".into(), 1), "tenant_id".into()),
+            (("42".into(), 2), "amount".into()),
+            (("73".into(), 3), "unrelated".into()),
+        ]);
+        assert_eq!(
+            resolve_index_columns("42", "tenant_idx", &[1, 0, 2], 2, &[1, 0], Some("recorded"), &columns),
+            Some((vec!["tenant_id DESC".into(), "(expr:recorded:1)".into()], vec!["amount".into()])),
+        );
+        assert!(resolve_index_columns("42", "tenant_idx", &[3], 1, &[], None, &columns).is_none());
+    }
+}

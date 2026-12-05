@@ -6,7 +6,7 @@ use crate::{
     StatisticsInfo, TableStat, TableStorage,
     catalog_projection::{
         apply_mysql_mixed_collations, counter_number, mysql_delete_rule, mysql_index_key_part, mysql_integer_bounds,
-        mysql_sequence_capacity, pg_archive_opclasses, pg_sequence_capacity, push_unique_constraint_issue,
+        mysql_sequence_capacity, pg_sequence_capacity, push_unique_constraint_issue,
     },
     source_id,
 };
@@ -98,7 +98,7 @@ impl CatalogContext {
                         modifications: table.modifications_since_analyze,
                         auto_created: false,
                     });
-                    self.tables.push(table);
+                    self.tables.push(table.into());
                 }
                 self.set_canonical_source(source_id::TABLES, self.tables.is_empty(), !ok);
             }
@@ -140,8 +140,7 @@ impl CatalogContext {
                         continue;
                     };
                     let def = &native.catalog;
-                    let prop = |k: &str| def.properties.get(k).cloned().unwrap_or_default();
-                    let table_oid = def.identity.qualifiers.get("table_oid").cloned().unwrap_or_default();
+                    let table_oid = def.identity.qualifiers.get("table_oid").map_or("", String::as_str);
                     let filter = match &def.predicate {
                         None => None,
                         Some(CatalogExpression { payload: DefinitionPayload::Available { text, .. }, .. }) => {
@@ -152,72 +151,27 @@ impl CatalogContext {
                             continue;
                         }
                     };
-                    let index_name = prop("index_name");
-                    let key_nums: Vec<i32> =
-                        prop("native_keys").split_whitespace().filter_map(|s| s.parse::<i32>().ok()).collect();
-                    let key_count = prop("native_key_count").parse::<usize>().unwrap_or(key_nums.len());
-                    let options: Vec<i32> =
-                        prop("native_options").split_whitespace().filter_map(|s| s.parse::<i32>().ok()).collect();
-                    let expr_md5 = def.properties.get("expressions_md5").map(String::as_str);
-                    let Some((key_cols, include_cols)) = resolve_pg_family_index_columns(
-                        &table_oid,
-                        &index_name,
-                        &key_nums,
-                        key_count,
-                        &options,
-                        expr_md5,
+                    let Some(projected) = culprit_postgres_knowledge::catalog_scan::project_archived_index(
+                        &def.properties,
+                        table_oid,
+                        filter,
                         &relations.col_names_by_oid,
+                        |name| counter_number(&native.counters, name),
                     ) else {
                         ok = false;
                         continue;
                     };
-                    let valid = matches!(prop("native_valid").as_str(), "t" | "true");
-                    let ready = matches!(prop("indisready").as_str(), "t" | "true");
-                    let opclasses = pg_archive_opclasses(def, key_cols.len());
-                    let schema = prop("schema_name");
-                    let table = prop("table_name");
                     super::super::record_provenance(
                         &mut self.provenance,
                         CatalogObjectRef::Index {
-                            schema: schema.clone(),
-                            table: table.clone(),
-                            index: index_name.clone(),
+                            schema: projected.schema.clone(),
+                            table: projected.table.clone(),
+                            index: projected.name.clone(),
                         },
                         index,
                         pos,
                     );
-                    self.indexes.push(IndexStat {
-                        mssql: None,
-                        docdb: None,
-                        filter_facts: None,
-                        schema,
-                        table,
-                        name: index_name,
-                        kind: prop("kind"),
-                        columns: key_cols,
-                        include: include_cols,
-                        filter,
-                        is_unique: matches!(prop("indisunique").as_str(), "t" | "true"),
-                        is_primary_key: matches!(prop("indisprimary").as_str(), "t" | "true"),
-                        is_clustered: false,
-                        is_disabled: !(valid && ready),
-                        state: None,
-                        maintained: Some(ready),
-                        has_statistics: None,
-                        size_bytes: counter_number(&native.counters, "estimated_bytes"),
-                        reads: counter_number(&native.counters, "idx_scan"),
-                        writes: None,
-                        seeks: None,
-                        scans: counter_number(&native.counters, "idx_scan"),
-                        lookups: None,
-                        last_read: None,
-                        definition: None,
-                        contention: None,
-                        created_at_latest: None,
-                        partition_of: def.properties.get("partition_of").cloned(),
-                        opclasses,
-                        counters_since: None,
-                    });
+                    self.indexes.push(projected.into());
                 }
                 self.set_canonical_source(source_id::INDEXES, self.indexes.is_empty(), !ok);
             }
@@ -254,60 +208,22 @@ impl CatalogContext {
                         ok = false;
                         continue;
                     };
-                    let props = &native.catalog.properties;
-                    let schema = props.get("schema_name").cloned().unwrap_or_default();
-                    let name = props.get("name").or_else(|| props.get("table_name")).cloned().unwrap_or_default();
-                    if name.is_empty() {
+                    let Some(projected) = culprit_yugabyte_knowledge::catalog_scan::project_archived_table(
+                        &native.catalog.properties,
+                        counter_number(&native.counters, "estimated-rows"),
+                    ) else {
                         ok = false;
                         continue;
-                    }
-                    if !props.contains_key("has_pk") {
-                        relations.tables_had_has_pk = false;
-                    }
-                    let has_pk = props.get("has_pk").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
-                    let kind = Some(if props.get("kind").is_some_and(|k| k == "p") {
-                        "partitioned".into()
-                    } else {
-                        "docdb".into()
-                    });
+                    };
+                    relations.tables_had_has_pk &= projected.recorded_primary_key;
+                    let table = projected.table;
                     super::super::record_provenance(
                         &mut self.provenance,
-                        CatalogObjectRef::Table { schema: schema.clone(), table: name.clone() },
+                        CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() },
                         index,
                         pos,
                     );
-                    self.tables.push(TableStat {
-                        schema,
-                        name,
-                        kind,
-                        definition: None,
-                        rows: counter_number(&native.counters, "estimated-rows").filter(|v| v.is_finite() && *v >= 0.0),
-                        total_bytes: None,
-                        data_bytes: None,
-                        index_bytes: None,
-                        in_row_bytes: None,
-                        lob_bytes: None,
-                        overflow_bytes: None,
-                        has_primary_key: has_pk,
-                        is_heap: None,
-                        seq_scans: None,
-                        seq_rows_read: None,
-                        index_scans: None,
-                        inserts: None,
-                        updates: None,
-                        deletes: None,
-                        dead_rows: None,
-                        modifications_since_analyze: None,
-                        last_vacuum: None,
-                        last_analyze: None,
-                        forwarded_records: None,
-                        forwarded_fetches: None,
-                        xid_age: None,
-                        storage: None,
-                        mssql: None,
-                        partition_of: props.get("partition_of").cloned(),
-                        counters_since: None,
-                    });
+                    self.tables.push(table.into());
                 }
                 self.set_canonical_source(source_id::TABLES, self.tables.is_empty(), !ok);
             }
@@ -326,13 +242,7 @@ impl CatalogContext {
                         continue;
                     };
                     let def = &native.catalog;
-                    let prop_opt = |a: &str, b: &str| def.properties.get(a).or_else(|| def.properties.get(b));
-                    let table_oid = def
-                        .properties
-                        .get("relation_oid")
-                        .or_else(|| def.identity.qualifiers.get("table_oid"))
-                        .cloned()
-                        .unwrap_or_default();
+                    let table_oid = def.properties.get("relation_oid").map_or("", String::as_str);
                     if def.properties.contains_key("predicate_md5") && def.predicate.is_none() {
                         ok = false;
                         continue;
@@ -347,84 +257,29 @@ impl CatalogContext {
                             continue;
                         }
                     };
-                    let index_name = prop_opt("name", "index_name").cloned().unwrap_or_default();
-                    let raw_keys = prop_opt("key_numbers", "native_keys").map_or("", String::as_str);
-                    let key_nums: Vec<i32> =
-                        raw_keys.split_whitespace().filter_map(|s| s.parse::<i32>().ok()).collect();
-                    let key_count = prop_opt("key_count", "native_key_count")
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .unwrap_or(key_nums.len());
-                    let options: Vec<i32> = prop_opt("options", "native_options")
-                        .map_or("", String::as_str)
-                        .split_whitespace()
-                        .filter_map(|s| s.parse::<i32>().ok())
-                        .collect();
-                    let expr_md5 = prop_opt("expression_md5", "expressions_md5").map(String::as_str);
-                    let Some((key_cols, include_cols)) = resolve_pg_family_index_columns(
-                        &table_oid,
-                        &index_name,
-                        &key_nums,
-                        key_count,
-                        &options,
-                        expr_md5,
+                    let Some(projected) = culprit_yugabyte_knowledge::catalog_scan::project_archived_index(
+                        &def.properties,
+                        table_oid,
+                        filter,
                         &relations.col_names_by_oid,
                     ) else {
                         ok = false;
                         continue;
                     };
-                    let primary =
-                        prop_opt("primary", "indisprimary").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
-                    let unique = prop_opt("unique", "indisunique").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
-                    let ready = prop_opt("ready", "indisready").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
-                    let valid = prop_opt("valid", "native_valid").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
-                    let schema = def.properties.get("schema_name").cloned().unwrap_or_default();
-                    let table = def.properties.get("table_name").cloned().unwrap_or_default();
-                    if primary {
-                        pk_tables_from_indexes.push((schema.clone(), table.clone()));
+                    if projected.is_primary_key {
+                        pk_tables_from_indexes.push((projected.schema.clone(), projected.table.clone()));
                     }
-                    let opclasses = pg_archive_opclasses(def, key_cols.len());
                     super::super::record_provenance(
                         &mut self.provenance,
                         CatalogObjectRef::Index {
-                            schema: schema.clone(),
-                            table: table.clone(),
-                            index: index_name.clone(),
+                            schema: projected.schema.clone(),
+                            table: projected.table.clone(),
+                            index: projected.name.clone(),
                         },
                         index,
                         pos,
                     );
-                    self.indexes.push(IndexStat {
-                        mssql: None,
-                        docdb: None,
-                        filter_facts: None,
-                        schema,
-                        table,
-                        name: index_name,
-                        kind: prop_opt("access_method", "kind").cloned().unwrap_or_default(),
-                        columns: key_cols,
-                        include: include_cols,
-                        filter,
-                        is_unique: unique,
-                        is_primary_key: primary,
-                        is_clustered: primary,
-                        is_disabled: !(valid && ready),
-                        state: None,
-                        maintained: Some(ready),
-                        has_statistics: None,
-                        size_bytes: None,
-                        reads: None,
-                        writes: None,
-                        seeks: None,
-                        scans: None,
-                        lookups: None,
-                        last_read: None,
-                        definition: None,
-                        contention: None,
-                        created_at_latest: None,
-                        partition_of: def.properties.get("partition_of").cloned(),
-                        opclasses,
-                        counters_since: None,
-                    });
+                    self.indexes.push(projected.into());
                 }
                 if !relations.tables_had_has_pk && ok {
                     for (schema, table) in pk_tables_from_indexes {
@@ -888,37 +743,4 @@ impl CatalogContext {
         }
         ok
     }
-}
-
-fn resolve_pg_family_index_columns(
-    table_oid: &str,
-    index_name: &str,
-    key_nums: &[i32],
-    key_count: usize,
-    options: &[i32],
-    expressions_md5: Option<&str>,
-    col_names_by_oid: &BTreeMap<(String, u32), String>,
-) -> Option<(Vec<String>, Vec<String>)> {
-    if key_nums.is_empty() || key_nums.iter().any(|&attnum| attnum < 0) {
-        return None;
-    }
-    let mut key_cols = Vec::new();
-    let mut include_cols = Vec::new();
-    for (pos, &attnum) in key_nums.iter().enumerate() {
-        let col_name = if attnum == 0 {
-            match expressions_md5.filter(|s| !s.is_empty()) {
-                Some(md5) => format!("(expr:{md5}:{pos})"),
-                None => format!("(expr:{index_name}:{pos})"),
-            }
-        } else {
-            col_names_by_oid.get(&(table_oid.to_owned(), attnum as u32))?.clone()
-        };
-        if pos < key_count {
-            let desc = options.get(pos).is_some_and(|opt| (opt & 1) == 1);
-            key_cols.push(if desc { format!("{col_name} DESC") } else { col_name });
-        } else {
-            include_cols.push(col_name);
-        }
-    }
-    Some((key_cols, include_cols))
 }
