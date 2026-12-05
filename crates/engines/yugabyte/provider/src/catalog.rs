@@ -112,6 +112,7 @@ pub(crate) async fn constraints(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::Row;
     use serde_json::json;
 
     struct SettingsReader(Option<Result<Vec<Row>>>);
