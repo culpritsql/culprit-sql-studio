@@ -118,10 +118,16 @@ fn assert_no_literals(response: &Value) {
 
 struct UnboundFix;
 
+impl UnboundFix {
+    fn check_id() -> culprit_core::CheckId {
+        culprit_core::CheckId::parse("test.unbound-fix").unwrap()
+    }
+}
+
 impl culprit_core::Check for UnboundFix {
     fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("test.unbound-fix").unwrap(),
+            id: Self::check_id(),
             title: "Test fix".into(),
             category: culprit_core::Category::Configuration,
             engines: vec![culprit_core::engine_ids::SQLITE],
@@ -136,19 +142,33 @@ impl culprit_core::Check for UnboundFix {
         _: culprit_core::EngineAccess,
         _: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
-        use culprit_core::analysis::support::{finding, subject};
-        let mut finding = finding(
-            "test.unbound-fix",
-            "orders",
-            culprit_core::Category::Configuration,
-            subject(culprit_core::SubjectKind::Database, "orders"),
-        );
-        finding.fix = Some(culprit_core::Fix {
+        let check = Self::check_id();
+        let finding = culprit_model::finding::Finding {
+            id: culprit_core::FindingId::new(&check, "orders").unwrap(),
+            check,
+            category: culprit_core::Category::Configuration,
+            severity: culprit_core::Severity::Low,
+            actionability: Default::default(),
+            confidence: culprit_core::Confidence::Medium,
+            title: "Test fix".into(),
             summary: "Review the statement".into(),
-            sql: Some("SELECT $label$fixture_literal$label$".into()),
-            cost: None,
-        });
-        vec![finding]
+            subject: culprit_core::Subject { kind: culprit_core::SubjectKind::Database, name: "orders".into() },
+            impact: Default::default(),
+            metrics: vec![],
+            queries: vec![],
+            fix: Some(culprit_core::Fix {
+                summary: "Review the statement".into(),
+                sql: Some("SELECT $label$fixture_literal$label$".into()),
+                cost: None,
+            }),
+            verify: vec![],
+            verification_basis: Default::default(),
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: Default::default(),
+        };
+        vec![culprit_core::Finding::from(finding)]
     }
 }
 

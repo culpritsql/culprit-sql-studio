@@ -70,7 +70,7 @@ async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
         ))
         .await;
-    let LocalCapturedAnalysis::Snapshot(analysis) = analysis else { panic!("canonical original snapshot analysis") };
+    let LocalCapturedAnalysis::Snapshot(analysis) = result else { panic!("canonical original snapshot analysis") };
     analysis
 }
 
