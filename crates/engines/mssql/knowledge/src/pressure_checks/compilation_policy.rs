@@ -9,7 +9,7 @@ use culprit_model::finding::{
     WorkloadDependency,
 };
 use culprit_model::resources::CompilationMemory;
-use culprit_model::{CheckId, EngineOwners, MetricKey, Result, Severity, SourceState, format, key, t};
+use culprit_model::{CheckId, EngineOwners, Fix, MetricKey, Result, Severity, SourceState, format, key, t};
 
 pub const COMPILATION_SOURCE: &str = "query compilation";
 const MAX_POLICY_FINDINGS: usize = 5;
