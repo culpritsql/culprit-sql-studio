@@ -3009,6 +3009,24 @@ class SemanticBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "retained catalog interpretation belongs to Knowledge"):
                 BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
 
+    def test_family_catalog_transport_cannot_decode_native_definition_cells(self):
+        for location in ("crates/culprit-pgwire-host/src/catalog.rs",
+                         "crates/engines/yugabyte/provider/src/native/schema.rs"):
+            with self.subTest(location=location), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / location
+                source.parent.mkdir(parents=True)
+                crate = root / location.split("/src/")[0] / "src"
+                if source.parent == crate:
+                    (crate / "lib.rs").write_text("mod catalog;")
+                else:
+                    (crate / "lib.rs").write_text("mod native { mod schema; }")
+                source.write_text('#[cfg(test)] fn fixture() { let _ = "native_values"; }')
+                BOUNDARIES.verify_family_catalog_wire_binding(root, BOUNDARIES.RustSources(root))
+                source.write_text('fn decode(row: Row) { let _ = row.value("native_values"); }')
+                with self.assertRaisesRegex(RuntimeError, "family catalog row decoding belongs to Knowledge"):
+                    BOUNDARIES.verify_family_catalog_wire_binding(root, BOUNDARIES.RustSources(root))
+
     def test_selected_capture_host_cannot_restore_sqlite_policy(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

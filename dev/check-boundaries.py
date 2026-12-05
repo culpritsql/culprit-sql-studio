@@ -2756,6 +2756,23 @@ def verify_sqlite_read_ownership(root, rust):
 
 
 
+def verify_family_catalog_wire_binding(root, rust):
+    bindings = {
+        "crates/culprit-pgwire-host/src": {"catalog.rs"},
+        "crates/engines/postgres/provider/src": {"catalog.rs", "signals.rs", "telemetry/mod.rs"},
+        "crates/engines/yugabyte/provider/src": {"catalog.rs", "native/schema.rs"},
+    }
+    cells = re.compile(r'"(?:native_values|has_definition)"')
+    for directory, files in bindings.items():
+        directory = root / directory
+        if not (directory / "lib.rs").is_file():
+            continue
+        for path, code in rust.under(directory):
+            if path.relative_to(directory).as_posix() in files and (match := cells.search(code)):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "family catalog row decoding belongs to Knowledge"))
+
+
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
 LOCATOR_MACRO = re.compile(r"\bmacro_rules!\s+locate_error\s*\{")
 LOCATOR_CTOR = re.compile(r"\b__new_code_rule_locator\b")
@@ -3279,6 +3296,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_declared_source_descriptors(root, rust)
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
+    verify_family_catalog_wire_binding(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)

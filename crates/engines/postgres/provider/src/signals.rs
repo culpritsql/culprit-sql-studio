@@ -6,7 +6,6 @@
 
 use culprit_core::coverage::CoverageExt as _;
 use culprit_core::telemetry::NativeIdentityExt;
-use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
 use culprit_postgres_knowledge::maintenance::{ColumnLayout, bloat_bytes, bloat_sql};
 use std::collections::HashMap;
 
@@ -44,7 +43,7 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
             }
         }
     }
-    if let Some(list) = coverage.read(&sources::CONSTRAINTS, constraints(client, probe.owner.grammar()).await) {
+    if let Some(list) = coverage.read(&sources::CONSTRAINTS, constraints(client).await) {
         snapshot.constraints = list;
     }
     for setting in coverage.read(&sources::ADVICE_SETTINGS, advice_settings(client).await).unwrap_or_default() {
@@ -330,33 +329,15 @@ fn bloat_estimates(rows: &[Row]) -> HashMap<(String, String), f64> {
 
 /// CHECK constraints added NOT VALID, and whether their table is a legacy inheritance child: the one place the
 /// planner reads CHECK constraints by default (constraint exclusion), and only validated ones.
-async fn constraints(
-    client: &mut impl QueryRead,
-    grammar: &culprit_core::dialect::GrammarProfile,
-) -> culprit_core::Result<Vec<ConstraintIssue>> {
-    let kind = crate::native::catalog::Kind::UnvalidatedChecks;
-    let readings = query(client, &crate::native::catalog::query(kind, 0, false, 100_001))
-        .await?
+async fn constraints(client: &mut impl QueryRead) -> culprit_core::Result<Vec<ConstraintIssue>> {
+    use culprit_postgres_knowledge::family::catalog::{self, DefinitionKind, DefinitionRead, DefinitionText};
+
+    let rows = DefinitionRead::new(DefinitionKind::UnvalidatedChecks, 0, DefinitionText::Withheld, 100_001)
+        .acquire(|sql, limit| async move { client.query(&sql, limit).await })
+        .await?;
+    Ok(rows
         .into_iter()
-        .map(|row| {
-            crate::native::catalog::decode(
-                kind.object_type(),
-                row,
-                None,
-                culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
-                grammar,
-            )
-        })
-        .collect::<culprit_core::Result<Vec<_>>>()?;
-    Ok(readings
-        .into_iter()
-        .filter_map(|row| {
-            culprit_postgres_knowledge::family::catalog::project_constraint_issue(
-                &row.definition.properties,
-                culprit_core::ConstraintKind::Check,
-                true,
-            )
-        })
+        .filter_map(|row| catalog::project_constraint_issue(&row.properties, culprit_core::ConstraintKind::Check, true))
         .collect())
 }
 

@@ -123,7 +123,13 @@ impl Recipe {
                 profile,
             )),
             Self::Settings => Ok(native::settings::capture_query(limit)),
-            Self::Catalog(kind) => Ok(native::catalog::query(kind, meta.version, false, limit)),
+            Self::Catalog(kind) => Ok(native::catalog::DefinitionRead::new(
+                kind,
+                meta.version,
+                native::catalog::DefinitionText::Withheld,
+                limit,
+            )
+            .sql()),
             Self::Sequences => Ok(native::sequences::query(Some(limit))),
             Self::Cleanup => native::cleanup::capture_query(meta.version, meta.standby, limit),
             Self::Replication => native::replication::query(
@@ -169,14 +175,14 @@ impl Recipe {
                 Ok((record.source.clone(), TelemetryRecord::ObjectDefinition(record)))
             }
             Self::Catalog(kind) => {
-                let definition = native::catalog::decode(
-                    kind.object_type(),
-                    row.clone(),
-                    Some(&meta.database_oid),
-                    budget.max_sql_bytes as usize,
-                    grammar,
-                )?
-                .definition;
+                let declared = native::catalog::DefinitionRead::new(
+                    kind,
+                    meta.version,
+                    native::catalog::DefinitionText::Withheld,
+                    budget.max_snapshot_rows as usize + 1,
+                );
+                let definition =
+                    NativeCatalogDefinition::from_family_catalog(kind, declared.decode(row)?, &meta.database_oid)?;
                 let source = kind.source().to_owned();
                 let record = if matches!(kind, native::catalog::Kind::Statistics) {
                     let counters = NativeCounterSet {

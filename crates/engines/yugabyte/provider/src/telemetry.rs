@@ -77,7 +77,7 @@ impl Recipe {
         owner: culprit_core::ResolvedEngine,
     ) -> Result<TelemetryRecord> {
         match self {
-            Self::Schema(kind) => kind.decode(row, meta, budget.max_sql_bytes as usize, owner.grammar()),
+            Self::Schema(kind) => kind.decode(row, meta, budget.max_snapshot_rows as usize + 1),
             Self::Plans => {
                 native::plans::decode(row, meta, source, budget.max_plan_bytes as usize, owner.plan_policy())
             }

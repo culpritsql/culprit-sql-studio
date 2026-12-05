@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Counter,
+    Counter, Result,
     catalog::{ColumnInfo, ConstraintIssue, ConstraintKind, ForeignKey},
 };
 
@@ -39,6 +39,104 @@ impl DefinitionIdentity for DefinitionKind {
             Self::Statistics => "column-statistics",
         }
     }
+}
+
+/// One catalog declaration used by both scan sessions and selected pagers.
+/// The provider supplies its observed compatibility version and retains the session.
+#[derive(Clone, Copy)]
+pub struct DefinitionRead {
+    kind: DefinitionKind,
+    version: u32,
+    text: DefinitionText,
+    sql_rows: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DefinitionText {
+    Withheld,
+    Observed,
+}
+
+impl DefinitionRead {
+    pub fn new(kind: DefinitionKind, version: u32, text: DefinitionText, sql_rows: usize) -> Self {
+        Self { kind, version, text, sql_rows }
+    }
+
+    pub fn sql(self) -> String {
+        definitions(self.kind, self.version, self.text == DefinitionText::Observed, self.sql_rows)
+    }
+
+    pub fn decode(self, row: &impl culprit_protocol::NativeRow) -> Result<CatalogRow> {
+        let native_id = required(row, "native_id")?.to_owned();
+        let values: BTreeMap<String, serde_json::Value> =
+            serde_json::from_str(required(row, "native_values")?).map_err(|_| invalid())?;
+        let mut properties = BTreeMap::new();
+        for (name, value) in values {
+            let value = match value {
+                serde_json::Value::Null => continue,
+                serde_json::Value::String(value) => value,
+                encoded => serde_json::to_string(&encoded).map_err(|_| invalid())?,
+            };
+            properties.insert(name, value);
+        }
+        let definition = row.value("definition").ok_or_else(invalid)?.map(str::to_owned);
+        if self.text == DefinitionText::Withheld && definition.is_some() {
+            return Err(invalid());
+        }
+        let has_definition = match row.value("has_definition").flatten() {
+            Some("t" | "true" | "on" | "1") => true,
+            Some("f" | "false" | "off" | "0") => false,
+            _ => return Err(invalid()),
+        };
+        // This is the current native catalog envelope's property budget. The driver
+        // independently charges the unprojected byte and row counts.
+        if !culprit_model::NativeIdentity::new(&native_id).is_valid()
+            || properties.len() > 64
+            || !properties
+                .iter()
+                .all(|(key, value)| culprit_model::ids::valid_evidence_key(key) && value.len() <= 16 * 1024)
+        {
+            return Err(invalid());
+        }
+        Ok(CatalogRow { native_id, properties, definition, has_definition })
+    }
+
+    pub async fn acquire<R, F>(self, query: impl FnOnce(String, usize) -> F) -> Result<Vec<CatalogRow>>
+    where
+        R: culprit_protocol::NativeRow,
+        F: std::future::Future<Output = Result<Vec<R>>>,
+    {
+        let limit = culprit_model::limits::MAX_RESULT_ROWS;
+        let rows = query(self.sql(), limit).await?;
+        if rows.len() > limit {
+            return Err(culprit_protocol::CollectionStop::RowLimit.error());
+        }
+        rows.iter().map(|row| self.decode(row)).collect()
+    }
+
+    /// The lookahead is a coverage witness. It is never interpreted as an observed row.
+    pub async fn acquire_prefix<R, F>(
+        self,
+        limit: usize,
+        query: impl FnOnce(String, usize) -> F,
+    ) -> Result<crate::session::ReadRows<CatalogRow>>
+    where
+        R: culprit_protocol::NativeRow,
+        F: std::future::Future<Output = Result<Vec<R>>>,
+    {
+        let rows = query(self.sql(), limit.saturating_add(1)).await?;
+        let complete = rows.len() <= limit;
+        let rows = rows.iter().take(limit).map(|row| self.decode(row)).collect::<Result<_>>()?;
+        Ok(crate::session::ReadRows { rows, complete })
+    }
+}
+
+fn required<'a>(row: &'a impl culprit_protocol::NativeRow, field: &str) -> Result<&'a str> {
+    row.value(field).flatten().filter(|value| !value.is_empty()).ok_or_else(invalid)
+}
+
+fn invalid() -> culprit_model::Error {
+    culprit_protocol::CollectionStop::InvalidPage.error()
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
@@ -156,7 +254,7 @@ pub fn sequences(limit: u32) -> String {
 }
 
 pub const USER_SCHEMA: &str = "n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'";
-pub fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) -> String {
+fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) -> String {
     let limit = super::bounded_rows(u32::try_from(limit).unwrap_or(u32::MAX));
     let generated = if version >= 120_000 { "a.attgenerated::text" } else { "NULL::text" };
     let root_constraint = if version >= 110_000 { "c.conparentid=0" } else { "true" };
@@ -312,6 +410,86 @@ pub fn project_constraint_issue(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct WireRow<'a> {
+        values: &'a str,
+        definition: Option<&'a str>,
+    }
+
+    impl culprit_protocol::NativeRow for WireRow<'_> {
+        fn value(&self, field: &str) -> Option<Option<&str>> {
+            match field {
+                "native_id" => Some(Some("42:1")),
+                "native_values" => Some(Some(self.values)),
+                "definition" => Some(self.definition),
+                "has_definition" => Some(Some("t")),
+                _ => None,
+            }
+        }
+    }
+
+    fn ready<T>(future: impl std::future::Future<Output = T>) -> T {
+        let mut future = std::pin::pin!(future);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match future.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(result) => result,
+            std::task::Poll::Pending => panic!("the fake native read must be ready"),
+        }
+    }
+
+    #[test]
+    fn one_declared_acquisition_decodes_live_and_withheld_catalog_rows() {
+        let scan = DefinitionRead::new(DefinitionKind::Columns, 160_000, DefinitionText::Observed, 1_000);
+        let capture = DefinitionRead::new(DefinitionKind::Columns, 160_000, DefinitionText::Withheld, 1_000);
+        let values =
+            r#"{"ordinal":"1","schema_name":"public","table_name":"items","column_name":"id","collation_oid":null}"#;
+        let native = ready(scan.acquire(|sql, limit| {
+            assert!(sql.contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
+            assert!(sql.ends_with("LIMIT 1000"));
+            assert_eq!(limit, culprit_model::limits::MAX_RESULT_ROWS);
+            std::future::ready(Ok(vec![WireRow { values, definition: Some("private-default") }]))
+        }))
+        .unwrap()
+        .pop()
+        .unwrap();
+
+        assert!(!capture.sql().contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
+        let selected = capture.decode(&WireRow { values, definition: None }).unwrap();
+        assert_eq!(native.properties, selected.properties);
+        assert!(native.definition.is_some() && selected.definition.is_none() && selected.has_definition);
+        assert!(!selected.properties.contains_key("collation_oid"));
+        assert_eq!(
+            project_column(&native.properties, native.definition).unwrap().ordinal,
+            project_column(&selected.properties, selected.definition).unwrap().ordinal,
+        );
+        assert!(capture.decode(&WireRow { values, definition: Some("private-default") }).is_err());
+    }
+
+    #[test]
+    fn the_prefix_and_native_failure_do_not_fabricate_complete_coverage() {
+        use culprit_protocol::CollectionStop;
+        let read = DefinitionRead::new(DefinitionKind::UnvalidatedConstraints, 150_000, DefinitionText::Withheld, 2);
+        let batch = ready(read.acquire_prefix(1, |sql, limit| {
+            assert!(sql.ends_with("LIMIT 2"));
+            assert_eq!(limit, 2);
+            std::future::ready(Ok(vec![
+                WireRow { values: r#"{"name":"amount"}"#, definition: None },
+                WireRow { values: "invalid unseen row", definition: None },
+            ]))
+        }))
+        .unwrap();
+        assert!(!batch.complete);
+        assert_eq!(batch.rows.len(), 1);
+        for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
+            let error =
+                ready(read.acquire(|_, _| std::future::ready(Err::<Vec<WireRow<'_>>, _>(stop.error())))).unwrap_err();
+            assert_eq!(CollectionStop::from_error(&error), stop);
+        }
+        let malformed =
+            ready(read.acquire(|_, _| std::future::ready(Ok(vec![WireRow { values: "not JSON", definition: None }]))))
+                .unwrap_err();
+        assert_eq!(CollectionStop::from_error(&malformed), CollectionStop::InvalidPage);
+    }
 
     #[test]
     fn catalog_meaning_uses_recorded_columns_and_the_callers_inheritance_policy() {

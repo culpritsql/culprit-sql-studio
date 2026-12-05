@@ -4,7 +4,7 @@ use super::*;
 use culprit_core::MeasurementScope;
 use culprit_pgwire_host::catalog::{self, KindExt};
 use culprit_yugabyte_knowledge::family::catalog::DefinitionIdentity as _;
-use culprit_yugabyte_knowledge::family::catalog::definitions as definition_sql;
+use culprit_yugabyte_knowledge::family::catalog::{DefinitionRead, DefinitionText};
 use std::collections::BTreeMap;
 
 pub(crate) const SETTINGS: &[&str] = &[
@@ -62,7 +62,7 @@ impl Kind {
     pub(crate) fn query(self, meta: &Metadata, limit: usize) -> String {
         match self {
             Self::Settings=>culprit_yugabyte_knowledge::family::settings::query(SETTINGS,limit),
-            Self::Catalog(kind)=>definition_sql(kind,meta.probe.compatibility,false,limit),
+            Self::Catalog(kind)=>DefinitionRead::new(kind,meta.probe.compatibility,DefinitionText::Withheld,limit).sql(),
             Self::Tables=>format!("SELECT c.oid::text AS native_id,
                 n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
                 EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisprimary) AS has_pk,
@@ -97,13 +97,7 @@ impl Kind {
                 JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} LIMIT {limit}"),
         }
     }
-    pub(crate) fn decode(
-        self,
-        row: &Row,
-        meta: &Metadata,
-        sql_bytes: usize,
-        grammar: &culprit_core::dialect::GrammarProfile,
-    ) -> Result<TelemetryRecord> {
+    pub(crate) fn decode(self, row: &Row, meta: &Metadata, limit: usize) -> Result<TelemetryRecord> {
         if matches!(self, Self::Settings) {
             let mut setting = culprit_pgwire_host::settings::decode_native(
                 row,
@@ -116,8 +110,8 @@ impl Kind {
         }
         let mut definition = match self {
             Self::Catalog(kind) => {
-                catalog::decode(kind.object_type(), row.clone(), Some(&meta.probe.oid.to_string()), sql_bytes, grammar)?
-                    .definition
+                let read = DefinitionRead::new(kind, meta.probe.compatibility, DefinitionText::Withheld, limit);
+                NativeCatalogDefinition::from_family_catalog(kind, read.decode(row)?, &meta.probe.oid.to_string())?
             }
             Self::Tables | Self::Indexes => NativeCatalogDefinition {
                 identity: NativeIdentity::new(text(row, "native_id")?)
