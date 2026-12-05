@@ -510,3 +510,10 @@ pub fn project_archived_table(props: &BTreeMap<String, String>, estimated_rows: 
     };
     Some(ArchivedTable { table, recorded_primary_key: props.contains_key("has_pk") })
 }
+
+/// Project validation evidence under the native inheritance rules for this catalog.
+pub fn project_check_constraint(
+    properties: &BTreeMap<String, String>,
+) -> Option<culprit_model::catalog::ConstraintIssue> {
+    crate::family::catalog::project_constraint_issue(properties, culprit_model::catalog::ConstraintKind::Check, false)
+}

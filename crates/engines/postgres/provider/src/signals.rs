@@ -333,14 +333,14 @@ fn bloat_estimates(rows: &[Row]) -> HashMap<(String, String), f64> {
 /// CHECK constraints added NOT VALID, and whether their table is a legacy inheritance child: the one place the
 /// planner reads CHECK constraints by default (constraint exclusion), and only validated ones.
 async fn constraints(client: &mut impl QueryRead) -> culprit_core::Result<Vec<ConstraintIssue>> {
-    use culprit_postgres_knowledge::family::catalog::{self, DefinitionKind, DefinitionRead, DefinitionText};
+    use culprit_postgres_knowledge::family::catalog::{DefinitionKind, DefinitionRead, DefinitionText};
 
     let rows = DefinitionRead::new(DefinitionKind::UnvalidatedChecks, 0, DefinitionText::Withheld, 100_001)
         .acquire(|sql, limit| async move { client.query(&sql, limit).await })
         .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|row| catalog::project_constraint_issue(&row.properties, culprit_core::ConstraintKind::Check, true))
+        .filter_map(|row| culprit_postgres_knowledge::catalog_scan::project_check_constraint(&row.properties))
         .collect())
 }
 

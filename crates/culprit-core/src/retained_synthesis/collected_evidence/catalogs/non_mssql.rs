@@ -103,7 +103,13 @@ impl CatalogContext {
                 self.set_canonical_source(source_id::TABLES, self.tables.is_empty(), !ok);
             }
             SnapshotDataset::Columns | SnapshotDataset::ForeignKeys | SnapshotDataset::CheckConstraints => {
-                ok = self.project_pg_family_columns_fks_constraints(relations, ds, index, original, true);
+                ok = self.project_pg_family_columns_fks_constraints(
+                    relations,
+                    ds,
+                    index,
+                    original,
+                    culprit_postgres_knowledge::catalog_scan::project_check_constraint,
+                );
             }
             SnapshotDataset::Sequences => {
                 for (pos, row) in original.records().iter().enumerate() {
@@ -230,7 +236,13 @@ impl CatalogContext {
                 self.set_canonical_source(source_id::TABLES, self.tables.is_empty(), !ok);
             }
             SnapshotDataset::Columns | SnapshotDataset::ForeignKeys | SnapshotDataset::CheckConstraints => {
-                ok = self.project_pg_family_columns_fks_constraints(relations, ds, index, original, false);
+                ok = self.project_pg_family_columns_fks_constraints(
+                    relations,
+                    ds,
+                    index,
+                    original,
+                    culprit_yugabyte_knowledge::catalog_scan::project_check_constraint,
+                );
             }
             SnapshotDataset::Indexes => {
                 let mut pk_tables_from_indexes = Vec::new();
@@ -625,7 +637,7 @@ impl CatalogContext {
         ds: SnapshotDataset,
         index: u16,
         original: &dyn OriginalProjection<NativeProjection>,
-        allow_inheritance_child: bool,
+        project_check: fn(&BTreeMap<String, String>) -> Option<ConstraintIssue>,
     ) -> bool {
         let mut ok = true;
         match ds {
@@ -721,11 +733,7 @@ impl CatalogContext {
                         ok = false;
                         continue;
                     };
-                    if let Some(issue) = family_catalog::project_constraint_issue(
-                        &def.properties,
-                        ConstraintKind::Check,
-                        allow_inheritance_child,
-                    ) {
+                    if let Some(issue) = project_check(&def.properties) {
                         super::super::record_provenance(
                             &mut self.provenance,
                             CatalogObjectRef::Constraint {

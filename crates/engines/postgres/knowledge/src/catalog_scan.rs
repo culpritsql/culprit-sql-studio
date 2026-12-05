@@ -594,3 +594,10 @@ pub fn project_sequence(values: &BTreeMap<String, String>) -> Option<culprit_mod
         allocated: true,
     })
 }
+
+/// Project validation evidence under the native inheritance rules for this catalog.
+pub fn project_check_constraint(
+    properties: &BTreeMap<String, String>,
+) -> Option<culprit_model::catalog::ConstraintIssue> {
+    crate::family::catalog::project_constraint_issue(properties, culprit_model::catalog::ConstraintKind::Check, true)
+}
