@@ -357,7 +357,7 @@ impl OriginalRelation {
     }
 }
 
-use culprit_yugabyte_knowledge::family::catalog::USER_SCHEMA;
+use crate::family::catalog::USER_SCHEMA;
 
 fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<BTreeMap<String, String>> {
     let c = Columns(row);

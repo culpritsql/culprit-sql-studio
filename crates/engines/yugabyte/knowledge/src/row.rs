@@ -2,7 +2,7 @@
 
 use culprit_model::{Error, Result};
 use culprit_protocol::CollectionStop;
-use culprit_yugabyte_knowledge::family::session::NativeRow;
+use crate::family::session::NativeRow;
 
 pub struct Columns<'a>(pub &'a dyn NativeRow);
 
