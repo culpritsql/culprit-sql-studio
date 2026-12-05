@@ -4,7 +4,7 @@ use super::{
 };
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::clickhouse::{retained::Projection, validation};
-use crate::retained_synthesis::collected_evidence::native_operations::OperationalRegistration;
+use crate::retained_synthesis::collected_evidence::native_operations::CaptureRegistration;
 use culprit_clickhouse_knowledge::{guidance, health, reads};
 
 pub(super) struct ClickHouse;
@@ -18,11 +18,13 @@ pub(crate) static COLUMNAR_HEALTH_CHECK: DeclaredScanCheck = DeclaredScanCheck {
     bind: |origin, snapshot| Box::new(health::check::bind(origin, snapshot.clickhouse_observations().collect())),
 };
 
-pub(crate) const CLICKHOUSE_OPERATIONAL_READ: OperationalRegistration = OperationalRegistration {
+pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegistration {
     claims: health::original::owns_operational_meaning,
-    projection: &Projection,
+    projection: Some(&Projection),
+    setting: None,
     check_description: validation::check_header,
     check_record: validation::check_record,
+    plain_records: false,
 };
 
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {

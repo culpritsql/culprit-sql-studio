@@ -1,10 +1,7 @@
 //! Capture a bounded file observation, close its read transaction, then use the common snapshot pager.
 use crate::{
     file::FileIdentity,
-    native::{
-        self,
-        state::{capture, source_name},
-    },
+    native::{self, state::capture},
     read::{FileAccounting, FileReader},
 };
 use culprit_core::read_adapter::{
@@ -12,6 +9,7 @@ use culprit_core::read_adapter::{
 };
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 use culprit_read::ReadBatch;
+use culprit_sqlite_knowledge::reads::FileDataset;
 use std::{path::PathBuf, time::Duration};
 
 // Bound native file ownership for metadata capture before handing pages to the caller.
@@ -31,7 +29,7 @@ fn source_with_metadata_cap(
     request.validate()?;
     request.subject.require_database()?;
     let recipe = recipes::select(request).ok_or_else(unsupported)?;
-    let dataset = recipe.dataset;
+    let dataset = recipe.native_dataset;
     let request = recipe.bounded_request(request);
     SnapshotSource::new(
         Reader {
@@ -54,7 +52,7 @@ fn unsupported() -> Error {
 pub(crate) struct Reader {
     reader: FileReader,
     path: PathBuf,
-    dataset: SnapshotDataset,
+    dataset: FileDataset,
     metadata_read_cap: Duration,
     records: Option<SnapshotBuffer>,
     identity: Option<FileIdentity>,
@@ -88,7 +86,11 @@ impl SnapshotReader for Reader {
             captured
                 .records
                 .into_iter()
-                .map(|record| SnapshotRecord { source: source_name(self.dataset).into(), record, complete_scope: true })
+                .map(|record| SnapshotRecord {
+                    source: captured.description.source.clone(),
+                    record,
+                    complete_scope: true,
+                })
                 .collect(),
             &request.budget,
         )?);

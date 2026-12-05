@@ -3,31 +3,37 @@
 
 use super::*;
 
+use crate::facts::sqlite::selected;
+use crate::retained_synthesis::collected_evidence::native_operations::CaptureRegistration;
+use culprit_sqlite_knowledge::guidance;
 use culprit_sqlite_portable as portable;
 
 pub(super) struct Sqlite;
 
-const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
-    columns:
-        "/* culprit */ SELECT 'main', m.name, CASE m.type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END, p.name, p.type
-               FROM main.sqlite_schema m
-               JOIN pragma_table_list t ON t.schema = 'main' AND t.name = m.name AND t.type <> 'shadow'
-               JOIN pragma_table_xinfo(CASE WHEN t.type = 'virtual' THEN NULL ELSE m.name END) p
-              WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND p.hidden <> 1
-              ORDER BY m.name, p.cid",
-    databases: "/* culprit */ SELECT name FROM pragma_database_list ORDER BY seq",
-    supplemental: Some(SupplementalCatalogQueries {
-        list_tables: "/* culprit */ SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'virtual' ORDER BY name",
-        columns_for: virtual_columns,
-    }),
+pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
+    claims: selected::claims,
+    projection: None,
+    setting: Some(selected::project_setting),
+    check_description: selected::check_description,
+    check_record: selected::check_record,
+    plain_records: true,
 };
 
-fn virtual_columns(name: &str) -> String {
-    let quoted = format!("'{}'", name.replace('\'', "''"));
-    format!(
-        "/* culprit */ SELECT 'main', {quoted}, 'BASE TABLE', name, type FROM pragma_table_xinfo({quoted}) WHERE hidden <> 1 ORDER BY cid"
-    )
-}
+pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
+    claims: selected::claims_operational,
+    projection: Some(&selected::WalProjection),
+    setting: None,
+    ..SQLITE_FILE_READ
+};
+
+const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
+    columns: culprit_sqlite_knowledge::catalog::EDITOR_COLUMNS,
+    databases: culprit_sqlite_knowledge::catalog::EDITOR_DATABASES,
+    supplemental: Some(SupplementalCatalogQueries {
+        list_tables: culprit_sqlite_knowledge::catalog::EDITOR_VIRTUAL_TABLES,
+        columns_for: culprit_sqlite_knowledge::catalog::editor_virtual_columns,
+    }),
+};
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = &{
     const SOURCES: &[crate::Source] = culprit_sqlite_knowledge::reads::SOURCES;
@@ -67,11 +73,11 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 impl NativeEngineSpec for Sqlite {
     fn configuration_check<'s>(
         &self,
-        snapshot: &'s crate::SnapshotDraft,
+        _snapshot: &'s crate::SnapshotDraft,
         _access: crate::EngineAccess,
         _plans: crate::CheckPlans<'_>,
     ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        Ok(Some(Box::new(crate::analysis::checks::sqlite::config::SqliteConfigDiagnosis::from_snapshot(snapshot)?)))
+        Ok(Some(Box::new(culprit_sqlite_knowledge::checks::ConfigDiagnosis)))
     }
 
     fn record_profile(&self) -> Option<&'static super::Profile> {
@@ -102,34 +108,26 @@ impl NativeEngineSpec for Sqlite {
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Good,
-            empty_message: key!("view.dashboard.replication.none_sqlite"),
+            empty_message: guidance::REPLICATION_EMPTY,
         }
     }
 
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::Unavailable { explanation: key!("view.dashboard.waits.sqlite"), source: None }
+        MissingWaitEvidence::Unavailable { explanation: guidance::WAIT_UNAVAILABLE, source: None }
     }
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        if !change.index.is_disabled {
-            return change.separate_index(|| {
-                t!("common.widen_index.no_include", engine = portable::PROFILE.server_policy(change.server()).name())
-            });
+        match guidance::existing_index_change(change.server(), change.index.is_disabled, &change.index.name, || {
+            change.qualified_name(portable::PROFILE.dialect())
+        }) {
+            guidance::ExistingIndexChange::Separate { reason } => change.separate_index(|| reason),
+            guidance::ExistingIndexChange::Restore { sql, summary } => change.restore(Some(sql), summary),
         }
-        change.restore(
-            Some(format!("REINDEX {};", change.qualified_name(portable::PROFILE.dialect()))),
-            t!("common.bring_back.sqlite", index = &change.index.name),
-        )
     }
 
     fn compare_engine_observations(&self, previous: &crate::SnapshotDraft, current: &mut crate::SnapshotDraft) {
-        let previous_wal = crate::facts::sqlite::file_health(previous).and_then(|p| p.wal_bytes);
-        if let Some(sqlite) = crate::facts::sqlite::file_health_mut(current) {
-            sqlite.before = previous_wal.map(|count| crate::operations::CounterReading {
-                at: previous.taken_at.clone(),
-                count,
-                reference: Some(crate::ScanReference::from(previous)),
-            });
+        if let Some(health) = crate::facts::sqlite::file_health_mut(current) {
+            health.record_baseline(crate::facts::sqlite::file_health(previous), crate::ScanReference::from(previous));
         }
     }
 
@@ -141,6 +139,6 @@ impl NativeEngineSpec for Sqlite {
     }
 
     fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
-        true
+        guidance::SKIP_UNDEFINED_SECONDARY_INDEX_DDL
     }
 }

@@ -8,7 +8,11 @@ pub mod catalog;
 pub mod checks;
 pub mod file;
 pub mod foreign_key_words;
+pub mod guidance;
 pub mod reads;
+pub mod scan;
+pub mod selected;
+pub mod session;
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()

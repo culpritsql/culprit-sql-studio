@@ -1,5 +1,10 @@
 //! SQLite checks over file facts and separately qualified application-log observations.
 
+mod config;
+pub use config::ConfigDiagnosis;
+#[cfg(test)]
+pub(crate) use config::words as config_words;
+
 use culprit_check_kit::{Finding, Words};
 use culprit_model::{
     CheckId, EngineOwners, FindingId, Fix, Metric, Result, Severity, Unit, UtcInstant,
@@ -17,7 +22,12 @@ const LARGE_TABLE_ROWS: f64 = 10_000.0;
 const WAL_BYTES_AT_LEAST: f64 = 64.0 * 1024.0 * 1024.0;
 const WAL_GROWTH_AT_LEAST: f64 = 16.0 * 1024.0 * 1024.0;
 
-pub const CHECKS: &[&str] = &["config", "logged-errors", "sqlite-wal"];
+const WAL_CHECK: &str = "sqlite-wal";
+pub const CHECKS: &[&str] = &["config", "logged-errors", WAL_CHECK];
+
+pub fn supports_wal_finding(check: &CheckId) -> bool {
+    check.as_str() == WAL_CHECK
+}
 
 fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
     Subject { kind, name: name.into() }
@@ -54,10 +64,6 @@ fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Resu
         inactive: false,
         facts: Default::default(),
     })
-}
-
-pub fn config_verdict(_: &ConfigCase<'_>) -> Severity {
-    Severity::Low
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -247,130 +253,6 @@ pub fn decide_config<'a>(input: &ConfigInput<'a>) -> Vec<ConfigCase<'a>> {
     cases
 }
 
-fn statistics_finding(database: &str, secondary: usize, rows_known: bool) -> Result<Finding> {
-    let mut f =
-        finding("config", "sqlite-statistics", Category::Maintenance, subject(SubjectKind::Database, database))?;
-    f.title = t!("check.config.sqlite_statistics.title");
-    let mut summary = vec![t!("check.config.sqlite_statistics.summary", n = secondary, count = secondary.to_string())];
-    if !rows_known {
-        summary.push(t!("check.config.sqlite_statistics.sizes_unknown"));
-    }
-    f.summary = summary.join(" ");
-    f.severity = Severity::Low;
-    f.impact.score = base_score(Severity::Low);
-    f.impact.set_label(t!("check.config.sqlite_statistics.impact"));
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said(
-        catalog_key!("check.config.sqlite_statistics.metric.secondary"),
-        secondary as f64,
-        Unit::Count,
-    ));
-    f.facts.advice.upkeep_on_connection_close = true;
-    f.fix = Some(Fix {
-        summary: t!("check.config.sqlite_statistics.fix"),
-        sql: Some("ANALYZE;".into()),
-        cost: Some(t!("check.config.sqlite_statistics.fix_cost")),
-    });
-    f.verify = vec![t!("check.config.sqlite_statistics.verify")];
-    Ok(f)
-}
-
-fn free_space_finding(database: &str, free_bytes: f64, share: f64, incremental: bool) -> Result<Finding> {
-    let mut f =
-        finding("config", "sqlite-free-pages", Category::Maintenance, subject(SubjectKind::Database, database))?;
-    let size = format::bytes(free_bytes);
-    f.title = t!("check.config.sqlite_free_pages.title", size = &size, share = format::percent(share));
-    f.summary = t!("check.config.sqlite_free_pages.summary");
-    f.severity = Severity::Low;
-    f.impact.score = base_score(Severity::Low);
-    f.impact.set_label(t!("check.config.sqlite_free_pages.impact", size = &size));
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said(
-        catalog_key!("check.config.sqlite_free_pages.metric.free_pages"),
-        free_bytes,
-        Unit::Bytes,
-    ));
-    f.metrics.push(Metric::said(catalog_key!("check.config.sqlite_free_pages.metric.share"), share, Unit::Ratio));
-    f.fix = Some(if incremental {
-        Fix {
-            summary: t!("check.config.sqlite_free_pages.fix.incremental"),
-            sql: Some("PRAGMA incremental_vacuum;".into()),
-            cost: None,
-        }
-    } else {
-        Fix {
-            summary: t!("check.config.sqlite_free_pages.fix.vacuum"),
-            sql: Some("PRAGMA auto_vacuum = INCREMENTAL;\nVACUUM;".into()),
-            cost: Some(t!("check.config.sqlite_free_pages.fix_cost.vacuum")),
-        }
-    });
-    f.verify = vec![t!("check.config.sqlite_free_pages.verify")];
-    Ok(f)
-}
-
-fn foreign_keys_off_finding(database: &str, count: usize) -> Result<Finding> {
-    let mut f =
-        finding("config", "sqlite-foreign-keys", Category::Maintenance, subject(SubjectKind::Database, database))?;
-    let said = count.to_string();
-    f.title = t!("check.config.sqlite_foreign_keys.title");
-    f.summary = t!("check.config.sqlite_foreign_keys.summary", n = count, count = &said);
-    f.severity = Severity::Low;
-    f.impact.score = base_score(Severity::Low);
-    f.impact.set_label(t!("check.config.sqlite_foreign_keys.impact", n = count, count = &said));
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said(
-        catalog_key!("check.config.sqlite_foreign_keys.metric.foreign_keys"),
-        count as f64,
-        Unit::Count,
-    ));
-    f.fix = Some(Fix {
-        summary: t!("check.config.sqlite_foreign_keys.fix"),
-        sql: Some("PRAGMA foreign_key_check;\nPRAGMA foreign_keys = ON;".into()),
-        cost: None,
-    });
-    f.verify = vec![t!("check.config.sqlite_foreign_keys.verify")];
-    Ok(f)
-}
-
-pub fn word_config(database: &str, case: ConfigCase<'_>) -> Result<Finding> {
-    Ok(match case {
-        ConfigCase::NoStatistics { secondary, rows_known } => statistics_finding(database, secondary, rows_known)?,
-        ConfigCase::FreePages { free_bytes, share, incremental } => {
-            free_space_finding(database, free_bytes, share, incremental)?
-        }
-        ConfigCase::ForeignKeysOff { count } => foreign_keys_off_finding(database, count)?,
-        ConfigCase::IndexStatistics { table: t, missing } => {
-            let mut f = finding(
-                "config",
-                &format!("sqlite-statistics:{}", t.qualified()),
-                Category::Maintenance,
-                subject(SubjectKind::Table, t.qualified()),
-            )?;
-            let count = missing.len().to_string();
-            f.title =
-                t!("check.config.sqlite_index_statistics.title", table = &t.name, n = missing.len(), count = &count);
-            f.summary = t!("check.config.sqlite_index_statistics.summary");
-            f.severity = Severity::Low;
-            f.confidence = Confidence::High;
-            f.impact.score = base_score(Severity::Low);
-            f.impact.set_label(t!("check.config.sqlite_index_statistics.impact", n = missing.len(), count = &count));
-            f.metrics.push(Metric::said_text(
-                catalog_key!("check.config.sqlite_index_statistics.metric.indexes"),
-                missing.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", "),
-            ));
-            f.fix = Some(Fix {
-                summary: t!("check.config.sqlite_index_statistics.fix"),
-                sql: Some(format!(
-                    "ANALYZE {};",
-                    culprit_sqlite_portable::PROFILE.dialect().qualified(&[&t.schema, &t.name])
-                )),
-                cost: Some(t!("check.config.sqlite_index_statistics.fix_cost")),
-            });
-            f.verify = vec![t!("check.config.sqlite_index_statistics.verify")];
-            f
-        }
-    })
-}
 pub fn word_wal(database: &str, wal: LargeWal<'_>) -> Result<Finding> {
     let mut f = finding("sqlite-wal", database, Category::Maintenance, subject(SubjectKind::Database, database))?;
     let words = wal_words(&wal);

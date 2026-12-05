@@ -4,27 +4,18 @@ use culprit_sqlite_knowledge::reads::{FileDataset, RECIPES};
 
 pub(super) struct Registration {
     id: &'static str,
-    pub dataset: SnapshotDataset,
+    dataset: SnapshotDataset,
+    pub(super) native_dataset: FileDataset,
     purpose: RecipePurpose,
 }
 impl Registration {
     fn from_read(dataset: FileDataset, id: &'static str) -> Self {
-        use FileDataset::*;
-        let (dataset, purpose) = match dataset {
-            Settings => (SnapshotDataset::Settings, RecipePurpose::Baseline),
-            Operational => (SnapshotDataset::Operational, RecipePurpose::Baseline),
-            Tables => (SnapshotDataset::Tables, RecipePurpose::Investigation),
-            Indexes => (SnapshotDataset::Indexes, RecipePurpose::Investigation),
-            Columns => (SnapshotDataset::Columns, RecipePurpose::Investigation),
-            ForeignKeys => (SnapshotDataset::ForeignKeys, RecipePurpose::Investigation),
-            Objects => (SnapshotDataset::Objects, RecipePurpose::Investigation),
-            Triggers => (SnapshotDataset::Triggers, RecipePurpose::Investigation),
-            Statistics => (SnapshotDataset::Statistics, RecipePurpose::Investigation),
-            Sequences => (SnapshotDataset::Sequences, RecipePurpose::Investigation),
-            Sizes | QueryLog | Integrity | WalFile => unreachable!("file read is not a retained recipe"),
-        };
-        Self { id, dataset, purpose }
+        let wire = culprit_core::facts::sqlite::selected::snapshot_dataset(dataset)
+            .expect("a selected file recipe has a wire dataset");
+        let purpose = if dataset.is_baseline() { RecipePurpose::Baseline } else { RecipePurpose::Investigation };
+        Self { id, dataset: wire, native_dataset: dataset, purpose }
     }
+
     fn selector(&self) -> RecipeSelector {
         RecipeSelector::Collection(TelemetryCollection::Snapshot(self.dataset))
     }

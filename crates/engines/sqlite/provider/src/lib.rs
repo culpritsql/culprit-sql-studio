@@ -196,10 +196,10 @@ impl Provider for SqliteProvider {
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         options.require_default_workload_population()?;
         let (connection, environment) = (connection.to_string(), self.environment);
-        let mut snapshot = self
+        let acquisition = self
             .reader
-            .with_handle(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, path, handle| {
-                collect::snapshot_with_handle(conn, path, &connection, environment, Instant::now(), handle)
+            .with_observed_session(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, path, handle, accounting| {
+                collect::acquire(conn, path, connection, environment, Instant::now(), handle, accounting)
             })
             .await?;
         let mut coverage = culprit_core::Coverage::default();
@@ -209,8 +209,7 @@ impl Provider for SqliteProvider {
         if options.collect_request_memory {
             coverage.request_memory_unavailable_in(self.engine.label());
         }
-        coverage.append_to(&mut snapshot);
-        SnapshotAcquisition::from_snapshot(snapshot)
+        Ok(SnapshotAcquisition::from_sqlite(acquisition.with_coverage(coverage)?))
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {

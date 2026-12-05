@@ -876,6 +876,25 @@ class DependencyBoundaryTests(unittest.TestCase):
 
 
 class FinalArchitectureTests(unittest.TestCase):
+    def test_sqlite_knowledge_rejects_an_optional_target_build_driver(self):
+        guard = runpy.run_path(str(BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "Cargo.toml").write_text("[workspace.dependencies]\n")
+            knowledge = root / "crates/engines/sqlite/knowledge/Cargo.toml"
+            knowledge.parent.mkdir(parents=True)
+            package = '[package]\nname = "culprit-sqlite-knowledge"\n'
+            rule = ("sqlite", "culprit-sqlite-knowledge", {"culprit-model"}, set())
+            knowledge.write_text(package)
+            BOUNDARIES.verify_sqlite_knowledge_manifests(guard["Workspace"](root), [rule])
+            knowledge.write_text(
+                package + '\n[features]\nfile-reader = ["dep:reader"]\n'
+                '[target."cfg(windows)".build-dependencies]\n'
+                'reader = { package = "rusqlite", version = "1", optional = true }\n'
+            )
+            with self.assertRaisesRegex(RuntimeError, r"file-reader.*forbidden manifest dependencies rusqlite"):
+                BOUNDARIES.verify_sqlite_knowledge_manifests(guard["Workspace"](root), [rule])
+
     def setUp(self):
         self.guard = runpy.run_path(str(BOUNDARIES.WAREHOUSE_GUARD))
 
@@ -2941,6 +2960,38 @@ class TestWorkspaceBoundaries(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_sqlite_provider_has_no_inline_read_or_draft_escape_hatch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            provider = root / "crates/providers/culprit-sqlite/src/lib.rs"
+            provider.parent.mkdir(parents=True)
+            for expression, error in (
+                ('r#"/* culprit */ SELECT * FROM sqlite_schema"#', "SQLite read SQL"),
+                ('include_str!("pragmas.sql")', "SQLite read SQL"),
+                ('"PRAGMA main.page_size"', "SQLite read SQL"),
+                ('"/* culprit */ PRAGMA query_only=1"', "SQLite read SQL"),
+                ('SnapshotAcquisition::from_snapshot(draft)', "declared acquisition"),
+                ('culprit_core::SnapshotDraft::default()', "declared acquisition"),
+            ):
+                with self.subTest(expression=expression):
+                    provider.write_text(f"fn read() {{ let _ = {expression}; }}")
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
+            provider.write_text('#[cfg(test)] fn fixture() { let _ = "SELECT 1"; }\n'
+                                "fn read() { SnapshotAcquisition::from_sqlite(acquired); }")
+            BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
+
+    def test_selected_capture_host_cannot_restore_sqlite_policy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            host = root / "crates/culprit-workspace/src/native_capture.rs"
+            host.parent.mkdir(parents=True)
+            for condition in ("engine_ids::SQLITE == owner.id()", 'source == "sqlite-file-metadata"'):
+                with self.subTest(condition=condition):
+                    host.write_text(f"fn check() {{ if {condition} {{}} }}")
+                    with self.assertRaisesRegex(RuntimeError, "SQLite capture selection"):
+                        BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_clickhouse_provider_cannot_restore_an_inline_or_included_read(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

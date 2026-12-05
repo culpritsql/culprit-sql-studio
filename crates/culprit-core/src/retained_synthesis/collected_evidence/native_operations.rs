@@ -54,21 +54,33 @@ pub trait OperationalProjection: Send + Sync {
     }
 }
 
-pub(crate) struct OperationalRegistration {
+pub(crate) struct CaptureRegistration {
     pub(crate) claims: fn(&MeaningKey) -> Result<bool>,
-    pub(crate) projection: &'static dyn OperationalProjection,
+    pub(crate) projection: Option<&'static dyn OperationalProjection>,
+    pub(crate) setting: Option<fn(&SettingObservation, bool) -> Result<Option<crate::Setting>>>,
     pub(crate) check_description: fn(&CollectionDescription) -> Result<()>,
     pub(crate) check_record: fn(&CollectionDescription, &TelemetryRecord) -> Result<()>,
+    /// Portable record bodies need source-level admission. Tagged rows supply their own native validation.
+    pub(crate) plain_records: bool,
 }
 
-static BUILTIN_OPERATIONAL_READS: &[OperationalRegistration] = &[crate::engines::CLICKHOUSE_OPERATIONAL_READ];
+static BUILTIN_READS: &[CaptureRegistration] = &[
+    crate::engines::CLICKHOUSE_OPERATIONAL_READ,
+    crate::engines::sqlite::SQLITE_WAL_READ,
+    crate::engines::sqlite::SQLITE_FILE_READ,
+];
 
 fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
-    let Some(snapshot) = source.observation.snapshot() else { return Ok(None) };
+    let dataset = source
+        .observation
+        .snapshot()
+        .map(|header| header.dataset)
+        .or_else(|| source.observation.paged_snapshot().map(|header| header.dataset));
+    let Some(dataset) = dataset else { return Ok(None) };
     Ok(Some(MeaningKey {
         owner: source.target.engine(),
-        stream: snapshot.dataset.stream(),
-        dataset: snapshot.dataset.qualified_name()?,
+        stream: dataset.stream(),
+        dataset: dataset.qualified_name()?,
         source: SourceId::parse(&source.source)?,
     }))
 }
@@ -79,11 +91,11 @@ pub(crate) fn declared_meaning(source: &CollectionDescription) -> Result<Option<
 }
 
 fn builtin_projection(key: &MeaningKey) -> Result<Option<&'static dyn OperationalProjection>> {
-    Ok(builtin_registration(key)?.map(|registration| registration.projection))
+    Ok(builtin_registration(key)?.and_then(|registration| registration.projection))
 }
 
-fn builtin_registration(key: &MeaningKey) -> Result<Option<&'static OperationalRegistration>> {
-    for registration in BUILTIN_OPERATIONAL_READS {
+fn builtin_registration(key: &MeaningKey) -> Result<Option<&'static CaptureRegistration>> {
+    for registration in BUILTIN_READS {
         if (registration.claims)(key)? {
             return Ok(Some(registration));
         }
@@ -92,17 +104,18 @@ fn builtin_registration(key: &MeaningKey) -> Result<Option<&'static OperationalR
 }
 
 /// One declared read, selected from the same registration as retained meaning.
-pub struct DeclaredOperationalCapture<'a> {
-    registration: &'static OperationalRegistration,
+pub struct DeclaredCapture<'a> {
+    registration: &'static CaptureRegistration,
     source: &'a CollectionDescription,
 }
 
-impl<'a> DeclaredOperationalCapture<'a> {
+impl<'a> DeclaredCapture<'a> {
     pub fn admit(source: &'a CollectionDescription, owner: Engine) -> Result<Option<Self>> {
         crate::EngineAccess::admitted(owner).require_owner(source.target.engine())?;
-        if source.observation.snapshot().is_none_or(|header| header.dataset != SnapshotDataset::Operational) {
-            return Ok(None);
-        }
+        Self::from_description(source)
+    }
+
+    fn from_description(source: &'a CollectionDescription) -> Result<Option<Self>> {
         let Some(key) = meaning_key(source)? else { return Ok(None) };
         Ok(builtin_registration(&key)?.map(|registration| Self { registration, source }))
     }
@@ -116,6 +129,26 @@ impl<'a> DeclaredOperationalCapture<'a> {
     }
 }
 
+pub(crate) fn check_declared_row(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
+    if let Some(read) = DeclaredCapture::from_description(source)?
+        && read.registration.plain_records
+    {
+        read.check_record(record)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn project_declared_setting(
+    source: &CollectionDescription,
+    setting: &SettingObservation,
+    for_checks: bool,
+) -> Result<Option<Option<crate::Setting>>> {
+    let Some(read) = DeclaredCapture::from_description(source)? else { return Ok(None) };
+    let Some(project) = read.registration.setting else { return Ok(None) };
+    read.check_description()?;
+    project(setting, for_checks).map(Some)
+}
+
 /// The host can register additional operational meanings. Built-ins own their exact keys.
 #[derive(Default)]
 pub struct NativeMeaning {
@@ -124,7 +157,7 @@ pub struct NativeMeaning {
 
 impl NativeMeaning {
     pub fn register(&mut self, key: MeaningKey, meaning: Arc<dyn OperationalProjection>) -> Result<()> {
-        if self.for_key(&key)?.is_some() {
+        if builtin_registration(&key)?.is_some() || self.entries.iter().any(|(registered, _)| *registered == key) {
             return Err(DeliveryProblem::Conflict.error());
         }
         self.entries.push((key, meaning));

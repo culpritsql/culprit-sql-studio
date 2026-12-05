@@ -1,4 +1,5 @@
 use culprit_clickhouse_knowledge::evidence::ClickHouseAcquisition;
+use culprit_sqlite_knowledge::scan::SqliteAcquisition;
 
 use crate::{
     EngineId, EngineOwners, OwnerVisitor, QueryNative, ResolvedEngine, ResolvedServer, ResolvedSnapshot, Result,
@@ -8,6 +9,7 @@ use crate::{
 use super::Snapshot;
 
 mod clickhouse;
+mod sqlite;
 
 /// Settled provider input. Only the host opens it against the engine and roster chosen for the operation.
 pub struct SnapshotAcquisition(Acquisition);
@@ -15,6 +17,7 @@ pub struct SnapshotAcquisition(Acquisition);
 enum Acquisition {
     Checked(Box<Snapshot>),
     ClickHouse(Box<ClickHouseAcquisition>),
+    Sqlite(Box<SqliteAcquisition>),
 }
 
 impl SnapshotAcquisition {
@@ -32,16 +35,22 @@ impl SnapshotAcquisition {
         Self(Acquisition::ClickHouse(Box::new(input)))
     }
 
+    pub fn from_sqlite(input: SqliteAcquisition) -> Self {
+        Self(Acquisition::Sqlite(Box::new(input)))
+    }
+
     /// Materialize the input for host enrichment after the driver has settled and the route was rechecked.
     pub fn compose(self, owner: ResolvedEngine, roster: &Roster) -> Result<SnapshotDraft> {
         let base = match &self.0 {
             Acquisition::Checked(snapshot) => snapshot.base(),
             Acquisition::ClickHouse(input) => input.base(),
+            Acquisition::Sqlite(input) => input.base(),
         };
         ResolvedServer::open(&base.fields().server, owner)?;
         let snapshot = match self.0 {
             Acquisition::Checked(snapshot) => *snapshot,
             Acquisition::ClickHouse(input) => Snapshot::try_from(*input)?,
+            Acquisition::Sqlite(input) => Snapshot::try_from(*input)?,
         };
         let draft = snapshot.into_draft()?;
         ResolvedSnapshot::open(&draft, roster, owner)?;

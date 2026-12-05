@@ -73,13 +73,28 @@ impl FileReader {
         + Send
         + 'static,
     ) -> Result<T> {
+        self.with_observed_session(budget, move |conn, path, handle, _| operation(conn, path, handle)).await
+    }
+
+    pub(crate) async fn with_observed_session<T: Send + 'static>(
+        &self,
+        budget: Duration,
+        operation: impl FnOnce(
+            &mut Connection,
+            &std::path::Path,
+            culprit_core::limits::OperationHandle,
+            FileAccounting,
+        ) -> Result<T>
+        + Send
+        + 'static,
+    ) -> Result<T> {
         self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::PartialReaderCoverage);
         let accounting = match self.observation.template_grammar() {
             Some(grammar) => FileAccounting::with_grammar(u32::MAX, grammar),
             None => FileAccounting::new(u32::MAX),
         };
         let (accounting, observation) = accounting.observed(&self.observation);
-        self.owned(budget, accounting, observation, move |conn, path, handle, _| operation(conn, path, handle)).await
+        self.owned(budget, accounting, observation, operation).await
     }
     pub(crate) async fn with_accounting<T: Send + 'static>(
         &self,

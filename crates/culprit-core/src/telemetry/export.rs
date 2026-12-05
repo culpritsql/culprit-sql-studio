@@ -10,6 +10,7 @@ impl TelemetryRecord {
         require_rule(self.definition_payloads().all(|field| field.payload.is_valid()), || {
             locate_error!(invalid_page(), "telemetry.export.definition_payloads_valid")
         })?;
+        crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, self)?;
         let mut record = self.clone();
         record.normalize_for_source(source, profile)?;
         require_rule(record.is_valid(), || locate_error!(invalid_page(), "telemetry.export.normalized_record_valid"))?;
@@ -267,6 +268,7 @@ fn validate_checkpoint(row: &DiagnosticCheckpointPart, source: &CollectionDescri
 impl TelemetryRecord {
     /// Validate a retained row against the original's native snapshot contract without re-exporting it.
     pub fn validate_retained_native_row(&self, source: &CollectionDescription) -> Result<()> {
+        crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, self)?;
         match self {
             Self::Operational(row) => validate_operational(row, source),
             Self::ObjectDefinition(row) => validate_catalog_dataset(&row.fact, source),

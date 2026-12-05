@@ -15,3 +15,13 @@ pub enum MeasurementScope {
     File,
     Unknown,
 }
+
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CounterReading {
+    pub at: String,
+    pub count: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reference: Option<crate::ScanReference>,
+}

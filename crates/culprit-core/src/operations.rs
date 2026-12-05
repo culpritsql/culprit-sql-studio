@@ -192,14 +192,7 @@ pub enum OperationalCounterKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct CounterReading {
-    pub at: String,
-    pub count: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub reference: Option<crate::ScanReference>,
-}
+pub use culprit_model::measurement::CounterReading;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
@@ -312,11 +305,7 @@ mod tests {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct SqliteFileHealth {
-    pub wal_bytes: Option<f64>,
-    pub before: Option<CounterReading>,
-}
+pub use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
@@ -327,6 +316,16 @@ pub struct ClusterHealth {
     pub primary_component: Option<bool>,
     pub local_state: Option<String>,
     pub flow_control_paused: Option<f64>,
+}
+
+/// Whether retained scan history can supply a baseline for any recorded counter.
+pub fn has_baseline_inputs(snapshot: &Snapshot) -> bool {
+    snapshot.indexes.iter().any(|index| index.contention.is_some())
+        || snapshot.counters().next().is_some()
+        || snapshot
+            .observations
+            .iter()
+            .any(|row| row.body.engine_fact().and_then(crate::facts::EngineFact::as_file_health).is_some())
 }
 
 pub fn compare(previous: &Snapshot, current: &mut Snapshot) {

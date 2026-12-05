@@ -473,15 +473,28 @@ fn mysql_restart_settings_on_a_managed_server() {
 #[test]
 fn sqlite_foreign_keys_off_when_declared_and_recorded() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/sqlite-demo.json")).unwrap();
+    let check = |draft: &Snapshot| {
+        use culprit_check_kit::Check as _;
+        let owner = crate::analysis::signals::test_access(draft).resolved();
+        let snapshot = crate::Snapshot::try_from(draft.clone()).unwrap();
+        let contributions = culprit_check_kit::Contributions::default();
+        let scan = culprit_check_kit::Scan::open(snapshot.base(), owner, &contributions).unwrap();
+        culprit_sqlite_knowledge::checks::ConfigDiagnosis
+            .run(&scan)
+            .unwrap()
+            .into_iter()
+            .map(Finding::from)
+            .collect::<Vec<_>>()
+    };
     assert!(!s.foreign_keys.is_empty());
-    assert!(found(&sqlite::check(&s), "config:sqlite-foreign-keys").is_none());
+    assert!(found(&check(&s), "config:sqlite-foreign-keys").is_none());
     set(&mut s, "foreign_keys", "0");
-    let out = sqlite::check(&s);
+    let out = check(&s);
     let f = found(&out, "config:sqlite-foreign-keys").expect("foreign_keys off");
     assert!(f.title.contains("PRAGMA foreign_keys is OFF"), "{}", f.title);
     assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("PRAGMA foreign_keys = ON;"));
     set(&mut s, "foreign_keys", "1");
-    assert!(found(&sqlite::check(&s), "config:sqlite-foreign-keys").is_none());
+    assert!(found(&check(&s), "config:sqlite-foreign-keys").is_none());
 }
 
 #[test]

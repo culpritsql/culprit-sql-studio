@@ -10,6 +10,7 @@ use ts_rs::TS;
 
 use crate::invalid;
 
+pub const VERSION_SQL: &str = "/* culprit */ SELECT sqlite_version()";
 pub const CLOCK_SQL: &str = "/* culprit */ SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 pub const DBSTAT_PROBE: &str = "/* culprit */ SELECT 1 FROM dbstat LIMIT 0";
 pub const DBSTAT: &str = "/* culprit */ SELECT name, sum(pgsize),
@@ -43,6 +44,20 @@ impl FilePragma {
             Self::FreelistCount => "freelist_count",
             Self::Encoding => "encoding",
         }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|pragma| pragma.name() == name)
+    }
+
+    pub fn setting(self, value: String) -> Result<culprit_model::catalog::Setting> {
+        self.parse(&value)?;
+        Ok(culprit_model::catalog::Setting {
+            name: self.name().into(),
+            value,
+            default_value: None,
+            scope: "file".into(),
+        })
     }
 
     pub fn sql(self) -> String {
@@ -200,5 +215,35 @@ pub struct QueryLogRow {
 impl QueryLogRow {
     pub fn is_valid(&self) -> bool {
         crate::label(&self.query_id) && self.elapsed_ms.is_none_or(|ms| ms.is_finite() && ms >= 0.0)
+    }
+}
+
+pub fn explain_statement(statement: &str) -> String {
+    format!("/* culprit */ EXPLAIN QUERY PLAN {statement}")
+}
+
+pub fn record_explain_parameters(plan: &mut culprit_model::plan::PortablePlan, parameters: usize) {
+    if parameters > 0 {
+        let reason = culprit_model::t!("provider.sqlite.plan.without_values");
+        plan.facts.generic_plan_reason = Some(reason.clone());
+        plan.props.insert("Generic Plan".into(), reason);
+    }
+}
+
+#[derive(EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct SqliteFileHealth {
+    pub wal_bytes: Option<f64>,
+    pub before: Option<culprit_model::measurement::CounterReading>,
+}
+
+impl SqliteFileHealth {
+    pub fn record_baseline(&mut self, earlier: Option<&Self>, reference: culprit_model::ScanReference) {
+        self.before =
+            earlier.and_then(|sample| sample.wal_bytes).map(|count| culprit_model::measurement::CounterReading {
+                at: reference.taken_at.clone(),
+                count,
+                reference: Some(reference),
+            });
     }
 }

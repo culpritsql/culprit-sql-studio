@@ -6,7 +6,7 @@ use culprit_collector_host::capture::CaptureAdmission;
 use culprit_core::telemetry::protocol::CaptureFileAdmission;
 use culprit_core::{
     Engine, EngineId, Result, Roster,
-    retained_synthesis::collected_evidence::native_operations::DeclaredOperationalCapture,
+    retained_synthesis::collected_evidence::native_operations::DeclaredCapture,
     telemetry::{CollectionDescription, TelemetryRecord},
 };
 
@@ -37,7 +37,7 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
 
     fn check_description(&self, source: &CollectionDescription) -> Result<()> {
         let owner = self.require(&source.target.engine())?;
-        if let Some(read) = DeclaredOperationalCapture::admit(source, owner)? {
+        if let Some(read) = DeclaredCapture::admit(source, owner)? {
             return read.check_description();
         }
         if source.observation.snapshot().is_some_and(|header| mssql::applies(owner, &header.dataset)) {
@@ -48,7 +48,7 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
 
     fn check_record(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
         let owner = self.require(&source.target.engine())?;
-        if let Some(read) = DeclaredOperationalCapture::admit(source, owner)? {
+        if let Some(read) = DeclaredCapture::admit(source, owner)? {
             return read.check_record(record);
         }
         if source.observation.snapshot().is_some_and(|header| mssql::applies(owner, &header.dataset)) {
@@ -101,6 +101,30 @@ mod tests {
     use culprit_core::evidence::test_support::SuspectPageHistoryCase;
     use culprit_core::evidence::test_support::clickhouse_failure;
     use culprit_core::evidence::test_support::suspect_page_history_evidence;
+
+    #[test]
+    fn a_reserved_file_source_is_checked_even_before_paging() {
+        use culprit_core::telemetry::{PagedSnapshotDescription, SnapshotDataset, SourceObservation, SourcePartition};
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE, engine_ids::POSTGRES]).unwrap();
+        let host = DeclaredCaptures::new(Arc::new(roster));
+        let mut file = culprit_core::DatabaseIdentity::file(engine_ids::SQLITE, "demo", "/demo.db".into());
+        file.incarnation = Some("file-id-v1-0123456789abcdef".into());
+        let mut description = CollectionDescription {
+            target: file.clone().into(),
+            partition: SourcePartition::Target,
+            source: "sqlite-file-metadata".into(),
+            observation: SourceObservation::paged(PagedSnapshotDescription {
+                dataset: SnapshotDataset::Settings,
+                observed_from: "2026-01-01T00:00:00Z".into(),
+                sources: vec!["sqlite-file-metadata".into()],
+            }),
+            continuity: culprit_core::telemetry::SourceContinuity::Unverified,
+        };
+        host.check_description(&description).unwrap();
+        file.engine = engine_ids::POSTGRES;
+        description.target = file.into();
+        assert!(host.check_description(&description).is_err());
+    }
 
     #[test]
     fn host_admission_checks_declared_rows_against_their_source() {
