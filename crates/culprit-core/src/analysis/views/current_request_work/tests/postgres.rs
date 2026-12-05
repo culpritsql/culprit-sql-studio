@@ -43,7 +43,7 @@ fn copy() -> CurrentRequestWorkSnapshot {
             tuples_skipped: None,
         }),
     };
-    input.observations = vec![obs.into_observation(input.source.clone()).unwrap()];
+    input.observations = vec![bind_postgres_copy(obs, input.source.clone()).unwrap()];
     input
 }
 

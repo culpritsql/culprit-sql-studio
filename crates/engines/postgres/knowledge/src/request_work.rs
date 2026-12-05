@@ -1,5 +1,7 @@
 //! Native request-work counters and presentation over a qualified point.
 
+pub mod copy;
+
 use culprit_check_kit::request_work::{RequestWorkDetails, counter_metrics};
 use culprit_model::{Metric, format, key, t};
 use serde::{Deserialize, Serialize};

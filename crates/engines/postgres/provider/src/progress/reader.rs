@@ -59,7 +59,7 @@ impl NativeProgress {
     ) -> Result<CapturedProgress> {
         let (source, unavailable, records) = match &self {
             Self::Maintenance(read) => (read.source, read.unavailable, u32::from(read.observation.is_some())),
-            Self::CurrentWork(read) => (copy::SOURCE, read.unavailable, u32::from(read.observation.is_some())),
+            Self::CurrentWork(read) => (copy::COPY_SOURCE, read.unavailable, u32::from(read.observation.is_some())),
         };
         let membership = if records != 0 {
             FocusedRequestMembership::Observed
@@ -100,7 +100,7 @@ impl NativeProgress {
                 let observations = read
                     .observation
                     .into_iter()
-                    .map(|point| bind_postgres_maintenance(point, source))
+                    .map(|point| bind_postgres_copy(point, source))
                     .collect::<Result<Vec<_>>>()?;
                 let snapshot = CurrentRequestWorkSnapshot {
                     profile: CurrentRequestWorkProfile::PostgresCopy,
@@ -194,7 +194,7 @@ async fn read_progress<R: QueryRead>(
         ));
     }
     let read = maintenance::read(reader, &before.database_oid, &current.facts.key, before.version).await?;
-    if matches!(mode, Mode::Live) && read.observation.is_none() && before.version >= copy::MINIMUM_VERSION {
+    if matches!(mode, Mode::Live) && read.observation.is_none() && before.version >= copy::COPY_MINIMUM_VERSION {
         let copy = copy::read(
             reader,
             &before.database_oid,

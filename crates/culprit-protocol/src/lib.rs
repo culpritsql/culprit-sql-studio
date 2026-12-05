@@ -23,6 +23,7 @@ mod page_prerequisite;
 mod published_resources;
 mod range_domain;
 mod request;
+pub mod request_work;
 mod session;
 mod stream;
 mod subject;

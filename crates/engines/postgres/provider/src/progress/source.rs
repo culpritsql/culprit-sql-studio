@@ -130,7 +130,7 @@ fn export(captured: reader::CapturedProgress) -> Result<FrozenObservation> {
             snapshot.context,
             snapshot.coverage,
             snapshot.result,
-            copy::SOURCE,
+            copy::COPY_SOURCE,
             SnapshotDataset::CurrentRequestWork,
             snapshot.observations,
         ),

@@ -46,13 +46,7 @@ impl CurrentRequestWorkProfile {
                     && mssql_request_statement_identity_is_valid(statement)
             }
             Self::PostgresCopy => {
-                scope == ActivityScopeBasis::SessionDatabase
-                    && super::postgres::postgres_actor_is_valid(actor)
-                    && crate::engines::postgres_activity_statement_identity(
-                        &actor.session.id,
-                        &actor.session.generation,
-                        &request.generation,
-                    ) == *statement
+                culprit_postgres_knowledge::request_work::copy::matches_identity(actor, scope, statement)
             }
         }
     }

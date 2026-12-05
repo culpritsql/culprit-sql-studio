@@ -64,7 +64,7 @@ pub(super) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
             tuples_skipped: None,
         }),
     };
-    input.observations = vec![point.into_observation(input.source.clone()).unwrap()];
+    input.observations = vec![bind_postgres_copy(point, input.source.clone()).unwrap()];
     input
 }
 
@@ -164,7 +164,7 @@ fn the_authenticated_profile_remains_required_even_when_the_native_body_is_missi
     };
     *profile = Some(CurrentRequestWorkProfile::MysqlStatementEvent);
     assert!(!wrong.partition_is_consistent());
-    assert!(!pg_row(&input).fits_source_scope(&wrong));
+    assert!(!postgres_copy_fits_source(pg_row(&input), &wrong));
     input.observations.clear();
     assert!(input.is_valid_read(false));
     input.profile = CurrentRequestWorkProfile::MysqlStatementEvent;

@@ -3,8 +3,8 @@ use super::{reader, selected};
 use crate::{native, read::QueryRead, rows::Row};
 use culprit_core::{ErrorCode, Result, dialect::GrammarProfile, telemetry::*};
 
-pub(super) const SOURCE: &str = "pg_stat_progress_copy";
-pub(super) const MINIMUM_VERSION: u32 = 140_000;
+use culprit_postgres_knowledge::request_work::copy::COPY_COLUMNS;
+pub(super) use culprit_postgres_knowledge::request_work::copy::{COPY_MINIMUM_VERSION, COPY_SOURCE};
 
 pub(super) struct Read {
     pub observation: Option<PostgresCopyWorkObservation>,
@@ -20,17 +20,10 @@ pub(super) async fn read<R: QueryRead>(
     sql: Option<&str>,
     grammar: &GrammarProfile,
 ) -> Result<Read> {
-    if version < MINIMUM_VERSION {
+    if version < COPY_MINIMUM_VERSION {
         return Ok(Read { observation: None, unavailable: Some(ErrorCode::Unsupported) });
     }
-    let query = selected::sql(
-        SOURCE,
-        "p.command,p.type,p.bytes_processed::text AS bytes_processed,p.bytes_total::text AS bytes_total,\
-         p.tuples_processed::text AS tuples_processed,p.tuples_excluded::text AS tuples_excluded,\
-         pg_catalog.to_jsonb(p)->>'tuples_skipped' AS tuples_skipped",
-        database_oid,
-        &actor.key,
-    )?;
+    let query = selected::sql(COPY_SOURCE, COPY_COLUMNS, database_oid, &actor.key)?;
     match reader.query(&query, 2).await {
         Ok(rows) if rows.len() > 1 => Err(native::invalid()),
         Ok(rows) => Ok(Read {
@@ -67,17 +60,7 @@ fn decode(
         statement: sql
             .map(|sql| DefinitionPayload::sql_with_grammar(sql, grammar))
             .unwrap_or_else(|| actor.statement.clone()),
-        progress: Box::new(PostgresCopyProgress {
-            database_oid: native::text(row, "database_oid")?,
-            relation_oid: native::text(row, "relation_oid")?,
-            command: PostgresCopyCommand::from_native(&native::text(row, "command")?).ok_or_else(native::invalid)?,
-            io_type: PostgresCopyIo::from_native(&native::text(row, "type")?).ok_or_else(native::invalid)?,
-            bytes_processed: row.unsigned_text("bytes_processed")?,
-            bytes_total: row.unsigned_text("bytes_total")?,
-            tuples_processed: row.unsigned_text("tuples_processed")?,
-            tuples_excluded: row.unsigned_text("tuples_excluded")?,
-            tuples_skipped: row.unsigned_text("tuples_skipped")?,
-        }),
+        progress: Box::new(PostgresCopyProgress::decode(row)?),
     };
     if !point.is_valid() {
         return Err(native::invalid());
