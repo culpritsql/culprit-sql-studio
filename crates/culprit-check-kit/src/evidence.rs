@@ -159,3 +159,15 @@ pub fn severity_for_workload_time<P, C, V, W, T>(
     };
     severity_for_share(share).min(by_amount)
 }
+
+pub fn complete_workload<P, C, V, W, T>(
+    workload: &culprit_model::workload::Workload<P, C, V, W, T>,
+    sources: &[culprit_model::SourceOutcome],
+) -> bool {
+    !source_outcome(sources, workload.evidence_source())
+        .is_some_and(|outcome| matches!(outcome.state, SourceState::Partial | SourceState::Unavailable))
+        && !workload
+            .population_catalog
+            .as_ref()
+            .is_some_and(|catalog| catalog.is_valid() && !catalog.has_complete_membership())
+}

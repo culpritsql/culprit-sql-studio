@@ -7,6 +7,7 @@ pub mod docdb;
 pub mod hints;
 pub mod maintenance_progress;
 pub mod retries;
+pub mod retry_check;
 
 use culprit_model::{Source, catalog_key};
 use culprit_protocol::{CollectionTarget, EngineTypes};

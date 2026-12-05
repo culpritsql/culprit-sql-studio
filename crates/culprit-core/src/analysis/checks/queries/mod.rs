@@ -42,7 +42,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Legacy(&crate::analysis::checks::sqlite::logged_errors::LoggedErrorsCheck),
         Kit(&repeated_request::RepeatedRequestCheck),
         Legacy(&HeavyQueryCheck),
-        Legacy(&crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck),
+        Kit(&crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck),
         Legacy(&ChattyQueryCheck),
         Legacy(&PlanWarningsCheck),
         Legacy(&PlanInsightsCheck),

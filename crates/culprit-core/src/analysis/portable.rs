@@ -160,22 +160,7 @@ fn analyze_with_native_signals(
         .map(|value| ScanEvidence::new(origin.clone(), value));
     let workers = pressure::worker_pressure::bind(source)?;
     let native = crate::native_spec(engine).bind_scan_checks(snapshot)?;
-    let retries = ScanEvidence::new(
-        origin.clone(),
-        workload
-            .iter()
-            .enumerate()
-            .filter_map(|(query_position, query)| {
-                let (member, counts) = crate::native_spec(engine).query_retries(query)?;
-                Some(yugabyte::internal_retries::RetryReading {
-                    query_position,
-                    identity: query.native_identity.clone()?,
-                    member: member.into(),
-                    counts: query_retry_counts(counts),
-                })
-            })
-            .collect(),
-    );
+    let retries = yugabyte::internal_retries::bind(source)?;
     let snapshot_evidence = ScanEvidence::new(origin, snapshot);
     let signals: &[&dyn Check] = &[
         &signals::planning_time::PlanningTimeDiagnosis { snapshot: &snapshot_evidence, memory: Some(&memory) },
@@ -184,7 +169,7 @@ fn analyze_with_native_signals(
         &signals::operational_errors::OperationalErrorsDiagnosis { counters: &counters },
         &pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() },
         &workers,
-        &yugabyte::internal_retries::InternalRetriesDiagnosis { evidence: &retries },
+        &retries,
     ];
     let checks = signals
         .iter()
