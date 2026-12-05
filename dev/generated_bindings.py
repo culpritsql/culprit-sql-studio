@@ -63,7 +63,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts
     LocalizedText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
     SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState
-    FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting OperationalCounter OperationalCounterKind ConnectionOutcomeRate CompilationMemory
+    FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting SequenceCapacity OperationalCounter OperationalCounterKind ConnectionOutcomeRate CompilationMemory
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
     DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
 """.split())

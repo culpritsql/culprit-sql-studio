@@ -272,21 +272,6 @@ fn bloated_words(b: &Bloated<'_>, qualified: impl Fn(&str, &str) -> String) -> W
     words
 }
 
-/// An expiring partition, worded. Its finding is table-bloat's, whichever check reports it.
-impl ExpiringPartitionFinding for ExpiringPartition {
-    fn into_finding(self) -> Finding {
-        let e = self;
-        let words = culprit_check_kit::partition_tail::expiring_partition_words(&e);
-        let case = TableBloat::Expiring(e);
-        let verdict = verdict(&case);
-        kit::assemble_finding("table-bloat", evidence(case), verdict, words)
-    }
-}
-
-pub(crate) trait ExpiringPartitionFinding {
-    fn into_finding(self) -> Finding;
-}
-
 fn is_time_series_column(snapshot: &Snapshot, schema: &str, table: &str, col_name: &str) -> bool {
     if col_name.is_empty() || !col_name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return false;

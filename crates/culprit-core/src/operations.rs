@@ -187,68 +187,7 @@ pub struct FreezeAge {
     pub freeze_max_age: Option<f64>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct SequenceCapacity {
-    pub name: String,
-    pub table: Option<String>,
-    /// Decimal strings preserve BIGINT precision right up to exhaustion.
-    pub current: String,
-    pub increment: String,
-    pub minimum: String,
-    pub maximum: String,
-    pub cycles: bool,
-    /// A sequence may report the end of a reserved cache rather than the last value returned to a caller.
-    pub allocated: bool,
-}
-
-/// Step counts from a native allocation point to its effective bound. They do not predict a failure time.
-pub enum LowSequenceHeadroom {
-    FewSteps(u16),
-    SmallFraction(u128),
-}
-
-impl LowSequenceHeadroom {
-    pub(crate) const FEW_STEPS_LIMIT: u16 = 10_000;
-}
-
-impl SequenceCapacity {
-    pub fn low_headroom(&self) -> Option<LowSequenceHeadroom> {
-        let (remaining, span) = self.remaining()?;
-        if span == 0 {
-            return None;
-        }
-        // A small absolute count is actionable only in the final tenth of the range.
-        if remaining <= u128::from(LowSequenceHeadroom::FEW_STEPS_LIMIT) && remaining <= span / 10 {
-            Some(LowSequenceHeadroom::FewSteps(remaining as u16))
-        } else if remaining <= span / 100 {
-            Some(LowSequenceHeadroom::SmallFraction(remaining))
-        } else {
-            None
-        }
-    }
-
-    pub fn remaining(&self) -> Option<(u128, u128)> {
-        let (now, step, min, max) = (
-            self.current.parse::<i128>().ok()?,
-            self.increment.parse::<i128>().ok()?,
-            self.minimum.parse::<i128>().ok()?,
-            self.maximum.parse::<i128>().ok()?,
-        );
-        if self.cycles || step == 0 || min > max {
-            return None;
-        }
-        let remaining = if step > 0 {
-            if now > max { 0 } else { max.abs_diff(now) }
-        } else if now < min {
-            0
-        } else {
-            now.abs_diff(min)
-        };
-        Some((remaining / step.unsigned_abs(), max.abs_diff(min) / step.unsigned_abs()))
-    }
-}
+pub use culprit_model::resources::{LowSequenceHeadroom, SequenceCapacity};
 
 #[cfg(test)]
 mod tests {

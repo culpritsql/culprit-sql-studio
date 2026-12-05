@@ -1866,17 +1866,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
         ..Default::default()
     });
     let qual = mysql.tables[0].qualified();
-    let out = {
-        let snapshot: &crate::SnapshotDraft = &mysql;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &sequence_capacity::SequenceCapacityCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let out = crate::analysis::checks::test_kit_run(&sequence_capacity::SequenceCapacityCheck, &mysql);
     let f = out
         .iter()
         .find(|f| f.id.as_str() == format!("table-bloat:expiring-partition:{qual}"))
@@ -1887,39 +1877,17 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     let mut mssql = mysql.clone();
     mssql.server.engine = crate::engine_ids::MSSQL;
     assert!(
-        !{
-            let snapshot: &crate::SnapshotDraft = &mssql;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &sequence_capacity::SequenceCapacityCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .iter()
-        .any(|finding| finding.id.starts_with("table-bloat:expiring-partition:"))
+        !crate::analysis::checks::test_kit_run(&sequence_capacity::SequenceCapacityCheck, &mssql)
+            .iter()
+            .any(|finding| finding.id.starts_with("table-bloat:expiring-partition:"))
     );
 
     // Adding an explicit MAXVALUE catch-all partition suppresses the warning on MySQL.
     mysql.tables[0].storage.as_mut().unwrap().options.push("partition_bound=VALUES LESS THAN (MAXVALUE):pmax".into());
     assert!(
-        !{
-            let snapshot: &crate::SnapshotDraft = &mysql;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &sequence_capacity::SequenceCapacityCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .iter()
-        .any(|f| f.id.as_str() == format!("table-bloat:expiring-partition:{qual}"))
+        !crate::analysis::checks::test_kit_run(&sequence_capacity::SequenceCapacityCheck, &mysql)
+            .iter()
+            .any(|f| f.id.as_str() == format!("table-bloat:expiring-partition:{qual}"))
     );
 }
 
@@ -2063,17 +2031,7 @@ fn sequence_capacity_flags_32bit_int_primary_keys_on_hundred_million_row_tables(
         generated: false,
         ordinal: 1,
     });
-    let out = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &sequence_capacity::SequenceCapacityCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let out = crate::analysis::checks::test_kit_run(&sequence_capacity::SequenceCapacityCheck, &s);
     let f = out
         .iter()
         .find(|f| f.id.as_str() == format!("sequence-capacity:int32-pk:{qual}.id"))

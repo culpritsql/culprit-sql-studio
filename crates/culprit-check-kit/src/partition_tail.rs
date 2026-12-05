@@ -4,7 +4,8 @@ use culprit_model::{Fix, Severity, format, t};
 
 /// A range-partitioned table whose last partition ends within a week, or ended within one, with no DEFAULT or MAXVALUE
 /// partition to catch what comes after.
-#[derive(Clone)]
+#[derive(Clone, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct ExpiringPartition {
     pub parent: String,
     pub parts: usize,
