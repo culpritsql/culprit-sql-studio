@@ -312,10 +312,12 @@ pub fn sample_in(s: &WaitSample, profile: &culprit_core::Profile) -> Value {
         "method": s.method,
         "categories": s.categories.iter().map(|c| {
             let key = culprit_core::waits::category_key(&c.category);
+            let duration = c.measured_wait_ms();
+            let share = duration.map(|ms| if s.total_ms > 0.0 { ms / s.total_ms } else { 0.0 });
             json!({
                 "category": culprit_core::waits::category_info_in(key, profile).0,
-                "share": format::percent(if s.total_ms > 0.0 { c.wait_ms / s.total_ms } else { 0.0 }),
-                "time": format::duration(c.wait_ms),
+                "share": share.map(format::percent),
+                "time": duration.map(format::duration),
                 "top_wait": c.wait_type,
             })
         }).collect::<Vec<_>>(),
@@ -330,6 +332,42 @@ pub fn sample_in(s: &WaitSample, profile: &culprit_core::Profile) -> Value {
 mod tests {
     use super::*;
     use culprit_core::{SignalScope, SignalUnit};
+
+    #[test]
+    fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
+        let engine = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_roster();
+        let profile = roster.require(&engine).unwrap().spec();
+        let sample = WaitSample {
+            engine,
+            taken_at: "2026-03-01T10:00:00Z".into(),
+            seconds: 1.0,
+            method: "fixture".into(),
+            total_ms: 20.0,
+            categories: [None, Some(0.0), Some(20.0)]
+                .into_iter()
+                .map(|wait_ms| culprit_core::WaitStat {
+                    mechanism: None,
+                    category: "IO".into(),
+                    wait_type: None,
+                    wait_ms,
+                    tasks: Some(1.0),
+                })
+                .collect(),
+            signals: vec![],
+            active_sessions: None,
+            notes: vec![],
+        };
+        let reply = sample_in(&sample, profile);
+        let categories = reply["categories"].as_array().unwrap();
+        assert_eq!(categories.len(), 3);
+        assert_eq!(categories[0].get("time"), Some(&Value::Null));
+        assert_eq!(categories[0].get("share"), Some(&Value::Null));
+        assert_eq!(categories[1]["time"], json!(format::duration(0.0)));
+        assert_eq!(categories[1]["share"], json!(format::percent(0.0)));
+        assert_eq!(categories[2]["time"], json!(format::duration(20.0)));
+        assert_eq!(categories[2]["share"], json!(format::percent(1.0)));
+    }
 
     #[test]
     fn admitted_waits_keep_the_saved_connection_and_source() {

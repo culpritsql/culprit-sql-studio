@@ -421,14 +421,15 @@ fn print_sample(name: &str, s: &WaitSample, profile: &culprit_core::Profile) {
         println!("{}", t!("cli.waits.nothing_waited"));
     }
     for c in &s.categories {
-        let share = if s.total_ms > 0.0 { c.wait_ms / s.total_ms } else { 0.0 };
+        let duration = c.measured_wait_ms();
+        let share = duration.map(|ms| if s.total_ms > 0.0 { ms / s.total_ms } else { 0.0 });
         let (label, _) = culprit_core::waits::category_info_in(culprit_core::waits::category_key(&c.category), profile);
         println!(
-            "{:>5}  {}  {:<22} {:>9}   {}",
-            format::percent(share),
-            bar(share),
+            "{:>5}  {:<20}  {:<22} {:>9}   {}",
+            share.map(format::percent).unwrap_or_else(|| t!("cli.unknown")),
+            share.map(bar).unwrap_or_default(),
             label,
-            format::duration(c.wait_ms),
+            duration.map(format::duration).unwrap_or_else(|| t!("cli.unknown")),
             c.wait_type.as_deref().unwrap_or("")
         );
     }
