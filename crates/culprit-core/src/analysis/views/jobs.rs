@@ -3,7 +3,7 @@ use crate::{
     JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, SourceOutcome, SourceState,
     facts::EngineFact, telemetry::*,
 };
-use culprit_model::{Error, Metric, Result, locate_error, t};
+use culprit_model::{Error, Metric, Result, coverage::source_outcome, locate_error, t};
 use std::collections::BTreeMap;
 pub(crate) mod executions;
 mod shared;
@@ -27,17 +27,20 @@ pub(crate) fn invalid() -> Error {
     Error::invalid(t!("view.jobs.invalid"))
 }
 
-pub(crate) fn primary_source(fact: &EngineFact) -> Option<&'static str> {
-    executions::descriptor(fact).map(|desc| desc.primary_source)
+pub(crate) struct SnapshotJobsRead<'a> {
+    pub(crate) source: &'static str,
+    read: &'a EngineFact,
+    namespace: crate::Comparison,
+    engine: crate::EngineAccess,
+    roster: &'a crate::Roster,
 }
 
-/// Ordinary scans may display independent native positives under unknown identity only with an explicit limit.
-/// A known namespace conflict cannot borrow the scan's database; archive explanation remains source-owned.
-pub fn explain_snapshot(
-    snapshot: &crate::SnapshotDraft,
+/// Classify coverage only after checking the original's shape, declaration and owner.
+pub(crate) fn snapshot_read<'a>(
+    snapshot: &'a crate::SnapshotDraft,
     engine: crate::EngineAccess,
-    roster: &crate::Roster,
-) -> Result<Option<JobsReport>> {
+    roster: &'a crate::Roster,
+) -> Result<Option<SnapshotJobsRead<'a>>> {
     engine.require_owner(&snapshot.server.engine)?;
     let Some(read) = snapshot.jobs_fact() else {
         return Ok(None);
@@ -49,21 +52,48 @@ pub fn explain_snapshot(
         return Err(locate_error!(invalid()));
     }
     let desc = executions::descriptor(read).ok_or_else(|| locate_error!(invalid()))?;
-    let namespace_unknown = match desc.context.target.snapshot_namespace_comparison(snapshot) {
-        crate::Comparison::Compatible => false,
-        crate::Comparison::Incompatible(crate::ComparisonReason::UnknownIdentity) => true,
-        _ => return Err(locate_error!(Error::invalid(t!("view.jobs.invalid")))),
-    };
+    let source = desc.primary_source;
+    let declaration =
+        crate::native_spec(engine.resolved()).jobs_declaration().ok_or(crate::EngineRefusal::InvalidSource)?;
+    if !declaration.owns(&engine.id(), source) {
+        return Err(crate::EngineRefusal::InvalidSource.into());
+    }
     validate(read)?;
     engine.require_owner(desc.context.target.engine())?;
-    let mut report = explain_validated(read, MAX_JOB_EXECUTION_ENTRIES, engine, roster)?;
-    if namespace_unknown {
-        for entry in &mut report.entries {
-            entry.row.occurred_at = None;
-        }
-        report.limitations.push(t!("view.observations.limit.namespace"));
+    admit_read(read, engine, roster)?;
+    if source_outcome(&snapshot.sources, source).is_some_and(|outcome| outcome.state == SourceState::Unavailable) {
+        return Ok(None);
     }
-    Ok(Some(report))
+    let namespace = desc.context.target.snapshot_namespace_comparison(snapshot);
+    Ok(Some(SnapshotJobsRead { source, read, namespace, engine, roster }))
+}
+
+impl SnapshotJobsRead<'_> {
+    pub(crate) fn explain(self) -> Result<JobsReport> {
+        let namespace_unknown = match self.namespace {
+            crate::Comparison::Compatible => false,
+            crate::Comparison::Incompatible(crate::ComparisonReason::UnknownIdentity) => true,
+            _ => return Err(locate_error!(invalid())),
+        };
+        let mut report = explain_admitted(self.read, MAX_JOB_EXECUTION_ENTRIES, self.engine, self.roster)?;
+        if namespace_unknown {
+            for entry in &mut report.entries {
+                entry.row.occurred_at = None;
+            }
+            report.limitations.push(t!("view.observations.limit.namespace"));
+        }
+        Ok(report)
+    }
+}
+
+/// Ordinary scans may display independent native positives under unknown identity only with an explicit limit.
+/// A known namespace conflict cannot borrow the scan's database; archive explanation remains source-owned.
+pub fn explain_snapshot(
+    snapshot: &crate::SnapshotDraft,
+    engine: crate::EngineAccess,
+    roster: &crate::Roster,
+) -> Result<Option<JobsReport>> {
+    snapshot_read(snapshot, engine, roster)?.map(SnapshotJobsRead::explain).transpose()
 }
 
 pub fn explain(fact: &EngineFact, engine: crate::EngineAccess, roster: &crate::Roster) -> Result<JobsReport> {
@@ -76,7 +106,9 @@ pub fn explain_bounded(
     roster: &crate::Roster,
 ) -> Result<JobsReport> {
     validate(fact)?;
-    explain_validated(fact, max_entries, engine, roster)
+    engine.require_owner(fact.engine())?;
+    admit_read(fact, engine, roster)?;
+    explain_admitted(fact, max_entries, engine, roster)
 }
 
 fn validate(fact: &EngineFact) -> Result<()> {
@@ -86,18 +118,21 @@ fn validate(fact: &EngineFact) -> Result<()> {
     Ok(())
 }
 
-fn explain_validated(
-    fact: &EngineFact,
-    max_entries: usize,
-    engine: crate::EngineAccess,
-    roster: &crate::Roster,
-) -> Result<JobsReport> {
-    engine.require_owner(fact.engine())?;
+fn admit_read(fact: &EngineFact, engine: crate::EngineAccess, roster: &crate::Roster) -> Result<()> {
     let admitted = roster.require(&engine.id())?;
     if !std::ptr::eq(admitted.spec(), engine.profile()) {
         return Err(locate_error!(invalid()));
     }
     roster.admit_value(fact)?;
+    Ok(())
+}
+
+fn explain_admitted(
+    fact: &EngineFact,
+    max_entries: usize,
+    engine: crate::EngineAccess,
+    roster: &crate::Roster,
+) -> Result<JobsReport> {
     let executions = executions::project(fact, max_entries)?;
     let (schedule, read_complete) = fact.native_schedule().ok_or_else(|| locate_error!(invalid()))?;
     let mut report = schedule.explain(read_complete, max_entries, executions, engine, roster)?;
