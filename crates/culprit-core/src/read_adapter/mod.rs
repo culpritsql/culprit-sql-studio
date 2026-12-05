@@ -5,7 +5,6 @@ use crate::{Error, ErrorCode, ErrorDetail, t, telemetry::CollectionStop};
 mod frozen;
 mod profile;
 mod progress;
-mod scope;
 mod snapshot;
 
 pub use frozen::{FrozenObservation, FrozenSource, ObservationReader};

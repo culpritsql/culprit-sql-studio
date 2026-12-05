@@ -24,7 +24,7 @@ fn description(source: &CollectionDescription) -> Result<CollectionDescriptionFi
     let scope = ReadScope::bind_operational(&target, &source.source, focus)?;
     let description = CollectionDescriptionFields {
         target,
-        partition: source.partition.clone().into(),
+        partition: source.partition.clone(),
         source: SourceId::parse(&source.source)?,
         observation: ObservationFrame::Snapshot {
             observed_from: UtcInstant::parse(&snapshot.observed_from)?,

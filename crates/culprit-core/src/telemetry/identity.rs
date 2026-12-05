@@ -1,7 +1,6 @@
 //! Export identity excludes delivery attempts, redaction, endpoint aliases and observation timestamps.
 use super::{
-    CaptureIdentity, CollectionDescription, DatabaseIdentity, SourceObservation, SourcePartition, TelemetryRecord,
-    canonical_time, digest,
+    CaptureIdentity, CollectionDescription, SourceObservation, SourcePartition, TelemetryRecord, canonical_time, digest,
 };
 use crate::Result;
 use serde::Serialize;
@@ -369,10 +368,10 @@ pub fn postgres_activity_epoch(database_oid: &str, started_at: &str, version: u3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry::DatabaseIdentityExt;
     use crate::telemetry::ObservationBounds;
     use crate::telemetry::definitions::NativePlanIdentityExt;
     use crate::telemetry::definitions::NativeQueryIdentityExt;
+    use crate::telemetry::{DatabaseIdentity, DatabaseIdentityExt};
 
     #[test]
     fn positive_duration_uses_strict_instants_without_rejecting_point_observations() {
