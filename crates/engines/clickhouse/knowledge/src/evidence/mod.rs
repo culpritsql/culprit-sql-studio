@@ -204,11 +204,8 @@ pub struct ClickHouseAsyncInsert {
 pub const CLICKHOUSE_PART_CONTEXT_US: i64 = 5 * 60 * 1_000_000;
 pub const CLICKHOUSE_NODE_SOURCE: &str = "clickhouse-node-health-v1";
 pub const CLICKHOUSE_OPERATIONAL_SOURCE: &str = "clickhouse-system-tables-v3";
-pub fn clickhouse_groups_query_families(source: &str) -> bool {
-    matches!(source, CLICKHOUSE_OPERATIONAL_SOURCE | CLICKHOUSE_NODE_SOURCE)
-}
 pub fn is_clickhouse_operational_source(source: &str) -> bool {
-    clickhouse_groups_query_families(source)
+    matches!(source, CLICKHOUSE_OPERATIONAL_SOURCE | CLICKHOUSE_NODE_SOURCE)
 }
 // The same declaration binds a native row to its source on the collector and in Studio coverage.
 macro_rules! observation_sources {

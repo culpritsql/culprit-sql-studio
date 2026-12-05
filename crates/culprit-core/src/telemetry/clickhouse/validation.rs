@@ -65,27 +65,32 @@ pub(crate) fn check_header(source: &CollectionDescription) -> Result<()> {
 }
 
 pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-    let TelemetryRecord::Operational(observation) = record else { return Err(invalid()) };
-    let point = record.clickhouse_observation().ok_or_else(invalid)?;
-    if !point.fits_source(source)
-        || point.source_name() != observation.source
-        || identity_key(&point.identity())? != observation.key
-    {
+    checked_observation(source, record.operational().ok_or_else(invalid)?).map(|_| ())
+}
+
+fn observation(row: &crate::Observation) -> Result<&ClickHouseObservation> {
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
+        crate::facts::ClickhouseFact::Observation(point),
+    )) = &row.body
+    else {
         return Err(invalid());
-    }
-    Ok(())
+    };
+    Ok(point)
 }
 
-/// Validate the native row before accepting an existing Core observation's saved route.
-pub trait ClickHouseSourceFit {
-    fn fits_source(&self, source: &CollectionDescription) -> bool;
+pub(crate) fn checked_observation<'a>(
+    source: &CollectionDescription,
+    row: &'a crate::Observation,
+) -> Result<&'a ClickHouseObservation> {
+    let description = description(source)?;
+    reads::check_operational_header(&description)?;
+    let point = observation(row)?;
+    reads::operational_row_matches(&description, point, &row.source, &row.key).then_some(point).ok_or_else(invalid)
 }
 
-impl ClickHouseSourceFit for ClickHouseObservation {
-    fn fits_source(&self, source: &CollectionDescription) -> bool {
-        description(source)
-            .is_ok_and(|description| reads::check_operational_header(&description).is_ok() && self.fits(&description))
-    }
+pub(crate) fn point_fits(point: &ClickHouseObservation, source: &CollectionDescription) -> bool {
+    description(source)
+        .is_ok_and(|description| reads::check_operational_header(&description).is_ok() && point.fits(&description))
 }
 
 pub(crate) fn check_capture(
@@ -93,24 +98,32 @@ pub(crate) fn check_capture(
     records: &[TelemetryRecord],
     roster: &crate::Roster,
 ) -> Result<()> {
+    let rows = records.iter().map(|record| record.operational().ok_or_else(invalid)).collect::<Result<Vec<_>>>()?;
+    checked_rows(source, rows, true, roster).map(|_| ())
+}
+
+pub(crate) fn checked_rows<'a>(
+    source: &CollectionDescription,
+    observations: impl IntoIterator<Item = &'a crate::Observation>,
+    read_complete: bool,
+    roster: &crate::Roster,
+) -> Result<Vec<ClickHouseObservation>> {
     let description = description(source)?;
     let ObservationFrame::Snapshot { observed_until, .. } = &description.observation else {
         return Err(invalid());
     };
-    let mut rows = Vec::with_capacity(records.len());
-    for record in records {
-        let TelemetryRecord::Operational(observation) = record else { return Err(invalid()) };
-        let row = record.clickhouse_observation().ok_or_else(invalid)?;
+    let mut rows = Vec::new();
+    for row in observations {
         rows.push(Sample {
-            source: SourceId::parse(observation.source.as_str())?,
-            key: observation.key.clone(),
+            source: row.source.clone(),
+            key: row.key.clone(),
             // The original union binds health samples to the completed acquisition frame.
             // Their native clocks remain in the row.
             observed_at: observed_until.clone(),
-            row: row.clone(),
+            row: observation(row)?.clone(),
         });
     }
-    let read = CapturedRead::<Operational> { description, rows, read_complete: true };
+    let read = CapturedRead::<Operational> { description, rows, read_complete };
     reads::check_operational(&read, &read.description.target, &read.description.partition, roster)?;
-    Ok(())
+    Ok(read.rows.into_iter().map(|sample| sample.row).collect())
 }

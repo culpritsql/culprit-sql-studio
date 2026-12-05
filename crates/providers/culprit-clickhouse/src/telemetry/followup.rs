@@ -25,7 +25,7 @@ impl Reader {
                 reads::RecordedExecution::READ.statements[0],
                 vec![
                     reads::profile_events(),
-                    self.client.endpoint_labels(),
+                    ("endpoint_labels", self.client.endpoint_labels().into()),
                     ("node", request.node.clone()),
                     ("query_id", request.query_id.clone()),
                     ("started", parameter(timestamp(request.started_us)?)),

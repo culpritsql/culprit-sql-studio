@@ -4,7 +4,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{IDENTITY_READS, Read, Use, invalid_response, source_id};
+use super::{IDENTITY_READS, Read, Use, WorkerPoolRead, invalid_response, source_id};
 use crate::evidence::{
     CLICKHOUSE_PRESSURE_WINDOW_MINUTES, CLICKHOUSE_REGRESSION_DELTA_MS, CLICKHOUSE_REGRESSION_FACTOR,
     CLICKHOUSE_REGRESSION_MIN_RUNS, CLICKHOUSE_SLOW_VIEW_MS, CLICKHOUSE_WORKER_POOL_MINUTES, ClickHousePressureEvent,
@@ -127,18 +127,18 @@ impl Read {
     }
 }
 
-pub enum WorkerPoolAdmission {
-    Ready { until_minute: i64, parameters: Parameters },
+pub enum WorkerPoolAdmission<'a> {
+    Ready(WorkerPoolRead<'a>),
     Skipped(CollectionStop),
 }
 
 /// The shared worker-pool window must fit inside the current server lifetime. Budget refusals
 /// precede reading the native clock, as on the original collector route.
-pub fn worker_pool_admission(
-    owner: &Identity,
+pub fn worker_pool_admission<'a>(
+    owner: &'a Identity,
     budget: &CollectionBudget,
     captured_rows: usize,
-) -> Result<WorkerPoolAdmission> {
+) -> Result<WorkerPoolAdmission<'a>> {
     if budget.max_queries < IDENTITY_READS + 2 {
         return Ok(WorkerPoolAdmission::Skipped(CollectionStop::QueryLimit));
     }
@@ -151,7 +151,8 @@ pub fn worker_pool_admission(
     if since < clock.timestamp() - i64::from(owner.uptime_s) + 1 {
         return Ok(WorkerPoolAdmission::Skipped(CollectionStop::SourceNotReady));
     }
-    Ok(WorkerPoolAdmission::Ready {
+    Ok(WorkerPoolAdmission::Ready(WorkerPoolRead {
+        node: &owner.node,
         until_minute,
         parameters: vec![
             ("node", owner.node.clone()),
@@ -159,5 +160,5 @@ pub fn worker_pool_admission(
             ("until", parameter(clock)),
             ("minutes", CLICKHOUSE_WORKER_POOL_MINUTES.to_string()),
         ],
-    })
+    }))
 }

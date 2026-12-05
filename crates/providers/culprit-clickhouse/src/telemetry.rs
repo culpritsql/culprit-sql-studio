@@ -2,7 +2,7 @@
 mod activity;
 mod followup;
 mod node;
-use crate::{ClickHouseProvider, client::Client, health, identity};
+use crate::{ClickHouseProvider, client::Client, identity};
 use culprit_clickhouse_knowledge::reads::{
     self, Availability, DeclaredRead, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies, Read, RecipeKind,
     Window, instant, scan_health_reads,
@@ -181,7 +181,7 @@ impl Reader {
             let remaining = row_limit.saturating_sub(out.records.len() as u32);
             let limit = read.row_limit.min(remaining / (available_reads + 1 - index) as u32);
             self.queries += 1;
-            match health::capture(read, &self.client, owner, window, limit).await {
+            match read.capture_health(&self.client, owner, window, limit).await {
                 Ok(capture) => out.add(read, capture.rows, capture.complete)?,
                 Err(error) => out.unavailable(&self.client, read, error)?,
             }
@@ -189,7 +189,7 @@ impl Reader {
         let families = QueryFamilies::READ;
         let remaining = families.row_limit.min(row_limit.saturating_sub(out.records.len() as u32));
         self.queries += 1;
-        match crate::workload::archive(&self.client, owner, window, remaining).await {
+        match QueryFamilies::capture(&self.client, owner, window, remaining, self.client.endpoint_labels()).await {
             Ok(capture) => out.add(&families, capture.rows, capture.complete)?,
             Err(error) => out.unavailable(&self.client, &families, error)?,
         }

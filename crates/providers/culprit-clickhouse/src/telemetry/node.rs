@@ -18,14 +18,8 @@ impl Reader {
         let limit = budget.max_snapshot_rows.min(reads::NodeMinutes::READ.row_limit);
         let mut captured = Captured::default();
         let read = reads::NodeMinutes::READ;
-        match health::capture(&read, &self.client, before, &window, limit).await {
-            Ok(capture) => {
-                let mut rows = ClickHouseNodePressure::latest(&capture.rows, started.timestamp(), before.uptime_s);
-                rows.extend(capture.rows);
-                let complete = capture.complete && rows.len() <= limit as usize;
-                rows.truncate(limit as usize);
-                captured.add(&read, rows, complete)?;
-            }
+        match reads::NodeMinutes::capture_node(&self.client, before, &window, limit).await {
+            Ok(capture) => captured.add(&read, capture.rows, capture.complete)?,
             Err(error) => captured.unavailable(&self.client, &read, error)?,
         }
         self.read_worker_pool(&mut captured, before, budget).await?;
@@ -68,22 +62,16 @@ impl Reader {
         budget: &CollectionBudget,
     ) -> Result<()> {
         let read = reads::WorkerPool::READ;
-        let (until_minute, parameters) =
-            match reads::worker_pool_admission(owner, &declared_budget(budget), captured.records.len())? {
-                reads::WorkerPoolAdmission::Ready { until_minute, parameters } => (until_minute, parameters),
-                reads::WorkerPoolAdmission::Skipped(stop) => {
-                    captured.skipped(&read, stop);
-                    return Ok(());
-                }
-            };
-        self.queries += 1;
-        match self.client.rows(read.statements[0], parameters).await {
-            Ok(minutes) if minutes.is_empty() => captured.add(&read, vec![], false),
-            Ok(minutes) => {
-                let point = ClickHouseWorkerPoolWindow { node: owner.node.clone(), until_minute, minutes };
-                let complete = point.complete();
-                captured.add(&read, vec![ClickHouseObservation::WorkerPoolWindow(point)], complete)
+        let body = match reads::worker_pool_admission(owner, &declared_budget(budget), captured.records.len())? {
+            reads::WorkerPoolAdmission::Ready(body) => body,
+            reads::WorkerPoolAdmission::Skipped(stop) => {
+                captured.skipped(&read, stop);
+                return Ok(());
             }
+        };
+        self.queries += 1;
+        match body.capture(&self.client).await {
+            Ok(capture) => captured.add(&read, capture.rows, capture.complete),
             Err(error) => captured.unavailable(&self.client, &read, error),
         }
     }

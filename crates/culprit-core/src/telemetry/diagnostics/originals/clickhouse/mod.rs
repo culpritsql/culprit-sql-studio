@@ -9,18 +9,10 @@ pub(super) fn condition_from_record(
     let (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) = (source_kind, record) else {
         return None;
     };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
-        crate::facts::ClickhouseFact::Observation(point),
-    )) = &row.body
-    else {
-        return None;
-    };
-    if !point.fits_source(source) || row.source != point.source_name() || row.key != point.identity().key().ok()? {
-        return None;
-    }
+    let point = crate::telemetry::checked_observation(source, row).ok()?;
     Some(DiagnosticOriginalCondition::ClickHouse {
         incident: point.incident()?,
-        subject: if clickhouse_groups_query_families(&source.source) { Some(point.incident_subject()?) } else { None },
+        subject: Some(point.incident_subject()?),
     })
 }
 
@@ -49,18 +41,7 @@ pub(super) fn operational_point_is_consistent(
 
 pub(super) fn is_operational_snapshot(source: &CollectionDescription, dataset: SnapshotDataset) -> bool {
     dataset == SnapshotDataset::Operational
-        && (matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
-            || (matches!(source.source.as_str(), "clickhouse-system-tables-v1" | "clickhouse-system-tables-v2")
-                && matches!(
-                    source.observation,
-                    SourceObservation::Snapshot {
-                        header: None,
-                        scope: Some(crate::facts::EngineFact::Clickhouse(
-                            crate::facts::ClickhouseFact::ClickHouseInvestigationScope { .. }
-                        )),
-                        ..
-                    }
-                )))
+        && matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
         && source.target.engine() == crate::engine_ids::CLICKHOUSE
         && is_clickhouse_operational_source(&source.source)
 }

@@ -6,6 +6,9 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 
 #[tokio::test]
 async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row() {
+    use culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in;
+    use culprit_evidence::original_projection::OriginalProjection;
+
     let (mut source, mut records) = clickhouse_failure_with_family();
     let mut repeated = records[0].clone();
     let TelemetryRecord::Operational(observation) = &mut repeated else { panic!() };
@@ -25,6 +28,19 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     };
     header.records += 1;
     header.sources[0].records += 1;
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::CLICKHOUSE]).unwrap();
+    let mut scan: culprit_core::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/clickhouse-demo.json")).unwrap();
+    scan.identity = source.target.database().cloned();
+    scan.server.database = scan.identity.as_ref().unwrap().database.clone();
+    culprit_core::facts::clickhouse::set_observations(
+        &mut scan,
+        records.iter().filter_map(TelemetryRecord::clickhouse_observation).cloned().collect(),
+    );
+    let scan_report = culprit_core::analysis::Pipeline::builtin()
+        .run_admitted(scan, &roster, roster.require(&culprit_core::engine_ids::CLICKHOUSE).unwrap())
+        .unwrap();
+
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     verify_incident_journal(&capture);
@@ -39,11 +55,30 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert!(retained.finding.summary.contains("TOO_MANY_PARTS"));
     assert!(retained.finding.summary.contains("failed-insert"));
     assert!(retained.finding.fix.is_some());
+    let live = scan_report.findings.iter().find(|row| row.id == retained.finding.id).unwrap();
+    assert_eq!(live.summary, retained.finding.summary);
     let query = retained.query.as_ref().expect("associated family from the same capture");
     assert_eq!(query.identity.query_id, "941122");
     assert!(
         matches!(&query.sql, DefinitionPayload::Available{text,..} if text.contains("sales.orders") && !text.contains("9264"))
     );
+
+    let original = capture.verified_original().unwrap();
+    let position = original
+        .records()
+        .iter()
+        .position(|row| {
+            matches!(row.row().record.clickhouse_observation(), Some(ClickHouseObservation::Failure(row))
+            if row.query_id == "failed-insert")
+        })
+        .unwrap();
+    let explanation = original_observation_in(&original, position, &roster).unwrap();
+    assert!(explanation.mechanism.unwrap().contains("TOO_MANY_PARTS"));
+    let [context] = explanation.context_evidence.as_slice() else { panic!("one family from the same capture") };
+    assert_eq!(context.reference.as_ref(), Some(&query.reference));
+    assert_eq!(context.capture, original.reference(position).unwrap().capture_ref());
+    let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
+    assert!(original_observation_in(&original, position, &excluded).is_err());
 }
 
 #[tokio::test]

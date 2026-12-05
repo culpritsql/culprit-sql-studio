@@ -15,14 +15,13 @@ pub use culprit_clickhouse_knowledge::evidence::{
     ClickHousePressureEvent, ClickHousePressureMetric, ClickHouseQueryFamily, ClickHouseQueryResources,
     ClickHouseQuerySample, ClickHouseReplica, ClickHouseReplicationTask, ClickHouseRequestIdentity,
     ClickHouseViewEvent, ClickHouseWorkerExecution, ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow,
-    MIN_PRESSURE_EXECUTION_MS, OBSERVATION_SOURCES, clickhouse_groups_query_families, clickhouse_profile_events,
-    identity_key, is_clickhouse_operational_source, valid_clickhouse_endpoint,
+    MIN_PRESSURE_EXECUTION_MS, OBSERVATION_SOURCES, clickhouse_profile_events, identity_key,
+    is_clickhouse_operational_source, valid_clickhouse_endpoint,
 };
 
 mod validation;
 
-pub use validation::ClickHouseSourceFit;
-pub(crate) use validation::{check_capture, protocol_partition};
+pub(crate) use validation::{check_capture, checked_observation, checked_rows, point_fits, protocol_partition};
 pub(crate) use validation::{check_header as clickhouse_capture_header, check_record as clickhouse_capture_record};
 
 #[cfg(test)]

@@ -30,23 +30,16 @@ pub(super) fn findings(
     let mut evaluations = evaluation::Evaluations::new();
     evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine.owner())?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
-    let recorded = meaning
-        .is_none()
-        .then(|| crate::retained_synthesis::collected_evidence::native_operations::for_source(primary.source()))
-        .flatten();
-    let native = meaning.or(recorded.as_ref().map(|projection| {
-        projection as &dyn crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection
-    }));
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {
-        let inputs = references(primary, finding, native)?;
+        let inputs = references(primary, finding, meaning)?;
         let derived = DerivedFinding {
             analysis_id: description.analysis_id.clone(),
             database: database.clone(),
             display: description.display.clone(),
             finding: finding.clone(),
             inputs,
-            query: native.map(|projection| projection.representative(primary, finding)).transpose()?.flatten(),
+            query: meaning.map(|projection| projection.representative(primary, finding)).transpose()?.flatten(),
             cause: None,
             guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
         };

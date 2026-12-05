@@ -20,6 +20,7 @@ pub(in crate::warehouse_projection::replay) fn project(
     check_cancelled: &dyn Fn() -> Result<()>,
 ) -> Result<Option<WindowTelemetry>> {
     let mut telemetry = WindowTelemetry::default();
+    let meaning = crate::retained_synthesis::collected_evidence::native_operations::NativeMeaning::default();
     let mut seen_deadlocks = BTreeSet::new();
 
     type WaitPoint<'a> = (
@@ -48,8 +49,8 @@ pub(in crate::warehouse_projection::replay) fn project(
         let owner = roster.require(&source.target.engine())?;
         let native_clock = projection.native_clock(source);
 
-        if let Some(projection) = crate::retained_synthesis::collected_evidence::native_operations::for_source(source) {
-            projection.append_window(capture, super::reference(capture)?, &mut telemetry)?;
+        if let Some(projection) = meaning.for_original(source)? {
+            projection.append_window(capture, super::reference(capture)?, &mut telemetry, roster)?;
         }
         if capture.is_read_complete()
             && let Some(snap) = source.observation.snapshot()

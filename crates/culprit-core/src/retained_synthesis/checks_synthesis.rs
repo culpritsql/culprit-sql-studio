@@ -203,7 +203,7 @@ impl ChecksSynthesizer {
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
         let meaning = self.native_meaning.for_original(primary.source())?;
-        if operational::supports(primary) || meaning.is_some() {
+        if operational::supports(primary) || (meaning.is_some() && primary.source().target.database().is_some()) {
             let projected =
                 operational::findings(primary, &description, builder, &catalogs, engine, &mut budget, meaning)?;
             output.findings = projected.findings;

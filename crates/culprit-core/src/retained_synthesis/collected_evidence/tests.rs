@@ -1443,7 +1443,7 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
 
     struct Projection(Arc<AtomicUsize>);
     impl OperationalProjection for Projection {
-        fn populate(&self, _: &CapturedOperationalRead, _: &mut Snapshot) -> Result<()> {
+        fn populate(&self, _: &CapturedOperationalRead, _: &mut Snapshot, _: &crate::Roster) -> Result<()> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -1462,6 +1462,7 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
             _: &EvidenceCapture,
             _: DiagnosticCaptureRef,
             _: &mut crate::WindowTelemetry,
+            _: &crate::Roster,
         ) -> Result<()> {
             Ok(())
         }

@@ -27,14 +27,7 @@ impl ChecksSynthesizer {
         rules_version: impl Into<String>,
         roster: Arc<Roster>,
     ) -> Result<Self> {
-        let mut meaning =
-            culprit_core::retained_synthesis::collected_evidence::native_operations::NativeMeaning::default();
-        culprit_core::retained_synthesis::collected_evidence::native_operations::register_declared(
-            &mut meaning,
-            roster.clone(),
-        )?;
         let inner = culprit_core::retained_synthesis::ChecksSynthesizer::new(pipeline.clone(), rules_version)?
-            .with_native_meaning(meaning)
             .with_report_builder(pipeline);
         Ok(Self { inner, roster })
     }

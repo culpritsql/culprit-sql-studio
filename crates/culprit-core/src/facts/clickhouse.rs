@@ -393,7 +393,7 @@ impl ClickhouseFact {
 
     pub(crate) fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::Observation(point) => point.fits_source(source),
+            Self::Observation(point) => crate::telemetry::point_fits(point, source),
             Self::CurrentRequestWork(_) | Self::ClickHouseInvestigationScope { .. } => false,
         }
     }
