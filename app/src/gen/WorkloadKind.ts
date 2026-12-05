@@ -3,4 +3,4 @@
 /**
  * The kind of evidence that a workload records.
  */
-export type WorkloadKind = "click-house-query-log" | "query-store" | "plan-cache" | "statement-stats" | "performance-schema" | "slow-log" | "query-log";
+export type WorkloadKind = "terminal-query-log" | "query-store" | "plan-cache" | "statement-stats" | "performance-schema" | "slow-log" | "query-log";

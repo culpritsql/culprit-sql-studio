@@ -4,6 +4,6 @@ import type { ClickHouseInvestigation } from "./ClickHouseInvestigation";
 import type { ClickHouseObservation } from "./ClickHouseObservation";
 
 /**
- * Closed catalog of ClickHouse facts across live scans, captures, and warehouse storage.
+ * The ClickHouse payload carried by the host's tagged evidence envelope.
  */
 export type ClickhouseFact = { "kind": "observation", "data": ClickHouseObservation } | { "kind": "current-request-work", "data": ClickHouseCurrentRequestWorkObservation } | { "kind": "click-house-investigation-scope", "data": { focus: ClickHouseInvestigation, } };
