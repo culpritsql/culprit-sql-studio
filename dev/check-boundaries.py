@@ -2779,6 +2779,7 @@ def verify_family_read_ownership(root, rust):
         r"name\s*=\s*ANY\(\$1::text\[\]\)|"
         r"SELECT\s+a\.pid::text\s+AS\s+pid,\s*CASE\s+WHEN\s+pg_catalog\.octet_length\(a\.query\)|"
         r"CASE\s+WHEN\s+pg_catalog\.octet_length\(s\.query\)|"
+        r"to_jsonb\(a\)::text\s+AS\s+sample\s+FROM|"
         r"row_number\(\)\s+OVER\s*\(ORDER BY total_ms DESC\)|"
         r"CASE\s+WHEN\s+count\(\*\)=1\s+THEN\s+min\(userid\)", re.IGNORECASE,
     )

@@ -1,7 +1,6 @@
 use super::*;
 use culprit_core::engine_ids;
 use culprit_pgwire::rows::Row;
-use serde_json::json;
 use std::collections::VecDeque;
 
 const NODE: &str = "3d2d9e10555b4ae2a683a8402505e416";
@@ -60,9 +59,18 @@ fn point(backend: &str, request: &str, application: &str) -> Row {
         ("application_name", Some(application)),
     ])
 }
-fn raw(node: &str, pid: u32, backend: &str) -> Value {
-    json!({"server_uuid":node,"pid":pid,"datid":42,"datname":"shop","backend_type":"client backend",
-        "backend_start":backend,"query_start":REQUEST,"state":"active","application_name":"app"})
+fn native_actor(backend: Option<&str>, backend_type: &str, database_oid: u32) -> Option<ActivityRow> {
+    let row = row(&[
+        ("pid", Some("42")),
+        ("database_oid", Some("42")),
+        ("database", Some("shop")),
+        ("backend_type", Some(backend_type)),
+        ("backend_start", backend),
+        ("query_start", Some(REQUEST)),
+        ("state", Some("active")),
+        ("application_name", Some("app")),
+    ]);
+    ActivityRow::decode(&row, &database_oid.to_string()).unwrap()
 }
 async fn original_target() -> SessionActionTarget {
     let mut replies = context(NODE, "2020-01-01T05:00:00Z");
@@ -71,9 +79,9 @@ async fn original_target() -> SessionActionTarget {
     let before = native::metadata::read(&mut reader, "fixture.invalid", 5433).await.unwrap();
     let after = native::metadata::read(&mut reader, "fixture.invalid", 5433).await.unwrap();
     let context = before.completed_action_context(&after).unwrap();
-    let row = raw(NODE, 42, BACKEND);
-    let observed = original(&row, &before.probe, NODE).unwrap();
-    target(&row, &observed, Some(&context), NODE).unwrap()
+    let actor = native_actor(Some(BACKEND), "client backend", before.probe.oid).unwrap();
+    let observed = original(actor, NODE).unwrap();
+    target(&observed, Some(&context), NODE).unwrap()
 }
 fn attempt(point: Row, after_node: &str, after_start: &str, signalled: bool) -> Reader {
     let mut replies = context(NODE, "2020-01-01T05:00:00Z");
@@ -147,16 +155,14 @@ async fn remote_and_pooled_rows_keep_native_identity_without_receiving_the_local
     let target = original_target().await;
     let mut reader = Reader { replies: context(NODE, "2020-01-01T05:00:00Z").into(), ..Default::default() };
     let metadata = native::metadata::read(&mut reader, "fixture.invalid", 5433).await.unwrap();
-    let remote = raw(OTHER_NODE, 42, BACKEND);
-    let observed = original(&remote, &metadata.probe, OTHER_NODE).unwrap();
+    let actor = native_actor(Some(BACKEND), "client backend", metadata.probe.oid).unwrap();
+    let observed = original(actor, OTHER_NODE).unwrap();
     assert_ne!(observed.key.session, target.activity.session);
-    assert!(super::target(&remote, &observed, Some(&target.context), OTHER_NODE).is_none());
-    let mut pooled = raw(NODE, 42, BACKEND);
-    pooled["backend_type"] = "yb-conn-mgr worker connection".into();
-    let observed = original(&pooled, &metadata.probe, NODE).unwrap();
-    assert!(super::target(&pooled, &observed, Some(&target.context), NODE).is_none());
-    pooled["backend_start"] = Value::Null;
-    assert!(original(&pooled, &metadata.probe, NODE).is_none());
+    assert!(super::target(&observed, Some(&target.context), OTHER_NODE).is_none());
+    let actor = native_actor(Some(BACKEND), "yb-conn-mgr worker connection", metadata.probe.oid).unwrap();
+    let observed = original(actor, NODE).unwrap();
+    assert!(super::target(&observed, Some(&target.context), NODE).is_none());
+    assert!(native_actor(None, "yb-conn-mgr worker connection", metadata.probe.oid).is_none());
 }
 
 #[tokio::test]

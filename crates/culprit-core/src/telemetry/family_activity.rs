@@ -54,7 +54,7 @@ fn bind<R>(row: R, actor: Option<ActivityRow>) -> Result<ActivityRecord<R>> {
     Ok(ActivityRecord { facts, row, sql: None })
 }
 
-fn bind_actor(actor: ActivityRow) -> Result<ActivityObservation> {
+pub fn bind_actor(actor: ActivityRow) -> Result<ActivityObservation> {
     let statement_identity = actor.statement_identity();
     let idle = actor.key.request.is_none();
     let scope =

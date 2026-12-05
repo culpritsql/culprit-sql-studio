@@ -1,6 +1,7 @@
 //! YugabyteDB-owned reads, DocDB measurements and plan experiments.
 
 pub use family_knowledge as family;
+pub mod activity;
 pub mod activity_report;
 pub mod dashboard;
 pub mod docdb;

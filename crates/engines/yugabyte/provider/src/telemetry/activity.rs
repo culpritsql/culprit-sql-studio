@@ -68,12 +68,7 @@ async fn capture<R: culprit_pgwire_host::NoticeRead>(
 ) -> Result<FrozenObservation> {
     let before = metadata::read(reader, host, port).await?;
     let notices = reader.notices();
-    let sql = culprit_yugabyte_knowledge::family::activity::query_layout(
-        false,
-        "'client backend','yb-conn-mgr worker connection'",
-        ",a.yb_backend_xid::text AS transaction_id",
-        request.budget.max_snapshot_rows as usize + 1,
-    );
+    let sql = culprit_yugabyte_knowledge::activity::selected_query(request.budget.max_snapshot_rows as usize + 1);
     let read_session = &mut *reader;
     let read = sql_activity::observe(
         &before.probe.oid.to_string(),

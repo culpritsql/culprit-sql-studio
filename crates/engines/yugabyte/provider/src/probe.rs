@@ -85,10 +85,7 @@ impl Probe {
     }
 }
 
-pub(crate) fn node_id(value: &str) -> Option<String> {
-    let value = value.replace('-', "").to_ascii_lowercase();
-    (value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())).then_some(value)
-}
+pub(crate) use culprit_yugabyte_knowledge::activity::node_id;
 
 pub(crate) fn timestamp(expression: &str) -> String {
     format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")

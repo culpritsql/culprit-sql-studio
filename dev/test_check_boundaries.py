@@ -3048,6 +3048,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             ("engines/postgres/provider", "SELECT row_number() OVER (ORDER BY total_ms DESC)"),
             ("engines/yugabyte/provider", "SELECT CASE WHEN count(*)=1 THEN min(userid) END"),
             ("engines/yugabyte/provider", "SELECT CASE WHEN pg_catalog.octet_length(s.query)<100 THEN s.query END"),
+            ("engines/yugabyte/provider", "SELECT to_jsonb(a)::text AS sample FROM pg_stat_activity a"),
         ):
             with self.subTest(crate=crate, sql=sql), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)

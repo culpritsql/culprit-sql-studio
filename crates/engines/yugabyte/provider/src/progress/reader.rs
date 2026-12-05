@@ -98,7 +98,7 @@ async fn actor(
     pid: u32,
     budget: &CollectionBudget,
 ) -> Result<Option<ActivityObservation>> {
-    let sql = culprit_yugabyte_knowledge::family::activity::target_query(false, pid, "'client backend'", "");
+    let sql = culprit_yugabyte_knowledge::activity::target_query(pid);
     let read_session = &mut *reader;
     let frame = activity::observe_complete(
         &metadata.probe.oid.to_string(),
