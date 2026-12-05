@@ -25,12 +25,13 @@ mod page_server_reads;
 mod query_wait_fragments;
 mod runtime_fragments;
 pub(crate) use page_server_reads::collected_page_server_reads;
-#[cfg(test)]
-pub(crate) use query_wait_fragments::compact_query_wait_fragments;
-pub(crate) use query_wait_fragments::query_wait_fragments;
-#[cfg(test)]
-pub(crate) use runtime_fragments::compact_runtime_fragments;
-pub(crate) use runtime_fragments::runtime_fragments;
+pub(crate) fn query_history_fragment(fragment: culprit_workspace::presentation::query_history::Fragment<'_>) -> String {
+    use culprit_workspace::presentation::query_history::Fragment;
+    match fragment {
+        Fragment::Runtime(report) => runtime_fragments::runtime_fragments(report),
+        Fragment::Waits(report) => query_wait_fragments::query_wait_fragments(report),
+    }
+}
 mod incident_history;
 pub(crate) use incident_history::incident_history;
 mod source_overhead;

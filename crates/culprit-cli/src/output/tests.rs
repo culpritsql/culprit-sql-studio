@@ -35,7 +35,8 @@ fn human_scan_section_keys() -> BTreeSet<&'static str> {
             }
         })
         .collect();
-    keys.extend(["sections", "job_section"]);
+    assert!(keys.remove("query_history_fragment"));
+    keys.extend(["sections", "job_section", "runtime_fragments", "query_wait_fragments"]);
     keys
 }
 

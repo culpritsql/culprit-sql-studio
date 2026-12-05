@@ -4,7 +4,7 @@ use culprit_core::{
     limits::OperationHandle,
     telemetry::{CollectionStop, DeliveryProblem},
 };
-use culprit_workspace::{LocalCaptureAnalysisKind, LocalCapturedAnalysis};
+use culprit_workspace::{LocalCaptureAnalysisKind, LocalCapturedAnalysis, presentation::query_history::Fragment};
 
 mod blocking;
 mod context;
@@ -83,10 +83,10 @@ impl CulpritMcp {
                 "local_verification_bytes": analysis.bytes_read(),
             }),
             LocalCapturedAnalysis::RuntimeFragments(analysis) => {
-                json!({"runtime_fragments":crate::waits_view::runtime_fragments::value(analysis.report())?,"local_verification_bytes":analysis.bytes_read()})
+                json!({"runtime_fragments":Fragment::Runtime(analysis.report()).public_json().inspect_err(|_| culprit_workspace::RequestOperation::presentation_failed())?,"local_verification_bytes":analysis.bytes_read()})
             }
             LocalCapturedAnalysis::QueryWaitFragments(analysis) => {
-                json!({"query_wait_fragments": crate::waits_view::query_wait_fragments::value(analysis.report())?, "local_verification_bytes": analysis.bytes_read()})
+                json!({"query_wait_fragments": Fragment::Waits(analysis.report()).public_json().inspect_err(|_| culprit_workspace::RequestOperation::presentation_failed())?, "local_verification_bytes": analysis.bytes_read()})
             }
             LocalCapturedAnalysis::Catalog(analysis) => json!({
                 "section": culprit_model::presentation::section::public_generic(analysis.section()),
