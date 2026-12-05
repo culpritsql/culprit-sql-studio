@@ -1101,6 +1101,7 @@ version = "0.6.5"
 dependencies = [
  "culprit-check-kit",
  "culprit-model",
+ "culprit-plans",
 ]
 
 [[package]]

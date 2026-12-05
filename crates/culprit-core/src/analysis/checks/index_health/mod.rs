@@ -18,10 +18,7 @@ pub use overlapping_index::*;
 pub use scan_heavy::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::Kit;
-    [Kit(&OverlappingIndexCheck), Kit(&OverIndexedCheck), Kit(&ScanHeavyCheck)]
-};
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&OverlappingIndexCheck, &OverIndexedCheck, &ScanHeavyCheck];
 
 /// Reversible first step: disable, hide or ignore where available, otherwise drop (keep the definition).
 /// An index that is already disabled, hidden or invalid is ready to drop.

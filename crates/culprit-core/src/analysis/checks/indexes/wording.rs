@@ -1,4 +1,4 @@
-//! Narrow wording inputs for index advice shared by the check and legacy presentation paths.
+//! Narrow wording inputs for index advice shared with the index advisor.
 
 use crate::analysis::support::{counter_days, counters_may_be_reset_in, days_between};
 use crate::{EngineAccess, SnapshotDraft as Snapshot};

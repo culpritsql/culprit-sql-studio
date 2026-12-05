@@ -1278,7 +1278,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         core = "crates/culprit-core/src/analysis"
         checks = "crates/culprit-checks/src"
         self.write(f"{core}/checks/health.rs",
-                   'check!(Health: info, decide = decide); fn info() -> CheckInfo { CheckInfo { id: "health".into() } }')
+                   'check!(Health: info, kit = run, evidence = &[]); fn info() -> CheckInfo { CheckInfo { id: "health".into() } }')
         for source in (core, checks):
             with self.subTest(source=source):
                 read = self.write(f"{source}/pipeline.rs", 'fn read(f: &Finding) { f.id.starts_with("health:"); }')
@@ -1389,7 +1389,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-workspace/src/lib.rs", 'fn review(f: &Finding) -> bool { f.id.starts_with("heap-table:") }')
         for opening, closing in (("{", "}"), ("[", "];"), ("(", ");")):
             with self.subTest(delimiter=opening):
-                self.write(owner, declaration + f"check! {opening}HeapTableCheck: heap_table_info, decide = d{closing}")
+                self.write(owner, declaration + f"check! {opening}HeapTableCheck: heap_table_info, kit = run, evidence = &[]{closing}")
                 with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
                     BOUNDARIES.verify_ceilings(self.root)
         for unsupported in ("check! {unrecognized}", "check! [@unknown]", "check! invalid"):
@@ -1404,7 +1404,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             fn heap_table_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
                 CheckInfo { id: culprit_core::CheckId::parse("heap-table").expect("declared check ID") }
             }
-            check!(HeapTableCheck: heap_table_info, select = roster, decide = d);
+            check!(HeapTableCheck: heap_table_info, kit = run, evidence = &[]);
         ''')
         self.write("crates/culprit-workspace/src/lib.rs", 'fn review(f: &Finding) -> bool { f.id.starts_with("heap-table:") }')
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
@@ -1600,13 +1600,13 @@ class ArchitectureCeilingTests(unittest.TestCase):
         checks = "crates/culprit-checks/src/checks/"
         self.write("crates/culprit-checks/src/lib.rs", "mod checks;")
         self.write(checks + "mod.rs", "mod words; mod deadlocks;")
-        self.write(checks + "deadlocks.rs", 'check!(D: info, decide = d); fn info() -> CheckInfo { CheckInfo { id: "deadlocks".into() } }')
+        self.write(checks + "deadlocks.rs", 'check!(D: info, kit = run, evidence = &[]); fn info() -> CheckInfo { CheckInfo { id: "deadlocks".into() } }')
         self.write(checks + "words.rs", 'fn shared() { f.id.starts_with("deadlocks:"); }')
         self.assertEqual(len(self.measured("culprit-checks", "other check-ID or rule operation")), 1)
 
     def test_review_identity_joins_constants_and_patterns(self):
         self.write("crates/culprit-checks/src/checks/deadlocks.rs",
-                   'check!(D: info, decide = d); fn info() -> CheckInfo { CheckInfo { id: "deadlocks".into() } }')
+                   'check!(D: info, kit = run, evidence = &[]); fn info() -> CheckInfo { CheckInfo { id: "deadlocks".into() } }')
         constants = 'const PREFIX: &str = "deadlocks:"; const ID: &str = "deadlocks:shop"; const RULE: &str = "spill";'
         cases = [
             ("f.check == assessment.check", 0), ("map.insert(f.check.as_str(), 0)", 0),
@@ -1798,7 +1798,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no production Cargo target"):
             list(BOUNDARIES.architecture_ceilings(self.root, strict()))
         self.write("crates/culprit-checks/src/lib.rs", "mod checks;")
-        self.write("crates/culprit-checks/src/checks/mod.rs", "check!(Deadlocks: missing, decide = d);")
+        self.write("crates/culprit-checks/src/checks/mod.rs", "check!(Deadlocks: missing, kit = run, evidence = &[]);")
         with self.assertRaisesRegex(RuntimeError, "missing registered CheckInfo functions"):
             BOUNDARIES.check_owners(self.root / "crates", strict())
         self.write("crates/culprit-core/src/lib.rs", "mod engines;")
@@ -1845,7 +1845,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
     def test_only_the_declaring_check_owns_its_id(self):
         owner = "crates/culprit-checks/src/checks/example/mod.rs"
         declaration = '''
-            check!(Detector: detector_info, decide = decide, render = render);
+            check!(Detector: detector_info, kit = run, evidence = &[]);
             fn detector_info() -> CheckInfo { CheckInfo { id: "catalog-pressure".into() } }
         '''
         own_uses = '''
@@ -1873,7 +1873,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             static DECLARATION: LazyLock<CheckDecl> =
                 LazyLock::new(|| kit::declaration(crate::analysis::checks::identities::ID, category, caps, requirements));
             fn info() -> CheckInfo { CheckInfo { id: DECLARATION.id.clone() } }
-            check!(Detector: info, decide = decide, render = render);
+            check!(Detector: info, kit = run, evidence = &[]);
         ''')
         view = self.write(f"{source}/views/example.rs",
                           'fn link() { FindingId::parse("owned-check:table"); }')
@@ -1892,7 +1892,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_each_check_id_operation_in_each_crate_crosses_its_bound(self):
         self.write("crates/culprit-checks/src/checks/health.rs",
-                   'check!(Health: info, decide = decide); fn info() -> CheckInfo { CheckInfo { id: "health".into() } }')
+                   'check!(Health: info, kit = run, evidence = &[]); fn info() -> CheckInfo { CheckInfo { id: "health".into() } }')
         operations = ('finding.check == "health"', 'finding.check != "health"', 'match finding.check.as_str() { "health" => true, _ => false }', 'finding.id == "health:shop"',
                       'finding.id != "health:shop"', 'finding.id.as_str() == "health:shop"',
                       'finding.id.starts_with("health:")', 'id.strip_prefix(\n"health:")', 'format!(r#"health:{}"#, name)',
@@ -3258,16 +3258,20 @@ class SemanticBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "ambiguous locked dependency on ureq"):
             inputs.driver_source(lock)
 
-    def test_check_macro_internal_dispatch_is_limited_to_its_definition(self):
-        owner = Path("crates/culprit-checks/src/checks/mod.rs")
-        for form in ("@info $info, $engines, roster", "@decide $decide, $snapshot, $context, admitted"):
-            forwarding = f"macro_rules! check {{ () => {{{{ check!({form}) }}}} }}"
-            with self.subTest(form=form):
-                self.assertEqual(BOUNDARIES.check_registrations(owner, forwarding), {})
+    def test_check_registrations_require_kit_and_evidence(self):
+        owner = Path("crates/culprit-core/src/analysis/checks/mod.rs")
+        accepted = "check!(ThirdParty: describe, kit = owner::run, evidence = &[Observation])"
+        self.assertEqual(BOUNDARIES.check_registrations(owner, accepted), {"describe": 0})
+        for rejected in (
+            "ThirdParty: describe, decide = choose, render = word, case<'s> = Case<'s>",
+            "ThirdParty: describe, kit = owner::run",
+            "@requirements",
+            "@info $info, $engines, roster",
+            "@decide $decide, $snapshot, $context, admitted",
+        ):
+            with self.subTest(rejected=rejected):
                 with self.assertRaisesRegex(RuntimeError, "unrecognized production check registration"):
-                    BOUNDARIES.check_registrations(owner.with_name("another.rs"), forwarding)
-                with self.assertRaisesRegex(RuntimeError, "unrecognized production check registration"):
-                    BOUNDARIES.check_registrations(owner, f"macro_rules! other {{ () => {{ check!({form}) }} }}")
+                    BOUNDARIES.check_registrations(owner, f"check!({rejected})")
 
     def test_retired_engine_entries_are_refused_in_production_and_tests(self):
         with tempfile.TemporaryDirectory() as temporary:

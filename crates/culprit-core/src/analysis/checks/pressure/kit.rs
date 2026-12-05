@@ -54,7 +54,7 @@ pub(crate) fn text(key: &str, value: String) -> MetricEvidence {
 
 pub(crate) use culprit_check_kit::evidence::assesses_all_queries as assesses_all;
 
-/// The same application population as the old check iterator, using the admitted grammar.
+/// Application statements in the selected workload, filtered with the admitted grammar.
 pub(crate) fn app_queries(
     workload: &Workload,
     engine: culprit_model::Engine,

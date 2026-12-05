@@ -5,6 +5,7 @@ pub mod chatty_query;
 pub mod connection_churn;
 pub mod deadlocks;
 pub mod failing_query;
+pub mod heavy_query;
 pub mod held_cleanup;
 pub mod indexes;
 pub mod large_rows;

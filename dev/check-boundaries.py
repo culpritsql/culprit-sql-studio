@@ -1063,7 +1063,7 @@ CHECK_OPERATION = re.compile(
     r"|\bCheckId\s*::\s*(?P<check_id>parse|try_from)\s*\("
 )
 CHECK_INVOCATION = re.compile(r"\bcheck\s*!\s*")
-CHECK_REGISTRATION = re.compile(r"\s*\w+\s*:\s*(\w+)\s*,")
+CHECK_REGISTRATION = re.compile(r"\s*\w+\s*:\s*(\w+)\s*,\s*kit\s*=\s*(?:\w+::)*\w+\s*,\s*evidence\s*=")
 MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
 CHECK_INFO_FUNCTION = re.compile(
     r"\bfn\s+(\w+)\s*\(\s*(?:engines\s*:\s*(?:culprit_core|crate)::CheckEngines\s*<\s*'_\s*>\s*)?\)"
@@ -1146,15 +1146,6 @@ def analysis_sources(crates):
 
 def check_registrations(path, syntax):
     registered = {}
-    internal_macro = None
-    if path.parts[-5:] in {
-        ("crates", "culprit-checks", "src", "checks", "mod.rs"),
-        ("culprit-core", "src", "analysis", "checks", "mod.rs"),
-    }:
-        declarations = list(re.finditer(r"\bmacro_rules\s*!\s*check\s*\{", module_surface(syntax)))
-        if len(declarations) == 1:
-            declaration = declarations[0]
-            internal_macro = (declaration.end(), after_balanced(syntax, declaration.end(), BRACES, "{"))
     for call in CHECK_INVOCATION.finditer(syntax):
         opening = syntax[call.end():call.end() + 1]
         site = location(path, syntax, call.start(), "unrecognized production check registration")
@@ -1166,11 +1157,6 @@ def check_registrations(path, syntax):
         except RuntimeError as err:
             raise RuntimeError(site) from err
         arguments = syntax[start:end]
-        if re.match(r"\s*@requirements\b", arguments):
-            continue
-        if internal_macro and internal_macro[0] <= call.start() < internal_macro[1] \
-                and re.match(r"\s*@(?:info\s+\$info\b|decide\s+\$decide\b)", arguments):
-            continue
         info = CHECK_REGISTRATION.match(arguments)
         if not info:
             raise RuntimeError(site)

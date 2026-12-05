@@ -31,17 +31,14 @@ mod unencrypted_connections;
 #[cfg(test)]
 mod tests;
 
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::Kit;
-    [
-        Kit(&public_endpoint::PublicEndpointCheck),
-        Kit(&unencrypted_connections::UnencryptedConnectionsCheck),
-        Kit(&password_auth_enabled::PasswordAuthEnabledCheck),
-        Kit(&audit_disabled::AuditDisabledCheck),
-        Kit(&backup_retention_short::BackupRetentionShortCheck),
-        Kit(&integrity_check_overdue::IntegrityCheckOverdueCheck),
-    ]
-};
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
+    &public_endpoint::PublicEndpointCheck,
+    &unencrypted_connections::UnencryptedConnectionsCheck,
+    &password_auth_enabled::PasswordAuthEnabledCheck,
+    &audit_disabled::AuditDisabledCheck,
+    &backup_retention_short::BackupRetentionShortCheck,
+    &integrity_check_overdue::IntegrityCheckOverdueCheck,
+];
 
 pub(crate) fn portable<'a>(snapshot: &Snapshot, base: &'a SnapshotBase) -> Vec<Box<dyn culprit_check_kit::Check + 'a>> {
     let input = project(snapshot, base);

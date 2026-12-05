@@ -1,11 +1,9 @@
-use super::super::recorded_waits::WaitSource;
 use super::*;
-use crate::{WaitStat, engines::ReadUnit, telemetry::WaitClass};
-use culprit_model::t;
+use culprit_model::waits::WaitClass;
 
 /// A recorded wait class or direct evidence of a deliberate pause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum IdleKind {
+pub enum IdleKind {
     /// It calls a sleep function: the pause is what it was asked to do.
     Sleep,
     /// It waits for an application lock (GET_LOCK, pg_advisory_lock, sp_getapplock).
@@ -22,10 +20,10 @@ pub(crate) enum IdleKind {
     Unknown,
 }
 
-pub(in crate::analysis::checks::queries) struct Idle {
+pub struct Idle {
     /// What shows it ([`Idle::evidence`] words it).
     shown: Shown,
-    pub(super) confidence: Confidence,
+    pub confidence: Confidence,
 }
 
 /// What shows where a statement's time goes: the facts its evidence states.
@@ -42,8 +40,41 @@ enum Shown {
     LittleCpu(f64),
 }
 
+pub struct WaitWords<'a> {
+    profile: &'a Profile,
+    server_name: &'a str,
+    wait_source: fn(WaitSource, &str) -> String,
+    source: String,
+    basis: Option<String>,
+    mean_ms: f64,
+    reads: Option<f64>,
+}
+
+impl<'a> WaitWords<'a> {
+    pub fn new<P, C, V, W, T>(
+        profile: &'a Profile,
+        server_name: &'a str,
+        wait_source: fn(WaitSource, &str) -> String,
+        workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
+        query: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+    ) -> Self {
+        Self {
+            profile,
+            server_name,
+            wait_source,
+            source: workload.map_or_else(|| t!("check.heavy_query.the_statistics"), |w| w.source_name()),
+            basis: workload.and_then(|w| {
+                w.scans_of(query).filter(|s| !s.is_recent(query))?;
+                Some(w.window_phrase())
+            }),
+            mean_ms: query.mean_time_ms,
+            reads: query.reads_per_execution(),
+        }
+    }
+}
+
 impl Idle {
-    pub(super) fn kind(&self) -> IdleKind {
+    pub fn kind(&self) -> IdleKind {
         match self.shown {
             Shown::Sleep(_) => IdleKind::Sleep,
             Shown::AppLock(_) => IdleKind::AppLock,
@@ -57,7 +88,7 @@ impl Idle {
     }
 
     /// Native wait totals are not exclusive portions of elapsed time, including in a parallel plan.
-    pub(super) fn title_tail(&self, profile: &crate::Profile) -> String {
+    pub fn title_tail(&self, profile: &Profile) -> String {
         match &self.shown {
             Shown::Sleep(_) => t!("check.heavy_query.idle.title.sleep"),
             Shown::AppLock(_) => t!("check.heavy_query.idle.title.app_lock"),
@@ -78,11 +109,12 @@ impl Idle {
     /// One or two sentences: what shows it. Its evidence rests on figures the source keeps only in its totals (reads a
     /// run, its run time, its waits): where the summary leads with Culprit's scans, it says what they are over
     /// ([`crate::support::totals_basis`]).
-    pub(super) fn evidence(&self, snapshot: &Snapshot, q: &QueryStat, profile: &crate::Profile) -> String {
+    pub fn evidence(&self, words: &WaitWords<'_>) -> String {
+        let profile = words.profile;
         let read_unit = profile.statement_metrics().reads;
-        let run = format::duration(q.mean_time_ms);
-        let reads = q
-            .reads_per_execution()
+        let run = format::duration(words.mean_ms);
+        let reads = words
+            .reads
             .map(|r| {
                 let reads = format::count(r);
                 match read_unit {
@@ -96,20 +128,17 @@ impl Idle {
                 }
             })
             .unwrap_or_default();
-        let basis = crate::analysis::support::totals_basis(snapshot, q);
+        let basis = words.basis.as_deref();
         match &self.shown {
             Shown::Sleep(name) => t!("check.heavy_query.idle.evidence.sleep", name = *name),
             Shown::AppLock(name) => t!("check.heavy_query.idle.evidence.app_lock", name = *name),
             Shown::LockTime(wait_ms) => {
-                DominantWait { on: WaitOn::Locks, wait_ms: *wait_ms, native_name: None }.sentence(snapshot, q, profile)
+                DominantWait { on: WaitOn::Locks, wait_ms: *wait_ms, native_name: None }.sentence(words)
             }
             Shown::RecordedWait { source, cpu_ms, wait_ms, class, native_name } => {
                 let (cpu_time, wait_time) = (format::duration(*cpu_ms), format::duration(*wait_ms));
                 let wait = wait_name(native_name.as_deref(), *class, profile);
-                let source = super::super::recorded_waits::wait_source_label(
-                    *source,
-                    profile.server_policy(&snapshot.server).name(),
-                );
+                let source = (words.wait_source)(*source, words.server_name);
                 match basis {
                     Some(basis) => t!(
                         "check.heavy_query.idle.evidence.recorded_wait_over",
@@ -144,7 +173,7 @@ impl Idle {
         }
     }
 
-    pub(super) fn verify(&self) -> Expect {
+    pub fn verify(&self) -> Expect {
         match self.shown {
             Shown::Sleep(_) | Shown::AppLock(_) => Expect::TimeOrStops,
             Shown::RecordedWait { .. } | Shown::LockTime(_) => Expect::RecordedWait,
@@ -156,10 +185,10 @@ impl Idle {
 impl IdleKind {
     /// What to do about where the time goes. Where it waits for a lock, how to find the holder is the one every check
     /// that names a lock wait gives ([`find_lock_holder`]): Live only for waits that come often enough to catch.
-    pub(super) fn fix(self, snapshot: &Snapshot, q: &QueryStat, profile: &crate::Profile) -> Fix {
+    pub fn fix(self, holder: impl Fn() -> LockHolder) -> Fix {
         // A lock's holder is found first, then what to change.
         let after_holder = |then: String| {
-            let LockHolder { lead, sql } = find_lock_holder_in(snapshot, q, None, profile);
+            let LockHolder { lead, sql } = holder();
             ([lead, then].join(" "), sql)
         };
         let (summary, sql) = match self {
@@ -168,7 +197,7 @@ impl IdleKind {
             IdleKind::Sleep => (t!("check.heavy_query.fix.idle.sleep"), None),
             IdleKind::Client => (t!("check.heavy_query.fix.idle.client"), None),
             IdleKind::Memory => {
-                (t!("check.heavy_query.fix.idle.memory", health = crate::t!("core.dashboard.tile.health")), None)
+                (t!("check.heavy_query.fix.idle.memory", health = t!("core.dashboard.tile.health")), None)
             }
             IdleKind::Latch => (t!("check.heavy_query.fix.idle.latch"), None),
             IdleKind::Unknown => (t!("check.heavy_query.fix.idle.unknown"), None),
@@ -213,7 +242,7 @@ const IDLE_WAIT_RUNTIME_RATIO: f64 = 0.25;
 
 /// What a statement's dominant wait is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum WaitOn {
+pub enum WaitOn {
     /// Recorded I/O; this class alone does not establish a cache miss or physical storage access.
     Storage,
     Locks,
@@ -228,8 +257,8 @@ pub(super) enum WaitOn {
 }
 
 /// A material native wait total, without assuming exclusive elapsed-time accounting.
-pub(super) struct DominantWait<'a> {
-    pub(super) on: WaitOn,
+pub struct DominantWait<'a> {
+    pub on: WaitOn,
     wait_ms: f64,
     /// An actual native name, when supplied. Portable class labels are localized when rendered.
     native_name: Option<&'a str>,
@@ -249,24 +278,45 @@ impl WaitOn {
     }
 }
 
-fn wait_name(native_name: Option<&str>, class: WaitClass, profile: &crate::Profile) -> String {
-    native_name.map(str::to_owned).unwrap_or_else(|| crate::waits::category_info_in(class.key(), profile).0)
+fn wait_name(native_name: Option<&str>, class: WaitClass, profile: &Profile) -> String {
+    native_name.map(str::to_owned).unwrap_or_else(|| wait_class_label(class, profile))
 }
 
-fn wait_class(wait: &WaitStat) -> Option<WaitClass> {
-    let key = crate::waits::known_category_key(&wait.category)?;
-    WaitClass::ALL.iter().copied().find(|class| class.key() == key)
+pub trait ExaminedWait: culprit_model::waits::RecordedWait {
+    fn native_label(&self) -> Option<&str>;
+}
+
+impl ExaminedWait for culprit_model::waits::WaitStat {
+    fn native_label(&self) -> Option<&str> {
+        self.wait_type.as_deref()
+    }
+}
+
+fn wait_class(wait: &impl ExaminedWait) -> Option<WaitClass> {
+    wait.class()
+}
+
+fn wait_class_label(class: WaitClass, _: &Profile) -> String {
+    match class {
+        WaitClass::Io => t!("core.waits.category.io.label"),
+        WaitClass::Lock => t!("core.waits.category.lock.label"),
+        WaitClass::Latch => t!("core.waits.category.latch.label"),
+        WaitClass::Log => t!("core.waits.category.log.label"),
+        WaitClass::Network => t!("core.waits.category.network.label"),
+        WaitClass::Memory => t!("core.waits.category.memory.label"),
+        WaitClass::Compilation => t!("core.waits.category.compilation.label"),
+        _ => t!("core.waits.category.other.label"),
+    }
 }
 
 impl DominantWait<'_> {
     /// Preserve the native total and name without deriving its cause or a portion of elapsed time.
-    pub(super) fn sentence(&self, snapshot: &Snapshot, q: &QueryStat, profile: &crate::Profile) -> String {
-        let source =
-            snapshot.workload.as_ref().map_or_else(|| t!("check.heavy_query.the_statistics"), |w| w.source_name());
-        let name = wait_name(self.native_name, self.on.class(), profile);
+    pub fn sentence(&self, words: &WaitWords<'_>) -> String {
+        let source = &words.source;
+        let name = wait_name(self.native_name, self.on.class(), words.profile);
         let wait_time = format::duration(self.wait_ms);
         // The wait total remains over its native population even when the lead describes Culprit's own scans.
-        match crate::analysis::support::totals_basis(snapshot, q) {
+        match words.basis.as_deref() {
             Some(basis) => t!(
                 "check.heavy_query.wait.sentence_over",
                 basis = basis,
@@ -281,15 +331,19 @@ impl DominantWait<'_> {
 
 /// The largest recognized material wait total. Comparing it with runtime chooses what to explain; it does not
 /// establish a portion of elapsed time, a physical resource or a blocking owner.
-pub(super) fn dominant_wait(q: &QueryStat) -> Option<DominantWait<'_>> {
+pub fn dominant_wait<P, C, V, W: ExaminedWait, T>(
+    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+) -> Option<DominantWait<'_>> {
     if !q.total_time_ms.is_finite() || q.total_time_ms <= 0.0 {
         return None;
     }
     q.waits
         .iter()
         .filter_map(|w| {
-            let wait_ms =
-                w.measured_wait_ms().filter(|ms| *ms > 0.0 && *ms >= q.total_time_ms * MATERIAL_WAIT_RUNTIME_RATIO)?;
+            let wait_ms = w
+                .duration_ms()
+                .filter(|ms| ms.is_finite() && *ms >= 0.0)
+                .filter(|ms| *ms > 0.0 && *ms >= q.total_time_ms * MATERIAL_WAIT_RUNTIME_RATIO)?;
             let on = match wait_class(w)? {
                 WaitClass::Io => WaitOn::Storage,
                 WaitClass::Lock => WaitOn::Locks,
@@ -300,22 +354,16 @@ pub(super) fn dominant_wait(q: &QueryStat) -> Option<DominantWait<'_>> {
                 WaitClass::Compilation => WaitOn::Compilation,
                 _ => return None,
             };
-            Some(DominantWait { on, wait_ms, native_name: w.wait_type.as_deref() })
+            Some(DominantWait { on, wait_ms, native_name: w.native_label() })
         })
         .max_by(|a, b| a.wait_ms.total_cmp(&b.wait_ms))
 }
 
-/// Where a statement's time goes when it isn't work (`idle_time`), for the views that word a finding by it (the brief).
-pub(crate) fn idle_kind_in(snapshot: &Snapshot, q: &QueryStat, profile: &crate::Profile) -> Option<IdleKind> {
-    idle_time(snapshot, q, profile.statement_metrics().reads).map(|i| i.kind())
-}
-
-/// When a statement's time isn't work: it sleeps, waits for a lock, or does too little reading and computing to fill
-/// its run time. Uses the engine's own account (Query Store waits, MySQL lock time) where there is one.
-pub(in crate::analysis::checks::queries) fn idle_time(
-    snapshot: &Snapshot,
-    q: &QueryStat,
+pub fn idle_time<P, C, V, W: ExaminedWait, T>(
+    source: WaitSource,
+    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
     read_unit: ReadUnit,
+    no_temporary_work: bool,
 ) -> Option<Idle> {
     let text = squeeze(&q.text);
     let named = |list: &[(&str, &'static str)]| -> Option<&'static str> {
@@ -342,8 +390,7 @@ pub(in crate::analysis::checks::queries) fn idle_time(
         ReadUnit::Pages => PAGE_READ_MS,
     };
     let reads = q.reads_per_execution();
-    let reads_small = reads.is_some_and(|r| r * read_cost < q.mean_time_ms * 0.1)
-        && q.temporary_work.as_ref().is_none_or(|work| work.has_measurements() && !work.has_observed_work());
+    let reads_small = reads.is_some_and(|r| r * read_cost < q.mean_time_ms * 0.1) && no_temporary_work;
     let cpu_ms = q.cpu_time_ms.filter(|cpu| cpu.is_finite() && *cpu >= 0.0);
     let cpu_share = cpu_ms.map(|cpu| cpu / q.total_time_ms);
 
@@ -366,8 +413,10 @@ pub(in crate::analysis::checks::queries) fn idle_time(
             .iter()
             .filter(|w| wait_class(w) != Some(WaitClass::Cpu))
             .filter_map(|w| {
-                let ms =
-                    w.measured_wait_ms().filter(|ms| *ms > 0.0 && *ms >= q.total_time_ms * IDLE_WAIT_RUNTIME_RATIO)?;
+                let ms = w
+                    .duration_ms()
+                    .filter(|ms| ms.is_finite() && *ms >= 0.0)
+                    .filter(|ms| *ms > 0.0 && *ms >= q.total_time_ms * IDLE_WAIT_RUNTIME_RATIO)?;
                 Some((w, ms))
             })
             .max_by(|a, b| a.1.total_cmp(&b.1));
@@ -387,11 +436,11 @@ pub(in crate::analysis::checks::queries) fn idle_time(
         if let (true, Some((w, wait_ms)), Some(class)) = (explains_idle, top, class) {
             return Some(Idle {
                 shown: Shown::RecordedWait {
-                    source: super::super::recorded_waits::wait_source(snapshot),
+                    source,
                     cpu_ms,
                     wait_ms,
                     class,
-                    native_name: w.wait_type.clone(),
+                    native_name: w.native_label().map(str::to_owned),
                 },
                 confidence: Confidence::High,
             });

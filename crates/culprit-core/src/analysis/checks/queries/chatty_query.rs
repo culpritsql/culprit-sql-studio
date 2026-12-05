@@ -3,7 +3,7 @@
 use super::*;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
-use culprit_checks::chatty_query::{ChattyDiagnosis, WriteKind, counter_fix};
+use culprit_checks::chatty_query::{ChattyDiagnosis, WriteKind};
 use culprit_model::t;
 
 const ID: &str = "chatty-query";
@@ -117,14 +117,9 @@ fn counter_column(text: &str) -> Option<String> {
     })
 }
 
-pub(super) fn counter_advice(
-    snapshot: &Snapshot,
-    query: &QueryStat,
-    access: Option<crate::EngineAccess>,
-) -> Option<String> {
-    let profile = access?.profile();
+pub(super) fn counter_kind(query: &QueryStat, profile: &crate::Profile) -> Option<bool> {
     match write_kind(&query.text, profile.grammar()) {
-        WriteKind::Counter { isolated, .. } => Some(counter_fix(&snapshot.server, isolated, profile)),
+        WriteKind::Counter { isolated, .. } => Some(isolated),
         _ => None,
     }
 }

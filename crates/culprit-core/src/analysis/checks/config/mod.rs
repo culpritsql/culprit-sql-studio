@@ -16,7 +16,7 @@ mod tests;
 #[cfg(test)]
 use crate::analysis::checks::{mssql::config as mssql, mysql::config as mysql, postgres::config as postgres};
 
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[super::BuiltinCheck::Kit(&ConfigCheck)];
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&ConfigCheck];
 
 pub fn config_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {

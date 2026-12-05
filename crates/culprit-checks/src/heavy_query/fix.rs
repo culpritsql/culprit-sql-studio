@@ -1,13 +1,8 @@
 use super::*;
-use crate::analysis::plan_presentation::PlanInput;
-use crate::engines::ReadUnit;
-use crate::wire_name;
-use culprit_model::t;
-use culprit_plans::insights::PlanInsight;
 
 /// The advice a heavy statement's evidence permits: chosen with the rest of its finding ([`decide`]), worded by
 /// [`Remedy::fix`].
-pub(super) enum Remedy<'a> {
+pub enum Remedy<'a> {
     /// What to do about where its idle time goes ([`IdleKind::fix`]).
     Idle(IdleKind),
     /// Measure before changing anything: an actual plan's row counts, and the IO on the table its lookups read.
@@ -25,7 +20,7 @@ pub(super) enum Remedy<'a> {
     /// Fewer runs: for runs measured cheap (`cheap_plan`), or, with no plan to judge them by, for their count alone.
     FewerRuns { cheap_plan: bool, lever: RunsLever },
     /// chatty-query's advice for a statement that hands out numbers, quoted.
-    Counter(String),
+    Counter { isolated: bool },
     /// What to check of its kind of statement, where nothing more specific applies.
     PerKind(KindAdvice),
     /// Optimizer statistics maintenance: its schedule, reviewed only with evidence of its cost.
@@ -37,7 +32,7 @@ pub(super) enum Remedy<'a> {
 
 /// How much of the work the hot step is, from the share of the plan's cost on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Part {
+pub enum Part {
     /// Half of what the plan costs, or more.
     Most,
     /// Less than half, yet the largest part.
@@ -47,7 +42,7 @@ pub(super) enum Part {
 }
 
 /// How a statement whose cost is how often it runs runs less.
-pub(super) enum RunsLever {
+pub enum RunsLever {
     /// A write's levers ([`write_lever`]).
     Write(WriteLever),
     /// A read whose runs mostly find nothing: let the write do the check, or poll less often.
@@ -57,8 +52,9 @@ pub(super) enum RunsLever {
 }
 
 /// The levers for a write whose runs are cheap and many ([`write_lever`]).
-pub(super) struct WriteLever {
+pub struct WriteLever {
     how: WriteHow,
+    verb: WriteVerb,
     /// Indexes on its table no read uses, which every write still keeps up to date.
     unused: Vec<String>,
 }
@@ -77,7 +73,7 @@ enum WriteHow {
 
 /// What to check of a statement, by its kind, where nothing more specific applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum KindAdvice {
+pub enum KindAdvice {
     /// That it finds the rows it changes through an index, and changes no more than it needs.
     Write,
     /// That it locks only the rows its transaction changes, and the transaction commits soon after.
@@ -89,45 +85,42 @@ pub(super) enum KindAdvice {
     Read,
 }
 
+/// Wording for an identified operator and its measured statement.
+pub fn operator_fix(cx: &Context<'_>, proof: &QueryProof, q: &QueryStat, step: u32) -> Option<Fix> {
+    let input = admitted_plan(q, proof)?;
+    let plan = input.wire();
+    let node = plan.nodes().into_iter().find(|node| node.id == step)?;
+    let (remedy, _) = heavy_remedy(cx, proof, Some((input, node)), None, q, proof.kind?, false);
+    Some(remedy.fix(cx, q, proof, Some(plan)))
+}
+
 /// The advice for a heavy statement no single step's own measurement explains, with what it moves: fewer runs (the
 /// pool's settings, a cache, a skipped or batched call), or cheaper runs. The verify step expects what it moves
 /// ([`verify_line`]).
 pub(super) fn heavy_remedy<'a>(
-    snapshot: &Snapshot,
-    (engine, plans): (crate::EngineAccess, Option<crate::CheckPlans<'_>>),
+    cx: &Context<'_>,
+    proof: &QueryProof,
     hot: Option<(PlanInput<'a>, &'a PlanNode)>,
     per_day_runs: Option<f64>,
-    q: &QueryStat,
+    q: &'a QueryStat,
     kind: StatementKind,
     cheap_plan: bool,
 ) -> (Remedy<'a>, Shows) {
     // The driver or the pool sends these around the application's statements: its settings are the lever.
-    if crate::sql::is_session_statement(&q.text) {
+    if proof.session_statement {
         return (Remedy::Session, Shows::FewerRuns);
     }
     if let Some((input, node)) = hot {
         let plan = input.wire();
-        if let Some(step) = scan_step(snapshot, Some(engine), plans, plan, node, q, kind) {
+        if let Some(step) = scan_step(proof, plan, node, q, kind) {
             return (Remedy::ScanStep(step), Shows::CheaperRuns);
         }
         // A covering index or a sorted index only where the plan's own rule says the step is worth it: covering a
         // seek that finds a row or two copies the selected columns into the index for nothing.
-        if crate::analysis::plan_presentation::insights_in(input).is_ok_and(|insights| {
-            insights.items.iter().any(|item| {
-                item.rule == culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id()
-                    && item.nodes.contains(&node.id)
-            })
-        }) && let Some(i) =
-            crate::analysis::views::plan_advice::catalog_insights_in(snapshot, q, input, Some(engine)).into_iter().find(
-                |i| {
-                    i.rule == culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id() && i.nodes.contains(&node.id)
-                },
-            )
-        {
-            return (Remedy::KeyLookups(i), Shows::CheaperRuns);
+        if let Some(advice) = proof.key_lookups.as_ref().filter(|advice| advice.nodes.contains(&node.id)) {
+            return (Remedy::KeyLookups(advice.clone()), Shows::CheaperRuns);
         }
-        if culprit_plans::insights::has_insight_in(input.portable(), crate::plan::PortablePlanRule::BigSort.id(), node)
-        {
+        if culprit_plans::insights::has_insight_in(input, PortablePlanRule::BigSort.id(), node) {
             // "Most of the work" only from half of what the plan costs, and a share only where the plan can state one.
             let part = match input.step_share(node) {
                 Some(share) if share >= 0.5 => Part::Most,
@@ -144,21 +137,21 @@ pub(super) fn heavy_remedy<'a>(
         let finds_nothing = finds_nothing_mostly(q, kind);
         return (Remedy::StorageWait { cheap_plan, finds_nothing }, Shows::CheaperRuns);
     }
-    let plan = check_query_plan(q, plans).map(|p| p.wire());
+    let plan = admitted_plan(q, proof).map(PlanInput::wire);
     // How often it runs is the cost on the same condition the summary says so: runs measured cheap. Only a statement
     // with no plan to judge its runs by is judged by its count alone.
     if cheap_plan {
-        return (fewer_runs(snapshot, q, kind, engine, plan, true), Shows::FewerRuns);
+        return (fewer_runs(proof, q, kind, true), Shows::FewerRuns);
     }
     if plan.is_none_or(|p| !p.weighed())
         && per_day_runs.is_some_and(|r| r >= 100_000.0)
-        && snapshot.workload.as_ref().map_or(q.mean_time_ms, |w| w.statement_mean_ms(q)) < 5.0
+        && cx.snapshot.workload.as_ref().map_or(q.mean_time_ms, |w| w.statement_mean_ms(q)) < 5.0
     {
-        return (fewer_runs(snapshot, q, kind, engine, plan, false), Shows::FewerRuns);
+        return (fewer_runs(proof, q, kind, false), Shows::FewerRuns);
     }
     let remedy = match kind {
-        StatementKind::Write => match super::super::chatty_query::counter_advice(snapshot, q, Some(engine)) {
-            Some(advice) => Remedy::Counter(advice),
+        StatementKind::Write => match proof.counter {
+            Some(isolated) => Remedy::Counter { isolated },
             None => Remedy::PerKind(KindAdvice::Write),
         },
         StatementKind::Locking => Remedy::PerKind(KindAdvice::Locking),
@@ -172,18 +165,12 @@ pub(super) fn heavy_remedy<'a>(
 
 impl Remedy<'_> {
     /// The fix, in words, and SQL where the remedy quotes some.
-    pub(super) fn fix(
-        &self,
-        snapshot: &Snapshot,
-        q: &QueryStat,
-        profile: &crate::Profile,
-        access: Option<crate::EngineAccess>,
-        plan: Option<&Plan>,
-    ) -> Fix {
+    pub(super) fn fix(&self, cx: &Context<'_>, q: &QueryStat, proof: &QueryProof, plan: Option<&Plan>) -> Fix {
+        let profile = cx.profile;
         match self {
-            Remedy::Idle(kind) => kind.fix(snapshot, q, profile),
+            Remedy::Idle(kind) => kind.fix(|| cx.support.lock_holder(proof.position)),
             Remedy::Measure { schema, table } => measure_fix(profile, schema, table),
-            Remedy::ScanStep(step) => step.fix(snapshot),
+            Remedy::ScanStep(step) => step.fix(cx),
             Remedy::Session => advice(session_fix(profile, &q.text)),
             Remedy::KeyLookups(i) => Fix { summary: i.fix.clone(), sql: i.fix_sql.clone(), cost: None },
             Remedy::BigSort(part) => {
@@ -195,12 +182,12 @@ impl Remedy<'_> {
                 advice(t!("check.heavy_query.fix.big_sort", part = part))
             }
             Remedy::StorageWait { cheap_plan, finds_nothing } => {
-                advice(storage_fix(snapshot, q, *cheap_plan, *finds_nothing, profile, plan))
+                advice(storage_fix(cx, q, *cheap_plan, *finds_nothing, plan))
             }
-            Remedy::FewerRuns { cheap_plan, lever } => {
-                advice(fewer_runs_fix(snapshot, q, *cheap_plan, lever, profile, access, plan))
+            Remedy::FewerRuns { cheap_plan, lever } => advice(fewer_runs_fix(cx, q, *cheap_plan, lever, plan)),
+            Remedy::Counter { isolated } => {
+                advice(crate::chatty_query::counter_fix(&cx.snapshot.server, *isolated, profile))
             }
-            Remedy::Counter(advice_text) => advice(advice_text.clone()),
             Remedy::PerKind(kind) => advice(match kind {
                 KindAdvice::Write => t!("check.heavy_query.fix.kind.write"),
                 KindAdvice::Locking => t!("check.heavy_query.fix.kind.locking"),
@@ -227,17 +214,10 @@ fn folds_many_rows(q: &QueryStat) -> bool {
 /// What the plan's own rules say of a step that scans a table with a filter ([`scan_step`]). The table is the one the
 /// step names, where it names one.
 #[derive(Clone, Copy)]
-pub(super) enum ScanStep<'a> {
+pub enum ScanStep<'a> {
     /// The scan keeps most of its table, yet runs return an order of magnitude fewer rows: a condition later in the
     /// plan narrows them, and the advice is about that condition ([`narrowed_later_fix`]).
-    NarrowedLater {
-        plan: &'a Plan,
-        engine: Option<crate::EngineAccess>,
-        table: Option<&'a str>,
-        kept: f64,
-        returned: f64,
-        narrowing: Narrowing<'a>,
-    },
+    NarrowedLater { plan: &'a Plan, table: Option<&'a str>, kept: f64, returned: f64, narrowing: Narrowing<'a> },
     /// The scan keeps too much for an index, about what the runs return: read less.
     ReadLess { table: Option<&'a str>, kept: f64 },
     /// The filter keeps few rows where the filtered-scan check would suggest an index.
@@ -248,9 +228,7 @@ pub(super) enum ScanStep<'a> {
 /// the scan keeps (read less), a condition later in the plan narrows it (that condition's index), or the filter keeps
 /// few rows where the filtered-scan check would suggest an index. None when the plan says none of these.
 pub(super) fn scan_step<'a>(
-    snapshot: &Snapshot,
-    engine: Option<crate::EngineAccess>,
-    plans: Option<crate::CheckPlans<'_>>,
+    proof: &QueryProof,
     plan: &'a Plan,
     node: &'a PlanNode,
     q: &QueryStat,
@@ -262,13 +240,11 @@ pub(super) fn scan_step<'a>(
     let table = node.object.as_deref();
     // An index only where the filtered-scan check would suggest one: enough rows, a filter that keeps few by an
     // estimate that isn't a guess, columns an index can seek on, and no index already leading with them.
-    let index_pays = scan_groups_in(snapshot, engine?, plans)
-        .iter()
-        .any(|g| g.queries.iter().any(|(scanned, id)| scanned.id == q.id && *id == node.id));
+    let index_pays = proof.indexable_scans.contains(&node.id);
     match node.kept_share() {
         // The bar every index suggestion uses: past it the scan is the right plan, and the fix is to read less, once
         // the rows the statement returns say it needs what the scan keeps.
-        Some(kept) if kept > crate::INDEX_KEEPS_AT_MOST => {
+        Some(kept) if kept > INDEX_KEEPS_AT_MOST => {
             let kept_rows = node.rows_read_total().map(|read| read * kept);
             // The nearest condition above the scan: where the plan narrows what the scan keeps.
             let narrowing = narrowing_above(plan, node.id);
@@ -277,10 +253,10 @@ pub(super) fn scan_step<'a>(
                 // aggregate returns one row per group whatever it reads, so its rows say so only where a condition
                 // above the scan narrows them before they're grouped.
                 (Some(k), Some(returned))
-                    if returned * crate::MISESTIMATE_FACTOR < k
+                    if returned * MISESTIMATE_FACTOR < k
                         && (kind != StatementKind::Aggregate || !matches!(narrowing, Narrowing::Unseen)) =>
                 {
-                    Some(ScanStep::NarrowedLater { plan, engine, table, kept, returned, narrowing })
+                    Some(ScanStep::NarrowedLater { plan, table, kept, returned, narrowing })
                 }
                 // About as many as the scan keeps: what the caller asks for. Without the rows the runs return,
                 // nothing says so, and nothing is claimed.
@@ -294,11 +270,11 @@ pub(super) fn scan_step<'a>(
 }
 
 impl ScanStep<'_> {
-    pub(super) fn fix(&self, snapshot: &Snapshot) -> Fix {
+    pub(super) fn fix(&self, cx: &Context<'_>) -> Fix {
         let named = |table: Option<&str>| table.map_or_else(|| t!("check.heavy_query.the_table"), str::to_string);
         match *self {
-            ScanStep::NarrowedLater { plan, engine, table, kept, returned, narrowing } => {
-                narrowed_later_fix(snapshot, engine, plan, &named(table), kept, returned, narrowing)
+            ScanStep::NarrowedLater { plan, table, kept, returned, narrowing } => {
+                narrowed_later_fix(&catalog(cx), plan, &named(table), kept, returned, narrowing)
             }
             ScanStep::ReadLess { table, kept } => {
                 advice(t!("check.heavy_query.fix.scan.read_less", table = named(table), kept = format::percent(kept)))
@@ -313,18 +289,11 @@ impl ScanStep<'_> {
 /// stale the moment one is written. A write has to happen, so its levers are skipping it where it changes nothing,
 /// more rows per statement, and an index no read uses ([`write_lever`]); or, for one that hands out numbers,
 /// chatty-query's.
-fn fewer_runs<'a>(
-    snapshot: &Snapshot,
-    q: &QueryStat,
-    kind: StatementKind,
-    engine: crate::EngineAccess,
-    plan: Option<&Plan>,
-    cheap_plan: bool,
-) -> Remedy<'a> {
+fn fewer_runs<'a>(proof: &QueryProof, q: &QueryStat, kind: StatementKind, cheap_plan: bool) -> Remedy<'a> {
     let lever = match kind {
-        StatementKind::Write => match super::super::chatty_query::counter_advice(snapshot, q, Some(engine)) {
-            Some(advice) => return Remedy::Counter(advice),
-            None => RunsLever::Write(write_lever(snapshot, q, engine, plan)),
+        StatementKind::Write => match proof.counter {
+            Some(isolated) => return Remedy::Counter { isolated },
+            None => RunsLever::Write(write_lever(q, proof)),
         },
         _ if finds_nothing_mostly(q, kind) => RunsLever::FindsNothing,
         _ => RunsLever::Cache,
@@ -333,15 +302,7 @@ fn fewer_runs<'a>(
 }
 
 /// [`fewer_runs`] in words, opened by what shows the cost is how often it runs: a plan measured cheap, or the count.
-fn fewer_runs_fix(
-    snapshot: &Snapshot,
-    q: &QueryStat,
-    cheap_plan: bool,
-    lever: &RunsLever,
-    profile: &crate::Profile,
-    access: Option<crate::EngineAccess>,
-    plan: Option<&Plan>,
-) -> String {
+fn fewer_runs_fix(cx: &Context<'_>, q: &QueryStat, cheap_plan: bool, lever: &RunsLever, plan: Option<&Plan>) -> String {
     let opening = || {
         if cheap_plan {
             t!("check.heavy_query.fix.fewer_runs.cheap_plan")
@@ -350,8 +311,8 @@ fn fewer_runs_fix(
         }
     };
     match lever {
-        RunsLever::Write(lever) => write_fix(snapshot, q, cheap_plan, lever, profile, access),
-        RunsLever::FindsNothing => [opening(), finds_nothing(snapshot, plan)].join(" "),
+        RunsLever::Write(lever) => write_fix(cx, q, cheap_plan, lever),
+        RunsLever::FindsNothing => [opening(), finds_nothing(cx, plan)].join(" "),
         RunsLever::Cache => [opening(), t!("check.heavy_query.fix.fewer_runs.cache")].join(" "),
     }
 }
@@ -369,8 +330,8 @@ enum WriteVerb {
 }
 
 impl WriteVerb {
-    fn of(q: &QueryStat) -> WriteVerb {
-        match first_verb(main_statement(&q.text)).map(|(_, v)| v) {
+    fn of(q: &QueryStat, verb: Option<&str>) -> WriteVerb {
+        match verb {
             Some("insert") if upsert(q) != Upsert::No => WriteVerb::InsertOrUpdate,
             Some("insert") => WriteVerb::Insert,
             Some("update") => WriteVerb::Update,
@@ -437,18 +398,18 @@ fn runs_changing_nothing(q: &QueryStat) -> Option<(f64, bool)> {
 /// (and how many runs change none), and the log it writes where the engine counts it. "Each run inserts 0.25 rows on
 /// average (75% of its runs insert nothing) and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote: 6.7 KB
 /// and 2.7 full-page images (…) for each row it inserts."
-pub(super) fn write_cost(snapshot: &Snapshot, q: &QueryStat, profile: &crate::Profile) -> String {
+pub(super) fn write_cost(cx: &Context<'_>, q: &QueryStat, proof: &QueryProof) -> String {
     // A statement that stopped running is told in the past.
-    let tense = if crate::analysis::all_stopped(snapshot, &[q]) { "past" } else { "present" };
-    let verb = WriteVerb::of(q).select();
+    let tense = if is_stopped(cx, q) { "past" } else { "present" };
+    let verb = WriteVerb::of(q, proof.verb).select();
     let opening = if upsert(q) == Upsert::No && runs_changing_nothing(q).is_some() {
         t!("check.heavy_query.write_cost.checking", tense = tense)
     } else {
         t!("check.heavy_query.write_cost.write_itself", tense = tense)
     };
     let rows = q.rows_handled_per_execution();
-    let log_kind = profile.statement_metrics().log;
-    let postgres = log_kind == crate::WriteLog::Wal;
+    let log_kind = cx.profile.statement_metrics().log;
+    let records_full_images = log_kind == culprit_model::statement_metrics::WriteLog::Wal;
     let costs = q.costs.as_ref();
     let log = costs.and_then(|c| c.log_bytes).filter(|b| *b > 0.0 && q.executions > 0.0);
     // What a run changes, and in brackets what its rows don't show: that a get-or-create rewrites the row it finds, and
@@ -456,7 +417,7 @@ pub(super) fn write_cost(snapshot: &Snapshot, q: &QueryStat, profile: &crate::Pr
     let changes = rows.map(|rows| {
         // Culprit's scans keep a statement's runs and time, not its rows: where its summary leads with them, what a
         // run changes is said over the totals it comes from (a recent entry's are mostly those scans' runs).
-        let basis = crate::analysis::support::totals_basis(snapshot, q);
+        let basis = totals_basis(cx, q);
         let mut changes = vec![t!(
             "check.heavy_query.write_cost.changes",
             tense = tense,
@@ -493,11 +454,11 @@ pub(super) fn write_cost(snapshot: &Snapshot, q: &QueryStat, profile: &crate::Pr
         "check.heavy_query.write_cost.log",
         tense = tense,
         size = format::bytes(log / q.executions),
-        log = wire_name(&log_kind),
+        log = log_name(log_kind),
         shared = if share.is_some() { "yes" } else { "no" },
         share = share.map(format::percent).unwrap_or_default()
     );
-    let images = costs.and_then(|c| c.log_full_pages).filter(|n| *n > 0.0 && postgres);
+    let images = costs.and_then(|c| c.log_full_pages).filter(|n| *n > 0.0 && records_full_images);
     // Per row it changes, where that differs from per run.
     let per_row = rows.filter(|r| *r != 1.0).map(|r| r * q.executions).filter(|r| *r >= 1.0);
     let sentence = match (changes, per_row, images) {
@@ -557,11 +518,7 @@ fn rows_a_run_shown(rows: f64) -> f64 {
 /// already there), skipping them; otherwise more rows per statement, in one transaction unless another transaction can
 /// insert the same key (holding it longer makes that one wait longer); and dropping an index only where the table has
 /// one no read uses.
-fn write_lever(snapshot: &Snapshot, q: &QueryStat, access: crate::EngineAccess, plan: Option<&Plan>) -> WriteLever {
-    let verb = WriteVerb::of(q);
-    let grammar = || access.grammar();
-    let targets = crate::analysis::support::write_targets_with(q, plan, grammar);
-    let table = targets.into_iter().find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));
+fn write_lever(q: &QueryStat, proof: &QueryProof) -> WriteLever {
     let how = match (upsert(q), runs_changing_nothing(q)) {
         // A get-or-create rewrites the row it finds on every run that finds one: the levers are not sending it when
         // the application has the row, and not rewriting it when it is there.
@@ -570,37 +527,19 @@ fn write_lever(snapshot: &Snapshot, q: &QueryStat, access: crate::EngineAccess, 
         (Upsert::No, Some((share, exact))) => WriteHow::SkipNothing { share, exact },
         // Several rows in one transaction hold their locks until it commits: where another transaction can insert
         // the same key, it waits that much longer.
-        (Upsert::No, None) => WriteHow::Batch {
-            one_transaction: !table
-                .is_some_and(|t| verb == WriteVerb::Insert && inserts_repeatable_key(snapshot, q, t)),
-        },
+        (Upsert::No, None) => WriteHow::Batch { one_transaction: !proof.repeats_insert_key },
     };
-    // An index no read uses still costs every write an entry: the one index advice a write's count supports.
-    let unused: Vec<String> = table
-        .map(|t| {
-            snapshot
-                .indexes_on(&t.schema, &t.name)
-                .filter(|i| crate::analysis::indexes::is_unused_in(snapshot, i, access.profile()))
-                .map(|i| i.name.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    WriteLever { how, unused }
+    let unused = proof.unused_indexes.clone();
+    WriteLever { how, verb: WriteVerb::of(q, proof.verb), unused }
 }
 
 /// [`write_lever`] in words. That its plan has nothing to make faster only where a plan measured its runs cheap
 /// (`cheap`); a statement judged by its count alone has none.
-fn write_fix(
-    snapshot: &Snapshot,
-    q: &QueryStat,
-    cheap: bool,
-    lever: &WriteLever,
-    profile: &crate::Profile,
-    access: Option<crate::EngineAccess>,
-) -> String {
-    let verb = WriteVerb::of(q);
+fn write_fix(cx: &Context<'_>, q: &QueryStat, cheap: bool, lever: &WriteLever) -> String {
+    let profile = cx.profile;
+    let verb = lever.verb;
     // A statement that stopped running is told in the past.
-    let tense = if crate::analysis::all_stopped(snapshot, &[q]) { "past" } else { "present" };
+    let tense = if is_stopped(cx, q) { "past" } else { "present" };
     let opening = match lever.how {
         WriteHow::SkipNothing { .. } => t!("check.heavy_query.fix.write.opening_nothing", tense = tense),
         _ if cheap => t!("check.heavy_query.fix.write.opening_cheap_plan", tense = tense),
@@ -612,7 +551,7 @@ fn write_fix(
         WriteHow::SkipNothing { share, exact } => {
             // What its runs did, in the past once it stopped; the advice stays for the code that sends it. Said over
             // the totals the rows come from, where the summary leads with Culprit's scans.
-            let basis = crate::analysis::support::totals_basis(snapshot, q);
+            let basis = totals_basis(cx, q);
             let (exact, share) = (if exact { "yes" } else { "no" }, format::percent(share));
             let over = if basis.is_some() { "totals" } else { "none" };
             let basis = basis.unwrap_or_default();
@@ -640,9 +579,9 @@ fn write_fix(
         WriteHow::Batch { one_transaction } => {
             // In the engine's terms; an UPDATE or a DELETE by its keys, anything else by its rows.
             let how = match verb {
-                WriteVerb::Update => many_keys(profile, "UPDATE"),
-                WriteVerb::Delete => many_keys(profile, "DELETE"),
-                _ => bulk_insert(profile),
+                WriteVerb::Update => profile.many_keys_phrase("UPDATE"),
+                WriteVerb::Delete => profile.many_keys_phrase("DELETE"),
+                _ => profile.bulk_insert_phrase(),
             };
             t!(
                 "check.heavy_query.fix.write.batch",
@@ -658,7 +597,7 @@ fn write_fix(
             "check.heavy_query.fix.write.unused_indexes",
             count = lever.unused.len(),
             indexes = format::list(&lever.unused),
-            since = access.map(|access| since_phrase_in(snapshot, access)).unwrap_or_default()
+            since = cx.support.index_epoch()
         ));
     }
     fix.join(" ")
@@ -667,14 +606,13 @@ fn write_fix(
 /// What to do about a read whose runs mostly find nothing. Caching its answer isn't one: "not there" stops being true
 /// the moment the row is written. Where its plan seeks a unique index, that index is named: it is the one an insert
 /// handling the duplicate-key error relies on, and it exists already.
-fn finds_nothing(snapshot: &Snapshot, plan: Option<&Plan>) -> String {
+fn finds_nothing(cx: &Context<'_>, plan: Option<&Plan>) -> String {
     // The unique index its plan seeks: its name, its table, and the rows it holds where it is filtered.
     let unique = plan.and_then(|plan| {
         plan.nodes().into_iter().filter(|n| n.kind == NodeKind::Seek).find_map(|n| {
-            let (schema, table) = crate::analysis::indexes::plan_target(snapshot, n)?;
+            let (schema, table) = plan_target(&cx.snapshot.server.database, n)?;
             let name = n.names.index.as_ref()?.as_str();
-            let index = snapshot
-                .indexes_on(&schema, &table)
+            let index = indexes_on(&cx.snapshot.indexes, &schema, &table)
                 .find(|i| i.name.eq_ignore_ascii_case(name) && (i.is_unique || i.is_primary_key) && !i.is_disabled)?;
             Some((index.name.clone(), format!("{schema}.{table}"), index.filter.clone()))
         })
@@ -699,18 +637,17 @@ fn finds_nothing_mostly(q: &QueryStat, kind: StatementKind) -> bool {
 /// The fix for a read whose runs spend most of their time waiting for storage. Waiting alone cannot distinguish
 /// cache pressure, cold pages or storage latency; preserve that uncertainty before suggesting more memory.
 fn storage_fix(
-    snapshot: &Snapshot,
+    cx: &Context<'_>,
     q: &QueryStat,
     cheap_plan: bool,
     finds_nothing_mostly: bool,
-    profile: &crate::Profile,
     plan: Option<&Plan>,
 ) -> String {
     let mut fix = match q.reads_per_execution().map(|r| r.round().max(1.0)) {
         Some(n) => {
             let reads = format::count(n);
             // What the engine counts a statement's reads in: rows examined (MySQL) or pages.
-            let mut opening = vec![match profile.statement_metrics().reads {
+            let mut opening = vec![match cx.profile.statement_metrics().reads {
                 ReadUnit::RowsRead => t!("check.heavy_query.fix.storage.reads_rows_read", n = n, reads = reads),
                 ReadUnit::RowsExamined => t!("check.heavy_query.fix.storage.reads_rows_examined", n = n, reads = reads),
                 ReadUnit::Pages => t!("check.heavy_query.fix.storage.reads_pages", n = n, reads = reads),
@@ -725,7 +662,7 @@ fn storage_fix(
     };
     fix.push(t!("check.heavy_query.fix.storage.compare"));
     if finds_nothing_mostly {
-        fix.push(finds_nothing(snapshot, plan));
+        fix.push(finds_nothing(cx, plan));
     } else if cheap_plan {
         fix.push(t!("check.heavy_query.fix.storage.fewer_runs"));
     }
@@ -734,7 +671,7 @@ fn storage_fix(
 
 /// A seek followed by a filter, beside a statement that reads many pages and returns little. The plan's estimates
 /// and the statement's recorded reads are separate evidence: pages cannot establish how many rows a lookup handled.
-pub(super) struct ResidualRead<'a> {
+pub struct ResidualRead<'a> {
     /// The seek, and the step that checks each row it finds: the seek itself, or a lookup into the table.
     seek: &'a PlanNode,
     pub(super) check: &'a PlanNode,
@@ -750,13 +687,13 @@ pub(super) struct ResidualRead<'a> {
 }
 
 pub(super) fn residual_read<'a>(
-    snapshot: &Snapshot,
+    cx: &Context<'_>,
     input: PlanInput<'a>,
     reads: f64,
     returns: Returns,
 ) -> Option<ResidualRead<'a>> {
     let plan = input.wire();
-    let read_unit = input.admitted_view().policy().read_unit();
+    let read_unit = input.policy().read_unit();
     let nodes = plan.nodes();
     let (seek, check) = nodes
         .iter()
@@ -774,9 +711,9 @@ pub(super) fn residual_read<'a>(
             })?;
             Some((seek, seek))
         })?;
-    let mut keys = predicate_columns(seek.seek_predicate.as_deref().unwrap_or_default());
+    let mut keys = (cx.support.predicate_columns())(seek.seek_predicate.as_deref().unwrap_or_default());
     keys.equality.append(&mut keys.range);
-    let checked_columns = predicate_columns(check.predicate.as_deref()?);
+    let checked_columns = (cx.support.predicate_columns())(check.predicate.as_deref()?);
     let mut checked = checked_columns.equality.clone();
     checked.extend(checked_columns.range.into_iter().take(1));
     if keys.equality.is_empty()
@@ -785,7 +722,7 @@ pub(super) fn residual_read<'a>(
     {
         return None;
     }
-    let (schema, table) = crate::analysis::indexes::plan_target(snapshot, seek)?;
+    let (schema, table) = plan_target(&cx.snapshot.server.database, seek)?;
     Some(ResidualRead { seek, check, schema, table, sought: keys.equality, checked, read_unit, reads, returns })
 }
 
@@ -833,7 +770,7 @@ impl ResidualRead<'_> {
 
 /// What to measure before changing anything for lookups whose row counts only an actual plan can establish: those
 /// counts, and the IO on `schema.table` in the same run.
-fn measure_fix(profile: &crate::Profile, schema: &str, table: &str) -> Fix {
+pub fn measure_fix(profile: &Profile, schema: &str, table: &str) -> Fix {
     let capture = if profile.abilities().last_actual_plan {
         t!("check.heavy_query.fix.measure.retained_plan")
     } else {
@@ -844,7 +781,7 @@ fn measure_fix(profile: &crate::Profile, schema: &str, table: &str) -> Fix {
 
 /// What to change for a statement the driver or the connection pool sends ([`culprit_core::sql::is_session_statement`]):
 /// the pool's or the driver's settings, never the application's code, and each kind of statement has its own.
-pub(super) fn session_fix(profile: &crate::Profile, text: &str) -> String {
+pub fn session_fix(profile: &Profile, text: &str) -> String {
     let command = first_keyword(text);
     match command.as_str() {
         "begin" | "start" | "commit" | "rollback" | "end" | "savepoint" | "release" => {

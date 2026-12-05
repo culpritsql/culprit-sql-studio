@@ -131,6 +131,10 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Optimizer diagnoses supplied by the owner of the prepared scan.
     /// Owner diagnoses whose witnesses borrow from the prepared scan and its admitted base.
+    fn key_lookup_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
+        None
+    }
+
     fn check_plan_warnings(
         &self,
         _plan: culprit_plans::insights::PlanInput<'_>,

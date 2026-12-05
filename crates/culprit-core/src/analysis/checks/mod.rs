@@ -1,8 +1,5 @@
-//! Every built-in check, one directory per area and one file per check. A check looks for one kind of problem in two
-//! steps, both pure functions of the snapshot: it decides what the evidence supports, as typed cases with no prose, then
-//! words each case as a finding from the language catalogs. It has a description (`<name>_info()`), is declared as a
-//! [`culprit_core::Diagnosis`] with [`check!`], and is listed in its area's `CHECKS`. Checks never touch a connection,
-//! and each follows the evidence rules in `crate::support` (docs/ARCHITECTURE.md lists them).
+//! Registered diagnoses consume admitted scans and owner evidence. Check Kit decides, words and builds each finding;
+//! Core binds native observations to the selected acquisition and keeps the shipped registration order.
 //!
 //! | Area | What it looks at |
 //! |---|---|
@@ -15,15 +12,7 @@
 //! | `config/` | settings, per engine |
 //! | `deadlocks.rs`, `actual.rs` | deadlocks, and whether the engine keeps actual plans |
 
-use crate::Check;
-
-/// Declares a check as a type, listed in its area's `CHECKS`.
-///
-/// `check!(HeavyQueryCheck: heavy_query_info, decide = cases, render = finding, case<'s> = Case<'s>, evidence = &[..])`
-/// makes `HeavyQueryCheck` a [`culprit_core::Diagnosis`]: `cases(&Snapshot) -> Vec<Case>` establishes what the
-/// evidence supports, with no prose, and `finding(&Snapshot, Case) -> Finding` words one case. That is the shape every
-/// check has (see CLAUDE.md, "decide before you word"); a `Diagnosis` is a `culprit_core::Check`, the same thing an
-/// embedding application plugs in.
+/// Bind one shipped check to its Kit diagnosis and its declared evidence gate.
 macro_rules! check {
     ($ty:ident: $info:ident, kit = $run:path, evidence = $requirements:expr $(,)?) => {
         pub(crate) struct $ty;
@@ -34,60 +23,21 @@ macro_rules! check {
             }
 
             fn evidence_in(
-                &self, snapshot: &crate::SnapshotDraft, engine: crate::EngineAccess,
+                &self,
+                snapshot: &crate::SnapshotDraft,
+                engine: crate::EngineAccess,
             ) -> crate::CheckEvidence {
                 crate::analysis::evidence::assess_in($requirements, snapshot, engine)
             }
 
             fn run(
-                &self, source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>,
+                &self,
+                source: crate::ResolvedSnapshot<'_>,
+                scan: &culprit_check_kit::Scan<'_>,
             ) -> crate::Result<Vec<crate::Finding>> {
                 $run(source, scan)
             }
         }
-    };
-    ($ty:ident: $info:ident $(, select = $select:ident)?, decide = $decide:path $(, policy = $policy:ident)?, render = $render:path, case<$l:lifetime> = $case:ty $(, evidence = $requirements:expr)? $(,)?) => {
-        #[doc = concat!("The `", stringify!($info), "` check, as a `culprit_core::Diagnosis`.")]
-        pub struct $ty;
-
-        impl crate::Diagnosis for $ty {
-            type Case<$l> = $case;
-
-            fn info_in(&self, engines: crate::CheckEngines<'_>) -> crate::CheckInfo {
-                engines.restrict(check!(@info $info, engines $(, $select)?))
-            }
-
-            fn decide_in<$l>(
-                &self, snapshot: &$l crate::SnapshotDraft, engine: crate::EngineAccess, plans: crate::CheckPlans<'_>,
-            ) -> Vec<Self::Case<$l>> {
-                check!(@decide $decide, snapshot, engine, plans $(, $policy)?)
-            }
-
-            fn render<$l>(&self, snapshot: &$l crate::SnapshotDraft, case: Self::Case<$l>) -> crate::Finding {
-                $render(snapshot, case)
-            }
-
-            fn evidence_in(
-                &self, snapshot: &crate::SnapshotDraft, engine: crate::EngineAccess,
-            ) -> crate::CheckEvidence {
-                crate::analysis::evidence::assess_in(check!(@requirements $($requirements)?), snapshot, engine)
-            }
-        }
-    };
-    (@info $info:ident, $engines:ident, roster) => { $info($engines) };
-    (@info $info:ident, $engines:ident) => { $info() };
-    (@decide $decide:path, $snapshot:ident, $engine:ident, $plans:ident, plans) => { $decide($snapshot, $engine, $plans) };
-    (@decide $decide:path, $snapshot:ident, $engine:ident, $plans:ident, admitted) => {
-        { let _ = $plans; $decide($snapshot, $engine) }
-    };
-    (@decide $decide:path, $snapshot:ident, $engine:ident, $plans:ident) => {
-        { let _ = ($engine, $plans); $decide($snapshot) }
-    };
-    (@requirements) => {
-        &[]
-    };
-    (@requirements $requirements:expr) => {
-        $requirements
     };
 }
 
@@ -135,11 +85,7 @@ pub(crate) fn test_kit_run(check: &dyn KitCheck, snapshot: &crate::SnapshotDraft
     check.run(source, &scan).unwrap()
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum BuiltinCheck {
-    Legacy(&'static dyn Check),
-    Kit(&'static dyn KitCheck),
-}
+pub(crate) type BuiltinCheck = &'static dyn KitCheck;
 
 /// Every area's checks, in the order they run.
 pub(crate) fn builtins() -> Vec<BuiltinCheck> {

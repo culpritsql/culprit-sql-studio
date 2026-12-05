@@ -16,17 +16,14 @@ pub use crate::analysis::checks::postgres::xid_age::*;
 pub use stale_stats::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::Kit;
-    [
-        Kit(&crate::engines::COLUMNAR_HEALTH_CHECK),
-        Kit(&StaleStatsCheck),
-        Kit(&HeapTableCheck),
-        Kit(&DeadRowsCheck),
-        Kit(&XidAgeCheck),
-        Kit(&crate::analysis::checks::postgres::multixact_age::MultixactAgeCheck),
-    ]
-};
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
+    &crate::engines::COLUMNAR_HEALTH_CHECK,
+    &StaleStatsCheck,
+    &HeapTableCheck,
+    &DeadRowsCheck,
+    &XidAgeCheck,
+    &crate::analysis::checks::postgres::multixact_age::MultixactAgeCheck,
+];
 
 /// Native data horizons only. A larger catalog horizon cannot hide a smaller application-data hold.
 pub(crate) fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<crate::OpenTransaction> {
