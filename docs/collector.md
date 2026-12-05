@@ -2056,7 +2056,7 @@ The generated contract has 13 original-evidence tables, three derived-diagnosis 
 |---|---|
 | `CulpritQueryRuntimeV1`, `CulpritQueryWaitsV1` | Native intervals and source-declared dimensions; optional query/plan references, exact counts and explicit metric units |
 | `CulpritQueryDefinitionsV1`, `CulpritPlanDefinitionsV1` | Versioned native definitions and bounded payload references |
-| `CulpritResourceSamplesV1`, `CulpritWaitCountersV1` | Database/resource scope, aggregation, reset evidence and unknown values |
+| `CulpritResourceSamplesV2`, `CulpritWaitCountersV1` | Database/resource scope, aggregation, reset evidence and unknown values |
 | `CulpritActivityV1` | Native session/request generations, statement identities, wait targets and available wait-owner references in one authenticated activity row |
 | `CulpritDeadlocksV1` | Native event position, time, graph identity and recovery references |
 | `CulpritOperationalV1`, `CulpritReplicationV1` | Typed operational facts, including diagnostic revisions that reference original native evidence; native counters and replication observations |

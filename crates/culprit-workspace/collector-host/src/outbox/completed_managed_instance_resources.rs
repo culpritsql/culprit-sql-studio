@@ -11,7 +11,6 @@ use culprit_read::cancellation::CollectionCancellation;
 pub struct CompletedResourceSamples {
     completed: CompletedCapture,
 }
-pub type CompletedManagedInstanceResources = CompletedResourceSamples;
 impl CompletedResourceSamples {
     pub fn connection(&self) -> &str {
         &self.completed.connection
@@ -25,10 +24,14 @@ impl CompletedResourceSamples {
     pub fn bytes_read(&self) -> u64 {
         self.completed.bytes_read
     }
-    pub fn into_samples(
+    fn into_samples(
         self,
-    ) -> Result<(CollectionDescription, DiagnosticCaptureRef, Vec<CapturedSnapshotPosition>, Vec<ResourceMeasurement>)>
-    {
+    ) -> Result<(
+        CollectionDescription,
+        DiagnosticCaptureRef,
+        Vec<CapturedSnapshotPosition>,
+        Vec<MssqlManagedInstanceResourceSample>,
+    )> {
         if self.completed.records.len() != self.completed.row_ordinals.len() {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
@@ -44,7 +47,7 @@ impl CompletedResourceSamples {
             .records
             .into_iter()
             .map(|row| match row.record {
-                TelemetryRecord::ResourceSample(value) => Ok(value),
+                TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(value)) => Ok(*value),
                 _ => Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
             })
             .collect::<Result<Vec<_>>>()?;
@@ -53,9 +56,6 @@ impl CompletedResourceSamples {
     pub fn into_managed_instance_read(self) -> Result<CapturedManagedInstanceResourceRead> {
         let (source, capture, positions, observations) = self.into_samples()?;
         CapturedManagedInstanceResourceRead::captured(source, capture, positions, observations, true)
-    }
-    pub fn into_read(self) -> Result<CapturedManagedInstanceResourceRead> {
-        self.into_managed_instance_read()
     }
 }
 impl OutboxDelivery {

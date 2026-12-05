@@ -123,7 +123,11 @@ async fn explicit_pool_capture_uses_the_common_lifecycle_without_a_synthetic_dat
             roster.require(&description.target.engine()).unwrap(),
         )
         .unwrap();
-        let TelemetryRecord::ResourceSample(sample) = exported.record else { panic!() };
+        let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
+            exported.record
+        else {
+            panic!()
+        };
         assert!(sample.replica_id.is_none());
         assert!(sample.is_valid());
     }

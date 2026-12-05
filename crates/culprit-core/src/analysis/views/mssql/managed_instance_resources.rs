@@ -6,7 +6,7 @@ use crate::{
 use culprit_model::{Result, format, locate_error, t};
 pub struct ManagedInstanceResourceEvidence<'a> {
     pub source: &'a CollectionDescription,
-    pub observations: &'a [ResourceMeasurement],
+    pub observations: &'a [MssqlManagedInstanceResourceSample],
     pub read_complete: bool,
 }
 
@@ -54,8 +54,7 @@ pub fn explain(evidence: ManagedInstanceResourceEvidence<'_>) -> Result<ManagedI
         report.limitations.push(stop.error().message);
     }
     for row in evidence.observations {
-        let native = row.mssql_managed_instance.as_ref().ok_or_else(|| locate_error!(invalid()))?;
-        report.intervals.push(interval(native, &history.layout));
+        report.intervals.push(interval(row, &history.layout));
     }
     Ok(report)
 }

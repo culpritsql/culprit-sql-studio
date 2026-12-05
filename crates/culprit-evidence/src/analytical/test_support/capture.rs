@@ -187,8 +187,15 @@ impl EvidenceDomain for FixtureDomain {
         }))
     }
 
-    fn prepare_row(input: &mut Value, _: PublicationRow<'_, FixtureSource, ExportedRecord<FixtureRow>>) -> Result<()> {
-        input["_projection"] = json!({"payloads": [], "resource_metrics": []});
+    fn prepare_row(
+        input: &mut Value,
+        row: PublicationRow<'_, FixtureSource, ExportedRecord<FixtureRow>>,
+    ) -> Result<()> {
+        input["_projection"] = json!({"payloads": [], "resource_sample": {
+            "at": row.row().record.data.at,
+            "data_io_accounting": row.row().record.data.data_io_accounting,
+            "metrics": [],
+        }});
         Ok(())
     }
 

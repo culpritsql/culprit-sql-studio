@@ -14,7 +14,7 @@ pub fn decode_record(
 ) -> Result<Decoded<TelemetryRecord>> {
     let payloads = payloads::references(values)?;
     let native = match stream {
-        TelemetryStream::ResourceSamples => Decoded::Record(Box::new(resources(values)?)),
+        TelemetryStream::ResourceSamples => Decoded::Record(Box::new(resources(source, values)?)),
         TelemetryStream::WaitCounterSamples => Decoded::Record(Box::new(wait_counter(values)?)),
         TelemetryStream::SettingObservations => Decoded::Record(Box::new(setting(values)?)),
         TelemetryStream::ActivityObservations => activity(values, &payloads)?,
@@ -169,8 +169,8 @@ fn fact_record(
     })
 }
 
-fn resources(values: &Map<String, Value>) -> Result<TelemetryRecord> {
-    let at = text(values, "SampleAt")?.into();
+fn resources(source: &CollectionDescription, values: &Map<String, Value>) -> Result<TelemetryRecord> {
+    let at = canonical_time(text(values, "SampleAt")?).map_err(|_| locate_error!(invalid()))?;
     let replica_id = match values.get("ReplicaId") {
         Some(Value::Null) => None,
         Some(Value::String(id)) => Some(id.clone()),
@@ -179,23 +179,32 @@ fn resources(values: &Map<String, Value>) -> Result<TelemetryRecord> {
     let replica_role =
         serde_json::from_value(values.get("ReplicaRole").ok_or_else(|| locate_error!(invalid()))?.clone())
             .map_err(|_| locate_error!(invalid()))?;
+    let metric_values = values.get("Metrics").ok_or_else(|| locate_error!(invalid()))?;
     let metrics: Vec<ResourceMetricSample> =
-        serde_json::from_value(values.get("Metrics").ok_or_else(|| locate_error!(invalid()))?.clone())
-            .map_err(|_| locate_error!(invalid()))?;
+        serde_json::from_value(metric_values.clone()).map_err(|_| locate_error!(invalid()))?;
     let data_io_accounting =
         serde_json::from_value(values.get("DataIoAccounting").ok_or_else(|| locate_error!(invalid()))?.clone())
             .map_err(|_| locate_error!(invalid()))?;
-    Ok(TelemetryRecord::ResourceSample(ResourceMeasurement {
-        mssql_managed_instance: serde_json::from_value(
-            values.get("ManagedInstanceInterval").ok_or_else(|| locate_error!(invalid()))?.clone(),
-        )
-        .map_err(|_| locate_error!(invalid()))?,
-        data_io_accounting,
-        at,
-        replica_id,
-        replica_role,
-        metrics,
-    }))
+    let projected = ResourceMeasurement { data_io_accounting, at, replica_id, replica_role, metrics };
+    let native = values.get("NativeSample").ok_or_else(|| locate_error!(invalid()))?;
+    if native.is_null() {
+        return Ok(TelemetryRecord::from(projected));
+    }
+    let row: ResourceSampleRecord = serde_json::from_value(native.clone()).map_err(|_| locate_error!(invalid()))?;
+    if !matches!(row, ResourceSampleRecord::ManagedInstance(_)) || !row.is_valid() {
+        return Err(locate_error!(invalid()));
+    }
+    let expected = row.analytical_measurement();
+    let scope = source.target.measurement_scope();
+    let subject_claims_match = metric_values.as_array().is_some_and(|metrics| {
+        metrics.iter().zip(&expected.metrics).all(|(value, metric)| {
+            value.get("describes_subject").and_then(Value::as_bool) == Some(metric.describes_subject(scope))
+        })
+    });
+    if expected.as_ref() != &projected || !subject_claims_match {
+        return Err(locate_error!(invalid(), "evidence.resource_sample.projection_matches_original"));
+    }
+    Ok(TelemetryRecord::ResourceSample(row))
 }
 
 fn wait_counter(values: &Map<String, Value>) -> Result<TelemetryRecord> {

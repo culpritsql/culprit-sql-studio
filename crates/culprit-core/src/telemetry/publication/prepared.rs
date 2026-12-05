@@ -61,17 +61,18 @@ pub fn prepare(input: &mut Value, record: &TelemetryRecord, target: &CollectionT
             input["_projection"]["details"] = details;
         }
         TelemetryRecord::ResourceSample(row) => {
-            let metrics = row
-                .metrics
-                .iter()
-                .map(|metric| {
-                    let mut value = serde_json::to_value(metric)
-                        .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.resource_metric_serialize"))?;
-                    value["describes_subject"] = json!(metric.describes_subject(target));
-                    Ok(value)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            input["_projection"]["resource_metrics"] = json!(metrics);
+            let measurement = row.analytical_measurement();
+            input["_projection"]["resource_sample"] = json!({
+                "at": measurement.at,
+                "data_io_accounting": measurement.data_io_accounting,
+                "replica_id": measurement.replica_id,
+                "replica_role": measurement.replica_role,
+                "metrics": resource_metrics(&measurement.metrics, target)?,
+                "native_sample": match row {
+                    ResourceSampleRecord::ManagedInstance(_) => json!(row),
+                    ResourceSampleRecord::Portable(_) => Value::Null,
+                },
+            });
         }
         TelemetryRecord::Activity(_) => input["_projection"]["activity"] = input["record"]["data"].clone(),
         TelemetryRecord::Operational(row) => operational(input, row)?,
@@ -82,6 +83,19 @@ pub fn prepare(input: &mut Value, record: &TelemetryRecord, target: &CollectionT
         _ => (),
     }
     Ok(())
+}
+
+fn resource_metrics(metrics: &[ResourceMetricSample], target: &CollectionTarget) -> Result<Value> {
+    let values = metrics
+        .iter()
+        .map(|metric| {
+            let mut value = serde_json::to_value(metric)
+                .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.resource_metric_serialize"))?;
+            value["describes_subject"] = json!(metric.describes_subject(target.measurement_scope()));
+            Ok(value)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Value::Array(values))
 }
 
 fn payload_reference(payload: &mut Value) -> Result<Value> {

@@ -1,11 +1,7 @@
 //! One selected original resource-history read; native history never becomes an Operational snapshot.
 use super::*;
 
-pub fn validate_managed_instance_resource_rows<'a>(
-    source: &'a CollectionDescription,
-    rows: &[ResourceMeasurement],
-    read_complete: bool,
-) -> Result<&'a MssqlManagedInstanceResourceHistory> {
+fn managed_instance_history(source: &CollectionDescription) -> Result<&MssqlManagedInstanceResourceHistory> {
     let SourceObservation::SampleHistory {
         header: SampleHistoryHeader::BoundedSource { .. },
         scope:
@@ -14,22 +10,23 @@ pub fn validate_managed_instance_resource_rows<'a>(
     else {
         return Err(crate::locate_error!(invalid()));
     };
-    if !managed_instance_history_matches(history, source)
-        || rows.len() > history.coverage.records as usize
-        || read_complete && rows.len() != history.coverage.records as usize
-    {
-        return Err(crate::locate_error!(invalid()));
-    }
-    let mut previous = None;
-    for row in rows {
-        if !row.is_valid()
-            || !accepts_managed_instance_measurement(history, row)
-            || previous.is_some_and(|at: &str| at >= row.at.as_str())
-        {
-            return Err(crate::locate_error!(invalid()));
-        }
-        previous = Some(row.at.as_str());
-    }
+    source.partition_is_consistent().then_some(history.as_ref()).ok_or_else(|| crate::locate_error!(invalid()))
+}
+
+pub(crate) fn validate_managed_instance_sample(
+    source: &CollectionDescription,
+    sample: &MssqlManagedInstanceResourceSample,
+) -> Result<()> {
+    managed_instance_history(source)?.accepts(sample).then_some(()).ok_or_else(|| crate::locate_error!(invalid()))
+}
+
+pub fn validate_managed_instance_resource_rows<'a>(
+    source: &'a CollectionDescription,
+    rows: &[MssqlManagedInstanceResourceSample],
+    read_complete: bool,
+) -> Result<&'a MssqlManagedInstanceResourceHistory> {
+    let history = managed_instance_history(source)?;
+    history.validate_rows(rows, read_complete)?;
     Ok(history)
 }
 
@@ -40,7 +37,7 @@ pub fn validate_managed_instance_resource_rows<'a>(
 pub struct CapturedManagedInstanceResourceRead {
     pub origin: CapturedSnapshotOrigin,
     pub description: CollectionDescription,
-    pub observations: Vec<ResourceMeasurement>,
+    pub observations: Vec<MssqlManagedInstanceResourceSample>,
     pub read_complete: bool,
 }
 impl CapturedManagedInstanceResourceRead {
@@ -49,7 +46,7 @@ impl CapturedManagedInstanceResourceRead {
         description: CollectionDescription,
         capture: DiagnosticCaptureRef,
         positions: Vec<CapturedSnapshotPosition>,
-        observations: Vec<ResourceMeasurement>,
+        observations: Vec<MssqlManagedInstanceResourceSample>,
         read_complete: bool,
     ) -> Result<Self> {
         let origin = CapturedSnapshotOrigin::captured(&description, capture, positions)?;
@@ -62,7 +59,7 @@ impl CapturedManagedInstanceResourceRead {
                 .origin
                 .validate(
                     &self.description,
-                    self.observations.iter().cloned().map(TelemetryRecord::ResourceSample),
+                    self.observations.iter().cloned().map(TelemetryRecord::from),
                     self.read_complete,
                 )
                 .is_ok()

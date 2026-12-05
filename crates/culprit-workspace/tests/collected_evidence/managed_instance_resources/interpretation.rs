@@ -2,11 +2,13 @@ use culprit_core::analysis::managed_instance_resources::{ManagedInstanceResource
 use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
 use culprit_core::evidence::test_support::managed_instance_resource_case;
 use culprit_core::{SourceState, t, telemetry::*};
-fn rows(records: Vec<TelemetryRecord>) -> Vec<ResourceMeasurement> {
+fn rows(records: Vec<TelemetryRecord>) -> Vec<MssqlManagedInstanceResourceSample> {
     records
         .into_iter()
         .map(|record| match record {
-            TelemetryRecord::ResourceSample(row) => row,
+            TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::ManagedInstance(row)) => {
+                *row
+            }
             _ => panic!(),
         })
         .collect()
@@ -140,7 +142,7 @@ fn foreign_source_unknown_reader_or_changed_native_values_cannot_supply_the_repo
                 };
                 history.current_reader = None;
             }
-            "field" => rows[0].metrics[0].value = Some(0.0),
+            "field" => rows[0].hardware_generation = Some("unexposed".into()),
             "duplicate" => rows.push(rows[0].clone()),
             _ => unreachable!(),
         };

@@ -134,7 +134,11 @@ async fn read_only_pool_evidence_preserves_unknowns_and_never_rereads_native_pay
     assert_eq!(result.capture(), &fixture.range.manifest().capture);
     assert_eq!(result.metrics().queries, 3);
     assert_eq!(result.records()[0].row_ordinal(), 1);
-    let TelemetryRecord::ResourceSample(sample) = &result.records()[0].row().record else { panic!() };
+    let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
+        &result.records()[0].row().record
+    else {
+        panic!()
+    };
     assert!(sample.replica_id.is_none());
     assert_eq!(sample.metrics[0].value, Some(0.0));
     assert!(sample.metrics[1].value.is_none());
@@ -345,7 +349,10 @@ async fn missing_rows_proofs_and_publication_are_explicit_unavailability() {
 #[tokio::test]
 async fn native_nanosecond_precision_cannot_be_reconstructed_from_a_verified_rounded_projection() {
     let (source, mut record) = test_support::pool_history();
-    let TelemetryRecord::ResourceSample(sample) = &mut record else { panic!() };
+    let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) = &mut record
+    else {
+        panic!()
+    };
     sample.at = "2020-01-01T06:00:15.000000001Z".into();
     let fixture = Fixture::new(source, vec![record]).await;
     fixture.replies(vec![fixture.rows.clone()]);

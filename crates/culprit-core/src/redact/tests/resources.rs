@@ -4,7 +4,6 @@ use crate::{MeasurementScope, ResourceSample, SourceState, source_id, telemetry:
 
 fn measurement() -> ResourceMeasurement {
     ResourceMeasurement {
-        mssql_managed_instance: None,
         data_io_accounting: DataIoAccounting::DataFiles,
         at: "2020-01-01T06:00:15Z".into(),
         replica_id: Some("private-native-resource-member".into()),
@@ -188,43 +187,39 @@ fn private_metric_collisions_and_invalid_original_keys_leave_the_existing_explic
 }
 
 #[test]
-fn sharing_preserves_mi_interval_totals_and_withdraws_native_resource_labels() {
+fn sharing_withdraws_the_native_managed_instance_original_and_its_receipt() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut row = measurement();
-    row.data_io_accounting = DataIoAccounting::Unknown;
-    row.at = "2020-01-01T06:00:15.000000000Z".into();
-    row.replica_id = None;
-    row.replica_role = None;
-    row.metrics[0].scope = MeasurementScope::Server;
-    row.metrics[0].limit_basis = ResourceLimitBasis::InstanceLimit;
-    row.metrics[0].value = Some(12.34);
-    row.mssql_managed_instance = Some(Box::new(MssqlManagedInstanceResourceSample {
-        started_at: "2020-01-01T06:00:00.000000000Z".into(),
-        ended_at: row.at.clone(),
-        avg_cpu_percent: Some("12.34".into()),
-        virtual_core_count: Some("8".into()),
-        reserved_storage_mb: Some("1048576".into()),
-        storage_space_used_mb: Some("9007199254740992.25".into()),
-        io_request: Some("9007199254740993".into()),
-        io_bytes_read: Some("9223372036854775807".into()),
-        io_bytes_written: Some("0".into()),
-        resource_type: Some("private-mi-type".into()),
-        resource_name: Some("private-mi-name".into()),
-        sku: Some("private-mi-sku".into()),
-        hardware_generation: Some("private-mi-hardware".into()),
-    }));
-    let mut original = snapshot();
-    original.resources = vec![ResourceSample::from_measurement(row.clone())];
-    assert_eq!(original.resources[0].cpu_pct, None, "the database chart cannot borrow shared MI CPU");
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let encoded = serde_json::to_string(&shared).unwrap();
-    for private in ["private-mi-type", "private-mi-name", "private-mi-sku", "private-mi-hardware"] {
-        assert!(!encoded.contains(private), "{private}");
+    let (source, mut records) = crate::evidence::test_support::managed_instance_resource_evidence();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    let capture = CaptureIdentity { observation_id: "native-resource-sharing".into(), revision: None };
+    let record = ExportedRecord::new_in(&source, &capture, records.pop().unwrap(), owner).unwrap();
+    let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(sample)) = &record.record else {
+        panic!()
+    };
+    let original = CapturedManagedInstanceResourceRead::captured(
+        source.clone(),
+        DiagnosticCaptureRef {
+            capture,
+            manifest_sha256: digest(b"resource-sharing-manifest"),
+            source_scope_id: source.captured_range().unwrap().scope_id,
+        },
+        vec![CapturedSnapshotPosition::from_export(&record, 0).unwrap()],
+        vec![sample.as_ref().clone()],
+        true,
+    )
+    .unwrap();
+    let mut snapshot = snapshot();
+    crate::facts::mssql::set_managed_instance_resources(
+        &mut snapshot,
+        Some(Box::new(RecordedManagedInstanceResourceRead::Captured { read: Box::new(original) })),
+    );
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    assert!(matches!(
+        crate::facts::mssql::managed_instance_resources(&shared),
+        Some(RecordedManagedInstanceResourceRead::Unavailable { .. })
+    ));
+    let bytes = serde_json::to_string(&shared).unwrap();
+    for private in ["private-mi-service-name", "native-resource-sharing", "9007199254740993"] {
+        assert!(!bytes.contains(private), "{private}");
     }
-    let native = shared.resources[0].measurement.as_ref().unwrap().mssql_managed_instance.as_ref().unwrap();
-    assert_eq!(native.io_request.as_deref(), Some("9007199254740993"));
-    assert_eq!(native.storage_space_used_mb.as_deref(), Some("9007199254740992.25"));
-    assert_eq!(native.started_at, "2020-01-01T06:00:00.000000000Z");
-    let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
-    assert_eq!(repeated.resources[0].measurement, shared.resources[0].measurement);
 }

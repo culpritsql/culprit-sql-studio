@@ -99,7 +99,11 @@ async fn each_native_readonly_role_retains_history_without_rebinding_its_samples
         assert!(history.limitations().contains(&MssqlReadableResourceLimitation::HistoricalMemberUnknown));
         let records = page(&mut source).await.unwrap();
         for record in records {
-            let TelemetryRecord::ResourceSample(sample) = &record else { panic!() };
+            let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
+                &record
+            else {
+                panic!()
+            };
             assert!(sample.replica_id.is_none());
             assert_eq!(
                 sample.replica_role,
@@ -163,7 +167,7 @@ async fn non_hyperscale_readers_keep_current_member_unknown_and_never_turn_pid_o
         SourcePartition::InstanceLocal { member: None, epoch: Some(_) }
     ));
     let rows = page(&mut source).await.unwrap();
-    assert!(rows.iter().all(|row| matches!(row, TelemetryRecord::ResourceSample(sample) if sample.replica_id.is_none() && sample.data_io_accounting==DataIoAccounting::DataFiles)));
+    assert!(rows.iter().all(|row| matches!(row, TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) if sample.replica_id.is_none() && sample.data_io_accounting==DataIoAccounting::DataFiles)));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     let _ = source.close().await;
 }

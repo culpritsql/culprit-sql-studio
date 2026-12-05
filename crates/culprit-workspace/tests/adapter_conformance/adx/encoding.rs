@@ -147,7 +147,7 @@ async fn only_complete_verified_recovery_can_create_indexes_and_ready_objects_an
         let objects = blobs.objects.lock().unwrap();
         let ready = objects.iter().filter(|(key, _)| key.starts_with("ready/")).collect::<Vec<_>>();
         assert_eq!(ready.len(), 2);
-        assert!(ready[0].0.starts_with("ready/CulpritResourceSamplesV1/"));
+        assert!(ready[0].0.starts_with("ready/CulpritResourceSamplesV2/"));
         let row: serde_json::Value = serde_json::from_slice(ready[0].1).unwrap();
         assert_eq!(row["RangeId"], range.manifest().range_id);
         assert_eq!(row["RowOrdinal"], 1);

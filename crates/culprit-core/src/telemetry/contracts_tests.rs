@@ -462,7 +462,6 @@ fn export_checks_history_instants_before_native_history_membership() {
         ..source.clone()
     };
     let sample = ResourceMeasurement {
-        mssql_managed_instance: None,
         data_io_accounting: DataIoAccounting::Unknown,
         at: "2020-01-01T02:00:00Z".into(),
         replica_id: None,
@@ -474,16 +473,8 @@ fn export_checks_history_instants_before_native_history_membership() {
     for (record, source, expected) in [
         (TelemetryRecord::Deadlock(invalid_time), &source, "telemetry.export.deadlock_time_valid"),
         (TelemetryRecord::Deadlock(event), &source, "telemetry.export.deadlock_matches_history"),
-        (
-            TelemetryRecord::ResourceSample(invalid_sample_time),
-            &sample_source,
-            "telemetry.export.resource_sample_time_valid",
-        ),
-        (
-            TelemetryRecord::ResourceSample(sample),
-            &sample_source,
-            "telemetry.export.retained_resource_sample_in_bounds",
-        ),
+        (TelemetryRecord::from(invalid_sample_time), &sample_source, "telemetry.export.resource_sample_time_valid"),
+        (TelemetryRecord::from(sample), &sample_source, "telemetry.export.retained_resource_sample_in_bounds"),
     ] {
         let error = record
             .for_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())

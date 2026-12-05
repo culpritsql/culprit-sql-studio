@@ -153,7 +153,6 @@ impl MssqlFact {
         self.is_valid_sample_scope(source, header)
             && match self {
                 Self::MssqlReadableResources(history) => history.accepts(row),
-                Self::MssqlManagedInstanceResourcesScope(history) => accepts_managed_instance_measurement(history, row),
                 _ => false,
             }
     }

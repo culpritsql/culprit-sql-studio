@@ -6,7 +6,9 @@ fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
     let rows = rows
         .into_iter()
         .map(|row| match row {
-            culprit_core::telemetry::TelemetryRecord::ResourceSample(row) => row,
+            culprit_core::telemetry::TelemetryRecord::ResourceSample(
+                culprit_core::telemetry::ResourceSampleRecord::ManagedInstance(row),
+            ) => *row,
             _ => panic!(),
         })
         .collect::<Vec<_>>();

@@ -205,7 +205,7 @@ async fn pool_history(server: &Server, catalog: &SchemaCatalog) {
     scenario.complete().await;
     let rows = server
         .values(
-            format!("SELECT ReplicaId, Metrics FROM {}", server.view("CulpritResourceSamplesV1Rows", false)),
+            format!("SELECT ReplicaId, Metrics FROM {}", server.view("CulpritResourceSamplesV2Rows", false)),
             server.scope(&scenario.range),
             &[("ReplicaId", "Nullable(String)"), ("Metrics", "String")],
         )
@@ -280,8 +280,8 @@ async fn shared_resource_scopes(server: &Server, catalog: &SchemaCatalog) {
             .await;
             sequence += 1;
             scenario.complete().await;
-            assert_eq!(server.count("CulpritResourceSamplesV1Rows", &scenario.range, false).await, 1);
-            let rows = server.values(format!("SELECT ResourceKind, toBool(JSONExtractBool(arrayElement(JSONExtractArrayRaw(Metrics),1),'describes_subject')) AS OwnsSubject FROM {}", server.view("CulpritResourceSamplesV1Rows", false)), server.scope(&scenario.range), &[("ResourceKind", "String"), ("OwnsSubject", "Bool")]).await;
+            assert_eq!(server.count("CulpritResourceSamplesV2Rows", &scenario.range, false).await, 1);
+            let rows = server.values(format!("SELECT ResourceKind, toBool(JSONExtractBool(arrayElement(JSONExtractArrayRaw(Metrics),1),'describes_subject')) AS OwnsSubject FROM {}", server.view("CulpritResourceSamplesV2Rows", false)), server.scope(&scenario.range), &[("ResourceKind", "String"), ("OwnsSubject", "Bool")]).await;
             assert_eq!(rows, vec![vec![serde_json::to_value(kind).unwrap(), json!(true)]]);
             let published = server
                 .values(
@@ -365,13 +365,13 @@ async fn native_scalar_roundtrip(server: &Server) {
 async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
     let first = Scenario::new(server, Recovery::new(server.client.destination(), catalog.digest())).await;
     first.dispatch().await;
-    assert_eq!(server.count("CulpritResourceSamplesV1Rows", &first.range, false).await, 0);
+    assert_eq!(server.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 0);
     first.publish().await;
-    assert_eq!(server.count("CulpritResourceSamplesV1Rows", &first.range, false).await, 1);
+    assert_eq!(server.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 1);
     dispatch_range(&first.sink, &first.range, &DeliveryAttempt::new(3).unwrap()).await.unwrap();
     verify(&first.sink, &first.range, VerificationBudget::default()).await.unwrap();
     assert_eq!(
-        server.count("CulpritResourceSamplesV1Rows", &first.range, false).await,
+        server.count("CulpritResourceSamplesV2Rows", &first.range, false).await,
         1,
         "physical retries do not multiply totals"
     );
@@ -397,7 +397,11 @@ async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
         .unwrap();
     // Persisted digest indexes permit restart without downloading any native evidence again.
     let (manifest, mut row) = test_support::fixture();
-    let TelemetryRecord::ResourceSample(sample) = &mut row.record else { unreachable!() };
+    let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
+        &mut row.record
+    else {
+        unreachable!()
+    };
     sample.metrics[0].value = Some(30.0);
     let later = Scenario::new(
         server,
@@ -407,12 +411,12 @@ async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
     later.dispatch().await;
     let text = format!(
         "SELECT JSONExtractFloat(arrayElement(JSONExtractArrayRaw(Metrics),1),'value') AS Cpu FROM {}",
-        server.view("CulpritResourceSamplesV1Rows", false)
+        server.view("CulpritResourceSamplesV2Rows", false)
     );
     assert_eq!(server.values(text.clone(), server.scope(&range), &[("Cpu", "Float64")]).await, vec![vec![json!(12.5)]]);
     let publication = later.publish().await;
     assert_eq!(server.values(text.clone(), server.scope(&range), &[("Cpu", "Float64")]).await, vec![vec![json!(30)]]);
-    server.execute(&format!("INSERT INTO CulpritResourceSamplesV1 SELECT * REPLACE ('[{{\"canary\":true}}]' AS Metrics) FROM CulpritResourceSamplesV1 WHERE RangeId='{}' LIMIT 1",later.range.manifest().range_id));
+    server.execute(&format!("INSERT INTO CulpritResourceSamplesV2 SELECT * REPLACE ('[{{\"canary\":true}}]' AS Metrics) FROM CulpritResourceSamplesV2 WHERE RangeId='{}' LIMIT 1",later.range.manifest().range_id));
     assert!(verify(&later.sink, &later.range, VerificationBudget::default()).await.is_err());
     assert_eq!(
         server.values(text, server.scope(&range), &[("Cpu", "Float64")]).await,
@@ -523,16 +527,16 @@ async fn unexpected_members_and_missing_rows(server: &Server, catalog: &SchemaCa
         let range = &scenario.range.manifest().range_id;
         let sql = match mutation {
             "RowOrdinal" => format!(
-                "INSERT INTO CulpritResourceSamplesV1 SELECT * REPLACE (99 AS RowOrdinal) FROM CulpritResourceSamplesV1 WHERE RangeId='{range}' LIMIT 1"
+                "INSERT INTO CulpritResourceSamplesV2 SELECT * REPLACE (99 AS RowOrdinal) FROM CulpritResourceSamplesV2 WHERE RangeId='{range}' LIMIT 1"
             ),
             "BatchId" => format!(
-                "INSERT INTO CulpritResourceSamplesV1 SELECT * REPLACE ('unexpected' AS BatchId) FROM CulpritResourceSamplesV1 WHERE RangeId='{range}' LIMIT 1"
+                "INSERT INTO CulpritResourceSamplesV2 SELECT * REPLACE ('unexpected' AS BatchId) FROM CulpritResourceSamplesV2 WHERE RangeId='{range}' LIMIT 1"
             ),
             "table" => format!(
                 "INSERT INTO CulpritWaitCountersV1 SELECT * REPLACE ('{range}' AS RangeId) FROM CulpritWaitCountersV1 LIMIT 1"
             ),
             "missing" => {
-                format!("ALTER TABLE CulpritResourceSamplesV1 DELETE WHERE RangeId='{range}' SETTINGS mutations_sync=2")
+                format!("ALTER TABLE CulpritResourceSamplesV2 DELETE WHERE RangeId='{range}' SETTINGS mutations_sync=2")
             }
             _ => unreachable!(),
         };

@@ -112,7 +112,7 @@ impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Read
             if read.limited {
                 coverage.stopped = Some(CollectionStop::RowLimit);
             }
-            let records = read.records.into_iter().map(TelemetryRecord::ResourceSample).collect::<Vec<_>>();
+            let records = read.records.into_iter().map(TelemetryRecord::from).collect::<Vec<_>>();
             (Some(context), read.observed_at, coverage, read.native_rows, records)
         } else {
             let coverage = StateSourceCoverage::unavailable(

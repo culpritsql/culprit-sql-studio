@@ -3,7 +3,7 @@ use crate::{
     instance,
     read::{NativeRead, NativeStreamRead, Parameter, ReadError, invalid_data, optional_integer, optional_text},
 };
-use culprit_core::{ErrorCode, MeasurementScope, Result, telemetry::*};
+use culprit_core::{ErrorCode, Result, telemetry::*};
 use culprit_mssql_knowledge::resources::managed_instance::{decode_sample, layout, sql};
 pub(crate) use layout::Layout;
 
@@ -13,7 +13,7 @@ pub(crate) async fn layout<R: NativeRead>(reader: &mut R, major: u32) -> Result<
 }
 pub(crate) struct Read {
     pub observed_at: String,
-    pub records: Vec<ResourceMeasurement>,
+    pub records: Vec<MssqlManagedInstanceResourceSample>,
     pub native_rows: u32,
     pub limited: bool,
 }
@@ -91,36 +91,10 @@ pub(crate) async fn read<R: NativeStreamRead>(
                     return Err(invalid_data());
                 }
                 previous = Some(at.clone());
-                let value = native
-                    .avg_cpu_percent
-                    .as_deref()
-                    .map(|value| value.parse::<f64>().map_err(|_| invalid_data()))
-                    .transpose()?;
-                let measurement = ResourceMeasurement {
-                    mssql_managed_instance: Some(Box::new(native)),
-                    at,
-                    data_io_accounting: DataIoAccounting::Unknown,
-                    replica_id: None,
-                    replica_role: None,
-                    metrics: vec![ResourceMetricSample {
-                        key: "cpu".into(),
-                        unit: ResourceUnit::Percent,
-                        scope: MeasurementScope::Server,
-                        statistic: ResourceStatistic::Mean,
-                        period_ms: Some(MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS),
-                        limit_basis: ResourceLimitBasis::InstanceLimit,
-                        value,
-                    }],
-                };
-                if !measurement.is_valid()
-                    || !measurement
-                        .mssql_managed_instance
-                        .as_ref()
-                        .is_some_and(|native| native.fits_layout(&layout.native))
-                {
+                if !native.fits_layout(&layout.native) {
                     return Err(invalid_data());
                 }
-                records.push(measurement);
+                records.push(native);
             }
             _ => return Err(invalid_data()),
         }

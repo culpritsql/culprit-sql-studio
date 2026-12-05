@@ -48,7 +48,6 @@ impl MssqlReadableResourceHistory {
     pub fn accepts(&self, row: &ResourceMeasurement) -> bool {
         self.is_valid()
             && row.is_valid()
-            && row.mssql_managed_instance.is_none()
             && row.replica_id.is_none()
             && row.replica_role == self.observed_role.map(NativeResourceReplicaRole::MssqlDbResourceStats)
             && self.observed_role.is_some()

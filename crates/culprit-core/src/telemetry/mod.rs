@@ -409,7 +409,7 @@ pub enum TelemetryRecord {
     #[serde(rename = "plan-definitions")]
     PlanDefinition(PlanDefinition),
     #[serde(rename = "resource-samples")]
-    ResourceSample(ResourceMeasurement),
+    ResourceSample(ResourceSampleRecord),
     #[serde(rename = "activity-observations")]
     Activity(Box<ActivityObservation>),
     #[serde(rename = "diagnostic-checkpoints")]
@@ -441,6 +441,18 @@ pub enum TelemetryRecord {
 impl From<ActivityObservation> for TelemetryRecord {
     fn from(observation: ActivityObservation) -> Self {
         Self::Activity(Box::new(observation))
+    }
+}
+
+impl From<ResourceMeasurement> for TelemetryRecord {
+    fn from(measurement: ResourceMeasurement) -> Self {
+        Self::ResourceSample(ResourceSampleRecord::Portable(measurement))
+    }
+}
+
+impl From<MssqlManagedInstanceResourceSample> for TelemetryRecord {
+    fn from(sample: MssqlManagedInstanceResourceSample) -> Self {
+        Self::ResourceSample(ResourceSampleRecord::ManagedInstance(Box::new(sample)))
     }
 }
 
@@ -487,9 +499,10 @@ impl TelemetryRecord {
             }
             Self::QueryDefinition(record) => NativeRecordIdentity::QueryDefinition(record.id.clone()),
             Self::PlanDefinition(record) => NativeRecordIdentity::PlanDefinition(record.id.clone()),
-            Self::ResourceSample(row) => {
-                NativeRecordIdentity::ResourceSample { at: row.at.clone(), replica_id: row.replica_id.clone() }
-            }
+            Self::ResourceSample(row) => NativeRecordIdentity::ResourceSample {
+                at: row.at().into(),
+                replica_id: row.replica_id().map(str::to_owned),
+            },
             Self::Activity(row) => NativeRecordIdentity::Activity(row.key.clone()),
             Self::DiagnosticCheckpoint(row) => NativeRecordIdentity::DiagnosticCheckpoint(row.id.clone()),
             Self::Deadlock(row) => {

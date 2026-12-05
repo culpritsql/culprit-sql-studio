@@ -22,7 +22,11 @@ pub async fn readable_member_same_clock_captures_keep_observation_ids_through_th
         let expected = ExportedRecord::new(&source, captured.capture(), records[0].clone()).unwrap();
         assert_eq!(captured.records()[0].row(), &expected);
         assert!(ids.insert(expected.record_id.clone().unwrap()));
-        let TelemetryRecord::ResourceSample(sample) = &captured.records()[0].row().record else { panic!() };
+        let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
+            &captured.records()[0].row().record
+        else {
+            panic!()
+        };
         assert!(sample.replica_id.is_none());
         assert_eq!(
             captured.source().observation.native_coverage_state().unwrap(),

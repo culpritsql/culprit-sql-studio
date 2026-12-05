@@ -81,7 +81,9 @@ impl CollectionDescription {
         if let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation {
             return scope.is_valid_sample_scope(self, header);
         }
-        if self.source == MSSQL_READABLE_RESOURCE_HISTORY_SOURCE {
+        if self.source == MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
+            || self.source == MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE
+        {
             return false;
         }
         if let SourceObservation::Snapshot { snapshot, header: None, scope: Some(scope) } = &self.observation {

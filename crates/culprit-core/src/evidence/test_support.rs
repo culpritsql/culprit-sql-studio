@@ -392,8 +392,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
         observation_id: "native-observation".into(),
         revision: Some(CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence: "2".into() }),
     };
-    let record = TelemetryRecord::ResourceSample(ResourceMeasurement {
-        mssql_managed_instance: None,
+    let record = TelemetryRecord::from(ResourceMeasurement {
         replica_role: None,
         data_io_accounting: crate::telemetry::DataIoAccounting::Unknown,
         at: "2020-01-01T06:00:15Z".into(),
@@ -452,7 +451,10 @@ pub fn shared_resource(kind: SharedResourceKind, namespace: &str) -> (Collection
         namespace: NativeIdentity::new(namespace),
         native: NativeIdentity::new("resource"),
     });
-    let TelemetryRecord::ResourceSample(sample) = &mut row.record else { unreachable!() };
+    let TelemetryRecord::ResourceSample(crate::telemetry::ResourceSampleRecord::Portable(sample)) = &mut row.record
+    else {
+        unreachable!()
+    };
     sample.metrics[0].scope = manifest.source.target.measurement_scope();
     sample.metrics[0].limit_basis = ResourceLimitBasis::Absolute;
     (manifest.source, row.record)
@@ -470,7 +472,9 @@ pub fn pool_history() -> (CollectionDescription, TelemetryRecord) {
         unreachable!()
     };
     history.nominal_period_ms = None;
-    let TelemetryRecord::ResourceSample(sample) = &mut record else { unreachable!() };
+    let TelemetryRecord::ResourceSample(crate::telemetry::ResourceSampleRecord::Portable(sample)) = &mut record else {
+        unreachable!()
+    };
     sample.replica_id = None;
     let cpu = &mut sample.metrics[0];
     cpu.period_ms = None;

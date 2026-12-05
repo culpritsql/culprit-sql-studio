@@ -25,10 +25,12 @@ pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<Collected
     let mut observations = Vec::new();
     for record in selected {
         let reference = super::super::references::from_record(capture, record)?;
-        let TelemetryRecord::ResourceSample(row) = &record.row().record else { return Err(locate_error!(invalid())) };
+        let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(row)) = &record.row().record else {
+            return Err(locate_error!(invalid()));
+        };
         reference.validate_canonical_record(capture.source(), &record.row().record)?;
         positions.push(CapturedSnapshotPosition::from_export(record.row(), reference.row_ordinal)?);
-        observations.push(row.clone());
+        observations.push(row.as_ref().clone());
     }
     let read_complete =
         !capture.gaps().iter().any(|gap| gap.stream.is_none_or(|stream| stream == TelemetryStream::ResourceSamples));

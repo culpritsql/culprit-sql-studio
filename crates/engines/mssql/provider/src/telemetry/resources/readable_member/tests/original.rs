@@ -78,13 +78,19 @@ async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_p
             )
             .unwrap()
         );
-        assert!(matches!(row.record,TelemetryRecord::ResourceSample(sample) if sample.replica_id.is_none()));
+        assert!(
+            matches!(row.record,TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) if sample.replica_id.is_none())
+        );
         rows += 1;
     }
     assert_eq!(rows, 2);
     assert!(factory.0.lock().unwrap().is_none());
     let mut altered = raw.lines().map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap()).collect::<Vec<_>>();
-    let TelemetryRecord::ResourceSample(sample) = &mut altered[0].record else { panic!() };
+    let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
+        &mut altered[0].record
+    else {
+        panic!()
+    };
     sample.metrics[0].value = Some(42.0);
     let altered = altered.iter().map(|row| serde_json::to_string(row).unwrap() + "\n").collect::<String>();
     std::fs::write(output.join(TelemetryStream::ResourceSamples.file_name()), altered).unwrap();

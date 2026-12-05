@@ -220,18 +220,22 @@ async fn functional_contract_and_canonical_sets() {
     shared_resource_scopes(&emulator, &catalog).await;
     let first = Scenario::new(Recovery::new("adx:test", catalog.digest()), emulator.clone()).await;
     first.dispatch(&emulator).await;
-    assert_eq!(emulator.count("CulpritResourceSamplesV1Rows", &first.range, false).await, 0);
+    assert_eq!(emulator.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 0);
     first.publish(&emulator).await;
-    assert_eq!(emulator.count("CulpritResourceSamplesV1Rows", &first.range, false).await, 1);
+    assert_eq!(emulator.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 1);
     // Repeated native data delivery cannot multiply totals.
     {
         let objects = first.blobs.objects.lock().unwrap();
-        let bytes = objects.iter().find(|(key, _)| key.starts_with("ready/CulpritResourceSamplesV1/")).unwrap().1;
-        emulator.ingest("CulpritResourceSamplesV1", bytes);
+        let bytes = objects.iter().find(|(key, _)| key.starts_with("ready/CulpritResourceSamplesV2/")).unwrap().1;
+        emulator.ingest("CulpritResourceSamplesV2", bytes);
     }
-    assert_eq!(emulator.count("CulpritResourceSamplesV1Rows", &first.range, false).await, 1);
+    assert_eq!(emulator.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 1);
     let (manifest, mut row) = test_support::fixture();
-    let TelemetryRecord::ResourceSample(sample) = &mut row.record else { unreachable!() };
+    let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
+        &mut row.record
+    else {
+        unreachable!()
+    };
     sample.metrics[0].value = Some(30.0);
     let later = Scenario::new(
         Recovery::capture("adx:test", catalog.digest(), manifest.source, vec![row.record], 3),
@@ -240,7 +244,7 @@ async fn functional_contract_and_canonical_sets() {
     .await;
     later.dispatch(&emulator).await;
     // A new unpublished observation cannot hide the earlier published measurement.
-    let query = "declare query_parameters(c:string,s:string,d:string); CulpritResourceSamplesV1Rows(c,s,d,datetime(2019),datetime(2021)) | project Cpu=todouble(Metrics[0].value)";
+    let query = "declare query_parameters(c:string,s:string,d:string); CulpritResourceSamplesV2Rows(c,s,d,datetime(2019),datetime(2021)) | project Cpu=todouble(Metrics[0].value)";
     let columns = vec![Column { column_name: "Cpu".into(), column_type: "real".into() }];
     assert_eq!(emulator.values(query.into(), scope(&first.range), columns.clone()).await, vec![vec![json!(12.5)]]);
     later.publish(&emulator).await;
@@ -341,11 +345,11 @@ async fn functional_contract_and_canonical_sets() {
     {
         let objects = later.blobs.objects.lock().unwrap();
         let mut row: Value = serde_json::from_slice(
-            objects.iter().find(|(key, _)| key.starts_with("ready/CulpritResourceSamplesV1/")).unwrap().1,
+            objects.iter().find(|(key, _)| key.starts_with("ready/CulpritResourceSamplesV2/")).unwrap().1,
         )
         .unwrap();
         row["RowOrdinal"] = json!(99);
-        emulator.ingest("CulpritResourceSamplesV1", &serde_json::to_vec(&row).unwrap());
+        emulator.ingest("CulpritResourceSamplesV2", &serde_json::to_vec(&row).unwrap());
     }
     assert!(verify(&later.sink, &later.range, VerificationBudget::default()).await.is_err());
     assert_eq!(emulator.values(query.into(), scope(&first.range), columns).await, vec![vec![json!(12.5)]]);
@@ -409,8 +413,8 @@ async fn shared_resource_scopes(emulator: &Arc<Emulator>, catalog: &SchemaCatalo
             sequence += 1;
             scenario.dispatch(emulator).await;
             scenario.publish(emulator).await;
-            assert_eq!(emulator.count("CulpritResourceSamplesV1Rows", &scenario.range, false).await, 1);
-            let text = "declare query_parameters(c:string,s:string,d:string); CulpritResourceSamplesV1Rows(c,s,d,datetime(2019),datetime(2021)) | project ResourceKind, OwnsSubject=tobool(Metrics[0].describes_subject)";
+            assert_eq!(emulator.count("CulpritResourceSamplesV2Rows", &scenario.range, false).await, 1);
+            let text = "declare query_parameters(c:string,s:string,d:string); CulpritResourceSamplesV2Rows(c,s,d,datetime(2019),datetime(2021)) | project ResourceKind, OwnsSubject=tobool(Metrics[0].describes_subject)";
             let columns = vec![
                 Column { column_name: "ResourceKind".into(), column_type: "string".into() },
                 Column { column_name: "OwnsSubject".into(), column_type: "bool".into() },

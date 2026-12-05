@@ -113,7 +113,7 @@ pub mod activity {
 pub mod resources {
     pub const RESOURCE_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.resource-history", 4);
     pub const MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE: super::Recipe =
-        super::Recipe::new("mssql.managed-instance-resource-history", 1);
+        super::Recipe::new("mssql.managed-instance-resource-history", 2);
     pub const POOL_RESOURCE_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.pool-resource-history", 2);
 
     pub const RESOURCES: super::SourceDeclaration =

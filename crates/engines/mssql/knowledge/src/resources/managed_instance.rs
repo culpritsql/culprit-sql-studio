@@ -21,6 +21,7 @@ pub const MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS: i64 = 2 * 60 * 60;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = culprit_mssql_portable::ID)]
+#[serde(deny_unknown_fields)]
 pub struct MssqlManagedInstanceResourceLayout {
     pub interval: MssqlCatalogAvailability,
     pub cpu: MssqlCatalogAvailability,
@@ -38,6 +39,8 @@ pub struct MssqlManagedInstanceResourceLayout {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = culprit_mssql_portable::ID)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(validate = Self::validate_admission)]
 pub struct MssqlManagedInstanceResourceSample {
     pub started_at: String,
     pub ended_at: String,
@@ -81,6 +84,26 @@ impl MssqlManagedInstanceResourceSample {
                 .into_iter()
                 .all(|value| value.as_ref().is_none_or(|value| value.encode_utf16().count() <= 128))
     }
+    fn validate_admission(
+        &self,
+        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::OwnerWalkResult {
+        visitor.check_integrity(self.is_valid())
+    }
+
+    pub fn cpu_metric(&self) -> culprit_model::resources::ResourceMetricSample {
+        use culprit_model::resources::{ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit};
+        ResourceMetricSample {
+            key: "cpu".into(),
+            unit: ResourceUnit::Percent,
+            scope: culprit_model::MeasurementScope::Server,
+            statistic: ResourceStatistic::Mean,
+            period_ms: Some(MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS),
+            limit_basis: ResourceLimitBasis::InstanceLimit,
+            value: self.avg_cpu_percent.as_deref().and_then(|value| value.parse::<f64>().ok()),
+        }
+    }
+
     pub fn fits_layout(&self, layout: &MssqlManagedInstanceResourceLayout) -> bool {
         use MssqlCatalogAvailability::Available;
         layout.interval == Available
@@ -104,6 +127,8 @@ impl MssqlManagedInstanceResourceSample {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = culprit_mssql_portable::ID)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(validate = Self::validate_admission)]
 pub struct MssqlManagedInstanceResourceHistory {
     pub from: String,
     pub until: String,
@@ -153,6 +178,30 @@ impl MssqlManagedInstanceResourceHistory {
             } else {
                 self.native_rows == self.coverage.records
             }
+    }
+
+    fn validate_admission(
+        &self,
+        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::OwnerWalkResult {
+        visitor.check_integrity(self.is_valid())
+    }
+
+    pub fn validate_rows(&self, rows: &[MssqlManagedInstanceResourceSample], complete: bool) -> Result<()> {
+        if !self.is_valid()
+            || rows.len() > self.coverage.records as usize
+            || complete && rows.len() != self.coverage.records as usize
+        {
+            return Err(invalid_data());
+        }
+        let mut previous = None;
+        for row in rows {
+            if !self.accepts(row) || previous.is_some_and(|at: &str| at >= row.ended_at.as_str()) {
+                return Err(invalid_data());
+            }
+            previous = Some(row.ended_at.as_str());
+        }
+        Ok(())
     }
 
     pub fn matches_target(&self, target: &CollectionTarget) -> bool {

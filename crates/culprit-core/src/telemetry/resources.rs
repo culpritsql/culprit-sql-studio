@@ -3,7 +3,9 @@ use super::*;
 pub(in crate::telemetry) mod mssql;
 pub use mssql::*;
 
-pub use culprit_model::resources::DataIoAccounting;
+pub use culprit_model::resources::{
+    DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit,
+};
 
 /// A native role observation is independent from the identity of the member that supplied a historical row.
 /// The source tag establishes the native vocabulary; no role supplies physical-member continuity.
@@ -51,78 +53,11 @@ impl MssqlResourceReplicaRole {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ResourceUnit {
-    Percent,
-    Cores,
-    Bytes,
-    DatabaseTransactionUnits,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ResourceStatistic {
-    Mean,
-    Maximum,
-    Point,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ResourceLimitBasis {
-    DatabaseLimit,
-    InstanceLimit,
-    PoolLimit,
-    Absolute,
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ResourceMetricSample {
-    /// Stable machine identifier, independent of translated labels or the destination schema.
-    pub key: String,
-    pub unit: ResourceUnit,
-    pub scope: crate::MeasurementScope,
-    pub statistic: ResourceStatistic,
-    /// None when the native source does not establish an aggregation period.
-    pub period_ms: Option<u32>,
-    pub limit_basis: ResourceLimitBasis,
-    /// A native NULL remains unknown, never a measured zero.
-    pub value: Option<f64>,
-}
-impl ResourceMetricSample {
-    /// A capacity denominator does not change which resource was measured. Broader or unresolved
-    /// context can explain a symptom but cannot be charged to the subject of this collection.
-    pub fn describes_subject(&self, target: &CollectionTarget) -> bool {
-        self.scope == target.measurement_scope()
-    }
-
-    fn is_valid(&self) -> bool {
-        !self.key.is_empty()
-            && self.key.len() <= 128
-            && self
-                .key
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.'))
-            && self.period_ms != Some(0)
-            && self.value.is_none_or(|value| value.is_finite() && value >= 0.0)
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
+#[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
 pub struct ResourceMeasurement {
-    /// Native MI service intervals carry their own start/units; current observer identity is not row ownership.
-    pub mssql_managed_instance: Option<Box<MssqlManagedInstanceResourceSample>>,
     pub data_io_accounting: DataIoAccounting,
     /// Native UTC timestamp. The collection window selects samples without prorating their values.
     pub at: String,
@@ -143,7 +78,6 @@ impl ResourceMeasurement {
                 .replica_id
                 .as_deref()
                 .is_none_or(|id| !id.is_empty() && id.len() <= 128 && id.chars().all(|ch| !ch.is_control()))
-            && self.mssql_managed_instance.as_ref().is_none_or(|native| measurement_matches(native, self))
             && (1..=64).contains(&self.metrics.len())
             && self
                 .metrics
@@ -152,12 +86,57 @@ impl ResourceMeasurement {
     }
 }
 
+/// Exact original form of a resource row. Managed-instance metrics are derived from the native sample.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(tag = "kind", content = "sample", rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(export)]
+pub enum ResourceSampleRecord {
+    Portable(ResourceMeasurement),
+    ManagedInstance(Box<MssqlManagedInstanceResourceSample>),
+}
+
+impl ResourceSampleRecord {
+    pub fn at(&self) -> &str {
+        match self {
+            Self::Portable(measurement) => &measurement.at,
+            Self::ManagedInstance(sample) => &sample.ended_at,
+        }
+    }
+
+    pub fn replica_id(&self) -> Option<&str> {
+        match self {
+            Self::Portable(measurement) => measurement.replica_id.as_deref(),
+            Self::ManagedInstance(_) => None,
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Portable(measurement) => measurement.is_valid(),
+            Self::ManagedInstance(sample) => sample.is_valid(),
+        }
+    }
+
+    /// The common analytical columns are a read-only projection of the native interval.
+    pub(super) fn analytical_measurement(&self) -> std::borrow::Cow<'_, ResourceMeasurement> {
+        match self {
+            Self::Portable(measurement) => std::borrow::Cow::Borrowed(measurement),
+            Self::ManagedInstance(sample) => std::borrow::Cow::Owned(ResourceMeasurement {
+                data_io_accounting: DataIoAccounting::Unknown,
+                at: sample.ended_at.clone(),
+                replica_id: None,
+                replica_role: None,
+                metrics: vec![sample.cpu_metric()],
+            }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn sample() -> ResourceMeasurement {
         ResourceMeasurement {
-            mssql_managed_instance: None,
             replica_role: None,
             data_io_accounting: crate::telemetry::DataIoAccounting::Unknown,
             at: "2020-01-01T06:00:15Z".into(),
@@ -212,7 +191,7 @@ mod tests {
         let original = ExportedRecord::new_in(
             &source,
             &capture,
-            TelemetryRecord::ResourceSample(sample()),
+            TelemetryRecord::from(sample()),
             crate::test_support::engine(&roster, &source.target.engine()),
         )
         .unwrap();
@@ -222,7 +201,11 @@ mod tests {
 
         for value in [1.0, -0.0] {
             let mut changed = original.record.clone();
-            let TelemetryRecord::ResourceSample(sample) = &mut changed else { panic!() };
+            let TelemetryRecord::ResourceSample(crate::telemetry::ResourceSampleRecord::Portable(sample)) =
+                &mut changed
+            else {
+                panic!()
+            };
             sample.metrics[0].value = Some(value);
             assert!(changed.is_valid());
             if value.is_sign_negative() {
@@ -243,7 +226,7 @@ mod tests {
         let original = ExportedRecord::new_in(
             &source,
             &capture,
-            TelemetryRecord::ResourceSample(sample()),
+            TelemetryRecord::from(sample()),
             crate::test_support::engine(&roster, &source.target.engine()),
         )
         .unwrap();
@@ -259,7 +242,7 @@ mod tests {
         let repeated = ExportedRecord::new_in(
             &overlap,
             &CaptureIdentity { observation_id: "second".into(), revision: None },
-            TelemetryRecord::ResourceSample(row),
+            TelemetryRecord::from(row),
             crate::test_support::engine(&roster, &overlap.target.engine()),
         )
         .unwrap();
@@ -271,7 +254,7 @@ mod tests {
             ExportedRecord::new_in(
                 &source,
                 &capture,
-                TelemetryRecord::ResourceSample(row),
+                TelemetryRecord::from(row),
                 crate::test_support::engine(&roster, &source.target.engine())
             )
             .is_err()
@@ -295,7 +278,7 @@ mod tests {
         let absent = ExportedRecord::new_in(
             &source,
             &capture,
-            TelemetryRecord::ResourceSample(record.clone()),
+            TelemetryRecord::from(record.clone()),
             crate::test_support::engine(&roster, &source.target.engine()),
         )
         .unwrap();
@@ -303,7 +286,7 @@ mod tests {
         let present = ExportedRecord::new_in(
             &source,
             &capture,
-            TelemetryRecord::ResourceSample(record.clone()),
+            TelemetryRecord::from(record.clone()),
             crate::test_support::engine(&roster, &source.target.engine()),
         )
         .unwrap();
@@ -359,20 +342,22 @@ mod tests {
         let mut native = sample();
         native.replica_id = None;
         native.replica_role = Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary));
-        let original =
-            ExportedRecord::new_in(&source, &capture, TelemetryRecord::ResourceSample(native.clone()), owner).unwrap();
+        let original = ExportedRecord::new_in(&source, &capture, TelemetryRecord::from(native.clone()), owner).unwrap();
         let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"native manifest"), &original, 0).unwrap();
         for role in
             [None, Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::NamedReplica))]
         {
             native.replica_role = role;
             let changed =
-                ExportedRecord::new_in(&source, &capture, TelemetryRecord::ResourceSample(native.clone()), owner)
-                    .unwrap();
+                ExportedRecord::new_in(&source, &capture, TelemetryRecord::from(native.clone()), owner).unwrap();
             assert_eq!(changed.record_id, original.record_id, "a role is not a new native owner");
             assert_ne!(changed.record, original.record);
             assert!(reference.validate_canonical_record(&source, &changed.record).is_err());
-            let TelemetryRecord::ResourceSample(changed) = changed.record else { panic!() };
+            let TelemetryRecord::ResourceSample(crate::telemetry::ResourceSampleRecord::Portable(changed)) =
+                changed.record
+            else {
+                panic!()
+            };
             assert_eq!(changed.replica_id, None);
             assert_eq!(changed.replica_role, role);
         }
@@ -387,9 +372,9 @@ mod tests {
         let capture = CaptureIdentity { observation_id: "role-facts".into(), revision: None };
         let mut native = sample();
         native.replica_id = None;
-        ExportedRecord::new_in(&source, &capture, TelemetryRecord::ResourceSample(native.clone()), postgres).unwrap();
+        ExportedRecord::new_in(&source, &capture, TelemetryRecord::from(native.clone()), postgres).unwrap();
         native.replica_role = Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary));
-        let record = TelemetryRecord::ResourceSample(native);
+        let record = TelemetryRecord::from(native);
         let error = ExportedRecord::new_in(&source, &capture, record.clone(), postgres).unwrap_err();
         assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
 
@@ -443,7 +428,7 @@ mod tests {
             let mut native = sample();
             native.metrics[0].limit_basis = basis;
             native.metrics[0].value = Some(90.0);
-            assert!(native.metrics[0].describes_subject(&source().target));
+            assert!(native.metrics[0].describes_subject(source().target.measurement_scope()));
             let scan = crate::ResourceSample::from_measurement(native.clone());
             assert_eq!(scan.cpu_pct, None, "the legacy chart cannot express {basis:?}");
             assert_eq!(scan.measurement.as_deref(), Some(&native));
@@ -503,14 +488,14 @@ mod tests {
             });
             let mut metric = sample().metrics.remove(0);
             metric.limit_basis = ResourceLimitBasis::PoolLimit;
-            assert!(metric.describes_subject(&database));
-            assert!(!metric.describes_subject(&pool));
+            assert!(metric.describes_subject(database.measurement_scope()));
+            assert!(!metric.describes_subject(pool.measurement_scope()));
             metric.scope = crate::MeasurementScope::Pool;
-            assert!(metric.describes_subject(&pool));
-            assert!(!metric.describes_subject(&database));
+            assert!(metric.describes_subject(pool.measurement_scope()));
+            assert!(!metric.describes_subject(database.measurement_scope()));
             metric.scope = crate::MeasurementScope::Unknown;
-            assert!(!metric.describes_subject(&pool));
-            assert!(!metric.describes_subject(&database));
+            assert!(!metric.describes_subject(pool.measurement_scope()));
+            assert!(!metric.describes_subject(database.measurement_scope()));
         }
     }
     #[test]
