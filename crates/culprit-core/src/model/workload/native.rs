@@ -5,7 +5,7 @@ use crate::runtime_population::RuntimePopulationProperties;
 use crate::signals::{CompileHistory, DocdbStatementMetrics};
 use crate::telemetry::{ClickHouseQueryResources, PageServerReadSummary};
 
-use culprit_model::workload::Workload;
+use culprit_model::{Digest, plan::PortablePlan, workload::Workload};
 
 /// Native evidence for the workload, keyed by its original position in the portable snapshot.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
@@ -31,14 +31,59 @@ pub struct QueryNative {
 #[serde(deny_unknown_fields)]
 #[engine_owners(owner = Self::owner)]
 pub struct PlanAttachment {
-    pub plan_id: Option<String>,
-    pub facts: AnyNativePlan,
+    binding: Digest,
+    facts: AnyNativePlan,
 }
 
 impl PlanAttachment {
+    pub(crate) fn bind(
+        plan: &PortablePlan,
+        facts: AnyNativePlan,
+        query: usize,
+        query_id: &str,
+        slot: WorkloadPlanSlot,
+        plan_id: Option<&str>,
+    ) -> crate::Result<Self> {
+        Ok(Self { binding: plan_binding(plan, &facts, query, query_id, slot, plan_id)?, facts })
+    }
+
+    pub(crate) fn restore(
+        plan: Option<PortablePlan>,
+        attachment: Option<Self>,
+        query: usize,
+        query_id: &str,
+        slot: WorkloadPlanSlot,
+        plan_id: Option<&str>,
+    ) -> crate::Result<Option<crate::Plan>> {
+        match (plan, attachment) {
+            (Some(plan), Some(attached)) => {
+                if attached.binding != plan_binding(&plan, &attached.facts, query, query_id, slot, plan_id)? {
+                    return Err(invalid_slot());
+                }
+                crate::Plan::from_parts(plan, Some(attached.facts)).map(Some)
+            }
+            (Some(plan), None) => crate::Plan::new(plan).map(Some),
+            (None, None) => Ok(None),
+            (None, Some(_)) => Err(invalid_slot()),
+        }
+    }
+
     fn owner(&self) -> Option<crate::EngineId> {
         Some(self.facts.owner().clone())
     }
+}
+
+fn plan_binding(
+    plan: &PortablePlan,
+    facts: &AnyNativePlan,
+    query: usize,
+    query_id: &str,
+    slot: WorkloadPlanSlot,
+    plan_id: Option<&str>,
+) -> crate::Result<Digest> {
+    let bytes = serde_json::to_vec(&("workload-plan-attachment-v1", query, query_id, slot, plan_id, plan, facts))
+        .map_err(|_| invalid_slot())?;
+    Digest::try_from(culprit_model::plan::digest(&bytes))
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
@@ -49,7 +94,7 @@ pub struct QueryCostsNative {
     pub docdb: Option<DocdbStatementMetrics>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum WorkloadPlanSlot {
     Direct,
     History,
@@ -72,16 +117,7 @@ impl WorkloadNative {
                 .map_or((None, None), |history| (history.captured_plan.as_ref(), history.captured_plan_id.as_deref())),
         };
         let attached = self.queries.get(&query).and_then(|row| row.plan(slot));
-        let native = match attached {
-            Some(attached) if attached.plan_id.as_deref() == id => Some(attached.facts.clone()),
-            Some(_) => return Err(invalid_slot()),
-            None => None,
-        };
-        match (plan, native) {
-            (Some(portable), native) => crate::Plan::from_parts(portable.clone(), native).map(Some),
-            (None, None) => Ok(None),
-            (None, Some(_)) => Err(invalid_slot()),
-        }
+        PlanAttachment::restore(plan.cloned(), attached.cloned(), query, &row.id, slot, id)
     }
 
     /// Check all addressed positions before the snapshot is published or read.

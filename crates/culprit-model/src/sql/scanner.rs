@@ -15,15 +15,27 @@ pub struct ScanOptions<'grammar> {
     prefixed_strings: bool,
     /// Emit placeholders in fingerprint mode; keep markers verbatim in redaction mode.
     placeholders: bool,
+    /// Archive text may have been recorded under a different quoting mode.
+    archive_quotes: bool,
 }
 
 impl<'grammar> ScanOptions<'grammar> {
     pub fn for_fingerprint(grammar: &'grammar GrammarProfile) -> Self {
-        Self { grammar, double_quote: grammar.default_double_quote, prefixed_strings: true, placeholders: true }
+        Self {
+            grammar,
+            double_quote: grammar.default_double_quote,
+            prefixed_strings: true,
+            placeholders: true,
+            archive_quotes: true,
+        }
+    }
+
+    pub fn for_editor(grammar: &'grammar GrammarProfile) -> Self {
+        Self { archive_quotes: false, ..Self::for_fingerprint(grammar) }
     }
 
     pub fn for_redact(grammar: &'grammar GrammarProfile, double_quote: DoubleQuote) -> Self {
-        Self { grammar, double_quote, prefixed_strings: false, placeholders: false }
+        Self { grammar, double_quote, prefixed_strings: false, placeholders: false, archive_quotes: true }
     }
 }
 
@@ -176,15 +188,19 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
                     && prev_word_is_e
                     && i > 0
                     && matches!(bytes[i - 1], b'e' | b'E'));
-            let (end, closed) = skip_quoted_smart_bytes(
-                grammar,
-                text,
-                quote_start,
-                quote,
-                grammar.default_string_backslash_escapes,
-                force_backslash,
-                false,
-            );
+            let (end, closed) = if options.archive_quotes || force_backslash {
+                skip_quoted_smart_bytes(
+                    grammar,
+                    text,
+                    quote_start,
+                    quote,
+                    grammar.default_string_backslash_escapes,
+                    force_backslash,
+                    false,
+                )
+            } else {
+                skip_quoted_closed_bytes(text, quote_start, quote, grammar.default_string_backslash_escapes)
+            };
             let body_end = if closed { end - 1 } else { end };
             prev_word_is_e = false;
             if !visit(RawSpan::StringLiteral {

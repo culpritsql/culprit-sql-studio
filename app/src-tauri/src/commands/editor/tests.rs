@@ -144,5 +144,6 @@ fn preview_text_uses_the_admitted_engines_quoting_and_limit() {
     }
     let narrow = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let error = render_preview_in(&narrow, &engine_ids::POSTGRES, &options).unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.hint.as_deref(), Some("postgres"));
 }

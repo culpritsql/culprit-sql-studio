@@ -917,32 +917,52 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     assert_eq!(
         crate::telemetry::digest(serde_json::to_string(&redact_snapshot_in(&admitted).unwrap()).unwrap().as_bytes()),
-        "5ac2fc29da4da1bf89e945baa659a1cd3dbf405dfd63db355eafdd5ef3c0576e"
+        "55f0851b3d2f50dec89488e4fa7fdf73166504c4192368f989a6e6653c863e1f"
     );
 }
 
 #[cfg(test)]
 #[test]
-fn admitted_postgres_and_mssql_snapshot_redaction_matches_saved_output() {
-    let mut expected = [
-        "4f91904947ba706b6220782c69eda9a23b4abfd858bb777eb9ac614a2cacb3d9",
-        "849c60a0ca188023fca66187febfd712cb7c756546b4a4c5789902b0a4fa6518",
-    ]
-    .into_iter();
-    for fixture in
-        [include_str!("../../../../fixtures/postgres-demo.json"), include_str!("../../../../fixtures/mssql-demo.json")]
-    {
-        let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-        assert_eq!(
-            crate::telemetry::digest(
-                serde_json::to_string(&redact_snapshot_in(&admitted).unwrap()).unwrap().as_bytes()
-            ),
-            expected.next().unwrap(),
-            "{:?}",
-            snapshot.server.engine
-        );
-    }
-    assert!(expected.next().is_none());
+fn admitted_postgres_snapshot_redaction_matches_saved_output() {
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    assert_eq!(
+        crate::telemetry::digest(&serde_json::to_vec(&redact_snapshot_in(&admitted).unwrap()).unwrap()),
+        "7ef3a2720beb38f33e094d353e6c8319e595ef61bb3ba25b84f47e24b500cc1d"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn admitted_mssql_snapshot_redaction_keeps_plan_identity_and_measurements() {
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    let position = queries.iter().position(|q| q.plan.is_some()).unwrap();
+    let query = &mut queries[position];
+    query.text = "SELECT 'fixture-value'".into();
+    let plan = query.plan.as_mut().unwrap();
+    plan.edit_portable(|plan| {
+        plan.statement = Some("SELECT 'fixture-plan-value'".into());
+        Ok(())
+    })
+    .unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let shared = redact_snapshot_in(&admitted).unwrap();
+    let original = &snapshot.queries()[position];
+    let masked = &shared.queries()[position];
+    assert_eq!(masked.id, original.id);
+    assert_eq!(masked.plan_id, original.plan_id);
+    assert_eq!(masked.total_time_ms, original.total_time_ms);
+    assert_eq!(masked.text, "SELECT '?'");
+    let plan = masked.plan.as_ref().unwrap();
+    assert_eq!(plan.engine, crate::engine_ids::MSSQL);
+    assert_eq!(plan.root.id, original.plan.as_ref().unwrap().root.id);
+    assert_eq!(plan.statement.as_deref(), Some("SELECT '?'"));
+    let wire = serde_json::to_vec(&shared).unwrap();
+    assert!(!String::from_utf8_lossy(&wire).contains("fixture-value"));
+    assert!(!String::from_utf8_lossy(&wire).contains("fixture-plan-value"));
+    let reopened: Snapshot = serde_json::from_slice(&wire).unwrap();
+    assert_eq!(serde_json::to_vec(&reopened).unwrap(), wire);
 }

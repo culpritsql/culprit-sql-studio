@@ -83,7 +83,8 @@ pub trait ClickHouseSourceFit {
 
 impl ClickHouseSourceFit for ClickHouseObservation {
     fn fits_source(&self, source: &CollectionDescription) -> bool {
-        description(source).is_ok_and(|description| self.fits(&description))
+        description(source)
+            .is_ok_and(|description| reads::check_operational_header(&description).is_ok() && self.fits(&description))
     }
 }
 

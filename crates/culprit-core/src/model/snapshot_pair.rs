@@ -479,4 +479,53 @@ mod tests {
         dangling.workload.queries.insert(usize::MAX, crate::QueryNative::default());
         assert!(Snapshot::from_parts(checked.base, dangling).is_err());
     }
+
+    #[test]
+    fn plans_with_the_same_owner_and_operator_id_cannot_swap_native_companions() {
+        use crate::{AnyNativePlan, PlanPageServerIo, plan::MssqlPlanFacts};
+
+        for plan_id in [None, Some("shared-plan-id".to_owned())] {
+            let mut draft: SnapshotDraft =
+                serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+            let rows = &mut draft.workload.as_mut().unwrap().queries;
+            for (index, query) in rows[..2].iter_mut().enumerate() {
+                let mut portable = crate::plan::plan_fixture(crate::engine_ids::MSSQL);
+                portable.statement = Some(format!("SELECT {index}"));
+                let facts = MssqlPlanFacts {
+                    page_server_io: BTreeMap::from([(
+                        portable.root.id,
+                        PlanPageServerIo {
+                            threads_observed: 1,
+                            reads: Some((index + 1).to_string()),
+                            read_aheads: Some("0".into()),
+                            lob_reads: Some("0".into()),
+                            lob_read_aheads: Some("0".into()),
+                            issues: vec![],
+                        },
+                    )]),
+                    ..Default::default()
+                };
+                query.plan_id = plan_id.clone();
+                query.plan = Some(Plan::from_parts(portable, Some(AnyNativePlan::Mssql(Box::new(facts)))).unwrap());
+            }
+            let checked = Snapshot::try_from(draft).unwrap();
+            for position in 0..2 {
+                let plan = checked.plan_at(position, WorkloadPlanSlot::Direct).unwrap().unwrap();
+                let Some(AnyNativePlan::Mssql(facts)) = plan.native() else { panic!("native companion") };
+                assert_eq!(facts.page_server_io[&plan.root.id].reads, Some((position + 1).to_string()));
+            }
+
+            let mut native = checked.native.clone();
+            let first = native.workload.queries.get_mut(&0).unwrap().direct_plan.take();
+            let second = std::mem::replace(&mut native.workload.queries.get_mut(&1).unwrap().direct_plan, first);
+            native.workload.queries.get_mut(&0).unwrap().direct_plan = second;
+            assert!(Snapshot::from_parts(checked.base.clone(), native).is_err());
+
+            let mut fields = checked.base.into_fields();
+            let (first, rest) = fields.workload.as_mut().unwrap().queries.split_at_mut(1);
+            std::mem::swap(&mut first[0].plan, &mut rest[0].plan);
+            let base = SnapshotBase::assemble(fields, culprit_model::Coverage::default()).unwrap();
+            assert!(Snapshot::from_parts(base, checked.native).is_err());
+        }
+    }
 }

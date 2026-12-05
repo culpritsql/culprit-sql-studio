@@ -21,3 +21,13 @@ For the SQL Server constraint row, use the fixture in `fe5e8629a:crates/culprit-
 The five whole-snapshot tests above pin 12 outputs on the current wire. The audit captured each output at `20a22b069`. Compared with the fixtures and serializer at `089e6d41d`, the changes are the populated operator `names.relation` and `names.index` fields and the two SQL Server index hints whose typed `target` fields were previously null. Plan redaction strips catalog qualifiers from typed relation names and hint targets when the plan's policy requires it. The fixtures at `089e6d41d` already have snapshot format 64 and plan version 1.
 
 To check the original digest for each case, remove the operator `names`, replace each typed hint `target` with its corresponding legacy `table` string, remove each `plan_version`, and set the snapshot `format` to 63. Keep all other JSON bytes in order, including the scalar spellings. All 12 normalized outputs reproduced the existing saved-path digests. The test for CTE write targets separately checks that `UPDATE q` resolves to `orders` and that changing the statement to `UPDATE orders` clears the resolved CTE target.
+
+## Format 65 snapshots
+
+The whole-output redaction digests for plain MySQL and PostgreSQL, mixed-owner
+plans, and the MySQL partition-bound case use the format 65 bytes observed in
+the gate. The PostgreSQL partition-bound case compares the complete result
+against the pinned PostgreSQL projection with that bound and setting added.
+SQL Server pins the masked statements, preserved plan identity and timing,
+and stable wire round trip. The CTE test compares the complete snapshot to
+the format 65 input with only the intended changes applied.

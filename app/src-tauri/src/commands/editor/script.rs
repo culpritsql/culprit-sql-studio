@@ -15,7 +15,7 @@ pub(super) fn prepare(sql: &str, engine: ResolvedEngine) -> PreparedEditorSql {
     let mut offset = 0;
     let mut code = String::new();
     let mut has_statement = false;
-    scan_spans(&sql, ScanOptions::for_fingerprint(engine.grammar()), |span| {
+    scan_spans(&sql, ScanOptions::for_editor(engine.grammar()), |span| {
         let at = offset;
         offset += span_len(span);
         if at < start {
@@ -154,6 +154,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         for (engine, statement, separator) in [
             (engine_ids::MSSQL, r"SELECT 'C:\' AS [a]];b]", "\nGO 2 -- batch\n"),
+            (engine_ids::MSSQL, "SELECT 'a\nGO 2 -- part of the value\nb'", "\nGO 2 -- batch\n"),
             (engine_ids::POSTGRES, r"SELECT E'a\';b' AS p, '<table>'", ";\n"),
             (engine_ids::YUGABYTE, "SELECT $$a;\nGO\n<column>$$", ";\n"),
             (engine_ids::MYSQL, r"SELECT 'a\';b' AS `a;b`", ";\n"),

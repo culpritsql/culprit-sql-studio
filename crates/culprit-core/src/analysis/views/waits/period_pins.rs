@@ -71,8 +71,10 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                 "postgres" => {
                     let source = "Statement timing from pg_stat_statements";
                     assert_source(&snapshot, WaitScope::Statements, source);
-                    workload.window_hours = Some(f64::NAN);
+                    workload.window_hours = None;
                     snapshot.workload = Some(workload);
+                    assert_source(&snapshot, WaitScope::Statements, source);
+                    snapshot.workload.as_mut().unwrap().window_hours = Some(0.0);
                     assert_source(
                         &snapshot,
                         WaitScope::Statements,

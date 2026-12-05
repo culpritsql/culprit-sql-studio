@@ -546,8 +546,8 @@ mod tests {
 
         base_stats.facts.cause = Some(FindingCause::TableStatistics);
         base_dead.facts.cause = Some(FindingCause::DeadRows);
-        base_stats.id = culprit_model::FindingId::parse("opaque-statistics").expect("valid fixture identifier");
-        base_dead.id = culprit_model::FindingId::parse("opaque-cleanup").expect("valid fixture identifier");
+        base_stats.id = culprit_model::FindingId::parse("opaque:statistics").expect("valid fixture identifier");
+        base_dead.id = culprit_model::FindingId::parse("opaque:cleanup").expect("valid fixture identifier");
 
         // Sub-findings (correlated stats, scale-factor tuning) are never absorbed into or by each other.
         assert!(
@@ -574,7 +574,7 @@ mod tests {
         Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
         assert_eq!(findings.len(), 2);
         assert!(findings.iter().any(|f| f.id == "stale-stats:correlated:public.orders(status,region)"));
-        assert!(findings.iter().any(|f| f.id == "opaque-cleanup"));
+        assert!(findings.iter().any(|f| f.id == "opaque:cleanup"));
     }
 
     #[test]
