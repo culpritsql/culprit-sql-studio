@@ -198,7 +198,7 @@ fn validate(captured: &Captured, fixture: &OwnedSourceFixture, seed: &Seeded) ->
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::SuspectPageHistory(point),
+                culprit_core::facts::MssqlFact::SuspectPagesSample(point),
             )),
         ..
     }) = record
@@ -206,13 +206,12 @@ fn validate(captured: &Captured, fixture: &OwnedSourceFixture, seed: &Seeded) ->
         return Err(invalid_data());
     };
     if !point.fits_source(source)
-        || point.native_database_id != seed.database_id.to_string()
-        || point.active_count() != Some(3)
-        || point.retained_count() != Some(6)
-        || point.last_reported_time_without_offset.as_deref() != Some(seed.active_max.as_str())
-        || point.reset != culprit_core::ResetMarker::Unknown
-        || !point.observed_at.ends_with('Z')
-        || point.observed_at == seed.active_max
+        || point.row.native_database_id != seed.database_id
+        || point.row.active_rows.get() != 3
+        || point.row.retained_rows.get() != 6
+        || point.row.last_reported_time_without_offset.as_deref() != Some(seed.active_max.as_str())
+        || !point.observed_at.as_str().ends_with('Z')
+        || point.observed_at.as_str() == seed.active_max
     {
         return Err(invalid_data());
     }

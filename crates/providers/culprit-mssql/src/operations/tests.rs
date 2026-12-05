@@ -114,13 +114,19 @@ async fn retained_history_statuses_stay_visible_without_becoming_cumulative_chec
 }
 
 async fn scan_retained_history(active: i64, retained: i64, at: &str) -> Snapshot {
+    scan_suspect_pages(native::suspect_pages::tests::row(active, retained), at, target()).await
+}
+
+pub(crate) async fn scan_suspect_pages(row: Rec, taken_at: &str, target: CollectionTarget) -> Snapshot {
     let mut responses = replies();
-    responses[4] = Ok(vec![native::suspect_pages::tests::row(active, retained)]);
+    responses[4] = Ok(vec![row]);
     let mut io = FakeRead::new(responses);
     let mut snapshot = fresh_snapshot();
-    snapshot.taken_at = at.into();
+    snapshot.identity = target.database().cloned();
+    snapshot.server.database.clone_from(&snapshot.identity.as_ref().unwrap().database);
+    snapshot.taken_at = taken_at.into();
     let probe = crate::probe::tests::probe(3, false);
-    collect_with(&mut io, &probe, target(), &mut snapshot).await;
+    collect_with(&mut io, &probe, target, &mut snapshot).await;
     assert_eq!(io.calls.len(), 5);
     assert_eq!(io.closed, 1);
     snapshot

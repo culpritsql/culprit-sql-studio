@@ -14,7 +14,7 @@ use ts_rs::TS;
 
 use crate::{
     LocalDatabaseAuthority, SqlServerVersion,
-    authority::{invalid, native_clock, native_id},
+    authority::{invalid, native_datetime, native_id},
     declared_read::{CaptureRecipe, DatabaseRole, DeclaredRead, ReadRoute, ScanPolicy, own},
 };
 
@@ -111,7 +111,11 @@ impl SuspectPageRow {
             && native_id(self.native_database_id)
             && self.active_rows <= self.retained_rows
             && self.retained_rows.get() <= i64::MAX as u64
-            && self.last_reported_time_without_offset.as_deref().is_none_or(native_clock)
+            // last_update_date is datetime; the acquisition clock comes from datetime2.
+            && self
+                .last_reported_time_without_offset
+                .as_deref()
+                .is_none_or(|value| native_datetime(value, "1753", 3) && value.get(17..19) != Some("60"))
             && (self.active_rows.get() != 0 || self.last_reported_time_without_offset.is_none())
     }
 

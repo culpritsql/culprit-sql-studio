@@ -1,12 +1,13 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
+use culprit_model::Counter;
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")
         .qualified("kind", "sql-server-local-database-recovery-epoch")
         .qualified("database_created_without_offset", "2019-01-01T00:00:00.0000000")
-        .qualified("database_file_guid", "private-file")
-        .qualified("database_guid", "private-database")
-        .qualified("recovery_fork_guid", "private-fork")
+        .qualified("database_file_guid", "eeeeeeee-1111-2222-3333-ffffffffffff")
+        .qualified("database_guid", "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb")
+        .qualified("recovery_fork_guid", "cccccccc-1111-2222-3333-dddddddddddd")
         .qualified("instance_epoch", "private-process")
 }
 fn fixture_source() -> CollectionDescription {
@@ -22,7 +23,7 @@ fn fixture_source() -> CollectionDescription {
             }),
             epoch: Some(native.key().unwrap()),
         },
-        source: "suspect-page-history-state".into(),
+        source: SUSPECT_PAGES_CAPTURE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -39,23 +40,24 @@ fn fixture_source() -> CollectionDescription {
         ),
     }
 }
-fn point() -> MssqlSuspectPageHistory {
-    MssqlSuspectPageHistory {
-        database: "shop".into(),
-        native_database_id: "7".into(),
-        observed_at: "2020-01-01T00:00:00.5000000Z".into(),
-        database_writable: Some(true),
-        count: "0".into(),
-        retained_rows: "3".into(),
-        last_reported_time_without_offset: None,
-        reset: crate::ResetMarker::Unknown,
+fn point() -> SuspectPagePoint {
+    SuspectPagePoint {
+        observed_at: UtcInstant::parse("2020-01-01T00:00:00.5000000Z").unwrap(),
+        row: SuspectPageRow {
+            database: "shop".into(),
+            native_database_id: 7,
+            database_writable: Some(true),
+            active_rows: Counter::new(0),
+            retained_rows: Counter::new(3),
+            last_reported_time_without_offset: None,
+        },
     }
 }
-fn row(point: MssqlSuspectPageHistory) -> crate::Observation {
+fn row(point: SuspectPagePoint) -> crate::Observation {
     crate::Observation::sample(
         crate::source_id::SUSPECT_PAGES,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPageHistory(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesSample(
             Box::new(point),
         ))),
     )
@@ -66,9 +68,9 @@ fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_
     let source = fixture_source();
     let row = row(point());
     assert!(row.is_valid());
-    let read = SuspectPageHistoryRead::from_source(&source, &[&row], true).unwrap();
-    assert_eq!(read.observation.as_ref().unwrap().active_count(), Some(0));
-    assert_eq!(read.observation.as_ref().unwrap().retained_count(), Some(3));
+    let read = retained_suspect_pages(&source, &[&row], true).unwrap();
+    assert_eq!(read.rows[0].row.active_rows.get(), 0);
+    assert_eq!(read.rows[0].row.retained_rows.get(), 3);
     assert!(source.partition_is_consistent());
     let record = TelemetryRecord::Operational(row);
     ExportedRecord::new_in(
@@ -86,10 +88,10 @@ fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_or
         let mut source = fixture_source();
         let mut value = point();
         match change {
-            "id" => value.native_database_id = "8".into(),
-            "database" => value.database = "other".into(),
-            "clock" => value.observed_at = "2020-01-01T00:00:02Z".into(),
-            "role" => value.database_writable = Some(false),
+            "id" => value.row.native_database_id = 8,
+            "database" => value.row.database = "other".into(),
+            "clock" => value.observed_at = UtcInstant::parse("2020-01-01T00:00:02Z").unwrap(),
+            "role" => value.row.database_writable = Some(false),
             "member" => {
                 source.partition = SourcePartition::InstanceLocal { member: None, epoch: Some(native().key().unwrap()) }
             }
@@ -151,30 +153,67 @@ fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_reje
         crate::ErrorCode::PermissionDenied,
         None,
     );
-    let read = SuspectPageHistoryRead::from_source(&source, &[], true).unwrap();
-    assert!(read.observation.is_none());
+    let read = retained_suspect_pages(&source, &[], true).unwrap();
+    assert!(read.rows.is_empty());
     let source = fixture_source();
     let row = row(point());
-    assert!(SuspectPageHistoryRead::from_source(&source, &[&row, &row], true).is_err());
-    for counts in [("4", "3"), ("-1", "3"), ("01", "3"), ("0", "9223372036854775808")] {
+    assert!(retained_suspect_pages(&source, &[&row, &row], true).is_err());
+    assert!(retained_suspect_pages(&source, &[], true).is_err());
+    let partial = retained_suspect_pages(&source, &[], false).unwrap();
+    assert!(partial.rows.is_empty());
+    assert!(!partial.read_complete);
+    for (active, retained) in [(4, 3), (0, i64::MAX as u64 + 1)] {
         let mut point = point();
-        point.count = counts.0.into();
-        point.retained_rows = counts.1.into();
+        point.row.active_rows = Counter::new(active);
+        point.row.retained_rows = Counter::new(retained);
         assert!(!point.is_valid());
     }
 }
-fn scan_read(target: crate::DatabaseIdentity) -> SuspectPageHistoryRead {
+
+#[test]
+fn retained_custody_preserves_the_typed_payload_and_original_key() {
     let source = fixture_source();
-    let row = row(point());
-    let mut read = SuspectPageHistoryRead::from_source(&source, &[&row], true).unwrap();
-    let (observed_from, observed_until) = read.context.bounds();
-    read.context = ObservationReadContext::Collector {
-        observed_from: observed_from.into(),
-        observed_until: observed_until.into(),
-    };
-    read.observation.as_mut().unwrap().database = target.database.clone();
-    read.target = target.into();
-    read
+    let original = row(point());
+    let json = serde_json::to_value(&original).unwrap();
+    let fact = &json["body"]["data"]["fact"];
+    assert_eq!(original.key, digest(br#"["shop","7","2020-01-01T00:00:00.5000000Z"]"#));
+    assert_eq!(fact["kind"], "suspect-page-history");
+    assert_eq!(fact["data"]["row"]["native_database_id"], 7);
+    assert_eq!(fact["data"]["row"]["active_rows"], "0");
+    assert_eq!(fact["data"]["observed_at"], "2020-01-01T00:00:00.5000000Z");
+    let stored: crate::Observation = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&stored).unwrap(), json);
+    let read = retained_suspect_pages(&source, &[&stored], true).unwrap();
+    assert_eq!(read.rows[0].key, original.key);
+    assert_eq!(read.rows[0].row, point().row);
+    let mut wrong_key = stored;
+    wrong_key.key = digest(b"another-original");
+    assert!(retained_suspect_pages(&source, &[&wrong_key], true).is_err());
+    let mut wrong_source = source;
+    wrong_source.source = "another-capture".into();
+    assert!(retained_suspect_pages(&wrong_source, &[&original], true).is_err());
+}
+
+fn scan_read(target: crate::DatabaseIdentity) -> SuspectPagesRead {
+    let mut point = point();
+    point.row.database.clone_from(&target.database);
+    CapturedReadFields {
+        description: CollectionDescriptionFields {
+            target: read_contract::database(&target).into(),
+            partition: culprit_protocol::SourcePartition::Target,
+            source: READ.source_id(),
+            continuity: SourceContinuity::Unverified,
+            observation: ObservationFrame::Snapshot {
+                observed_from: point.observed_at.clone(),
+                observed_until: point.observed_at.clone(),
+                records: 1,
+                sources: vec![culprit_model::StateSourceCoverage::collected(READ.source.name.into(), 1)],
+            },
+            scope: SuspectPagesScope::Scan { database_writable: Some(true) },
+        },
+        rows: vec![point.sample().unwrap()],
+        read_complete: true,
+    }
 }
 
 #[test]
@@ -183,7 +222,7 @@ fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    let read = scan_read(snapshot.identity.clone().unwrap()).declared_scan().unwrap();
+    let read = scan_read(snapshot.identity.clone().unwrap());
     snapshot.set_mssql_suspect_pages(Some(read)).unwrap();
     snapshot.sources.clear();
     let redacted = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
@@ -206,7 +245,7 @@ fn format_65_preserves_a_native_suspect_pages_witness() {
     let mut draft: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    let read = scan_read(draft.identity.clone().unwrap()).declared_scan().unwrap();
+    let read = scan_read(draft.identity.clone().unwrap());
     draft.set_mssql_suspect_pages(Some(read.clone())).unwrap();
 
     let pair = draft.checked_pair().unwrap();

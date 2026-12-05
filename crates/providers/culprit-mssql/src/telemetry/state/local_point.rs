@@ -43,9 +43,7 @@ pub(super) fn observation(snapshot: StateSnapshotDescription, identity: &Identit
     ) {
         return Ok(SourceObservation::plain_snapshot(snapshot));
     }
-    if snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::SuspectPages) {
-        super::suspect_pages::require_profile(identity)?;
-    } else {
+    if snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) {
         require_profile(identity)?;
     }
     let Identity::LocalDatabase(owner) = identity else { return Err(crate::read::invalid_data()) };
@@ -56,13 +54,10 @@ pub(super) fn observation(snapshot: StateSnapshotDescription, identity: &Identit
             snapshot,
             culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, database_writable },
         ),
-        SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => {
-            super::suspect_pages::admit_header(&snapshot, owner)?;
-            SourceObservation::engine_snapshot(
-                snapshot,
-                culprit_core::facts::MssqlFact::SuspectPagesScope { native_database, database_writable },
-            )
-        }
+        SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => SourceObservation::engine_snapshot(
+            snapshot,
+            culprit_core::facts::MssqlFact::SuspectPagesScope { native_database, database_writable },
+        ),
         _ => return Err(crate::read::invalid_data()),
     })
 }

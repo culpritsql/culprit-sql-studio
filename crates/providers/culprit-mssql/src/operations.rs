@@ -68,7 +68,7 @@ fn attach(snapshot: &mut Snapshot, facts: native::Facts, source: &str) {
         native::Facts::Sequences(sequences) => {
             snapshot.extend_sequences(sequences.into_iter().map(|fact| fact.capacity))
         }
-        // Editable status/history rows are retained independently in SuspectPageHistoryRead.
+        // Editable status/history rows are retained independently in the typed suspect-pages read.
         // They are neither cumulative failure events nor evidence of current physical corruption.
         native::Facts::SuspectPages(_) => {}
     }
@@ -134,8 +134,9 @@ async fn collect_with<R: crate::read::NativeRead>(
             }
         });
         if kind == native::Kind::SuspectPages {
-            let read = settled_suspect_pages(&target, &result, started, shutdown);
-            if let Err(error) = snapshot.set_mssql_suspect_pages(read) {
+            let settled = settled_suspect_pages(&target, &result, started, shutdown)
+                .and_then(|read| snapshot.set_mssql_suspect_pages(Some(read)));
+            if let Err(error) = settled {
                 result = Err(error);
             }
         }
@@ -180,6 +181,11 @@ async fn read_kind<R: crate::read::NativeRead>(
 ) -> culprit_core::Result<(native::Facts, Vec<culprit_core::Observation>)> {
     use culprit_core::telemetry::*;
     let facts = native::read(reader, kind, 10_000).await?;
+    if let native::Facts::SuspectPages(point) = &facts
+        && point.row.database != database
+    {
+        return Err(CollectionStop::SourceChanged.error());
+    }
     let observations = facts.clone().observations(kind)?;
     if observations.iter().any(|row| match &row.body {
         culprit_core::ObservationBody::OperationalSpace(point) => {
@@ -187,9 +193,6 @@ async fn read_kind<R: crate::read::NativeRead>(
         }
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlDatabaseFile(point),
-        )) => point.database != database,
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::SuspectPageHistory(point),
         )) => point.database != database,
         _ => false,
     }) {
@@ -199,7 +202,7 @@ async fn read_kind<R: crate::read::NativeRead>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // Source failure remains independent of the other operation families; native positive clocks come from the row.
 fn settled_suspect_pages(
@@ -207,40 +210,54 @@ fn settled_suspect_pages(
     result: &culprit_core::Result<(native::Facts, Vec<culprit_core::Observation>)>,
     started: std::time::SystemTime,
     shutdown: culprit_protocol::SourceShutdown,
-) -> Option<culprit_mssql_knowledge::suspect_pages::SuspectPagesRead> {
+) -> culprit_core::Result<culprit_mssql_knowledge::suspect_pages::SuspectPagesRead> {
+    use culprit_core::facts::mssql::read_contract;
     use culprit_core::telemetry::*;
-    let (source, observation, context) = match result {
+    use culprit_model::UtcInstant;
+    use culprit_mssql_knowledge::suspect_pages::{READ, SuspectPagesScope};
+    use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
+
+    let (source, rows, observed_from, observed_until, database_writable) = match result {
         Ok((native::Facts::SuspectPages(point), _)) => (
-            StateSourceCoverage::collected(culprit_core::source_id::SUSPECT_PAGES.into(), 1),
-            Some(Box::new(point.clone())),
-            Ok(ObservationReadContext::Native {
-                context: Box::new(NativeReadContext {
-                    target: target.clone(),
-                    partition: SourcePartition::Target,
-                    observed_from: point.observed_at.clone(),
-                    observed_until: point.observed_at.clone(),
-                    database_writable: point.database_writable,
-                }),
-            }),
+            StateSourceCoverage::collected(READ.source.name.into(), 1),
+            vec![point.sample()?],
+            point.observed_at.clone(),
+            point.observed_at.clone(),
+            point.row.database_writable,
         ),
-        Err(error) => (
-            StateSourceCoverage::unavailable(
-                culprit_core::source_id::SUSPECT_PAGES.into(),
-                error.code,
-                Some(CollectionStop::from_error(error)),
-            ),
-            None,
-            ObservationReadContext::collector(started, std::time::SystemTime::now()),
-        ),
-        _ => return None,
+        Err(error) => {
+            let context = ObservationReadContext::collector(started, std::time::SystemTime::now())?;
+            let (from, until) = context.bounds();
+            (
+                StateSourceCoverage::unavailable(
+                    READ.source.name.into(),
+                    error.code,
+                    Some(CollectionStop::from_error(error)),
+                ),
+                Vec::new(),
+                UtcInstant::parse(from)?,
+                UtcInstant::parse(until)?,
+                None,
+            )
+        }
+        Ok(_) => return Err(crate::read::invalid_data()),
     };
-    let read = SuspectPageHistoryRead {
-        target: target.clone(),
-        context: context.ok()?,
-        source,
-        observation,
+    Ok(CapturedReadFields {
+        description: CollectionDescriptionFields {
+            target: read_contract::target(target)?,
+            partition: culprit_protocol::SourcePartition::Target,
+            source: READ.source_id(),
+            continuity: culprit_model::time::SourceContinuity::Unverified,
+            observation: ObservationFrame::Snapshot {
+                observed_from,
+                observed_until,
+                records: source.records,
+                sources: vec![read_contract::coverage(&source)],
+            },
+            scope: SuspectPagesScope::Scan { database_writable },
+        },
+        rows,
         read_complete: shutdown == culprit_protocol::SourceShutdown::Quiescent
             && result.as_ref().err().is_none_or(|error| !crate::read::stops_remaining_reads(error)),
-    };
-    read.declared_scan().ok()
+    })
 }

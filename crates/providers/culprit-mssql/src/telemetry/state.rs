@@ -681,7 +681,9 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => {
                         "database-performance-counter-state"
                     }
-                    SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => "suspect-page-history-state",
+                    SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => {
+                        culprit_core::telemetry::SUSPECT_PAGES_CAPTURE
+                    }
                     SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => "wait-counter-state",
                     SnapshotDataset::Replication => culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE,
                     SnapshotDataset::Settings => "settings-state",

@@ -2,13 +2,7 @@
 use super::subject::Identity;
 use super::*;
 use culprit_core::Error;
-use culprit_core::facts::mssql::read_contract;
-use culprit_mssql_knowledge::{
-    SqlServerVersion,
-    declared_read::ReadRoute,
-    suspect_pages::{READ, SuspectPagesScope},
-};
-use culprit_protocol::{CollectionDescriptionFields, ObservationFrame};
+use culprit_mssql_knowledge::{SqlServerVersion, declared_read::ReadRoute, suspect_pages::READ};
 
 pub(in crate::telemetry) fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     let limit = &READ.recipe.budget;
@@ -36,26 +30,6 @@ pub(super) fn require_profile(identity: &Identity) -> Result<()> {
     Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))
 }
 
-pub(super) fn admit_header(snapshot: &StateSnapshotDescription, owner: &crate::local_source::Context) -> Result<()> {
-    let scope = SuspectPagesScope::Selected {
-        native_database: read_contract::native_identity(&owner.native_identity()?),
-        database_writable: owner.activity.writable.ok_or_else(invalid_data)?,
-    };
-    (READ.admit)(&CollectionDescriptionFields {
-        target: read_contract::database(&owner.activity.database).into(),
-        partition: read_contract::partition(&owner.source_partition()?),
-        source: READ.source_id(),
-        observation: ObservationFrame::Snapshot {
-            observed_from: culprit_model::UtcInstant::parse(&snapshot.observed_from)?,
-            observed_until: culprit_model::UtcInstant::parse(&snapshot.observed_until)?,
-            records: snapshot.records,
-            sources: snapshot.sources.iter().map(read_contract::coverage).collect(),
-        },
-        continuity: culprit_model::time::SourceContinuity::Unverified,
-        scope,
-    })
-}
-
 pub(in crate::telemetry) async fn read<R: NativeRead>(
     reader: &mut R,
     owner: &crate::local_source::Context,
@@ -69,22 +43,22 @@ pub(in crate::telemetry) async fn read<R: NativeRead>(
         return Err(CollectionStop::SourceChanged.error());
     }
     let facts = crate::operations::native::read(reader, crate::operations::native::Kind::SuspectPages, 1).await?;
-    let crate::operations::native::Facts::SuspectPages(point) = &facts else { return Err(invalid_data()) };
+    let crate::operations::native::Facts::SuspectPages(point) = facts else { return Err(invalid_data()) };
     if reader.connection_generation() != generation
-        || point.native_database_id != owner.database_id.to_string()
-        || point.database != owner.activity.database.database
-        || point.database_writable != owner.activity.writable
-        || point.database_writable != Some(true)
-        || ObservationBounds::new(&owner.activity.at, &point.observed_at).is_none()
+        || point.row.native_database_id != owner.database_id
+        || point.row.database != owner.activity.database.database
+        || point.row.database_writable != owner.activity.writable
+        || point.row.database_writable != Some(true)
+        || ObservationBounds::new(&owner.activity.at, point.observed_at.as_str()).is_none()
     {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(point::ReadOutcome::Observed(point::Records {
-        values: facts
-            .observations(crate::operations::native::Kind::SuspectPages)?
-            .into_iter()
-            .map(TelemetryRecord::Operational)
-            .collect(),
+        values: vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+            READ.source.name,
+            point.key()?,
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::SuspectPagesSample(Box::new(point))),
+        ))],
         // Complete native table snapshot only. The pure view separately withholds historical completeness.
         complete_scope: true,
         error_code: None,

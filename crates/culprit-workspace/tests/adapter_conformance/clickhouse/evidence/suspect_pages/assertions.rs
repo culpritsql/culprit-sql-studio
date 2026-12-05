@@ -25,12 +25,12 @@ pub(super) fn budget() -> EvidenceReadBudget {
 pub(super) fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, mut records) = test_support::suspect_page_history_evidence(case);
     if let Some(TelemetryRecord::Operational(row)) = records.first_mut() {
-        let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPageHistory(point))) = &mut row.body else {
+        let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPagesSample(point))) = &mut row.body else {
             panic!("expected a retained history point");
         };
-        point.observed_at = ACQUIRED_AT.into();
+        point.observed_at = culprit_model::UtcInstant::parse(ACQUIRED_AT).unwrap();
         if case == Case::Active {
-            point.retained_rows = ACTIVE_RETAINED_ROWS.into();
+            point.row.retained_rows = culprit_model::Counter::parse(ACTIVE_RETAINED_ROWS).unwrap();
         }
         row.key = point.key().unwrap();
     }
@@ -102,10 +102,9 @@ pub(super) fn assert_readback(
             row
         })
         .collect();
-    let read =
-        SuspectPageHistoryRead::from_source(capture.source(), &observations, capture.is_read_complete()).unwrap();
+    let read = retained_suspect_pages(capture.source(), &observations, capture.is_read_complete()).unwrap();
     assert!(read.read_complete);
-    let Some(point) = read.observation else {
+    let Some(point) = read.rows.first() else {
         assert!(error.is_some(), "{case:?} must have one measured point");
         assert_eq!(capture.metrics().proof_bytes, 0);
         return;
@@ -119,12 +118,12 @@ pub(super) fn assert_readback(
         Case::Partial => ("2", "4", Some("2019-12-30T15:00:00.123")),
         Case::Denied | Case::Unsupported => panic!("{case:?} must have no point"),
     };
-    assert_eq!(point.count, active);
-    assert_eq!(point.retained_rows, retained);
-    assert_eq!(point.native_database_id, "7");
-    assert_eq!(point.observed_at, ACQUIRED_AT);
-    assert_eq!(point.last_reported_time_without_offset.as_deref(), native_at);
-    assert_eq!(observations[0].key, point.key().unwrap());
+    assert_eq!(point.row.active_rows.get().to_string(), active);
+    assert_eq!(point.row.retained_rows.get().to_string(), retained);
+    assert_eq!(point.row.native_database_id, 7);
+    assert_eq!(point.observed_at.as_str(), ACQUIRED_AT);
+    assert_eq!(point.row.last_reported_time_without_offset.as_deref(), native_at);
+    assert_eq!(observations[0].key, point.key);
     assert_eq!(observations[0].source, culprit_core::source_id::SUSPECT_PAGES);
 
     let row = &capture.records()[0];

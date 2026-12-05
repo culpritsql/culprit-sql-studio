@@ -846,7 +846,7 @@ impl MssqlFact {
                 _ => Ok(Some(false)),
             },
             Self::SuspectPagesScope { .. } => match &row.body {
-                ObservationBody::Engine(EngineFact::Mssql(Self::SuspectPageHistory(point))) => {
+                ObservationBody::Engine(EngineFact::Mssql(Self::SuspectPagesSample(point))) => {
                     Ok(Some(point.fits_source(source)))
                 }
                 _ => Ok(Some(false)),
@@ -943,7 +943,7 @@ impl MssqlFact {
             Self::ConfiguredLogRateLimits(point) => point.fits_source(source),
             Self::HyperscaleLogComponent(point) => point.fits_source(source),
             Self::DatabaseProperties(point) => point.fits_source(source),
-            Self::SuspectPageHistory(point) => point.fits_source(source),
+            Self::SuspectPagesSample(point) => point.fits_source(source),
             Self::MssqlDatabaseFile(point) => point.fits_source(source),
             Self::MssqlInstanceResources(point) => point.fits_source(source),
             Self::PageWait(page) => page.fits_source_scope(source),

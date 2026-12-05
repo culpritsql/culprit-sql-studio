@@ -1,33 +1,47 @@
 use super::*;
 use culprit_model::t;
-fn read(active: &str, total: &str) -> SuspectPageHistoryRead {
-    SuspectPageHistoryRead {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
-            .into(),
-        context: ObservationReadContext::Collector {
-            observed_from: "2020-01-01T00:00:00Z".into(),
-            observed_until: "2020-01-01T00:00:01Z".into(),
-        },
-        source: StateSourceCoverage::collected(crate::source_id::SUSPECT_PAGES.into(), 1),
-        read_complete: true,
-        observation: Some(Box::new(MssqlSuspectPageHistory {
-            database: "sample".into(),
-            native_database_id: "7".into(),
-            observed_at: "2020-01-01T00:00:00.5000000Z".into(),
+use culprit_model::{Counter, UtcInstant};
+use culprit_mssql::suspect_pages::{READ, SuspectPageRow, SuspectPagesRead, SuspectPagesScope};
+use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
+
+fn read(active: &str, total: &str) -> SuspectPagesRead {
+    let identity = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None);
+    let point = SuspectPagePoint {
+        observed_at: UtcInstant::parse("2020-01-01T00:00:00.5000000Z").unwrap(),
+        row: SuspectPageRow {
+            database: identity.database.clone(),
+            native_database_id: 7,
             database_writable: Some(true),
-            count: active.into(),
-            retained_rows: total.into(),
+            active_rows: Counter::parse(active).unwrap(),
+            retained_rows: Counter::parse(total).unwrap(),
             last_reported_time_without_offset: None,
-            reset: crate::ResetMarker::Unknown,
-        })),
+        },
+    };
+    CapturedReadFields {
+        description: CollectionDescriptionFields {
+            target: crate::facts::mssql::read_contract::database(&identity).into(),
+            partition: culprit_protocol::SourcePartition::Target,
+            source: READ.source_id(),
+            continuity: SourceContinuity::Unverified,
+            scope: SuspectPagesScope::Scan { database_writable: Some(true) },
+            observation: ObservationFrame::Snapshot {
+                observed_from: UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
+                observed_until: UtcInstant::parse("2020-01-01T00:00:01Z").unwrap(),
+                records: 1,
+                sources: vec![culprit_model::StateSourceCoverage::collected(READ.source.name.into(), 1)],
+            },
+        },
+        read_complete: true,
+        rows: vec![point.sample().unwrap()],
     }
 }
-fn explain(read: &SuspectPageHistoryRead) -> Result<GenericSection> {
+
+fn explain(read: &SuspectPagesRead) -> Result<GenericSection> {
     let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
     snapshot.identity = None;
     snapshot.server.database = "sample".into();
     snapshot.taken_at = "2020-01-01T00:00:01Z".into();
-    suspect_pages::from_scan(&snapshot, &read.declared_scan()?)
+    suspect_pages::from_scan(&snapshot, read)
 }
 
 fn text(report: &GenericSection, key: &str) -> Option<String> {
@@ -56,8 +70,12 @@ fn repaired_history_and_known_zero_remain_recorded_counts_without_an_integrity_v
 fn denied_unsupported_partial_and_missing_bodies_do_not_become_empty_healthy_history() {
     for code in [crate::ErrorCode::PermissionDenied, crate::ErrorCode::Unsupported] {
         let mut read = read("0", "0");
-        read.observation = None;
-        read.source = StateSourceCoverage::unavailable(crate::source_id::SUSPECT_PAGES.into(), code, None);
+        read.rows.clear();
+        let ObservationFrame::Snapshot { records, sources, .. } = &mut read.description.observation else {
+            unreachable!()
+        };
+        *records = 0;
+        sources[0] = culprit_model::StateSourceCoverage::unavailable(READ.source.name.into(), code, None);
         let report = explain(&read).unwrap();
         assert_eq!(report.header.status, culprit_model::SectionStatus::Unavailable);
         assert!(report.text("retained_rows").is_none());
@@ -66,13 +84,14 @@ fn denied_unsupported_partial_and_missing_bodies_do_not_become_empty_healthy_his
         assert_eq!(report.header.unavailable_reasons.len(), 1);
     }
     let mut read = read("2", "4");
-    read.source.complete_scope = false;
-    read.source.state = SourceState::Partial;
+    let ObservationFrame::Snapshot { sources, .. } = &mut read.description.observation else { unreachable!() };
+    sources[0].complete_scope = false;
+    sources[0].state = culprit_model::SourceState::Partial;
     let report = explain(&read).unwrap();
     assert_eq!(text(&report, "retained_rows").as_deref(), Some("4"));
     assert_eq!(report.header.status, culprit_model::SectionStatus::Partial);
     assert!(report.header.limitations.iter().any(|limit| limit.to_string() == t!("view.suspect_pages.limit.read")));
-    read.observation = None;
+    read.rows.clear();
     read.read_complete = false;
     let report = explain(&read).unwrap();
     assert!(report.text("retained_rows").is_none());
@@ -85,13 +104,8 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
             .unwrap();
     scan.sources.clear();
     scan.identity = None;
-    let mut original = read("0", "3");
-    original.target =
-        crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, &scan.server.database, "fixture.invalid", 1433, None)
-            .into();
-    original.observation.as_mut().unwrap().database = scan.server.database.clone();
-    assert!(original.is_valid());
-    scan.set_mssql_suspect_pages(Some(original.declared_scan().unwrap())).unwrap();
+    scan.server.database = "sample".into();
+    scan.set_mssql_suspect_pages(Some(read("0", "3"))).unwrap();
     assert!(explain_snapshot(&scan).unwrap().is_some());
     scan.record_unavailable_evidence(crate::source_id::SUSPECT_PAGES, crate::message!("view.suspect_pages.invalid"));
     assert!(explain_snapshot(&scan).is_err());
