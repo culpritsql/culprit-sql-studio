@@ -287,4 +287,14 @@ fn export_protocol_declarations() {
     OutboxReplay::export(&config).unwrap();
     RecoveredQuarantine::export(&config).unwrap();
     SourceWorkState::export(&config).unwrap();
+    FleetCollectionEvent::export(&config).unwrap();
+    FleetGap::export(&config).unwrap();
+    FleetGapPage::export(&config).unwrap();
+    FleetGapReason::export(&config).unwrap();
+    FleetSummary::export(&config).unwrap();
+    FleetWork::export(&config).unwrap();
+    MonitoringEnrollmentSummary::export(&config).unwrap();
+    MonitoringGap::export(&config).unwrap();
+    MonitoringGapReason::export(&config).unwrap();
+    MonitoringScheduleSummary::export(&config).unwrap();
 }
