@@ -1,0 +1,403 @@
+//! Match measured optimizer guesses to known histogram and index catalogs.
+
+use std::{collections::BTreeMap, sync::LazyLock};
+
+use culprit_check_kit::{
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
+    Scan, ScoreBasis, Verdict, Wording, Words,
+    evidence::Requirement,
+    statement_handle::{Handle, capitalize},
+    workload_finding::{query_impact, severity_for_statement_share},
+};
+use culprit_model::{
+    CheckId, EngineRefusal, Fix, HistogramStrategy, MetricKey, Result, Severity, Unit,
+    catalog::{ColumnHistogram, IndexStat},
+    finding::{Category, Confidence, FindingFacts, FindingRole, QueryRef, Subject, SubjectKind},
+    format, key, t,
+    workload::QueryStat,
+};
+
+pub fn declaration() -> CheckDecl {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("missing-histogram").expect("declared check ID"), Category::Maintenance);
+    declaration.refine_role = Some(FindingRole::MissingHistogram);
+    static ENGINES: &[culprit_model::EngineId] = &[crate::ID];
+    declaration.applicability = Applicability::Engines(ENGINES);
+    declaration.requires = &[Requirement::Observed(|scan| scan.base().fields().histograms.is_some())];
+    declaration
+}
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
+
+pub struct HistogramDiagnosis {
+    queries: Contributed<Vec<HistogramQuery>>,
+    handle: fn(&QueryStat) -> Handle,
+}
+
+impl HistogramDiagnosis {
+    pub fn bind(queries: Contributed<Vec<HistogramQuery>>, handle: fn(&QueryStat) -> Handle) -> Self {
+        Self { queries, handle }
+    }
+}
+
+pub struct HistogramCase {
+    strategy: HistogramStrategy,
+    table: String,
+    schema: String,
+    columns: Vec<String>,
+    guess: f64,
+    severity: Severity,
+    impact: Option<QueryImpact>,
+    handles: Vec<Handle>,
+}
+
+impl Diagnosis for HistogramDiagnosis {
+    type Case<'s> = HistogramCase;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let queries = scan.contribution(&self.queries)?;
+        let fields = scan.base().fields();
+        let Some(workload) = fields.workload.as_ref() else {
+            return Ok(Vec::new());
+        };
+        for query in queries {
+            let present = workload.queries.get(query.position).is_some_and(|row| row.id == query.id);
+            if !present {
+                return Err(EngineRefusal::InvalidSource.into());
+            }
+        }
+        let catalog = HistogramCatalog { indexes: &fields.indexes, histograms: fields.histograms.as_deref() };
+        let strategy = scan
+            .engine()
+            .spec()
+            .product(&scan.server().product)
+            .and_then(|product| product.histogram)
+            .unwrap_or(HistogramStrategy::AnalyzeUpdateHistogram);
+        let cases = decide_missing_histograms(queries, &catalog, strategy, |queries| {
+            let rows = queries.iter().map(|query| &workload.queries[query.position]).collect::<Vec<_>>();
+            let impact = query_impact(workload, &rows)?;
+            Some(QueryImpact {
+                share: impact.share,
+                per_day_ms: impact.per_day_ms,
+                measured_grade: severity_for_statement_share(workload, &rows, impact.share),
+            })
+        });
+        Ok(cases
+            .into_iter()
+            .map(|case| {
+                let subject_key = format!("{}.{}", case.schema, case.table);
+                let subject = Subject { kind: SubjectKind::Table, name: subject_key.clone() };
+                let facts = FindingFacts {
+                    focuses_plan_view: true,
+                    histogram_columns: case.columns.clone(),
+                    ..Default::default()
+                };
+                let impact = case.impact.as_ref().map_or_else(ImpactEvidence::default, |impact| ImpactEvidence {
+                    db_time_share: Some(impact.share),
+                    time_ms_per_day: impact.per_day_ms,
+                    score: ScoreBasis::Explicit(
+                        culprit_check_kit::share_score(impact.share)
+                            .max(culprit_check_kit::severity_score(case.severity)),
+                    ),
+                });
+                let evidence = Evidence {
+                    impact,
+                    queries: case
+                        .queries
+                        .iter()
+                        .map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None })
+                        .collect(),
+                    metrics: vec![
+                        MetricEvidence {
+                            key: Some(
+                                MetricKey::parse(key!("check.missing_histogram.metric.columns"))
+                                    .expect("declared metric key"),
+                            ),
+                            value: MetricValue::Text(case.columns.join(", ")),
+                        },
+                        MetricEvidence {
+                            key: Some(
+                                MetricKey::parse(key!("check.missing_histogram.metric.filtered"))
+                                    .expect("declared metric key"),
+                            ),
+                            value: MetricValue::Number { value: case.guess / 100.0, unit: Unit::Ratio },
+                        },
+                    ],
+                    ..Default::default()
+                };
+                let handles =
+                    case.queries.iter().map(|query| (self.handle)(&workload.queries[query.position])).collect();
+                let case = HistogramCase {
+                    strategy: case.histogram_strategy,
+                    table: case.table,
+                    schema: case.schema,
+                    columns: case.columns,
+                    guess: case.guess,
+                    severity: case.severity,
+                    impact: case.impact,
+                    handles,
+                };
+                Decision {
+                    case,
+                    subject_key,
+                    subject,
+                    evidence,
+                    facts,
+                    rate_basis: Default::default(),
+                    tense: Default::default(),
+                }
+            })
+            .collect())
+    }
+
+    fn verdict(&self, case: &HistogramCase) -> Verdict {
+        Verdict {
+            category: Category::Maintenance,
+            severity: case.severity,
+            confidence: Confidence::High,
+            actionability: Default::default(),
+        }
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &HistogramCase) -> Words {
+        let profile = wording.profile();
+        let name = profile.product(&wording.server().product).map_or_else(|| profile.label(), |product| product.label);
+        words(
+            case,
+            name,
+            |schema, table| wording.qualified_name(&[schema, table]),
+            |identifier| wording.quote_identifier(identifier),
+        )
+    }
+}
+
+/// Facts projected from an admitted plan. The owner chooses candidates and combines the observed catalog evidence.
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct HistogramStep {
+    pub schema: String,
+    pub table: String,
+    pub rows: Option<f64>,
+    pub predicate_columns: Vec<String>,
+    pub index_key_parts: Vec<String>,
+    pub estimated_filtered_percent: Option<f64>,
+    pub conditions: usize,
+    /// A scan of the only table referenced by this plan.
+    pub one_table_scan: bool,
+    pub has_possible_key: bool,
+    /// Columns the outer statement orders or groups on, using the admitted SQL grammar.
+    pub ordering_columns: Vec<String>,
+}
+
+pub struct HistogramCatalog<'s> {
+    pub indexes: &'s [IndexStat],
+    /// Collected empty metadata still authorizes a claim about a missing histogram.
+    pub histograms: Option<&'s [ColumnHistogram]>,
+}
+
+impl HistogramCatalog<'_> {
+    fn leads_index(&self, step: &HistogramStep, column: &str) -> bool {
+        self.indexes.iter().any(|index| {
+            index.table.eq_ignore_ascii_case(&step.table)
+                && index.key_names().first().is_some_and(|key| key.eq_ignore_ascii_case(column))
+        })
+    }
+
+    fn has_histogram(histograms: &[ColumnHistogram], table: &str, column: &str) -> bool {
+        histograms.iter().any(|histogram| {
+            histogram.table.eq_ignore_ascii_case(table) && histogram.column.eq_ignore_ascii_case(column)
+        })
+    }
+}
+
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct HistogramQuery {
+    pub id: String,
+    pub position: usize,
+    pub total_time_ms: f64,
+    pub steps: Vec<HistogramStep>,
+}
+pub struct QueryImpact {
+    pub share: f64,
+    pub per_day_ms: Option<f64>,
+    /// Grade on the same measurement basis as the share.
+    pub measured_grade: Severity,
+}
+pub struct GuessedFilter<'s> {
+    pub schema: String,
+    pub table: String,
+    pub columns: Vec<String>,
+    pub guess: f64,
+    pub queries: Vec<&'s HistogramQuery>,
+    pub histogram_strategy: HistogramStrategy,
+    pub severity: Severity,
+    pub impact: Option<QueryImpact>,
+}
+
+pub fn decide_missing_histograms<'s>(
+    queries_with_admitted_plans: &'s [HistogramQuery],
+    catalog: &HistogramCatalog<'_>,
+    strategy: HistogramStrategy,
+    impact: impl Fn(&[&HistogramQuery]) -> Option<QueryImpact>,
+) -> Vec<GuessedFilter<'s>> {
+    let Some(histograms) = catalog.histograms else {
+        return Vec::new();
+    };
+    let mut queries = queries_with_admitted_plans.iter().collect::<Vec<_>>();
+    queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
+    let mut by_table = BTreeMap::<(String, String), (Vec<String>, f64, Vec<&HistogramQuery>)>::new();
+    for query in queries.into_iter().take(20) {
+        for step in &query.steps {
+            if step.rows.unwrap_or(0.0) < 1_000.0 {
+                continue;
+            }
+            if step.one_table_scan
+                && !step.has_possible_key
+                && !step.ordering_columns.iter().any(|column| catalog.leads_index(step, column))
+            {
+                continue;
+            }
+            let candidates = step
+                .predicate_columns
+                .iter()
+                .filter(|column| {
+                    !catalog.leads_index(step, column)
+                        && !HistogramCatalog::has_histogram(histograms, &step.table, column)
+                        && !step.index_key_parts.iter().any(|key| key.eq_ignore_ascii_case(column))
+                })
+                .collect::<Vec<_>>();
+            if candidates.is_empty() {
+                continue;
+            }
+            let Some(guess) = step.estimated_filtered_percent else {
+                continue;
+            };
+            let fixed = match strategy {
+                HistogramStrategy::AnalyzePersistent => (guess - 100.0).abs() < 0.01,
+                HistogramStrategy::AnalyzeUpdateHistogram => {
+                    culprit_model::plan::fixed_filtered_guess(guess, step.conditions)
+                }
+            };
+            if !fixed {
+                continue;
+            }
+            let entry = by_table.entry((step.schema.clone(), step.table.clone())).or_default();
+            for column in candidates {
+                if !entry.0.iter().any(|already| already.eq_ignore_ascii_case(column)) {
+                    entry.0.push(column.clone());
+                }
+            }
+            entry.1 = guess;
+            if !entry.2.iter().any(|already| already.id == query.id) {
+                entry.2.push(query);
+            }
+        }
+    }
+    by_table
+        .into_iter()
+        .map(|((schema, table), (columns, guess, queries))| {
+            let impact = impact(&queries);
+            let severity = if impact
+                .as_ref()
+                .is_some_and(|impact| impact.share >= 0.05 && impact.measured_grade >= Severity::Medium)
+            {
+                Severity::Medium
+            } else {
+                Severity::Low
+            };
+            GuessedFilter { schema, table, columns, guess, queries, histogram_strategy: strategy, severity, impact }
+        })
+        .collect()
+}
+
+fn words(
+    case: &HistogramCase,
+    engine: &str,
+    qualified: impl Fn(&str, &str) -> String,
+    quote: impl Fn(&str) -> String,
+) -> Words {
+    let HistogramCase { schema, table, columns, guess, handles, strategy: histogram_strategy, .. } = case;
+    let mut words = Words::default();
+    if let Some(impact) = &case.impact {
+        words.impact_label = culprit_model::format::database_time_share(impact.share);
+        words.impact_label_key = culprit_model::key!("support.impact.share").to_string();
+    }
+    let list = format::list(columns);
+    words.title = match histogram_strategy {
+        HistogramStrategy::AnalyzePersistent => {
+            t!("check.missing_histogram.title.mariadb", engine = engine, table = table, columns = &list)
+        }
+        HistogramStrategy::AnalyzeUpdateHistogram => {
+            t!("check.missing_histogram.title.mysql", engine = engine, table = table, columns = &list)
+        }
+    };
+    // MariaDB doesn't guess a share: without statistics for a column it counts the condition as keeping every row.
+    words.summary = match (histogram_strategy, handles.as_slice()) {
+        (HistogramStrategy::AnalyzePersistent, [one]) => t!(
+            "check.missing_histogram.summary.mariadb_one",
+            handle = capitalize(&one.words()),
+            table = table,
+            columns = &list,
+            engine = engine,
+            guess = format!("{guess:.0}")
+        ),
+        (HistogramStrategy::AnalyzePersistent, _) => t!(
+            "check.missing_histogram.summary.mariadb_many",
+            count = handles.len().to_string(),
+            table = table,
+            columns = &list,
+            engine = engine,
+            guess = format!("{guess:.0}")
+        ),
+        (HistogramStrategy::AnalyzeUpdateHistogram, [one]) => t!(
+            "check.missing_histogram.summary.mysql_one",
+            handle = capitalize(&one.words()),
+            table = table,
+            columns = &list,
+            engine = engine,
+            guess = format!("{guess:.2}")
+        ),
+        (HistogramStrategy::AnalyzeUpdateHistogram, _) => t!(
+            "check.missing_histogram.summary.mysql_many",
+            count = handles.len().to_string(),
+            table = table,
+            columns = &list,
+            engine = engine,
+            guess = format!("{guess:.2}")
+        ),
+    };
+    words.metric_labels =
+        vec![t!("check.missing_histogram.metric.columns"), t!("check.missing_histogram.metric.filtered")];
+    let target = qualified(schema, table);
+    let quoted = columns.iter().map(|column| quote(column)).collect::<Vec<_>>().join(", ");
+    words.fix = Some(match histogram_strategy {
+        HistogramStrategy::AnalyzePersistent => Fix {
+            summary: t!("check.missing_histogram.fix.mariadb"),
+            sql: Some(histogram_sql(histogram_strategy, &target, &quoted)),
+            cost: Some(t!("check.missing_histogram.fix.cost_mariadb")),
+        },
+        HistogramStrategy::AnalyzeUpdateHistogram => Fix {
+            summary: t!("check.missing_histogram.fix.mysql"),
+            sql: Some(histogram_sql(histogram_strategy, &target, &quoted)),
+            cost: Some(t!("check.missing_histogram.fix.cost_mysql")),
+        },
+    });
+    words.verify = vec![t!("check.missing_histogram.verify")];
+    words
+}
+
+pub(crate) fn histogram_sql(strategy: &HistogramStrategy, target: &str, quoted: &str) -> String {
+    match strategy {
+        HistogramStrategy::AnalyzePersistent => {
+            format!("ANALYZE TABLE {target} PERSISTENT FOR COLUMNS ({quoted}) INDEXES ();")
+        }
+        HistogramStrategy::AnalyzeUpdateHistogram => {
+            format!("ANALYZE TABLE {target} UPDATE HISTOGRAM ON {quoted} WITH 64 BUCKETS;")
+        }
+    }
+}

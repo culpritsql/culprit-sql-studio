@@ -145,3 +145,40 @@ pub fn query_impact<P, C, V, W, T>(
     };
     Some(QueryImpact { share: share.min(1.0), per_day_ms })
 }
+
+/// Rate of a portion of measured statement totals without extrapolating short bursts.
+pub fn rate_per_day_of<P, C, V, W, T>(
+    w: &Workload<P, C, V, W, T>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+    value: f64,
+) -> Option<f64> {
+    let (time, runs): (f64, f64) = queries.iter().fold((0.0, 0.0), |(t, r), q| (t + q.total_time_ms, r + q.executions));
+    if queries.is_empty() {
+        return w.rate_per_day(value);
+    }
+    queries
+        .iter()
+        .map(|q| {
+            let part = match (time > 0.0, runs > 0.0) {
+                (true, _) => q.total_time_ms / time,
+                (false, true) => q.executions / runs,
+                _ => 1.0 / queries.len() as f64,
+            };
+            w.rate_per_day_of(q, value * part)
+        })
+        .sum()
+}
+
+/// Grade the share and its amount over the same observed workload basis.
+pub fn severity_for_statement_share<P, C, V, W, T>(
+    workload: &Workload<P, C, V, W, T>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+    share: f64,
+) -> culprit_model::Severity {
+    use crate::evidence::{severity_for_amount, severity_for_share, severity_for_workload_time};
+    if let Some(span) = queries.iter().find_map(|query| workload.scans_of(query)) {
+        return severity_for_share(share).min(severity_for_amount(span.per_day(span.workload_time_ms) * share));
+    }
+    let time = share * workload.total_time_ms;
+    severity_for_workload_time(Some(workload), rate_per_day_of(workload, queries, time), time, share)
+}

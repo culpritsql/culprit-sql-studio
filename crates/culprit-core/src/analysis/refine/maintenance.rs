@@ -304,7 +304,9 @@ mod tests {
         };
         let mut replica = finding("replica-lag");
         replica.facts.refine_role = Some(FindingRole::ReplicaLag);
-        let findings = vec![finding("held-cleanup"), replica];
+        let mut cleanup = finding("held-cleanup");
+        cleanup.facts.refine_role = Some(FindingRole::HeldCleanup);
+        let findings = vec![cleanup, replica];
         (s, findings)
     }
     #[test]
