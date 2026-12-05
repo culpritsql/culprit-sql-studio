@@ -96,6 +96,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
   if (!model) return <DashboardSkeleton />;
 
   engineFacts(model.engine);
+  const hasTerminations = hasNativeTerminationHistory(report.snapshot);
   const { tiles, headline, attention: keys } = model;
   // The dashboard is built by this build's Rust, with every tile (crates/culprit-checks/tests/dashboard.rs).
   const tile = (key: TileKey): Tile => {
@@ -161,9 +162,9 @@ export default function Dashboard({ report, connection }: { report: Report; conn
         <SignalsTile
           tile={tile("failures")}
           report={report}
-          action={hasNativeTerminationHistory(report.snapshot) ? t("ui.dashboard.action.terminations") : t("ui.common.view.findings")}
-          onOpen={() => hasNativeTerminationHistory(report.snapshot) ? openWaits("health") : setState({ view: "overview" })}
-          onRow={(item) => hasNativeTerminationHistory(report.snapshot) ? openWaits("health") : item.query_id ? openQuery(item.query_id) : setState({ view: "overview" })}
+          action={hasTerminations ? t("ui.dashboard.action.terminations") : t("ui.common.view.findings")}
+          onOpen={() => hasTerminations ? openWaits("health") : setState({ view: "overview" })}
+          onRow={(item) => hasTerminations ? openWaits("health") : item.query_id ? openQuery(item.query_id) : setState({ view: "overview" })}
         />
         <StatisticsTile tile={tile("statistics")} report={report} />
       </div>

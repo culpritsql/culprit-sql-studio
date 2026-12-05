@@ -17,6 +17,7 @@ import { SIGNAL_SCOPE, isHistoricalSignalScope, signalValue } from "../lib/waits
 import type { ReactNode } from "react";
 import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
+import { QueryHistoryFragments } from "./QueryHistoryFragments";
 import { ReportSections } from "./ReportSections";
 import type { NativeFailureViewEvidence } from "./RetainedNativeFailures";
 import { Replication, StorageLatency } from "./BeyondTime";
@@ -156,6 +157,8 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
     connectionOutcomesRead,
     jobsAssessed,
     (report.sections?.length ?? 0) > 0,
+    report.runtime_fragments,
+    report.query_wait_fragments,
     cleanup,
     cleanupUnexplained,
     report.replication,
@@ -222,6 +225,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
       {sessions && sessionReport && <SessionMemoryParticipants key={`session-memory-participants:${sessions.observed_until}`} evidence={sessions} report={sessionReport} />}
       {!(sessions && sessionReport) && sessionIssue && <ObservationSourceIssue source={sessionIssue} title={t("view.session_memory.title")} />}
       <ReportSections report={report} />
+      <QueryHistoryFragments report={report} />
       {statementWork && statementWorkReport && <StatementWork key={`statement-work:${report.snapshot.id}`} evidence={statementWork} report={statementWorkReport} />}
       {statementWorkUnexplained && <ObservationExplanationIssue title={t("view.statement_work.title")} reason={t("view.statement_work.invalid")} />}
       {configuredLogRateEvidence?.content}

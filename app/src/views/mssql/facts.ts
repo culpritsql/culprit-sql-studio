@@ -15,7 +15,6 @@ import type { RecordedManagedInstanceResourceRead } from "../../gen/RecordedMana
 import type { RecordedOperationalRead } from "../../gen/RecordedOperationalRead";
 import type { RecordedPerformanceCounters } from "../../gen/RecordedPerformanceCounters";
 import type { RecordedPoolSettingsRead } from "../../gen/RecordedPoolSettingsRead";
-import type { RecordedQueryHistoryRead } from "../../gen/RecordedQueryHistoryRead";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { StorageRead } from "../../gen/StorageRead";
 import type { TaskSpaceSnapshot } from "../../gen/TaskSpaceSnapshot";
@@ -61,7 +60,5 @@ export const cleanupReads = (snapshot: HasObservations): CleanupSnapshot[] => al
 export const storageRead = (snapshot: HasObservations): StorageRead | null => firstMssqlOf(snapshot, "storage");
 export const databasePropertiesRead = (snapshot: HasObservations): DatabasePropertiesRead | null => firstMssqlOf(snapshot, "database-properties-read");
 export const databasePerformanceCounters = (snapshot: HasObservations): RecordedPerformanceCounters | null => firstMssqlOf(snapshot, "database-performance-counters");
-export const runtimeFragmentsRead = (snapshot: HasObservations): RecordedQueryHistoryRead | null => firstMssqlOf(snapshot, "runtime-fragments");
-export const queryWaitFragmentsRead = (snapshot: HasObservations): RecordedQueryHistoryRead | null => firstMssqlOf(snapshot, "query-wait-fragments");
 export const agentJobs = (snapshot: HasObservations): { snapshot: MssqlAgentJobsSnapshot; read_complete: boolean } | null => firstMssqlOf(snapshot, "agent-jobs");
 export const extendedEvents = (snapshot: HasObservations): MssqlExtendedEventsSnapshot | null => firstMssqlOf(snapshot, "extended-events");

@@ -13,8 +13,6 @@ import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIss
 import { PageServerReads, pageServerReadIssue } from "./PageServerReads";
 import { PageWaitTargets } from "./PageWaitTargets";
 import { PoolSettings } from "./PoolSettings";
-import { QueryWaitFragments } from "./QueryWaitFragments";
-import { RuntimeFragments } from "./RuntimeFragments";
 import { StorageEvidence } from "./StorageEvidence";
 import { TableMemory } from "./TableMemory";
 import { TaskSpace } from "./TaskSpace";
@@ -121,8 +119,6 @@ function mssqlHealthState(report: Report) {
   const databasePropertiesRead = databasePropertiesReadOf(report.snapshot);
   const databasePropertiesRecorded = sources.some((source) => source.source === SOURCE_IDS.DATABASE_PROPERTIES);
   const databasePropertiesIssue = observationReadIssue(SOURCE_IDS.DATABASE_PROPERTIES, sources, Boolean(databasePropertiesRead || databasePropertiesRecorded));
-  const runtimeFragments = report.runtime_fragments;
-  const queryWaitFragments = report.query_wait_fragments;
   const compilation = queryCompilation(report.snapshot);
   const compilationReport = report.query_compilation;
   const compilationIssue = observationReadIssue(compilation?.source ?? SOURCE_IDS.QUERY_COMPILATION, sources);
@@ -164,7 +160,6 @@ function mssqlHealthState(report: Report) {
     compilerAdmission, compilerAdmissionReport, compilerAdmissionIssue,
     storage, storageRead, storageIssue,
     databaseProperties, databasePropertiesRead, databasePropertiesRecorded, databasePropertiesIssue,
-    runtimeFragments, queryWaitFragments,
     compilation, compilationReport, compilationIssue,
     completedSpillRead, completedSpillReport, completedSpillIssue, completedSpillUnexplained,
     hyperscaleLogComponents, hyperscaleLogRead, hyperscaleLogRecorded, hyperscaleLogIssue,
@@ -197,8 +192,6 @@ function MssqlHealthPanels({ report }: { report: Report }) {
     {s.databaseProperties && <DatabaseProperties key={`database-properties:${report.snapshot.id}`} report={s.databaseProperties} />}
     {!s.databaseProperties && s.databasePropertiesIssue && <ObservationSourceIssue source={s.databasePropertiesIssue} title={t("view.database_properties.title")} />}
     {!s.databaseProperties && (s.databasePropertiesRead || s.databasePropertiesRecorded) && !s.databasePropertiesIssue && <ObservationExplanationIssue title={t("view.database_properties.title")} reason={t("view.database_properties.invalid")} />}
-    {s.runtimeFragments && <RuntimeFragments report={s.runtimeFragments} />}
-    {s.queryWaitFragments && <QueryWaitFragments report={s.queryWaitFragments} />}
     {s.compilation && s.compilationReport && <QueryCompilation key={`query-compilation:${s.compilation.observed_until}`} evidence={s.compilation} report={s.compilationReport} />}
     {!(s.compilation && s.compilationReport) && s.compilationIssue && <ObservationSourceIssue source={s.compilationIssue} title={t("view.compilation.title")} />}
     {s.completedSpillRead && s.completedSpillReport && <CompletedSpills key={`completed-spills:${report.snapshot.id}`} report={s.completedSpillReport} />}
@@ -301,7 +294,6 @@ export const mssqlViews: NativeEngineViews = {
       s.compilerAdmission && s.compilerAdmissionReport,
       s.storage, s.storageRead,
       s.databaseProperties, s.databasePropertiesRead, s.databasePropertiesRecorded,
-      s.runtimeFragments, s.queryWaitFragments,
       s.numaNodes.length > 0, s.numaRecorded, s.cdcHistory.present, s.changeFeedHistory.present,
       s.compilation && s.compilationReport, s.completedSpillRead, s.completedSpillReport,
       s.indexConfiguration.length > 0, s.indexedViews.length > 0, s.tableMemory.length > 0, s.fullTextPopulations.length > 0,
