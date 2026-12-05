@@ -573,10 +573,10 @@ fn redact_snapshot_with<E>(
                 matching_queries: snapshot
                     .queries()
                     .iter()
-                    .filter(|q| crate::index_filter::matches(&index.table, filter, &q.text))
+                    .filter(|q| culprit_mssql::index_filter::matches(&index.table, filter, &q.text))
                     .map(|q| q.id.clone())
                     .collect(),
-                equalities: crate::index_filter::filter_equalities(filter)
+                equalities: culprit_mssql::index_filter::filter_equalities(filter)
                     .map(|pairs| pairs.into_iter().map(|(column, value)| (column, redact_stmt(&value))).collect()),
             });
         }

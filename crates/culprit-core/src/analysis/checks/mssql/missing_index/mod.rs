@@ -4,13 +4,13 @@ use crate::EngineAccess;
 use crate::analysis::checks::indexes::wording::CounterPeriod;
 use crate::analysis::checks::indexes::*;
 use crate::analysis::evidence::Requirement as Evidence;
-#[cfg(test)]
-pub(crate) use crate::index_filter::same_literal;
-pub(crate) use crate::index_filter::{compared_to, filter_equalities, is_literal};
 use culprit_check_kit::{CheckDecl, Scan};
 use culprit_model::catalog::IndexStat as PortableIndex;
 use culprit_model::t;
 use culprit_model::workload::QueryStat as PortableQuery;
+pub(crate) use culprit_mssql::index_filter::{compared_to, is_literal};
+#[cfg(test)]
+pub(crate) use culprit_mssql::index_filter::{filter_equalities, same_literal};
 use culprit_mssql::optimizer_index_check as optimizer;
 use std::sync::LazyLock;
 
@@ -28,7 +28,7 @@ mod parameterized;
 
 #[cfg(test)]
 pub(crate) use candidates::merge_candidates;
-pub(crate) use candidates::{Candidate, asking_queries, choose_candidate_fix, merge_candidates_in, readable_filter};
+pub(crate) use candidates::{Candidate, asking_queries, merge_candidates_in};
 #[cfg(test)]
 pub(crate) use parameterized::compares_to_parameter;
 pub(crate) use parameterized::{ParameterizedFilter, Remainder};
@@ -152,8 +152,8 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn recommendation(&self, candidate: &Candidate) -> Option<Option<f64>> {
-        crate::analysis::tuning::recommended_create(
-            self.snapshot,
+        culprit_mssql::workload_advice::tuning::recommended_create(
+            self.snapshot.tuning.as_ref()?,
             &candidate.schema,
             &candidate.table,
             &candidate.keys(),
@@ -166,8 +166,8 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn serving(&self, candidate: &Candidate) -> Option<(&'a PortableIndex, Vec<String>)> {
-        let (index, overlap) = candidates::serving_index(self.snapshot, candidate)?;
-        Some((self.portable_index(index)?, overlap.seeks))
+        let (index, keys) = optimizer_catalog::serving_index(self.snapshot, candidate)?;
+        Some((self.portable_index(index)?, keys))
     }
 
     fn large_includes(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<LargeIncludes> {
@@ -175,7 +175,7 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn candidate_fix(&self, candidate: &Candidate, linked: &[&PortableQuery]) -> optimizer::CandidateFix {
-        choose_candidate_fix(self.snapshot, candidate, &self.native_queries(linked), self.access)
+        optimizer_catalog::fix(self.snapshot, candidate, &self.native_queries(linked), self.access)
     }
 
     fn remainder_sql(&self, index: &optimizer::FilteredIndex<'_>, remainder: &Remainder) -> Option<String> {
@@ -209,6 +209,6 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn readable_filter(&self, filter: &str) -> String {
-        candidates::readable_filter(filter)
+        culprit_mssql::index_filter::readable_filter(filter)
     }
 }

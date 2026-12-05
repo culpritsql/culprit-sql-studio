@@ -15,15 +15,6 @@ pub(crate) use owner::{
     create_index_finding_id as tuning_create_index_finding_id, drop_index_finding_id as tuning_drop_index_finding_id,
 };
 
-pub(crate) fn recommended_create<'a>(
-    snapshot: &'a crate::SnapshotDraft,
-    schema: &str,
-    table: &str,
-    keys: &[String],
-) -> Option<&'a crate::TuningRecommendation> {
-    owner::recommended_create(snapshot.tuning.as_ref()?, schema, table, keys)
-}
-
 pub fn tuning_advice_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let _ = engines;
     CheckInfo {
@@ -189,7 +180,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
     }
 
     fn readable_filter(&self, predicate: &str) -> String {
-        indexes::readable_filter(predicate)
+        culprit_mssql::index_filter::readable_filter(predicate)
     }
 
     fn index_counter_period(&self) -> String {

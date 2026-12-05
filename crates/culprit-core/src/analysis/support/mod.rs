@@ -258,7 +258,7 @@ pub(crate) fn fits_index_filter(index: &IndexStat, asking: &[&QueryStat]) -> boo
     if let Some(facts) = &index.filter_facts {
         return !asking.is_empty() && asking.iter().all(|q| facts.matching_queries.contains(&q.id));
     }
-    !asking.is_empty() && asking.iter().all(|q| crate::index_filter::matches(&index.table, filter, &q.text))
+    !asking.is_empty() && asking.iter().all(|q| culprit_mssql::index_filter::matches(&index.table, filter, &q.text))
 }
 
 /// Inserts, updates and deletes a day on a table, from the clustered index's update counter (SQL Server) or the

@@ -2,7 +2,8 @@
 //! Unsupported expressions remain unknown; this is not an engine's general SQL predicate evaluator.
 use std::ops::Range;
 
-use crate::sql::{identifier_parts, quoted_end, skip_quoted_bytes, split_top_level_and, strip_outer_parens};
+use culprit_model::dialect::{identifier_parts, quoted_end, skip_quoted_bytes};
+use culprit_model::sql::{split_top_level_and, strip_outer_parens, table_aliases_for_grammar};
 
 /// Column/literal equalities only. Unsupported predicates remain unknown.
 pub fn filter_equalities(filter: &str) -> Option<Vec<(String, String)>> {
@@ -112,7 +113,7 @@ pub fn compared_to(text: &str, table: &str, column: &str, wanted: impl Fn(&str) 
     let (plain, literals) = normalize_for_comparison(text);
     let column = column.to_ascii_lowercase();
     let table = table.to_ascii_lowercase();
-    let aliases = crate::sql::table_aliases_for_grammar(text, crate::engines::native_filter_grammar());
+    let aliases = table_aliases_for_grammar(text, culprit_mssql_portable::filter_grammar());
     let ours = |qualifier: &str| {
         qualifier == table
             || aliases.iter().any(|(alias, name)| alias == qualifier && name.rsplit('.').next() == Some(table.as_str()))
@@ -263,6 +264,30 @@ pub fn matches(table: &str, filter: &str, text: &str) -> bool {
         return false;
     };
     conditions.iter().all(|(column, literal)| compared_to(text, table, column, |value| same_literal(value, literal)))
+}
+
+/// Known predicate terms from sharing take precedence over a scrubbed SQL display.
+pub fn captured_equalities(
+    facts: Option<&culprit_model::catalog::IndexFilterFacts>,
+    filter: Option<&str>,
+) -> Option<Vec<(String, String)>> {
+    match facts {
+        Some(facts) => facts.equalities.clone(),
+        None => filter.and_then(filter_equalities),
+    }
+}
+
+/// A filter as people read it: "is_deleted = 0", or the definition without its brackets.
+pub fn readable_filter(filter: &str) -> String {
+    match filter_equalities(filter) {
+        Some(conditions) => {
+            format::list(&conditions.iter().map(|(column, value)| format!("{column} = {value}")).collect::<Vec<_>>())
+        }
+        None => {
+            let plain: String = filter.chars().filter(|c| !matches!(c, '[' | ']')).collect();
+            plain.strip_prefix('(').and_then(|p| p.strip_suffix(')')).unwrap_or(&plain).to_string()
+        }
+    }
 }
 
 #[cfg(test)]
