@@ -182,6 +182,42 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
 }
 
 #[test]
+fn registered_dead_rows_replay_keeps_the_qualified_holder() {
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+
+    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    let orders = table(&mut snapshot, "orders");
+    orders.dead_rows = Some(1_000_000.0);
+    orders.last_vacuum = None;
+    holder(&mut snapshot, session(5_000_000.0));
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let contributions = culprit_check_kit::Contributions::default();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let replay = |snapshot| {
+        culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &contributions },
+            |input| pipeline.build(input),
+        )
+        .unwrap()
+    };
+    let select = |report: crate::Report| report.findings.into_iter().find(|f| f.id == "dead-rows:public.orders");
+    let live = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &contributions).unwrap();
+    let observed = select(live).unwrap();
+    assert!(observed.summary.contains("session 4242"));
+    assert!(observed.fix.as_ref().unwrap().sql.is_none());
+    assert_eq!(
+        serde_json::to_value(observed).unwrap(),
+        serde_json::to_value(select(replay(snapshot.clone())).unwrap()).unwrap()
+    );
+    for absent_or_zero in [None, Some(0.0)] {
+        table(&mut snapshot, "orders").dead_rows = absent_or_zero;
+        assert!(select(replay(snapshot.clone())).is_none());
+    }
+}
+
+#[test]
 fn dead_rows_words() {
     let orders = |last_vacuum: Option<&str>, storage: &[&str]| {
         let mut s = snapshot_with(crate::engine_ids::POSTGRES);
@@ -205,17 +241,20 @@ fn dead_rows_words() {
     options(table(&mut disabled, "customers"), &["toast.autovacuum_enabled=off"]);
     pin(
         vec![
-            ("behind", said(&DeadRowsCheck, &orders(None, &[]))),
-            ("held", said(&DeadRowsCheck, &held)),
-            ("recent", said(&DeadRowsCheck, &orders(Some("2026-10-11T11:24:21Z"), &[]))),
-            ("off", said(&DeadRowsCheck, &orders(Some("2026-10-12T00:00:00Z"), &["autovacuum_enabled=false"]))),
-            ("low-factor", said(&DeadRowsCheck, &orders(None, &["autovacuum_vacuum_scale_factor=0.01"]))),
+            ("behind", said_slot("dead-rows", &orders(None, &[]))),
+            ("held", said_slot("dead-rows", &held)),
+            ("recent", said_slot("dead-rows", &orders(Some("2026-10-11T11:24:21Z"), &[]))),
+            ("off", said_slot("dead-rows", &orders(Some("2026-10-12T00:00:00Z"), &["autovacuum_enabled=false"]))),
+            ("low-factor", said_slot("dead-rows", &orders(None, &["autovacuum_vacuum_scale_factor=0.01"]))),
             (
                 "low-factor-off",
-                said(&DeadRowsCheck, &orders(None, &["autovacuum_vacuum_scale_factor=0.01", "autovacuum_enabled=off"])),
+                said_slot(
+                    "dead-rows",
+                    &orders(None, &["autovacuum_vacuum_scale_factor=0.01", "autovacuum_enabled=off"]),
+                ),
             ),
-            ("scale-factor", said(&DeadRowsCheck, &scale)),
-            ("disabled", said(&DeadRowsCheck, &disabled)),
+            ("scale-factor", said_slot("dead-rows", &scale)),
+            ("disabled", said_slot("dead-rows", &disabled)),
         ],
         DEAD_ROWS,
     );

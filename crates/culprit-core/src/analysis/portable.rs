@@ -245,8 +245,8 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         );
     } else if owner == engine_ids::POSTGRES {
         result.extend([
-            Box::new(postgres::dead_rows::DeadRowsDiagnosis::from_snapshot(snapshot, access)?) as Box<dyn Check + 'a>,
-            Box::new(postgres::jit_overhead::JitOverheadDiagnosis::from_snapshot(snapshot, access)?),
+            Box::new(postgres::jit_overhead::JitOverheadDiagnosis::from_snapshot(snapshot, access)?)
+                as Box<dyn Check + 'a>,
             Box::new(postgres::hot_updates::HotUpdatesDiagnosis::from_snapshot(snapshot, access)?),
             Box::new(postgres::table_bloat::TableBloatDiagnosis::from_snapshot(snapshot, access)?),
         ]);
