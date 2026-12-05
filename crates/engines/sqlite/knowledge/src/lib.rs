@@ -5,6 +5,7 @@ use culprit_protocol::CollectionStop;
 pub use culprit_sqlite_portable::ID;
 
 pub mod catalog;
+pub mod catalog_section;
 pub mod checks;
 pub mod evidence;
 pub mod file;

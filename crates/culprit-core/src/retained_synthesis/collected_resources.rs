@@ -87,6 +87,25 @@ pub use mssql::task_space::task_space_in;
 pub use mysql::runtime_distributions::runtime_distributions;
 pub use statement_work::statement_work_in;
 
+/// Catalog details from the same verified original used for historical analysis.
+pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<crate::GenericSection> {
+    let source = capture.source();
+    let owner = roster.require(&source.target.engine())?;
+    let dataset = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?.dataset;
+    if !capture.families().iter().any(|family| family.stream() == dataset.stream()) {
+        return Err(DeliveryProblem::UnsupportedSchema.error());
+    }
+    let original = capture.verified_original()?;
+    super::collected_evidence::native_operations::catalog_section_in(
+        source,
+        original.records().iter().map(|record| record.row()),
+        original.is_read_complete(),
+        roster,
+        owner,
+    )?
+    .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
+}
+
 pub use mssql::memory_failures::{memory_failures, memory_failures_from_original, memory_failures_in};
 fn native_failures_target(
     source: &CollectionDescription,

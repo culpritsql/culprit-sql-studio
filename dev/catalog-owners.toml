@@ -999,6 +999,7 @@ prefixes = [
     "check.config.sqlite_statistics.",
     "check.logged_errors.",
     "check.sqlite_wal.",
+    "provider.sqlite.catalog_section.",
     "core.engines.sqlite.index_advice_sources.",
     "core.engines.sqlite.refresh_statistics.",
     "core.engines.sqlite.refusal.",

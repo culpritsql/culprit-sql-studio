@@ -290,7 +290,7 @@ impl OutboxCaptureReader {
                             Some(owner) => owner,
                             None => roster.require(&capture.source().target.engine())?,
                         };
-                        let result = explain_operational(capture, analysis, owner, &roster);
+                        let result = explain_snapshot(capture, analysis, owner, &roster);
                         #[cfg(test)]
                         if let Some(boundary) = boundary {
                             boundary()?;
@@ -492,7 +492,7 @@ fn explain_history(
 
 mod mssql;
 
-fn explain_operational(
+fn explain_snapshot(
     capture: CompletedSnapshot,
     kind: LocalCaptureAnalysisKind,
     owner: culprit_core::ResolvedEngine,
@@ -500,6 +500,24 @@ fn explain_operational(
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
         LocalCaptureAnalysisKind::Mssql(native) => mssql::snapshot(capture, native, owner, roster),
+        LocalCaptureAnalysisKind::CatalogObjects | LocalCaptureAnalysisKind::CatalogMeasurements => {
+            let section = culprit_core::retained_synthesis::collected_evidence::native_operations::catalog_section_in(
+                capture.source(),
+                capture.records(),
+                capture.is_read_complete(),
+                roster,
+                owner,
+            )?
+            .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+            Ok(LocalCapturedAnalysis::Catalog(Box::new(LocalCatalogAnalysis {
+                kind,
+                original: capture.capture().clone(),
+                collected_from: capture.collected_from().into(),
+                collected_until: capture.collected_until().into(),
+                bytes_read: capture.bytes_read(),
+                section,
+            })))
+        }
         _ => snapshot_report(kind, operational_original(capture)?, owner, roster),
     }
 }

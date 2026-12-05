@@ -46,6 +46,8 @@ pub enum LocalCaptureAnalysisKind {
     StatementWork,
     MaintenanceProgress,
     Storage,
+    CatalogObjects,
+    CatalogMeasurements,
     Blocking,
     SessionCensus,
     #[serde(untagged)]
@@ -68,6 +70,8 @@ impl LocalCaptureAnalysisKind {
             Self::StatementWork,
             Self::MaintenanceProgress,
             Self::Storage,
+            Self::CatalogObjects,
+            Self::CatalogMeasurements,
             Self::Blocking,
             Self::SessionCensus,
         ]
@@ -90,6 +94,8 @@ impl LocalCaptureAnalysisKind {
             Self::StatementWork => Plan::Snapshot(&[Dataset::StatementCounters]),
             Self::MaintenanceProgress => Plan::Snapshot(&[Dataset::MaintenanceProgress]),
             Self::Storage => Plan::Snapshot(&[Dataset::Operational]),
+            Self::CatalogObjects => Plan::Snapshot(&[Dataset::Objects, Dataset::Triggers]),
+            Self::CatalogMeasurements => Plan::Snapshot(&[Dataset::Statistics, Dataset::Sequences]),
             Self::Blocking => Plan::Blocking,
             Self::SessionCensus => Plan::Activity,
             Self::Mssql(kind) => kind.read_plan(),

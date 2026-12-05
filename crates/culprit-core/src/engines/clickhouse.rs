@@ -22,6 +22,7 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
     claims: health::original::owns_operational_meaning,
     projection: Some(&Projection),
     catalog: None,
+    catalog_section: None,
     setting: None,
     check_description: validation::check_header,
     check_record: validation::check_record,

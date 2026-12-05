@@ -88,6 +88,13 @@ impl CulpritMcp {
             LocalCapturedAnalysis::QueryWaitFragments(analysis) => {
                 json!({"query_wait_fragments": crate::waits_view::query_wait_fragments::value(analysis.report())?, "local_verification_bytes": analysis.bytes_read()})
             }
+            LocalCapturedAnalysis::Catalog(analysis) => json!({
+                "section": culprit_model::presentation::section::public_generic(analysis.section()),
+                "original": analysis.original(),
+                "collected_from": analysis.collected_from(),
+                "collected_until": analysis.collected_until(),
+                "local_verification_bytes": analysis.bytes_read(),
+            }),
             LocalCapturedAnalysis::Snapshot(analysis) => snapshots::captured(&analysis)?,
             LocalCapturedAnalysis::Blocking(analysis) => blocking::captured(&analysis)?,
             LocalCapturedAnalysis::SessionCensus(analysis) => session_census::captured(&analysis)?,
