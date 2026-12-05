@@ -7,7 +7,7 @@ use crate::{
     vars,
 };
 use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat, t};
-use culprit_mysql_knowledge::catalog::{CatalogRow, IndexPages};
+use culprit_mysql_knowledge::catalog::{CatalogRow, IndexPages, TABLE_ENGINES, innodb_statistics_keys};
 use mysql_async::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -46,18 +46,6 @@ pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> 
     .unwrap_or_default()
     .into_iter()
     .map(|r| (r.string("name"), r.number("read_rows"))));
-    let analyzed = unique_measurements(
-        query_with(
-            conn,
-            "SELECT table_name AS name, DATE_FORMAT(last_update, '%Y-%m-%dT%H:%i:%sZ') AS analyzed
-           FROM mysql.innodb_table_stats WHERE database_name = CAST(? AS BINARY)",
-            vec![Value::from(db)],
-        )
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| (r.string("name"), r.text("analyzed"))),
-    );
     rows.iter()
         .map(|r| {
             let CatalogRow::Table { name, row_estimate, data_bytes, index_bytes, has_pk, .. } =
@@ -90,7 +78,7 @@ pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> 
                 dead_rows: None,
                 modifications_since_analyze: None,
                 last_vacuum: None,
-                last_analyze: analyzed.get(&name).cloned().flatten(),
+                last_analyze: None,
                 forwarded_records: None,
                 forwarded_fetches: None,
                 xid_age: None,
@@ -151,41 +139,10 @@ pub(crate) async fn indexes(
     let sql = catalog::indexes_query(probe.flavor, &probe.version, true);
     let rows = query_with(conn, &sql, vec![Value::from(db)]).await?;
     let mut engines = culprit_mysql_knowledge::catalog::TableEngines::default();
-    let mut sizes = IndexPages::default();
-    for row in query_with(
-        conn,
-        "SELECT p.TABLE_NAME AS name, t.ENGINE AS engine, p.PARTITION_NAME AS part, p.SUBPARTITION_NAME AS subpart
-           FROM information_schema.PARTITIONS p JOIN information_schema.TABLES t
-             ON t.TABLE_SCHEMA = CAST(p.TABLE_SCHEMA AS BINARY) AND t.TABLE_NAME = CAST(p.TABLE_NAME AS BINARY)
-          WHERE p.TABLE_SCHEMA = CAST(? AS BINARY)",
-        vec![Value::from(db)],
-    )
-    .await?
-    {
+    for row in query_with(conn, TABLE_ENGINES, vec![Value::from(db)]).await? {
         let table = row.native_text("name")?.ok_or_else(crate::native::invalid)?;
         let engine = row.native_text("engine")?.unwrap_or_default();
         engines.record(&table, &engine);
-        if engine.eq_ignore_ascii_case("InnoDB") {
-            sizes.declare(table, row.native_text("part")?, row.native_text("subpart")?)?;
-        }
-    }
-    let page_size = query_one(conn, "SELECT @@innodb_page_size AS page")
-        .await
-        .ok()
-        .flatten()
-        .and_then(|row| row.unsigned("page").ok().flatten());
-    if page_size.is_some() {
-        for row in query_with(
-            conn,
-            "SELECT table_name AS t, index_name AS i, stat_value AS pages FROM mysql.innodb_index_stats
-              WHERE database_name = CAST(? AS BINARY) AND stat_name = 'size'",
-            vec![Value::from(db)],
-        )
-        .await
-        .unwrap_or_default()
-        {
-            sizes.record(&row.string("t"), &row.string("i"), row.unsigned("pages").ok().flatten());
-        }
     }
     let (usage, usage_note) = if probe.performance_schema {
         match query_with(
@@ -274,7 +231,7 @@ pub(crate) async fn indexes(
             state: None,
             maintained: Some(true),
             has_statistics: None,
-            size_bytes: page_size.and_then(|page| sizes.bytes(&table, &name, page)).map(|bytes| bytes as f64),
+            size_bytes: None,
             // No row means the table hasn't been opened since the server started: usage is unknown, not zero.
             reads: used.and_then(|usage| usage.reads),
             // Writes to the table the index is kept up for: performance_schema files every insert under no index, and
@@ -296,6 +253,97 @@ pub(crate) async fn indexes(
         });
     }
     Ok((out, usage_note))
+}
+
+/// Attach optional measurements only after the scan has acquired its required definitions and usage.
+pub(crate) async fn measure_innodb_catalog(
+    conn: &mut impl crate::read::QueryRead,
+    probe: &Probe,
+    tables: &mut [TableStat],
+    indexes: &mut [IndexStat],
+) {
+    if tables.is_empty() && indexes.is_empty() {
+        return;
+    }
+    let Ok(Some((schema, mut keys))) = innodb_keys(conn, probe).await else { return };
+    if !tables.is_empty()
+        && let Ok(analyzed) = analyze_times(conn, &schema, &keys).await
+    {
+        for table in tables {
+            table.last_analyze = analyzed.get(&table.name).cloned().flatten();
+        }
+    }
+    if !indexes.is_empty()
+        && let Ok(page_size) = index_pages(conn, &schema, &mut keys).await
+    {
+        for index in indexes {
+            index.size_bytes = keys.bytes(&index.table, &index.name, page_size).map(|bytes| bytes as f64);
+        }
+    }
+}
+
+async fn innodb_keys(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> Result<Option<(String, IndexPages)>> {
+    // The transport refuses the entire response on overflow. A matching SQL cap also bounds server output.
+    let sql = format!(
+        "{} LIMIT {}",
+        innodb_statistics_keys(probe.flavor, &probe.version),
+        culprit_core::limits::MAX_RESULT_ROWS + 1,
+    );
+    let rows = query_with(conn, &sql, vec![Value::from(probe.database.as_str())]).await?;
+    let mut keys = IndexPages::default();
+    let mut schema = None;
+    for row in rows {
+        let native_schema =
+            row.native_text("stats_schema")?.filter(|name| !name.is_empty()).ok_or_else(crate::native::invalid)?;
+        if schema.as_ref().is_some_and(|schema| schema != &native_schema) {
+            return Err(crate::native::invalid());
+        }
+        schema.get_or_insert(native_schema);
+        keys.declare(
+            row.native_text("name")?.ok_or_else(crate::native::invalid)?,
+            row.native_text("part")?,
+            row.native_text("subpart")?,
+            row.native_text("stats_table")?.ok_or_else(crate::native::invalid)?,
+        )?;
+    }
+    Ok(schema.map(|schema| (schema, keys)))
+}
+
+async fn analyze_times(
+    conn: &mut impl crate::read::QueryRead,
+    schema: &str,
+    keys: &IndexPages,
+) -> Result<HashMap<String, Option<String>>> {
+    let rows = query_with(
+        conn,
+        "SELECT table_name AS name, DATE_FORMAT(last_update, '%Y-%m-%dT%H:%i:%sZ') AS analyzed
+           FROM mysql.innodb_table_stats WHERE database_name = CAST(? AS BINARY)",
+        vec![Value::from(schema)],
+    )
+    .await?;
+    Ok(unique_measurements(rows.iter().filter_map(|row| {
+        let key = row.native_text("name").ok().flatten()?;
+        let table = keys.unpartitioned_table(&key)?;
+        Some((table.to_owned(), row.native_text("analyzed").ok().flatten()))
+    })))
+}
+
+async fn index_pages(conn: &mut impl crate::read::QueryRead, schema: &str, keys: &mut IndexPages) -> Result<u64> {
+    let page = query_one(conn, "SELECT @@innodb_page_size AS page").await?.ok_or_else(crate::native::invalid)?;
+    let page_size = page.unsigned("page")?.filter(|page| *page > 0).ok_or_else(crate::native::invalid)?;
+    for row in query_with(
+        conn,
+        "SELECT table_name AS t, index_name AS i, stat_value AS pages FROM mysql.innodb_index_stats
+          WHERE database_name = CAST(? AS BINARY) AND stat_name = 'size'",
+        vec![Value::from(schema)],
+    )
+    .await?
+    {
+        let table = row.native_text("t")?.ok_or_else(crate::native::invalid)?;
+        let index = row.native_text("i")?.ok_or_else(crate::native::invalid)?;
+        keys.record(&table, &index, row.unsigned("pages").ok().flatten());
+    }
+    Ok(page_size)
 }
 
 /// Index reads from MariaDB's userstat counters (since `userstat` was turned on or last flushed). An index missing from
