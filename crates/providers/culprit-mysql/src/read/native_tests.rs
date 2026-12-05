@@ -130,11 +130,11 @@ async fn catalog_resolves_the_selected_schema_and_measures_only_its_table_and_pa
     let expected_analyzed = analyzed.native_text("analyzed").unwrap().unwrap();
     assert_eq!(plain.last_analyze.as_deref(), Some(expected_analyzed.as_str()));
 
-    let mysql_dictionary =
-        probe.flavor == crate::connect::Flavor::Mysql && culprit_core::version_at_least(&probe.version, [8, 0, 0]);
+    let lowercase_partitions =
+        probe.flavor == crate::connect::Flavor::Mysql && culprit_core::version_at_least(&probe.version, [8, 0, 19]);
     let physical_parent = if mode == 0 { "PartCatalog" } else { "partcatalog" };
     let logical_parent = if mode == 1 { "partcatalog" } else { "PartCatalog" };
-    let suffixes = if mysql_dictionary {
+    let suffixes = if lowercase_partitions {
         ["#p#east#sp#hot-part", "#p#east#sp#cold#part", "#p#west#sp#north", "#p#west#sp#south"]
     } else {
         ["#P#EaSt#SP#Hot-Part", "#P#EaSt#SP#Cold#Part", "#P#WeSt#SP#North", "#P#WeSt#SP#South"]
@@ -151,7 +151,7 @@ async fn catalog_resolves_the_selected_schema_and_measures_only_its_table_and_pa
     }
     if mode == 0 {
         let opposite =
-            if mysql_dictionary { "PartCatalog#P#east#SP#hot-part" } else { "PartCatalog#p#EaSt#sp#Hot-Part" };
+            if lowercase_partitions { "PartCatalog#P#east#SP#hot-part" } else { "PartCatalog#p#EaSt#sp#Hot-Part" };
         let bytes = exact_index_bytes(&mut connection, &physical_schema, opposite, "PRIMARY").await;
         let plain = snapshot.indexes.iter().find(|index| index.table == opposite && index.name == "PRIMARY").unwrap();
         assert_eq!(plain.size_bytes, Some(bytes as f64));
@@ -198,22 +198,48 @@ async fn exact_index_bytes(connection: &mut impl QueryRead, schema: &str, key: &
     bytes
 }
 
-struct FailedTopology<'a> {
+enum CatalogFault {
+    Topology(culprit_core::Error),
+    Dictionary(culprit_core::Error),
+    IncompleteDictionary,
+}
+
+struct CatalogReadWithFault<'a> {
     native: ReadSession,
-    error: culprit_core::Error,
+    fault: CatalogFault,
     attempted: &'a mut bool,
 }
 
 #[async_trait::async_trait]
-impl QueryRead for FailedTopology<'_> {
+impl QueryRead for CatalogReadWithFault<'_> {
     fn connection_generation(&self) -> Option<u64> {
         self.native.connection_generation()
     }
 
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {
-        if sql.contains(" AS stats_table") && sql.contains("information_schema.PARTITIONS") {
+        if sql.contains(" AS native_table")
+            && sql.contains("information_schema.PARTITIONS")
+            && let CatalogFault::Topology(error) = &self.fault
+        {
             *self.attempted = true;
-            return Err(self.error.clone());
+            return Err(error.clone());
+        }
+        if sql.contains(" AS dictionary_name") {
+            match &self.fault {
+                CatalogFault::Topology(_) => {}
+                CatalogFault::Dictionary(error) => {
+                    *self.attempted = true;
+                    return Err(error.clone());
+                }
+                CatalogFault::IncompleteDictionary => {
+                    *self.attempted = true;
+                    let mut rows = self.native.read(sql, parameters, row_limit).await?;
+                    let original = rows.len();
+                    rows.retain(|row| !row.string("dictionary_name").to_ascii_lowercase().ends_with("#north"));
+                    assert_eq!(rows.len() + 1, original);
+                    return Ok(rows);
+                }
+            }
         }
         self.native.read(sql, parameters, row_limit).await
     }
@@ -224,7 +250,7 @@ impl QueryRead for FailedTopology<'_> {
 }
 
 #[async_trait::async_trait]
-impl OwnedRead for FailedTopology<'_> {
+impl OwnedRead for CatalogReadWithFault<'_> {
     fn query_count(&self) -> u32 {
         self.native.query_count()
     }
@@ -265,9 +291,9 @@ async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bou
         culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture topology denied"),
     ] {
         let mut attempted = false;
-        let reader = FailedTopology {
+        let reader = CatalogReadWithFault {
             native: ReadSession::application(route.clone(), Scope::Server),
-            error,
+            fault: CatalogFault::Topology(error),
             attempted: &mut attempted,
         };
         let limited =
@@ -289,5 +315,60 @@ async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bou
             assert!(retained.size_bytes.is_none());
         }
         assert!(limited.tables.iter().all(|table| table.last_analyze.is_none()));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn catalog_scan_withholds_only_unproven_statistics_when_dictionary_is_denied_or_incomplete() {
+    let spec = connection_spec(Some(catalog_schema()));
+    let good = catalog_scan(&spec).await;
+    let route = Arc::new(Connector::new(&spec).unwrap());
+    let primary = |name| {
+        good.indexes.iter().find(|index| index.is_primary_key && index.table.eq_ignore_ascii_case(name)).unwrap()
+    };
+    let (ordinary, partitioned) = (primary("CaseCatalog"), primary("PartCatalog"));
+    let table = good.tables.iter().find(|table| table.name == ordinary.table).unwrap();
+    assert!(table.last_analyze.is_some());
+    assert!(ordinary.size_bytes.is_some() && partitioned.size_bytes.is_some());
+
+    for fault in [
+        CatalogFault::Dictionary(culprit_core::Error::new(
+            culprit_core::ErrorCode::PermissionDenied,
+            "fixture dictionary denied",
+        )),
+        CatalogFault::Dictionary(CollectionStop::RowLimit.error()),
+        CatalogFault::IncompleteDictionary,
+    ] {
+        let mut attempted = false;
+        let reader = CatalogReadWithFault {
+            native: ReadSession::application(route.clone(), Scope::Server),
+            fault,
+            attempted: &mut attempted,
+        };
+        let options = SnapshotOptions { plans: 0, ..Default::default() };
+        let limited =
+            crate::collect::snapshot_with_reader(&route, spec.environment, "native-catalog", &options, reader)
+                .await
+                .unwrap();
+        assert!(attempted);
+        assert!(limited.sources.iter().any(|source| source.source == crate::sources::INDEXES.name
+            && source.state == culprit_core::SourceState::Collected));
+        for original in [ordinary, partitioned] {
+            let retained = limited
+                .indexes
+                .iter()
+                .find(|index| index.table == original.table && index.name == original.name)
+                .unwrap();
+            assert!(retained.is_clustered);
+            assert_eq!(retained.definition, original.definition);
+            assert_eq!((retained.reads, retained.writes), (original.reads, original.writes));
+            let size = if original.table == ordinary.table { ordinary.size_bytes } else { None };
+            assert_eq!(retained.size_bytes, size);
+        }
+        assert_eq!(
+            limited.tables.iter().find(|row| row.name == ordinary.table).unwrap().last_analyze,
+            table.last_analyze,
+        );
     }
 }

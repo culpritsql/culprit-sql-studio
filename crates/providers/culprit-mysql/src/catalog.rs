@@ -3,11 +3,15 @@ use crate::{
     connect::Flavor,
     native::catalog::{self, Kind},
     probe::Probe,
+    read::{QueryRead, SameConnection},
     rows::{Rec, query, query_one, query_with},
     vars,
 };
 use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat, t};
-use culprit_mysql_knowledge::catalog::{CatalogRow, IndexPages, TABLE_ENGINES, innodb_statistics_keys};
+use culprit_mysql_knowledge::catalog::{
+    CatalogRow, INNODB_LEAVES, IndexPages, InnoDbDictionary, InnoDbLeaf, TABLE_ENGINES, innodb_dictionary_query,
+    innodb_schema_path,
+};
 use mysql_async::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -257,7 +261,7 @@ pub(crate) async fn indexes(
 
 /// Attach optional measurements only after the scan has acquired its required definitions and usage.
 pub(crate) async fn measure_innodb_catalog(
-    conn: &mut impl crate::read::QueryRead,
+    conn: &mut impl QueryRead,
     probe: &Probe,
     tables: &mut [TableStat],
     indexes: &mut [IndexStat],
@@ -265,16 +269,18 @@ pub(crate) async fn measure_innodb_catalog(
     if tables.is_empty() && indexes.is_empty() {
         return;
     }
-    let Ok(Some((schema, mut keys))) = innodb_keys(conn, probe).await else { return };
+    let Some(generation) = conn.connection_generation() else { return };
+    let Ok(mut conn) = SameConnection::new(conn, generation) else { return };
+    let Ok(Some((schema, mut keys))) = innodb_keys(&mut conn, probe).await else { return };
     if !tables.is_empty()
-        && let Ok(analyzed) = analyze_times(conn, &schema, &keys).await
+        && let Ok(analyzed) = analyze_times(&mut conn, &schema, &keys).await
     {
         for table in tables {
             table.last_analyze = analyzed.get(&table.name).cloned().flatten();
         }
     }
     if !indexes.is_empty()
-        && let Ok(page_size) = index_pages(conn, &schema, &mut keys).await
+        && let Ok(Some(page_size)) = index_pages(&mut conn, &schema, &mut keys).await
     {
         for index in indexes {
             index.size_bytes = keys.bytes(&index.table, &index.name, page_size).map(|bytes| bytes as f64);
@@ -282,16 +288,12 @@ pub(crate) async fn measure_innodb_catalog(
     }
 }
 
-async fn innodb_keys(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> Result<Option<(String, IndexPages)>> {
+async fn innodb_keys(conn: &mut impl QueryRead, probe: &Probe) -> Result<Option<(String, IndexPages)>> {
     // The transport refuses the entire response on overflow. A matching SQL cap also bounds server output.
-    let sql = format!(
-        "{} LIMIT {}",
-        innodb_statistics_keys(probe.flavor.declaration(), &probe.version),
-        culprit_core::limits::MAX_RESULT_ROWS + 1,
-    );
+    let sql = format!("{INNODB_LEAVES} LIMIT {}", culprit_core::limits::MAX_RESULT_ROWS + 1);
     let rows = query_with(conn, &sql, vec![Value::from(probe.database.as_str())]).await?;
-    let mut keys = IndexPages::default();
     let mut schema = None;
+    let mut leaves = Vec::new();
     for row in rows {
         let native_schema =
             row.native_text("stats_schema")?.filter(|name| !name.is_empty()).ok_or_else(crate::native::invalid)?;
@@ -299,14 +301,61 @@ async fn innodb_keys(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> R
             return Err(crate::native::invalid());
         }
         schema.get_or_insert(native_schema);
-        keys.declare(
-            row.native_text("name")?.ok_or_else(crate::native::invalid)?,
-            row.native_text("part")?,
-            row.native_text("subpart")?,
-            row.native_text("stats_table")?.ok_or_else(crate::native::invalid)?,
-        )?;
+        leaves.push(InnoDbLeaf {
+            table: row.native_text("name")?.ok_or_else(crate::native::invalid)?,
+            partition: row.native_text("part")?,
+            subpartition: row.native_text("subpart")?,
+            native_table: row.native_text("native_table")?.ok_or_else(crate::native::invalid)?,
+        });
     }
-    Ok(schema.map(|schema| (schema, keys)))
+    let Some(schema) = schema else { return Ok(None) };
+    let Some(path) = innodb_schema_path(&schema) else { return Ok(None) };
+    let dictionary = if leaves.iter().any(InnoDbLeaf::needs_dictionary) {
+        read_innodb_dictionary(conn, probe, &path).await.ok().filter(|dictionary| dictionary.covers(&leaves))
+    } else {
+        None
+    };
+    let mut keys = IndexPages::default();
+    for leaf in leaves {
+        let key = leaf.statistics_key(dictionary.as_ref());
+        keys.declare(leaf.table, leaf.partition, leaf.subpartition, key)?;
+    }
+    Ok(Some((schema, keys)))
+}
+
+async fn read_innodb_dictionary(
+    conn: &mut impl QueryRead,
+    probe: &Probe,
+    schema_path: &str,
+) -> Result<InnoDbDictionary> {
+    let generation = conn.connection_generation().ok_or_else(crate::native::invalid)?;
+    let mut conn = SameConnection::new(conn, generation)?;
+    let sql = format!(
+        "{} LIMIT {}",
+        innodb_dictionary_query(probe.flavor.declaration(), &probe.version),
+        culprit_core::limits::MAX_RESULT_ROWS + 1
+    );
+    let rows = query_with(&mut conn, &sql, vec![Value::from(schema_path)]).await?;
+    // Older dictionary views can warn and omit unreadable rows. Keep only the count on this same connection.
+    let diagnostic = query_one(&mut conn, "SELECT @@warning_count AS warnings").await?;
+    if diagnostic.and_then(|row| row.unsigned("warnings").ok().flatten()) != Some(0) {
+        return Err(crate::native::invalid());
+    }
+    let names = rows
+        .iter()
+        .map(|row| row.native_text("dictionary_name")?.ok_or_else(crate::native::invalid))
+        .collect::<Result<Vec<_>>>()?;
+    InnoDbDictionary::read(schema_path, names)
+}
+
+fn statistics_scope<'a>(schema: &str, keys: impl Iterator<Item = &'a str>) -> Option<(String, Vec<Value>)> {
+    let mut values = vec![Value::from(schema)];
+    values.extend(keys.map(Value::from));
+    if values.len() == 1 {
+        return None;
+    }
+    let parameters = vec!["?"; values.len() - 1].join(", ");
+    Some((format!("database_name = CAST(? AS BINARY) AND CAST(table_name AS BINARY) IN ({parameters})"), values))
 }
 
 async fn analyze_times(
@@ -314,11 +363,18 @@ async fn analyze_times(
     schema: &str,
     keys: &IndexPages,
 ) -> Result<HashMap<String, Option<String>>> {
+    let Some((scope, parameters)) =
+        statistics_scope(schema, keys.statistics_keys().filter(|key| keys.unpartitioned_table(key).is_some()))
+    else {
+        return Ok(HashMap::new());
+    };
     let rows = query_with(
         conn,
-        "SELECT table_name AS name, DATE_FORMAT(last_update, '%Y-%m-%dT%H:%i:%sZ') AS analyzed
-           FROM mysql.innodb_table_stats WHERE database_name = CAST(? AS BINARY)",
-        vec![Value::from(schema)],
+        &format!(
+            "SELECT table_name AS name, DATE_FORMAT(last_update, '%Y-%m-%dT%H:%i:%sZ') AS analyzed
+                    FROM mysql.innodb_table_stats WHERE {scope}"
+        ),
+        parameters,
     )
     .await?;
     Ok(unique_measurements(rows.iter().filter_map(|row| {
@@ -328,14 +384,17 @@ async fn analyze_times(
     })))
 }
 
-async fn index_pages(conn: &mut impl crate::read::QueryRead, schema: &str, keys: &mut IndexPages) -> Result<u64> {
+async fn index_pages(conn: &mut impl QueryRead, schema: &str, keys: &mut IndexPages) -> Result<Option<u64>> {
+    let Some((scope, parameters)) = statistics_scope(schema, keys.statistics_keys()) else { return Ok(None) };
     let page = query_one(conn, "SELECT @@innodb_page_size AS page").await?.ok_or_else(crate::native::invalid)?;
     let page_size = page.unsigned("page")?.filter(|page| *page > 0).ok_or_else(crate::native::invalid)?;
     for row in query_with(
         conn,
-        "SELECT table_name AS t, index_name AS i, stat_value AS pages FROM mysql.innodb_index_stats
-          WHERE database_name = CAST(? AS BINARY) AND stat_name = 'size'",
-        vec![Value::from(schema)],
+        &format!(
+            "SELECT table_name AS t, index_name AS i, stat_value AS pages FROM mysql.innodb_index_stats
+                   WHERE {scope} AND stat_name = 'size'"
+        ),
+        parameters,
     )
     .await?
     {
@@ -343,7 +402,7 @@ async fn index_pages(conn: &mut impl crate::read::QueryRead, schema: &str, keys:
         let index = row.native_text("i")?.ok_or_else(crate::native::invalid)?;
         keys.record(&table, &index, row.unsigned("pages").ok().flatten());
     }
-    Ok(page_size)
+    Ok(Some(page_size))
 }
 
 /// Index reads from MariaDB's userstat counters (since `userstat` was turned on or last flushed). An index missing from

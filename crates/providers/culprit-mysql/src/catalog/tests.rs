@@ -19,13 +19,13 @@ fn table_engine(table: &str) -> Rec {
     Rec::from_values(vec![("name", table.into()), ("engine", "InnoDB".into())])
 }
 
-fn leaf(table: &str, part: Option<&str>, subpart: Option<&str>, native_key: &str) -> Rec {
+fn leaf(table: &str, part: Option<&str>, subpart: Option<&str>, native_table: &str) -> Rec {
     Rec::from_values(vec![
         ("name", table.into()),
         ("part", part.into()),
         ("subpart", subpart.into()),
         ("stats_schema", "shop".into()),
-        ("stats_table", native_key.into()),
+        ("native_table", native_table.into()),
     ])
 }
 
@@ -38,9 +38,18 @@ fn usage(table: &str, name: &str, reads: u64, writes: u64) -> Rec {
     ])
 }
 
+fn dictionary_row(name: &str) -> Rec {
+    Rec::from_values(vec![("dictionary_name", name.into())])
+}
+
+fn warning_count(warnings: u64) -> Rec {
+    Rec::from_values(vec![("warnings", warnings.into())])
+}
+
 #[tokio::test]
 async fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions() {
-    let probe = crate::probe::fixture(Flavor::Mysql, true);
+    let mut probe = crate::probe::fixture(Flavor::Mysql, true);
+    probe.version = "8.0.18".into();
     let mut read = Read::with(vec![
         Ok(vec![
             index("Orders", "PRIMARY"),
@@ -66,22 +75,31 @@ async fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions
         ]),
         Ok(vec![
             leaf("Orders", None, None, "Orders"),
-            leaf("orders", Some("East"), None, "orders#p#east"),
-            leaf("orders", Some("West"), None, "orders#p#west"),
+            leaf("orders", Some("East"), None, "orders"),
+            leaf("orders", Some("West"), None, "orders"),
             leaf("ORDERS", None, None, "ORDERS"),
-            leaf("events", Some("Active"), Some("Detail"), "events#p#active#sp#detail"),
+            leaf("events", Some("Active"), Some("D#tail-1"), "events"),
             leaf("orders#P#east", None, None, "orders#P#east"),
         ]),
+        Ok(vec![
+            dictionary_row("shop/Orders"),
+            dictionary_row("shop/orders#P#East"),
+            dictionary_row("shop/orders#P#West"),
+            dictionary_row("shop/ORDERS"),
+            dictionary_row("shop/events#P#Active#SP#D@0023tail@002d1"),
+            dictionary_row("shop/orders@0023P@0023east"),
+        ]),
+        Ok(vec![warning_count(0)]),
         Ok(vec![Rec::from_values(vec![("page", 4096u64.into())])]),
         Ok(vec![
             size("Orders", "PRIMARY", 2),
-            size("orders#p#east", "primary", 3),
-            size("orders#p#west", "PRIMARY", 5),
-            size("orders#p#east", "secondary", 1), // west has no measurement.
+            size("orders#P#East", "primary", 3),
+            size("orders#P#West", "PRIMARY", 5),
+            size("orders#P#East", "secondary", 1), // west has no measurement.
             size("ORDERS#p#undeclared", "PRIMARY", 7),
-            size("events#p#active#sp#detail", "PRIMARY", 0),
-            size("events#p#active#sp#detail", "secondary", 1),
-            size("events#p#active#sp#detail", "secondary", 1),
+            size("events#P#Active#SP#D#tail-1", "PRIMARY", 0),
+            size("events#P#Active#SP#D#tail-1", "secondary", 1),
+            size("events#P#Active#SP#D#tail-1", "secondary", 1),
             size("orders#P#east", "PRIMARY", 19),
         ]),
     ]);
@@ -100,7 +118,108 @@ async fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions
     assert_eq!(metrics("orders#P#east", "PRIMARY"), (Some(77824.0), None, None, true));
     assert_eq!(metrics("events", "PRIMARY"), (Some(0.0), None, None, true));
     assert_eq!(metrics("events", "secondary"), (None, None, None, false));
+    let (dictionary_query, parameters, limit) = &read.queries[4];
+    assert!(dictionary_query.contains("information_schema.INNODB_TABLES"));
+    assert!(dictionary_query.contains("SUBSTRING_INDEX(NAME, '/', 1) = CAST(? AS BINARY)"));
+    assert_eq!(parameters, &[Value::from("shop")]);
+    assert_eq!(*limit, culprit_core::limits::MAX_RESULT_ROWS);
     assert!(read.replies.is_empty());
+}
+
+#[tokio::test]
+async fn visible_literal_cannot_use_the_global_stats_key_of_a_dictionary_partition() {
+    let mut probe = crate::probe::fixture(Flavor::Mysql, true);
+    probe.version = "8.4.0".into();
+    let literal = "events#p#east";
+    let mut read = Read::with(vec![
+        Ok(vec![leaf(literal, None, None, literal), leaf("orders", None, None, "orders")]),
+        Ok(vec![
+            dictionary_row("shop/events@0023p@0023east"),
+            dictionary_row("shop/events#p#east"),
+            dictionary_row("shop/orders"),
+        ]),
+        Ok(vec![warning_count(0)]),
+    ]);
+    let (_, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+    keys.record(literal, "PRIMARY", Some(3));
+    keys.record("orders", "PRIMARY", Some(7));
+    assert_eq!(keys.unpartitioned_table(literal), None);
+    assert_eq!(keys.bytes(literal, "PRIMARY", 4096), None);
+    assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
+    assert_eq!(keys.unpartitioned_table("orders"), Some("orders"));
+    assert_eq!(keys.bytes("orders", "PRIMARY", 4096), Some(7 * 4096));
+}
+
+#[tokio::test]
+async fn a_missing_or_incomplete_dictionary_keeps_only_proven_plain_keys() {
+    let mut probe = crate::probe::fixture(Flavor::Mysql, true);
+    probe.version = "5.7.44".into();
+    let reads = [
+        vec![Err(crate::native::invalid())],
+        vec![Ok(vec![]), Ok(vec![warning_count(0)])],
+        vec![Ok(vec![dictionary_row("shop/events#P#East"), dictionary_row("shop/orders")]), Ok(vec![warning_count(0)])],
+        vec![
+            Ok(vec![
+                dictionary_row("shop/events#P#East"),
+                dictionary_row("shop/events#P#West"),
+                dictionary_row("shop/orders"),
+            ]),
+            Ok(vec![warning_count(1)]),
+        ],
+        vec![
+            Ok(vec![
+                dictionary_row("shop/events#P#East"),
+                dictionary_row("shop/events#P#West"),
+                dictionary_row("shop/events#P#North"),
+                dictionary_row("shop/orders"),
+            ]),
+            Ok(vec![warning_count(0)]),
+        ],
+    ];
+    for mut replies in reads {
+        replies.insert(
+            0,
+            Ok(vec![
+                leaf("orders", None, None, "orders"),
+                leaf("events", Some("East"), None, "events"),
+                leaf("events", Some("West"), None, "events"),
+            ]),
+        );
+        let mut read = Read::with(replies);
+        let (_, keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+        assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
+        assert!(read.queries[1].0.contains("information_schema.INNODB_SYS_TABLES"));
+        assert!(read.replies.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_plain_catalog_needs_no_dictionary_round_trip() {
+    let mut read = Read::with(vec![Ok(vec![leaf("Orders", None, None, "orders")])]);
+    let probe = crate::probe::fixture(Flavor::Mariadb, true);
+    let (_, keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+    assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
+    assert_eq!(keys.unpartitioned_table("orders"), Some("Orders"));
+    assert_eq!(read.queries.len(), 1);
+}
+
+#[tokio::test]
+async fn dictionary_uses_the_physical_namespace_but_statistics_use_the_decoded_schema() {
+    let mut probe = crate::probe::fixture(Flavor::Mariadb, true);
+    probe.database = "Case-Shop".into();
+    let topology =
+        leaf("Events", Some("EaSt"), Some("Sub"), "events").with_fields(&[("stats_schema", Value::from("case-shop"))]);
+    let mut read = Read::with(vec![
+        Ok(vec![topology]),
+        Ok(vec![dictionary_row("case@002dshop/events#P#EaSt#SP#Sub")]),
+        Ok(vec![warning_count(0)]),
+    ]);
+    let (schema, keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+    assert_eq!(read.queries[0].1, [Value::from("Case-Shop")]);
+    assert_eq!(read.queries[1].1, [Value::from("case@002dshop")]);
+    assert_eq!(schema, "case-shop");
+    let (_, values) = statistics_scope(&schema, keys.statistics_keys()).unwrap();
+    assert_eq!(values, [Value::from("case-shop"), Value::from("events#P#EaSt#SP#Sub")]);
 }
 
 #[tokio::test]

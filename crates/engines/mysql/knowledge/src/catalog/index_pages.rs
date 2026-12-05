@@ -24,10 +24,10 @@ impl IndexPages {
         table: String,
         partition: Option<String>,
         subpartition: Option<String>,
-        statistics_key: String,
+        statistics_key: Option<String>,
     ) -> Result<()> {
         if table.is_empty()
-            || statistics_key.is_empty()
+            || statistics_key.as_deref() == Some("")
             || partition.as_deref() == Some("")
             || subpartition.as_deref() == Some("")
             || (partition.is_none() && subpartition.is_some())
@@ -38,8 +38,14 @@ impl IndexPages {
         if !self.leaves.entry(leaf.table.clone()).or_default().insert(leaf.clone()) {
             return Err(crate::invalid());
         }
-        self.owners.entry(statistics_key).or_default().insert(leaf);
+        if let Some(key) = statistics_key {
+            self.owners.entry(key).or_default().insert(leaf);
+        }
         Ok(())
+    }
+
+    pub fn statistics_keys(&self) -> impl Iterator<Item = &str> {
+        self.owners.iter().filter(|(_, owners)| owners.len() == 1).map(|(key, _)| key.as_str())
     }
 
     pub fn unpartitioned_table(&self, statistics_key: &str) -> Option<&str> {
@@ -83,8 +89,8 @@ mod tests {
     fn a_shared_native_key_cannot_supply_size_or_analysis_time_to_either_owner() {
         let mut pages = IndexPages::default();
         let key = "events#p#east";
-        pages.declare("events".into(), Some("East".into()), None, key.into()).unwrap();
-        pages.declare(key.into(), None, None, key.into()).unwrap();
+        pages.declare("events".into(), Some("East".into()), None, Some(key.into())).unwrap();
+        pages.declare(key.into(), None, None, Some(key.into())).unwrap();
         pages.record(key, "PRIMARY", Some(3));
         assert_eq!(pages.bytes("events", "PRIMARY", 4096), None);
         assert_eq!(pages.bytes(key, "PRIMARY", 4096), None);
