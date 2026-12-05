@@ -7,6 +7,7 @@ pub(super) fn snapshot(
     capture: CompletedSnapshot,
     kind: Analysis,
     owner: culprit_core::ResolvedEngine,
+    roster: &culprit_core::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
         Analysis::PoolSettings => explain_pool_settings(capture)
@@ -29,7 +30,7 @@ pub(super) fn snapshot(
                 LocalHyperscaleLogComponents { original, report },
             )))
         }
-        _ => snapshot_report(LocalCaptureAnalysisKind::Mssql(kind), operational_original(capture)?, owner),
+        _ => snapshot_report(LocalCaptureAnalysisKind::Mssql(kind), operational_original(capture)?, owner, roster),
     }
 }
 

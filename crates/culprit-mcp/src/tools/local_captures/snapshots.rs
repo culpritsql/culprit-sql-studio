@@ -109,13 +109,9 @@ fn jobs(analysis: &LocalSnapshotAnalysis, report: &culprit_core::JobsReport) -> 
                 .find(|entry| entry.row.source == row.source && entry.row.observation_key == row.observation_key)
                 .ok_or_else(|| DeliveryProblem::Integrity.error())?
                 .kind;
-            let words = &row.entry;
             Ok(json!({
                 "reference":reference(analysis,&row.observation_key),"job_id":row.job_id,"kind":kind,
-                "state":row.state,"occurred_at":row.occurred_at,
-                "title":words.title.text(),"explanation":words.explanation.text(),"metrics":row.metrics,
-                "investigation":words.investigation.iter().map(|text| text.text()).collect::<Vec<_>>(),
-                "verify":words.verification.iter().map(|text| text.text()).collect::<Vec<_>>(),
+                "state":row.state,"occurred_at":row.occurred_at,"entry":row.entry,"metrics":row.metrics,
             }))
         })
         .collect::<Result<Vec<_>>>()?;

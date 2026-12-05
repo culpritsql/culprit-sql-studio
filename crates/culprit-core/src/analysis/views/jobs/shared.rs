@@ -31,9 +31,14 @@ pub(crate) fn bind_contribution(
 /// A saved waits report can be supplied by a caller. Publish only the rows re-established
 /// from its admitted original, through the same declaration as scan and retained analysis.
 pub fn published_section(source: ResolvedSnapshot<'_>) -> Result<Option<JobsSection<JobEntryRow>>> {
-    let report =
-        super::explain_snapshot(source.wire(), crate::EngineAccess::admitted(source.engine()), source.roster())?;
-    project_snapshot(source, report.as_ref())
+    let Some(report) =
+        super::explain_snapshot(source.wire(), crate::EngineAccess::admitted(source.engine()), source.roster())?
+    else {
+        return project_snapshot(source, None);
+    };
+    let mut section = retained_section(source.engine(), &report)?;
+    section.header.provenance.scan_id = Some(source.wire().id.clone());
+    Ok(Some(section))
 }
 
 fn project_snapshot(
@@ -55,7 +60,7 @@ fn project_snapshot(
     }
 }
 
-/// The authenticated archive has its own acquisition and never borrows a current scan's namespace or clock.
+/// A verified original supplies the native namespace and acquisition clock for publication.
 pub fn retained_section(owner: Engine, report: &JobsReport) -> Result<JobsSection<JobEntryRow>> {
     let context = &report.context;
     let declaration = crate::native_spec(owner).jobs_declaration().ok_or(EngineRefusal::InvalidSource)?;

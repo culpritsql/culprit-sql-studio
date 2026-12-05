@@ -56,13 +56,6 @@ pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
     }
     // Keep the existing incident/caller/role renderer as the one owner, without cloning the report.
     report.incident_limitations = crate::warehouse_connection::prepare_incident_report(&mut report.incidents);
-    if let Some(telemetry) = &mut report.telemetry {
-        for point in &mut telemetry.jobs {
-            for event in &mut point.report.executions.events {
-                event.refresh_language();
-            }
-        }
-    }
 }
 impl WindowRowPlacement {
     pub fn explanation(&self) -> String {
