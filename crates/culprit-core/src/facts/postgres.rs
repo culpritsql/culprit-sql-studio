@@ -52,7 +52,7 @@ impl PostgresFact {
         source: &CollectionDescription,
     ) -> Option<(FocusedRequestMembership, &ActivityObservation)> {
         match self {
-            Self::ReadableSecondaryRecovery(point) if point.fits_source(source) => {
+            Self::ReadableSecondaryRecovery(point) if postgres_recovery_fits_source(point, source) => {
                 Some((point.membership, &point.focus.original))
             }
             _ => None,
@@ -115,7 +115,7 @@ impl PostgresFact {
             Self::TimescaleContinuousAggregate(point) => point.key(),
             Self::Retention(retainer) => retainer.key(),
             Self::RetentionCoverage(coverage) => coverage.key(),
-            Self::ReadableSecondaryRecovery(point) => point.key(),
+            Self::ReadableSecondaryRecovery(point) => postgres_recovery_key(point),
             Self::CurrentRequestWork(point) => point.key(),
             Self::MaintenanceProgress(point) => point.key(),
             _ => return false,
@@ -142,8 +142,8 @@ impl PostgresFact {
     pub(crate) fn redact_sample(&mut self, grammar: &crate::dialect::GrammarProfile) {
         match self {
             Self::PostgresLog(obs) => obs.redact(),
-            Self::PostgresTransactionMetadata(obs) => obs.redact_for_grammar(grammar),
-            Self::ReadableSecondaryRecovery(point) => point.redact_for_grammar(grammar),
+            Self::PostgresTransactionMetadata(obs) => redact_transaction_metadata(obs, grammar),
+            Self::ReadableSecondaryRecovery(point) => redact_postgres_recovery(point, grammar),
             Self::CurrentRequestWork(obs) => obs.redact(),
             _ => {}
         }
@@ -195,7 +195,7 @@ impl PostgresFact {
     ) -> crate::Result<Self> {
         match self {
             Self::TimescaleJobsScope { .. } => {
-                let snapshot = TimescaleJobsSnapshot::from_source(source, observations)?;
+                let snapshot = timescale_jobs_from_source(source, observations)?;
                 if !snapshot.is_valid_read(read_complete) {
                     return Err(CollectionStop::InvalidPage.error());
                 }
@@ -473,12 +473,12 @@ impl PostgresFact {
     ) -> bool {
         match (dataset, self) {
             (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
-                point.fits_source(source)
+                postgres_recovery_fits_source(point, source)
             }
             (
                 SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
                 Self::PostgresTransactionMetadata(point),
-            ) => point.fits_source_scope(source),
+            ) => transaction_metadata_fits_source(point, source),
             _ => false,
         }
     }
@@ -494,8 +494,8 @@ impl PostgresFact {
             | Self::TimescaleContinuousAggregate(_)
             | Self::CurrentRequestWork(_)
             | Self::MaintenanceProgress(_) => false,
-            Self::ReadableSecondaryRecovery(point) => point.fits_source(source),
-            Self::PostgresTransactionMetadata(point) => point.fits_source_scope(source),
+            Self::ReadableSecondaryRecovery(point) => postgres_recovery_fits_source(point, source),
+            Self::PostgresTransactionMetadata(point) => transaction_metadata_fits_source(point, source),
             _ => true,
         }
     }
@@ -506,14 +506,16 @@ impl PostgresFact {
         source: &CollectionDescription,
     ) -> bool {
         match self {
-            Self::ReadableSecondaryRecovery(point) => point.focus.as_ref() == request && point.fits_source(source),
+            Self::ReadableSecondaryRecovery(point) => {
+                point.focus.as_ref() == request && postgres_recovery_fits_source(point, source)
+            }
             _ => false,
         }
     }
 
     pub(crate) fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
         match self {
-            Self::ReadableSecondaryRecovery(point) => point.matches_answer(answer),
+            Self::ReadableSecondaryRecovery(point) => postgres_recovery_matches_answer(point, answer),
             _ => false,
         }
     }

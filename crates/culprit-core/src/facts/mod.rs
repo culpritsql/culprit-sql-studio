@@ -1149,6 +1149,7 @@ impl crate::telemetry::SourceReadQuestion {
 
 mod report_projection;
 pub(crate) use report_projection::CleanupObservation;
+pub(crate) use report_projection::maintenance_native_limitations;
 
 impl EngineFact {
     pub(crate) fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {

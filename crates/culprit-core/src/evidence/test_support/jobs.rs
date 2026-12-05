@@ -223,7 +223,7 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
             })
             .is_ok()
     );
-    assert!(TimescaleJobsSnapshot::from_source(&source, rows.clone()).unwrap().is_valid());
+    assert!(crate::telemetry::timescale_jobs_from_source(&source, rows.clone()).unwrap().is_valid());
     (source, rows.into_iter().map(TelemetryRecord::Operational).collect())
 }
 const FROM: &str = "2026-11-15T12:00:00.123456Z";

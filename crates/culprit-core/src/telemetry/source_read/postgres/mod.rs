@@ -1,7 +1,19 @@
 use super::*;
-source_questions!(PostgresQuestion,
-    TransactionMetadata => (3, Local, Some(SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)), None, true, Some(|| crate::t!("view.transaction_metadata.title"))),
-);
+pub use culprit_postgres_knowledge::source_question::PostgresQuestion;
+
+pub(super) const fn declaration(question: PostgresQuestion) -> super::question::QuestionDefinition {
+    use super::question::{QuestionDefinition, ReadAuthority};
+    match question {
+        PostgresQuestion::TransactionMetadata => QuestionDefinition {
+            order: 3,
+            authority: ReadAuthority::Local,
+            dataset: Some(SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)),
+            source: None,
+            needs_live_episode: true,
+            prompt: Some(|| PostgresQuestion::TransactionMetadata.prompt()),
+        },
+    }
+}
 
 mod transaction_metadata;
 mod transaction_metadata_continuation;
@@ -13,4 +25,6 @@ mod answers;
 pub use answers::PostgresAnswer;
 
 mod prerequisite;
+pub(super) use answers::complete_question;
 pub use prerequisite::PostgresPrerequisite;
+pub(super) use prerequisite::{nominate, nominate_followup};

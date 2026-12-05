@@ -69,7 +69,7 @@ impl SourceReadQuestion {
                 prompt: Some(|| crate::t!("view.secondary_recovery.question")),
             },
             Self::Mssql(question) => question.definition(),
-            Self::Postgres(question) => question.definition(),
+            Self::Postgres(question) => super::postgres::declaration(question),
             Self::Mysql(question) => question.definition(),
         }
     }

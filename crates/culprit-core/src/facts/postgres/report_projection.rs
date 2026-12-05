@@ -100,10 +100,10 @@ impl PostgresFact {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         };
 
-        if !point.matches_answer(answer) {
+        if !postgres_recovery_matches_answer(point, answer) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        report.readers = point.native_blocking_readers();
+        report.readers = postgres_recovery_readers(point);
         report.conflict_changes = point.conflict_changes()?;
         if point.before.is_some() && point.after.is_some() {
             use culprit_postgres_knowledge::secondary_recovery as view;

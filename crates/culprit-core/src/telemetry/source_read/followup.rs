@@ -12,7 +12,9 @@ impl SourceReadFocus {
         match question {
             SourceReadQuestion::Mssql(question) => question.nominate_followup(episode, source, reference, row),
             SourceReadQuestion::Mysql(question) => question.nominate_followup(episode, source, reference, row),
-            SourceReadQuestion::Postgres(question) => question.nominate_followup(episode, source, reference, row),
+            SourceReadQuestion::Postgres(question) => {
+                super::postgres::nominate_followup(question, episode, source, reference, row)
+            }
             SourceReadQuestion::ReadableSecondaryRecovery => {
                 Self::from_readable_secondary(episode, source, reference, row)
             }

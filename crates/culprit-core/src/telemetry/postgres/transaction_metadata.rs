@@ -1,7 +1,7 @@
 //! Original native transaction metadata keeps cache state, shared counters and retention sources independent.
 use super::*;
 use crate::telemetry::PostgresQuestion;
-use std::collections::BTreeSet;
+use culprit_postgres_knowledge::transaction_metadata::{ActorWitness, TransactionActor};
 
 pub use culprit_postgres_knowledge::retention::MAX_TRANSACTION_METADATA_RETAINERS;
 pub use culprit_postgres_knowledge::transaction_metadata::{
@@ -33,181 +33,71 @@ impl TransactionMetadataWait {
     }
 }
 
-/// Backend-ID is a native statistics index, distinct from the PID/session generation carried by actor.
-/// Overflow describes the top-level transaction's cache, not the statement that generated its children.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::postgres::ID)]
-pub struct PostgresSubtransactionCache {
-    pub backend_id: u32,
-    pub actor: ActivityObservation,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub transaction_started_at: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub cached_subxids: Option<u32>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub overflowed: Option<bool>,
-}
-impl PostgresSubtransactionCache {
-    pub fn is_valid(&self) -> bool {
-        self.backend_id <= i32::MAX as u32
-            && self.cached_subxids.is_none_or(|count| count <= i32::MAX as u32)
-            && self.actor.is_valid()
-            && self.actor.has_session_generation_authority()
-            && self
-                .actor
-                .key
-                .session
-                .id
-                .parse::<u32>()
-                .is_ok_and(|pid| pid > 0 && pid <= i32::MAX as u32 && pid.to_string() == self.actor.key.session.id)
-            && matches!(self.actor.scope, ActivityScopeBasis::SessionDatabase | ActivityScopeBasis::RequestDatabase)
-            && canonical_time(&self.actor.key.session.generation).is_ok()
-            && self.actor.key.request.as_ref().is_none_or(|request| canonical_time(&request.generation).is_ok())
-            && matches!(self.actor.session_context.as_deref().and_then(|context| context.native.as_deref()),
-                Some(SessionNativeContext::Postgres(native)) if native.backend_type.as_deref() == Some("client backend"))
-            && self.cached_subxids.is_some() == self.overflowed.is_some()
-            && self.transaction_started_at.as_deref().is_none_or(|at| canonical_time(at).is_ok())
-            && self.actor.key.transaction.as_deref().is_none_or(|at| Some(at) == self.transaction_started_at.as_deref())
-            && (!self.actor.idle || !self.actor.statement.is_available())
+pub type PostgresSubtransactionCache =
+    culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<ActivityObservation>;
+pub type PostgresTransactionMetadata =
+    culprit_postgres_knowledge::transaction_metadata::PostgresTransactionMetadata<ActivityObservation>;
+
+impl TransactionActor for ActivityObservation {
+    fn transaction_witness(&self) -> Option<ActorWitness<'_>> {
+        let native = match self.session_context.as_deref()?.native.as_deref()? {
+            SessionNativeContext::Postgres(native) => native,
+            _ => return None,
+        };
+        (self.is_valid()
+            && self.has_session_generation_authority()
+            && matches!(self.scope, ActivityScopeBasis::SessionDatabase | ActivityScopeBasis::RequestDatabase))
+        .then_some(ActorWitness {
+            key: &self.key,
+            database_oid: native.database_oid.as_deref(),
+            backend_type: native.backend_type.as_deref(),
+            idle: self.idle,
+            statement_available: self.statement.is_available(),
+        })
+    }
+
+    fn transaction_database_matches(&self, database: &str) -> bool {
+        self.database_context_is_consistent(database)
     }
 }
 
-/// One selected native read. The bounded backend roster is confined to the selected database; it cannot
-/// establish absence of overflow elsewhere in the cluster, or identify the exact cause of an SLRU wait.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PostgresTransactionMetadata {
-    pub observed_at: String,
-    pub database_oid: String,
-    pub database: String,
-    pub focus: ActivityKey,
-    pub request_end: BlockingRequestState,
-    pub caches: Vec<PostgresSubtransactionCache>,
-    pub cache_rows: u32,
-    pub cache_limited: bool,
-    pub slrus: Vec<PostgresSlruCounters>,
-    pub retention: RetentionSnapshot,
-    pub retainer_rows: u32,
-    pub retainer_limited: bool,
+pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, source: &CollectionDescription) -> bool {
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::SourceRead(header)),
+        scope: Some(_),
+    } = &source.observation
+    else {
+        return false;
+    };
+    let execution = &header.execution;
+    let Some(database) = source.target.database() else { return false };
+    point.is_valid()
+        && source.observation.source_read_question()
+            == Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+        && source.target.engine() == crate::engine_ids::POSTGRES
+        && snapshot.dataset == SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)
+        && snapshot
+            .coverage_state()
+            .is_ok_and(|state| state != crate::SourceState::Collected || point.observation_is_complete())
+        && database.database == point.database
+        && execution.target == source.target
+        && source.partition == SourcePartition::Target
+        && execution.has_qualified_local_owner()
+        && execution.database_writable.is_some()
+        && ObservationBounds::new(&execution.observed_from, &execution.observed_until).is_some_and(|bounds| {
+            bounds.contains(&point.observed_at)
+                && point.slrus.iter().all(|row| bounds.contains(&row.observed_at))
+                && point.retention.holders.iter().all(|holder| bounds.contains(&holder.observed_at))
+        })
 }
-impl PostgresTransactionMetadata {
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        serde_json::to_vec(&("postgres-transaction-metadata-point-v1", &self.focus, &self.observed_at))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(invalid()))
-    }
-    pub fn is_valid(&self) -> bool {
-        let mut backends = BTreeSet::new();
-        let mut sessions = BTreeSet::new();
-        let mut slrus = BTreeSet::new();
-        canonical_time(&self.observed_at).is_ok()
-            && self.database_oid.parse::<u32>().is_ok_and(|oid| oid > 0 && oid.to_string() == self.database_oid)
-            && valid_key(&self.database)
-            && self.focus.is_valid() && self.focus.request.is_some()
-            && matches!(self.request_end, BlockingRequestState::SameStatement | BlockingRequestState::Changed | BlockingRequestState::Missing)
-            && self.caches.len() <= MAX_TRANSACTION_METADATA_BACKENDS
-            && self.cache_rows as usize >= self.caches.len()
-            && self.cache_rows as usize <= MAX_TRANSACTION_METADATA_BACKENDS + 1
-            && self.cache_limited == (self.cache_rows as usize > self.caches.len())
-            && self.caches.iter().all(|row| row.is_valid()
-                && (row.actor.key == self.focus || row.overflowed == Some(true))
-                && backends.insert(row.backend_id)
-                && sessions.insert(&row.actor.key.session)
-                && row.actor.database_context_is_consistent(&self.database)
-                && matches!(row.actor.session_context.as_deref().and_then(|context| context.native.as_deref()),
-                    Some(SessionNativeContext::Postgres(native)) if native.database_oid.as_deref() == Some(self.database_oid.as_str())))
-            && self.caches.iter().any(|row| row.actor.key == self.focus)
-            && self.slrus.len() <= 3
-            && self.slrus.iter().all(|row| row.is_valid() && slrus.insert(row.kind)
-)
-            && self.retention.is_valid()
-            && self.retention.holders.len() <= MAX_TRANSACTION_METADATA_RETAINERS
-            && self.retainer_rows as usize >= self.retention.holders.len()
-            && self.retainer_rows as usize <= MAX_TRANSACTION_METADATA_RETAINERS + 1
-            && self.retainer_limited == (self.retainer_rows as usize > self.retention.holders.len())
-            && self.retention.holders.iter().all(|holder| holder.fits_database_capture(&self.database))
-    }
-    /// Select the exact native session fact from this point, without constructing a request or acquiring SQL.
-    /// The source/receipt owner still authenticates this point's database, member, epoch and observation bounds.
-    /// A partial native roster may retain a positive holder; it never establishes a unique global oldest.
-    pub fn xmin_retaining_session(&self, observed: &RetentionObservation) -> Option<&RetentionObservation> {
-        if !self.is_valid() || !self.retention.coverage.qualified_horizons.contains(&CleanupHorizon::Data) {
-            return None;
-        }
-        let holder = self.retention.holders.iter().find(|holder| *holder == observed)?;
-        let session = holder.session.as_ref()?;
-        (holder.holder == crate::CleanupHolder::Session
-            && holder.scope == crate::MeasurementScope::Database
-            && holder.database.as_deref() == Some(self.database.as_str())
-            && holder.horizons.iter().any(|horizon| horizon.protects.contains(&CleanupHorizon::Data))
-            && self.retention.sources.iter().any(|source| {
-                source.source == holder.source
-                    && matches!(source.state, crate::SourceState::Collected | crate::SourceState::Partial)
-            })
-            && session
-                .id
-                .parse::<u32>()
-                .is_ok_and(|pid| pid > 0 && pid <= i32::MAX as u32 && pid.to_string() == session.id)
-            && canonical_time(&session.generation).is_ok()
-            && ObservationBounds::new(&session.generation, &holder.observed_at).is_some())
-        .then_some(holder)
-    }
-    /// Complete only within this documented selected profile, never a cluster-wide culprit census.
-    pub fn observation_is_complete(&self) -> bool {
-        self.is_valid()
-            && !self.cache_limited
-            && !self.retainer_limited
-            && self.slrus.len() == 3
-            && self.caches.iter().all(|cache| cache.overflowed.is_some())
-            && self.request_end == BlockingRequestState::SameStatement
-            && self
-                .retention
-                .sources
-                .iter()
-                .all(|source| matches!(source.state, crate::SourceState::Collected | crate::SourceState::Empty))
-    }
-    pub fn fits_source_scope(&self, source: &CollectionDescription) -> bool {
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: Some(_),
-        } = &source.observation
-        else {
-            return false;
-        };
-        let execution = &header.execution;
-        let Some(database) = source.target.database() else { return false };
-        self.is_valid()
-            && source.observation.source_read_question()
-                == Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
-            && source.target.engine() == crate::engine_ids::POSTGRES
-            && snapshot.dataset == SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)
-            && snapshot
-                .coverage_state()
-                .is_ok_and(|state| state != crate::SourceState::Collected || self.observation_is_complete())
-            && database.database == self.database
-            && execution.target == source.target
-            && source.partition == SourcePartition::Target
-            && execution.has_qualified_local_owner()
-            && execution.database_writable.is_some()
-            && ObservationBounds::new(&execution.observed_from, &execution.observed_until).is_some_and(|bounds| {
-                bounds.contains(&self.observed_at)
-                    && self.slrus.iter().all(|row| bounds.contains(&row.observed_at))
-                    && self.retention.holders.iter().all(|holder| bounds.contains(&holder.observed_at))
-            })
-    }
-    pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
-        for row in &mut self.caches {
-            row.actor.redact_for_grammar(grammar);
-        }
+
+pub(crate) fn redact_transaction_metadata(
+    point: &mut PostgresTransactionMetadata,
+    grammar: &crate::dialect::GrammarProfile,
+) {
+    for row in &mut point.caches {
+        row.actor.redact_for_grammar(grammar);
     }
 }
 
@@ -279,10 +169,6 @@ pub enum PostgresSlruChangeGap {
     UnknownReset,
     ResetChanged,
     ResetClock,
-}
-
-fn invalid() -> Error {
-    CollectionStop::InvalidPage.error()
 }
 
 #[cfg(test)]

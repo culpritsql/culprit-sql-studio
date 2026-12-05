@@ -6,5 +6,6 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_POSTGRES_FAMILY_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::maintenance_progress::MaintenanceProgressSnapshot::<(), ()>::export(&config).unwrap();
     crate::maintenance_command::MaintenanceCommand::export(&config).unwrap();
 }

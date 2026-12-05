@@ -235,7 +235,7 @@ async fn capture<R: NativeRead>(
         before,
         after,
     };
-    let (description, record) = point.into_source_read(focus)?;
+    let (description, record) = postgres_recovery_source_read(point, focus)?;
     if let Err(mismatch) = description.matches_request(request) {
         return Err(native::invalid().with_diagnostic_from(&mismatch));
     }

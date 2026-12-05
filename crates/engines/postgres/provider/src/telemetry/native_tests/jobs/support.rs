@@ -116,7 +116,7 @@ pub(super) async fn capture_with_cancellation(
             row.clone()
         })
         .collect();
-    let snapshot = TimescaleJobsSnapshot::from_source(source, observations).unwrap();
+    let snapshot = timescale_jobs_from_source(source, observations).unwrap();
     assert!(snapshot.is_valid());
     assert_eq!(snapshot.context.target, source.target);
     assert_eq!(snapshot.context.partition, SourcePartition::Target);

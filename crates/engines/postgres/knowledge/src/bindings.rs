@@ -15,6 +15,17 @@ fn export_engine_declarations() {
     PostgresSettingsAcquisition::export(&config).unwrap();
     PostgresSettingsAcquisitionGap::export(&config).unwrap();
     PostgresSettingsAdviceLimit::export(&config).unwrap();
+    crate::transaction_metadata::PostgresTransactionMetadata::<()>::export(&config).unwrap();
+    crate::transaction_metadata::PostgresSubtransactionCache::<()>::export(&config).unwrap();
+    crate::timescale::jobs::evidence::TimescaleJobsSnapshot::<()>::export(&config).unwrap();
+    crate::source_question::PostgresQuestion::export(&config).unwrap();
+    use crate::secondary_recovery::*;
+    PostgresReadableSecondaryRecoveryPoint::<(), (), ()>::export(&config).unwrap();
+    PostgresRecoveryEndpoint::<(), ()>::export(&config).unwrap();
+    PostgresRecoveryProcess::export(&config).unwrap();
+    PostgresRecoveryRelationEdge::export(&config).unwrap();
+    PostgresRelationLockMode::export(&config).unwrap();
+    PostgresRelationLockTag::export(&config).unwrap();
     crate::maintenance::FreezeAge::export(&config).unwrap();
     crate::maintenance_progress::PostgresAnalyzeProgress::export(&config).unwrap();
     crate::maintenance_progress::PostgresClusterProgress::export(&config).unwrap();

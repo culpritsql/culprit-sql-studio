@@ -238,7 +238,7 @@ async fn capture_with_grammar<R: NativeRead>(
     let records = point
         .take()
         .map(|point| {
-            if !point.fits_source_scope(&description) {
+            if !transaction_metadata_fits_source(&point, &description) {
                 return Err(native::invalid());
             }
             Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(

@@ -12,22 +12,20 @@ impl PostgresAnswer {
     }
 }
 
-impl PostgresQuestion {
-    pub(in crate::telemetry::source_read) fn complete(
-        self,
-        episode: &DiagnosticEpisode,
-        originals: &SourceReadOriginals<'_>,
-    ) -> Result<DiagnosticEpisode> {
-        match self {
-            Self::TransactionMetadata => episode.complete_transaction_metadata_read(
-                originals.intent,
-                originals.original_source,
-                originals.original,
-                originals.source,
-                originals.capture,
-                originals.rows,
-            ),
-        }
+pub(in crate::telemetry::source_read) fn complete_question(
+    question: PostgresQuestion,
+    episode: &DiagnosticEpisode,
+    originals: &SourceReadOriginals<'_>,
+) -> Result<DiagnosticEpisode> {
+    match question {
+        PostgresQuestion::TransactionMetadata => episode.complete_transaction_metadata_read(
+            originals.intent,
+            originals.original_source,
+            originals.original,
+            originals.source,
+            originals.capture,
+            originals.rows,
+        ),
     }
 }
 

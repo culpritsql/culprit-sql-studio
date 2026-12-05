@@ -63,18 +63,16 @@ impl Observation {
     }
 }
 
-impl MaintenanceProgressSnapshot {
-    pub(crate) fn native_limitations(&self, limitations: &mut Vec<String>) {
-        if self
-            .observations
-            .iter()
-            .any(|row| row.body.engine_fact().is_some_and(super::EngineFact::has_member_progress))
-        {
-            limitations.push(culprit_yugabyte_knowledge::maintenance_progress::limitation());
-        }
-        culprit_postgres_knowledge::maintenance_progress::limitations(
-            self.observations.iter().filter_map(|row| row.body.engine_fact()?.maintenance_work()),
-            limitations,
-        );
+pub(crate) fn maintenance_native_limitations(snapshot: &MaintenanceProgressSnapshot, limitations: &mut Vec<String>) {
+    if snapshot
+        .observations
+        .iter()
+        .any(|row| row.body.engine_fact().is_some_and(super::EngineFact::has_member_progress))
+    {
+        limitations.push(culprit_yugabyte_knowledge::maintenance_progress::limitation());
     }
+    culprit_postgres_knowledge::maintenance_progress::limitations(
+        snapshot.observations.iter().filter_map(|row| row.body.engine_fact()?.maintenance_work()),
+        limitations,
+    );
 }

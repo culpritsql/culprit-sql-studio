@@ -20,7 +20,7 @@ impl DiagnosticEpisode {
     fn nominate_source_read_focus(&self, selected_question: SourceReadQuestion) -> Result<Option<SourceReadFocus>> {
         let nomination = match selected_question {
             SourceReadQuestion::Mssql(question) => question.nomination(self),
-            SourceReadQuestion::Postgres(question) => question.nomination(self),
+            SourceReadQuestion::Postgres(question) => super::postgres::nominate(question, self),
             SourceReadQuestion::Mysql(_) | SourceReadQuestion::ReadableSecondaryRecovery => None,
         };
         Ok(nomination)

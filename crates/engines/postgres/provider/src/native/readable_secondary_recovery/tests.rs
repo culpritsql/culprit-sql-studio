@@ -112,7 +112,7 @@ async fn same_native_decoder_retains_exact_conflicts_and_selected_relation_edges
         Some(9007199254740993)
     );
     let process = &point.processes[0];
-    assert!(process.proves_relation_holder(&process.relation_edges[0], &request, "16384"));
+    assert!(process.proves_relation_holder(&process.relation_edges[0], &request.original.key.session, "16384"));
     let query = &reader.calls[0];
     assert!(!query.contains("pg_blocking_pids"));
     assert!(query.contains("pg_catalog.pg_locks"));

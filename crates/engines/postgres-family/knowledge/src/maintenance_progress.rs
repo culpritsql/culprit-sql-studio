@@ -2,7 +2,10 @@
 
 use crate::maintenance_command::MaintenanceCommand;
 use culprit_model::{ActivityKey, NativeIdentity, Result, plan::digest, time::canonical_time};
-use culprit_protocol::CollectionStop;
+use culprit_model::{StateSourceCoverage, ids::valid_evidence_key};
+use culprit_protocol::{CollectionStop, MAX_FOCUSED_REQUEST_OBSERVATIONS, NativeReadContext};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub const MAX_MAINTENANCE_PROGRESS_PHASE_BYTES: usize = 512;
 
@@ -66,4 +69,39 @@ pub fn canonical_counter(value: &str) -> bool {
 
 pub fn oid(value: &str) -> bool {
     canonical_counter(value) && value.parse::<u32>().is_ok()
+}
+
+/// Authenticating a collection header and matching the exact original request use the host's receipts.
+pub trait ProgressCapture<Row> {
+    fn accepts_header(&self, context: &NativeReadContext, coverage: &StateSourceCoverage) -> bool;
+    fn accepts_point(&self, context: &NativeReadContext, source: &str, row: &Row) -> bool;
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[serde(deny_unknown_fields)]
+pub struct MaintenanceProgressSnapshot<Focus, Row> {
+    pub source: String,
+    pub context: NativeReadContext,
+    pub coverage: StateSourceCoverage,
+    pub result: Focus,
+    pub observations: Vec<Row>,
+}
+
+impl<Focus: ProgressCapture<Row>, Row> MaintenanceProgressSnapshot<Focus, Row> {
+    pub fn is_valid(&self) -> bool {
+        self.is_valid_read(true)
+    }
+
+    /// The original membership rules survive a partial warehouse readback.
+    pub fn is_valid_read(&self, read_complete: bool) -> bool {
+        valid_evidence_key(&self.source)
+            && self.coverage.source == self.source
+            && self.observations.len() <= self.coverage.records as usize
+            && (!read_complete || self.coverage.records as usize == self.observations.len())
+            && self.observations.len() <= MAX_FOCUSED_REQUEST_OBSERVATIONS
+            && (self.context.has_qualified_local_owner() || !self.coverage.complete_scope)
+            && self.result.accepts_header(&self.context, &self.coverage)
+            && self.observations.iter().all(|row| self.result.accepts_point(&self.context, &self.source, row))
+    }
 }

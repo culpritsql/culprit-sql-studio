@@ -23,7 +23,7 @@ pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> R
     if !snapshot.coverage.complete_scope {
         limitations.push(t!("view.maintenance_progress.limit.sampled"));
     }
-    snapshot.native_limitations(&mut limitations);
+    crate::facts::maintenance_native_limitations(snapshot, &mut limitations);
     Ok(MaintenanceProgressReport {
         source: snapshot.source.clone(),
         context: snapshot.context.clone(),

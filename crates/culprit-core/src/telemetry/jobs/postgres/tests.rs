@@ -93,7 +93,7 @@ fn unfinished_runs_and_null_pids_never_become_native_failure_or_worker_proof() {
     completed.succeeded = Some(true);
     assert_eq!(completed.failure_kind(), None);
     let row = row(original);
-    let snapshot = TimescaleJobsSnapshot::from_source(&source(std::slice::from_ref(&row)), vec![row]).unwrap();
+    let snapshot = timescale_jobs_from_source(&source(std::slice::from_ref(&row)), vec![row]).unwrap();
     assert!(snapshot.is_valid());
     assert!(!snapshot.context.has_qualified_local_owner());
     assert_eq!(
@@ -203,12 +203,12 @@ fn missing_recovered_rows_stay_partial_and_duplicate_job_ids_are_not_merged() {
     second.position = 2;
     let second = row(second);
     let source = source(&[first.clone(), second.clone()]);
-    let complete = TimescaleJobsSnapshot::from_source(&source, vec![first.clone(), second]).unwrap();
+    let complete = timescale_jobs_from_source(&source, vec![first.clone(), second]).unwrap();
     assert!(complete.is_valid());
-    let partial = TimescaleJobsSnapshot::from_source(&source, vec![first.clone()]).unwrap();
+    let partial = timescale_jobs_from_source(&source, vec![first.clone()]).unwrap();
     assert!(partial.is_valid_read(false));
     assert!(!partial.is_valid());
-    assert!(TimescaleJobsSnapshot::from_source(&source, vec![first.clone(), first]).is_err());
+    assert!(timescale_jobs_from_source(&source, vec![first.clone(), first]).is_err());
 }
 #[test]
 fn inaccessible_or_absent_views_retain_coverage_without_inventing_empty_success() {
@@ -225,7 +225,7 @@ fn inaccessible_or_absent_views_retain_coverage_without_inventing_empty_success(
     metadata.run_view = None;
     snapshot.sources[1] =
         StateSourceCoverage::unavailable(TIMESCALE_JOB_RUNS_SOURCE.into(), ErrorCode::PermissionDenied, None);
-    assert!(TimescaleJobsSnapshot::from_source(&source, vec![]).unwrap().is_valid());
+    assert!(timescale_jobs_from_source(&source, vec![]).unwrap().is_valid());
     assert_eq!(source.observation.snapshot().unwrap().sources[1].state, SourceState::Unavailable);
     let SourceObservation::Snapshot {
         header: None,
@@ -301,7 +301,7 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
     };
     snapshot.records = 1;
     snapshot.sources[0] = StateSourceCoverage::collected(TIMESCALE_JOBS_SOURCE.into(), 1);
-    let original = TimescaleJobsSnapshot::from_source(&source, vec![row]).unwrap();
+    let original = timescale_jobs_from_source(&source, vec![row]).unwrap();
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
@@ -390,7 +390,7 @@ fn stored_labels_require_the_verified_original_view_contract_and_never_current_d
         panic!()
     };
     metadata.run_view = Some(TimescaleJobViewKind::Errors);
-    assert!(TimescaleJobsSnapshot::from_source(&source, vec![original.clone()]).is_ok());
+    assert!(timescale_jobs_from_source(&source, vec![original.clone()]).is_ok());
     let SourceObservation::Snapshot {
         header: None,
         scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata, .. })),
@@ -400,7 +400,7 @@ fn stored_labels_require_the_verified_original_view_contract_and_never_current_d
         panic!()
     };
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.99.0".into());
-    assert!(TimescaleJobsSnapshot::from_source(&source, vec![original.clone()]).is_err());
+    assert!(timescale_jobs_from_source(&source, vec![original.clone()]).is_err());
     let mut unknown = original;
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleJobRun(point),
@@ -409,7 +409,7 @@ fn stored_labels_require_the_verified_original_view_contract_and_never_current_d
         panic!()
     };
     point.procedure.as_mut().unwrap().origin = TimescaleJobProcedureOrigin::Unknown;
-    assert!(TimescaleJobsSnapshot::from_source(&source, vec![unknown]).is_ok());
+    assert!(timescale_jobs_from_source(&source, vec![unknown]).is_ok());
     assert_eq!(
         TimescaleJobProcedureOrigin::for_view("2.31.0", TimescaleJobViewKind::History),
         TimescaleJobProcedureOrigin::StoredOrCurrent

@@ -93,7 +93,7 @@ async fn frozen_paging_finish_and_retirement_never_repeat_the_native_job_acquisi
         assert!(rows.len() < MAX_TIMESCALE_JOB_OBSERVATIONS);
         cursor = next_cursor;
     }
-    assert!(TimescaleJobsSnapshot::from_source(&description, rows).unwrap().is_valid());
+    assert!(timescale_jobs_from_source(&description, rows).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), queries);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

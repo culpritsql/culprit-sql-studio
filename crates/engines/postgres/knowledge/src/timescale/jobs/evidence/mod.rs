@@ -1,13 +1,13 @@
 //! Native Timescale scheduler evidence, independent of the host's capture envelope.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::DateTime;
 use culprit_model::{
-    Counter, Error, NativeIdentity, ObservationBounds, Result, StateSourceCoverage, plan::digest, time::canonical_time,
-    valid_digest,
+    Counter, Error, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage, plan::digest,
+    time::canonical_time, valid_digest,
 };
 use culprit_postgres_portable::{ID, failure_kind::PostgresFailureKind};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -236,5 +236,67 @@ impl TimescaleJobsMetadata {
                     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
                 ])
             && canonical_time(&self.run_window.until).ok() == canonical_time(from).ok()
+    }
+}
+
+/// The host identifies the original row and supplies the already validated native point.
+pub trait SchedulerRow {
+    fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)>;
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = ID)]
+pub struct TimescaleJobsSnapshot<Row> {
+    pub context: NativeReadContext,
+    pub metadata: TimescaleJobsMetadata,
+    pub sources: Vec<StateSourceCoverage>,
+    pub observations: Vec<Row>,
+}
+impl<Row: SchedulerRow> TimescaleJobsSnapshot<Row> {
+    pub fn is_valid(&self) -> bool {
+        self.is_valid_read(true)
+    }
+    pub fn is_valid_read(&self, read_complete: bool) -> bool {
+        if self.sources.len() != 3
+            || self.sources.iter().any(|source| source.records as usize > MAX_TIMESCALE_JOB_OBSERVATIONS)
+        {
+            return false;
+        }
+        let records = self.sources.iter().map(|source| source.records).sum();
+        if !self.context.is_valid()
+            || self.context.target.engine() != ID
+            || self.context.target.database().is_none()
+            || self.context.partition != SourcePartition::Target
+            || self.context.database_writable != self.metadata.database_writable
+            || self.context.observed_from.len() > 64
+            || self.context.observed_until.len() > 64
+            || !self.sources.iter().all(StateSourceCoverage::is_valid)
+            || !self.metadata.matches_population(&self.context.observed_from, records, &self.sources)
+            || self.observations.len() > MAX_TIMESCALE_JOB_OBSERVATIONS
+        {
+            return false;
+        }
+        let mut counts: BTreeMap<_, _> =
+            self.sources.iter().map(|source| (source.source.as_str(), (source, 0usize))).collect();
+        let mut keys = BTreeSet::new();
+        for row in &self.observations {
+            let Some((source, key, point)) = row.scheduler_point() else { return false };
+            let Some((coverage, count)) = counts.get_mut(source) else { return false };
+            if !self.metadata.accepts(&self.context.observed_from, &self.context.observed_until, source, point)
+                || !keys.insert((source, key))
+                || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
+            {
+                return false;
+            }
+            *count += 1;
+        }
+        counts.values().all(|(source, count)| {
+            *count <= source.records as usize && (!read_complete || *count == source.records as usize)
+        })
+    }
+    pub fn accepts(&self, row: &Row) -> bool {
+        row.scheduler_point().is_some_and(|(source, _, point)| {
+            self.metadata.accepts(&self.context.observed_from, &self.context.observed_until, source, point)
+        })
     }
 }

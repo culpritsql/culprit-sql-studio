@@ -12,8 +12,8 @@ pub use mssql::*;
 pub use mysql::*;
 pub use postgres::*;
 
-pub const MAX_FOCUSED_LOCK_SNAPSHOT_ROWS: u32 = 512;
-pub const MAX_NATIVE_RELATION_LOCK_MODES: usize = 16;
+pub use culprit_protocol::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
+pub use culprit_protocol::MAX_NATIVE_RELATION_LOCK_MODES;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
