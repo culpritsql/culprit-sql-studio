@@ -503,10 +503,11 @@ impl DiagnosticSignal {
                     },
                 ..
             } => digest_value(&("diagnostic-timescale-run-v1", condition)),
-            Self::OriginalObservation {
-                condition: condition @ DiagnosticOriginalCondition::ClickHouse { subject: Some(_), .. },
-                ..
-            } => digest_value(&("diagnostic-clickhouse-subject-v1", condition)),
+            Self::OriginalObservation { condition: condition @ DiagnosticOriginalCondition::ClickHouse(_), .. }
+                if condition.groups_originals() =>
+            {
+                digest_value(&("diagnostic-clickhouse-subject-v1", condition))
+            }
             _ => digest_value(&("diagnostic-signal-v1", self)),
         }
     }

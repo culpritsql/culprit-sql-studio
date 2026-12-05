@@ -213,7 +213,10 @@ fn verify_incident_journal(capture: &EvidenceCapture) {
     assert!(matches!(
         episode.signal,
         DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit, .. },
+            condition: DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
+                incident: ClickHouseIncident::PartsLimit,
+                ..
+            }),
             ..
         }
     ));

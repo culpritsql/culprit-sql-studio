@@ -2,7 +2,7 @@
 use super::*;
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
-mod clickhouse;
+pub use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
 mod mssql;
 pub use mssql::mssql_event_is_incident_condition;
 mod mysql;
@@ -99,12 +99,7 @@ pub enum DiagnosticOriginalCondition {
     Provider {
         incident: ProviderIncident,
     },
-    ClickHouse {
-        incident: ClickHouseIncident,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        subject: Option<String>,
-    },
+    ClickHouse(ClickHouseOriginalCondition),
     MssqlOutOfMemory,
     /// Positive native worker wait/work queue only; no actor or selected-database ownership is invented.
     MssqlWorkerQueue,
@@ -134,7 +129,6 @@ pub enum DiagnosticOriginalCondition {
 impl DiagnosticOriginalCondition {
     fn admission_owner(&self) -> Option<crate::EngineId> {
         match self {
-            Self::ClickHouse { .. } => Some(crate::engines::admission_ids::CLICKHOUSE),
             Self::MssqlOutOfMemory
             | Self::MssqlWorkerQueue
             | Self::MssqlExtendedEvent
@@ -143,14 +137,14 @@ impl DiagnosticOriginalCondition {
             | Self::MssqlQueryHistory { .. } => Some(crate::engines::admission_ids::MSSQL),
             Self::MysqlError => Some(crate::engines::admission_ids::MYSQL),
             Self::PostgresFailure => Some(crate::engines::admission_ids::POSTGRES),
-            Self::Provider { .. } | Self::DeadlockEvent => None,
+            Self::Provider { .. } | Self::DeadlockEvent | Self::ClickHouse(_) => None,
         }
     }
 
     pub fn investigation_label(&self) -> String {
         match self {
             Self::Provider { incident } => incident.title(),
-            Self::ClickHouse { incident, .. } => incident.followup(),
+            Self::ClickHouse(condition) => condition.investigation_label(),
             Self::MssqlWorkerQueue => crate::t!("view.worker_starvation.question"),
             Self::MssqlCleanupBoundary { .. } => crate::t!("view.tempdb_question.question"),
             _ => crate::t!("view.incident_history.condition", kind = "other"),
@@ -175,7 +169,7 @@ impl DiagnosticOriginalCondition {
             Self::Provider { incident } => DiagnosticSourceKind::Provider(incident.source()),
             Self::MssqlOutOfMemory => DiagnosticSourceKind::MemoryFailures,
             Self::MssqlWorkerQueue => DiagnosticSourceKind::WorkerQueues,
-            Self::ClickHouse { .. } => DiagnosticSourceKind::ClickHouseOperational,
+            Self::ClickHouse(_) => DiagnosticSourceKind::ClickHouseOperational,
             Self::MysqlError | Self::PostgresFailure | Self::MssqlExtendedEvent => DiagnosticSourceKind::NativeFailures,
             Self::DeadlockEvent => DiagnosticSourceKind::Deadlocks,
             Self::MssqlCleanupBoundary { .. } => DiagnosticSourceKind::Cleanup,
@@ -207,7 +201,7 @@ impl DiagnosticOriginalCondition {
                     && cohort.qualifiers.get("execution_type") == Some(&execution_type.to_string())
             }
             Self::Provider { incident } => incident.valid(),
-            Self::ClickHouse { subject, .. } => subject.as_deref().is_none_or(valid_digest),
+            Self::ClickHouse(condition) => condition.is_valid(),
             Self::MssqlOutOfMemory
             | Self::MssqlWorkerQueue
             | Self::MysqlError
@@ -231,7 +225,7 @@ impl DiagnosticOriginalCondition {
             (
                 Self::MssqlOutOfMemory
                 | Self::MssqlWorkerQueue
-                | Self::ClickHouse { .. }
+                | Self::ClickHouse(_)
                 | Self::MysqlError
                 | Self::PostgresFailure
                 | Self::MssqlExtendedEvent
@@ -243,15 +237,15 @@ impl DiagnosticOriginalCondition {
         }
     }
     pub(super) fn groups_originals(&self) -> bool {
-        matches!(
-            self,
-            Self::MssqlQueryHistory { .. }
-                | Self::ClickHouse { subject: Some(_), .. }
-                | Self::Provider {
-                    incident: ProviderIncident::TimescaleJobFailed { .. }
-                        | ProviderIncident::ReplicationPressure { .. }
-                }
-        )
+        matches!(self, Self::ClickHouse(condition) if condition.groups_originals())
+            || matches!(
+                self,
+                Self::MssqlQueryHistory { .. }
+                    | Self::Provider {
+                        incident: ProviderIncident::TimescaleJobFailed { .. }
+                            | ProviderIncident::ReplicationPressure { .. }
+                    }
+            )
     }
     pub(super) fn has_current_lifecycle(&self) -> bool {
         matches!(self, Self::MssqlCleanupBoundary { .. })
@@ -273,8 +267,11 @@ impl DiagnosticOriginalCondition {
                 Self::Provider { incident: ProviderIncident::from_record(input, source, record)? }
             }
             (DiagnosticSourceKind::Deadlocks, TelemetryRecord::Deadlock(row)) if row.is_valid() => Self::DeadlockEvent,
-            _ => clickhouse::condition_from_record(source_kind, source, record)
-                .or_else(|| mssql::condition_from_record(source_kind, source, record))
+            (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
+                let point = checked_observation(source, row).ok()?;
+                Self::ClickHouse(ClickHouseOriginalCondition::from_observation(point)?)
+            }
+            _ => mssql::condition_from_record(source_kind, source, record)
                 .or_else(|| mysql::condition_from_record(source_kind, source, record))
                 .or_else(|| postgres::condition_from_record(source_kind, source, record))?,
         };
@@ -394,7 +391,13 @@ impl DiagnosticEpisode {
             && match (&self.scope.target, &self.scope.partition, condition.source_kind()) {
                 (_, _, DiagnosticSourceKind::Provider(input)) => input.fits_scope(&self.scope),
                 (_, _, DiagnosticSourceKind::ClickHouseOperational) => {
-                    clickhouse::operational_point_is_consistent(&self.scope, condition)
+                    let DiagnosticOriginalCondition::ClickHouse(condition) = condition else { return false };
+                    condition.fits_scope(
+                        &self.scope.target.clone().into(),
+                        &self.scope.partition.clone().into(),
+                        &self.scope.source,
+                        self.scope.measurement_scope,
+                    )
                 }
                 (
                     CollectionTarget::Shared(owner),

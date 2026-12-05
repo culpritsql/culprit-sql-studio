@@ -168,10 +168,10 @@ async fn disposable_http_source() {
                     {
                         assert!(matches!(
                             DiagnosticOriginalCondition::from_record(&description, &record),
-                            Some(DiagnosticOriginalCondition::ClickHouse {
+                            Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
                                 incident: ClickHouseIncident::PartsLimit,
                                 ..
-                            })
+                            }))
                         ));
                     }
                     if let Some(ClickHouseObservation::ExecutionPressure(pressure)) = record.clickhouse_observation()

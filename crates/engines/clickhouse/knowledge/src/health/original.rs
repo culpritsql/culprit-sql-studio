@@ -1,19 +1,37 @@
 //! Incident wording from the owner's authenticated native rows.
 use crate::{
-    evidence::{CLICKHOUSE_NODE_SOURCE, ClickHouseIncident, ClickHouseObservation},
+    evidence::{
+        CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseIncident, ClickHouseInsertFailures,
+        ClickHouseInvestigation, ClickHouseObservation,
+    },
     health::CHECK_ID,
 };
 use culprit_model::{
-    CheckId, DatabaseLocation, FindingId, MeasurementScope, NativeQueryIdentity, SharedResourceKind, finding::QueryRef,
-    ids::valid_evidence_key, plan::DefinitionPayload, t,
+    CheckId, DatabaseIdentity, DatabaseLocation, EngineId, FindingId, MeasurementScope, NativeQueryIdentity,
+    SharedResourceKind, StateSourceCoverage, finding::QueryRef, ids::valid_evidence_key, plan::DefinitionPayload, t,
+    valid_digest,
 };
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 const MAX_CONTEXT_REFERENCES: usize = 6;
 
 pub struct OriginalMeaning {
     pub words: IncidentWords,
     pub context: Vec<Context>,
+}
+
+/// One verified original with its own clock and coverage. Family totals can overlap another original.
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = culprit_clickhouse_portable::ID)]
+pub struct WindowClickHouseCapture {
+    pub original: DiagnosticCaptureRef,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub read_complete: bool,
+    pub sources: Vec<StateSourceCoverage>,
+    pub observations: Vec<ClickHouseObservation>,
 }
 
 pub struct Context {
@@ -32,6 +50,81 @@ pub struct IncidentWords {
     pub mechanism: String,
     pub action: String,
     pub verify: String,
+}
+
+/// One positive condition qualified from a sealed native operational record.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = culprit_clickhouse_portable::ID)]
+#[serde(deny_unknown_fields)]
+pub struct ClickHouseOriginalCondition {
+    pub incident: ClickHouseIncident,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subject: Option<String>,
+}
+
+impl ClickHouseOriginalCondition {
+    pub fn from_observation(point: &ClickHouseObservation) -> Option<Self> {
+        Some(Self { incident: point.incident()?, subject: Some(point.incident_subject()?) })
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.subject.as_deref().is_none_or(valid_digest)
+    }
+
+    pub fn groups_originals(&self) -> bool {
+        self.subject.is_some()
+    }
+
+    pub fn investigation_label(&self) -> String {
+        self.incident.followup()
+    }
+
+    pub fn allows_recorded_execution(&self) -> bool {
+        self.subject.is_some() && self.incident.has_execution_lookup()
+    }
+
+    pub fn fits_scope(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+        scope: MeasurementScope,
+    ) -> bool {
+        diagnostic_measurement(target, partition, source) == Some(scope)
+            && scope == if self.incident.is_shared_node() { MeasurementScope::Node } else { MeasurementScope::Database }
+    }
+
+    pub fn execution_lookup(
+        &self,
+        point: &ClickHouseObservation,
+        target: &DatabaseIdentity,
+    ) -> Option<ClickHouseInvestigation> {
+        if !self.allows_recorded_execution() || Self::from_observation(point).as_ref() != Some(self) {
+            return None;
+        }
+        point.execution_lookup(target)
+    }
+}
+
+/// Check the declared owner of a baseline original without resolving an engine from a saved ID.
+pub fn owns_operational_source(owner: &EngineId, source: &str) -> bool {
+    *owner == culprit_clickhouse_portable::ID && crate::evidence::is_clickhouse_operational_source(source)
+}
+
+/// A follow-up can re-use a database-scoped request only when its original identifies the database lifetime.
+pub fn recorded_execution_target(target: &DatabaseIdentity, source: &str) -> bool {
+    target.engine == culprit_clickhouse_portable::ID
+        && target.incarnation.as_deref().is_some_and(valid_evidence_key)
+        && source == CLICKHOUSE_OPERATIONAL_SOURCE
+}
+
+/// Prefer the repeated async-insert condition over its individual log entries in the same original.
+pub fn repeated_insert_context<'a>(
+    source: &str,
+    points: impl Iterator<Item = &'a ClickHouseObservation>,
+) -> Option<ClickHouseInsertFailures> {
+    (source == CLICKHOUSE_OPERATIONAL_SOURCE).then(|| ClickHouseInsertFailures::from_capture(points))
 }
 
 /// Render one incident for scan findings and the original's archived explanation.
@@ -78,17 +171,6 @@ pub fn qualifies_diagnostic_target(target: &CollectionTarget, partition: &Source
         }
         _ => false,
     }
-}
-
-pub fn matches_diagnostic_incident(
-    target: &CollectionTarget,
-    partition: &SourcePartition,
-    source: &str,
-    scope: MeasurementScope,
-    incident: ClickHouseIncident,
-) -> bool {
-    diagnostic_measurement(target, partition, source) == Some(scope)
-        && scope == if incident.is_shared_node() { MeasurementScope::Node } else { MeasurementScope::Database }
 }
 
 /// Interpret the selected original and the qualified rows from that same capture.
@@ -218,7 +300,7 @@ pub fn owns_operational_meaning(key: &culprit_protocol::MeaningKey) -> culprit_m
     {
         return Ok(false);
     }
-    if key.owner != culprit_clickhouse_portable::ID {
+    if !owns_operational_source(&key.owner, key.source.as_str()) {
         return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
     }
     Ok(true)

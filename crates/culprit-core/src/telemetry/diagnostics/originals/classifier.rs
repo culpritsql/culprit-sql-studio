@@ -10,7 +10,7 @@ pub(in crate::telemetry) struct OriginalCaptureClassifier<'a> {
 enum CaptureContext {
     IndependentRows,
     Cleanup(Option<PostgresCleanupRoster>),
-    AsyncInserts(ClickHouseInsertFailures),
+    AsyncInserts(Option<ClickHouseInsertFailures>),
     TemporaryAllocations(BTreeSet<NativeActivityIdentity>),
 }
 
@@ -24,8 +24,9 @@ impl<'a> OriginalCaptureClassifier<'a> {
             DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresCleanup) => {
                 CaptureContext::Cleanup(PostgresCleanupRoster::new(source, rows))
             }
-            DiagnosticSourceKind::ClickHouseOperational if source.source == CLICKHOUSE_OPERATIONAL_SOURCE => {
-                CaptureContext::AsyncInserts(ClickHouseInsertFailures::from_capture(
+            DiagnosticSourceKind::ClickHouseOperational => {
+                CaptureContext::AsyncInserts(culprit_clickhouse_knowledge::health::original::repeated_insert_context(
+                    &source.source,
                     rows.iter().filter_map(|row| row.record.clickhouse_observation()),
                 ))
             }
@@ -42,7 +43,7 @@ impl<'a> OriginalCaptureClassifier<'a> {
     pub(in crate::telemetry) fn condition(&self, row: &TelemetryRecord) -> Option<DiagnosticOriginalCondition> {
         match &self.context {
             CaptureContext::Cleanup(roster) => return roster.as_ref()?.condition(self.source, row),
-            CaptureContext::AsyncInserts(failures)
+            CaptureContext::AsyncInserts(Some(failures))
                 if row.clickhouse_observation().is_some_and(|p| failures.is_represented(p)) =>
             {
                 return None;

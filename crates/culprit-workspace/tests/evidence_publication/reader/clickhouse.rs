@@ -7,7 +7,10 @@ async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_
     let (source, record) = test_support::clickhouse_failure();
     assert!(matches!(
         DiagnosticOriginalCondition::from_record(&source, &record),
-        Some(DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit, .. })
+        Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
+            incident: ClickHouseIncident::PartsLimit,
+            ..
+        }))
     ));
     let recovery =
         test_support::Recovery::capture("clickhouse:ops", catalog.digest(), source, vec![record.clone()], 90000);
@@ -39,7 +42,10 @@ fn relabelling_a_current_clickhouse_original_as_retired_version_one_is_refused()
     let (mut source, record) = test_support::clickhouse_failure();
     assert!(matches!(
         DiagnosticOriginalCondition::from_record(&source, &record),
-        Some(DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit, subject: Some(_) })
+        Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
+            incident: ClickHouseIncident::PartsLimit,
+            subject: Some(_),
+        }))
     ));
     source.source = "clickhouse-system-tables-v1".into();
     assert!(DiagnosticOriginalCondition::from_record(&source, &record).is_none());

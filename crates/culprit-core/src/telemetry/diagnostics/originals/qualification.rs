@@ -1,5 +1,6 @@
 //! One original-input scope policy serves the queue and its source-free qualification disclosure.
 use super::*;
+use culprit_clickhouse_knowledge::health::original::{owns_operational_source, qualifies_diagnostic_target};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -113,7 +114,10 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
     }
     let snapshot = source.observation.snapshot().ok_or(Issue::UnsupportedSource)?;
     let engine = source.target.engine();
-    let kind = if super::clickhouse::is_operational_snapshot(source, snapshot.dataset) {
+    let kind = if snapshot.dataset == SnapshotDataset::Operational
+        && matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
+        && owns_operational_source(&engine, &source.source)
+    {
         DiagnosticSourceKind::ClickHouseOperational
     } else if snapshot.dataset == SnapshotDataset::NativeFailures
         && (super::mssql::supports_retained_or_native_failures(engine.clone())
@@ -130,7 +134,12 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
         return Err(Issue::InvalidSource);
     }
     match (&source.target, kind) {
-        (_, DiagnosticSourceKind::ClickHouseOperational) if super::clickhouse::qualifies_diagnostic_target(source) => {}
+        (_, DiagnosticSourceKind::ClickHouseOperational)
+            if qualifies_diagnostic_target(
+                &source.target.clone().into(),
+                &source.partition.clone().into(),
+                &source.source,
+            ) => {}
         (
             CollectionTarget::Shared(owner),
             DiagnosticSourceKind::MemoryFailures

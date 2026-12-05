@@ -3,7 +3,6 @@ use super::*;
 use crate::{ObservedWaitResource, WaitResourceKind};
 
 mod blocking;
-mod clickhouse;
 mod current_request_work;
 mod mssql;
 pub use mssql::ActivityRequestSelector;

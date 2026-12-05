@@ -1,5 +1,22 @@
 use super::*;
 
+#[test]
+fn original_condition_keeps_the_canonical_diagnostic_wire_and_owner() {
+    let subject = "a".repeat(64);
+    let condition = DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
+        incident: ClickHouseIncident::PartsLimit,
+        subject: Some(subject.clone()),
+    });
+    let expected = format!(r#"{{"kind":"click-house","incident":"parts-limit","subject":"{subject}"}}"#);
+    assert_eq!(serde_json::to_string(&condition).unwrap(), expected);
+    assert_eq!(serde_json::from_str::<DiagnosticOriginalCondition>(&expected).unwrap(), condition);
+    let malformed = expected.replace(r#""subject""#, r#""foreign_field""#);
+    assert!(serde_json::from_str::<DiagnosticOriginalCondition>(&malformed).is_err());
+    use culprit_model::engine_owners::{OwnerVisitor, OwnerWalkError};
+    assert_eq!(OwnerVisitor::walk(&condition, &mut |id| *id == crate::engine_ids::CLICKHOUSE), Ok(()));
+    assert_eq!(OwnerVisitor::walk(&condition, &mut |_| false), Err(OwnerWalkError::Refused));
+}
+
 fn failed_insert() -> ClickHouseFailure {
     let snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/clickhouse-demo.json")).unwrap();
@@ -277,7 +294,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             )),
         ));
         assert!(
-            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::ClickHouse {incident,subject:Some(_)} ) if incident.is_shared_node())
+            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {incident,subject:Some(_)})) if incident.is_shared_node())
         );
     }
     assert_eq!(DiagnosticScope::from_source(&source).unwrap().measurement_scope, crate::MeasurementScope::Node);

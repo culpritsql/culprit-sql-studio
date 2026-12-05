@@ -1,5 +1,6 @@
 //! A bounded historical lookup derives its identity from one authenticated terminal record.
 use super::*;
+use culprit_clickhouse_knowledge::health::original::recorded_execution_target;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -23,7 +24,7 @@ pub struct RecordedExecutionFocus {
 impl DiagnosticOriginalCondition {
     pub fn recorded_execution_selector(&self) -> Option<RecipeSelector> {
         match self {
-            Self::ClickHouse { incident, subject: Some(_) } if incident.has_execution_lookup() => {
+            Self::ClickHouse(condition) if condition.allows_recorded_execution() => {
                 Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
             }
             _ => None,
@@ -45,7 +46,12 @@ impl DiagnosticScope {
         if !self.is_valid() || self.partition != SourcePartition::Target {
             return None;
         }
-        super::clickhouse::recorded_execution_selector_for_scope(self)
+        let database = self.target.database()?;
+        (matches!(
+            self.population,
+            DiagnosticPopulation::Source { source: DiagnosticSourceKind::ClickHouseOperational, .. }
+        ) && recorded_execution_target(database, &self.source))
+        .then_some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
     }
 }
 
@@ -55,14 +61,20 @@ impl RecordedExecutionFocus {
         row: &ExportedRecord,
         parent: &DiagnosticEvidenceRef,
     ) -> Option<Self> {
-        let condition = DiagnosticOriginalCondition::from_record(source, &row.record)?;
-        condition.recorded_execution_selector()?;
+        let DiagnosticOriginalCondition::ClickHouse(condition) =
+            DiagnosticOriginalCondition::from_record(source, &row.record)?
+        else {
+            return None;
+        };
+        if !condition.allows_recorded_execution() {
+            return None;
+        }
         let actual =
             DiagnosticEvidenceRef::from_export(source, &parent.manifest_sha256, row, parent.row_ordinal).ok()?;
         if actual != *parent {
             return None;
         }
-        let execution = row.record.clickhouse_observation()?.execution_lookup(source.target.database()?)?;
+        let execution = condition.execution_lookup(row.record.clickhouse_observation()?, source.target.database()?)?;
         let focus = Self {
             parent: parent.clone(),
             scope: DiagnosticScope::from_source(source).ok()?,

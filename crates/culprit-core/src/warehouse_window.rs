@@ -272,18 +272,7 @@ impl WindowSchemaCatalog {
     }
 }
 
-/// Each selected original stands on its own acquisition clock. Its family totals can overlap another original.
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct WindowClickHouseCapture {
-    pub original: DiagnosticCaptureRef,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub read_complete: bool,
-    pub sources: Vec<crate::telemetry::StateSourceCoverage>,
-    pub observations: Vec<crate::telemetry::ClickHouseObservation>,
-}
+pub use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
 
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[ts(export)]

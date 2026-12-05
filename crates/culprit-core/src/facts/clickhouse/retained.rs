@@ -69,7 +69,7 @@ impl OperationalProjection for Projection {
         let record = &original.records().get(position).ok_or_else(invalid)?.row().record;
         if !matches!(
             DiagnosticOriginalCondition::from_record(source, record),
-            Some(DiagnosticOriginalCondition::ClickHouse { .. })
+            Some(DiagnosticOriginalCondition::ClickHouse(_))
         ) {
             return Err(invalid());
         }
