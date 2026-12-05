@@ -2,26 +2,22 @@
 pub(crate) mod state;
 use culprit_core::{Result, telemetry::*};
 use rusqlite::{Connection, Params, types::ValueRef};
-use std::sync::atomic::Ordering;
+use std::{borrow::Borrow, sync::atomic::Ordering};
 
 use culprit_sqlite_knowledge::session::{NativeRow, Session};
 pub(crate) fn invalid() -> culprit_core::Error {
     CollectionStop::InvalidPage.error()
 }
 
-pub(crate) struct CatalogReader<'a> {
-    conn: &'a Connection,
+pub(crate) struct CatalogReader<'a, C = &'a Connection> {
+    conn: C,
     budget: &'a CollectionBudget,
     bytes: usize,
     rows: usize,
     accounting: crate::read::FileAccounting,
 }
-impl<'a> CatalogReader<'a> {
-    pub(crate) fn new(
-        conn: &'a Connection,
-        budget: &'a CollectionBudget,
-        accounting: crate::read::FileAccounting,
-    ) -> Self {
+impl<'a, C: Borrow<Connection>> CatalogReader<'a, C> {
+    pub(crate) fn new(conn: C, budget: &'a CollectionBudget, accounting: crate::read::FileAccounting) -> Self {
         Self { conn, budget, bytes: 0, rows: 0, accounting }
     }
     #[cfg(test)]
@@ -31,7 +27,7 @@ impl<'a> CatalogReader<'a> {
     pub(crate) fn query(&mut self, sql: &str, params: impl Params) -> Result<Vec<NativeRow>> {
         let progress = ReadProgress::default();
         self.accounting.clone().statement(sql, &progress, || {
-            let mut statement = self.conn.prepare(sql).map_err(|error| crate::map_error(&error))?;
+            let mut statement = self.conn.borrow().prepare(sql).map_err(|error| crate::map_error(&error))?;
             let width = statement.column_count();
             let mut cursor = statement.query(params).map_err(|error| crate::map_error(&error))?;
             let mut rows = vec![];
@@ -70,7 +66,13 @@ impl<'a> CatalogReader<'a> {
         })
     }
 }
-impl Session for CatalogReader<'_> {
+impl CatalogReader<'_, &mut Connection> {
+    pub(crate) fn monitor_progress(&mut self, stop: impl FnMut() -> bool + Send + 'static) -> rusqlite::Result<()> {
+        self.conn.progress_handler(100, Some(stop))
+    }
+}
+
+impl<C: Borrow<Connection>> Session for CatalogReader<'_, C> {
     fn query(&mut self, sql: &str, parameters: &[&str]) -> Result<Vec<NativeRow>> {
         self.query(sql, rusqlite::params_from_iter(parameters.iter().copied()))
     }
