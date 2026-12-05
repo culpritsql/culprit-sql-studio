@@ -457,9 +457,7 @@ fn a_measured_zero_minute_is_present_without_proving_pressure() {
     assert_eq!(pressure.len(), 1);
     assert_eq!(pressure[0].incident(), Some(ClickHouseIncident::SustainedCpu));
     // The node verdict may be shown on a shared-node panel, but never grades this database.
-    assert!(
-        health::check::select_cases(None::<&culprit_model::workload::Workload>, pressure.iter().collect()).is_empty()
-    );
+    assert!(health::check::select_cases(None::<&culprit_model::workload::Workload>, &[&pressure[0]]).is_empty());
     assert!(ClickHouseNodePressure::latest(&minutes(Some(0.95))[1..], last, 500).is_empty());
     assert!(ClickHouseNodePressure::latest(&minutes(Some(0.95)), last, 60).is_empty());
 }
