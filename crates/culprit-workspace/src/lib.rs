@@ -99,6 +99,7 @@ mod ssh;
 pub mod store;
 pub mod trends;
 mod types;
+pub mod waits_presentation;
 
 use std::sync::Arc;
 

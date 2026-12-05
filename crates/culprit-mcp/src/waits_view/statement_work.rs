@@ -6,13 +6,15 @@ use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 
 pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
-    let Some(native) = report.snapshot.statement_work() else { return Ok(()) };
-    let Some(explained) =
-        report.statement_work.as_deref().filter(|view| view.source == native.source && view.context == native.context)
-    else {
-        response["statement_work_unavailable"] = json!(culprit_core::t!("view.statement_work.invalid"));
-        return Ok(());
+    let read = match culprit_workspace::waits_presentation::statement_work(report) {
+        Ok(Some(read)) => read,
+        Ok(None) => return Ok(()),
+        Err(reason) => {
+            response["statement_work_unavailable"] = json!(reason);
+            return Ok(());
+        }
     };
+    let (explained, native) = (read.view, read.original);
     response["statement_work"] = json!({
         "title": explained.title, "summary": explained.summary,
         "source_reference": reference(("statement-counter-source-v1", &explained.source))?,

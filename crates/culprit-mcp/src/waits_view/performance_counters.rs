@@ -4,15 +4,10 @@ use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    if !report.performance_counters.is_empty() {
-        response["performance_counters"] = Value::Array(report.performance_counters.iter().map(value).collect());
-    } else if report
-        .snapshot
-        .sources
-        .iter()
-        .any(|source| source.source == culprit_core::source_id::PERFORMANCE_COUNTERS)
-    {
-        response["performance_counters_unavailable"] = json!(culprit_core::t!("view.performance_counters.invalid"));
+    match culprit_workspace::waits_presentation::performance_counters(report) {
+        Ok(Some(views)) => response["performance_counters"] = Value::Array(views.iter().map(value).collect()),
+        Ok(None) => {}
+        Err(reason) => response["performance_counters_unavailable"] = json!(reason),
     }
 }
 

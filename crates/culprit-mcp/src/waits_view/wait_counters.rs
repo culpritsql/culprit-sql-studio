@@ -3,12 +3,10 @@ use culprit_core::{Report, WaitCounterReport};
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    if let Some(waits) = &report.wait_counters {
-        response["wait_counters"] = value(waits);
-    } else if report.snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.wait_counters.is_some())
-        || report.snapshot.source_problem(&[culprit_core::source_id::WAITS]).is_some()
-    {
-        response["wait_counters_unavailable"] = json!(culprit_core::t!("view.wait_counters.invalid"));
+    match culprit_workspace::waits_presentation::wait_counters(report) {
+        Ok(Some(view)) => response["wait_counters"] = value(view),
+        Ok(None) => {}
+        Err(reason) => response["wait_counters_unavailable"] = json!(reason),
     }
 }
 pub(crate) fn value(report: &WaitCounterReport) -> Value {
