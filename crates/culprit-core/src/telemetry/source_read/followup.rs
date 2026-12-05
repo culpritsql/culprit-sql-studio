@@ -10,7 +10,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         match question {
-            SourceReadQuestion::Mssql(question) => question.nominate_followup(episode, source, reference, row),
+            SourceReadQuestion::Mssql(question) => episode.nominate_mssql_followup(question, source, reference, row),
             SourceReadQuestion::Mysql(question) => question.nominate_followup(episode, source, reference, row),
             SourceReadQuestion::Postgres(question) => question.nominate_followup(episode, source, reference, row),
             SourceReadQuestion::ReadableSecondaryRecovery => {

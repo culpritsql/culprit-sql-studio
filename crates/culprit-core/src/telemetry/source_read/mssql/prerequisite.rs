@@ -65,9 +65,12 @@ impl MssqlPrerequisite {
     }
 }
 
-impl MssqlQuestion {
-    pub(in crate::telemetry::source_read) fn nomination(self, episode: &DiagnosticEpisode) -> Option<SourceReadFocus> {
-        let (question, prerequisite) = match (&episode.signal, &episode.report) {
+impl DiagnosticEpisode {
+    pub(in crate::telemetry::source_read) fn nominate_mssql_question(
+        &self,
+        selected: MssqlQuestion,
+    ) -> Option<SourceReadFocus> {
+        let (question, prerequisite) = match (&self.signal, &self.report) {
             (
                 DiagnosticSignal::CompilationAdmission { .. },
                 Some(DiagnosticReport::CompilationAdmission { report }),
@@ -116,17 +119,17 @@ impl MssqlQuestion {
             ),
             _ => return None,
         };
-        if question != SourceReadQuestion::Mssql(self) {
+        if question != SourceReadQuestion::Mssql(selected) {
             return None;
         }
         Some(SourceReadFocus {
             question,
             prerequisite,
-            target: episode.scope.target.clone(),
-            basis: Box::new(if self == Self::TemporarySpaceContributors {
-                episode.latest.clone()
+            target: self.scope.target.clone(),
+            basis: Box::new(if selected == MssqlQuestion::TemporarySpaceContributors {
+                self.latest.clone()
             } else {
-                episode.first.clone()
+                self.first.clone()
             }),
         })
     }
@@ -396,24 +399,24 @@ impl MssqlPrerequisite {
     }
 }
 
-impl MssqlQuestion {
-    pub(in crate::telemetry::source_read) fn nominate_followup(
-        self,
-        episode: &DiagnosticEpisode,
+impl DiagnosticEpisode {
+    pub(in crate::telemetry::source_read) fn nominate_mssql_followup(
+        &self,
+        question: MssqlQuestion,
         source: &CollectionDescription,
         reference: &DiagnosticEvidenceRef,
         row: &ExportedRecord,
     ) -> Result<Option<SourceReadFocus>> {
-        match self {
-            Self::OutputGrantRetention => SourceReadFocus::from_output_activity(episode, source, reference, row),
-            Self::RelationalInputContext => SourceReadFocus::from_current_work(episode, source, reference, row),
-            Self::CurrentExecutionProfile => {
-                SourceReadFocus::from_current_execution_work(episode, source, reference, row)
+        match question {
+            MssqlQuestion::OutputGrantRetention => SourceReadFocus::from_output_activity(self, source, reference, row),
+            MssqlQuestion::RelationalInputContext => SourceReadFocus::from_current_work(self, source, reference, row),
+            MssqlQuestion::CurrentExecutionProfile => {
+                SourceReadFocus::from_current_execution_work(self, source, reference, row)
             }
-            Self::CompilationHistory
-            | Self::HyperscaleLogComponents
-            | Self::TemporarySpaceContributors
-            | Self::WorkerStarvation => Ok(None),
+            MssqlQuestion::CompilationHistory
+            | MssqlQuestion::HyperscaleLogComponents
+            | MssqlQuestion::TemporarySpaceContributors
+            | MssqlQuestion::WorkerStarvation => Ok(None),
         }
     }
 }

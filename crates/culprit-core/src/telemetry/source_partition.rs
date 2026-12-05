@@ -93,7 +93,7 @@ impl CollectionDescription {
             return false;
         }
         let dataset_verdict = match self.observation.collection() {
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(dataset)) => dataset.partition_verdict(self),
+            TelemetryCollection::Snapshot(dataset @ SnapshotDataset::Mssql(_)) => dataset.partition_verdict(self),
             TelemetryCollection::Snapshot(SnapshotDataset::Mysql(dataset)) => dataset.partition_verdict(),
             _ => None,
         };

@@ -280,14 +280,6 @@ impl MssqlWorkerStarvationPoint {
     }
 }
 
-pub fn shared_worker_context(context: &NativeReadContext) -> bool {
-    context.has_qualified_local_owner()
-        && context.database_writable.is_none()
-        && matches!((&context.target, &context.partition),
-            (CollectionTarget::Shared(owner),SourcePartition::InstanceLocal {member:Some(member),epoch:Some(_)} )
-                if owner==member && owner.engine==crate::engine_ids::MSSQL
-                    && matches!(owner.kind,SharedResourceKind::Instance|SharedResourceKind::Node))
-}
 fn counter(value: &str) -> bool {
     value.parse::<u64>().is_ok_and(|number| number.to_string() == value)
 }

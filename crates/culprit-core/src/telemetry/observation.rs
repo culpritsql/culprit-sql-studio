@@ -218,7 +218,7 @@ impl CollectionSelection {
                             source: std::borrow::Cow::Owned(source.clone()),
                         })
                     }
-                    (SnapshotDataset::Mssql(dataset), None, Some(focus), None, partition) => {
+                    (dataset @ SnapshotDataset::Mssql(_), None, Some(focus), None, partition) => {
                         dataset.focused_recipe(focus, partition.as_ref()).map(RecipeSelector::Focused)
                     }
                     (

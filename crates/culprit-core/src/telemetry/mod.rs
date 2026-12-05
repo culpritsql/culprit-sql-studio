@@ -343,7 +343,7 @@ impl CollectionRequest {
                             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
-                    (SnapshotDataset::Mssql(dataset), None, Some(focus), None, partition) => {
+                    (dataset @ SnapshotDataset::Mssql(_), None, Some(focus), None, partition) => {
                         dataset.validate_focused_request(self, focus, partition.as_ref())?;
                     }
                     (dataset, None, None, Some(target), None) => {

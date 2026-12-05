@@ -18,7 +18,7 @@ pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>)
         && (original.source().observation.events().is_some()
             || original.source().observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
                 SnapshotDataset::Operational | SnapshotDataset::Cleanup => true,
-                SnapshotDataset::Mssql(dataset) => dataset.retained_projector().is_some(),
+                dataset @ SnapshotDataset::Mssql(_) => dataset.retained_projector().is_some(),
                 _ => false,
             }))
 }
@@ -122,7 +122,7 @@ pub(crate) fn analyze_operational_original_registered(
         match header.dataset {
             SnapshotDataset::Operational => populate_operational(original, &mut snapshot)?,
             SnapshotDataset::Cleanup => populate_cleanup(original, &mut snapshot)?,
-            SnapshotDataset::Mssql(dataset) => {
+            dataset @ SnapshotDataset::Mssql(_) => {
                 dataset.retained_projector().ok_or_else(|| locate_error!(invalid()))?(original, &mut snapshot, engine)?
             }
             _ => return Err(locate_error!(invalid())),

@@ -56,7 +56,7 @@ impl SnapshotDataset {
         match self {
             Self::Operational | Self::Cleanup | Self::Replication | Self::MaintenanceProgress => Some(Commit),
             Self::StatementCounters | Self::StatementDefinitions => Some(Statement),
-            Self::Mssql(dataset) => dataset.retained_point_family(),
+            Self::Mssql(dataset) => dataset.is_commit_point().then_some(Commit),
             Self::Mysql(dataset) => dataset.retained_point_family(),
             Self::Postgres(dataset) => Some(dataset.retained_point_family()),
             _ => None,

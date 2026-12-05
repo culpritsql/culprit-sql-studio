@@ -1,0 +1,202 @@
+//! SQL Server source-question declaration and shared worker authority.
+use crate::dataset::MssqlDataset;
+use culprit_model::{
+    EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error, t,
+};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+pub const WORKER_QUEUE_SOURCE: &str = "worker queue";
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MssqlQuestion {
+    CompilationHistory,
+    HyperscaleLogComponents,
+    TemporarySpaceContributors,
+    WorkerStarvation,
+    RelationalInputContext,
+    CurrentExecutionProfile,
+    OutputGrantRetention,
+}
+
+pub enum Authority {
+    Logical,
+    Local,
+    LocalOrShared,
+}
+
+pub enum QuestionDataset {
+    Native(MssqlDataset),
+    RetainedPlans,
+}
+
+pub struct QuestionDefinition {
+    pub order: usize,
+    pub authority: Authority,
+    pub dataset: QuestionDataset,
+    pub source: Option<&'static str>,
+    pub needs_live_episode: bool,
+    pub prompt: Option<fn() -> String>,
+}
+
+impl MssqlQuestion {
+    pub const ALL: &'static [Self] = &[
+        Self::CompilationHistory,
+        Self::HyperscaleLogComponents,
+        Self::TemporarySpaceContributors,
+        Self::WorkerStarvation,
+        Self::RelationalInputContext,
+        Self::CurrentExecutionProfile,
+        Self::OutputGrantRetention,
+    ];
+
+    pub const fn definition(self) -> QuestionDefinition {
+        use self::Authority::{Local, LocalOrShared, Logical};
+        use self::QuestionDataset::{Native, RetainedPlans};
+
+        let (order, authority, dataset, source, needs_live_episode, prompt): (_, _, _, _, _, Option<fn() -> String>) =
+            match self {
+                Self::CompilationHistory => (0, Logical, Native(MssqlDataset::QueryCompilation), None, false, None),
+                Self::HyperscaleLogComponents => {
+                    (1, Logical, Native(MssqlDataset::HyperscaleLogComponents), None, false, None)
+                }
+                Self::TemporarySpaceContributors => (
+                    2,
+                    Local,
+                    Native(MssqlDataset::TaskSpace),
+                    None,
+                    true,
+                    Some(|| t!("view.tempdb_question.question")),
+                ),
+                Self::WorkerStarvation => (
+                    5,
+                    LocalOrShared,
+                    Native(MssqlDataset::WorkerStarvation),
+                    Some(WORKER_QUEUE_SOURCE),
+                    true,
+                    Some(|| t!("view.worker_starvation.question")),
+                ),
+                Self::RelationalInputContext => {
+                    (6, Local, RetainedPlans, None, false, Some(|| t!("view.relational_input_question.question")))
+                }
+                Self::CurrentExecutionProfile => (
+                    7,
+                    Local,
+                    Native(MssqlDataset::CurrentExecutionProfile),
+                    None,
+                    true,
+                    Some(|| t!("view.execution_profile.question")),
+                ),
+                Self::OutputGrantRetention => (8, Local, Native(MssqlDataset::CurrentRequestMemory), None, true, None),
+            };
+        QuestionDefinition { order, authority, dataset, source, needs_live_episode, prompt }
+    }
+
+    pub fn requires_native_row(self) -> bool {
+        match self {
+            Self::CurrentExecutionProfile | Self::OutputGrantRetention | Self::WorkerStarvation => true,
+            Self::CompilationHistory
+            | Self::HyperscaleLogComponents
+            | Self::TemporarySpaceContributors
+            | Self::RelationalInputContext => false,
+        }
+    }
+
+    pub fn history_reuse(self) -> Option<(String, [String; 2])> {
+        (self == Self::CurrentExecutionProfile).then(crate::incident_history::reused_execution_profile)
+    }
+}
+
+/// Shared worker resources have no database updateability role. Their exact native member/process must
+/// match the original shared observation; neither a database name nor a local route establishes this owner.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID, validate = Self::validate_admission)]
+pub struct SharedResourceReadScope {
+    pub target: SharedResourceIdentity,
+    pub partition: SourcePartition,
+}
+impl SharedResourceReadScope {
+    pub fn from_context(context: &NativeReadContext) -> Result<Self> {
+        if !shared_worker_context(context) {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let CollectionTarget::Shared(target) = &context.target else {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        };
+        Ok(Self { target: target.clone(), partition: context.partition.clone() })
+    }
+    fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+        visitor.check_integrity(self.is_valid())
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.target.is_valid()
+            && self.target.engine == crate::ID
+            && matches!(self.target.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+            && self.partition.is_valid_for(&CollectionTarget::Shared(self.target.clone()))
+            && matches!(&self.partition,
+                SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } if member == &self.target)
+    }
+    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
+        self.is_valid() && Self::from_context(context).is_ok_and(|actual| actual == *self)
+    }
+}
+
+fn shared_worker_context(context: &NativeReadContext) -> bool {
+    context.has_qualified_local_owner()
+        && context.database_writable.is_none()
+        && matches!((&context.target, &context.partition),
+            (CollectionTarget::Shared(owner),SourcePartition::InstanceLocal {member:Some(member),epoch:Some(_)} )
+                if owner==member && owner.engine==crate::ID
+                    && matches!(owner.kind,SharedResourceKind::Instance|SharedResourceKind::Node))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authority::fixture;
+
+    #[test]
+    fn only_the_original_shared_worker_member_and_epoch_match() {
+        let (mut original, _) = fixture::local();
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &original.partition else {
+            panic!("native member");
+        };
+        original.target = CollectionTarget::Shared(member.clone());
+        original.database_writable = None;
+        let scope = SharedResourceReadScope::from_context(&original).unwrap();
+        assert!(scope.matches_context(&original));
+
+        let mut restarted = original.clone();
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut restarted.partition else {
+            panic!("native process");
+        };
+        *epoch = Some("new-process".into());
+        assert!(SharedResourceReadScope::from_context(&restarted).is_ok());
+        assert!(!scope.matches_context(&restarted));
+
+        original.database_writable = Some(true);
+        assert!(SharedResourceReadScope::from_context(&original).is_err());
+    }
+
+    #[test]
+    fn worker_question_and_log_component_question_keep_distinct_native_populations() {
+        let worker = MssqlQuestion::WorkerStarvation.definition();
+        assert!(matches!(worker.authority, Authority::LocalOrShared));
+        assert!(matches!(worker.dataset, QuestionDataset::Native(MssqlDataset::WorkerStarvation)));
+        assert_eq!(worker.source, Some(WORKER_QUEUE_SOURCE));
+        assert!(worker.needs_live_episode);
+        assert!(MssqlQuestion::WorkerStarvation.requires_native_row());
+
+        let components = MssqlQuestion::HyperscaleLogComponents.definition();
+        assert!(matches!(components.authority, Authority::Logical));
+        assert!(matches!(components.dataset, QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents)));
+        assert!(!components.needs_live_episode);
+        assert!(!MssqlQuestion::HyperscaleLogComponents.requires_native_row());
+    }
+}

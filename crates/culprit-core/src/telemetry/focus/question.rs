@@ -103,7 +103,7 @@ impl DiagnosticFocus {
                 target: None,
                 focus: Some(focus),
                 partition,
-            } => dataset.diagnostic_focus(focus, partition.is_some()),
+            } => MssqlDiagnosticFocus::from_dataset(*dataset, focus, partition.is_some()),
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 source: None,

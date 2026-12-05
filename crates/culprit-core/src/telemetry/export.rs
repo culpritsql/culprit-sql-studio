@@ -404,7 +404,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
         }
         (
             SourceObservation::Snapshot {
-                snapshot: StateSnapshotDescription { dataset: SnapshotDataset::Mssql(dataset), .. },
+                snapshot: StateSnapshotDescription { dataset: dataset @ SnapshotDataset::Mssql(_), .. },
                 header: None,
                 scope: None,
             },

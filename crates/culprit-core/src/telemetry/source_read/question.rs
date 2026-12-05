@@ -68,7 +68,25 @@ impl SourceReadQuestion {
                 needs_live_episode: true,
                 prompt: Some(|| crate::t!("view.secondary_recovery.question")),
             },
-            Self::Mssql(question) => question.definition(),
+            Self::Mssql(question) => {
+                use culprit_mssql::source_read::{Authority, QuestionDataset};
+                let declared = question.definition();
+                QuestionDefinition {
+                    order: declared.order,
+                    authority: match declared.authority {
+                        Authority::Logical => ReadAuthority::Logical,
+                        Authority::Local => ReadAuthority::Local,
+                        Authority::LocalOrShared => ReadAuthority::LocalOrShared,
+                    },
+                    dataset: Some(match declared.dataset {
+                        QuestionDataset::Native(dataset) => SnapshotDataset::Mssql(dataset),
+                        QuestionDataset::RetainedPlans => SnapshotDataset::RetainedPlans,
+                    }),
+                    source: declared.source,
+                    needs_live_episode: declared.needs_live_episode,
+                    prompt: declared.prompt,
+                }
+            }
             Self::Postgres(question) => question.definition(),
             Self::Mysql(question) => question.definition(),
         }

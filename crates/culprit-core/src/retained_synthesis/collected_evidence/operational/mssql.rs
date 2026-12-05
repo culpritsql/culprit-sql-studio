@@ -147,12 +147,12 @@ fn populate_wait_counters(
     Ok(())
 }
 
-impl MssqlDataset {
+impl SnapshotDataset {
     pub(super) fn retained_projector(self) -> Option<Projection> {
         match self {
-            MssqlDataset::PlanCacheSummary => Some(populate_plan_cache),
-            MssqlDataset::WaitCounters => Some(populate_wait_counters),
-            MssqlDataset::BackupHistory => Some(populate_backup_history),
+            Self::Mssql(MssqlDataset::PlanCacheSummary) => Some(populate_plan_cache),
+            Self::Mssql(MssqlDataset::WaitCounters) => Some(populate_wait_counters),
+            Self::Mssql(MssqlDataset::BackupHistory) => Some(populate_backup_history),
             _ => None,
         }
     }
