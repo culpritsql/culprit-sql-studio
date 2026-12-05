@@ -97,7 +97,7 @@ fn printed_detail_cap_never_changes_original_observed_or_backend_presentation_co
     assert_eq!(report.native_rows, Some(300));
     assert_eq!(report.observed_rows, 300);
     assert_eq!(report.presented_rows, 256);
-    let printed = super::super::super::BRIEF_FINDING_LIMIT;
+    let printed = culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT;
     let text = memory_clerks(&report);
     assert!(text.contains(&format!("visible-clerk-{}", printed - 1)));
     assert!(!text.contains(&format!("visible-clerk-{printed}")));

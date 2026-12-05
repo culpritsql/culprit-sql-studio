@@ -2,11 +2,11 @@
 use super::*;
 use culprit_core::MaintenanceBlockingReport;
 
-const MAX_COMPOSITION_LIMITATIONS: usize = super::super::BRIEF_FINDING_LIMIT;
+const MAX_COMPOSITION_LIMITATIONS: usize = culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT;
 
 pub(crate) fn maintenance_blocking(report: &MaintenanceBlockingReport) -> String {
     let mut text = format!("{}\n{}", report.title, report.summary);
-    super::super::append_brief_details(
+    culprit_workspace::presentation::text::append_brief_details(
         &mut text,
         report.limitations.iter().take(MAX_COMPOSITION_LIMITATIONS).map(String::as_str),
         OBSERVATION_DETAIL_CHARS,
@@ -29,13 +29,13 @@ pub(crate) fn maintenance_blocking(report: &MaintenanceBlockingReport) -> String
         text.push('\n');
         text.push_str(&t!("evidence.cli.maintenance_blocking.progress_receipt", record = &reference.record_id));
     }
-    super::super::append_brief_details(
+    culprit_workspace::presentation::text::append_brief_details(
         &mut text,
         report
             .maintenance
             .entries
             .iter()
-            .take(super::super::BRIEF_FINDING_LIMIT)
+            .take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
             .flat_map(|entry| [entry.explanation.as_str(), entry.investigation.as_str(), entry.verify.as_str()]),
         OBSERVATION_DETAIL_CHARS,
     );

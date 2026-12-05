@@ -12,7 +12,7 @@ pub(crate) fn counter_ratios(report: &CounterRatioReport) -> String {
             limitations: &report.limitations,
         },
         |text| {
-            for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+            for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
                 text.push_str("\n\n");
                 text.push_str(&entry.title);
                 text.push('\n');
@@ -42,7 +42,7 @@ pub(crate) fn counter_ratios(report: &CounterRatioReport) -> String {
                     text.push_str(&t!("view.counter_ratios.cli.clock", at = at));
                 }
             }
-            if report.entries.len() > super::super::BRIEF_FINDING_LIMIT {
+            if report.entries.len() > culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT {
                 text.push('\n');
                 text.push_str(&t!("view.counter_ratios.limit.presentation"));
             }

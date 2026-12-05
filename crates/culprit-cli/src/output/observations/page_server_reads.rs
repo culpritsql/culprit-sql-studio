@@ -52,7 +52,9 @@ pub(crate) fn page_server_reads(report: &PageServerReadReport) -> String {
             .selected_rows
             .map(|count| format::digits(count.to_string()))
             .unwrap_or_else(|| t!("view.page_server_reads.unknown")),
-        printed = format::digits(report.entries.len().min(super::super::BRIEF_FINDING_LIMIT).to_string())
+        printed = format::digits(
+            report.entries.len().min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).to_string()
+        )
     ));
     text.push('\n');
     if let Some(read) = &report.definition_read {

@@ -219,11 +219,11 @@ fn candidate_counts_and_finite_qualifications_bound_text_without_shortening_the_
     let text = page_wait_writers(&report);
     assert_eq!(
         text.matches(&statement::sql(report.entries[0].sql.as_ref())).count(),
-        super::super::super::BRIEF_FINDING_LIMIT
+        culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT
     );
     assert!(text.contains(&t!(
         "evidence.cli.page_writers.counts",
-        shown = format::digits(super::super::super::BRIEF_FINDING_LIMIT.to_string()),
+        shown = format::digits(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT.to_string()),
         total = "100"
     )));
     assert_eq!(

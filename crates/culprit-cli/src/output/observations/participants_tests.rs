@@ -93,17 +93,17 @@ fn group_report() -> MemoryParticipantsReport {
 
 fn assert_canonical_fields(report: &MemoryParticipantsReport) {
     let text = participants(report);
-    for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+    for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
         for field in [&entry.title, &entry.explanation, &entry.investigation, &entry.verify] {
             assert!(
-                text.contains(&super::super::brief_detail(field, OBSERVATION_DETAIL_CHARS)),
+                text.contains(&culprit_workspace::presentation::text::brief_detail(field, OBSERVATION_DETAIL_CHARS)),
                 "missing canonical field: {field}"
             );
         }
     }
     for limitation in &report.limitations {
         assert!(
-            text.contains(&super::super::brief_detail(limitation, OBSERVATION_DETAIL_CHARS)),
+            text.contains(&culprit_workspace::presentation::text::brief_detail(limitation, OBSERVATION_DETAIL_CHARS)),
             "missing qualification: {limitation}"
         );
     }
@@ -195,7 +195,7 @@ fn assert_source_state(report: &MemoryParticipantsReport) {
 fn each_unicode_field_and_entry_is_bounded_without_hiding_later_verification() {
     let mut report = group_report();
     let original = report.entries[0].clone();
-    report.entries = (0..super::super::BRIEF_FINDING_LIMIT + 1)
+    report.entries = (0..culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT + 1)
         .map(|index| {
             let mut entry = original.clone();
             entry.title = format!("native-participant-{index}-{}", "界".repeat(OBSERVATION_DETAIL_CHARS + 1));
@@ -207,14 +207,21 @@ fn each_unicode_field_and_entry_is_bounded_without_hiding_later_verification() {
         .collect();
     let unchanged = serde_json::to_value(&report).unwrap();
     let text = participants(&report);
-    for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
-        assert!(text.contains(&super::super::brief_detail(&entry.title, OBSERVATION_DETAIL_CHARS)));
+    for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
+        assert!(
+            text.contains(&culprit_workspace::presentation::text::brief_detail(&entry.title, OBSERVATION_DETAIL_CHARS))
+        );
         assert!(text.contains(&format!("{}…", "é".repeat(OBSERVATION_DETAIL_CHARS))));
         assert!(text.contains(&entry.investigation) && text.contains(&entry.verify));
         assert!(!text.contains(&entry.title) && !text.contains(&entry.explanation));
     }
-    assert!(!text.contains(&format!("native-participant-{}-", super::super::BRIEF_FINDING_LIMIT)));
-    assert_eq!(text.matches("\n• native-participant-").count(), super::super::BRIEF_FINDING_LIMIT);
+    assert!(
+        !text.contains(&format!("native-participant-{}-", culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT))
+    );
+    assert_eq!(
+        text.matches("\n• native-participant-").count(),
+        culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT
+    );
     assert_eq!(serde_json::to_value(&report).unwrap(), unchanged, "rendering cannot rewrite the raw report");
 }
 

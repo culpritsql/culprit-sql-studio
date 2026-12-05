@@ -26,7 +26,9 @@ pub(crate) fn session_census(report: &SessionCensusReport) -> String {
                 native = format::digits(report.native_rows.to_string()),
                 observed = format::digits(report.observed_rows.to_string()),
                 presented = format::digits(report.presented_rows.to_string()),
-                printed = format::digits(report.entries.len().min(super::super::BRIEF_FINDING_LIMIT).to_string())
+                printed = format::digits(
+                    report.entries.len().min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).to_string()
+                )
             ));
             render_client_groups(text, &report.client_groups, None);
             render_client_groups(
@@ -34,7 +36,7 @@ pub(crate) fn session_census(report: &SessionCensusReport) -> String {
                 &report.recent_clients.groups,
                 Some(std::slice::from_ref(&report.recent_clients.source)),
             );
-            for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+            for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
                 text.push_str("\n\n");
                 text.push_str(&entry.title);
                 text.push('\n');
@@ -61,7 +63,9 @@ fn render_client_groups(
     text.push_str(&t!(
         "view.session_census.groups.cli.presented",
         available = format::digits(groups.available_groups.to_string()),
-        printed = format::digits(groups.entries.len().min(super::super::BRIEF_FINDING_LIMIT).to_string())
+        printed = format::digits(
+            groups.entries.len().min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).to_string()
+        )
     ));
     for limitation in &groups.limitations {
         text.push('\n');
@@ -70,7 +74,7 @@ fn render_client_groups(
     render_group_entries(text, groups);
 }
 fn render_group_entries(text: &mut String, groups: &culprit_core::SessionCensusClientGroups) {
-    for group in groups.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+    for group in groups.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
         text.push('\n');
         for limitation in &group.limitations {
             text.push_str(limitation);

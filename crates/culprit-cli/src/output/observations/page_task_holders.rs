@@ -17,7 +17,7 @@ pub(crate) fn page_task_holders(report: &PageTaskHolderReport) -> String {
         },
         |text| {
             line(text, &t!("evidence.cli.page_holders.original_page", record = &report.original_page.record_id));
-            for entry in report.entries.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+            for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
                 point(text, entry);
             }
             match &report.final_target {

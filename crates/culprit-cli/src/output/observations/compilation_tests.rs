@@ -103,7 +103,7 @@ fn compiler_text_and_json_keep_measured_footprints_qualified_statement_and_exact
 fn a_long_native_field_does_not_hide_later_facts_or_expand_the_observation_limit() {
     let mut report = report_for("matched", false);
     let original = report.entries[0].clone();
-    report.entries = (0..super::super::BRIEF_FINDING_LIMIT + 1)
+    report.entries = (0..culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT + 1)
         .map(|index| {
             let mut entry = original.clone();
             entry.title = format!("bounded-native-observation-{index}");

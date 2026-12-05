@@ -343,12 +343,15 @@ async fn invalid_recovery_limits_fail_before_the_missing_configuration_is_opened
 #[test]
 fn human_summaries_bound_the_number_and_length_of_finding_titles() {
     let mut text = read_summary("range", 2, 1);
-    crate::output::append_brief_titles(&mut text, ["title"; 8].into_iter());
-    assert_eq!(text.matches('•').count(), crate::output::BRIEF_FINDING_LIMIT);
+    culprit_workspace::presentation::text::append_brief_titles(&mut text, ["title"; 8].into_iter());
+    assert_eq!(text.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     let mut text = String::new();
     let long = "x".repeat(1000);
-    crate::output::append_brief_titles(&mut text, [long.as_str()].into_iter());
-    assert_eq!(text.chars().filter(|character| *character == 'x').count(), crate::output::BRIEF_TITLE_CHARS);
+    culprit_workspace::presentation::text::append_brief_titles(&mut text, [long.as_str()].into_iter());
+    assert_eq!(
+        text.chars().filter(|character| *character == 'x').count(),
+        culprit_workspace::presentation::text::BRIEF_TITLE_CHARS
+    );
 }
 
 #[test]
@@ -467,10 +470,11 @@ fn tuning_text_uses_existing_source_qualification_and_bounded_titles_without_pay
         entries: vec![entry; 20],
     };
     let output = observations::tuning(&report);
-    assert_eq!(output.matches('•').count(), crate::output::BRIEF_FINDING_LIMIT);
+    assert_eq!(output.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     assert_eq!(
         output.chars().filter(|character| *character == 'x').count(),
-        crate::output::BRIEF_FINDING_LIMIT * crate::output::BRIEF_TITLE_CHARS
+        culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT
+            * culprit_workspace::presentation::text::BRIEF_TITLE_CHARS
     );
     assert!(output.contains("native-source") && output.contains("Unknown scope remains unknown"));
     assert!(!output.contains("native-context-only"));
@@ -522,8 +526,11 @@ fn cached_grant_text_preserves_independent_qualification_and_bounds_entry_explan
         entries: vec![entry; 20],
     };
     let output = observations::statement_grants(&report);
-    assert_eq!(output.matches('•').count(), crate::output::BRIEF_FINDING_LIMIT);
-    assert!(output.chars().filter(|character| *character == 'X').count() < 1500 * crate::output::BRIEF_FINDING_LIMIT);
+    assert_eq!(output.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
+    assert!(
+        output.chars().filter(|character| *character == 'X').count()
+            < 1500 * culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT
+    );
     assert!(!output.contains(&"Y".repeat(2000)));
     assert!(
         output.contains("native-grants")

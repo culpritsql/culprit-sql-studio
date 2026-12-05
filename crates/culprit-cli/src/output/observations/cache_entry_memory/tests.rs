@@ -246,7 +246,7 @@ fn comparisons_require_two_unique_displayed_entry_keys_in_the_shared_order() {
                         .position(|entry| entry.observation_key == difference.right_observation_key)
                         .unwrap(),
                 );
-                for index in 0..super::super::super::BRIEF_FINDING_LIMIT {
+                for index in 0..culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT {
                     let mut unrelated = left.clone();
                     unrelated.observation_key = format!("unrelated-{index}");
                     report.entries.push(unrelated);
@@ -294,7 +294,7 @@ fn long_fields_preserve_later_metrics_verification_and_comparisons_with_finite_o
         })
         .collect();
     let text = cache_entry_memory(&report);
-    for index in 0..super::super::super::BRIEF_FINDING_LIMIT {
+    for index in 0..culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT {
         for field in
             ["entry", "mechanism", "bytes", "investigation", "verification", "comparison", "pair-investigation"]
         {

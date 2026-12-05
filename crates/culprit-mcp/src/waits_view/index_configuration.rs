@@ -24,9 +24,9 @@ mod tests;
 
 pub(crate) fn entry_value(entry: &culprit_core::IndexConfigurationEntry) -> Value {
     json!({
-        "parent_schema":crate::statement_context::bounded_text(&entry.parent_schema,256),
-        "parent_name":crate::statement_context::bounded_text(&entry.parent_name,256),
-        "index_name":entry.index_name.as_deref().map(|name|crate::statement_context::bounded_text(name,256)),
+        "parent_schema":culprit_workspace::presentation::statement::bounded_text(&entry.parent_schema,256),
+        "parent_name":culprit_workspace::presentation::statement::bounded_text(&entry.parent_name,256),
+        "index_name":entry.index_name.as_deref().map(|name|culprit_workspace::presentation::statement::bounded_text(name,256)),
         "parent_kind":entry.parent_kind,"parent_object":entry.parent_object,"index_id":entry.index_id,"type_code":entry.type_code,
         "parent_modified_without_offset":entry.parent_modified_without_offset,"fields":entry.fields,
         "partition_identity_availability":entry.partition_identity_availability,"partitions_complete":entry.partitions_complete,

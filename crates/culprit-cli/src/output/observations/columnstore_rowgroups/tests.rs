@@ -29,7 +29,7 @@ fn human_rowgroup_values_keep_exact_native_metrics_qualifications_and_bounded_fo
         for limitation in &report.limitations {
             assert!(text.contains(limitation));
         }
-        for entry in report.entries.iter().take(crate::output::BRIEF_FINDING_LIMIT) {
+        for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
             assert!(text.contains(&entry.title));
             for metric in &entry.metrics {
                 assert!(text.contains(&culprit_core::analysis::metric_text(metric)));
@@ -46,7 +46,7 @@ fn human_rowgroup_values_keep_exact_native_metrics_qualifications_and_bounded_fo
 fn rowgroup_observations_do_not_print_an_unbounded_native_roster() {
     let mut report = report(ColumnstoreRowgroupCase::States);
     let mut extra = report.entries[0].clone();
-    while report.entries.len() < crate::output::BRIEF_FINDING_LIMIT {
+    while report.entries.len() < culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT {
         report.entries.push(extra.clone());
     }
     extra.title = "omitted-rowgroup-entry".into();

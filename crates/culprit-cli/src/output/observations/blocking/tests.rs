@@ -82,7 +82,7 @@ fn text_bounds_rendering_without_changing_native_counts_or_losing_read_and_origi
         .collect();
     report.limitations.push(t!("view.blocking.limit.read"));
     let text = blocking(&report);
-    assert_eq!(text.matches('•').count(), 2 * super::super::super::BRIEF_FINDING_LIMIT);
+    assert_eq!(text.matches('•').count(), 2 * culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     assert!(text.contains(&t!(
         "evidence.cli.blocking_counts",
         native = "2",

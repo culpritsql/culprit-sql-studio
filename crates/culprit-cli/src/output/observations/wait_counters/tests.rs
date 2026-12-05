@@ -27,7 +27,7 @@ fn bounded_wait_text_keeps_exact_original_fields_clocks_and_all_qualifications()
     for limitation in &report.limitations {
         assert!(text.contains(limitation));
     }
-    assert!(report.entries.len() > super::super::super::BRIEF_FINDING_LIMIT);
+    assert!(report.entries.len() > culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     assert!(!text.contains(&report.entries.last().unwrap().title));
     assert!(text.contains(&t!("view.wait_counters.limit.presentation")));
 }

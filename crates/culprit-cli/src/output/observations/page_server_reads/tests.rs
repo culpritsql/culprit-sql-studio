@@ -74,7 +74,7 @@ fn text_keeps_exact_values_every_qualification_and_bounded_historical_context() 
     }
     assert!(text.contains(&t!("evidence.cli.source_partial")));
     assert!(text.contains(&t!("evidence.cli.page_server_reads.reference", query = "42", plan = "4", row = "17")));
-    let printed = super::super::super::BRIEF_FINDING_LIMIT;
+    let printed = culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT;
     for index in 0..printed {
         assert!(text.contains(&format!("Native fragment {index}")));
     }

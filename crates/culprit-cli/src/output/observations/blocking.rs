@@ -36,14 +36,19 @@ pub(crate) fn blocking(report: &BlockingReport) -> String {
                     native = format::digits(report.native_rows.to_string()),
                     observed = format::digits(report.observed_rows.to_string()),
                     retained = format::digits(report.relationships.len().to_string()),
-                    shown =
-                        format::digits(report.relationships.len().min(super::super::BRIEF_FINDING_LIMIT).to_string())
+                    shown = format::digits(
+                        report
+                            .relationships
+                            .len()
+                            .min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
+                            .to_string()
+                    )
                 ),
             );
             let relationships = report
                 .relationships
                 .iter()
-                .take(super::super::BRIEF_FINDING_LIMIT)
+                .take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
                 .map(|edge| {
                     t!(
                         "evidence.cli.blocking_relationship",
@@ -57,7 +62,7 @@ pub(crate) fn blocking(report: &BlockingReport) -> String {
                     )
                 })
                 .collect::<Vec<_>>();
-            super::super::append_brief_details(
+            culprit_workspace::presentation::text::append_brief_details(
                 text,
                 relationships.iter().map(String::as_str),
                 RELATIONSHIP_DETAIL_CHARS,
@@ -68,18 +73,28 @@ pub(crate) fn blocking(report: &BlockingReport) -> String {
                     &t!(
                         "evidence.cli.blocking_chains",
                         retained = format::digits(graph.chains.len().to_string()),
-                        shown = format::digits(graph.chains.len().min(super::super::BRIEF_FINDING_LIMIT).to_string())
+                        shown = format::digits(
+                            graph
+                                .chains
+                                .len()
+                                .min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
+                                .to_string()
+                        )
                     ),
                 );
                 let chains = graph
                     .chains
                     .iter()
-                    .take(super::super::BRIEF_FINDING_LIMIT)
+                    .take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
                     .map(|chain| {
                         t!("evidence.cli.observation_entry", title = &chain.headline, explanation = &chain.advice)
                     })
                     .collect::<Vec<_>>();
-                super::super::append_brief_details(text, chains.iter().map(String::as_str), OBSERVATION_DETAIL_CHARS);
+                culprit_workspace::presentation::text::append_brief_details(
+                    text,
+                    chains.iter().map(String::as_str),
+                    OBSERVATION_DETAIL_CHARS,
+                );
             }
             if let Some(progress) = &report.maintenance_progress {
                 for words in [&progress.explanation, &progress.investigation, &progress.verify] {
@@ -99,7 +114,7 @@ pub(crate) fn blocking(report: &BlockingReport) -> String {
 
 fn metadata_queue(text: &mut String, report: &culprit_core::MetadataQueueReport) {
     line(text, &report.summary);
-    for case in report.explanations.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+    for case in report.explanations.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
         for words in [&case.victim_summary, &case.mechanism, &case.investigation, &case.verify] {
             line(text, words);
         }
@@ -165,7 +180,7 @@ mod tests;
 
 fn output_retention(text: &mut String, report: &culprit_core::OutputBlockingReport) {
     line(text, &report.summary);
-    for entry in report.explanations.iter().take(super::super::BRIEF_FINDING_LIMIT) {
+    for entry in report.explanations.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
         line(text, &entry.victim_summary);
         line(text, &entry.mechanism);
         line(text, &entry.investigation);

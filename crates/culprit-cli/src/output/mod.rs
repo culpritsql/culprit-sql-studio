@@ -60,33 +60,6 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
     .flatten()
 }
 
-pub(crate) const BRIEF_FINDING_LIMIT: usize = 3;
-pub(crate) const BRIEF_TITLE_CHARS: usize = 160;
-
-pub(crate) fn append_brief_titles<'a>(text: &mut String, titles: impl Iterator<Item = &'a str>) {
-    append_brief_items(text, titles.map(|title| title.chars().take(BRIEF_TITLE_CHARS).collect()));
-}
-
-pub(crate) fn append_brief_details<'a>(text: &mut String, details: impl Iterator<Item = &'a str>, max_chars: usize) {
-    append_brief_items(text, details.map(|detail| brief_detail(detail, max_chars)));
-}
-
-fn brief_detail(detail: &str, max_chars: usize) -> String {
-    let mut chars = detail.chars();
-    let mut displayed: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        displayed.push('…');
-    }
-    displayed
-}
-
-fn append_brief_items(text: &mut String, items: impl Iterator<Item = String>) {
-    for item in items.take(BRIEF_FINDING_LIMIT) {
-        text.push_str("\n• ");
-        text.push_str(&item);
-    }
-}
-
 /// "just now", "7 min ago", "2 h 5 min ago": how long ago a scan was taken, as the app says it.
 pub(crate) fn age(taken_at: &str) -> Option<String> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64();

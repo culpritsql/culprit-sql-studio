@@ -100,7 +100,7 @@ pub(crate) use maintenance_blocking::maintenance_blocking;
 mod page_waits;
 mod page_writers;
 mod request_labels;
-mod statement;
+use culprit_workspace::presentation::statement;
 pub(crate) use page_waits::page_waits;
 pub(crate) use page_writers::page_wait_writers;
 mod page_task_holders;
@@ -169,7 +169,10 @@ fn query_result(result: &CollectedQueryAnalysisResult) -> String {
         text.push('\n');
         text.push_str(&t!("evidence.cli.query_population_unavailable"));
     }
-    super::append_brief_titles(&mut text, result.findings.iter().map(|finding| finding.title.as_str()));
+    culprit_workspace::presentation::text::append_brief_titles(
+        &mut text,
+        result.findings.iter().map(|finding| finding.title.as_str()),
+    );
     text
 }
 
@@ -177,7 +180,7 @@ pub(crate) fn cleanup(report: &culprit_core::CleanupReport) -> String {
     let entries = report
         .entries
         .iter()
-        .take(super::BRIEF_FINDING_LIMIT)
+        .take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
         .map(|entry| t!("evidence.cli.cleanup_entry", title = &entry.title, explanation = &entry.explanation))
         .collect::<Vec<_>>();
     render_summary(
@@ -187,7 +190,13 @@ pub(crate) fn cleanup(report: &culprit_core::CleanupReport) -> String {
             source: SourceQualification::Multiple(&report.sources),
             limitations: &report.limitations,
         },
-        |text| super::append_brief_details(text, entries.iter().map(String::as_str), OBSERVATION_DETAIL_CHARS),
+        |text| {
+            culprit_workspace::presentation::text::append_brief_details(
+                text,
+                entries.iter().map(String::as_str),
+                OBSERVATION_DETAIL_CHARS,
+            )
+        },
     )
 }
 
@@ -210,9 +219,11 @@ pub(crate) fn replication(report: &culprit_core::ReplicationReport) -> String {
                 observed = format::digits(report.observed_rows.to_string()),
                 states = format::digits(report.state_rows.to_string()),
                 presented = format::digits(report.presented_rows.to_string()),
-                printed = format::digits(report.entries.len().min(super::BRIEF_FINDING_LIMIT).to_string())
+                printed = format::digits(
+                    report.entries.len().min(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT).to_string()
+                )
             ));
-            for entry in report.entries.iter().take(super::BRIEF_FINDING_LIMIT) {
+            for entry in report.entries.iter().take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT) {
                 append_replication_entry(text, entry);
             }
             for limitation in report.limitations.iter().skip(1) {
@@ -239,7 +250,7 @@ fn append_replication_entry(text: &mut String, entry: &culprit_core::Replication
     }
     for detail in [&entry.investigation, &entry.verify] {
         text.push('\n');
-        text.push_str(&super::brief_detail(detail, OBSERVATION_DETAIL_CHARS));
+        text.push_str(&culprit_workspace::presentation::text::brief_detail(detail, OBSERVATION_DETAIL_CHARS));
     }
     append_replication_fields(text, &entry.fields);
     for group in &entry.groups {
@@ -265,8 +276,12 @@ pub(crate) fn tuning(report: &culprit_core::TuningReport) -> String {
     let title = report.title.render();
     let summary = report.summary.render();
     let limitations = report.limitations.iter().map(|message| message.render()).collect::<Vec<_>>();
-    let titles =
-        report.entries.iter().take(super::BRIEF_FINDING_LIMIT).map(|entry| entry.title.render()).collect::<Vec<_>>();
+    let titles = report
+        .entries
+        .iter()
+        .take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
+        .map(|entry| entry.title.render())
+        .collect::<Vec<_>>();
     render(
         Summary {
             title: &title,
@@ -285,7 +300,7 @@ pub(crate) fn statement_grants(report: &culprit_core::StatementGrantReport) -> S
     let entries = report
         .entries
         .iter()
-        .take(super::BRIEF_FINDING_LIMIT)
+        .take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
         .map(|entry| {
             t!(
                 "evidence.cli.statement_grant_entry",
@@ -301,7 +316,13 @@ pub(crate) fn statement_grants(report: &culprit_core::StatementGrantReport) -> S
             source: SourceQualification::Multiple(&report.sources),
             limitations: &limitations,
         },
-        |text| super::append_brief_details(text, entries.iter().map(String::as_str), OBSERVATION_DETAIL_CHARS),
+        |text| {
+            culprit_workspace::presentation::text::append_brief_details(
+                text,
+                entries.iter().map(String::as_str),
+                OBSERVATION_DETAIL_CHARS,
+            )
+        },
     )
 }
 
@@ -397,7 +418,11 @@ pub(crate) fn collected_compilation(
 fn append_remaining_limitations(text: &mut String, limitations: &[String]) {
     // Native report qualifications are finite and apply to every row. A finding-count limit must not hide a gap.
     for limitation in limitations.iter().skip(1) {
-        super::append_brief_details(text, std::iter::once(limitation.as_str()), OBSERVATION_DETAIL_CHARS);
+        culprit_workspace::presentation::text::append_brief_details(
+            text,
+            std::iter::once(limitation.as_str()),
+            OBSERVATION_DETAIL_CHARS,
+        );
     }
 }
 
@@ -515,22 +540,24 @@ fn append_native_work_entries<'a>(text: &mut String, entries: impl Iterator<Item
     // Bound observations and each field independently; an earlier timing field must not hide later memory,
     // statement-binding or verification evidence in the same structured observation.
     let details = entries.map(|(title, fields)| {
-        let fields =
-            fields.iter().map(|field| super::brief_detail(field, OBSERVATION_DETAIL_CHARS)).collect::<Vec<_>>();
+        let fields = fields
+            .iter()
+            .map(|field| culprit_workspace::presentation::text::brief_detail(field, OBSERVATION_DETAIL_CHARS))
+            .collect::<Vec<_>>();
         t!(
             "evidence.cli.observation_entry",
-            title = super::brief_detail(title, OBSERVATION_DETAIL_CHARS),
+            title = culprit_workspace::presentation::text::brief_detail(title, OBSERVATION_DETAIL_CHARS),
             explanation = fields.join("\n")
         )
     });
-    super::append_brief_items(text, details)
+    culprit_workspace::presentation::text::append_brief_items(text, details)
 }
 
 pub(crate) fn cached_plans(report: &CachedPlanReport) -> String {
     let titles = report
         .entries
         .iter()
-        .take(super::BRIEF_FINDING_LIMIT)
+        .take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
         .map(|entry| {
             t!(
                 "evidence.cli.cached_plan_entry",
@@ -601,7 +628,7 @@ pub(crate) fn statement_work(report: &StatementWorkReport) -> String {
     let titles = report
         .entries
         .iter()
-        .take(super::BRIEF_FINDING_LIMIT)
+        .take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
         .map(|entry| {
             let mut details = if entry.work.is_empty() {
                 t!("evidence.cli.statement_work_unmeasured")
@@ -646,7 +673,13 @@ pub(crate) fn statement_work(report: &StatementWorkReport) -> String {
             source: SourceQualification::Single { state: report.source_state, reason: report.source_reason.as_deref() },
             limitations: &report.limitations,
         },
-        |text| super::append_brief_details(text, titles.iter().map(String::as_str), OBSERVATION_DETAIL_CHARS),
+        |text| {
+            culprit_workspace::presentation::text::append_brief_details(
+                text,
+                titles.iter().map(String::as_str),
+                OBSERVATION_DETAIL_CHARS,
+            )
+        },
     );
     if let Some(context) = &report.context {
         text.push('\n');
@@ -660,16 +693,20 @@ pub(crate) fn statement_work(report: &StatementWorkReport) -> String {
 }
 
 fn render<'a>(report: Summary<'_>, titles: impl Iterator<Item = &'a str>) -> String {
-    render_summary(report, |text| super::append_brief_titles(text, titles))
+    render_summary(report, |text| culprit_workspace::presentation::text::append_brief_titles(text, titles))
 }
 
 fn render_explanations<'a>(report: Summary<'_>, entries: impl Iterator<Item = (&'a str, &'a str)>) -> String {
     let entries = entries
-        .take(super::BRIEF_FINDING_LIMIT)
+        .take(culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT)
         .map(|(title, explanation)| t!("evidence.cli.observation_entry", title = title, explanation = explanation))
         .collect::<Vec<_>>();
     render_summary(report, |text| {
-        super::append_brief_details(text, entries.iter().map(String::as_str), OBSERVATION_DETAIL_CHARS);
+        culprit_workspace::presentation::text::append_brief_details(
+            text,
+            entries.iter().map(String::as_str),
+            OBSERVATION_DETAIL_CHARS,
+        );
     })
 }
 
@@ -1011,7 +1048,7 @@ mod tests {
                 .collect(),
         };
         let text = cleanup(&report);
-        assert_eq!(text.matches('•').count(), super::super::BRIEF_FINDING_LIMIT);
+        assert_eq!(text.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
         assert!(text.contains("Recorded snapshot-scan pages: 9007199254740993."));
         assert!(!text.contains("9007199254740992"));
         assert!(text.contains("Original native visibility was incomplete."));
@@ -1055,7 +1092,7 @@ mod tests {
                 .collect(),
         };
         let text = cached_plans(&report);
-        assert_eq!(text.matches('•').count(), super::super::BRIEF_FINDING_LIMIT);
+        assert_eq!(text.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
         assert!(text.contains("Original native visibility was incomplete."));
         assert!(text.contains("No unambiguous native statement was retained."));
         assert!(text.contains("Retained evidence has its own lifetime."));
@@ -1107,7 +1144,7 @@ mod tests {
         )));
         assert!(text.contains(report.sources[1].reason_text().unwrap()));
         assert!(text.contains(&report.limitations[0]));
-        assert_eq!(text.matches('•').count(), super::super::BRIEF_FINDING_LIMIT);
+        assert_eq!(text.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
         assert!(!text.contains("private-"));
         assert!(!text.contains("private detailed"));
 
@@ -1172,10 +1209,10 @@ mod tests {
         assert!(text.contains(&t!("evidence.cli.source_partial")));
         assert!(text.contains(report.source_reason.as_deref().unwrap()));
         assert!(text.contains(&report.limitations[0]));
-        assert_eq!(text.matches('•').count(), super::super::BRIEF_FINDING_LIMIT);
+        assert_eq!(text.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
         assert_eq!(
             text.chars().filter(|character| *character == '界').count(),
-            super::super::BRIEF_FINDING_LIMIT * OBSERVATION_DETAIL_CHARS
+            culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT * OBSERVATION_DETAIL_CHARS
         );
         assert!(!text.contains("native-"));
         assert!(text.contains("canonical native memory explanation"));
@@ -1212,14 +1249,14 @@ mod tests {
         assert!(text.contains(&t!("evidence.cli.source_partial")));
         assert!(text.contains(report.source_reason.as_deref().unwrap()));
         assert!(text.contains(&report.limitations[0]));
-        assert_eq!(text.matches('•').count(), super::super::BRIEF_FINDING_LIMIT);
+        assert_eq!(text.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
         assert_eq!(
             text.lines()
                 .filter(|line| line.starts_with('•'))
                 .flat_map(str::chars)
                 .filter(|character| *character == 'x')
                 .count(),
-            super::super::BRIEF_FINDING_LIMIT * 1000
+            culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT * 1000
         );
         assert!(
             text.lines()
@@ -1334,7 +1371,7 @@ mod tests {
         assert!(text.contains("9007199254740993") && !text.contains("9,007,199,254,740,993"));
         assert!(text.contains(&format!("{}: 0", t!("view.statement_work.outcome.warnings"))));
         assert!(text.contains("2020-01-01T12:00:00Z") && text.contains("2020-01-01T12:00:01Z"));
-        assert_eq!(text.matches('•').count(), super::super::BRIEF_FINDING_LIMIT);
+        assert_eq!(text.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
         assert!(!text.contains("proof-reference") && !text.contains("query-7"));
         let long_context = "x".repeat(OBSERVATION_DETAIL_CHARS * 2);
         report.entries[0].identity.qualifiers.insert("long-native-context".into(), long_context.clone());

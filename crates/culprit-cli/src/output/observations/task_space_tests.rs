@@ -133,12 +133,12 @@ fn task_details_and_entry_counts_keep_the_common_cli_output_limits_without_expor
     }
     let output = task_space(&report);
     let entries = output.lines().filter_map(|line| line.strip_prefix("• ")).collect::<Vec<_>>();
-    assert_eq!(entries.len(), super::super::BRIEF_FINDING_LIMIT);
+    assert_eq!(entries.len(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     assert!(entries.iter().all(|line| line.chars().count() <= OBSERVATION_DETAIL_CHARS + 32));
     assert!(entries.iter().all(|line| line.ends_with('…')));
     assert_eq!(
         output.chars().filter(|character| *character == '列').count(),
-        super::super::BRIEF_FINDING_LIMIT * OBSERVATION_DETAIL_CHARS
+        culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT * OBSERVATION_DETAIL_CHARS
     );
     assert!(output.contains(&t!("view.task_space.current_request.qualification")));
     assert!(output.contains(&report.entries[0].verify));

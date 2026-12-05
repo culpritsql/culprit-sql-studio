@@ -179,7 +179,10 @@ fn entry_and_qualification_presentation_is_bounded_without_modifying_the_report(
     report.limitations = (0..100).map(|_| "λ".repeat(4096)).collect();
     let before = serde_json::to_string(&report).unwrap();
     let text = page_task_holders(&report);
-    assert_eq!(text.matches(&report.entries[0].observed_at).count(), super::super::super::BRIEF_FINDING_LIMIT);
+    assert_eq!(
+        text.matches(&report.entries[0].observed_at).count(),
+        culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT
+    );
     assert_eq!(
         text.chars().filter(|character| *character == 'λ').count(),
         MAX_HOLDER_LIMITATIONS * OBSERVATION_DETAIL_CHARS
