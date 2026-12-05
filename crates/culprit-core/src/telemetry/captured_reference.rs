@@ -1,8 +1,5 @@
 //! Captured positions preserve original bytes without granting unresolved rows a semantic identity.
-use super::{
-    diagnostics::{digest_value, valid_capture},
-    *,
-};
+use super::{diagnostics::digest_value, *};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -39,7 +36,7 @@ impl CapturedReadRef {
     }
 
     pub fn is_valid(&self) -> bool {
-        valid_capture(&self.capture)
+        self.capture.is_valid()
             && valid_digest(&self.manifest_sha256)
             && valid_digest(&self.source_sha256)
             && !self.streams.is_empty()

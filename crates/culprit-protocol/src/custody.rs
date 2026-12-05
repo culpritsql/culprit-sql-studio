@@ -401,7 +401,7 @@ pub struct DiagnosticCaptureRef {
 }
 impl DiagnosticCaptureRef {
     pub fn is_valid(&self) -> bool {
-        valid_capture(&self.capture) && valid_digest(&self.manifest_sha256) && valid_digest(&self.source_scope_id)
+        self.capture.is_valid() && valid_digest(&self.manifest_sha256) && valid_digest(&self.source_scope_id)
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -467,17 +467,6 @@ impl DiagnosticEvidenceRef {
     }
 }
 
-fn valid_capture(capture: &CaptureIdentity) -> bool {
-    valid_key(&capture.observation_id)
-        && capture.revision.as_ref().is_some_and(|revision| {
-            valid_key(&revision.outbox_id)
-                && positive(&revision.owner_epoch).is_some()
-                && positive(&revision.sequence).is_some()
-        })
-}
-fn positive(value: &str) -> Option<u64> {
-    value.parse::<u64>().ok().filter(|parsed| *parsed > 0 && parsed.to_string() == value)
-}
 fn digest_value(value: &impl Serialize) -> Result<String> {
     serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }

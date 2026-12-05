@@ -1311,9 +1311,6 @@ pub fn diagnostic_baseline_can_resolve(
         && matches!(source_state, SourceState::Collected | SourceState::Empty)
 }
 
-pub(super) fn valid_capture(capture: &CaptureIdentity) -> bool {
-    capture.is_valid()
-}
 pub(super) fn positive(value: &str) -> Option<u64> {
     value.parse::<u64>().ok().filter(|parsed| *parsed > 0 && parsed.to_string() == value)
 }

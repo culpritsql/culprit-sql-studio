@@ -93,9 +93,7 @@ pub use warehouse_window::*;
 
 pub use culprit_model::{error_detail::CollectionStop, ids::SourceId};
 
-fn valid_key(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
-}
+use culprit_model::ids::valid_evidence_key as valid_key;
 
 fn invalid_page() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
