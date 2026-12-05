@@ -267,7 +267,8 @@ async fn verify_publishes_only_the_exact_successor_that_linked_its_query_log() {
 #[tokio::test]
 async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
     use culprit_admission::{
-        SavedAdmissionTarget, SourceAdmission, SourceAdmissionScope, SourceAdmissionStart, observation_identity,
+        RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, SourceAdmission, SourceAdmissionScope,
+        SourceAdmissionStart, observation_identity,
     };
     use culprit_core::telemetry::CollectionStop;
 
@@ -287,9 +288,10 @@ async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
                     target: SavedAdmissionTarget {
                         route: fixture.server.ws.current_scan_recovery_route(&stored.id).unwrap().unwrap(),
                         engine: stored.engine,
-                        host: Some(stored.host),
+                        host: RecoveryLabel::from_configured(&stored.host),
                         port: stored.port,
-                        database: stored.database,
+                        database: stored.database.as_deref().and_then(RecoveryLabel::from_configured),
+                        transport: RecoveryTransport::Direct { draft: false },
                     },
                     test: None,
                 },

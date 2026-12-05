@@ -37,8 +37,9 @@ mod warehouse_window;
 pub mod collector_fleet;
 
 pub use admission::{
-    CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SavedAdmissionTarget, ScanRecoveryRoute,
-    ScanRecoveryStatus, SourceAdmissionRoute, SourceAdmissionStart,
+    CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, CurrentRecoveryTarget, RecoveryLabel,
+    RecoveryTransport, SavedAdmissionTarget, ScanRecoveryRoute, ScanRecoveryStatus, SourceAdmissionRoute,
+    SourceAdmissionStart,
 };
 pub use archive_metrics::{
     CollectedEvidenceMetrics, DecodedProjection, EvidenceGap, EvidenceGapReason, MAX_DERIVED_OUTPUT_BYTES,

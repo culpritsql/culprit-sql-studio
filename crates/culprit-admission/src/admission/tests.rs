@@ -1,5 +1,5 @@
 use super::*;
-use culprit_protocol::{ConnectionTestKind, ScanRecoveryRoute, SourceAdmissionRoute};
+use culprit_protocol::{ConnectionTestKind, RecoveryLabel, RecoveryTransport, ScanRecoveryRoute, SourceAdmissionRoute};
 
 const FIRST: &str = "0123456789abcdef0123456789abcdef";
 const SECOND: &str = "1123456789abcdef0123456789abcdef";
@@ -12,9 +12,10 @@ fn target(name: &str, connection_id: &str) -> SavedAdmissionTarget {
     SavedAdmissionTarget {
         route: ScanRecoveryRoute { name: name.into(), connection_id: connection_id.into(), revision: "a".repeat(64) },
         engine: culprit_model::EngineId::from_static("postgres"),
-        host: Some("db.fixture.invalid".into()),
+        host: RecoveryLabel::from_configured("db.fixture.invalid"),
         port: Some(5432),
-        database: Some("fixture".into()),
+        database: RecoveryLabel::from_configured("fixture"),
+        transport: RecoveryTransport::Direct { draft: false },
     }
 }
 
@@ -79,15 +80,22 @@ async fn corrupt_or_unsupported_safety_state_never_admits_new_work() {
 
 #[tokio::test]
 async fn refusing_older_journals_leaves_their_bytes_intact() {
-    for work in [
-        serde_json::json!({"state":"quiet"}),
-        serde_json::json!({"state":"started","observation_id":FIRST,"route":{"kind":"saved-connection","name":"orders"}}),
+    for (format, work) in [
+        (3, serde_json::json!({"state":"quiet"})),
+        (4, serde_json::json!({"state":"quiet"})),
+        (
+            4,
+            serde_json::json!({"state":"started","observation_id":FIRST,"start":{"kind":"saved","test":null,"target":{
+                "route":{"name":"orders","connection_id":"orders-id","revision":"a".repeat(64)},
+                "engine":"postgres","host":"db.fixture.invalid","port":5432,"database":"fixture"
+            }}}),
+        ),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_owned();
         let state = saved().directory(&root).join(STATE_FILE);
         fs::create_dir(state.parent().unwrap()).unwrap();
-        let bytes = serde_json::to_vec(&serde_json::json!({"format":3,"scope":saved().0,"work":work})).unwrap();
+        let bytes = serde_json::to_vec(&serde_json::json!({"format":format,"scope":saved().0,"work":work})).unwrap();
         fs::write(&state, &bytes).unwrap();
         assert!(SourceAdmission::acquire(root.clone(), saved()).await.is_err());
         assert!(SourceAdmission::inspect(root.clone()).await.is_err());
@@ -103,7 +111,8 @@ async fn saved_acknowledgement_checks_the_original_revision_under_ownership() {
     let original = target("orders", "orders-id");
     let mut later = original.clone();
     later.route.revision = "b".repeat(64);
-    let different_target = SavedAdmissionTarget { host: Some("different.fixture.invalid".into()), ..original.clone() };
+    let different_target =
+        SavedAdmissionTarget { host: RecoveryLabel::from_configured("different.fixture.invalid"), ..original.clone() };
     let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
     owner.started(FIRST.into(), SourceAdmissionStart::Saved { target: original.clone(), test: None }).await.unwrap();
     assert!(SourceAdmission::acknowledge_saved_start(root.clone(), &original, FIRST, |_| None).await.is_err());
@@ -205,9 +214,12 @@ async fn contradictory_or_invalid_test_routes_cannot_start_or_replace_the_origin
         SourceAdmissionStart::Draft { invocation_id: SECOND.into() },
         saved_start(""),
         SourceAdmissionStart::Saved { target: target("orders", "customers-id"), test: None },
+        SourceAdmissionStart::Saved { target: target("orders", "orders-id"), test: Some(ConnectionTestKind::Ssh) },
         SourceAdmissionStart::Saved {
             target: SavedAdmissionTarget {
-                host: Some("postgres://reader:fixture-secret@db.fixture.invalid".into()),
+                host: Some(RecoveryLabel::Named {
+                    label: "postgres://reader:fixture-secret@db.fixture.invalid".into(),
+                }),
                 ..target("orders", "orders-id")
             },
             test: None,

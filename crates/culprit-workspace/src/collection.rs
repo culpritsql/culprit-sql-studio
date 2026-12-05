@@ -69,7 +69,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
         let connections = self.workspace.connection_service();
         connections.require_current_route(route)?;
         self.admission
-            .started(self.observation_id.to_owned(), crate::source_operation::saved_start(route, None))
+            .started(self.observation_id.to_owned(), crate::source_operation::OperationRoute::saved(route).start())
             .await?;
         connections.require_current_route(route)?;
         let profile_registration = admitted

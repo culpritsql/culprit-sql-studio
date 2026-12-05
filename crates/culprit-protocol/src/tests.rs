@@ -280,6 +280,9 @@ fn export_protocol_declarations() {
     ScanRecoveryRoute::export(&config).unwrap();
     ScanRecoveryStatus::export(&config).unwrap();
     SavedAdmissionTarget::export(&config).unwrap();
+    CurrentRecoveryTarget::export(&config).unwrap();
+    RecoveryLabel::export(&config).unwrap();
+    RecoveryTransport::export(&config).unwrap();
     DeliveryBacklog::export(&config).unwrap();
     DeliveryEntry::export(&config).unwrap();
     DeliveryPhase::export(&config).unwrap();

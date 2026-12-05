@@ -36,16 +36,14 @@ impl Target {
     }
 }
 
-/// Validate before persisting or resolving database credentials. Never let SSH turn an input into shell syntax,
-/// including through `%h` / `%r` expansion in a trusted ProxyCommand configuration.
-pub(crate) fn normalize_in(mut ssh: SshConfig, profile: &Profile) -> Result<SshConfig> {
-    if !profile.abilities().sessions {
-        return Err(Error::invalid(t!("engine.ssh.file_database")));
-    }
-    if !profile.connect().ssh {
-        return Err(Error::invalid(t!("engine.ssh.unsupported", engine = profile.label())));
-    }
-    let input = ssh.destination.trim().strip_prefix("ssh://").unwrap_or(ssh.destination.trim());
+pub(super) struct Jump<'a> {
+    user: Option<&'a str>,
+    pub host: &'a str,
+    pub port: Option<u16>,
+}
+
+pub(super) fn jump(destination: &str, port: Option<u16>) -> Result<Jump<'_>> {
+    let input = destination.trim().strip_prefix("ssh://").unwrap_or(destination.trim());
     let (user, host) = input.rsplit_once('@').map_or((None, input), |(user, host)| (Some(user), host));
     if let Some(user) = user
         && (user.is_empty()
@@ -68,24 +66,40 @@ pub(crate) fn normalize_in(mut ssh: SshConfig, profile: &Profile) -> Result<SshC
     };
     let host = host_name(host)
         .ok_or_else(|| Error::invalid(t!("engine.ssh.bad_host")).with_hint(t!("engine.ssh.bad_host_hint")))?;
-    if let Some(port) = embedded_port {
-        let port: u16 = port
+    let port = if let Some(embedded_port) = embedded_port {
+        let embedded_port: u16 = embedded_port
             .strip_prefix(':')
             .and_then(|p| p.parse().ok())
             .filter(|p| *p > 0)
             .ok_or_else(|| Error::invalid(t!("engine.ssh.bad_port")))?;
-        if ssh.port.is_some_and(|explicit| explicit != port) {
+        if port.is_some_and(|explicit| explicit != embedded_port) {
             return Err(Error::invalid(t!("engine.ssh.ports_differ")));
         }
-        ssh.port = Some(port);
-    }
-    if ssh.port == Some(0) {
+        Some(embedded_port)
+    } else {
+        port
+    };
+    if port == Some(0) {
         return Err(Error::invalid(t!("engine.ssh.bad_port")));
     }
+    Ok(Jump { user, host, port })
+}
+
+/// Validate before persisting or resolving database credentials. Never let SSH turn an input into shell syntax,
+/// including through `%h` / `%r` expansion in a trusted ProxyCommand configuration.
+pub(crate) fn normalize_in(mut ssh: SshConfig, profile: &Profile) -> Result<SshConfig> {
+    if !profile.abilities().sessions {
+        return Err(Error::invalid(t!("engine.ssh.file_database")));
+    }
+    if !profile.connect().ssh {
+        return Err(Error::invalid(t!("engine.ssh.unsupported", engine = profile.label())));
+    }
+    let Jump { user, host, port } = jump(&ssh.destination, ssh.port)?;
     ssh.destination = match user {
         Some(user) => format!("{user}@{host}"),
         None => host.into(),
     };
+    ssh.port = port;
     ssh.identity_file = ssh
         .identity_file
         .filter(|key| !key.trim().is_empty())
