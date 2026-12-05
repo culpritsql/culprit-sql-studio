@@ -841,7 +841,7 @@ impl MssqlFact {
             },
             Self::BackupHistoryScope { .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::MssqlBackupHistory(point))) => {
-                    Ok(Some(point.fits_source(source)))
+                    Ok(Some(backup_history_point_fits_source(point, source)))
                 }
                 _ => Ok(Some(false)),
             },
@@ -934,7 +934,7 @@ impl MssqlFact {
             Self::MssqlFullTextPopulation(point) => point.fits_source(source),
             Self::MssqlCdc(point) => point.fits_source(source),
             Self::MssqlChangeFeed(point) => point.fits_source(source),
-            Self::MssqlBackupHistory(point) => point.fits_source(source),
+            Self::MssqlBackupHistory(point) => backup_history_point_fits_source(point, source),
             Self::ConfiguredLogRateLimits(point) => point.fits_source(source),
             Self::HyperscaleLogComponent(point) => crate::telemetry::component_fits_source(point, source),
             Self::DatabaseProperties(point) => point.fits_source(source),

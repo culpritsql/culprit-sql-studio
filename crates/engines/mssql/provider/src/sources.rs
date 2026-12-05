@@ -11,8 +11,8 @@ pub const MANAGED_INSTANCE_RESOURCES: Source = Source {
     delivers: &[],
 };
 pub const BACKUP_HISTORY: Source = Source {
-    name: culprit_core::telemetry::MSSQL_BACKUP_HISTORY_SOURCE,
-    reads: culprit_core::key!("view.backup_history.source"),
+    name: read_sources::resources::BACKUP_HISTORY.id,
+    reads: read_sources::resources::BACKUP_HISTORY.reads,
     delivers: &[],
 };
 pub const TABLE_MEMORY: Source = Source {
@@ -88,13 +88,13 @@ pub const SUSPECT_PAGES: Source = {
     Source { name: source.name, reads: source.reads, delivers: source.delivers }
 };
 pub const HYPERSCALE_LOG_COMPONENTS: Source = Source {
-    name: culprit_core::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-    reads: culprit_core::key!("view.hyperscale_log_components.source"),
+    name: read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id,
+    reads: read_sources::resources::HYPERSCALE_LOG_COMPONENTS.reads,
     delivers: &[],
 };
 pub const CONFIGURED_LOG_RATES: Source = Source {
-    name: culprit_mssql_knowledge::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.configured_log_rates"),
+    name: read_sources::resources::CONFIGURED_LOG_RATES.id,
+    reads: read_sources::resources::CONFIGURED_LOG_RATES.reads,
     delivers: &[],
 };
 pub const LOG_CAPACITY: Source = Source {
@@ -354,8 +354,8 @@ pub const TASK_SPACE: Source = Source {
     delivers: &[],
 };
 pub const WORKER_QUEUE: Source = Source {
-    name: source_id::WORKER_QUEUE,
-    reads: culprit_core::key!("provider.mssql.source.worker_queue"),
+    name: read_sources::activity::WORKER_QUEUE.id,
+    reads: read_sources::activity::WORKER_QUEUE.reads,
     delivers: &[],
 };
 pub const VERSION_STORE: Source = Source {

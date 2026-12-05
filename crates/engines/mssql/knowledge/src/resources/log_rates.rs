@@ -66,7 +66,7 @@ fn database_id(value: i64) -> Result<u32> {
     narrow_id(value).and_then(|value| if value == 0 { Err(invalid_data()) } else { Ok(value) })
 }
 
-pub const CONFIGURED_LOG_RATES_SOURCE: &str = "configured-log-rates";
+pub const CONFIGURED_LOG_RATES_SOURCE: &str = crate::read_sources::resources::CONFIGURED_LOG_RATES.id;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID, validate = Self::validate_admission)]

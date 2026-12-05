@@ -95,6 +95,9 @@ pub mod query_store {
 }
 
 pub mod activity {
+    pub const WORKER_QUEUE: super::SourceDeclaration =
+        source!("worker queue", culprit_model::catalog_key!("provider.mssql.source.worker_queue"));
+
     pub const ACTIVITY_RECIPE: super::Recipe = super::Recipe::new("mssql.activity", 8);
     pub const INSTANCE_ACTIVITY_RECIPE: super::Recipe = super::Recipe::new("mssql.instance-activity", 1);
     pub const BLOCKING_RECIPE: super::Recipe = super::Recipe::new("mssql.blocking", 3);
@@ -111,6 +114,15 @@ pub mod activity {
 }
 
 pub mod resources {
+    pub const HYPERSCALE_LOG_COMPONENTS: super::SourceDeclaration =
+        source!("hyperscale-log-components", culprit_model::catalog_key!("view.hyperscale_log_components.source"));
+
+    pub const CONFIGURED_LOG_RATES: super::SourceDeclaration =
+        source!("configured-log-rates", culprit_model::catalog_key!("provider.mssql.source.configured_log_rates"));
+
+    pub const BACKUP_HISTORY: super::SourceDeclaration =
+        source!("database backup history", culprit_model::catalog_key!("view.backup_history.source"));
+
     pub const RESOURCE_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.resource-history", 4);
     pub const MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE: super::Recipe =
         super::Recipe::new("mssql.managed-instance-resource-history", 2);

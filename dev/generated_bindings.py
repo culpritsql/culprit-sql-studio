@@ -205,6 +205,9 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
+            BackupHistoryEntry BackupHistoryReport MssqlAzureSqlBackup MssqlBackupFlags MssqlBackupHistoryObservation
+            MssqlBackupHistoryProfile MssqlBackupHistoryScope MssqlBackupLsns MssqlBackupRecord MssqlBackupSoftware
+            MssqlBackupType MssqlMsdbBackup
             MssqlDataset MssqlQuestion SharedResourceReadScope
             ConfiguredLogRateEntry ConfiguredLogRateLimits ConfiguredLogRateRead ConfiguredLogRateReport ConfiguredLogRateScope
             HyperscaleLogComponent HyperscaleLogComponentEntry HyperscaleLogComponentReport

@@ -76,6 +76,9 @@ pub mod source_id {
     pub const WAIT_TOTALS: &str = "wait totals";
     pub const GLOBAL_STATUS: &str = "global status";
     pub const PROCESSOR_TOPOLOGY: &str = "processor topology";
+    pub const BACKUP_HISTORY: &str = culprit_mssql::read_sources::resources::BACKUP_HISTORY.id;
+    pub const CONFIGURED_LOG_RATES: &str = culprit_mssql::read_sources::resources::CONFIGURED_LOG_RATES.id;
+    pub const HYPERSCALE_LOG_COMPONENTS: &str = culprit_mssql::read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id;
     pub const MEMORY_CLERKS: &str = "memory clerks";
     pub const TEMPDB_METADATA_MEMORY: &str = "tempdb metadata memory";
     pub const MEMORY_FAILURES: &str = "memory failures";
@@ -101,7 +104,7 @@ pub mod source_id {
     pub const CLEANUP_SLOTS: &str = "cleanup slots";
     pub const CLEANUP_PREPARED: &str = "cleanup prepared";
     pub const PENDING_GRANTS: &str = "memory grants";
-    pub const WORKER_QUEUE: &str = culprit_mssql::source_read::WORKER_QUEUE_SOURCE;
+    pub const WORKER_QUEUE: &str = culprit_mssql::read_sources::activity::WORKER_QUEUE.id;
     pub const COMPILATION_QUEUE: &str = "compilation queue";
     pub const COMPILATION_GATEWAYS: &str = "compilation gateways";
     pub const VERSION_STORE: &str = "version store";
@@ -237,7 +240,7 @@ pub mod source_id {
         crate::telemetry::MSSQL_AGENT_STEPS_SOURCE,
         crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE,
         crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE,
-        crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE,
+        BACKUP_HISTORY,
         crate::telemetry::MSSQL_TABLE_MEMORY_SOURCE,
         crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
         crate::telemetry::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
@@ -267,8 +270,8 @@ pub mod source_id {
         QUERY_LOG,
         QUERY_COSTS,
         QUERY_COMPILATION,
-        crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
-        crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,
+        CONFIGURED_LOG_RATES,
+        HYPERSCALE_LOG_COMPONENTS,
         crate::telemetry::DATABASE_PROPERTIES_SOURCE,
         QUERY_ERRORS,
         QUERY_FAMILIES,
