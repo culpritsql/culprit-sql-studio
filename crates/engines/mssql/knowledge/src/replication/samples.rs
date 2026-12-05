@@ -9,6 +9,8 @@ use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub const AVAILABILITY_STATE_SOURCE: &str = crate::read_sources::replication::AVAILABILITY_GROUP_STATE.id;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct AvailabilityReplicaSample {
@@ -476,6 +478,29 @@ impl Sample<'_> {
             Self::AzureLocal(row) => row.fits_read(scope, context),
             _ => false,
         }
+    }
+}
+
+pub enum AvailabilityMovement<'a> {
+    Running,
+    Suspended { group: &'a str, database: &'a str, replica: &'a str, reason: Option<&'a str> },
+}
+
+impl<'a> Sample<'a> {
+    pub fn availability_movement(self, source: &str) -> Option<AvailabilityMovement<'a>> {
+        let Self::Availability(row) = self else { return None };
+        if source != AVAILABILITY_STATE_SOURCE || row.is_local != Some(true) {
+            return None;
+        }
+        Some(match row.progress.is_suspended? {
+            true => AvailabilityMovement::Suspended {
+                group: &row.group_id,
+                database: &row.group_database_id,
+                replica: &row.replica_id,
+                reason: row.progress.native_suspend_reason.as_deref(),
+            },
+            false => AvailabilityMovement::Running,
+        })
     }
 }
 
