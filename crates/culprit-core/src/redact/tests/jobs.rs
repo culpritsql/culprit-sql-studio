@@ -1,6 +1,6 @@
 //! Sharing validates the original typed roster before any masking or replacement key can make it look admissible.
-use super::{postgres, redact_snapshot_in};
 use crate::SnapshotDraft;
+use crate::redact::{postgres, redact_snapshot_in};
 fn redact_jobs(read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJobsSnapshot>> {
     crate::redact::postgres::jobs::redact_timescale(read, false)
 }
@@ -176,7 +176,7 @@ fn read() -> Box<TimescaleJobsSnapshot> {
     Box::new(read)
 }
 fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
-    let mut snapshot: Snapshot =
+    let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
     crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((read, false)));

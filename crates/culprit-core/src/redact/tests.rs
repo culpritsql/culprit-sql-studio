@@ -16,7 +16,8 @@ mod showplan;
 #[test]
 fn recorded_messages_and_capability_actions_do_not_retain_private_collector_details() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let message = crate::message!("engine.query_log.stopped", why = "private-collector-canary");
     snapshot.notes.push(crate::CollectorNote::recorded("query log", message.clone()));
     snapshot.sources.push(crate::SourceOutcome {
@@ -38,7 +39,8 @@ fn recorded_messages_and_capability_actions_do_not_retain_private_collector_deta
 #[test]
 fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
     let node = crate::facts::yugabyte::node_resources(&snapshot).unwrap().nodes[0].node.clone();
     let scope = format!("node {node}, role 4294000001 only");
     let w = snapshot.workload.as_mut().unwrap();
@@ -111,7 +113,8 @@ fn ysql_literals_are_redacted_without_losing_parameters_or_subplan_references() 
         ),
         "SELECT '?', '?', '?', $1"
     );
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
     snapshot.tables[0].definition = Some(format!("CREATE VIEW sample AS {sql}"));
     snapshot.columns[0].default = Some("$tag$it's private-canary$tag$".into());
     snapshot.indexes[0].filter = Some("value=$$private-canary$$".into());
@@ -134,7 +137,8 @@ fn ysql_literals_are_redacted_without_losing_parameters_or_subplan_references() 
 #[test]
 fn retained_plan_bodies_are_redacted_with_their_parent_snapshot() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let q = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
     let mut cached = q.plan.clone().unwrap();
     cached
@@ -161,8 +165,9 @@ const CURRENT_PLAN_SAMPLE: &str = "current-plan-sample";
 const RETAINED_PLAN_SAMPLE: &str = "retained-plan-sample";
 
 fn snapshot_with_foreign_plans() -> SnapshotDraft {
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    let mysql: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let mut current = mysql.queries()[0].plan.clone().unwrap();
     current
@@ -220,7 +225,7 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let sqlite: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    let sqlite: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let portable_plan = sqlite.queries()[0].plan.as_ref().unwrap();
     let mut snapshot = snapshot_with_foreign_plans();
     finding.queries = vec![crate::QueryRef { id: snapshot.queries()[0].id.clone(), plan_node: None, note: None }];
@@ -249,8 +254,9 @@ fn core_review_finding_masks_literals_under_each_possible_owner() {
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
-    let mut snapshot: Snapshot = serde_json::from_value(report["snapshot"].clone()).unwrap();
-    let postgres: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft = serde_json::from_value(report["snapshot"].clone()).unwrap();
+    let postgres: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let mut plan = postgres.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     let sql = "SELECT $body$foreign-finding-marker$body$, 'snapshot-finding-marker'";
     plan.edit_portable(|plan| {
@@ -363,7 +369,7 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
     let roster = culprit_portable_roster::builtin_roster();
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
-    let mut snapshot: Snapshot = serde_json::from_str(&text).expect("snapshot");
+    let mut snapshot: SnapshotDraft = serde_json::from_str(&text).expect("snapshot");
     snapshot.tables[0].definition = Some("CREATE TABLE example(value TEXT DEFAULT N'PLANTED-default')".into());
     let w = snapshot.workload.as_mut().expect("workload");
     for q in &mut w.queries {
@@ -736,7 +742,7 @@ fn sharing_keeps_public_deadlock_limits_without_private_collector_details() {
         (crate::engine_ids::MSSQL, include_str!("../../../../fixtures/mssql-demo.json"), "details omitted"),
     ] {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
-        let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
+        let mut snapshot: SnapshotDraft = serde_json::from_str(fixture).unwrap();
         snapshot.deadlocks = Some(crate::DeadlockReport {
             note: Some("Collection failed on private-collector-endpoint".into()),
             ..Default::default()
@@ -769,7 +775,8 @@ fn sharing_keeps_public_deadlock_limits_without_private_collector_details() {
 
 #[test]
 fn sharing_rejects_relabelled_postgres_deadlock_snapshots_before_excluded_children() {
-    let original: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let original: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     assert_eq!(original.identity.as_ref().unwrap().engine, crate::engine_ids::POSTGRES);
     for engine in [crate::engine_ids::MYSQL, crate::engine_ids::MSSQL] {
         let mut contradictory = original.clone();
@@ -794,7 +801,8 @@ fn sharing_rejects_relabelled_postgres_deadlock_snapshots_before_excluded_childr
 fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references() {
     let roster = culprit_portable_roster::builtin_roster();
     use crate::{BaselinePurpose, BaselineReference, CountBaseline, ScanReference};
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.bind_identity(crate::DatabaseIdentity::server(
         crate::engine_ids::POSTGRES,
         &snapshot.server.database.clone(),
@@ -861,7 +869,8 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
 fn population_selection_remains_correlated_without_sharing_native_replica_metadata() {
     let roster = culprit_portable_roster::builtin_roster();
     use crate::{RuntimePopulation, RuntimePopulationCatalog, SnapshotOptions, telemetry::NativeIdentity};
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let selected = NativeIdentity::new("private-group-canary");
     snapshot.options = Some(SnapshotOptions { workload_population: Some(selected.clone()), ..Default::default() });
     let workload = snapshot.workload.as_mut().unwrap();
@@ -895,7 +904,8 @@ fn population_selection_remains_correlated_without_sharing_native_replica_metada
 #[test]
 fn sharing_preserves_safe_native_unpartitioned_proof_without_inventing_it() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let catalog = snapshot.workload.as_ref().unwrap().population_catalog.clone().unwrap();
     assert!(catalog.is_valid() && !catalog.partitioned && catalog.populations.is_empty());
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
@@ -915,7 +925,8 @@ fn sharing_preserves_safe_native_unpartitioned_proof_without_inventing_it() {
 #[test]
 fn top_level_population_discovery_never_shares_private_catalog_names_or_invents_unpartitioned_proof() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let safe = snapshot.workload.as_ref().unwrap().population_catalog.clone().unwrap();
     snapshot.workload = None;
     snapshot.runtime_populations = Some(safe.clone());
@@ -1206,7 +1217,7 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
         snapshot.tables[0].storage = Some(crate::TableStorage { options: vec![source.into()], ..Default::default() });
     };
 
-    let mut mysql: Snapshot = serde_json::from_str(mysql).unwrap();
+    let mut mysql: SnapshotDraft = serde_json::from_str(mysql).unwrap();
     set_bound(&mut mysql);
     let shared = redact(&mysql);
     assert_eq!(
@@ -1218,7 +1229,7 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
         "e907c079f2d5bc1fbfd1011bc720858a00681cc2f0a4c0e4fe7f581073f7928c"
     );
 
-    let mut postgres: Snapshot = serde_json::from_str(postgres).unwrap();
+    let mut postgres: SnapshotDraft = serde_json::from_str(postgres).unwrap();
     let mut expected = redact(&postgres);
     set_bound(&mut expected);
     set_bound(&mut postgres);
@@ -1297,7 +1308,8 @@ fn f67_conflicting_masks_withhold_executable_sql() {
 #[test]
 fn f70_finding_labels_mask_literals_from_both_owners() {
     let (mut snapshot, mut finding) = finding_with_current_plan();
-    let postgres: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let postgres: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let query =
         snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == finding.queries[0].id).unwrap();
     query.plan = postgres.queries().iter().find_map(|query| query.plan.clone());
@@ -1462,7 +1474,8 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     // Both rows use SQL Server plans. Only ambiguity can bring PostgreSQL into this mask.
     masked(&finding, &snapshot);
 
-    let postgres: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let postgres: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let workload = snapshot.workload.as_mut().unwrap();
     let mut duplicate = workload.queries[index].clone();
     duplicate.plan = Some(postgres.queries().iter().find_map(|query| query.plan.clone()).unwrap());
@@ -1498,7 +1511,8 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
 
-    let postgres: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let postgres: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let retained = postgres.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     let query =
         snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == finding.queries[0].id).unwrap();
@@ -1706,7 +1720,7 @@ fn f83_column_and_index_names_must_match_their_catalog_binding() {
 #[test]
 fn f70_plain_double_quoted_labels_are_withheld_without_requiring_code_spans() {
     let (mut snapshot, mut finding) = finding_with_current_plan();
-    let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let mysql: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
     let plan = mysql.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     let query =
         snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == finding.queries[0].id).unwrap();
