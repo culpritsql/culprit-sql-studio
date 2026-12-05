@@ -77,20 +77,21 @@ async fn admission_acknowledgement_reports_one_observation_with_another_still_pe
     assert_eq!(retargeted["original_target"]["database"], "orders");
     assert_eq!(retargeted["current_name"], "orders");
     assert_eq!(retargeted["original_route_current"], false);
-    let text = cli(&home).args(["collect", "admission", "status"]).output().unwrap();
+    let text = cli(&home).env("CULPRIT_LANG", "en").args(["collect", "admission", "status"]).output().unwrap();
     assert!(text.status.success());
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(text.contains("original.fixture.invalid"));
     assert!(!text.contains("replacement.fixture.invalid"));
-    assert!(text.contains(&culprit_core::t!("collection.admission.route_changed")));
+    assert!(text.contains("The original saved route is no longer current."), "{text}");
     let acknowledged = cli(&home)
+        .env("CULPRIT_LANG", "en")
         .args(["collect", "admission", "acknowledge", second.as_str(), "--source-quiescent"])
         .output()
         .unwrap();
     assert!(acknowledged.status.success(), "{}", String::from_utf8_lossy(&acknowledged.stderr));
     let text = String::from_utf8(acknowledged.stdout).unwrap();
     assert!(text.contains(&second));
-    assert!(!text.contains(&culprit_core::t!("collection.admission.quiet")));
+    assert!(!text.contains("No unresolved database work is recorded for this workspace."), "{text}");
     let remaining = status();
     assert_eq!(remaining["pending"].as_array().unwrap().len(), 1);
     assert_eq!(remaining["pending"][0]["status"]["observation_id"], first);
