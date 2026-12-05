@@ -94,7 +94,7 @@ mod tests {
             culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap(),
             culprit_portable_roster::builtin_roster(),
         ] {
-            let access = RetainedAccess::resolve(Some(&roster), crate::engine_ids::MYSQL).unwrap();
+            let access = RetainedAccess::resolve(&roster, crate::engine_ids::MYSQL).unwrap();
             let mut rows = FindingRows::new();
             let mut budget = OutputBudget::new(&envelope).unwrap();
             rows.admit_from_snapshot(&row.finding, row.clone(), &snapshot, access, &mut budget).unwrap();

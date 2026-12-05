@@ -34,7 +34,7 @@ pub(in crate::retained_synthesis::checks_synthesis) fn answered_stages(
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],
     episode: &DiagnosticEpisode,
-    roster: Option<&Roster>,
+    roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
     for (focus, answer) in selected(episode) {
@@ -44,17 +44,12 @@ pub fn append(
             }
             continue;
         };
-        if let Some(roster) = roster {
-            roster.admit_value(answer)?;
-        }
+        roster.admit_value(answer)?;
         if focus.output_request().is_some() {
             let Some((basis, position)) = selected.basis else { continue };
             let source = basis.source();
             let id = source.target.engine();
-            let owner = match roster {
-                Some(roster) => roster.require(&id)?,
-                None => return Err(EngineRefusal::InvalidSource.into()),
-            };
+            let owner = roster.require(&id)?;
             if !focus.matches_original_in(source, basis.records()[position].row(), owner) {
                 return Err(locate_error!(invalid()));
             }

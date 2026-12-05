@@ -34,13 +34,7 @@ pub fn analyze_statement_counters(
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<StatementCounterOutcome> {
-    analyze_statement_counters_impl(
-        primary,
-        originals,
-        pipeline,
-        catalogs,
-        Some(&culprit_portable_roster::builtin_roster()),
-    )
+    analyze_statement_counters_in(primary, originals, pipeline, catalogs, &culprit_portable_roster::builtin_roster())
 }
 
 pub fn analyze_statement_counters_in(
@@ -50,22 +44,10 @@ pub fn analyze_statement_counters_in(
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
 ) -> Result<StatementCounterOutcome> {
-    analyze_statement_counters_impl(primary, originals, pipeline, catalogs, Some(roster))
-}
-
-fn analyze_statement_counters_impl(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    catalogs: &catalogs::CatalogContext,
-    roster: Option<&Roster>,
-) -> Result<StatementCounterOutcome> {
     let (primary_snapshot, primary_rows) = counter_snapshot(primary)?;
-    if let Some(roster) = roster {
-        catalogs.require_primary(primary)?;
-        for original in originals {
-            roster.require(&original.source().target.engine())?;
-        }
+    catalogs.require_primary(primary)?;
+    for original in originals {
+        roster.require(&original.source().target.engine())?;
     }
     let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
     culprit_core::analysis::statement_work::explain_in(

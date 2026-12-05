@@ -43,7 +43,7 @@ impl CatalogContext {
         Self::from_originals_with(
             primary,
             originals,
-            RetainedAccess::resolve(Some(&fixture_roster), primary.source().target.engine())?,
+            RetainedAccess::resolve(&fixture_roster, primary.source().target.engine())?,
         )
     }
 
@@ -74,7 +74,7 @@ impl CatalogContext {
         roster: &Roster,
     ) -> Result<Self> {
         Self::select_catalog_primary(primary, originals, true, || {
-            RetainedAccess::resolve(Some(roster), primary.source().target.engine())
+            RetainedAccess::resolve(roster, primary.source().target.engine())
         })
         .map(|(context, _)| context)
     }

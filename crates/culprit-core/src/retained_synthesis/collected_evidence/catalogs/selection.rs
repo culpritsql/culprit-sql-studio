@@ -32,7 +32,7 @@ pub fn same_scope(
     same_scope_with(
         primary,
         original,
-        RetainedAccess::resolve(Some(&fixture_roster), primary.source().target.engine()).expect("fixture owner"),
+        RetainedAccess::resolve(&fixture_roster, primary.source().target.engine()).expect("fixture owner"),
     )
 }
 

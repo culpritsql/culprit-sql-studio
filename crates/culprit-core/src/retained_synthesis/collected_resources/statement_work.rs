@@ -5,13 +5,6 @@ use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;
 
 pub fn statement_work_in(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<CollectedStatementWorkAnalysis> {
-    statement_work_with(capture, Some(roster))
-}
-
-fn statement_work_with(
-    capture: &EvidenceCapture,
-    roster: Option<&crate::Roster>,
-) -> Result<CollectedStatementWorkAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::StatementCounters)?;
     input.database()?;
     let observations = input.rows()?;

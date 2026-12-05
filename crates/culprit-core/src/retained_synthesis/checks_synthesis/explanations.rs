@@ -88,7 +88,7 @@ impl<'a> IncidentExplanations<'a> {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
-        self.for_episode_impl(episode, Some(&culprit_portable_roster::builtin_roster()))
+        self.for_episode_impl(episode, &culprit_portable_roster::builtin_roster())
     }
 
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
@@ -101,7 +101,7 @@ impl<'a> IncidentExplanations<'a> {
                 roster,
             )?;
         }
-        self.for_episode_impl(episode, Some(roster))
+        self.for_episode_impl(episode, roster)
     }
 
     fn validate_selection(&self, episode: &DiagnosticEpisode) -> Result<()> {
@@ -144,18 +144,13 @@ impl<'a> IncidentExplanations<'a> {
         Ok(())
     }
 
-    fn for_episode_impl(&self, episode: &DiagnosticEpisode, roster: Option<&Roster>) -> Result<Explanation> {
+    fn for_episode_impl(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
         let jobs = self.jobs.get_or_init(|| job_history::JobHistory::new(self.originals));
         let mut explanation = from_report(self.originals, episode, jobs, roster)?;
         source_answers::append(self.originals, episode, roster, &mut explanation)?;
-        match roster {
-            Some(roster) => {
-                if let Some((basis, _)) = resolve(self.originals, &episode.first)? {
-                    let owner = roster.require(&basis.source().target.engine())?;
-                    commit_pipeline::append_in(self.originals, episode, owner, &mut explanation)?;
-                }
-            }
-            None => return Err(EngineRefusal::InvalidSource.into()),
+        if let Some((basis, _)) = resolve(self.originals, &episode.first)? {
+            let owner = roster.require(&basis.source().target.engine())?;
+            commit_pipeline::append_in(self.originals, episode, owner, &mut explanation)?;
         }
         explanation.candidates = super::incidents::distinct(explanation.candidates)?;
         Ok(explanation)
@@ -166,7 +161,7 @@ fn from_report(
     originals: &[&dyn OriginalProjection<NativeProjection>],
     episode: &DiagnosticEpisode,
     jobs: &job_history::JobHistory<'_>,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) -> Result<Explanation> {
     let Some(report) = &episode.report else { return Ok(Explanation::default()) };
     let reference = report.evidence();
@@ -252,7 +247,7 @@ fn push_unique(values: &mut Vec<String>, value: String) {
 #[cfg(any(test, feature = "test-support"))]
 pub fn blocking(original: &dyn OriginalProjection<NativeProjection>) -> Result<Explanation> {
     let fixture_roster = culprit_portable_roster::builtin_roster();
-    blocking_impl(original, RetainedAccess::resolve(Some(&fixture_roster), original.source().target.engine())?)
+    blocking_impl(original, RetainedAccess::resolve(&fixture_roster, original.source().target.engine())?)
 }
 
 fn blocking_rows(original: &dyn OriginalProjection<NativeProjection>) -> Vec<ActivityFrameRow<'_>> {
@@ -423,7 +418,7 @@ pub fn original_observation(
     original_observation_impl(
         original,
         position,
-        RetainedAccess::resolve(Some(&fixture_roster), original.source().target.engine())?,
+        RetainedAccess::resolve(&fixture_roster, original.source().target.engine())?,
     )
 }
 
@@ -436,7 +431,7 @@ pub fn original_observation_in(
     let source = original.source();
     let records = || original.records().iter().map(|row| row.row());
     culprit_evidence::original_projection::admit_records_in(source, records(), roster)?;
-    original_observation_impl(original, position, RetainedAccess::resolve(Some(roster), source.target.engine())?)
+    original_observation_impl(original, position, RetainedAccess::resolve(roster, source.target.engine())?)
 }
 
 fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<()> {

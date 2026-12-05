@@ -10,7 +10,7 @@ use culprit_model::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &QueryCompilationAnswer,
-    roster: Option<&Roster>,
+    roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
     if !answer.is_valid() {
@@ -30,7 +30,7 @@ pub fn append(
     let outcome = super::super::super::source(&read, crate::source_id::QUERY_COMPILATION)?;
     let context = NativeReadContext::from_snapshot(result_original.source())?;
     let observations = read.observations.iter().collect::<Vec<_>>();
-    let engine = EngineAccess::admitted(roster.ok_or(EngineRefusal::InvalidSource)?.require(&context.target.engine())?);
+    let engine = EngineAccess::admitted(roster.require(&context.target.engine())?);
     let report = culprit_core::analysis::compilation::explain(CompilationEvidence {
         engine,
         context: Some(&context),

@@ -10,7 +10,7 @@ impl MysqlAnswer {
     pub(super) fn append_retained(
         &self,
         original: &dyn OriginalProjection<NativeProjection>,
-        roster: Option<&Roster>,
+        roster: &Roster,
         followup: &mut Explanation,
     ) -> Result<()> {
         match self {

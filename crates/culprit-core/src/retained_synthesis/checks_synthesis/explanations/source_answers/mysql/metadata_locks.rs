@@ -5,7 +5,7 @@ use culprit_model::locate_error;
 pub fn append(
     original: &dyn OriginalProjection<NativeProjection>,
     answer: &MetadataLockContextAnswer,
-    roster: Option<&Roster>,
+    roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
     if !answer.is_valid() || original.source().observation.execution_context() != Some(&answer.result_context) {
@@ -23,7 +23,6 @@ pub fn append(
             _ => Err(locate_error!(invalid())),
         })
         .collect::<Result<Vec<_>>>()?;
-    let roster = roster.ok_or(EngineRefusal::InvalidSource)?;
     let report = culprit_core::analysis::focused_blocking::explain_in_roster(
         original.source(),
         &rows,
