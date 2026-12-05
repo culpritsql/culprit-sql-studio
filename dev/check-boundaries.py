@@ -2857,7 +2857,8 @@ def verify_mysql_native_ownership(root, rust):
         r"MysqlMetadataLock(?:Availability|Origin|Point|Resource|Ticket)|MysqlMetadataTransactionEvent|"
         r"MysqlSessionContext|MysqlStatusReading|MysqlConnectionRefusalInterval|MysqlEventsMetadata|"
         r"MysqlEventsSnapshot|MysqlDigestReading|MysqlDigestRegression|MysqlQuestion|MysqlPrerequisite|"
-        r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup)\b"
+        r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup|"
+        r"ReplicationMember(?:Reading|Identity|Interval|Counters|Condition))\b"
     )
     if (core / "lib.rs").is_file():
         for path, code in rust.under(core):

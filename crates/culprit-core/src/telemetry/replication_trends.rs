@@ -25,7 +25,10 @@ pub fn replication_trend_context(source: &CollectionDescription) -> Option<Nativ
             && (culprit_postgres_knowledge::replication::owns_channel_trend(
                 &source.target.engine(),
                 source.source.as_str(),
-            ) || mysql::supports_channel_trend(source.target.engine(), source.source.as_str()))
+            ) || culprit_mysql_knowledge::replication_trends::owns_channel_capture(
+                &source.target.engine(),
+                &source.source,
+            ))
             && source.target.database().is_some()
             && execution.target == source.target
             && execution.partition == source.partition
@@ -53,59 +56,61 @@ pub enum ReplicationGauge {
     GaleraSendQueue,
 }
 impl ReplicationGauge {
-    fn minimum_growth(self) -> u64 {
-        const SIGNIFICANT_BYTES: u64 = 64 * 1024 * 1024;
-        const LAG_SECONDS: u64 = 30;
-        const QUEUED_TRANSACTIONS: u64 = 100;
-        match self {
-            Self::RetainedWal | Self::SenderReplayBytes => SIGNIFICANT_BYTES,
-            Self::ChannelLag => LAG_SECONDS,
-            _ => QUEUED_TRANSACTIONS,
-        }
+    fn mysql_gauge(self) -> Option<mysql::Gauge> {
+        Some(match self {
+            Self::ChannelLag => mysql::Gauge::ChannelLag,
+            Self::CertificationQueue => mysql::Gauge::CertificationQueue,
+            Self::ApplierQueue => mysql::Gauge::ApplierQueue,
+            Self::GaleraReceiveQueue => mysql::Gauge::GaleraReceiveQueue,
+            Self::GaleraSendQueue => mysql::Gauge::GaleraSendQueue,
+            Self::RetainedWal | Self::SenderReplayBytes => return None,
+        })
     }
+
     pub fn observed_growth(self, earlier: u64, later: u64) -> bool {
-        later.checked_sub(earlier).is_some_and(|growth| growth >= self.minimum_growth())
+        const SIGNIFICANT_BYTES: u64 = 64 * 1024 * 1024;
+        let threshold = self.mysql_gauge().map_or(SIGNIFICANT_BYTES, mysql::Gauge::minimum_growth);
+        later.checked_sub(earlier).is_some_and(|growth| growth >= threshold)
     }
+
     pub fn verification(self) -> crate::i18n::Message {
         match self {
             Self::RetainedWal => crate::message!("incident.trend.slot.verify"),
             Self::SenderReplayBytes => crate::message!("incident.trend.sender.verify"),
-            Self::ChannelLag => crate::message!("incident.trend.channel.verify"),
-            Self::CertificationQueue | Self::ApplierQueue => crate::message!("incident.trend.group.verify"),
-            Self::GaleraReceiveQueue | Self::GaleraSendQueue => crate::message!("incident.trend.galera.verify"),
+            Self::ChannelLag => mysql::Gauge::ChannelLag.verification(),
+            Self::CertificationQueue => mysql::Gauge::CertificationQueue.verification(),
+            Self::ApplierQueue => mysql::Gauge::ApplierQueue.verification(),
+            Self::GaleraReceiveQueue => mysql::Gauge::GaleraReceiveQueue.verification(),
+            Self::GaleraSendQueue => mysql::Gauge::GaleraSendQueue.verification(),
         }
     }
+
     pub fn change(self, subject: &str, before: u64, after: u64) -> crate::i18n::Message {
-        let before = self.format_value(before);
-        let after = self.format_value(after);
         match self {
-            Self::RetainedWal => crate::message!("incident.trend.slot", name = subject, before = before, after = after),
-            Self::SenderReplayBytes => {
-                crate::message!("incident.trend.sender", name = subject, before = before, after = after)
-            }
-            Self::ChannelLag => {
-                crate::message!("incident.trend.channel", name = subject, before = before, after = after)
-            }
-            Self::CertificationQueue => {
-                crate::message!("incident.trend.certification", name = subject, before = before, after = after)
-            }
-            Self::ApplierQueue => {
-                crate::message!("incident.trend.applier", name = subject, before = before, after = after)
-            }
-            Self::GaleraReceiveQueue => {
-                crate::message!("incident.trend.galera_receive", name = subject, before = before, after = after)
-            }
-            Self::GaleraSendQueue => {
-                crate::message!("incident.trend.galera_send", name = subject, before = before, after = after)
-            }
+            Self::RetainedWal => crate::message!(
+                "incident.trend.slot",
+                name = subject,
+                before = self.format_value(before),
+                after = self.format_value(after)
+            ),
+            Self::SenderReplayBytes => crate::message!(
+                "incident.trend.sender",
+                name = subject,
+                before = self.format_value(before),
+                after = self.format_value(after)
+            ),
+            Self::ChannelLag => mysql::Gauge::ChannelLag.change(subject, before, after),
+            Self::CertificationQueue => mysql::Gauge::CertificationQueue.change(subject, before, after),
+            Self::ApplierQueue => mysql::Gauge::ApplierQueue.change(subject, before, after),
+            Self::GaleraReceiveQueue => mysql::Gauge::GaleraReceiveQueue.change(subject, before, after),
+            Self::GaleraSendQueue => mysql::Gauge::GaleraSendQueue.change(subject, before, after),
         }
     }
 
     pub fn format_value(self, value: u64) -> String {
-        match self {
-            Self::RetainedWal | Self::SenderReplayBytes => crate::format::bytes(value as f64),
-            Self::ChannelLag => crate::format::duration(value as f64 * 1000.),
-            _ => crate::format::digits(value.to_string()),
+        match self.mysql_gauge() {
+            Some(gauge) => gauge.format_value(value),
+            None => crate::format::bytes(value as f64),
         }
     }
 }

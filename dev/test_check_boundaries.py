@@ -3189,6 +3189,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                 "pub enum MysqlFact { MetadataLockContextScope }",
                 "pub struct MysqlEventsSnapshot;",
                 "pub struct MysqlStatusReading;",
+                "pub struct ReplicationMemberInterval;",
             ):
                 with self.subTest(declaration=declaration):
                     host.write_text(declaration)

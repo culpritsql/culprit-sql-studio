@@ -1,0 +1,254 @@
+//! Native replication gauges and their original measurement bindings.
+use culprit_model::{EngineId, MeasurementScope, NativeIdentity, i18n::Message};
+use culprit_protocol::NativeRecordIdentity;
+
+use crate::{
+    galera::{MARIADB_GALERA_SOURCE, MariadbGaleraPoint},
+    group_replication::{MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupStatistics},
+};
+
+pub const CHANNEL_CAPTURE: &str = "mysql-replication-channels";
+pub const CHANNEL_SOURCE: &str = "replication-channels";
+
+pub fn owns_channel_capture(owner: &EngineId, source: &str) -> bool {
+    *owner == crate::ID && source == CHANNEL_CAPTURE
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Gauge {
+    ChannelLag,
+    CertificationQueue,
+    ApplierQueue,
+    GaleraReceiveQueue,
+    GaleraSendQueue,
+}
+
+impl Gauge {
+    pub fn minimum_growth(self) -> u64 {
+        match self {
+            Self::ChannelLag => 30,
+            Self::CertificationQueue | Self::ApplierQueue | Self::GaleraReceiveQueue | Self::GaleraSendQueue => 100,
+        }
+    }
+
+    pub fn verification(self) -> Message {
+        match self {
+            Self::ChannelLag => culprit_model::message!("incident.trend.channel.verify"),
+            Self::CertificationQueue | Self::ApplierQueue => culprit_model::message!("incident.trend.group.verify"),
+            Self::GaleraReceiveQueue | Self::GaleraSendQueue => culprit_model::message!("incident.trend.galera.verify"),
+        }
+    }
+
+    pub fn change(self, subject: &str, before: u64, after: u64) -> Message {
+        let before = self.format_value(before);
+        let after = self.format_value(after);
+        match self {
+            Self::ChannelLag => {
+                culprit_model::message!("incident.trend.channel", name = subject, before = before, after = after)
+            }
+            Self::CertificationQueue => {
+                culprit_model::message!("incident.trend.certification", name = subject, before = before, after = after)
+            }
+            Self::ApplierQueue => {
+                culprit_model::message!("incident.trend.applier", name = subject, before = before, after = after)
+            }
+            Self::GaleraReceiveQueue => {
+                culprit_model::message!("incident.trend.galera_receive", name = subject, before = before, after = after)
+            }
+            Self::GaleraSendQueue => {
+                culprit_model::message!("incident.trend.galera_send", name = subject, before = before, after = after)
+            }
+        }
+    }
+
+    pub fn format_value(self, value: u64) -> String {
+        match self {
+            Self::ChannelLag => culprit_model::format::duration(value as f64 * 1000.),
+            Self::CertificationQueue | Self::ApplierQueue | Self::GaleraReceiveQueue | Self::GaleraSendQueue => {
+                culprit_model::format::digits(value.to_string())
+            }
+        }
+    }
+
+    pub fn accepts_identity(self, key: &NativeRecordIdentity) -> bool {
+        match (self, key) {
+            (Self::ChannelLag, NativeRecordIdentity::Replication { source, .. }) => source == CHANNEL_SOURCE,
+            (Self::CertificationQueue | Self::ApplierQueue, NativeRecordIdentity::Operational { source, .. }) => {
+                source == MYSQL_GROUP_STATISTICS_SOURCE
+            }
+            (Self::GaleraReceiveQueue | Self::GaleraSendQueue, NativeRecordIdentity::Operational { source, .. }) => {
+                source == MARIADB_GALERA_SOURCE
+            }
+            _ => false,
+        }
+    }
+}
+
+pub struct GaugeSample {
+    pub binding: NativeIdentity,
+    pub gauge: Gauge,
+    pub subject: String,
+    pub value: u64,
+}
+
+impl GaugeSample {
+    fn new(gauge: Gauge, binding: &NativeIdentity, subject: &str, value: u64) -> Self {
+        Self { gauge, binding: binding.clone(), subject: subject.into(), value }
+    }
+}
+
+pub fn group_gauges(stats: &MysqlGroupStatistics) -> Vec<GaugeSample> {
+    let Some(view) = stats.view_id.as_deref().filter(|v| !v.is_empty()) else { return vec![] };
+    let binding = NativeIdentity::new(&stats.member_id)
+        .qualified("group", &stats.group_id)
+        .qualified("channel", &stats.channel)
+        .qualified("view", view);
+    gauges(
+        &binding,
+        &stats.member_id,
+        [(Gauge::CertificationQueue, &stats.certification_queue), (Gauge::ApplierQueue, &stats.applier_queue)],
+    )
+}
+
+pub fn galera_gauges(point: &MariadbGaleraPoint) -> Vec<GaugeSample> {
+    let Some((node, cluster)) = galera_member(point) else { return vec![] };
+    let binding = NativeIdentity::new(node).qualified("cluster", cluster);
+    gauges(
+        &binding,
+        node,
+        [(Gauge::GaleraReceiveQueue, &point.receive_queue), (Gauge::GaleraSendQueue, &point.send_queue)],
+    )
+}
+
+fn gauges(binding: &NativeIdentity, subject: &str, counters: [(Gauge, &Option<String>); 2]) -> Vec<GaugeSample> {
+    counters
+        .into_iter()
+        .filter_map(|(gauge, text)| {
+            let value = text.as_deref()?.parse::<u64>().ok()?;
+            Some(GaugeSample::new(gauge, binding, subject, value))
+        })
+        .collect()
+}
+
+pub(crate) fn galera_member(point: &MariadbGaleraPoint) -> Option<(&str, &str)> {
+    if point.ready != Some(true)
+        || point.connected != Some(true)
+        || !point.component_status.as_deref().is_some_and(|state| state.eq_ignore_ascii_case("Primary"))
+        || point.local_state.as_deref() != Some("4")
+    {
+        return None;
+    }
+    let node = point.node_uuid.as_deref()?;
+    let cluster = point.cluster_state_uuid.as_deref()?;
+    (crate::instance::valid_uuid(node) && crate::instance::valid_uuid(cluster)).then_some((node, cluster))
+}
+
+#[derive(Clone, Copy)]
+pub enum ChannelUnit {
+    Count,
+    Seconds,
+}
+
+/// Lend existing native gauges, retaining their declared unit, scope, field and source.
+pub trait ChannelMeasurements {
+    fn identity(&self) -> &NativeIdentity;
+    fn scope(&self) -> MeasurementScope;
+    fn property(&self, name: &str) -> Option<&str>;
+    fn gauge(&self, key: &str, unit: ChannelUnit, native_fields: &[&str]) -> Option<u64>;
+}
+
+pub fn channel_name(data: &impl ChannelMeasurements) -> Option<&str> {
+    let channel = data.property("channel")?;
+    let native_key = NativeIdentity::new(serde_json::to_string(channel).ok()?);
+    (data.scope() == MeasurementScope::Server && *data.identity() == native_key).then_some(channel)
+}
+
+pub fn channel_lag(data: &impl ChannelMeasurements) -> Option<GaugeSample> {
+    let channel = channel_name(data)?;
+    if !["io_running", "sql_running"]
+        .iter()
+        .all(|key| data.property(key).is_some_and(|v| v.eq_ignore_ascii_case("yes")))
+        || data.gauge("configured-delay", ChannelUnit::Seconds, &["sql_delay"])? != 0
+    {
+        return None;
+    }
+    let server_id = data.gauge("source-server-id", ChannelUnit::Count, &["source_server_id", "master_server_id"])?;
+    if server_id == 0 {
+        return None;
+    }
+    let mut binding = data
+        .identity()
+        .clone()
+        .qualified("source_id", server_id.to_string())
+        .qualified("host", data.property("source_host")?)
+        .qualified("port", data.gauge("source-port", ChannelUnit::Count, &["source_port", "master_port"])?.to_string());
+    if let Some(uuid) = data.property("source_uuid") {
+        binding = binding.qualified("uuid", uuid);
+    }
+    let lag = data.gauge("lag-seconds", ChannelUnit::Seconds, &["seconds_behind_source", "seconds_behind_master"])?;
+    Some(GaugeSample::new(Gauge::ChannelLag, &binding, channel, lag))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Channel {
+        identity: NativeIdentity,
+        receiver: &'static str,
+        delay: u64,
+        server_id: u64,
+    }
+
+    impl ChannelMeasurements for Channel {
+        fn identity(&self) -> &NativeIdentity {
+            &self.identity
+        }
+
+        fn scope(&self) -> MeasurementScope {
+            MeasurementScope::Server
+        }
+
+        fn property(&self, name: &str) -> Option<&str> {
+            match name {
+                "channel" => Some(""),
+                "io_running" => Some(self.receiver),
+                "sql_running" => Some("Yes"),
+                "source_host" => Some("source.invalid"),
+                _ => None,
+            }
+        }
+
+        fn gauge(&self, key: &str, unit: ChannelUnit, native_fields: &[&str]) -> Option<u64> {
+            match (key, unit, native_fields) {
+                ("configured-delay", ChannelUnit::Seconds, ["sql_delay"]) => Some(self.delay),
+                ("source-server-id", ChannelUnit::Count, ["source_server_id", "master_server_id"]) => {
+                    Some(self.server_id)
+                }
+                ("source-port", ChannelUnit::Count, ["source_port", "master_port"]) => Some(3306),
+                ("lag-seconds", ChannelUnit::Seconds, ["seconds_behind_source", "seconds_behind_master"]) => Some(45),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_running_unconfigured_channel_with_a_native_source_identity_supplies_lag() {
+        let mut channel = Channel { identity: NativeIdentity::new("\"\""), receiver: "Yes", delay: 0, server_id: 7 };
+        let observed = channel_lag(&channel).unwrap();
+        assert_eq!(observed.subject, "");
+        assert_eq!(observed.value, 45);
+        assert_eq!(observed.binding.qualifiers.get("source_id").map(String::as_str), Some("7"));
+        channel.delay = 1;
+        assert!(channel_lag(&channel).is_none());
+        channel.delay = 0;
+        channel.receiver = "No";
+        assert!(channel_lag(&channel).is_none());
+        channel.receiver = "Yes";
+        channel.server_id = 0;
+        assert!(channel_lag(&channel).is_none());
+        channel.server_id = 7;
+        channel.identity = channel.identity.qualified("unobserved", "foreign");
+        assert!(channel_lag(&channel).is_none());
+    }
+}

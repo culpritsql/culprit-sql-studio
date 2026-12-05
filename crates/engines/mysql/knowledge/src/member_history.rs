@@ -1,0 +1,369 @@
+//! Exact native member histories for MySQL Group Replication and MariaDB Galera.
+use culprit_model::{Counter, ObservationBounds, ids::valid_evidence_key as valid_key};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    galera::{MARIADB_GALERA_SOURCE, MariadbGaleraPoint},
+    group_replication::{MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupStatistics, mysql_group_point_key},
+};
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub enum ReplicationMemberIdentity {
+    Galera { node: String, cluster: String },
+    MysqlGroup { member: String, group: String, channel: String, view: String },
+}
+
+impl ReplicationMemberIdentity {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Galera { node, .. } => node,
+            Self::MysqlGroup { member, .. } => member,
+        }
+    }
+
+    pub fn native_source(&self) -> &'static str {
+        match self {
+            Self::Galera { .. } => MARIADB_GALERA_SOURCE,
+            Self::MysqlGroup { .. } => MYSQL_GROUP_STATISTICS_SOURCE,
+        }
+    }
+
+    fn valid_for(&self, identity: &NativeRecordIdentity) -> bool {
+        let NativeRecordIdentity::Operational { source, key } = identity else { return false };
+        source == self.native_source()
+            && crate::instance::valid_uuid(self.name())
+            && match self {
+                Self::Galera { cluster, .. } => key == source && crate::instance::valid_uuid(cluster),
+                Self::MysqlGroup { member, group, channel, view } => {
+                    crate::instance::valid_uuid(group)
+                        && valid_key(channel)
+                        && valid_key(view)
+                        && mysql_group_point_key(source, group, channel, member).is_ok_and(|expected| expected == *key)
+                }
+            }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub enum ReplicationMemberCounters {
+    Galera {
+        certification_failures: Option<String>,
+        applier_aborts: Option<String>,
+        paused_nanoseconds: Option<String>,
+    },
+    MysqlGroup {
+        local_rollbacks: String,
+    },
+}
+
+impl ReplicationMemberCounters {
+    fn valid_for(&self, member: &ReplicationMemberIdentity) -> bool {
+        match (self, member) {
+            (
+                Self::Galera { certification_failures, applier_aborts, paused_nanoseconds },
+                ReplicationMemberIdentity::Galera { .. },
+            ) => {
+                let values = [certification_failures, applier_aborts, paused_nanoseconds];
+                values.iter().any(|v| v.is_some()) && values.into_iter().flatten().all(|v| Counter::parse(v).is_ok())
+            }
+            (Self::MysqlGroup { local_rollbacks }, ReplicationMemberIdentity::MysqlGroup { .. }) => {
+                Counter::parse(local_rollbacks).is_ok()
+            }
+            _ => false,
+        }
+    }
+
+    fn increase<'a>(
+        &self,
+        condition: ReplicationMemberCondition,
+        before: &Self,
+        node: &'a str,
+        span: std::time::Duration,
+    ) -> Option<MemberImpact<'a>> {
+        match (condition, before, self) {
+            (
+                ReplicationMemberCondition::WriteConflicts,
+                Self::Galera { certification_failures: old_cert, applier_aborts: old_aborts, .. },
+                Self::Galera { certification_failures, applier_aborts, .. },
+            ) => {
+                let certification = matching_delta(old_cert.as_deref(), certification_failures.as_deref())?;
+                let aborts = matching_delta(old_aborts.as_deref(), applier_aborts.as_deref())?;
+                (certification > 0 || aborts > 0).then_some(MemberImpact::Galera { node, certification, aborts })
+            }
+            (
+                ReplicationMemberCondition::WriteConflicts,
+                Self::MysqlGroup { local_rollbacks: old },
+                Self::MysqlGroup { local_rollbacks },
+            ) => {
+                let count = delta(old, local_rollbacks)?;
+                (count > 0).then_some(MemberImpact::Group { member: node, count })
+            }
+            (
+                ReplicationMemberCondition::FlowControl,
+                Self::Galera { paused_nanoseconds: Some(old), .. },
+                Self::Galera { paused_nanoseconds: Some(current), .. },
+            ) => {
+                let nanoseconds = delta(old, current)?;
+                material_pause(nanoseconds, span).then_some(MemberImpact::FlowControl { nanoseconds })
+            }
+            _ => None,
+        }
+    }
+}
+
+fn delta(old: &str, new: &str) -> Option<u64> {
+    new.parse::<u64>().ok()?.checked_sub(old.parse().ok()?)
+}
+
+// Only the mechanisms present at both endpoints participate. Changed instrumentation breaks comparison.
+fn matching_delta(earlier: Option<&str>, later: Option<&str>) -> Option<u64> {
+    match (earlier, later) {
+        (Some(old), Some(new)) => delta(old, new),
+        (None, None) => Some(0),
+        _ => None,
+    }
+}
+
+fn material_pause(nanoseconds: u64, acquisition_span: std::time::Duration) -> bool {
+    const MINIMUM_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+    const MINIMUM_PERCENT: u128 = 20;
+    let elapsed = acquisition_span.as_nanos();
+    let paused = u128::from(nanoseconds);
+    paused >= MINIMUM_PAUSE.as_nanos() && paused <= elapsed && paused * 100 >= elapsed * MINIMUM_PERCENT
+}
+
+enum MemberImpact<'a> {
+    Galera { node: &'a str, certification: u64, aborts: u64 },
+    Group { member: &'a str, count: u64 },
+    FlowControl { nanoseconds: u64 },
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct ReplicationMemberReading {
+    pub reference: DiagnosticEvidenceRef,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub member: ReplicationMemberIdentity,
+    pub counters: ReplicationMemberCounters,
+}
+
+impl ReplicationMemberReading {
+    fn is_valid(&self) -> bool {
+        self.reference.is_valid()
+            && self.member.valid_for(&self.reference.native_key)
+            && self.counters.valid_for(&self.member)
+            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub enum ReplicationMemberCondition {
+    WriteConflicts,
+    FlowControl,
+}
+
+impl ReplicationMemberCondition {
+    pub const ALL: [Self; 2] = [Self::WriteConflicts, Self::FlowControl];
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct ReplicationMemberInterval {
+    pub condition: ReplicationMemberCondition,
+    pub before: ReplicationMemberReading,
+    pub after: ReplicationMemberReading,
+}
+
+impl ReplicationMemberInterval {
+    pub fn between(
+        condition: ReplicationMemberCondition,
+        before: &ReplicationMemberReading,
+        after: &ReplicationMemberReading,
+    ) -> Option<Self> {
+        Self::impact(condition, before, after)?;
+        Some(Self { condition, before: before.clone(), after: after.clone() })
+    }
+
+    fn impact<'a>(
+        condition: ReplicationMemberCondition,
+        before: &ReplicationMemberReading,
+        after: &'a ReplicationMemberReading,
+    ) -> Option<MemberImpact<'a>> {
+        let span = ObservationBounds::new(&before.observed_from, &after.observed_until)?.duration()?;
+        if !before.is_valid()
+            || !after.is_valid()
+            || before.member != after.member
+            || before.reference.capture == after.reference.capture
+            || before.reference.source_scope_id != after.reference.source_scope_id
+            || before.reference.native_key != after.reference.native_key
+            || !ObservationBounds::new(&before.observed_until, &after.observed_from)?.has_positive_duration()
+            || span > culprit_protocol::MAX_COUNTER_HISTORY_SPAN
+        {
+            return None;
+        }
+        after.counters.increase(condition, &before.counters, after.member.name(), span)
+    }
+
+    fn increase(&self) -> Option<MemberImpact<'_>> {
+        Self::impact(self.condition, &self.before, &self.after)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.increase().is_some()
+    }
+
+    pub fn native_source(&self) -> &'static str {
+        self.after.member.native_source()
+    }
+}
+
+impl ReplicationMemberInterval {
+    pub fn guidance(&self) -> String {
+        match self.condition {
+            ReplicationMemberCondition::WriteConflicts => culprit_model::t!("incident.group.writes.action"),
+            ReplicationMemberCondition::FlowControl => culprit_model::t!("incident.galera.flow.action"),
+        }
+    }
+
+    pub fn verification(&self) -> String {
+        match self.condition {
+            ReplicationMemberCondition::WriteConflicts => culprit_model::t!("incident.group.writes.verify"),
+            ReplicationMemberCondition::FlowControl => culprit_model::t!("incident.galera.flow.verify"),
+        }
+    }
+
+    pub fn title(&self) -> String {
+        let (from, until) = (&self.before.observed_from, &self.after.observed_until);
+        match self.increase() {
+            Some(MemberImpact::Galera { node, certification: n, .. }) if n > 0 => {
+                culprit_model::t!(
+                    "incident.galera.conflict.certification",
+                    node = node,
+                    count = culprit_model::format::digits(n.to_string()),
+                    n = n,
+                    from = from,
+                    until = until
+                )
+            }
+            Some(MemberImpact::Galera { node, aborts: n, .. }) => {
+                culprit_model::t!(
+                    "incident.galera.conflict.abort",
+                    node = node,
+                    count = culprit_model::format::digits(n.to_string()),
+                    n = n,
+                    from = from,
+                    until = until
+                )
+            }
+            Some(MemberImpact::Group { member, count: n }) => {
+                culprit_model::t!(
+                    "incident.group.local_rollbacks",
+                    node = member,
+                    count = culprit_model::format::digits(n.to_string()),
+                    n = n,
+                    from = from,
+                    until = until
+                )
+            }
+            Some(MemberImpact::FlowControl { nanoseconds }) => culprit_model::t!(
+                "incident.galera.flow.pause",
+                node = self.after.member.name(),
+                seconds = culprit_model::format::digits((nanoseconds / 1_000_000_000).to_string()),
+                n = nanoseconds / 1_000_000_000,
+                from = from,
+                until = until
+            ),
+            None => String::new(),
+        }
+    }
+
+    pub fn recorded_details(&self) -> Vec<String> {
+        match self.increase() {
+            Some(MemberImpact::Galera { certification, aborts, .. }) if certification > 0 && aborts > 0 => {
+                vec![culprit_model::t!(
+                    "incident.galera.conflict.overlap",
+                    count = culprit_model::format::digits(aborts.to_string()),
+                    n = aborts
+                )]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// An original point supplies the native clock and exact counters. The caller authenticates its source and receipt.
+pub fn galera_reading(
+    point: &MariadbGaleraPoint,
+    reference: &DiagnosticEvidenceRef,
+) -> Option<ReplicationMemberReading> {
+    let (node, cluster) = crate::replication_trends::galera_member(point)?;
+    checked_reading(
+        reference,
+        &point.observed_from,
+        &point.observed_until,
+        ReplicationMemberIdentity::Galera { node: node.into(), cluster: cluster.into() },
+        ReplicationMemberCounters::Galera {
+            paused_nanoseconds: point.paused_nanoseconds.clone(),
+            certification_failures: point.certification_failures.clone(),
+            applier_aborts: point.applier_aborts.clone(),
+        },
+    )
+}
+
+pub fn group_reading(
+    stats: &MysqlGroupStatistics,
+    target: &CollectionTarget,
+    reference: &DiagnosticEvidenceRef,
+) -> Option<ReplicationMemberReading> {
+    let CollectionTarget::Shared(observer) = target else { return None };
+    if observer.native.id != stats.member_id
+        || observer.namespace.qualifiers.get("server_uuid") != Some(&stats.member_id)
+    {
+        return None;
+    }
+    checked_reading(
+        reference,
+        &stats.observed_at,
+        &stats.observed_at,
+        ReplicationMemberIdentity::MysqlGroup {
+            member: stats.member_id.clone(),
+            group: stats.group_id.clone(),
+            channel: stats.channel.clone(),
+            view: stats.view_id.clone()?,
+        },
+        ReplicationMemberCounters::MysqlGroup { local_rollbacks: stats.local_rollback.clone()? },
+    )
+}
+
+fn checked_reading(
+    reference: &DiagnosticEvidenceRef,
+    from: &str,
+    until: &str,
+    member: ReplicationMemberIdentity,
+    counters: ReplicationMemberCounters,
+) -> Option<ReplicationMemberReading> {
+    let reading = ReplicationMemberReading {
+        reference: reference.clone(),
+        observed_from: from.into(),
+        observed_until: until.into(),
+        member,
+        counters,
+    };
+    reading.is_valid().then_some(reading)
+}

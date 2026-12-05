@@ -102,14 +102,7 @@ impl ReplicationGauge {
             (Self::SenderReplayBytes, NativeRecordIdentity::Replication { source, .. }) => {
                 source == "pg_stat_replication"
             }
-            (Self::ChannelLag, NativeRecordIdentity::Replication { source, .. }) => source == "replication-channels",
-            (Self::CertificationQueue | Self::ApplierQueue, NativeRecordIdentity::Operational { source, .. }) => {
-                source == MYSQL_GROUP_STATISTICS_SOURCE
-            }
-            (Self::GaleraReceiveQueue | Self::GaleraSendQueue, NativeRecordIdentity::Operational { source, .. }) => {
-                source == MARIADB_GALERA_SOURCE
-            }
-            _ => false,
+            (gauge, key) => gauge.mysql_gauge().is_some_and(|native| native.accepts_identity(key)),
         }
     }
 }

@@ -50,35 +50,11 @@ pub(super) fn sample(source: &CollectionDescription, row: &ReplicationObservatio
                 gauge("behind", CounterUnit::Bytes, &["behind"])?,
             )
         }
-        ("mysql-replication-channels", "replication-channels") => {
-            let channel = text("channel")?;
-            if data.identity != NativeIdentity::new(serde_json::to_string(channel).ok()?)
-                || !["io_running", "sql_running"]
-                    .iter()
-                    .all(|key| text(key).is_some_and(|v| v.eq_ignore_ascii_case("yes")))
-                || gauge("configured-delay", CounterUnit::Seconds, &["sql_delay"])? != 0
-            {
-                return None;
-            }
-            let server_id = gauge("source-server-id", CounterUnit::Count, &["source_server_id", "master_server_id"])?;
-            if server_id == 0 {
-                return None;
-            }
-            let mut binding = data
-                .identity
-                .clone()
-                .qualified("source_id", server_id.to_string())
-                .qualified("host", text("source_host")?)
-                .qualified(
-                    "port",
-                    gauge("source-port", CounterUnit::Count, &["source_port", "master_port"])?.to_string(),
-                );
-            if let Some(uuid) = text("source_uuid") {
-                binding = binding.qualified("uuid", uuid);
-            }
-            let value =
-                gauge("lag-seconds", CounterUnit::Seconds, &["seconds_behind_source", "seconds_behind_master"])?;
-            (ReplicationGauge::ChannelLag, binding, channel, value)
+        (
+            culprit_mysql_knowledge::replication_trends::CHANNEL_CAPTURE,
+            culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE,
+        ) => {
+            return culprit_mysql_knowledge::replication_trends::channel_lag(data).map(ReplicationGaugeSample::from);
         }
         _ => return None,
     };

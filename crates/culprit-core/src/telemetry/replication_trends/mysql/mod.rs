@@ -1,10 +1,103 @@
-//! MySQL and MariaDB replication trend contexts, membership gauges, and member counter readings.
+//! Compose native replication measurements with the verified host row and capture context.
 use super::*;
+use culprit_mysql_knowledge::{member_history, replication_trends as native};
+pub(super) use native::Gauge;
+use native::{ChannelMeasurements, ChannelUnit};
 
-pub(super) mod membership;
+impl ChannelMeasurements for NativeCounterSet {
+    fn identity(&self) -> &NativeIdentity {
+        &self.identity
+    }
+
+    fn scope(&self) -> crate::MeasurementScope {
+        self.scope
+    }
+
+    fn property(&self, name: &str) -> Option<&str> {
+        self.properties.get(name).map(String::as_str)
+    }
+
+    fn gauge(&self, key: &str, unit: ChannelUnit, native_fields: &[&str]) -> Option<u64> {
+        let unit = match unit {
+            ChannelUnit::Count => CounterUnit::Count,
+            ChannelUnit::Seconds => CounterUnit::Seconds,
+        };
+        self.counters
+            .iter()
+            .find(|value| {
+                value.key == key
+                    && value.native_object == native::CHANNEL_SOURCE
+                    && native_fields.contains(&value.native_name.as_str())
+                    && value.unit == unit
+                    && value.nature == CounterNature::Gauge
+                    && value.scope == self.scope
+            })?
+            .value
+            .integer()
+    }
+}
+
+impl From<native::GaugeSample> for ReplicationGaugeSample {
+    fn from(sample: native::GaugeSample) -> Self {
+        let gauge = match sample.gauge {
+            Gauge::ChannelLag => ReplicationGauge::ChannelLag,
+            Gauge::CertificationQueue => ReplicationGauge::CertificationQueue,
+            Gauge::ApplierQueue => ReplicationGauge::ApplierQueue,
+            Gauge::GaleraReceiveQueue => ReplicationGauge::GaleraReceiveQueue,
+            Gauge::GaleraSendQueue => ReplicationGauge::GaleraSendQueue,
+        };
+        Self { binding: sample.binding, gauge, subject: sample.subject, value: sample.value }
+    }
+}
+
+enum MemberPoint<'a> {
+    Group(&'a MysqlGroupStatistics),
+    Galera(&'a MariadbGaleraPoint),
+}
+
+impl<'a> MemberPoint<'a> {
+    fn from_observation(source: &CollectionDescription, row: &'a crate::Observation) -> Option<Self> {
+        use crate::ObservationBody;
+        use crate::facts::{EngineFact, MysqlFact};
+        match &row.body {
+            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlGroupReplication(point)))
+                if group_point_fits_source(point, source)
+                    && row.source == point.source()
+                    && point.key().as_ref().ok() == Some(&row.key) =>
+            {
+                let MysqlGroupReplicationPoint::Statistics(stats) = point.as_ref() else { return None };
+                Some(Self::Group(stats))
+            }
+            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MariadbGalera(point)))
+                if galera_point_fits_source(point, source)
+                    && row.source == point.source()
+                    && point.key().as_ref().ok() == Some(&row.key) =>
+            {
+                Some(Self::Galera(point))
+            }
+            _ => None,
+        }
+    }
+}
 
 pub(super) fn samples(source: &CollectionDescription, row: &crate::Observation) -> Vec<ReplicationGaugeSample> {
-    membership::samples(source, row)
+    let samples = match MemberPoint::from_observation(source, row) {
+        Some(MemberPoint::Group(stats)) => native::group_gauges(stats),
+        Some(MemberPoint::Galera(point)) => native::galera_gauges(point),
+        None => return vec![],
+    };
+    samples.into_iter().map(ReplicationGaugeSample::from).collect()
+}
+
+pub(super) fn member_reading(
+    source: &CollectionDescription,
+    row: &DiagnosticOriginalRow<'_>,
+) -> Option<ReplicationMemberReading> {
+    let TelemetryRecord::Operational(observation) = row.record else { return None };
+    match MemberPoint::from_observation(source, observation)? {
+        MemberPoint::Group(stats) => member_history::group_reading(stats, &source.target, row.reference),
+        MemberPoint::Galera(point) => member_history::galera_reading(point, row.reference),
+    }
 }
 
 pub(super) fn engine_trend_context(source: &CollectionDescription) -> Option<NativeReadContext> {
@@ -19,56 +112,6 @@ pub(super) fn engine_trend_context(source: &CollectionDescription) -> Option<Nat
             scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GaleraScope { .. })),
             ..
         } => galera_context(source).ok(),
-        _ => None,
-    }
-}
-
-pub(super) fn supports_channel_trend(engine: crate::EngineId, source_name: &str) -> bool {
-    engine == crate::engine_ids::MYSQL && source_name == "mysql-replication-channels"
-}
-
-pub(in crate::telemetry::replication_trends) fn member_reading_from_row(
-    source: &CollectionDescription,
-    observation: &crate::Observation,
-) -> Option<(String, String, ReplicationMemberIdentity, ReplicationMemberCounters)> {
-    match &observation.body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
-            point,
-        ))) => {
-            let (node, cluster) = membership::galera_member(source, observation, point)?;
-            Some((
-                point.observed_from.clone(),
-                point.observed_until.clone(),
-                ReplicationMemberIdentity::Galera { node: node.into(), cluster: cluster.into() },
-                ReplicationMemberCounters::Galera {
-                    paused_nanoseconds: point.paused_nanoseconds.clone(),
-                    certification_failures: point.certification_failures.clone(),
-                    applier_aborts: point.applier_aborts.clone(),
-                },
-            ))
-        }
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-            crate::facts::MysqlFact::MysqlGroupReplication(point),
-        )) => {
-            let stats = membership::group_statistics(source, observation, point)?;
-            let CollectionTarget::Shared(observer) = &source.target else { return None };
-            if observer.native.id != stats.member_id
-                || observer.namespace.qualifiers.get("server_uuid") != Some(&stats.member_id)
-            {
-                return None;
-            }
-            Some((
-                stats.observed_at.clone(),
-                stats.observed_at.clone(),
-                ReplicationMemberIdentity::MysqlGroup {
-                    member: stats.member_id.clone(),
-                    group: stats.group_id.clone(),
-                    channel: stats.channel.clone(),
-                    view: stats.view_id.clone()?,
-                },
-                ReplicationMemberCounters::MysqlGroup { local_rollbacks: stats.local_rollback.clone()? },
-            ))
-        }
         _ => None,
     }
 }

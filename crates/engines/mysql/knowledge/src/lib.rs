@@ -26,6 +26,7 @@ pub mod operations;
 pub mod reads;
 pub mod replica_view;
 pub mod replication;
+pub mod replication_trends;
 pub mod request_work;
 pub mod session_context;
 pub mod session_memory;
@@ -52,6 +53,7 @@ pub mod innodb_waits;
 pub mod warehouse_replay;
 
 pub mod lock_capture;
+pub mod member_history;
 pub mod metadata_locks;
 
 pub mod failure_advice;

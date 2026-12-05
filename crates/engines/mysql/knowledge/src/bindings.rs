@@ -39,6 +39,11 @@ fn export_engine_declarations() {
     crate::source_question::MysqlAnswer::<()>::export(&config).unwrap();
     crate::source_question::MetadataLockContextAnswer::<()>::export(&config).unwrap();
     crate::capture_dataset::MysqlCaptureDataset::export(&config).unwrap();
+    crate::member_history::ReplicationMemberCondition::export(&config).unwrap();
+    crate::member_history::ReplicationMemberCounters::export(&config).unwrap();
+    crate::member_history::ReplicationMemberIdentity::export(&config).unwrap();
+    crate::member_history::ReplicationMemberInterval::export(&config).unwrap();
+    crate::member_history::ReplicationMemberReading::export(&config).unwrap();
     MysqlGroupMember::export(&config).unwrap();
     MysqlGroupReplicationMetadata::export(&config).unwrap();
     MysqlGroupReplicationPoint::export(&config).unwrap();
