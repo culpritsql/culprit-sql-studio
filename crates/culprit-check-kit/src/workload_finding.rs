@@ -77,17 +77,13 @@ pub fn statement_evidence<P, C, V, W, T>(
     query: &QueryStat<P, C, V, W, T>,
     severity: culprit_model::Severity,
 ) -> Evidence {
-    let share = workload.statement_share(query).min(1.0);
-    let per_day_ms = if workload.scans_of(query).is_some() {
-        workload.statement_time_per_day(query)
-    } else {
-        workload.per_day_measured(query.total_time_ms).filter(|_| workload.runs_per_day_of(query).is_some())
-    };
+    let impact = query_impact(workload, &[query]).expect("one statement has an impact");
+    let share = impact.share;
     Evidence {
         impact: ImpactEvidence {
             score: ScoreBasis::Explicit(crate::share_score(share).max(crate::severity_score(severity))),
             db_time_share: Some(share),
-            time_ms_per_day: per_day_ms,
+            time_ms_per_day: impact.per_day_ms,
         },
         queries: vec![QueryRef { id: query.id.clone(), plan_node: None, note: None }],
         last_seen: query.last_seen.as_deref().and_then(|at| culprit_model::UtcInstant::parse(at).ok()),
@@ -119,4 +115,33 @@ pub fn number(key: &str, value: f64, unit: culprit_model::Unit) -> crate::Metric
         key: Some(culprit_model::MetricKey::parse(key).expect("declared check metric")),
         value: crate::MetricValue::Number { value, unit },
     }
+}
+
+pub struct QueryImpact {
+    pub share: f64,
+    /// Database time a day, when the window is long enough to say so without extrapolating.
+    pub per_day_ms: Option<f64>,
+}
+
+pub fn query_impact<P, C, V, W, T>(
+    workload: &Workload<P, C, V, W, T>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+) -> Option<QueryImpact> {
+    if queries.is_empty() {
+        return None;
+    }
+    let total_ms: f64 = queries.iter().map(|q| q.total_time_ms).sum();
+    // Each statement's share as every surface states it (`Workload::statement_share`): over Culprit's scans where they
+    // measured it, otherwise weighed as the source allows (a plan cached for a month against one compiled an hour ago).
+    let share: f64 = queries.iter().map(|q| workload.statement_share(q)).sum();
+    let per_day_ms = if queries.iter().any(|q| workload.scans_of(q).is_some()) {
+        // What the scans measured a day, beside the others' a day over the window.
+        let days: Vec<f64> = queries.iter().filter_map(|q| workload.statement_time_per_day(q)).collect();
+        (!days.is_empty()).then(|| days.iter().sum())
+    } else {
+        // A day's worth only of runs that came that way: a burst's or a single run's time spread over the window is a
+        // rate it never ran at.
+        workload.per_day_measured(total_ms).filter(|_| queries.iter().any(|q| workload.runs_per_day_of(q).is_some()))
+    };
+    Some(QueryImpact { share: share.min(1.0), per_day_ms })
 }

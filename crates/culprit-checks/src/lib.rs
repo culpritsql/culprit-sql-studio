@@ -6,6 +6,7 @@ pub mod deadlocks;
 pub mod indexes;
 pub mod network_wait;
 pub mod operational_errors;
+pub mod plan_insights;
 pub mod planning_time;
 mod plugin_scan;
 pub mod posture;
