@@ -153,7 +153,8 @@ pub(crate) async fn live_rows<R: QueryRead>(
 }
 
 fn live_query(extra: &str, actions: bool) -> String {
-    let generations = if actions { format!(", {}", native::activity::GENERATION_COLUMNS) } else { String::new() };
+    let generations =
+        if actions { format!(", {}", culprit_mysql_knowledge::activity::GENERATION_COLUMNS) } else { String::new() };
     let joins = if actions {
         "LEFT JOIN performance_schema.threads t ON t.PROCESSLIST_ID=p.ID
          LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID"

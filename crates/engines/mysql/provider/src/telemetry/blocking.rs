@@ -370,14 +370,7 @@ fn freeze(
         .map(|row| ActivityFrameRow { observation: row, reference: None })
         .collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&description, &rows, true)?;
-    let accepted = if let Some((_, result)) = description.observation.focused_blocking_result() {
-        result.accepts_frame(&frame)
-    } else if let Some((_, _, result)) = description.observation.metadata_lock_context() {
-        result.accepts_frame(&frame)
-    } else {
-        false
-    };
-    if !accepted {
+    if !description.observation.accepts_blocking_frame(&frame) {
         return Err(native::invalid());
     }
     Ok(FrozenObservation { description, records: observed.frame.rows.into_iter().map(TelemetryRecord::from).collect() })
