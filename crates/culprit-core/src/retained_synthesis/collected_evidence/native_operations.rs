@@ -60,7 +60,7 @@ pub struct NativeMeaning {
 
 impl NativeMeaning {
     pub fn register(&mut self, key: MeaningKey, meaning: Arc<dyn OperationalProjection>) -> Result<()> {
-        if clickhouse::declared(&key)?.is_some() || self.entries.iter().any(|(registered, _)| *registered == key) {
+        if self.for_key(&key)?.is_some() {
             return Err(DeliveryProblem::Conflict.error());
         }
         self.entries.push((key, meaning));
@@ -69,9 +69,13 @@ impl NativeMeaning {
 
     pub(crate) fn for_original(&self, source: &CollectionDescription) -> Result<Option<&dyn OperationalProjection>> {
         let Some(key) = meaning_key(source)? else { return Ok(None) };
-        if let Some(projection) = clickhouse::declared(&key)? {
+        self.for_key(&key)
+    }
+
+    fn for_key(&self, key: &MeaningKey) -> Result<Option<&dyn OperationalProjection>> {
+        if let Some(projection) = clickhouse::declared(key)? {
             return Ok(Some(projection));
         }
-        Ok(self.entries.iter().find(|(registered, _)| *registered == key).map(|(_, meaning)| meaning.as_ref()))
+        Ok(self.entries.iter().find(|(registered, _)| registered == key).map(|(_, meaning)| meaning.as_ref()))
     }
 }
