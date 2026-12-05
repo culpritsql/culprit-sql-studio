@@ -1,5 +1,6 @@
 use super::*;
 use crate::{QueryWaitCoverage, WaitStat};
+use culprit_model::{WorkloadKind, waits::WaitClass};
 
 fn wait(class: WaitClass, ms: f64) -> WaitStat {
     WaitStat { mechanism: None, category: class.category().into(), wait_type: None, wait_ms: Some(ms), tasks: None }

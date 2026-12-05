@@ -86,7 +86,7 @@ fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limi
         let mut point = point();
         point.database_incarnation = incarnation.into();
         point.observed_at = Some(canonical_time(at).unwrap());
-        assert!(!point.fits_source(&source));
+        assert!(configured_log_rate_read(&source, Some(point)).is_err());
     }
 }
 

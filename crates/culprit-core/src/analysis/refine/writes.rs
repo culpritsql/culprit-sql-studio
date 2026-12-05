@@ -104,7 +104,7 @@ fn decide(
                 if !tables
                     .iter()
                     .find(|t| t.qualified().eq_ignore_ascii_case(&table))
-                    .and_then(signals::dead_share)
+                    .and_then(|table| culprit_check_kit::table_advice::dead_share(table.dead_rows, table.rows))
                     .is_some_and(|dead| dead >= bloat.share * signals::DEAD_EXPLAINS_BLOAT)
                 {
                     continue;
