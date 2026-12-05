@@ -3,6 +3,7 @@ use crate::{global, probe::Probe};
 use culprit_core::{
     CounterScope, Coverage, Error, QueryTermination, Result, SnapshotOptions, TerminationHistory, TerminationReason,
 };
+#[cfg(test)]
 use culprit_pgwire::ObservedSession;
 #[cfg(test)]
 use culprit_pgwire_host::BorrowedRead;

@@ -54,10 +54,10 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let connector =
         culprit_yugabyte_provider::native_test_connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
             .unwrap();
-    let client = connector.connect_settled(INTERACTIVE).await.unwrap();
-    client.batch_execute("SET application_name='culprit_native_workspace_test'").await.unwrap();
+    let session = connector.connect_settled(INTERACTIVE).await.unwrap();
+    session.client().batch_execute("SET application_name='culprit_native_workspace_test'").await.unwrap();
     let row = query_one(
-        client.client(),
+        session.client(),
         "SELECT pg_backend_pid()::text AS pid, yb_get_local_tserver_uuid()::text AS node,
         to_char(backend_start AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS started
         FROM pg_stat_activity WHERE pid=pg_backend_pid()",
@@ -78,8 +78,8 @@ async fn live_native_workspace_session_progress_and_cancel() {
     })
     .unwrap();
     let sleeping = tokio::spawn(async move {
-        let stopped = client.batch_execute("SELECT pg_sleep(10)").await;
-        client.finish(Ok(())).await.unwrap();
+        let stopped = session.client().batch_execute("SELECT pg_sleep(10)").await;
+        session.finish(Ok(())).await.unwrap();
         stopped
     });
     let observed = async {

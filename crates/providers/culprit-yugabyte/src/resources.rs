@@ -2,6 +2,7 @@
 use crate::global;
 use culprit_core::{Coverage, Error, ErrorCode, MemoryLimit, NodeResource, NodeResources, ProcessMemory, Result};
 use culprit_model::Counter;
+#[cfg(test)]
 use culprit_pgwire::ObservedSession;
 #[cfg(test)]
 use culprit_pgwire_host::BorrowedRead;
