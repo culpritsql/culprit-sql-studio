@@ -2,8 +2,6 @@
 //! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
 //! of the snapshot's waits, pressure signals and resource samples.
 
-#[cfg(test)]
-pub(crate) use crate::Check;
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::waits::category_key;
 pub(crate) use crate::{
@@ -91,8 +89,3 @@ pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option
 }
 
 pub(crate) use culprit_check_kit::worker_queue::seen_once;
-
-pub(crate) fn capitalize(s: &str) -> String {
-    let mut chars = s.chars();
-    chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-}

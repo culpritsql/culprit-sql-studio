@@ -3,7 +3,6 @@
 use super::*;
 use crate::QueryStat;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::statistics::StaleStatistics as Stale;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::stale_statistics::{self, StaleStatsDiagnosis, StatisticsEvidence, StatisticsReading};
 use culprit_model::{CheckId, SnapshotBase};
