@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CleanupReference {
     pub source: String,
     pub observation_key: String,
@@ -14,6 +15,7 @@ pub struct CleanupReference {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum CleanupMechanism {
     SessionHorizon,
     ReplicationSlotHorizon,
@@ -29,6 +31,7 @@ pub enum CleanupMechanism {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CleanupBoundary {
     pub horizon: CleanupHorizon,
     /// Native visibility, metadata and comparable distances are all required. Never historical completeness.
@@ -38,6 +41,7 @@ pub struct CleanupBoundary {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CleanupExplanation {
     pub reference: CleanupReference,
     pub mechanisms: Vec<CleanupMechanism>,
@@ -49,6 +53,7 @@ pub struct CleanupExplanation {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CleanupReport {
     pub sources: Vec<SourceOutcome>,
     pub title: String,
