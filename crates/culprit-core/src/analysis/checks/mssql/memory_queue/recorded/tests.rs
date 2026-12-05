@@ -1,12 +1,9 @@
 use super::*;
+use crate::analysis::checks::KitCheck;
 use crate::analysis::views::request_memory::tests::{associated, context, observation};
 use crate::{CheckStatus, OpenTransaction, SourceOutcome, TransactionActivity};
+use culprit_model::finding::Actionability;
 use serde_json::json;
-
-fn render_recorded(case: RecordedQueue<'_>) -> Finding {
-    let owner = culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap();
-    super::render(case, owner.grammar())
-}
 
 fn grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
     let mut row = observation(id, state);
@@ -85,7 +82,7 @@ fn captured(snapshot: &mut Snapshot) -> &mut RequestMemorySnapshot {
     snapshot.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap()
 }
 fn finding_at_point(snapshot: &Snapshot) -> Option<Finding> {
-    decide(snapshot, crate::analysis::test_engine_access(snapshot)).map(render_recorded)
+    super::super::memory_queue(snapshot).into_iter().find(|finding| finding.id.as_str().contains(":recorded:"))
 }
 fn observed_text(finding: &Finding) -> String {
     serde_json::to_string(&finding.metrics).unwrap()
@@ -120,12 +117,15 @@ fn partial_native_reads_preserve_positive_requests_as_a_lower_bound_without_coun
         }
         let collected = finding_at_point(&snapshot(rows.clone())).unwrap();
         let snapshot = partial_snapshot(rows);
-        let case = decide(&snapshot, crate::analysis::test_engine_access(&snapshot))
-            .expect("partial visibility does not erase independently qualified requests");
-        assert_eq!(case.source_state, SourceState::Partial);
-        assert_eq!(case.waiting.len(), count);
-        assert_eq!(case.reservations.len(), 1);
-        let finding = render_recorded(case);
+        let finding = finding_at_point(&snapshot).expect("partial visibility preserves qualified requests");
+        assert_eq!(
+            finding
+                .metrics
+                .iter()
+                .filter(|metric| metric.label.starts_with("Observed statement for waiting request"))
+                .count(),
+            count,
+        );
         assert_eq!(finding.id, collected.id, "source completeness cannot invent a different native point");
         let expected_summary = match count {
             1 => "Recorded at 2020-01-01T08:01:00Z. At least 1 request was waiting for query memory.",
@@ -172,11 +172,7 @@ fn partial_native_reads_never_establish_a_healthy_queue_from_missing_or_unowned_
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::Check::evidence_in(
-                    &super::super::MemoryQueueCheck,
-                    snapshot,
-                    crate::EngineAccess::admitted(owner),
-                )
+                KitCheck::evidence_in(&super::super::MemoryQueueCheck, snapshot, crate::EngineAccess::admitted(owner))
             },
             crate::CheckEvidence::Insufficient(_)
         ));
@@ -283,11 +279,7 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::Check::evidence_in(
-                    &super::super::MemoryQueueCheck,
-                    snapshot,
-                    crate::EngineAccess::admitted(owner),
-                )
+                KitCheck::evidence_in(&super::super::MemoryQueueCheck, snapshot, crate::EngineAccess::admitted(owner))
             },
             crate::CheckEvidence::Insufficient(_)
         ));
@@ -559,10 +551,18 @@ fn concurrent_reservations_identify_original_same_resource_participants_in_both_
     ];
     let mut snapshot = snapshot(rows);
     let original = serde_json::to_value(&snapshot).unwrap();
-    let case = decide(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap();
-    assert!(matches!(case.investigation, QueueInvestigation::Concurrency));
-    assert_eq!(case.reservations.len(), 2);
-    let finding = render_recorded(case);
+    let finding = finding_at_point(&snapshot).unwrap();
+
+    assert!(finding.summary.contains(&t!("check.memory_queue.recorded.concurrency")));
+
+    assert_eq!(
+        finding
+            .metrics
+            .iter()
+            .filter(|metric| metric.label.starts_with("Observed statement for granted request"))
+            .count(),
+        2
+    );
     assert!(finding.summary.contains(&t!("check.memory_queue.recorded.concurrency")));
     assert!(finding.summary.contains(&t!("check.memory_queue.recorded.reservations", n = 2, count = "2")));
     assert_eq!(finding.fix.as_ref().unwrap().summary, t!("check.memory_queue.recorded.concurrency_investigation"));
@@ -586,9 +586,9 @@ fn concurrency_requires_distinct_granted_requests_on_one_waiting_resource_withou
     for grant_size in ["1024", "1073741824"] {
         let one =
             snapshot(vec![grant("41", ExecutionGrantState::Waiting), ordinary_reservation("42", Some(grant_size))]);
-        let case = decide(&one, crate::analysis::test_engine_access(&one)).unwrap();
-        assert!(matches!(case.investigation, QueueInvestigation::Waiting));
-        let finding = render_recorded(case);
+        let finding = finding_at_point(&one).unwrap();
+
+        assert!(!finding.summary.contains(&t!("check.memory_queue.recorded.concurrency")));
         assert!(observed_text(&finding).contains("reservation_42"));
         assert_eq!(finding.fix.as_ref().unwrap().summary, t!("view.request_memory.waiting.investigation"));
     }
@@ -603,10 +603,18 @@ fn concurrency_requires_distinct_granted_requests_on_one_waiting_resource_withou
         other_waiter,
         other_grant,
     ]);
-    let case = decide(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap();
-    assert_eq!(case.reservations.len(), 2);
-    assert!(matches!(case.investigation, QueueInvestigation::Waiting), "different semaphores cannot be pooled");
-    let finding = render_recorded(case);
+    let finding = finding_at_point(&snapshot).unwrap();
+
+    assert_eq!(
+        finding
+            .metrics
+            .iter()
+            .filter(|metric| metric.label.starts_with("Observed statement for granted request"))
+            .count(),
+        2
+    );
+
+    assert!(!finding.summary.contains(&t!("check.memory_queue.recorded.concurrency")));
     assert!(!finding.summary.contains(&t!("check.memory_queue.recorded.concurrency")));
     assert!(observed_text(&finding).contains("reservation_42") && observed_text(&finding).contains("reservation_52"));
 }
@@ -622,10 +630,18 @@ fn ordinary_reservations_require_positive_current_grants_without_borrowing_waiti
             ordinary_reservation("42", Some("1024")),
             unknown,
         ]);
-        let case = decide(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap();
-        assert_eq!(case.reservations.len(), 1);
-        assert!(matches!(case.investigation, QueueInvestigation::Waiting));
-        let finding = render_recorded(case);
+        let finding = finding_at_point(&snapshot).unwrap();
+
+        assert_eq!(
+            finding
+                .metrics
+                .iter()
+                .filter(|metric| metric.label.starts_with("Observed statement for granted request"))
+                .count(),
+            1
+        );
+
+        assert!(!finding.summary.contains(&t!("check.memory_queue.recorded.concurrency")));
         assert!(observed_text(&finding).contains("reservation_42"));
         assert!(!observed_text(&finding).contains("reservation_43"));
         assert!(!observed_text(&finding).contains(&u64::MAX.to_string()));
@@ -685,10 +701,19 @@ fn ordinary_reservation_context_keeps_existing_clock_scope_generation_and_duplic
             _ => unreachable!(),
         }
         if change == "different-semaphore" {
-            let case = decide(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap();
-            assert_eq!(case.reservations.len(), 1);
-            assert!(matches!(case.investigation, QueueInvestigation::Waiting));
-            assert!(!observed_text(&render_recorded(case)).contains("reservation_43"));
+            let finding = finding_at_point(&snapshot).unwrap();
+
+            assert_eq!(
+                finding
+                    .metrics
+                    .iter()
+                    .filter(|metric| metric.label.starts_with("Observed statement for granted request"))
+                    .count(),
+                1
+            );
+
+            assert!(!finding.summary.contains(&t!("check.memory_queue.recorded.concurrency")));
+            assert!(!observed_text(&finding).contains("reservation_43"));
         } else {
             assert!(finding_at_point(&snapshot).is_none(), "{change}");
         }

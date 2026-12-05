@@ -157,7 +157,7 @@ fn analyze_with_native_signals(
 
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
-    use checks::{index_health, indexes, maintenance, mssql, mysql};
+    use checks::{index_health, indexes, maintenance, mssql};
     let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
     let snapshot = source.wire();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
@@ -198,14 +198,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
                 $(result.push(Box::new(evidence.bind($marker)));)+
             };
         }
-        bound!(
-            mssql::memory_grant::MemoryGrantCheck,
-            mssql::memory_queue::MemoryQueueCheck,
-            mssql::hot_rows::HotRowsCheck,
-            mssql::lock_escalations::LockEscalationsCheck,
-        );
-    } else if owner == engine_ids::MYSQL {
-        result.push(Box::new(mysql::missing_histogram::bind(source, scan.base())));
+        bound!(mssql::hot_rows::HotRowsCheck, mssql::lock_escalations::LockEscalationsCheck,);
     }
     Ok(result)
 }

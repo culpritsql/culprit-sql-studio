@@ -48,7 +48,7 @@ mod wording;
 
 pub use check::{
     Applicability, Check, CheckDecl, Decision, Diagnosis, Evidence, GradedSignal, ImpactEvidence, MetricEvidence,
-    MetricValue, ScoreBasis, Tense, Verdict, Words, run_diagnosis, severity_score, share_score,
+    MetricValue, ScoreBasis, Tense, Verdict, Words, run_diagnosis, run_diagnosis_with, severity_score, share_score,
 };
 pub use scan::{CaptureModeRemedy, ConfigCase, Contributed, Contributions, DashboardSignal, Scan};
 pub use wording::{IndexTarget, Wording};

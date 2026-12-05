@@ -242,7 +242,7 @@ mod tests {
     use culprit_check_kit::Contributions;
 
     use super::*;
-    use crate::analysis::checks::mssql::memory_queue::MemoryQueueCheck;
+    use crate::analysis::checks::mssql::hot_rows::HotRowsCheck;
 
     #[test]
     fn native_evidence_does_not_cross_between_copies_of_a_scan() {
@@ -256,7 +256,7 @@ mod tests {
         let scan = Scan::open(inputs.base(), snapshot.engine(), &contributions).unwrap();
         let other_scan = Scan::open(other_pair.base(), snapshot.engine(), &contributions).unwrap();
 
-        let check = MssqlCheckEvidence::open(&scan, &inputs).unwrap().bind(MemoryQueueCheck);
+        let check = MssqlCheckEvidence::open(&scan, &inputs).unwrap().bind(HotRowsCheck);
         assert!(check.evidence(&scan).is_ok());
         assert!(MssqlCheckEvidence::open(&other_scan, &inputs).is_err());
         assert!(check.evidence(&other_scan).is_err());
