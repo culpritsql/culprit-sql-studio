@@ -86,7 +86,7 @@ impl JobsDecl {
                 jobs(declaration.header_from_outcomes(title, origin, &known, None, limitations), vec![])
             }
         };
-        Ok((section.header.status != SectionStatus::Unknown).then_some(section))
+        Ok(section.header.sources.iter().any(|source| source.state.is_some()).then_some(section))
     }
 }
 
