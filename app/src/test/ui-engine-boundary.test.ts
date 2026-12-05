@@ -51,4 +51,6 @@ test("owner-specific report imports count even when their names contain no engin
   expect(countSites(file, 'import type { CdcReport } from "../gen/CdcReport";')).toEqual({ d: 2 });
   expect(countSites(file, 'import type { JobsReport } from "../gen/JobsReport";')).toEqual({});
   expect(countSites(file, 'import type { GenericSection } from "../gen/GenericSection";')).toEqual({});
+  expect(countSites(file, 'import type { JobsSection } from "../gen/JobsSection";')).toEqual({});
+  expect(countSites(file, 'import type { JobEntryRow } from "../gen/JobEntryRow";')).toEqual({});
 });

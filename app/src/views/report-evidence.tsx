@@ -21,7 +21,7 @@ const jobsRead = (evidence: RawJobs) => "engine" in evidence ? fromNativeJobsFac
 
 export function Jobs({ evidence: source, report }: { evidence: RawJobs; report: JobsReport }) {
   const evidence = jobsRead(source);
-  const header = resolveNativeJobsHeader(evidence, report.sources);
+  const header = resolveNativeJobsHeader(evidence);
   if (!evidence || !header) return null;
   return <JobsFrame evidence={evidence} report={report} presentation={{
     header, matchEntry: matchNativeJobEntry, renderLocalTime: renderNativeJobExecutionTime,

@@ -15,7 +15,7 @@ const formats = new Set(
   Array.from(readFileSync(join(root, "app/src/gen/PlanFormat.ts"), "utf8").matchAll(/"([^"]+)"/g), (match) => match[1]),
 );
 const sharedReports = new Set([
-  "CleanupReport", "ConnectionOutcomeReport", "CounterRatioReport", "GenericSection", "HistoricalSourceOverhead", "JobsReport",
+  "CleanupReport", "ConnectionOutcomeReport", "CounterRatioReport", "GenericSection", "HistoricalSourceOverhead", "JobEntryRow", "JobsReport", "JobsSection",
   "MaintenanceProgressReport", "MemoryParticipantsReport", "ProviderAcquisitionReport", "ReplicationReport",
   "RetainedFailureReport", "StatementWorkReport", "WaitCounterReport",
 ]);

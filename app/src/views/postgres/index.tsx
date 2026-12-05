@@ -6,7 +6,6 @@ import type { PostgresLogFailureObservation } from "../../gen/PostgresLogFailure
 import type { PostgresLogFailuresSnapshot } from "../../gen/PostgresLogFailuresSnapshot";
 import type { Report } from "../../gen/Report";
 import type { Snapshot } from "../../gen/Snapshot";
-import type { SourceOutcome } from "../../gen/SourceOutcome";
 import type { TimescaleJobsSnapshot } from "../../gen/TimescaleJobsSnapshot";
 import { count } from "../../lib/format";
 import { SOURCE_IDS } from "../../lib/health-sources";
@@ -98,7 +97,6 @@ export const postgresViews: NativeEngineViews = {
   SchemaTableFacts: TableSignalFacts,
   hasOperationalHealth: (report: Report) => postgresMultixacts(report.snapshot).length > 0,
   OperationalHealthDetails: PostgresOperationalHealthDetails,
-  jobSources: TIMESCALE_JOB_SOURCES,
   extractJobs: (snapshot) => {
     for (const obs of snapshot.observations ?? []) {
       if (obs.body.kind === "engine" && obs.body.data.engine === "postgres" && obs.body.data.fact.kind === "timescale-jobs") {
@@ -109,8 +107,8 @@ export const postgresViews: NativeEngineViews = {
   },
   fromJobsFact: (fact: EngineFact) =>
     fact.engine === "postgres" && fact.fact.kind === "timescale-jobs" ? timescaleJobsView(fact.fact.data) : null,
-  resolveJobsHeader: (evidence: JobsViewEvidence | null, sources: SourceOutcome[]) => {
-    if (evidence?.fact.engine === "postgres" && evidence.fact.fact.kind === "timescale-jobs") {
+  resolveJobsHeader: (evidence: JobsViewEvidence) => {
+    if (evidence.fact.engine === "postgres" && evidence.fact.fact.kind === "timescale-jobs") {
       const window = evidence.fact.fact.data.snapshot.metadata.run_window;
       return {
         source: TIMESCALE_JOB_SOURCES[0],
@@ -118,9 +116,6 @@ export const postgresViews: NativeEngineViews = {
         title: t("view.jobs.title"),
         windowNote: t("ui.jobs.window", { from: window.from, until: window.until }),
       };
-    }
-    if (!evidence && sources.some((o) => TIMESCALE_JOB_SOURCES.some((s) => s === o.source))) {
-      return { source: TIMESCALE_JOB_SOURCES[0], scope: t("ui.jobs.scope"), title: t("view.jobs.title") };
     }
     return null;
   },

@@ -16,7 +16,6 @@ import { PoolSettings } from "./PoolSettings";
 import { QueryWaitFragments } from "./QueryWaitFragments";
 import { RuntimeFragments } from "./RuntimeFragments";
 import { StorageEvidence } from "./StorageEvidence";
-import { SuspectPageHistory } from "./SuspectPageHistory";
 import { TableMemory } from "./TableMemory";
 import { TaskSpace } from "./TaskSpace";
 import { TempdbMetadataMemory } from "./TempdbMetadataMemory";
@@ -31,7 +30,6 @@ import type { NativeActivityIdentity } from "../../gen/NativeActivityIdentity";
 import type { ObservationBody } from "../../gen/ObservationBody";
 import type { Report } from "../../gen/Report";
 import type { Snapshot } from "../../gen/Snapshot";
-import type { SourceOutcome } from "../../gen/SourceOutcome";
 import type { SourceState } from "../../gen/SourceState";
 import type { TableStat } from "../../gen/TableStat";
 import { contextPreview } from "../../lib/context-preview";
@@ -63,7 +61,6 @@ import {
   processCpuOriginals,
   queryCompilation,
   storageRead as storageReadOf,
-  suspectPages as suspectPagesSection,
   taskSpace as taskSpaceRead,
   tempdbMetadataMemory as tempdbMetadataReadOf,
 } from "./facts";
@@ -137,9 +134,6 @@ function mssqlHealthState(report: Report) {
   const hyperscaleLogRead = hyperscaleLogComponentsRead(report.snapshot);
   const hyperscaleLogRecorded = sources.some((s) => s.source === SOURCE_IDS.HYPERSCALE_LOG_COMPONENTS);
   const hyperscaleLogIssue = observationReadIssue(SOURCE_IDS.HYPERSCALE_LOG_COMPONENTS, sources, hyperscaleLogRecorded);
-  const suspectPages = suspectPagesSection(report);
-  const suspectRecorded = sources.some((s) => s.source === SOURCE_IDS.SUSPECT_PAGES);
-  const suspectIssue = observationReadIssue(SOURCE_IDS.SUSPECT_PAGES, sources, suspectRecorded);
   const numaNodes = report.numa_nodes ?? [];
   const numaRecorded = numaNodesRead(report.snapshot).length > 0 || sources.some((s) => s.source === SOURCE_IDS.MSSQL_CPU_NODES || s.source === SOURCE_IDS.MSSQL_MEMORY_NODES);
   const poolSettings = report.pool_settings;
@@ -174,7 +168,6 @@ function mssqlHealthState(report: Report) {
     compilation, compilationReport, compilationIssue,
     completedSpillRead, completedSpillReport, completedSpillIssue, completedSpillUnexplained,
     hyperscaleLogComponents, hyperscaleLogRead, hyperscaleLogRecorded, hyperscaleLogIssue,
-    suspectPages, suspectRecorded, suspectIssue,
     numaNodes, numaRecorded,
     poolSettings, poolSettingsRead,
     cdcHistory, changeFeedHistory,
@@ -214,9 +207,6 @@ function MssqlHealthPanels({ report }: { report: Report }) {
     {s.hyperscaleLogComponents && <HyperscaleLogComponents key={`hyperscale-log-components:${report.snapshot.id}`} report={s.hyperscaleLogComponents} />}
     {!s.hyperscaleLogComponents && s.hyperscaleLogIssue && <ObservationSourceIssue source={s.hyperscaleLogIssue} title={t("view.hyperscale_log_components.title")} />}
     {!s.hyperscaleLogComponents && (s.hyperscaleLogRead || s.hyperscaleLogRecorded) && !s.hyperscaleLogIssue && <ObservationExplanationIssue title={t("view.hyperscale_log_components.title")} reason={t("view.hyperscale_log_components.invalid")} />}
-    {s.suspectPages && <SuspectPageHistory key={`suspect-page-history:${report.snapshot.id}`} report={s.suspectPages} />}
-    {!s.suspectPages && s.suspectIssue && <ObservationSourceIssue source={s.suspectIssue} title={t("view.suspect_pages.title")} />}
-    {!s.suspectPages && s.suspectRecorded && !s.suspectIssue && <ObservationExplanationIssue title={t("view.suspect_pages.title")} reason={t("view.suspect_pages.invalid")} />}
     {s.numaNodes.map((nodes, index) => <InstanceResources key={`numa-nodes:${report.snapshot.id}:${index}`} report={nodes} />)}
     {s.numaNodes.length === 0 && s.numaRecorded && <ObservationExplanationIssue title={t("view.numa_nodes.title")} reason={t("view.numa_nodes.invalid")} />}
     {s.poolSettings && <PoolSettings key={`pool-settings:${report.snapshot.id}`} report={s.poolSettings} />}
@@ -315,7 +305,7 @@ export const mssqlViews: NativeEngineViews = {
       s.numaNodes.length > 0, s.numaRecorded, s.cdcHistory.present, s.changeFeedHistory.present,
       s.compilation && s.compilationReport, s.completedSpillRead, s.completedSpillReport,
       s.indexConfiguration.length > 0, s.indexedViews.length > 0, s.tableMemory.length > 0, s.fullTextPopulations.length > 0,
-      s.suspectPages, s.suspectRecorded, s.managedInstanceResources, s.managedInstanceResourcesRead,
+      s.managedInstanceResources, s.managedInstanceResourcesRead,
       s.poolSettings, s.poolSettingsRead, s.memoryClerks, s.memoryClerkRecorded,
       s.tempdbMetadataMemory, s.tempdbMetadataRead, s.tempdbMetadataRecorded,
       s.hyperscaleLogComponents, s.hyperscaleLogRead, s.hyperscaleLogRecorded,
@@ -328,7 +318,7 @@ export const mssqlViews: NativeEngineViews = {
       s.memoryIssue, s.pageIssue, s.taskIssue, s.compilerAdmissionIssue,
       s.storageIssue, s.databasePropertiesIssue,
       s.cdcHistory.issue, s.changeFeedHistory.issue, s.compilationIssue, s.completedSpillIssue,
-      s.suspectIssue, s.memoryClerkIssue, s.tempdbMetadataIssue, s.hyperscaleLogIssue, s.pageServerIssue,
+      s.memoryClerkIssue, s.tempdbMetadataIssue, s.hyperscaleLogIssue, s.pageServerIssue,
     ].some(Boolean);
   },
   HealthPanels: MssqlHealthPanels,
@@ -351,17 +341,15 @@ export const mssqlViews: NativeEngineViews = {
     }
     return null;
   },
-  jobSources: AGENT_JOB_SOURCES,
   extractJobs: (snapshot) => {
     const data = agentJobs(snapshot);
     return data ? agentJobsView(data) : null;
   },
   fromJobsFact: (fact: EngineFact) =>
     fact.engine === "mssql" && fact.fact.kind === "agent-jobs" ? agentJobsView(fact.fact.data) : null,
-  resolveJobsHeader: (evidence: JobsViewEvidence | null, sources: SourceOutcome[]) => {
+  resolveJobsHeader: (evidence: JobsViewEvidence) => {
     if (
-      (evidence?.fact.engine === "mssql" && evidence.fact.fact.kind === "agent-jobs")
-      || (!evidence && sources.some((o) => AGENT_JOB_SOURCES.some((s) => s === o.source)))
+      (evidence.fact.engine === "mssql" && evidence.fact.fact.kind === "agent-jobs")
     ) {
       return { source: AGENT_JOB_SOURCES[0], scope: t("view.mssql_agent_jobs.ui.scope"), title: t("view.mssql_agent_jobs.title") };
     }

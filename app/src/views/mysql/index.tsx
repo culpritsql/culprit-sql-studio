@@ -11,7 +11,6 @@ import type { ObservationBody } from "../../gen/ObservationBody";
 import type { Report } from "../../gen/Report";
 import type { SessionMemorySnapshot } from "../../gen/SessionMemorySnapshot";
 import type { Snapshot } from "../../gen/Snapshot";
-import type { SourceOutcome } from "../../gen/SourceOutcome";
 import { percent } from "../../lib/format";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
@@ -108,7 +107,6 @@ export const mysqlViews: NativeEngineViews = {
     }
     return null;
   },
-  jobSources: [MYSQL_EVENTS_SOURCE],
   extractJobs: (snapshot) => {
     for (const obs of snapshot.observations ?? []) {
       if (obs.body.kind === "engine" && obs.body.data.engine === "mysql" && obs.body.data.fact.kind === "scheduled-events") {
@@ -119,10 +117,9 @@ export const mysqlViews: NativeEngineViews = {
   },
   fromJobsFact: (fact: EngineFact) =>
     fact.engine === "mysql" && fact.fact.kind === "scheduled-events" ? mysqlEventsView(fact.fact.data) : null,
-  resolveJobsHeader: (evidence: JobsViewEvidence | null, sources: SourceOutcome[]) => {
+  resolveJobsHeader: (evidence: JobsViewEvidence) => {
     if (
-      (evidence?.fact.engine === "mysql" && evidence.fact.fact.kind === "scheduled-events")
-      || (!evidence && sources.some((o) => o.source === MYSQL_EVENTS_SOURCE))
+      (evidence.fact.engine === "mysql" && evidence.fact.fact.kind === "scheduled-events")
     ) {
       return { source: MYSQL_EVENTS_SOURCE, scope: t("view.mysql_events.ui.scope"), title: t("view.mysql_events.title") };
     }

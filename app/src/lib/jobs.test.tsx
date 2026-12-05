@@ -3,11 +3,28 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { JobComparisonContext, Jobs } from "../views/report-evidence";
 import { chartEvents } from "../components/ChangeTimeline";
 import { HealthTab } from "../views/ReportHealth";
+import type { JobEntryRow } from "../gen/JobEntryRow";
+import type { JobsSection } from "../gen/JobsSection";
+import type { Engine } from "../gen/Engine";
+import type { SourceState } from "../gen/SourceState";
 import type { Observation } from "../gen/Observation";
 import { partial } from "../test/fixtures";
 import { JOBS_SOURCE, jobPoint, jobsEvidence, jobsReport, agentJobEvidence, agentJobsReport, mysqlEventEvidence, mysqlEventsReport } from "../test/jobs";
 import { t } from "./i18n";
 import { healthReportFixture } from "../test/health-report";
+
+
+function jobsCoverage(engine: Engine, title: string, source: string, state: SourceState, reason?: string): JobsSection<JobEntryRow> {
+  const limitations = state === "collected" ? [{ text: t("view.jobs.invalid") }] : [];
+  return { header: {
+    id: "jobs", title: { text: title },
+    provenance: { engine, database: null, taken_at: "2026-11-15T12:00:00Z" },
+    status: state, sources: [{ source, state }],
+    observed_rows: state === "empty" ? 0 : null,
+    unavailable_reasons: reason ? [{ source, message: { text: reason } }] : [],
+    limitations,
+  }, rows: [] };
+}
 
 test("continuous-aggregate settings render as exact folded text without becoming a job or refresh verdict", () => {
   const row = partial<Observation>({ source: "timescale-continuous-aggregates", key: "original-catalog-point", scope: "database", body: { kind: "engine", data: { engine: "postgres", fact: { kind: "timescale-continuous-aggregate", data: {
@@ -33,7 +50,7 @@ test("continuous-aggregate settings render as exact folded text without becoming
 });
 
 test("an unavailable continuous-aggregate catalog remains visible in Health without a raw point", () => {
-  const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, sources: [{ source: "timescale-continuous-aggregates", state: "unavailable", reason: { text: "Native aggregate catalog permission denied." } }] } });
+  const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, sources: [{ source: "timescale-continuous-aggregates", state: "unavailable", reason: { text: "Native aggregate catalog permission denied." } }] }, job_section: jobsCoverage("postgres", t("view.jobs.title"), "timescale-continuous-aggregates", "unavailable", "Native aggregate catalog permission denied.") });
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
   expect(html).toContain("Native aggregate catalog permission denied.");
   expect(html).not.toContain(t("ui.health.empty"));
@@ -68,7 +85,7 @@ test("a missing, duplicate, foreign-source or different-job row cannot supply di
 });
 
 test("failed scan acquisition stays visible under Health without a typed raw job wrapper", () => {
-  const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, sources: [{ source: JOBS_SOURCE, state: "unavailable", reason: { text: "Native job permission denied." } }] } });
+  const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, sources: [{ source: JOBS_SOURCE, state: "unavailable", reason: { text: "Native job permission denied." } }] }, job_section: jobsCoverage("postgres", t("view.jobs.title"), JOBS_SOURCE, "unavailable", "Native job permission denied.") });
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
   expect(html).toContain(t("view.jobs.title"));
   expect(html).toContain("Native job permission denied.");
@@ -86,7 +103,7 @@ test("a view from different native read bounds cannot authorize job detail prese
 
 test("Jobs assesses the native-failure opt-in while an explicitly recorded log-source gap remains visible", () => {
   const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, scan_request: { collect_native_failures: true },
-    sources: [{ source: JOBS_SOURCE, state: "unavailable", reason: { text: "Native job permission denied." } }] } });
+    sources: [{ source: JOBS_SOURCE, state: "unavailable", reason: { text: "Native job permission denied." } }] }, job_section: jobsCoverage("postgres", t("view.jobs.title"), JOBS_SOURCE, "unavailable", "Native job permission denied.") });
   const render = () => renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
   expect(render()).not.toContain(`aria-label="${t("view.native_failures.title")}"`);
   report.snapshot.sources!.push({ source: "native failures", state: "unavailable", reason: { text: "Original native-log permission failure." } });
@@ -106,14 +123,14 @@ test("Agent history reuses folded exact text, local-clock limits and source bind
   const mismatch=renderToStaticMarkup(<Jobs evidence={evidence} report={report}/>);expect(mismatch).toContain(t("ui.memory_failures.missing_row"));expect(mismatch).not.toContain("2147483647");
 });
 test("Agent source-only gap cannot fall through to healthy Health emptiness", () => {
-  const report=healthReportFixture({snapshot:{server:{engine:"mssql"},sources:[{source:"mssql-agent-jobs",state:"unavailable",reason:{ text: "Native msdb visibility denied." }}]}});
+  const report=healthReportFixture({snapshot:{server:{engine:"mssql"},sources:[{source:"mssql-agent-jobs",state:"unavailable",reason:{ text: "Native msdb visibility denied." }}]}, job_section: jobsCoverage("mssql", t("view.mssql_agent_jobs.title"), "mssql-agent-jobs", "unavailable", "Native msdb visibility denied.") });
   const html=renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server"/>);
   expect(html).toContain(t("view.mssql_agent_jobs.title"));expect(html).toContain("Native msdb visibility denied.");expect(html).not.toContain(t("ui.health.empty"));
 });
 
 test("Agent not-applicable and acquired-without-view markers retain explicit Health coverage", () => {
   for (const state of ["not-applicable","collected"] as const) {
-    const report=healthReportFixture({snapshot:{server:{engine:"mssql"},sources:[{source:"mssql-agent-jobs",state,reason:null}]}});
+    const report=healthReportFixture({snapshot:{server:{engine:"mssql"},sources:[{source:"mssql-agent-jobs",state,reason:null}]}, job_section: jobsCoverage("mssql", t("view.mssql_agent_jobs.title"), "mssql-agent-jobs", state) });
     const html=renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server"/>);
     expect(html).toContain(t("view.mssql_agent_jobs.title"));expect(html).not.toContain(t("ui.health.empty"));
     if (state==="collected") expect(html).toContain(t("view.jobs.invalid"));
@@ -134,7 +151,7 @@ test("scheduled-event context stays folded plain text and requires its original 
 });
 
 test("unavailable scheduled-event catalog keeps its own source title without Agent or empty-health labels", () => {
-  const report = healthReportFixture({ snapshot: { server: { engine: "mysql" }, sources: [{ source: "mysql-scheduled-events", state: "unavailable", reason: { text: "Native event catalog permission denied." } }] } });
+  const report = healthReportFixture({ snapshot: { server: { engine: "mysql" }, sources: [{ source: "mysql-scheduled-events", state: "unavailable", reason: { text: "Native event catalog permission denied." } }] }, job_section: jobsCoverage("mysql", t("view.mysql_events.title"), "mysql-scheduled-events", "unavailable", "Native event catalog permission denied.") });
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="MySQL" />);
   expect(html).toContain(t("view.mysql_events.title")); expect(html).toContain("Native event catalog permission denied.");
   expect(html).not.toContain(t("view.mssql_agent_jobs.title")); expect(html).not.toContain(t("ui.health.empty"));
@@ -337,4 +354,31 @@ test("source-qualified active Agent job renders bounded UTC window without addin
   expect(html).toContain("2026-11-15T13:59:00.000");
   expect(html).not.toContain("2026-11-15T13:59:00.000Z");
   expect(html).not.toContain("<script>");
+});
+
+test("the typed Jobs section is mounted for an engine with no native UI and keeps exact values and clocks", () => {
+  const engine = "test-scheduler" as Engine;
+  const section = jobsCoverage(engine, "Test scheduler", "test-jobs", "collected");
+  section.header.observed_rows = 1;
+  section.header.limitations = [];
+  section.rows.push({
+    source: "test-jobs", observation_key: "test-original", job_id: "1", state: "failed",
+    occurred_at: "2026-11-15T12:00:00.123456Z",
+    metrics: [{ key: "opaque-counter", label: "Exact count", text: "9007199254740993", value: 0, unit: "text" }],
+    entry: { title: { text: "<em>Retained row</em>\u001b[31m" }, explanation: { text: "The original run failed." },
+      values: [{ key: "native-start", label: { text: "Native local clock" },
+        cell: { kind: "text", text: { text: "2026-11-15T12:00:00.123456" } } }],
+      investigation: [], verification: [],
+    },
+  });
+  const report = healthReportFixture({ snapshot: { server: { engine } }, job_section: section });
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="Test scheduler" />);
+  expect(html).toContain("Test scheduler");
+  expect(html).toContain("9007199254740993");
+  expect(html).toContain("2026-11-15T12:00:00.123456Z");
+  expect(html).toContain("2026-11-15T12:00:00.123456</dd>");
+  expect(html).toContain("&lt;em&gt;Retained row&lt;/em&gt;");
+  expect(html).not.toContain("<em>Retained row</em>");
+  expect(html).not.toContain("\u001b");
+  expect(html).not.toContain(t("ui.health.empty"));
 });
