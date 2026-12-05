@@ -291,6 +291,11 @@ fn export_protocol_declarations() {
     CollectedFile::export(&config).unwrap();
     CollectorConnectionOutcome::export(&config).unwrap();
     DefinitionContentKind::export(&config).unwrap();
+    CollectedAnalysisRecord::<()>::export(&config).unwrap();
+    CollectedEvidenceContext::<(), ()>::export(&config).unwrap();
+    CollectedEvidenceMetrics::export(&config).unwrap();
+    EvidenceGap::export(&config).unwrap();
+    EvidenceGapReason::export(&config).unwrap();
     PublishedResourceCoverage::export(&config).unwrap();
     PublishedResourceCursor::export(&config).unwrap();
     PublishedResourceGap::export(&config).unwrap();

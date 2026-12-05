@@ -66,6 +66,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CollectionBudget TelemetryStream TelemetrySemantics ConnectionTestKind SourceAdmissionRoute
     CollectionAdmissionRecord CollectionAdmissionStatus
     CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind
+    CollectedAnalysisRecord CollectedEvidenceContext CollectedEvidenceMetrics EvidenceGap EvidenceGapReason
     protocol/PublishedDatabaseResourceFields protocol/PublishedResourcesFields PublishedResourceCoverage PublishedResourceCursor PublishedResourceGap
     PublishedResourcePosition PublishedResourceRequest PublishedResourceSelector PublishedResourceTime PublishedResourceWindow
     WarehouseArtifactGap WarehouseArtifactQuery WarehouseArtifactRecord protocol/WarehouseArtifactReportFields WarehouseArtifactScope
