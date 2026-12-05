@@ -19,10 +19,10 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
     let mut entries = validated
         .holders
         .iter()
-        .map(|row| crate::analysis::views::postgres::cleanup_retention::explain(row))
+        .map(|row| culprit_postgres_knowledge::cleanup_view::explain(row))
         .collect::<Result<Vec<_>>>()?;
     for row in &validated.points {
-        let Some(entry) = crate::analysis::views::mssql::cleanup_points::explain_point(row) else {
+        let Some(entry) = row.cleanup_point_explanation() else {
             return Err(locate_error!(invalid()));
         };
         entries.push(entry);
@@ -36,10 +36,11 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
         limitations.push(t!("view.cleanup.limit.native_clocks"));
         limitations.push(t!("view.cleanup.limit.independent_reads"));
     }
-    let boundaries = crate::analysis::views::postgres::cleanup_retention::boundaries(
+    let boundaries = culprit_postgres_knowledge::cleanup_view::boundaries(
         validated.population.as_deref(),
         &sources,
         validated.metadata_complete,
+        &[crate::source_id::OPEN_TRANSACTIONS, crate::source_id::CLEANUP_SLOTS, crate::source_id::CLEANUP_PREPARED],
     )?;
     if validated.has_retention {
         limitations.push(t!("view.cleanup.limit.horizon_units"));

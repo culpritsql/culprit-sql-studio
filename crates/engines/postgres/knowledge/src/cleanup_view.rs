@@ -1,25 +1,14 @@
 //! Words for a selected cleanup retainer. Identity and source receipts stay with the caller.
-use culprit_model::{Metric, format, key, resources::CleanupHolder, t};
+use crate::retention::{CleanupHorizon, RetentionObservation, RetentionQueryRelationship, RetentionSnapshot};
+use culprit_model::{
+    Metric, Result, SourceOutcome, SourceState,
+    cleanup_report::{CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference},
+    format, key,
+    resources::CleanupHolder,
+    t,
+};
 
-pub struct RetentionReading<'a> {
-    pub holder: CleanupHolder,
-    pub name: &'a str,
-    pub observed_at: &'a str,
-    pub age_seconds: Option<f64>,
-    pub current_query: Option<bool>,
-    pub session_unresolved: bool,
-    pub horizons: &'a mut dyn Iterator<Item = (&'a str, &'a str, Option<&'a str>)>,
-}
-
-pub struct CleanupWords {
-    pub title: String,
-    pub explanation: String,
-    pub metrics: Vec<Metric>,
-    pub investigation: String,
-    pub verify: String,
-}
-
-pub fn explain(row: RetentionReading<'_>) -> CleanupWords {
+pub fn explain(row: &RetentionObservation) -> Result<CleanupExplanation> {
     let detail = match row.holder {
         CleanupHolder::Session => t!("view.cleanup.retainer.session"),
         CleanupHolder::ReplicationSlot => t!("view.cleanup.retainer.slot"),
@@ -28,22 +17,25 @@ pub fn explain(row: RetentionReading<'_>) -> CleanupWords {
         }
     };
     let mut explanation = vec![detail];
-    if let Some(current) = row.current_query {
+    if let Some(query) = &row.query {
+        let current = query.relationship == RetentionQueryRelationship::ExecutingAtObservation;
         explanation.push(match current {
             true => t!("view.cleanup.retainer.current_context"),
             false => t!("view.cleanup.retainer.previous_context"),
         });
-    } else if row.session_unresolved {
+    } else if row.unresolved_session_id.is_some() {
         explanation.push(t!("view.cleanup.retainer.unresolved_session"));
     }
-    let mut metrics = vec![Metric::said_text(key!("view.cleanup.metric.observed"), row.observed_at)];
+    let mut metrics = vec![Metric::said_text(key!("view.cleanup.metric.observed"), &row.observed_at)];
     if let Some(age) = row.age_seconds {
         metrics.push(Metric::said_text(
             key!("view.cleanup.metric.age"),
             t!("common.duration.s", n = format::digits(age.to_string())),
         ));
     }
-    for (name, value, distance) in row.horizons {
+    for horizon in &row.horizons {
+        let (name, value, distance) =
+            (&horizon.native_name, &horizon.native_value, horizon.transactions_behind.as_deref());
         metrics.push(
             Metric::text(t!("view.cleanup.metric.horizon", name = name), value)
                 .keyed(&format!("native-horizon:{}", name)),
@@ -55,21 +47,67 @@ pub fn explain(row: RetentionReading<'_>) -> CleanupWords {
             );
         }
     }
-    CleanupWords {
-        title: t!("view.cleanup.retainer.title", name = row.name),
+    let mechanism = match row.holder {
+        CleanupHolder::Session => CleanupMechanism::SessionHorizon,
+        CleanupHolder::ReplicationSlot => CleanupMechanism::ReplicationSlotHorizon,
+        CleanupHolder::PreparedTransaction => CleanupMechanism::PreparedTransactionHorizon,
+    };
+    Ok(CleanupExplanation {
+        reference: reference(row)?,
+        mechanisms: vec![mechanism],
+        title: t!("view.cleanup.retainer.title", name = &row.name),
         explanation: explanation.join(" "),
         metrics,
         investigation: t!("view.cleanup.retainer.investigate"),
         verify: t!("view.cleanup.retainer.verify"),
-    }
+    })
 }
 
-pub fn boundary_complete(
+fn reference(row: &RetentionObservation) -> Result<CleanupReference> {
+    Ok(CleanupReference {
+        source: row.source.clone(),
+        observation_key: row.key()?,
+        identity: Some(row.identity.clone()),
+    })
+}
+
+pub fn boundaries(
+    population: Option<&RetentionSnapshot>,
+    sources: &[SourceOutcome],
     metadata_complete: bool,
-    source_complete: bool,
-    canonical_complete: bool,
-    distances_known: bool,
-    qualified: bool,
-) -> bool {
-    metadata_complete && source_complete && canonical_complete && distances_known && qualified
+    canonical_sources: &[&str],
+) -> Result<Vec<CleanupBoundary>> {
+    let Some(population) = population else { return Ok(vec![]) };
+    let source_complete = population.sources.iter().all(|native| {
+        sources
+            .iter()
+            .find(|source| *source.source == *native.source)
+            .is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
+    });
+    let canonical_complete = sources
+        .iter()
+        .filter(|source| canonical_sources.contains(&source.source.as_str()))
+        .all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::NotApplicable));
+    [CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog]
+        .into_iter()
+        .map(|horizon| {
+            let comparable = population
+                .holders
+                .iter()
+                .flat_map(|row| &row.horizons)
+                .filter(|native| native.protects.contains(&horizon))
+                .all(|native| native.transactions_behind.is_some());
+            let oldest_observed =
+                population.oldest_observed(horizon).into_iter().map(reference).collect::<Result<_>>()?;
+            Ok(CleanupBoundary {
+                horizon,
+                complete: metadata_complete
+                    && source_complete
+                    && canonical_complete
+                    && comparable
+                    && population.is_horizon_complete(horizon),
+                oldest_observed,
+            })
+        })
+        .collect()
 }

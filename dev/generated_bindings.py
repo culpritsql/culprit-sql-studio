@@ -66,6 +66,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     LocalizedText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
     SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState
     FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting SequenceCapacity CleanupHorizon
+    CleanupBoundary CleanupExplanation CleanupMechanism CleanupReference CleanupReport
     OperationalCounter OperationalCounterKind ConnectionOutcomeRate CompilationMemory
     ResourceLimitBasis ResourceMetricSample ResourceStatistic ResourceUnit
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport

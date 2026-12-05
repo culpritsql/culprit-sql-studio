@@ -5,6 +5,7 @@ mod auth_kind;
 pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;
+pub mod cleanup_report;
 pub mod cloud_provider;
 pub mod connection_security;
 // The standalone plan package omits native capture and report presentation.

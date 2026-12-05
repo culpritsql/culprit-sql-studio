@@ -125,19 +125,22 @@ impl NativeEngineSpec for Yugabyte {
         &self,
         query: &crate::QueryStat,
     ) -> Option<(crate::telemetry::SharedResourceIdentity, crate::statement_work_report::StatementRetryCounts)> {
-        let identity = query.native_identity.as_ref()?;
-        let member = self.statement_counter_member(identity)?;
-        if query.id != identity.query_id {
-            return None;
-        }
-        let costs = query.costs.as_ref()?.docdb.as_ref()?;
-        let count = |value: Option<culprit_model::Counter>| value.map(|count| count.get().to_string());
+        let (_, member, counts) = qualified_query_retries(query)?;
+        let text = |value: Option<culprit_model::Counter>| value.map(|count| count.get().to_string());
         let counts = crate::statement_work_report::StatementRetryCounts::recorded(
-            count(costs.retries),
-            count(costs.conflict_retries),
-            count(costs.read_restarts),
+            text(counts.total),
+            text(counts.conflicts),
+            text(counts.read_restarts),
         )?;
         Some((member, counts))
+    }
+
+    fn prepared_owner_checks<'a>(
+        &self,
+        source: crate::ResolvedSnapshot<'a>,
+        base: &'a crate::SnapshotBase,
+    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        Ok(vec![Box::new(retry_diagnosis(source, base))])
     }
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
@@ -271,4 +274,45 @@ mod tests {
                 && sql.contains("client backend")
         );
     }
+}
+
+fn qualified_query_retries(
+    query: &crate::QueryStat,
+) -> Option<(
+    &crate::telemetry::NativeQueryIdentity,
+    crate::telemetry::SharedResourceIdentity,
+    culprit_yugabyte_knowledge::retries::RetryCounts,
+)> {
+    let identity = query.native_identity.as_ref()?;
+    if query.id != identity.query_id {
+        return None;
+    }
+    let member = culprit_yugabyte_knowledge::statements::counter_member(identity)?;
+    let costs = query.costs.as_ref()?.docdb.as_ref()?;
+    let counts = culprit_yugabyte_knowledge::retries::RetryCounts {
+        total: costs.retries,
+        conflicts: costs.conflict_retries,
+        read_restarts: costs.read_restarts,
+    };
+    Some((identity, member, counts))
+}
+
+pub(crate) fn retry_diagnosis(
+    source: crate::ResolvedSnapshot<'_>,
+    base: &crate::SnapshotBase,
+) -> culprit_yugabyte_knowledge::retry_check::InternalRetriesDiagnosis {
+    use culprit_check_kit::Contributed;
+    use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
+
+    let rows = crate::analysis::portable::application_query_positions(source)
+        .into_iter()
+        .filter_map(|query_position| {
+            let (identity, member, counts) = qualified_query_retries(&source.wire().queries()[query_position])?;
+            Some(RetryReading { query_position, identity: identity.clone(), member, counts })
+        })
+        .collect();
+    InternalRetriesDiagnosis::bind(
+        Contributed::new(crate::analysis::portable::scan_origin(source, base), rows),
+        crate::analysis::support::query_handle_of,
+    )
 }

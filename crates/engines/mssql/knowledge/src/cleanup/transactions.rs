@@ -1,4 +1,4 @@
-use super::{CleanupWords, TransactionMechanism};
+use culprit_model::cleanup_report::{CleanupExplanation, CleanupMechanism, CleanupReference};
 use culprit_model::{Metric, t};
 
 pub struct TransactionReading<'a> {
@@ -18,30 +18,32 @@ pub struct TransactionReading<'a> {
 }
 
 pub fn transactions(
+    reference: CleanupReference,
     confirmed: Option<&TransactionReading<'_>>,
     versioning: Option<&TransactionReading<'_>>,
-) -> CleanupWords<TransactionMechanism> {
+) -> CleanupExplanation {
     let mut mechanisms = Vec::new();
     let mut explanation = Vec::new();
     let mut metrics = Vec::new();
     let mut investigation = vec![t!("view.cleanup.transaction.investigate")];
     if let Some(transaction) = confirmed {
         let transaction_context = DatabaseTransactionContext::classify(transaction);
-        mechanisms.push(TransactionMechanism::ConfirmedDatabaseTransaction);
+        mechanisms.push(CleanupMechanism::ConfirmedDatabaseTransaction);
         explanation.push(t!("view.cleanup.transaction.confirmed"));
         explanation.push(transaction_context.explanation());
         investigation.push(transaction_context.investigation());
         context(transaction, TransactionRole::Confirmed, &mut metrics);
     }
     if let Some(transaction) = versioning {
-        mechanisms.push(TransactionMechanism::UnattributedVersioning);
+        mechanisms.push(CleanupMechanism::UnattributedVersioning);
         explanation.push(t!("view.cleanup.transaction.unattributed"));
         context(transaction, TransactionRole::Unattributed, &mut metrics);
     }
     if mechanisms.is_empty() {
         explanation.push(t!("view.cleanup.transaction.empty"));
     }
-    CleanupWords {
+    CleanupExplanation {
+        reference,
         mechanisms,
         title: t!("view.cleanup.transaction.title"),
         explanation: explanation.join(" "),

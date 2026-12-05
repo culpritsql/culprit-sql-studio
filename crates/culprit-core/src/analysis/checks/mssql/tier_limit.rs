@@ -30,12 +30,6 @@ pub(crate) fn bind() -> TierLimitDiagnosis {
     TierLimitDiagnosis::new(CheckId::parse(ID).expect("declared check ID"))
 }
 
-pub(crate) fn log_write_tier_limit_finding_id() -> crate::FindingId {
-    let id = CheckId::parse(ID).expect("declared check ID");
-    crate::FindingId::new(&id, culprit_mssql::pressure_checks::tier_limit::LOG_WRITE_LIMIT)
-        .expect("declared tier-limit finding")
-}
-
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind())
 }
