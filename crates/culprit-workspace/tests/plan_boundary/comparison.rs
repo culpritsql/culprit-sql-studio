@@ -256,7 +256,7 @@ mod tests {
         )
         .unwrap();
         out.push(format!("## hypothetical\n{}", said(verified.diff())));
-        // A different tree whose change is too small to lead a headline.
+        // A removed operator is a structural change even when its recorded cost is zero.
         let b = seek_plan();
         let mut a = b.clone();
         crate::plan_boundary::fixture::edit(&mut a, |a| {
@@ -264,7 +264,7 @@ mod tests {
             minor.id = 99;
             a.root.children.push(minor);
         });
-        out.push(format!("## minor steps\n{}", fixture_diff(&a, &b).headlines.join("\n")));
+        out.push(format!("## removed, zero cost\n{}", fixture_diff(&a, &b).headlines.join("\n")));
         let got = out.join("\n");
         assert_eq!(
             got,
@@ -400,8 +400,8 @@ With virtual index is estimated 6.7× cheaper because it seeks ix_orders_custome
   Access: orders: Clustered Index Scan (pk_orders) → Key Lookup (pk_orders) | 100% of the plan's cost in A, 50% in B
   Added: Only in B: Nested Loops and Index Seek on orders | 50% of that plan's cost
   ? Index: Different indexes on orders. | orders: Current plan uses pk_orders, With virtual index uses ix_orders_customer and pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
-## minor steps
-plan B differs from plan A only in minor steps."#
+## removed, zero cost
+plan B has no Compute Scalar (plan A has)."#
         );
     }
 

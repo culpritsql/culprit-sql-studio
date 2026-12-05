@@ -2475,7 +2475,9 @@ fn rarely_said() -> Vec<(&'static str, Plan)> {
     bitmap.facts_mut().lossy_heap_blocks = Some(500.0);
     bitmap.facts_mut().exact_heap_blocks = Some(100.0);
     bitmap.act_executions = Some(1.0);
-    bitmap.children = vec![node(2, "BitmapOr", NodeKind::Other)];
+    let mut combine = node(2, "BitmapOr", NodeKind::Other);
+    combine.facts_mut().bitmap_operation = Some(culprit_model::plan::PlanBitmapOperation::Or);
+    bitmap.children = vec![combine];
     out.push(("lossy bitmap, maybe brin", plan(ids::POSTGRES, bitmap)));
 
     // Misestimates on two columns (SQL Server) and on YugabyteDB, each feeding a join.
