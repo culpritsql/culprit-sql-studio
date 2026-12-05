@@ -74,7 +74,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
     CollectionBudget TelemetryStream TelemetrySemantics ConnectionTestKind SourceAdmissionRoute
-    CollectionAdmissionRecord CollectionAdmissionStatus ScanRecoveryRoute ScanRecoveryStatus
+    CollectionAdmissionRecord CollectionAdmissionStatus SavedAdmissionTarget ScanRecoveryRoute ScanRecoveryStatus
     CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind
     CollectedAnalysisRecord CollectedEvidenceContext CollectedEvidenceMetrics EvidenceGap EvidenceGapReason
     protocol/PublishedDatabaseResourceFields protocol/PublishedResourcesFields PublishedResourceCoverage PublishedResourceCursor PublishedResourceGap

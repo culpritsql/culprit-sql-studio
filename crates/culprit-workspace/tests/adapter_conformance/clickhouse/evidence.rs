@@ -1,5 +1,5 @@
 use culprit_evidence::analytical::RowProjection;
-use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
+use culprit_evidence::analytical::indexes::{ProjectionIndexWriter, ProjectionIndexes};
 use culprit_evidence::analytical::{ProjectionCatalog, read_store::AnalyticalReadStore};
 use culprit_store_clickhouse::evidence::*;
 use serde_json::{Value, json};
@@ -688,4 +688,6 @@ impl culprit_collector_host::analytical::test_support::store_conformance::StoreE
     }
 }
 
-culprit_collector_host::analytical_store_conformance_tests!(culprit_store_clickhouse::evidence::tests::StoreHarness);
+mod shared_contract {
+    culprit_collector_host::analytical_store_conformance_tests!(super::super::StoreHarness);
+}

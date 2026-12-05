@@ -7,13 +7,17 @@ import { contextPreview } from "../lib/context-preview";
 import { dateFormat } from "../lib/format";
 import { t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
-import { prepareScan, scan } from "../lib/store";
+import { loadConnections, prepareScan, scan, setState } from "../lib/store";
 import { NativeErrorDetail } from "./NativeErrorDetail";
 import { ProviderAcquisition } from "./ProviderAcquisition";
 
+function collectionStop(error: ApiError) {
+  const { detail } = error;
+  return detail && typeof detail === "object" && "collection-stopped" in detail ? detail["collection-stopped"] : undefined;
+}
+
 export function scanNeedsVerification(error: ApiError) {
-  return typeof error.detail === "object" && error.detail !== null
-    && "collection-stopped" in error.detail && error.detail["collection-stopped"] === "cancellation-unconfirmed";
+  return collectionStop(error) === "cancellation-unconfirmed";
 }
 
 const SUMMARY_CHARACTERS = 220;
@@ -26,7 +30,8 @@ export function ScanFailure({ name, error, acquisition, nativeDetail, recoveryRo
   name: string; error: ApiError; acquisition?: ProviderAcquisitionReport | null; nativeDetail?: string; recoveryRoute?: ScanRecoveryRoute;
 }) {
   const paused = scanNeedsVerification(error);
-  const summary = scanFailureSummary(error);
+  const stale = collectionStop(error) === "source-changed" || error.detail === "session-action-changed";
+  const summary = stale ? t("ui.scan_recovery.route_changed") : scanFailureSummary(error);
   return (
     <section className="scan-failure">
       <h2>{paused ? t("ui.scan_recovery.paused") : t("ui.app.scan_failed", { name: recoveryRoute?.name ?? name })}</h2>
@@ -35,7 +40,7 @@ export function ScanFailure({ name, error, acquisition, nativeDetail, recoveryRo
         : <>
         <p className="selectable">{summary}</p>
         <NativeErrorDetail text={nativeDetail} />
-        {!paused && <button type="button" className="btn" onClick={() => scan(name, recoveryRoute)}>{t("ui.common.try_again")}</button>}
+        {stale ? <ReselectConnection /> : !paused && <button type="button" className="btn" onClick={() => scan(name, recoveryRoute)}>{t("ui.common.try_again")}</button>}
         {(error.message !== summary || (error.hint && error.hint !== summary)) && <details className="scan-error-details">
           <summary>{t("ui.scan_recovery.full_error")}</summary>
           <textarea readOnly rows={5} spellCheck={false} aria-label={t("ui.scan_recovery.full_error")}
@@ -47,12 +52,21 @@ export function ScanFailure({ name, error, acquisition, nativeDetail, recoveryRo
   );
 }
 
+function ReselectConnection() {
+  function reselect() {
+    setState({ active: null, view: "connections", report: { status: "none" } });
+    void loadConnections().catch(() => {});
+  }
+  return <button type="button" className="btn" onClick={reselect}>{t("ui.scan_recovery.reselect")}</button>;
+}
+
 function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRoute }) {
   const owner = useRef(new LatestRequest()).current;
   const [recovery, setRecovery] = useState<ScanRecoveryStatus | null>(null);
   const [verified, setVerified] = useState(false);
   const [busy, setBusy] = useState(true);
   const [failure, setFailure] = useState<string | null>(null);
+  const [needsReselect, setNeedsReselect] = useState(false);
   const inspect = useCallback(async () => {
     const current = owner.start();
     setBusy(true);
@@ -61,7 +75,10 @@ function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRout
     setRecovery(null);
     try {
       const recovery = await (await api()).scanRecoveryStatus(target);
-      if (current()) setRecovery(recovery);
+      if (current()) {
+        setRecovery(recovery);
+        if (!recovery.can_retry) setNeedsReselect(true);
+      }
     } catch (error) {
       if (current()) setFailure(errorMessage(error).message);
     } finally {
@@ -75,19 +92,27 @@ function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRout
 
   const status = recovery?.record.status;
   const id = status?.observation_id;
-  const canRetry = recovery?.can_retry === true && name === target.name;
+  const original = recovery?.record.original_target;
+  const routeChanged = needsReselect || (recovery !== null && (!recovery.can_retry || name !== target.name));
+  const canRetry = !routeChanged && original !== null && original !== undefined;
   async function resume() {
-    if (busy || !verified || !id || !status?.source_quiescence_required) return;
-    const scanAfterVerification = canRetry ? prepareScan(name, target) : null;
+    if (busy || !verified || !id || !original || !status?.source_quiescence_required) return;
+    const scanAfterVerification = canRetry ? prepareScan(name, original.route) : null;
     const current = owner.start();
     setBusy(true);
     try {
       const client = await api();
       if (!current()) return;
-      await client.acknowledgeScanQuiescence(target, id, true);
+      await client.acknowledgeScanQuiescence(original, id, true);
       if (!current()) return;
-      if (scanAfterVerification) await scanAfterVerification();
-      else await inspect();
+      const refreshed = await client.scanRecoveryStatus(target);
+      if (!current()) return;
+      setRecovery(refreshed);
+      setVerified(false);
+      if (!refreshed.can_retry) setNeedsReselect(true);
+      if (scanAfterVerification && refreshed.can_retry && !refreshed.record.status.source_quiescence_required) {
+        await scanAfterVerification();
+      }
     } catch (error) {
       if (!current()) return;
       setFailure(errorMessage(error).message);
@@ -102,12 +127,16 @@ function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRout
   const time = recovery?.record.recorded_at_unix_seconds;
   return <>
     <p>{t("ui.scan_recovery.reason")}</p>
-    {status?.source_quiescence_required && id && route && <>
+    {status?.source_quiescence_required && id && original && <>
       <dl className="selectable">
         <dt>{t("ui.scan_recovery.request")}</dt>
-        <dd>{route.kind === "saved-connection" ? route.name : route.kind === "saved-connection-test"
-          ? t("ui.scan_recovery.saved_test", { name: route.name }) : t("ui.scan_recovery.unsaved_test")}</dd>
-        {recovery?.current_name && recovery.current_name !== (route.kind === "unsaved-connection-test" ? null : route.name) && <>
+        <dd>{route?.kind === "saved-connection-test"
+          ? t("ui.scan_recovery.saved_test", { name: original.route.name }) : original.route.name}</dd>
+        <dt>{t("ui.scan_recovery.original_target")}</dt>
+        <dd>{original.engine}{original.host !== null && <> · {original.host}</>}
+          {original.port !== null && <> · {t("ui.scan_recovery.port", { port: original.port })}</>}
+          {original.database !== null && <> · {t("ui.scan_recovery.database", { name: original.database })}</>}</dd>
+        {recovery?.current_name && recovery.current_name !== original.route.name && <>
           <dt>{t("ui.scan_recovery.current_name")}</dt><dd>{recovery.current_name}</dd>
         </>}
         {time != null && <><dt>{t("ui.scan_recovery.recorded")}</dt><dd>{dateFormat({ dateStyle: "medium", timeStyle: "medium" }).format(time * 1000)}</dd></>}
@@ -116,12 +145,12 @@ function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRout
       <p>{t("ui.scan_recovery.verify")}</p>
       <label><input type="checkbox" disabled={busy} checked={verified} onChange={(event) => setVerified(event.target.checked)} />{t("ui.scan_recovery.verified")}</label>
     </>}
-    {recovery && !canRetry && <p>{t("ui.scan_recovery.route_changed")}</p>}
+    {routeChanged && <p>{t("ui.scan_recovery.route_changed")}</p>}
     {status && !status.source_quiescence_required && <p>{t("ui.scan_recovery.clear")}</p>}
     {failure && <p role="alert">{failure}</p>}
     <div className="actions">
-      {status?.source_quiescence_required && id && route && <button type="button" className="btn primary" disabled={!verified || busy} onClick={() => void resume()}>{t(canRetry ? "ui.scan_recovery.resume" : "ui.scan_recovery.acknowledge")}</button>}
-      {canRetry && status && !status.source_quiescence_required && <button type="button" className="btn" onClick={() => scan(name, target)}>{t("ui.common.try_again")}</button>}
+      {status?.source_quiescence_required && id && original && <button type="button" className="btn primary" disabled={!verified || busy} onClick={() => void resume()}>{t(canRetry ? "ui.scan_recovery.resume" : "ui.scan_recovery.acknowledge")}</button>}
+      {recovery && !canRetry && <ReselectConnection />}
       <button type="button" className="btn" disabled={busy} onClick={() => void inspect()}>{t("ui.scan_recovery.refresh")}</button>
     </div>
   </>;

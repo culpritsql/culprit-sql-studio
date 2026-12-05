@@ -1,8 +1,20 @@
 use culprit_evidence::analytical::schema::Field;
-use culprit_evidence::analytical::{RowProjection, projection::ScalarType, schema::LogicalSchema};
+use culprit_evidence::analytical::{
+    RowProjection,
+    projection::{self, ScalarType},
+    schema::LogicalSchema,
+};
 use culprit_store_clickhouse::schema::*;
 use serde_json::Value;
 use serde_json::json;
+/// The native response returns DateTime64(9) values as signed epoch nanoseconds.
+fn native_timestamp_nanos(value: &Value) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(value.as_str().expect("timestamp fixture"))
+        .expect("RFC 3339 fixture")
+        .timestamp_nanos_opt()
+        .expect("DateTime64(9) fixture")
+}
+
 fn schema() -> Schema {
     Schema::new(
         LogicalSchema::new(
@@ -47,7 +59,7 @@ fn logical_nulls_exact_counters_and_nanoseconds_survive_the_native_layout() {
     let returned = vec![
         json!("18446744073709551615"),
         Value::Null,
-        json!(timestamp_nanos(&values[2]).unwrap().to_string()),
+        json!(native_timestamp_nanos(&values[2]).to_string()),
         encoded["Details"].clone(),
     ];
     assert_eq!(schema.returned_digest(&returned).unwrap(), projection::digest(&values).unwrap());
@@ -55,7 +67,7 @@ fn logical_nulls_exact_counters_and_nanoseconds_survive_the_native_layout() {
     empty["label"] = json!("");
     assert_ne!(projection::digest(&values).unwrap(), projection::digest(&schema.project(&empty).unwrap()).unwrap());
     let mut altered = returned;
-    altered[2] = json!((timestamp_nanos(&values[2]).unwrap() - 1).to_string());
+    altered[2] = json!((native_timestamp_nanos(&values[2]) - 1).to_string());
     assert_ne!(schema.returned_digest(&altered).unwrap(), projection::digest(&values).unwrap());
 }
 #[test]
@@ -111,7 +123,7 @@ async fn recovered_shared_resources_preserve_subject_and_scope_in_the_clickhouse
             .iter()
             .zip(&values)
             .map(|(column, value)| match column.kind {
-                ScalarType::Timestamp if !value.is_null() => json!(timestamp_nanos(value).unwrap().to_string()),
+                ScalarType::Timestamp if !value.is_null() => json!(native_timestamp_nanos(value).to_string()),
                 _ => encoded[&column.name].clone(),
             })
             .collect::<Vec<_>>();
@@ -149,7 +161,7 @@ async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_recei
             .iter()
             .zip(&values)
             .map(|(column, value)| match column.kind {
-                ScalarType::Timestamp if !value.is_null() => json!(timestamp_nanos(value).unwrap().to_string()),
+                ScalarType::Timestamp if !value.is_null() => json!(native_timestamp_nanos(value).to_string()),
                 _ => encoded[&column.name].clone(),
             })
             .collect::<Vec<_>>();

@@ -266,8 +266,10 @@ async fn verify_publishes_only_the_exact_successor_that_linked_its_query_log() {
 
 #[tokio::test]
 async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
-    use culprit_admission::{SourceAdmission, SourceAdmissionScope, observation_identity};
-    use culprit_core::telemetry::{CollectionStop, SourceAdmissionRoute};
+    use culprit_admission::{
+        SavedAdmissionTarget, SourceAdmission, SourceAdmissionScope, SourceAdmissionStart, observation_identity,
+    };
+    use culprit_core::telemetry::CollectionStop;
 
     for tool in ["scan", "verify"] {
         let fixture = Fixture::new(false);
@@ -281,7 +283,16 @@ async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
         journal
             .started(
                 observation_identity().unwrap().observation_id,
-                SourceAdmissionRoute::SavedConnection { name: ALIAS.into() },
+                SourceAdmissionStart::Saved {
+                    target: SavedAdmissionTarget {
+                        route: fixture.server.ws.current_scan_recovery_route(&stored.id).unwrap().unwrap(),
+                        engine: stored.engine,
+                        host: Some(stored.host),
+                        port: stored.port,
+                        database: stored.database,
+                    },
+                    test: None,
+                },
             )
             .await
             .unwrap();

@@ -3,9 +3,10 @@ use culprit_core::telemetry::{
     StatementReferences,
 };
 use culprit_model::{Result, error_detail::DeliveryProblem};
-use culprit_store_adx::projection::{KustoType, ScalarType};
+use culprit_store_adx::projection::{self, KustoType, ScalarType};
 use culprit_store_adx::schema::*;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 #[test]
 fn one_schema_drives_column_types_mapping_and_exact_value_verification() {

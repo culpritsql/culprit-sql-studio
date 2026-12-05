@@ -31,7 +31,7 @@ async fn gold_typed_details_developer_columns_and_partial_shared_originals_use_t
                 .iter()
                 .zip(&values)
                 .map(|(column, value)| match column.kind {
-                    ScalarType::Timestamp if !value.is_null() => json!(timestamp_nanos(value).unwrap().to_string()),
+                    ScalarType::Timestamp if !value.is_null() => json!(native_timestamp_nanos(value).to_string()),
                     _ => wire[&column.name].clone(),
                 })
                 .collect::<Vec<_>>();
