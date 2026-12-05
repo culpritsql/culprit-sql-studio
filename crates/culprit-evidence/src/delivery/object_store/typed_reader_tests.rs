@@ -120,5 +120,14 @@ async fn typed_recovery_authenticates_the_manifest_bytes_before_decoding() {
 
     index.manifest_digest = digest(&invalid_json);
     let error = reader(&index, invalid_json).manifest(&index).await.unwrap_err();
-    assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("evidence.committed_manifest.json"));
+    assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("evidence.committed_manifest.header_json"));
+    let mut contract = serde_json::to_value(&range.contract).unwrap();
+    contract["export_format"] = serde_json::json!(92);
+    let header = serde_json::to_vec(&serde_json::json!({ "contract": contract })).unwrap();
+    index.manifest_digest = digest(&header);
+    let error = reader(&index, header).manifest(&index).await.unwrap_err();
+    assert_eq!(
+        error.detail,
+        Some(culprit_model::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema))
+    );
 }

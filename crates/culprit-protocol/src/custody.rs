@@ -7,8 +7,8 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const EXPORT_FORMAT_VERSION: u32 = 92;
-pub const REPRESENTATION_VERSION: u32 = 4;
+pub const EXPORT_FORMAT_VERSION: u32 = 93;
+pub const REPRESENTATION_VERSION: u32 = 5;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", content = "reason", rename_all = "kebab-case")]
@@ -187,6 +187,26 @@ pub struct ExportedRecord<Row> {
     /// Absent when the source could not resolve the native definition. Such rows cannot enter trusted totals.
     pub record_id: Option<String>,
     pub record: Row,
+}
+
+impl<Row: serde::de::DeserializeOwned> ExportedRecord<Row> {
+    /// Reject a different record version before invoking the native row decoder.
+    pub fn decode_current(bytes: &[u8]) -> Result<Self> {
+        use culprit_model::{error_detail::DeliveryProblem, locate_error};
+
+        #[derive(Deserialize)]
+        struct Header {
+            format_version: u32,
+            representation_version: u32,
+        }
+        let header: Header = serde_json::from_slice(bytes)
+            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.export.header_json"))?;
+        if header.format_version != EXPORT_FORMAT_VERSION || header.representation_version != REPRESENTATION_VERSION {
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.export.versions"));
+        }
+        serde_json::from_slice(bytes)
+            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.export.row_json"))
+    }
 }
 
 impl<Row: Serialize> ExportedRecord<Row> {

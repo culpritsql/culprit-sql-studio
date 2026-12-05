@@ -87,10 +87,7 @@ pub(super) fn read_manifest_observed(
     };
     super::saved_binding::require_matches(sealed.local_saved_binding.as_ref(), capture)?;
     let manifest = sealed.manifest;
-    if manifest.format_version != EXPORT_FORMAT_VERSION
-        || manifest.capture != capture.identity
-        || manifest.request != capture.request
-    {
+    if manifest.capture != capture.identity || manifest.request != capture.request {
         return Err(locate_error!(integrity()));
     }
     if let Some(source) = &manifest.description {

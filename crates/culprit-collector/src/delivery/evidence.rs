@@ -7,7 +7,8 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_protocol::{
-    CaptureFileDomain, CaptureFileManifest, CollectionStatus, ExportedRecord, ManifestInvestigation, RetainedRecord,
+    CaptureFileDomain, CaptureFileManifest, CollectionStatus, EXPORT_FORMAT_VERSION, ExportedRecord,
+    ManifestInvestigation, RetainedRecord,
 };
 use serde::de::DeserializeOwned;
 use std::{
@@ -46,6 +47,10 @@ impl<D: RangeDomain> PreparedRange<D> {
         F::Request: DeserializeOwned,
         F::Investigation: ManifestInvestigation<F::Request, F::Description>,
     {
+        contract.validate()?;
+        if manifest.format_version != EXPORT_FORMAT_VERSION {
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
+        }
         if manifest.status != CollectionStatus::Complete
             || !manifest.references.is_valid()
             || !manifest.references.integrity_complete
@@ -61,14 +66,24 @@ impl<D: RangeDomain> PreparedRange<D> {
             .take(128 * 1024 + 1)
             .read_to_end(&mut native_manifest_bytes)
             .map_err(|io| io_failure(locate_error!(DeliveryProblem::Storage.error()), &io))?;
+        if native_manifest_bytes.len() > 128 * 1024 {
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        }
+        #[derive(serde::Deserialize)]
+        struct ManifestHeader {
+            format_version: u32,
+        }
+        let header: ManifestHeader = serde_json::from_slice(&native_manifest_bytes)
+            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+        if header.format_version != EXPORT_FORMAT_VERSION {
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
+        }
         let recorded = serde_json::from_slice::<crate::capture_binding::ManifestRead<CaptureFileManifest<F>>>(
             &native_manifest_bytes,
         )
         .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
-        if native_manifest_bytes.len() > 128 * 1024
-            || serde_json::to_value(&recorded.manifest)
-                .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
-                != serde_json::to_value(manifest).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
+        if serde_json::to_value(&recorded.manifest).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
+            != serde_json::to_value(manifest).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
         {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
@@ -95,8 +110,7 @@ impl<D: RangeDomain> PreparedRange<D> {
                 if line.len() > MAX_RECORD_BYTES || line.last() != Some(&b'\n') {
                     return Err(locate_error!(DeliveryProblem::Integrity.error()));
                 }
-                let row: ExportedRecord<F::Row> =
-                    serde_json::from_slice(&line).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+                let row = ExportedRecord::<F::Row>::decode_current(&line)?;
                 if row.batch_id != file.batch_id || row.capture != manifest.capture || !row.record.is_valid() {
                     return Err(locate_error!(DeliveryProblem::Integrity.error()));
                 }

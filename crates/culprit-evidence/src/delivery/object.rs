@@ -7,6 +7,7 @@ use super::{
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::ExportedRecord;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 
@@ -91,7 +92,7 @@ pub struct TypedRecoveryRecords<Row> {
     line: Vec<u8>,
     row: std::marker::PhantomData<Row>,
 }
-impl<Row: serde::de::DeserializeOwned> TypedRecoveryRecords<Row> {
+impl<Row: serde::de::DeserializeOwned> TypedRecoveryRecords<ExportedRecord<Row>> {
     pub async fn open<D: super::range::RangeDomain>(
         store: &dyn RecoveryRead<D>,
         batch: &BatchManifest,
@@ -105,7 +106,7 @@ impl<Row: serde::de::DeserializeOwned> TypedRecoveryRecords<Row> {
             row: std::marker::PhantomData,
         })
     }
-    pub async fn next(&mut self) -> Result<Option<Row>> {
+    pub async fn next(&mut self) -> Result<Option<ExportedRecord<Row>>> {
         loop {
             if self.offset == self.end {
                 self.end = self.reader.read(&mut self.buffer).await?;
@@ -128,9 +129,8 @@ impl<Row: serde::de::DeserializeOwned> TypedRecoveryRecords<Row> {
             }
         }
     }
-    fn decode(&mut self) -> Result<Row> {
-        let row = serde_json::from_slice(&self.line)
-            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.recovery_record.json"))?;
+    fn decode(&mut self) -> Result<ExportedRecord<Row>> {
+        let row = ExportedRecord::decode_current(&self.line)?;
         self.line.clear();
         Ok(row)
     }

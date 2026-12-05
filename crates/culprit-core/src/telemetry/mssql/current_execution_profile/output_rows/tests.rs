@@ -1,9 +1,47 @@
 use super::*;
 
 fn native_point() -> MssqlCurrentExecutionProfilePoint {
-    // Native counter/identity fixture with its client host label anonymized. The original required-TVP
-    // assertion failed; this recorded shape is not a successful native or causal proof.
-    serde_json::from_str(include_str!("native_lightweight_point.json")).unwrap()
+    use crate::telemetry::*;
+    use serde_json::Value;
+
+    // Retain the recorded native counters. The test creates a fresh original from the
+    // anonymized activity row, so the old export's receipt never becomes current evidence.
+    let mut point: Value = serde_json::from_str(include_str!("native_lightweight_point.json")).unwrap();
+    let focus = &mut point["focus"];
+    let at = focus["original_observed_at"].as_str().unwrap();
+    let source_name = focus["source"].as_str().unwrap();
+    let source = CollectionDescription {
+        target: serde_json::from_value(focus["target"].clone()).unwrap(),
+        partition: serde_json::from_value(focus["partition"].clone()).unwrap(),
+        source: source_name.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
+            at: at.into(),
+            observed_from: at.into(),
+            observed_until: at.into(),
+            epoch: Some(focus["epoch"].as_str().unwrap().into()),
+            database_writable: focus["database_writable"].as_bool(),
+            scope: crate::MeasurementScope::Database,
+            population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+            native_rows: 1,
+            observations: 1,
+            coverage: StateSourceCoverage::collected(source_name.into(), 1),
+        }),
+    };
+    let original = TelemetryRecord::Activity(serde_json::from_value(focus["original"].clone()).unwrap());
+    let recovery = crate::evidence::test_support::Recovery::capture(
+        "profile-fixture",
+        &"0".repeat(64),
+        source,
+        vec![original.clone()],
+        512,
+    );
+    let manifest = &recovery.manifest;
+    let export = ExportedRecord::new(&manifest.source, &manifest.capture, original).unwrap();
+    let reference =
+        DiagnosticEvidenceRef::from_export(&manifest.source, &manifest.capture_manifest_sha256, &export, 0).unwrap();
+    focus["parent"] = serde_json::to_value(reference).unwrap();
+    serde_json::from_value(point).unwrap()
 }
 fn input(evidence: &CurrentExecutionProfileEvidence) -> &ExecutionProfileNodeEvidence {
     evidence.nodes.iter().find(|node| node.node_id == 2).unwrap()

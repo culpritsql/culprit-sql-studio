@@ -67,6 +67,9 @@ pub(super) fn manifest_observed(
     input.finish()?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| locate_error!(integrity(), "outbox.manifest.json_decodes"))?;
+    if value["format_version"].as_u64().is_some_and(|format| format != u64::from(EXPORT_FORMAT_VERSION)) {
+        return Err(locate_error!(problem(OutboxProblem::UnsupportedFormat), "outbox.manifest.format"));
+    }
     let manifest: ManifestRead<CollectionManifest> = serde_json::from_value(value.clone())
         .map_err(|_| locate_error!(integrity(), "outbox.manifest.shape_decodes"))?;
     if sealed_manifest_value(&manifest)? != value {
@@ -183,9 +186,6 @@ pub(super) fn validate_authenticated_payload(
         return Err(locate_error!(integrity(), "outbox.artifacts.expected_files_present").into());
     }
     observer.manifest(&manifest)?;
-    if manifest.format_version != EXPORT_FORMAT_VERSION {
-        return Err(locate_error!(problem(OutboxProblem::UnsupportedFormat), "outbox.manifest.format").into());
-    }
     if manifest.capture != capture.identity || manifest.request != capture.request {
         return Err(locate_error!(integrity(), "outbox.manifest.capture_and_request_match").into());
     }
