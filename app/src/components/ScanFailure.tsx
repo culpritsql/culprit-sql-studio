@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProviderAcquisitionReport } from "../gen/ProviderAcquisitionReport";
+import type { RecoveryLabel } from "../gen/RecoveryLabel";
+import type { RecoveryTransport } from "../gen/RecoveryTransport";
 import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
 import type { ScanRecoveryStatus } from "../gen/ScanRecoveryStatus";
 import { api, type ApiError, errorMessage } from "../lib/api";
@@ -93,8 +95,10 @@ function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRout
   const status = recovery?.record.status;
   const id = status?.observation_id;
   const original = recovery?.record.original_target;
-  const routeChanged = needsReselect || (recovery !== null && (!recovery.can_retry || name !== target.name));
-  const canRetry = !routeChanged && original !== null && original !== undefined;
+  const currentTarget = recovery?.current_target;
+  const currentName = currentTarget?.kind === "known" ? currentTarget.name : null;
+  const routeChanged = currentTarget?.kind === "known" && (!currentTarget.matches_original || name !== target.name);
+  const canRetry = !needsReselect && name === target.name && recovery?.can_retry === true && original != null;
   async function resume() {
     if (busy || !verified || !id || !original || !status?.source_quiescence_required) return;
     const scanAfterVerification = canRetry ? prepareScan(name, original.route) : null;
@@ -133,19 +137,23 @@ function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRout
         <dd>{route?.kind === "saved-connection-test"
           ? t("ui.scan_recovery.saved_test", { name: original.route.name }) : original.route.name}</dd>
         <dt>{t("ui.scan_recovery.original_target")}</dt>
-        <dd>{original.engine}{original.host !== null && <> · {original.host}</>}
+        <dd>{original.engine}{original.host !== null && <> · {recoveryLabel(original.host)}</>}
           {original.port !== null && <> · {t("ui.scan_recovery.port", { port: original.port })}</>}
-          {original.database !== null && <> · {t("ui.scan_recovery.database", { name: original.database })}</>}</dd>
-        {recovery?.current_name && recovery.current_name !== original.route.name && <>
-          <dt>{t("ui.scan_recovery.current_name")}</dt><dd>{recovery.current_name}</dd>
+          {original.database !== null && <> · {t("ui.scan_recovery.database", { name: recoveryLabel(original.database) })}</>}</dd>
+        <RecoveryPath transport={original.transport} />
+        {currentName && currentName !== original.route.name && <>
+          <dt>{t("ui.scan_recovery.current_name")}</dt><dd>{currentName}</dd>
         </>}
         {time != null && <><dt>{t("ui.scan_recovery.recorded")}</dt><dd>{dateFormat({ dateStyle: "medium", timeStyle: "medium" }).format(time * 1000)}</dd></>}
         <dt>{t("ui.scan_recovery.observation")}</dt><dd><code>{id}</code></dd>
       </dl>
       <p>{t("ui.scan_recovery.verify")}</p>
+      {original.transport.kind === "ssh" && <p>{t("ui.scan_recovery.verify_ssh")}</p>}
       <label><input type="checkbox" disabled={busy} checked={verified} onChange={(event) => setVerified(event.target.checked)} />{t("ui.scan_recovery.verified")}</label>
     </>}
     {routeChanged && <p>{t("ui.scan_recovery.route_changed")}</p>}
+    {currentTarget?.kind === "unknown" && <p>{t("ui.scan_recovery.current_unknown")}</p>}
+    {currentTarget?.kind === "absent" && <p>{t("ui.scan_recovery.current_absent")}</p>}
     {status && !status.source_quiescence_required && <p>{t("ui.scan_recovery.clear")}</p>}
     {failure && <p role="alert">{failure}</p>}
     <div className="actions">
@@ -153,5 +161,22 @@ function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRout
       {recovery && !canRetry && <ReselectConnection />}
       <button type="button" className="btn" disabled={busy} onClick={() => void inspect()}>{t("ui.scan_recovery.refresh")}</button>
     </div>
+  </>;
+}
+
+function recoveryLabel(label: RecoveryLabel): string {
+  return label.kind === "named" ? label.label : t("ui.scan_recovery.masked");
+}
+
+function RecoveryPath({ transport }: { transport: RecoveryTransport }) {
+  if (transport.kind === "direct" && !transport.draft) return null;
+  return <>
+    <dt>{t("ui.scan_recovery.path")}</dt>
+    <dd>{transport.kind === "direct"
+      ? t("ui.scan_recovery.direct_draft")
+      : <>
+        {t(transport.draft ? "ui.scan_recovery.ssh_draft" : "ui.scan_recovery.ssh_saved", { jump: recoveryLabel(transport.jump) })}
+        {transport.port !== null && <> · {t("ui.scan_recovery.port", { port: transport.port })}</>}
+      </>}</dd>
   </>;
 }

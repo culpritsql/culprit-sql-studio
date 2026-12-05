@@ -53,7 +53,11 @@ for (const saved of [false, true]) {
       const error = { code: "query_failed", message: "native failure", hint: "CLI-only hint", detail: { "collection-stopped": "cancellation-unconfirmed" as const } };
       const acquisition = currentAcquisition(0);
       const recoveryRoute = { name: "mssql-demo", connection_id: "captured-connection", revision: "captured-revision" };
-      const original = { route: recoveryRoute, engine: "mssql" as const, host: "original.fixture.invalid", port: 1433, database: "orders" };
+      const original = {
+        route: recoveryRoute, engine: "mssql" as const,
+        host: { kind: "named", label: "original.fixture.invalid" } as const, port: 1433,
+        database: { kind: "named", label: "orders" } as const, transport: { kind: "direct", draft: false } as const,
+      };
       const unrelated = "f".repeat(32);
       let pending = "a".repeat(32);
       let acknowledged = false;
@@ -66,11 +70,11 @@ for (const saved of [false, true]) {
       });
       client.scanRecoveryStatus = async (route) => {
         if (route.connection_id !== recoveryRoute.connection_id) throw new Error(`unrelated observation ${unrelated}`);
-        return { record: record(), current_name: "mssql-demo", can_retry: true };
+        return { record: record(), current_target: { kind: "known", name: "mssql-demo", matches_original: true }, can_retry: true };
       };
       client.acknowledgeScanQuiescence = async (target, id, verified) => {
         if (target.route.connection_id !== recoveryRoute.connection_id || target.route.revision !== recoveryRoute.revision
-          || target.host !== original.host
+          || target.host?.kind !== "named" || target.host.label !== original.host.label
           || id !== pending || !verified) throw new Error("wrong observation");
         if (pending.startsWith("a")) {
           pending = "b".repeat(32);
@@ -123,13 +127,17 @@ test("recovery shows the historical alias and acknowledges it without scanning i
     const { setState } = await import(storePath) as typeof import("../src/lib/store");
     const client = await api();
     const target = { name: "mssql-demo", connection_id: "saved-before-rename", revision: "original-revision" };
-    const original = { route: target, engine: "mssql" as const, host: "original.fixture.invalid", port: 1433, database: "orders" };
+    const original = {
+      route: target, engine: "mssql" as const,
+      host: { kind: "named", label: "original.fixture.invalid" } as const, port: 1433,
+      database: { kind: "named", label: "orders" } as const, transport: { kind: "direct", draft: false } as const,
+    };
     const id = "e".repeat(32);
     let pending = true;
     client.scanRecoveryStatus = async (route) => {
       if (route.connection_id !== target.connection_id) throw new Error("selected replacement");
       return {
-        current_name: "renamed-orders",
+        current_target: { kind: "known", name: "renamed-orders", matches_original: false },
         can_retry: false,
         record: {
           status: pending
@@ -142,7 +150,8 @@ test("recovery shows the historical alias and acknowledges it without scanning i
     };
     client.acknowledgeScanQuiescence = async (witness, observation, verified) => {
       if (witness.route.connection_id !== target.connection_id || witness.route.revision !== target.revision
-        || witness.host !== original.host || observation !== id || !verified) throw new Error("wrong observation");
+        || witness.host?.kind !== "named" || witness.host.label !== original.host.label
+        || observation !== id || !verified) throw new Error("wrong observation");
       pending = false;
     };
     client.scan = async () => {
@@ -178,7 +187,11 @@ for (const retargetAt of ["before failure", "acknowledgement", "retry", "before 
       if (ready.status !== "ready") throw new Error("missing fixture report");
       const first = { name: "mssql-demo", connection_id: "same-saved-id", revision: "first-revision" };
       const second = { ...first, revision: "second-revision" };
-      const original = { route: first, engine: "mssql" as const, host: "original.fixture.invalid", port: 1433, database: "orders" };
+      const original = {
+        route: first, engine: "mssql" as const,
+        host: { kind: "named", label: "original.fixture.invalid" } as const, port: 1433,
+        database: { kind: "named", label: "orders" } as const, transport: { kind: "direct", draft: false } as const,
+      };
       const id = "c".repeat(32);
       let pending = when !== "before inspection";
       let current = when === "before failure" || when === "before inspection" ? second : first;
@@ -187,7 +200,7 @@ for (const retargetAt of ["before failure", "acknowledgement", "retry", "before 
       document.body.dataset.recoveryRetryAttempts = "0";
       document.body.dataset.recoveryFreshScans = "0";
       client.scanRecoveryStatus = async (target) => ({
-        current_name: current.name,
+        current_target: { kind: "known", name: current.name, matches_original: current.revision === (pending ? first : target).revision },
         can_retry: current.revision === target.revision && (!pending || first.revision === target.revision),
         record: {
           status: pending
@@ -199,7 +212,7 @@ for (const retargetAt of ["before failure", "acknowledgement", "retry", "before 
       });
       client.acknowledgeScanQuiescence = async (verified, observation, quiescent) => {
         if (verified.route.connection_id !== first.connection_id || verified.route.revision !== first.revision
-          || verified.host !== original.host
+          || verified.host?.kind !== "named" || verified.host.label !== original.host.label
           || observation !== id || !quiescent) throw new Error("the acknowledgement lost the original start");
         if (when === "acknowledgement") current = second;
         pending = false;
@@ -246,5 +259,74 @@ for (const retargetAt of ["before failure", "acknowledgement", "retry", "before 
     await page.getByRole("complementary").getByRole("button", { name: / mssql-demo \d+$/ }).click();
     await waitForReport(page);
     await expect(page.locator("body")).toHaveAttribute("data-recovery-fresh-scans", "1");
+  });
+}
+
+for (const unreadableAt of ["inspection", "acknowledgement"] as const) {
+  test(`recovery preserves the original SSH target when the saved store fails at ${unreadableAt}`, async ({ page }) => {
+    await openConnection(page, "mssql-demo");
+    await waitForReport(page);
+    await page.evaluate(async (when) => {
+      const apiPath = "/src/lib/api.ts", storePath = "/src/lib/store.ts";
+      const { api } = await import(apiPath) as typeof import("../src/lib/api");
+      const { setState } = await import(storePath) as typeof import("../src/lib/store");
+      const client = await api();
+      const target = { name: "mssql-demo", connection_id: "captured-ssh-connection", revision: "captured-ssh-revision" };
+      const original = {
+        route: target, engine: "mssql" as const,
+        host: { kind: "named", label: "localhost" } as const, port: 1433, database: { kind: "masked" } as const,
+        transport: { kind: "ssh", draft: when === "inspection", jump: { kind: "named", label: "original-jump.fixture.invalid" }, port: 2222 } as const,
+      };
+      const observation = "9".repeat(32);
+      const association = when === "inspection"
+        ? { kind: "saved-connection-test", name: target.name, test: "ssh" } as const
+        : { kind: "saved-connection", name: target.name } as const;
+      let pending = true;
+      let failed = when === "inspection";
+      document.body.dataset.scannedAfterStoreFailure = "false";
+      client.scanRecoveryStatus = async () => ({
+        current_target: failed ? { kind: "unknown" } : { kind: "known", name: target.name, matches_original: true },
+        can_retry: !failed,
+        record: {
+          status: pending
+            ? { source_quiescence_required: true, observation_id: observation, route: association }
+            : { source_quiescence_required: false, observation_id: null, route: null },
+          original_target: pending ? original : null,
+          recorded_at_unix_seconds: null,
+        },
+      });
+      client.acknowledgeScanQuiescence = async (verified, id, quiescent) => {
+        if (JSON.stringify(verified) !== JSON.stringify(original) || id !== observation || !quiescent) {
+          throw new Error("the acknowledgement lost its original SSH witness");
+        }
+        failed = true;
+        pending = false;
+      };
+      client.scan = async () => {
+        document.body.dataset.scannedAfterStoreFailure = "true";
+        throw new Error("a scan must not start with the current route unknown");
+      };
+      setState({
+        report: {
+          status: "error", scanRecovery: target,
+          error: { code: "query_failed", message: "native failure", hint: null, detail: { "collection-stopped": "cancellation-unconfirmed" } },
+        },
+      });
+    }, unreadableAt);
+    const panel = page.locator(".scan-failure");
+    await expect(panel).toContainText("original-jump.fixture.invalid");
+    await expect(panel).toContainText("9".repeat(32));
+    await expect(panel).toContainText(english["ui.scan_recovery.masked"]);
+    await expect(panel).toContainText(english["ui.scan_recovery.verify_ssh"]);
+    if (unreadableAt === "inspection") {
+      await expect(panel).toContainText(english["ui.scan_recovery.current_unknown"]);
+      await expect(panel.getByRole("button", { name: english["ui.scan_recovery.resume"] })).toHaveCount(0);
+    }
+    await panel.getByRole("checkbox").check();
+    const action = unreadableAt === "inspection" ? english["ui.scan_recovery.acknowledge"] : english["ui.scan_recovery.resume"];
+    await panel.getByRole("button", { name: action }).click();
+    await expect(panel).toContainText(english["ui.scan_recovery.clear"]);
+    await expect(panel).toContainText(english["ui.scan_recovery.current_unknown"]);
+    await expect(page.locator("body")).toHaveAttribute("data-scanned-after-store-failure", "false");
   });
 }

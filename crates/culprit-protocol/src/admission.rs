@@ -88,20 +88,19 @@ pub struct SavedAdmissionTarget {
     pub route: ScanRecoveryRoute,
     pub engine: culprit_model::EngineId,
     #[serde(deserialize_with = "required_admission_field")]
-    pub host: Option<String>,
+    pub host: Option<RecoveryLabel>,
     #[serde(deserialize_with = "required_admission_field")]
     pub port: Option<u16>,
     #[serde(deserialize_with = "required_admission_field")]
-    pub database: Option<String>,
+    pub database: Option<RecoveryLabel>,
+    pub transport: RecoveryTransport,
 }
 
 impl SavedAdmissionTarget {
     fn is_valid(&self) -> bool {
-        (self.host.is_some() || self.database.is_some())
-            && self.host.as_deref().is_none_or(|host| {
-                valid_target_label(host) && (host.starts_with(['/', '~']) || !host.contains(['@', ';', '=', '?', '#']))
-            })
-            && self.database.as_deref().is_none_or(valid_target_label)
+        self.host.as_ref().is_none_or(RecoveryLabel::is_valid)
+            && self.database.as_ref().is_none_or(RecoveryLabel::is_valid)
+            && self.transport.is_valid()
             && culprit_model::ids::valid_evidence_key(self.engine.as_str())
             && culprit_model::ids::ConnectionName::parse(&self.route.connection_id).is_ok()
             && culprit_model::ids::ConnectionName::parse(&self.route.name).is_ok()
@@ -109,12 +108,72 @@ impl SavedAdmissionTarget {
     }
 }
 
-fn valid_target_label(value: &str) -> bool {
+/// A safe display projection of an opaque configured label.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum RecoveryLabel {
+    Named { label: String },
+    Masked,
+}
+
+impl RecoveryLabel {
+    pub fn from_configured(value: &str) -> Option<Self> {
+        if value.is_empty() {
+            None
+        } else if safe_label(value) {
+            Some(Self::Named { label: value.to_owned() })
+        } else {
+            Some(Self::Masked)
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Named { label } => safe_label(label),
+            Self::Masked => true,
+        }
+    }
+}
+
+fn safe_label(label: &str) -> bool {
     const MAX_TARGET_LABEL_BYTES: usize = 2048;
-    !value.trim().is_empty()
-        && value.len() <= MAX_TARGET_LABEL_BYTES
-        && !value.chars().any(char::is_control)
-        && !value.contains("://")
+    let path_on_drive = matches!(label.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic());
+    !label.trim().is_empty()
+        && label.len() <= MAX_TARGET_LABEL_BYTES
+        && !label.chars().any(char::is_control)
+        && !label.contains("://")
+        && (!label.contains(':') || path_on_drive || label.parse::<std::net::Ipv6Addr>().is_ok())
+        && !label.contains(['@', ';', '=', '?', '#', '&', '%'])
+}
+
+/// Selected route configuration. An SSH name may be an OpenSSH alias.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum RecoveryTransport {
+    Direct {
+        draft: bool,
+    },
+    Ssh {
+        draft: bool,
+        jump: RecoveryLabel,
+        #[serde(deserialize_with = "required_admission_field")]
+        port: Option<u16>,
+    },
+}
+
+impl RecoveryTransport {
+    pub fn uses_draft(&self) -> bool {
+        match self {
+            Self::Direct { draft } | Self::Ssh { draft, .. } => *draft,
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Direct { .. } => true,
+            Self::Ssh { jump, port, .. } => jump.is_valid() && *port != Some(0),
+        }
+    }
 }
 
 /// Durable admission only. Acquisition reports keep their alias-only association.
@@ -155,7 +214,12 @@ impl SourceAdmissionStart {
 
     pub fn matches_observation(&self, observation_id: &str) -> bool {
         self.association().matches_observation(observation_id)
-            && self.saved_target().is_none_or(SavedAdmissionTarget::is_valid)
+            && match self {
+                Self::Saved { target, test } => {
+                    target.is_valid() && target.transport.uses_draft() == (*test == Some(ConnectionTestKind::Ssh))
+                }
+                Self::Draft { .. } => true,
+            }
     }
 }
 
@@ -163,6 +227,15 @@ impl SourceAdmissionStart {
 #[serde(deny_unknown_fields)]
 pub struct ScanRecoveryStatus {
     pub record: CollectionAdmissionRecord,
-    pub current_name: Option<String>,
+    pub current_target: CurrentRecoveryTarget,
     pub can_retry: bool,
+}
+
+/// Best-effort description of the current declaration for the journal's saved ID.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum CurrentRecoveryTarget {
+    Known { name: String, matches_original: bool },
+    Absent,
+    Unknown,
 }
