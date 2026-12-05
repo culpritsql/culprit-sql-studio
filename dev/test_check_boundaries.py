@@ -3000,6 +3000,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
             for declaration in (
                 "pub enum CollectionTarget {}", "pub type SharedResourceKind = u64;", "pub struct MssqlReplicationScope;",
+                "pub enum MariadbGaleraPoint {}", "pub type ClusterHealth = u64;",
                 "pub struct CounterEndpoint;", "pub type InnodbWaitInterval = u64;", "pub struct MssqlManagedInstanceResourceSample;",
             ):
                 core.write_text(permitted + "\n" + declaration)

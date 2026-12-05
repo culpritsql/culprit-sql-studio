@@ -65,7 +65,7 @@ fn record(point: MariadbGaleraPoint) -> TelemetryRecord {
 #[test]
 fn native_point_preserves_wide_totals_current_queues_nulls_and_required_availability() {
     let point = point();
-    assert!(point.fits_source(&source()));
+    assert!(galera_point_fits_source(&point, &source()));
     assert_eq!(serde_json::from_value::<MariadbGaleraPoint>(serde_json::to_value(&point).unwrap()).unwrap(), point);
     let mut future_state = point.clone();
     future_state.local_state = Some("-1".into());
@@ -218,7 +218,7 @@ fn enabled_missing_status_cannot_be_sealed_as_an_empty_or_complete_healthy_popul
     incomplete.available_variables.retain(|name| name != "wsrep_local_recv_queue");
     incomplete.receive_queue = None;
     assert!(incomplete.is_valid());
-    assert!(!incomplete.fits_source(&source()));
+    assert!(!galera_point_fits_source(&incomplete, &source()));
 }
 
 #[test]

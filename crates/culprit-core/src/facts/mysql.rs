@@ -425,7 +425,7 @@ impl MysqlFact {
             },
             Self::GaleraScope { .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mysql(Self::MariadbGalera(point))) => {
-                    Ok(Some(point.fits_source(source)))
+                    Ok(Some(galera_point_fits_source(point, source)))
                 }
                 _ => Ok(Some(false)),
             },
@@ -459,7 +459,7 @@ impl MysqlFact {
             Self::CurrentRequestWork(_) => false,
             Self::MysqlScheduledEvent(event) => event.fits_source(source),
             Self::MysqlGroupReplication(point) => point.fits_source(source),
-            Self::MariadbGalera(point) => point.fits_source(source),
+            Self::MariadbGalera(point) => galera_point_fits_source(point, source),
             _ => true,
         }
     }

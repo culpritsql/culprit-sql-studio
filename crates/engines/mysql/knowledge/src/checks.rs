@@ -19,7 +19,8 @@ use culprit_model::{
     t,
 };
 
-use crate::operations::{GaleraRow, SettingRow};
+use crate::galera::ClusterHealth;
+use crate::operations::SettingRow;
 
 pub const CHECKS: &[&str] = &["config", "cluster-health", "missing-histogram", "row-lock-waits"];
 const MINUTE_MS: f64 = 60_000.0;
@@ -507,18 +508,8 @@ fn restart_change(wording: &ConfigWording<'_>, changes: &[(&str, &str)]) -> Sett
     }
 }
 
-#[derive(Clone, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct ClusterReading {
-    pub ready: Option<bool>,
-    pub connected: Option<bool>,
-    pub primary_component: Option<bool>,
-    pub local_state: Option<String>,
-    pub flow_control_paused: Option<f64>,
-}
-
 pub struct ClusterNode {
-    health: ClusterReading,
+    health: ClusterHealth,
     unavailable: bool,
     paused: Option<f64>,
 }
@@ -533,19 +524,7 @@ impl ClusterNode {
     }
 }
 
-impl From<&GaleraRow> for ClusterReading {
-    fn from(health: &GaleraRow) -> Self {
-        Self {
-            ready: health.ready,
-            connected: health.connected,
-            primary_component: health.primary_component,
-            local_state: health.local_state.clone(),
-            flow_control_paused: health.flow_control_paused,
-        }
-    }
-}
-
-fn decide_cluster_reading(health: ClusterReading) -> Option<ClusterNode> {
+fn decide_cluster_reading(health: ClusterHealth) -> Option<ClusterNode> {
     let unavailable =
         health.ready == Some(false) || health.connected == Some(false) || health.primary_component == Some(false);
     let paused = health.flow_control_paused.filter(|ratio| ratio.is_finite() && (0.0..=1.0).contains(ratio));
@@ -554,11 +533,11 @@ fn decide_cluster_reading(health: ClusterReading) -> Option<ClusterNode> {
 
 pub struct ClusterHealthDiagnosis {
     declaration: CheckDecl,
-    health: Contributed<Option<ClusterReading>>,
+    health: Contributed<Option<ClusterHealth>>,
 }
 
 impl ClusterHealthDiagnosis {
-    pub fn bind(health: Contributed<Option<ClusterReading>>) -> Self {
+    pub fn bind(health: Contributed<Option<ClusterHealth>>) -> Self {
         let mut declaration =
             CheckDecl::new(CheckId::parse("cluster-health").expect("declared check ID"), Category::Configuration);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
@@ -619,8 +598,8 @@ impl Diagnosis for ClusterHealthDiagnosis {
 culprit_check_kit::diagnose!(ClusterHealthDiagnosis);
 
 #[cfg(test)]
-pub(crate) fn cluster_check_words(row: &GaleraRow) -> Option<(Words, Severity, Actionability)> {
-    let node = decide_cluster_reading(row.into())?;
+pub(crate) fn cluster_check_words(row: &ClusterHealth) -> Option<(Words, Severity, Actionability)> {
+    let node = decide_cluster_reading(row.clone())?;
     let (severity, actionability) = node.verdict();
     Some((cluster_health_words(&node), severity, actionability))
 }

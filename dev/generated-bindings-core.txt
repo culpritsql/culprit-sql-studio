@@ -34,7 +34,7 @@ ClickHousePopulation.ts ClickHousePostponement.ts ClickHousePressureEvent.ts Cli
 ClickHouseProcessInterval.ts ClickHouseQueryFamily.ts ClickHouseQueryResources.ts ClickHouseQuerySample.ts
 ClickHouseReplica.ts ClickHouseReplicationTask.ts ClickHouseRequestIdentity.ts ClickHouseViewEvent.ts
 ClickHouseWorkerExecution.ts ClickHouseWorkerPoolMinute.ts ClickHouseWorkerPoolWindow.ts ClickhouseFact.ts
-CloudLimitKind.ts CloudPoint.ts CloudSeries.ts CloudSignals.ts CloudUnit.ts ClusterHealth.ts
+CloudLimitKind.ts CloudPoint.ts CloudSeries.ts CloudSignals.ts CloudUnit.ts
 CollectedAnalysisLimit.ts CollectedAnalysisLimitation.ts CollectedBackupHistoryAnalysis.ts
 CollectedBlockingAnalysis.ts CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
 CollectedCdcAnalysis.ts CollectedChangeFeedAnalysis.ts CollectedCleanupAnalysis.ts
@@ -135,7 +135,7 @@ LocalResourceReadScope.ts LockWait.ts LogRateGovernanceReason.ts LoggedFailure.t
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceCommand.ts MaintenanceDirection.ts
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MaintenanceProgressSnapshot.ts MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
-MappedPageTarget.ts MariadbGaleraMetadata.ts MariadbGaleraPoint.ts MeasurementValue.ts MemoryClerkEntry.ts
+MappedPageTarget.ts MeasurementValue.ts MemoryClerkEntry.ts
 MemoryClerkField.ts MemoryClerkReport.ts MemoryFailureJsonDocument.ts MemoryFailureJsonQualification.ts
 MemoryFailureSnapshot.ts MemoryGrantAdmission.ts MemoryLimit.ts MemoryParticipantExplanation.ts
 MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts

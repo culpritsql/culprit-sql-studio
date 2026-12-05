@@ -112,16 +112,7 @@ mod tests {
 
 pub use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ClusterHealth {
-    pub ready: Option<bool>,
-    pub connected: Option<bool>,
-    pub primary_component: Option<bool>,
-    pub local_state: Option<String>,
-    pub flow_control_paused: Option<f64>,
-}
+pub use culprit_mysql_knowledge::galera::ClusterHealth;
 
 /// Whether retained scan history can supply a baseline for any recorded counter.
 pub fn has_baseline_inputs(snapshot: &Snapshot) -> bool {

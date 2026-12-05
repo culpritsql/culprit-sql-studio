@@ -290,13 +290,12 @@ fn native_distribution_bounds_and_population_remain_exact_and_independent() {
 
 #[test]
 fn check_verdicts_require_their_native_amount_and_attribution() {
-    let quiet = operations::GaleraRow {
+    let quiet = crate::galera::ClusterHealth {
         ready: None,
         connected: Some(true),
         primary_component: Some(true),
         local_state: Some("Synced".into()),
         flow_control_paused: Some(0.0),
-        selected: None,
     };
     assert!(checks::cluster_check_words(&quiet).is_none());
     let mut busy = quiet.clone();

@@ -2,12 +2,18 @@
 
 use std::collections::BTreeMap;
 
-use culprit_model::{EngineOwners, Result};
+use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{invalid, label};
+use crate::invalid;
+
+mod observation;
+pub use crate::reads::GALERA_SOURCE as MARIADB_GALERA_SOURCE;
+pub(crate) use observation::is_galera_member;
+pub use observation::{MariadbGaleraMetadata, MariadbGaleraPoint};
+pub const MARIADB_SERVER_UID_NAMESPACE: &str = "mariadb-server-uid";
 
 const SCAN_FIELDS: [&str; 5] = [
     "wsrep_ready",
@@ -16,7 +22,7 @@ const SCAN_FIELDS: [&str; 5] = [
     "wsrep_local_state_comment",
     "wsrep_flow_control_paused",
 ];
-const SELECTED_FIELDS: [&str; 17] = [
+pub const MARIADB_GALERA_FIELDS: [&str; 17] = [
     "wsrep_ready",
     "wsrep_connected",
     "wsrep_cluster_status",
@@ -46,7 +52,7 @@ impl GaleraRead {
     pub fn fields(self) -> &'static [&'static str] {
         match self {
             Self::Scan => &SCAN_FIELDS,
-            Self::Selected => &SELECTED_FIELDS,
+            Self::Selected => &MARIADB_GALERA_FIELDS,
         }
     }
 
@@ -60,43 +66,14 @@ pub fn galera_status_query() -> String {
     GaleraRead::Selected.query()
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct GaleraRow {
+pub struct ClusterHealth {
     pub ready: Option<bool>,
     pub connected: Option<bool>,
     pub primary_component: Option<bool>,
     pub local_state: Option<String>,
     pub flow_control_paused: Option<f64>,
-    pub selected: Option<GaleraDetails>,
-}
-impl GaleraRow {
-    pub fn is_valid(&self) -> bool {
-        self.local_state.as_deref().is_none_or(label)
-            && self.flow_control_paused.is_none_or(|ratio| ratio.is_finite() && (0.0..=1.0).contains(&ratio))
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct GaleraDetails {
-    pub available_variables: Vec<String>,
-    pub component_status: Option<String>,
-    pub local_state_code: Option<String>,
-    pub cluster_size: Option<String>,
-    pub cluster_state_uuid: Option<String>,
-    pub local_state_uuid: Option<String>,
-    pub node_uuid: Option<String>,
-    pub receive_queue: Option<String>,
-    pub send_queue: Option<String>,
-    pub certification_failures: Option<String>,
-    pub applier_aborts: Option<String>,
-    pub replays: Option<String>,
-    pub local_commits: Option<String>,
-    pub paused_fraction: Option<String>,
-    pub paused_nanoseconds: Option<String>,
 }
 
 pub struct Status {
@@ -152,35 +129,43 @@ impl Status {
             })
             .transpose()
     }
-    pub fn row(&self) -> Result<GaleraRow> {
-        let paused_fraction = self.fraction()?;
-        Ok(GaleraRow {
+    pub fn cluster_health(&self) -> Result<ClusterHealth> {
+        Ok(ClusterHealth {
             ready: self.flag("wsrep_ready")?,
             connected: self.flag("wsrep_connected")?,
             primary_component: self.text("wsrep_cluster_status").map(|value| value.eq_ignore_ascii_case("Primary")),
             local_state: self.text("wsrep_local_state_comment").map(str::to_owned),
-            flow_control_paused: paused_fraction.as_deref().map(str::parse).transpose().map_err(|_| invalid())?,
-            selected: match self.read {
-                GaleraRead::Scan => None,
-                GaleraRead::Selected => Some(GaleraDetails {
-                    available_variables: self.values.keys().cloned().collect(),
-                    component_status: self.text("wsrep_cluster_status").map(str::to_owned),
-                    local_state_code: self.state()?,
-                    cluster_size: self.count("wsrep_cluster_size")?,
-                    cluster_state_uuid: self.uuid("wsrep_cluster_state_uuid"),
-                    local_state_uuid: self.uuid("wsrep_local_state_uuid"),
-                    node_uuid: self.uuid("wsrep_gcomm_uuid"),
-                    receive_queue: self.count("wsrep_local_recv_queue")?,
-                    send_queue: self.count("wsrep_local_send_queue")?,
-                    certification_failures: self.count("wsrep_local_cert_failures")?,
-                    applier_aborts: self.count("wsrep_local_bf_aborts")?,
-                    replays: self.count("wsrep_local_replays")?,
-                    local_commits: self.count("wsrep_local_commits")?,
-                    paused_fraction,
-                    paused_nanoseconds: self.count("wsrep_flow_control_paused_ns")?,
-                }),
-            },
+            flow_control_paused: self.fraction()?.as_deref().map(str::parse).transpose().map_err(|_| invalid())?,
         })
+    }
+
+    pub fn point(&self, from: &str, until: &str) -> Result<MariadbGaleraPoint> {
+        if !matches!(self.read, GaleraRead::Selected) {
+            return Err(invalid());
+        }
+        let point = MariadbGaleraPoint {
+            observed_from: from.into(),
+            observed_until: until.into(),
+            ready: self.flag("wsrep_ready")?,
+            connected: self.flag("wsrep_connected")?,
+            local_state_comment: self.text("wsrep_local_state_comment").map(str::to_owned),
+            available_variables: self.values.keys().cloned().collect(),
+            component_status: self.text("wsrep_cluster_status").map(str::to_owned),
+            local_state: self.state()?,
+            cluster_size: self.count("wsrep_cluster_size")?,
+            cluster_state_uuid: self.uuid("wsrep_cluster_state_uuid"),
+            local_state_uuid: self.uuid("wsrep_local_state_uuid"),
+            node_uuid: self.uuid("wsrep_gcomm_uuid"),
+            receive_queue: self.count("wsrep_local_recv_queue")?,
+            send_queue: self.count("wsrep_local_send_queue")?,
+            certification_failures: self.count("wsrep_local_cert_failures")?,
+            applier_aborts: self.count("wsrep_local_bf_aborts")?,
+            replays: self.count("wsrep_local_replays")?,
+            local_commits: self.count("wsrep_local_commits")?,
+            paused_fraction: self.fraction()?,
+            paused_nanoseconds: self.count("wsrep_flow_control_paused_ns")?,
+        };
+        point.is_valid().then_some(point).ok_or_else(invalid)
     }
 
     pub fn is_empty(&self) -> bool {

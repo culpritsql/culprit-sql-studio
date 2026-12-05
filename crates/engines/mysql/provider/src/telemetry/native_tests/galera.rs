@@ -75,7 +75,7 @@ async fn verify_native_component() {
     else {
         panic!()
     };
-    assert!(point.fits_source(source));
+    assert!(galera_point_fits_source(point, source));
     assert_eq!(point.ready, Some(true));
     assert_eq!(point.connected, Some(true));
     assert_eq!(point.component_status.as_deref(), Some("Primary"));

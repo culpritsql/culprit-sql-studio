@@ -5,7 +5,7 @@ use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, SnapshotBase, t};
-use culprit_mysql_knowledge::checks::{ClusterHealthDiagnosis, ClusterReading};
+use culprit_mysql_knowledge::checks::ClusterHealthDiagnosis;
 
 fn has_cluster_health(snapshot: &Snapshot) -> bool {
     crate::facts::mysql::cluster_health(snapshot).is_some()
@@ -29,13 +29,7 @@ check!(
 );
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> ClusterHealthDiagnosis {
-    let health = crate::facts::mysql::cluster_health(source.wire()).map(|health| ClusterReading {
-        ready: health.ready,
-        connected: health.connected,
-        primary_component: health.primary_component,
-        local_state: health.local_state.clone(),
-        flow_control_paused: health.flow_control_paused,
-    });
+    let health = crate::facts::mysql::cluster_health(source.wire()).cloned();
     ClusterHealthDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), health))
 }
 

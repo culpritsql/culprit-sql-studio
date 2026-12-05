@@ -506,7 +506,7 @@ reads! {
     Waits: Waits, operations::WAITS, operations::WaitRow, |_: &ReadScope, row: &operations::WaitRow| row.is_valid(), Instrumented, Instance, Cumulative, Measurements, 100_000, NATIVE;
     OpenTransactions: OpenTransactions, operations::TRANSACTIONS, operations::TransactionRow, |_: &ReadScope, row: &operations::TransactionRow| label(&row.id) && label(&row.state), Native, Instance, Point, Projection, 100_000, NATIVE;
     Replication: Replication, "replica-status", operations::ReplicationRow, |_: &ReadScope, row: &operations::ReplicationRow| row.is_valid(), Native, Instance, Point, Projection, 128, NATIVE;
-    Galera: Galera, GALERA_SOURCE, operations::GaleraRow, |_: &ReadScope, row: &operations::GaleraRow| row.is_valid(), Galera, SharedInstance, Point, Projection, 1, galera_budget;
+    Galera: Galera, GALERA_SOURCE, crate::galera::MariadbGaleraPoint, |scope: &ReadScope, row: &crate::galera::MariadbGaleraPoint| scope.flavor == Flavor::Mariadb && scope.member.as_ref().is_some_and(crate::galera::is_galera_member) && row.is_valid(), Galera, SharedInstance, Point, Projection, 1, galera_budget;
 }
 
 pub struct GroupReplication;

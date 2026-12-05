@@ -43,7 +43,7 @@ pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
         else {
             return Err(locate_error!(invalid()));
         };
-        if !row.is_valid() || !point.fits_source(evidence.source) {
+        if !row.is_valid() || !galera_point_fits_source(point, evidence.source) {
             return Err(locate_error!(invalid()));
         }
         entries.push(entry(row, point));

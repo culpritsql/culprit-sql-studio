@@ -471,7 +471,7 @@ pub const GROUP_STATISTICS_SOURCE: &str = "group-replication-statistics";
 pub const GROUP_LAYOUT: &str = "/* culprit */ SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name
     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='performance_schema'
     AND TABLE_NAME IN ('replication_group_members','replication_group_member_stats') LIMIT 65";
-pub use crate::galera::{GaleraRow, galera_status_query};
+pub use crate::galera::galera_status_query;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

@@ -113,7 +113,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             ),
         };
         galera_context(&description)?;
-        if records.iter().any(|row| !matches!(row, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MariadbGalera(point))), .. }) if point.fits_source(&description))) {
+        if records.iter().any(|row| !matches!(row, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MariadbGalera(point))), .. }) if galera_point_fits_source(point, &description))) {
             return Err(native::invalid());
         }
         self.context = Some(context);

@@ -169,7 +169,7 @@ def binding_owners():
             MssqlCatalogAvailability MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
             MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
         """.split()),
-        "mysql-knowledge": frozenset({"InnodbPurgeBacklog.ts", "InnodbPurgeReading.ts", "InnodbWait.ts", "InnodbWaitInterval.ts", "InnodbWaitReading.ts"}),
+        "mysql-knowledge": frozenset({"ClusterHealth.ts", "MariadbGaleraMetadata.ts", "MariadbGaleraPoint.ts", "InnodbPurgeBacklog.ts", "InnodbPurgeReading.ts", "InnodbWait.ts", "InnodbWaitInterval.ts", "InnodbWaitReading.ts"}),
         "sqlite-knowledge": frozenset({"SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,
         "roster": ROSTER,

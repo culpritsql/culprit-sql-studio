@@ -65,31 +65,7 @@ impl Status {
     }
 
     pub(crate) fn point(&self, from: &str, until: &str) -> Result<MariadbGaleraPoint> {
-        let row = self.0.row()?;
-        let details = row.selected.ok_or_else(invalid)?;
-        let point = MariadbGaleraPoint {
-            observed_from: from.into(),
-            observed_until: until.into(),
-            available_variables: details.available_variables,
-            ready: row.ready,
-            connected: row.connected,
-            component_status: details.component_status,
-            local_state: details.local_state_code,
-            local_state_comment: row.local_state,
-            cluster_size: details.cluster_size,
-            cluster_state_uuid: details.cluster_state_uuid,
-            local_state_uuid: details.local_state_uuid,
-            node_uuid: details.node_uuid,
-            receive_queue: details.receive_queue,
-            send_queue: details.send_queue,
-            certification_failures: details.certification_failures,
-            applier_aborts: details.applier_aborts,
-            replays: details.replays,
-            local_commits: details.local_commits,
-            paused_fraction: details.paused_fraction,
-            paused_nanoseconds: details.paused_nanoseconds,
-        };
-        point.is_valid().then_some(point).ok_or_else(invalid)
+        self.0.point(from, until)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -110,14 +86,7 @@ pub(crate) async fn capture_status(reader: &mut impl QueryRead) -> Result<Status
 }
 
 pub(crate) async fn scan(reader: &mut impl QueryRead) -> Result<ClusterHealth> {
-    let row = status(reader, GaleraRead::Scan).await?.0.row()?;
-    Ok(ClusterHealth {
-        ready: row.ready,
-        connected: row.connected,
-        primary_component: row.primary_component,
-        local_state: row.local_state,
-        flow_control_paused: row.flow_control_paused,
-    })
+    status(reader, GaleraRead::Scan).await?.0.cluster_health()
 }
 
 #[cfg(test)]
