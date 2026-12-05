@@ -1410,6 +1410,31 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
             BOUNDARIES.verify_ceilings(self.root)
 
+    def test_native_registration_follows_the_imported_type_and_its_own_declaration(self):
+        knowledge = "crates/engines/testdb/knowledge"
+        self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
+        owner = self.write(f"{knowledge}/src/lib.rs", """
+            pub struct Churn;
+            impl Churn {
+                pub fn declaration() -> CheckDecl { kit::declared("connection-churn", Category::Signals) }
+            }
+            pub struct Other;
+            impl Other {
+                pub fn declaration() -> CheckDecl { kit::declared("other-check", Category::Signals) }
+            }
+        """)
+        registered = self.write("crates/culprit-core/src/analysis/checks/native.rs", """
+            use testdb_knowledge::{Churn as Registered, Other};
+            fn native_info() -> CheckInfo { Registered::declaration().info(roster, title, words) }
+            check!(NativeCheck: native_info, kit = run, evidence = &[]);
+        """)
+        def check_owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
+        self.assertEqual(check_owners(), {"connection-churn": {registered}})
+        owner.write_text(owner.read_text().replace('impl Churn', 'impl Missing'))
+        with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
+            check_owners()
+
     def test_round2_typescript_division_and_regex_keep_executable_code(self):
         branch = "engine === 'postgres'"
         for expression in (
