@@ -223,7 +223,7 @@ pub struct AzureRecoveryProvider;
 #[cfg(feature = "write")]
 pub const WRITE: AzureRecoveryProvider = AzureRecoveryProvider;
 #[cfg(feature = "write")]
-impl culprit_collector::delivery::object_store::provider::RecoveryProvider for AzureRecoveryProvider {
+impl culprit_evidence::delivery::object_store::provider::RecoveryProvider for AzureRecoveryProvider {
     fn name(&self) -> &str {
         READ.name()
     }
@@ -232,9 +232,9 @@ impl culprit_collector::delivery::object_store::provider::RecoveryProvider for A
         options: &serde_json::Value,
         profile: &str,
         credentials: &dyn CredentialResolver,
-    ) -> Result<culprit_collector::delivery::object_store::provider::RecoveryTarget> {
+    ) -> Result<culprit_evidence::delivery::object_store::provider::RecoveryTarget> {
         let configured = configure_transport(options, profile, credentials)?;
-        Ok(culprit_collector::delivery::object_store::provider::RecoveryTarget {
+        Ok(culprit_evidence::delivery::object_store::provider::RecoveryTarget {
             transport: configured.transport,
             access_scope: configured.access_scope,
         })

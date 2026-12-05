@@ -1,3 +1,4 @@
+mod health;
 use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::{

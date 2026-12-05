@@ -181,74 +181,34 @@ fn invalid_inventory() -> Error {
     Error::invalid(t!("fleet.invalid_inventory"))
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct FleetCollectionEvent {
-    pub target: String,
-    pub connection: String,
-    pub schedule: String,
-    pub work: FleetWork,
-    pub status: CollectionStatus,
-    /// Qualified native snapshot population, separate from capture/publication success. None is unknown.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub native_coverage: Option<crate::SourceState>,
-    pub capture: Option<CaptureIdentity>,
-    pub error_code: Option<ErrorCode>,
-    /// Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub diagnostic: Option<crate::error::ErrorDiagnostic>,
-    /// Failed or missed work remains visible even when no rows arrived at a destination.
-    pub gap: Option<TelemetryRange>,
-}
+pub use culprit_protocol::{FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetSummary, FleetWork};
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum FleetWork {
-    DiscoverIntervals,
-    Capture,
-    SkipCommitted,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum FleetGapReason {
-    BackfillLimit,
-    NativeRetention,
-}
-
-/// Bounds identify work whose coverage is missing or incomplete, not a fabricated count of lost native events.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct FleetGap {
-    pub id: String,
-    pub target: String,
-    pub connection: String,
-    pub schedule: String,
-    pub range: TelemetryRange,
-    pub reason: FleetGapReason,
-    pub recorded_at: String,
-    pub capture: Option<CaptureIdentity>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct FleetGapPage {
-    pub gaps: Vec<FleetGap>,
-    /// Monotonic local insertion position. New gaps cannot be lost behind a hash-sorted cursor.
-    pub cursor: String,
-    pub more: bool,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
-#[ts(export)]
-pub struct FleetSummary {
-    pub attempts: u32,
-    pub complete: u32,
-    pub incomplete: u32,
+impl culprit_protocol::FleetHealthInventory for FleetInventory {
+    fn visit_health_schedules(
+        &self,
+        shard: &str,
+        require_schedules: bool,
+        visit: &mut dyn FnMut(culprit_protocol::FleetHealthSchedule<'_>) -> Result<()>,
+    ) -> Result<()> {
+        if require_schedules {
+            self.validate(shard)?;
+        } else {
+            self.validate_assignments(shard)?;
+        }
+        for target in self.targets.iter().filter(|target| target.shard == shard) {
+            for schedule in &target.schedules {
+                visit(culprit_protocol::FleetHealthSchedule {
+                    target: &target.id,
+                    connection: &target.connection,
+                    schedule: &schedule.id,
+                    every_seconds: schedule.every_seconds,
+                    jitter_seconds: schedule.jitter_seconds,
+                    timeout_ms: schedule.budget.total_timeout_ms,
+                })?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

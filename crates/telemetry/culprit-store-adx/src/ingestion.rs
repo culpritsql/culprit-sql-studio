@@ -1,8 +1,8 @@
 //! Both ADX transports consume the same immutable analytical batches and completion records.
 use async_trait::async_trait;
-use culprit_collector::analytical::encoding::EncodedBatch;
-use culprit_collector::delivery::sink::DeliveryAttempt;
 use culprit_evidence::adapter_registration::sha256_digest as digest;
+use culprit_evidence::analytical::write_store::BatchUpload;
+use culprit_evidence::analytical::write_store::DeliveryAttempt;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
 use culprit_evidence::delivery::object_store::transport::valid_object_key;
 use culprit_evidence::delivery::recovery::RangeProof;
@@ -26,12 +26,12 @@ pub struct IngestionBatch {
     payload: Payload,
 }
 pub(crate) enum Payload {
-    Encoded(Arc<EncodedBatch>),
+    Encoded(Arc<dyn BatchUpload>),
     Publication(Arc<[u8]>),
 }
 impl IngestionBatch {
-    pub fn encoded(range: &dyn RangeProof, attempt: &DeliveryAttempt, batch: Arc<EncodedBatch>) -> Result<Self> {
-        Self::new(&batch.table, range, &batch.batch_id, attempt, Payload::Encoded(batch.clone()))
+    pub fn encoded(range: &dyn RangeProof, attempt: &DeliveryAttempt, batch: Arc<dyn BatchUpload>) -> Result<Self> {
+        Self::new(batch.table(), range, batch.batch_id(), attempt, Payload::Encoded(batch.clone()))
     }
     pub fn publication(
         table: &str,
@@ -51,7 +51,7 @@ impl IngestionBatch {
     ) -> Result<Self> {
         attempt.validate()?;
         let (bytes, sha256) = match &payload {
-            Payload::Encoded(batch) => (batch.bytes, batch.sha256.clone()),
+            Payload::Encoded(batch) => (batch.bytes(), batch.sha256().to_owned()),
             Payload::Publication(bytes) => (bytes.len() as u64, digest(bytes).into()),
         };
         if table.is_empty()

@@ -50,7 +50,13 @@ async fn cancelling_ready_dispatch_retains_the_projection_until_the_transport_fi
     let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let scratch = tempfile::tempdir().unwrap();
-    let encoder = BatchEncoder::new(catalog.clone(), recovery.clone(), scratch.path()).unwrap();
+    let encoder = BatchEncoder::new(
+        catalog.clone(),
+        recovery.clone(),
+        scratch.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+    )
+    .unwrap();
     let batch = Arc::new(encoder.encode(&range, &range.manifest().batches[0].batch_id).await.unwrap());
     let retained = Arc::downgrade(&batch);
     drop(encoder);
@@ -69,7 +75,15 @@ async fn cancelling_ready_dispatch_retains_the_projection_until_the_transport_fi
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     assert!(retained.upgrade().is_some());
-    assert!(BatchEncoder::new(catalog.clone(), recovery.clone(), scratch.path()).is_err());
+    assert!(
+        BatchEncoder::new(
+            catalog.clone(),
+            recovery.clone(),
+            scratch.path(),
+            std::sync::Arc::new(culprit_core::evidence::NativePublication)
+        )
+        .is_err()
+    );
     upload.release.notify_one();
     upload.finished.notified().await;
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
@@ -151,7 +165,13 @@ async fn scratch_ownership_survives_encoder_drop_until_the_encoded_batch_is_rele
     let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     std::fs::write(temp.path().join(format!("{TEMP_PREFIX}abandoned")), b"abandoned").unwrap();
-    let encoder = BatchEncoder::new(catalog.clone(), recovery.clone(), temp.path()).unwrap();
+    let encoder = BatchEncoder::new(
+        catalog.clone(),
+        recovery.clone(),
+        temp.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+    )
+    .unwrap();
     assert_eq!(scratch_files(temp.path()), 0);
     let batch = encoder.encode(&range, &range.manifest().batches[0].batch_id).await.unwrap();
     assert_eq!(scratch_files(temp.path()), 1);
@@ -163,7 +183,8 @@ async fn scratch_ownership_survives_encoder_drop_until_the_encoded_batch_is_rele
     assert!(other.try_lock().is_ok());
     other.unlock().unwrap();
     assert_eq!(scratch_files(temp.path()), 0);
-    BatchEncoder::new(catalog, recovery, temp.path()).unwrap();
+    BatchEncoder::new(catalog, recovery, temp.path(), std::sync::Arc::new(culprit_core::evidence::NativePublication))
+        .unwrap();
 }
 
 #[tokio::test]

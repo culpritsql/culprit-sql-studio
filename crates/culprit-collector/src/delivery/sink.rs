@@ -9,32 +9,7 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct DeliveryAttempt {
-    pub id: String,
-    pub ordinal: u32,
-}
-impl DeliveryAttempt {
-    pub fn validate(&self) -> Result<()> {
-        if self.ordinal == 0 || self.id.len() != 32 || !self.id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.attempt.identity_shape"));
-        }
-        Ok(())
-    }
-    pub fn new(ordinal: u32) -> Result<Self> {
-        if ordinal == 0 {
-            return Err(locate_error!(DeliveryProblem::NotReady.error()));
-        }
-        Ok(Self { id: crate::durable_fs::random_id()?, ordinal })
-    }
-}
-#[derive(Clone, Debug)]
-pub enum Submission {
-    Accepted,
-    Unknown,
-    Rejected,
-}
+pub use culprit_evidence::analytical::write_store::{DeliveryAttempt, Submission};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Publication {
     pub range_id: String,

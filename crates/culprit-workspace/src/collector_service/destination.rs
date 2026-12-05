@@ -67,7 +67,7 @@ impl SinkFactory for culprit_store_adx::write::WriteDestination {
         Self::schema_digest(self)
     }
     fn delivery_policy(&self) -> DeliveryPolicy {
-        Self::delivery_policy(self)
+        DeliveryPolicy { visibility_timeout_ms: Some(Self::visibility_timeout_ms(self)), ..DeliveryPolicy::default() }
     }
     fn staging_scope(&self) -> Option<&str> {
         Self::staging_scope(self)
@@ -79,7 +79,8 @@ impl SinkFactory for culprit_store_adx::write::WriteDestination {
         scratch: &Path,
         publication: Arc<NativePublicationDomain>,
     ) -> Result<AnalyticalSink> {
-        (*self).open(contract, recovery, scratch, publication)
+        let (store, indexes) = (*self).open()?;
+        AnalyticalSink::new_in(contract, recovery, Arc::new(indexes), Arc::new(store), scratch, publication)
     }
 }
 
@@ -98,7 +99,8 @@ impl SinkFactory for culprit_store_clickhouse::write::WriteDestination {
         scratch: &Path,
         publication: Arc<NativePublicationDomain>,
     ) -> Result<AnalyticalSink> {
-        (*self).open(contract, recovery, scratch, publication)
+        let (store, indexes) = (*self).open()?;
+        AnalyticalSink::new_in(contract, recovery, Arc::new(indexes), Arc::new(store), scratch, publication)
     }
 }
 

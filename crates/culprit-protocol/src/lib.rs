@@ -11,6 +11,7 @@ mod custody;
 mod delivery;
 mod diagnostic_restore;
 mod file_feed;
+mod fleet_lifecycle;
 mod incident_read;
 mod outbox;
 mod page_prerequisite;
@@ -40,6 +41,11 @@ pub use custody::*;
 pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
 pub use diagnostic_restore::{DiagnosticCapturePolicy, DiagnosticRestore};
 pub use file_feed::{FileFeedPosition, FileFeedRange};
+pub use fleet_lifecycle::{
+    FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetHealthInventory, FleetHealthSchedule,
+    FleetSummary, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
+    MonitoringScheduleSummary, OutboxHealthSample, OutboxHealthStatus,
+};
 pub use incident_read::*;
 pub use outbox::*;
 pub use page_prerequisite::{PageInvestigation, PagePrerequisite};

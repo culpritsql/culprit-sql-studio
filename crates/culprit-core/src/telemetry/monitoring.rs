@@ -28,53 +28,9 @@ impl MonitoringPolicy {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum MonitoringGapReason {
-    Undeclared,
-    Unqualified,
-    MissingApproval,
-    AdmissionUnsupported,
-    RequiresSelectedTarget,
-    AdditionalWorkUnqualified,
-    InfeasibleCadence,
-    ScheduleCapacity,
-    ConflictingSchedule,
-    SharedOwnerAlreadyScheduled,
-    SharedAdmissionConflict,
-    Capacity,
-}
-
-/// Configured logical labels only. Native proof, identifiers, SQL and credentials never enter enrollment output.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct MonitoringGap {
-    pub target: String,
-    pub recipe_id: Option<String>,
-    pub reason: MonitoringGapReason,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct MonitoringScheduleSummary {
-    pub target: String,
-    pub recipe_id: String,
-    pub every_seconds: u32,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct MonitoringEnrollmentSummary {
-    pub assigned_targets: u32,
-    pub explicit_schedules: u32,
-    pub automatic: Vec<MonitoringScheduleSummary>,
-    pub gaps: Vec<MonitoringGap>,
-    pub omitted_gaps: u32,
-}
+pub use culprit_protocol::{
+    MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, MonitoringScheduleSummary,
+};
 
 /// A structural request for one approved source profile, independent of any episode or affected request.
 /// It is deliberately not serializable or constructible by deserializing configuration. The selected provider

@@ -232,7 +232,14 @@ async fn run_configured(
         adapters.workspace.restore_qualifications(&outbox.delivery(), Default::default(), cancellation).await?;
         let enrollment = monitoring::Enrollment::resolve(&adapters.workspace, config)?;
         enrollment.file_feeds.restore(&mut outbox, &adapters.recovery, cancellation).await?;
-        health.enrollment(enrollment.inventory.as_ref(), &config.shard, &enrollment.summary)?;
+        health.enrollment(
+            enrollment
+                .inventory
+                .as_ref()
+                .map(|inventory| inventory as &dyn culprit_core::telemetry::protocol::FleetHealthInventory),
+            &config.shard,
+            &enrollment.summary,
+        )?;
         reporter.enrollment(&enrollment.summary)?;
         outbox.begin_remote_epoch(&fence, high).await?;
         Some(enrollment)

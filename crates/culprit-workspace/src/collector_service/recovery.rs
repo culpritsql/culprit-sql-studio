@@ -1,7 +1,6 @@
 //! Recovery selection is independent of warehouse selection. Native providers own configuration and authentication.
 use crate::recovery_config::RecoveryConfig;
 use culprit_auth::CredentialResolver;
-use culprit_collector::delivery::object_store::provider::{RecoveryProvider, RecoveryTarget};
 use culprit_collector::delivery::{
     diagnostic_recovery::{load_diagnostic_checkpoint, load_diagnostic_input},
     recovery::RecoveryStore,
@@ -14,6 +13,7 @@ use culprit_core::telemetry::{
 };
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::heads::DiagnosticHead;
+use culprit_evidence::delivery::object_store::provider::{RecoveryProvider, RecoveryTarget};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]

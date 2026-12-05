@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::*;
 pub(crate) fn health() -> CollectorHealth {
     CollectorHealth::new(
         &FleetInventory {
@@ -110,58 +111,6 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
     assert!(!metrics.contains("private-connection-canary"));
 }
 
-#[test]
-fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
-    let schedule = FleetSchedule {
-        id: "health".into(),
-        every_seconds: 60,
-        jitter_seconds: 0,
-        collection: ScheduledCollection::Snapshot { dataset: culprit_core::telemetry::SnapshotDataset::Operational },
-        budget: CollectionBudget::default(),
-    };
-    let database = FleetTarget {
-        id: "database-owner".into(),
-        connection: "member".into(),
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        shard: "alpha".into(),
-        admission_group: "pool".into(),
-        schedules: vec![schedule],
-    };
-    let mut pool = database.clone();
-    pool.id = "pool-owner".into();
-    pool.subject = culprit_core::telemetry::CollectionSubject::Shared {
-        resource: culprit_model::SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
-            kind: culprit_model::SharedResourceKind::Pool,
-            namespace: culprit_model::NativeIdentity::new("fixture-server"),
-            native: culprit_model::NativeIdentity::new("fixture-pool"),
-        },
-    };
-    let health = CollectorHealth::new(&FleetInventory { targets: vec![database, pool] }, "alpha").unwrap();
-    let mut event = FleetCollectionEvent {
-        target: "pool-owner".into(),
-        connection: "unrelated-route".into(),
-        schedule: "health".into(),
-        work: FleetWork::Capture,
-        status: CollectionStatus::Complete,
-        native_coverage: None,
-        capture: None,
-        error_code: None,
-        diagnostic: None,
-        gap: None,
-    };
-    health.collection(&event).unwrap();
-    health.with(|state| assert!(state.schedules.values().all(|schedule| schedule.attempts == 0))).unwrap();
-    event.connection = "member".into();
-    health.collection(&event).unwrap();
-    health
-        .with(|state| {
-            assert_eq!(state.schedules.len(), 2);
-            assert_eq!(state.schedules[&("database-owner".into(), "health".into())].attempts, 0);
-            assert_eq!(state.schedules[&("pool-owner".into(), "health".into())].complete, 1);
-        })
-        .unwrap();
-}
 #[test]
 fn missing_attempts_unknown_completion_and_overdue_expected_work_do_not_claim_successful_collection() {
     let health = health();
@@ -378,50 +327,6 @@ fn missing_native_evidence_on_a_later_capture_is_unknown_instead_of_reusing_old_
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     assert!(!metrics.lines().any(|line| line.starts_with("culprit_collector_schedule_native_coverage{")));
     assert!(metrics.contains("last_native_observation_age_seconds"), "the original observation clock remains visible");
-}
-
-#[test]
-fn withheld_standard_sources_are_machine_visible_without_blocking_pod_readiness() {
-    let target = FleetTarget {
-        id: "configured-target".into(),
-        connection: "private-native-route-canary".into(),
-        subject: CollectionSubject::Database,
-        shard: "alpha".into(),
-        admission_group: "native-group".into(),
-        schedules: vec![],
-    };
-    let inventory = FleetInventory { targets: vec![target] };
-    assert!(CollectorHealth::new(&inventory, "alpha").is_err());
-    let health = CollectorHealth::for_assignments(&inventory, "alpha").unwrap();
-    let summary = MonitoringEnrollmentSummary {
-        assigned_targets: 1,
-        explicit_schedules: 0,
-        automatic: vec![],
-        gaps: vec![MonitoringGap {
-            target: "configured-target".into(),
-            recipe_id: Some("native.baseline".into()),
-            reason: MonitoringGapReason::Unqualified,
-        }],
-        omitted_gaps: 0,
-    };
-    health.enrollment(None, "alpha", &summary).unwrap();
-    health.outbox(&status(0)).unwrap();
-    health.initialized().unwrap();
-    let reply = health.reply().unwrap();
-    assert!(reply.ready, "informational standard enrollment gaps must not block Kubernetes pod readiness");
-    let lines = String::from_utf8(reply.metrics)
-        .unwrap()
-        .lines()
-        .filter(|line| line.starts_with("culprit_collector_monitoring_gaps "))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    assert_eq!(lines, vec!["culprit_collector_monitoring_gaps 1"]);
-    assert!(
-        health.enrollment(None, "alpha", &summary).is_err(),
-        "startup enrollment cannot reset live attempts or readiness"
-    );
-    health.source_disabled().unwrap();
-    assert!(health.ready().unwrap(), "delivery-only readiness remains independent of missing native profiles");
 }
 
 #[test]

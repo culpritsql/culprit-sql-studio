@@ -11,13 +11,12 @@ doctest = false
 
 [features]
 default = ["write"]
-write = ["dep:culprit-collector"]
+write = []
 conformance-tests = ["write"]
 
 [dependencies]
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
-culprit-collector = { workspace = true, optional = true }
 culprit-model = { path = "../../culprit-model", default-features = false }
 async-trait.workspace = true
 chrono.workspace = true

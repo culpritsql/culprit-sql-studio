@@ -5,9 +5,9 @@ use crate::{
     catalog::SchemaCatalog,
     client::{QueryRequest, QueryTransport},
 };
-#[cfg(feature = "write")]
-use culprit_collector::delivery::sink::DeliveryAttempt;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
+#[cfg(feature = "write")]
+use culprit_evidence::analytical::write_store::DeliveryAttempt;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;

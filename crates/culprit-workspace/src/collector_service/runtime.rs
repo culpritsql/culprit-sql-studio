@@ -1,6 +1,6 @@
 //! Composition root for opt-in adapters. Runtime registration uses the same contract as the built-ins.
 use super::*;
-use culprit_collector::delivery::object_store::provider::RecoveryProvider;
+use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
 
 pub struct CollectorRuntime {
     roster: Arc<culprit_core::Roster>,

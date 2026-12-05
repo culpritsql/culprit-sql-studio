@@ -1,0 +1,157 @@
+//! Portable fleet and enrollment results. Native scheduling and authorization stay with the host.
+use culprit_model::{CaptureIdentity, ErrorCode, Result, SourceState, error::ErrorDiagnostic};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{CollectionStatus, QuarantineCounts, TelemetryRange};
+
+/// The health reporter needs only scheduled cadence and configured labels.
+pub struct FleetHealthSchedule<'a> {
+    pub target: &'a str,
+    pub connection: &'a str,
+    pub schedule: &'a str,
+    pub every_seconds: u32,
+    pub jitter_seconds: u32,
+    pub timeout_ms: u32,
+}
+
+pub trait FleetHealthInventory {
+    fn visit_health_schedules(
+        &self,
+        shard: &str,
+        require_schedules: bool,
+        visit: &mut dyn FnMut(FleetHealthSchedule<'_>) -> Result<()>,
+    ) -> Result<()>;
+}
+
+pub struct OutboxHealthSample<'a> {
+    pub charged_bytes: u64,
+    pub max_bytes: u64,
+    pub captures: u32,
+    pub source_debts: u32,
+    pub unconfirmed_sources: u32,
+    pub unfinished: u32,
+    pub quarantine_rules: &'a QuarantineCounts,
+}
+
+pub trait OutboxHealthStatus {
+    fn health_sample(&self) -> OutboxHealthSample<'_>;
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(export)]
+pub struct FleetCollectionEvent {
+    pub target: String,
+    pub connection: String,
+    pub schedule: String,
+    pub work: FleetWork,
+    pub status: CollectionStatus,
+    /// Qualified native snapshot population, separate from capture/publication success. None is unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub native_coverage: Option<SourceState>,
+    pub capture: Option<CaptureIdentity>,
+    pub error_code: Option<ErrorCode>,
+    /// Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub diagnostic: Option<ErrorDiagnostic>,
+    /// Failed or missed work remains visible even when no rows arrived at a destination.
+    pub gap: Option<TelemetryRange>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum FleetWork {
+    DiscoverIntervals,
+    Capture,
+    SkipCommitted,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum FleetGapReason {
+    BackfillLimit,
+    NativeRetention,
+}
+
+/// Bounds identify work whose coverage is missing or incomplete, not a fabricated count of lost native events.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct FleetGap {
+    pub id: String,
+    pub target: String,
+    pub connection: String,
+    pub schedule: String,
+    pub range: TelemetryRange,
+    pub reason: FleetGapReason,
+    pub recorded_at: String,
+    pub capture: Option<CaptureIdentity>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(export)]
+pub struct FleetGapPage {
+    pub gaps: Vec<FleetGap>,
+    /// Monotonic local insertion position. New gaps cannot be lost behind a hash-sorted cursor.
+    pub cursor: String,
+    pub more: bool,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
+#[ts(export)]
+pub struct FleetSummary {
+    pub attempts: u32,
+    pub complete: u32,
+    pub incomplete: u32,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum MonitoringGapReason {
+    Undeclared,
+    Unqualified,
+    MissingApproval,
+    AdmissionUnsupported,
+    RequiresSelectedTarget,
+    AdditionalWorkUnqualified,
+    InfeasibleCadence,
+    ScheduleCapacity,
+    ConflictingSchedule,
+    SharedOwnerAlreadyScheduled,
+    SharedAdmissionConflict,
+    Capacity,
+}
+
+/// Configured logical labels only. Native proof, identifiers, SQL and credentials never enter enrollment output.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct MonitoringGap {
+    pub target: String,
+    pub recipe_id: Option<String>,
+    pub reason: MonitoringGapReason,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct MonitoringScheduleSummary {
+    pub target: String,
+    pub recipe_id: String,
+    pub every_seconds: u32,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct MonitoringEnrollmentSummary {
+    pub assigned_targets: u32,
+    pub explicit_schedules: u32,
+    pub automatic: Vec<MonitoringScheduleSummary>,
+    pub gaps: Vec<MonitoringGap>,
+    pub omitted_gaps: u32,
+}

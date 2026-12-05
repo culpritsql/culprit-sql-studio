@@ -1,9 +1,8 @@
 use culprit_core::evidence::Envelope;
 use culprit_core::evidence::test_support;
-use culprit_core::telemetry::{ExportedRecord, SourceObservation};
+use culprit_core::telemetry::{ExportedRecord, SourceObservation, TelemetryStream};
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::recovery::reopen;
-use culprit_protocol::TelemetryStream;
 use serde_json::{Value, json};
 
 #[test]

@@ -11,7 +11,7 @@ doctest = false
 
 [features]
 default = ["write"]
-write = ["dep:culprit-collector", "dep:base64", "dep:sha2"]
+write = ["dep:base64", "dep:sha2"]
 conformance-tests = ["write"]
 
 [dependencies]
@@ -19,7 +19,6 @@ culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-protocol = { path = "../../culprit-protocol", default-features = false }
 culprit-model = { path = "../../culprit-model", default-features = false }
-culprit-collector = { workspace = true, optional = true }
 async-trait.workspace = true
 base64 = { workspace = true, optional = true }
 chrono.workspace = true

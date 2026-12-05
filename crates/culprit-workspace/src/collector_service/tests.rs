@@ -158,7 +158,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectTransport for No
     }
 }
 struct ExternalRecovery;
-impl culprit_collector::delivery::object_store::provider::RecoveryProvider for ExternalRecovery {
+impl culprit_evidence::delivery::object_store::provider::RecoveryProvider for ExternalRecovery {
     fn name(&self) -> &str {
         "external"
     }
@@ -167,10 +167,10 @@ impl culprit_collector::delivery::object_store::provider::RecoveryProvider for E
         options: &serde_json::Value,
         profile: &str,
         _: &dyn culprit_auth::CredentialResolver,
-    ) -> Result<culprit_collector::delivery::object_store::provider::RecoveryTarget> {
+    ) -> Result<culprit_evidence::delivery::object_store::provider::RecoveryTarget> {
         assert_eq!(profile, "external-profile");
         assert_eq!(options["namespace"], "foreign");
-        Ok(culprit_collector::delivery::object_store::provider::RecoveryTarget {
+        Ok(culprit_evidence::delivery::object_store::provider::RecoveryTarget {
             transport: Arc::new(NoObjectWork),
             access_scope: "external:foreign".into(),
         })

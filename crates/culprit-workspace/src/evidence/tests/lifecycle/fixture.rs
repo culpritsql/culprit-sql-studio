@@ -484,7 +484,13 @@ async fn archive_capture(
     archive.commit(&fence, expected.as_deref(), &manifest, &staged).await.unwrap();
     let range = reopen(archive.as_ref(), &manifest.range_id).await.unwrap();
     let indexes = culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects);
-    let encoder = BatchEncoder::new(catalog.clone(), archive, scratch.path()).unwrap();
+    let encoder = BatchEncoder::new(
+        catalog.clone(),
+        archive,
+        scratch.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+    )
+    .unwrap();
     let mut rows = BTreeMap::new();
     let mut largest_row_response_bytes = 0;
     for batch in manifest.batches.iter().filter(|batch| batch.delivery_required) {

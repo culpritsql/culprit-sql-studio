@@ -1,5 +1,4 @@
 //! ADX write registration. The host supplies independent query, ingestion and recovery credentials.
-use culprit_collector::analytical::sink::{NativePublicationDomain, NativeRecoveryRead};
 
 use crate::{
     READ,
@@ -9,14 +8,15 @@ use crate::{
     ingestion::IngestionTransport,
     queued::QueuedDispatcher,
     ready::ReadyDispatcher,
-    sink,
+    sink::AdxStore,
 };
 use culprit_auth::BearerTokenProvider;
-use culprit_collector::{analytical::sink::AnalyticalSink, delivery::driver::DeliveryPolicy};
 
-use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectTransport};
+use culprit_evidence::{
+    analytical::indexes::ProjectionIndexWriter, delivery::object_store::transport::ObjectTransport,
+};
 use culprit_model::Result;
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 // Allow the default five-minute ADX batching window before emitting another physical attempt.
 const VISIBILITY_TIMEOUT_MS: u32 = 6 * 60_000;
@@ -79,21 +79,15 @@ impl WriteDestination {
         self.catalog.digest()
     }
 
-    pub fn delivery_policy(&self) -> DeliveryPolicy {
-        DeliveryPolicy { visibility_timeout_ms: Some(VISIBILITY_TIMEOUT_MS), ..DeliveryPolicy::default() }
+    pub fn visibility_timeout_ms(&self) -> u32 {
+        VISIBILITY_TIMEOUT_MS
     }
 
     pub fn staging_scope(&self) -> Option<&str> {
         self.staging_scope.as_deref()
     }
 
-    pub fn open(
-        self,
-        contract: Contract,
-        recovery: Arc<NativeRecoveryRead>,
-        scratch: &Path,
-        publication: Arc<NativePublicationDomain>,
-    ) -> Result<AnalyticalSink> {
-        sink::new_in(contract, recovery, self.validation, self.ingestion, self.query, scratch, publication)
+    pub fn open(self) -> Result<(AdxStore, ProjectionIndexWriter)> {
+        Ok((AdxStore::new(self.query, self.ingestion)?, ProjectionIndexWriter::new(self.validation)))
     }
 }

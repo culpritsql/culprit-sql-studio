@@ -108,12 +108,13 @@ async fn queued_batches_and_publication_share_exact_readback_and_never_trust_que
     let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let queries = Arc::new(Queries::default());
-    let sink = culprit_store_adx::sink::new(
+    let sink = culprit_collector::analytical::sink::AnalyticalSink::new(
         range.manifest().contract.clone(),
         recovery,
-        Arc::new(Blobs::default()),
-        queued,
-        queries.clone(),
+        std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(Arc::new(
+            Blobs::default(),
+        ))),
+        std::sync::Arc::new(culprit_store_adx::sink::AdxStore::new(queries.clone(), queued).unwrap()),
         scratch.path(),
     )
     .unwrap();
@@ -175,7 +176,13 @@ async fn a_failed_upload_never_enqueues_and_a_failed_enqueue_invalidates_its_res
             let catalog = Arc::new(SchemaCatalog::new().unwrap());
             let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
             let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
-            let encoder = BatchEncoder::new(catalog, recovery, scratch.path()).unwrap();
+            let encoder = BatchEncoder::new(
+                catalog,
+                recovery,
+                scratch.path(),
+                std::sync::Arc::new(culprit_core::evidence::NativePublication),
+            )
+            .unwrap();
             let encoded = Arc::new(encoder.encode(&range, &range.manifest().batches[0].batch_id).await.unwrap());
             let batch = Arc::new(IngestionBatch::encoded(&range, &DeliveryAttempt::new(1).unwrap(), encoded).unwrap());
             let error = queued.submit(batch).await.unwrap_err();
@@ -209,7 +216,13 @@ async fn cancellation_keeps_the_native_upload_owner_and_batch_until_queue_comple
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
     let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
-    let encoder = BatchEncoder::new(catalog, recovery, scratch.path()).unwrap();
+    let encoder = BatchEncoder::new(
+        catalog,
+        recovery,
+        scratch.path(),
+        std::sync::Arc::new(culprit_core::evidence::NativePublication),
+    )
+    .unwrap();
     let encoded = Arc::new(encoder.encode(&range, &range.manifest().batches[0].batch_id).await.unwrap());
     let held = Arc::downgrade(&encoded);
     let batch = Arc::new(IngestionBatch::encoded(&range, &DeliveryAttempt::new(1).unwrap(), encoded).unwrap());

@@ -4,7 +4,6 @@ use super::{
     completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
 use culprit_core::telemetry::*;
-use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
 
 /// Closed native-history selection; this changes retained analysis rows, never artifact authentication.
@@ -31,35 +30,6 @@ pub struct CompletedQueryHistory {
 impl CompletedQueryHistory {
     pub fn connection(&self) -> &str {
         &self.completed.connection
-    }
-
-    pub fn into_fragment_read(self, stream: TelemetryStream) -> Result<CapturedQueryHistoryRead> {
-        if !matches!(stream, TelemetryStream::QueryRuntime | TelemetryStream::QueryWaits) {
-            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
-        }
-        let original = self.completed;
-        let selected = original
-            .streams
-            .iter()
-            .find(|selected| selected.stream == stream)
-            .cloned()
-            .ok_or_else(|| locate_error!(DeliveryProblem::UnsupportedSchema.error()))?;
-        let read = CapturedReadRef::new(
-            &original.source,
-            original.capture.capture,
-            original.capture.manifest_sha256,
-            vec![selected],
-        )?;
-        let rows =
-            original.records.into_iter().zip(original.row_ordinals).filter(|(row, _)| row.record.stream() == stream);
-        CapturedQueryHistoryRead::from_exports(
-            original.source,
-            read,
-            original.references,
-            (original.collected_from, original.collected_until),
-            rows,
-            true,
-        )
     }
 
     pub fn source(&self) -> &CollectionDescription {
@@ -90,24 +60,9 @@ impl CompletedQueryHistory {
     pub fn bytes_read(&self) -> u64 {
         self.completed.bytes_read
     }
-    /// Move the verified original bodies once into the shared offline record shape. Its storage ordinal is
-    /// one based; native/ref positions remain zero based and are converted at the shared adapter boundary.
-    pub fn into_analysis_records(self) -> Result<Vec<culprit_core::collected_analysis::CollectedAnalysisRecord>> {
-        self.completed
-            .records
-            .into_iter()
-            .zip(self.completed.row_ordinals)
-            .map(|(row, ordinal)| {
-                Ok(culprit_core::collected_analysis::CollectedAnalysisRecord {
-                    batch_id: row.batch_id.clone(),
-                    row_ordinal: ordinal
-                        .checked_add(1)
-                        .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
-                    native_payload_sha256: row.payload_sha256()?,
-                    row,
-                })
-            })
-            .collect()
+    /// Each body keeps its original zero-based position in the verified file.
+    pub fn into_rows(self) -> impl Iterator<Item = (ExportedRecord, u32)> {
+        self.completed.records.into_iter().zip(self.completed.row_ordinals)
     }
 }
 

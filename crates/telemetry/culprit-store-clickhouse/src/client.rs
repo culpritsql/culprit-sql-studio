@@ -4,9 +4,9 @@ use crate::response::Column;
 use crate::response::QueryTable;
 use async_trait::async_trait;
 #[cfg(feature = "write")]
-use culprit_collector::analytical::encoding::EncodedBatch;
+use culprit_evidence::analytical::write_store::BatchUpload;
 #[cfg(feature = "write")]
-use culprit_collector::delivery::sink::Submission;
+use culprit_evidence::analytical::write_store::Submission;
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
 use culprit_model::{Result, error_detail::DeliveryProblem};
@@ -121,14 +121,14 @@ impl QueryRequest {
 }
 #[cfg(feature = "write")]
 pub enum InsertData {
-    Batch(Arc<EncodedBatch>),
+    Batch(Arc<dyn BatchUpload>),
     Control(Vec<u8>),
 }
 #[cfg(feature = "write")]
 impl InsertData {
     fn bytes(&self) -> u64 {
         match self {
-            Self::Batch(batch) => batch.bytes,
+            Self::Batch(batch) => batch.bytes(),
             Self::Control(bytes) => bytes.len() as u64,
         }
     }
