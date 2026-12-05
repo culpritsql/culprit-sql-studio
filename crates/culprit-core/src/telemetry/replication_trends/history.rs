@@ -3,6 +3,7 @@ use super::{replication_scope_complete, replication_trend_context};
 use crate::telemetry::CollectionDescription;
 use chrono::{DateTime, Utc};
 use culprit_model::Result;
+use culprit_protocol::CollectionStop;
 
 pub const REPLICATION_PRESSURE_CAPTURE_COUNT: u32 = 3;
 
