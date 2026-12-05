@@ -1,0 +1,96 @@
+//! Measured statement impact and wording shared by workload diagnoses.
+
+use crate::{Evidence, ImpactEvidence, ScoreBasis};
+use culprit_model::finding::QueryRef;
+use culprit_model::span::{SpanLength, last_span, span_length};
+use culprit_model::workload::{QueryStat, Workload};
+use culprit_model::{Profile, format, t};
+
+fn workload_window_phrase<P, C, V, W, T>(
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
+) -> String {
+    if let Some(workload) = workload {
+        if workload.log.is_some() {
+            return t!("common.signals.window.over", window = workload.window_phrase());
+        }
+        if let Some(hours) = workload.measurement_hours() {
+            if workload.is_windowed() {
+                return t!("common.signals.window.in", window = last_span(hours));
+            }
+            if hours > 0.0 {
+                return began_ago(hours);
+            }
+        }
+    }
+    t!("common.signals.window.began")
+}
+
+/// "since its statistics began 1277 days ago", worded whole per unit.
+fn began_ago(hours: f64) -> String {
+    let count = |n: f64| format::digits(format!("{n}"));
+    match span_length(hours) {
+        SpanLength::Days(n) => t!("common.signals.window.began_days_ago", n = n, count = count(n)),
+        SpanLength::Hours(n) => t!("common.signals.window.began_hours_ago", n = n, count = count(n)),
+        SpanLength::Minutes(n) => {
+            t!("common.signals.window.began_minutes_ago", n = n, count = count(n))
+        }
+    }
+}
+
+pub fn workload_ran_phrase<P, C, V, W, T>(
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+) -> String {
+    workload
+        .map(|w| w.cadence(q))
+        .filter(|c| c.is_burst())
+        .and_then(|c| c.when())
+        .unwrap_or_else(|| workload_window_phrase(workload))
+}
+
+/// "40%", or "almost all" when rounding would claim 100%.
+pub fn share_words(share: f64) -> String {
+    if share >= 0.97 { t!("common.signals.almost_all") } else { format::percent(share) }
+}
+
+pub fn workload_at_least<P, C, V, W, T>(
+    workload: &culprit_model::workload::Workload<P, C, V, W, T>,
+    server: &culprit_model::ServerInfo,
+    profile: &Profile,
+    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+    total: f64,
+    per_day: f64,
+) -> bool {
+    if profile.workload_window_start_is_exact_reset()
+        && !culprit_model::version_at_least(&server.version, [14, 0, 0])
+        && !workload.is_windowed()
+    {
+        return false;
+    }
+    let Some(hours) = workload.measurement_hours() else { return false };
+    workload.rate_per_day_of(q, total).is_some_and(|rate| rate >= per_day)
+        || (hours > 0.0 && hours <= 24.0 && total >= per_day)
+}
+
+pub fn statement_evidence<P, C, V, W, T>(
+    workload: &Workload<P, C, V, W, T>,
+    query: &QueryStat<P, C, V, W, T>,
+    severity: culprit_model::Severity,
+) -> Evidence {
+    let share = workload.statement_share(query).min(1.0);
+    let per_day_ms = if workload.scans_of(query).is_some() {
+        workload.statement_time_per_day(query)
+    } else {
+        workload.per_day_measured(query.total_time_ms).filter(|_| workload.runs_per_day_of(query).is_some())
+    };
+    Evidence {
+        impact: ImpactEvidence {
+            score: ScoreBasis::Explicit(crate::share_score(share).max(crate::severity_score(severity))),
+            db_time_share: Some(share),
+            time_ms_per_day: per_day_ms,
+        },
+        queries: vec![QueryRef { id: query.id.clone(), plan_node: None, note: None }],
+        last_seen: query.last_seen.as_deref().and_then(|at| culprit_model::UtcInstant::parse(at).ok()),
+        ..Default::default()
+    }
+}

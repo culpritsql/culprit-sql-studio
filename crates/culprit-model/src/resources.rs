@@ -967,3 +967,35 @@ pub struct OperationalCounter {
     pub last_event_at: Option<String>,
     pub before: Option<crate::measurement::CounterReading>,
 }
+
+/// An admitted rate over its native reset and observation span.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ConnectionOutcomeRate {
+    pub per_second: f64,
+    pub seconds: f64,
+    pub reset_at: String,
+    pub observed_at: String,
+}
+
+/// Compiler working storage, independent of concurrent demand or cache size.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CompilationMemory {
+    pub average_kb: Option<f64>,
+    pub last_kb: Option<f64>,
+    pub maximum_kb: Option<f64>,
+}
+
+impl CompilationMemory {
+    pub fn is_valid(&self) -> bool {
+        [self.average_kb, self.last_kb, self.maximum_kb]
+            .into_iter()
+            .flatten()
+            .all(|value| value.is_finite() && value >= 0.0)
+    }
+
+    pub fn is_measured(&self) -> bool {
+        self.average_kb.is_some() || self.last_kb.is_some() || self.maximum_kb.is_some()
+    }
+}

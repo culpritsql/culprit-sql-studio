@@ -139,30 +139,7 @@ pub(crate) fn app_queries(
     })
 }
 
-pub(crate) fn statement_evidence(
-    workload: &crate::Workload,
-    query: &crate::QueryStat,
-    severity: culprit_model::Severity,
-) -> culprit_check_kit::Evidence {
-    let share = workload.statement_share(query).min(1.0);
-    let per_day_ms = if workload.scans_of(query).is_some() {
-        workload.statement_time_per_day(query)
-    } else {
-        workload.per_day_measured(query.total_time_ms).filter(|_| workload.runs_per_day_of(query).is_some())
-    };
-    culprit_check_kit::Evidence {
-        impact: culprit_check_kit::ImpactEvidence {
-            score: ScoreBasis::Explicit(
-                crate::analysis::support::score_for_share(share).max(crate::analysis::support::base_score(severity)),
-            ),
-            db_time_share: Some(share),
-            time_ms_per_day: per_day_ms,
-        },
-        queries: crate::analysis::support::query_refs(&[query]),
-        last_seen: query.last_seen.as_deref().and_then(|at| culprit_model::UtcInstant::parse(at).ok()),
-        ..Default::default()
-    }
-}
+pub(crate) use culprit_check_kit::workload_finding::statement_evidence;
 
 #[cfg(test)]
 mod tests {

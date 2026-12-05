@@ -150,14 +150,6 @@ fn analyze_with_native_signals(
     let plans = CheckEngines::Admitted(source.roster()).plans();
     let origin = scan_origin(source, scan.base());
     let workload = snapshot.workload.as_ref().map(|work| work.queries.as_slice()).unwrap_or_default();
-    let memory = ScanEvidence::new(
-        origin.clone(),
-        workload
-            .iter()
-            .enumerate()
-            .filter_map(|(position, query)| Some((position, query.costs.as_ref()?.compile_history.as_ref()?.memory?)))
-            .collect(),
-    );
     let targets = ScanEvidence::new(
         origin.clone(),
         workload
@@ -168,8 +160,6 @@ fn analyze_with_native_signals(
             })
             .collect(),
     );
-    let period = signals::connection_churn::connection_period(snapshot, engine)
-        .map(|value| ScanEvidence::new(origin.clone(), value));
     let retention = snapshot
         .pressure
         .as_ref()
@@ -180,9 +170,7 @@ fn analyze_with_native_signals(
     let retries = yugabyte::internal_retries::bind(source)?;
     let snapshot_evidence = ScanEvidence::new(origin, snapshot);
     let signals: &[&dyn Check] = &[
-        &signals::planning_time::PlanningTimeDiagnosis { snapshot: &snapshot_evidence, memory: Some(&memory) },
         &signals::log_volume::LogVolumeDiagnosis { snapshot: &snapshot_evidence, targets: Some(&targets) },
-        &signals::connection_churn::ConnectionChurnDiagnosis { period: period.as_ref() },
         &pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() },
         &workers,
         &retries,
@@ -216,6 +204,8 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::queries::temp_spill::bind(source, scan)),
         Box::new(checks::pressure::network_wait::bind(source, scan)),
         Box::new(checks::signals::operational_errors::bind(source, scan.base())),
+        Box::new(checks::signals::connection_churn::bind(source, scan.base())),
+        Box::new(checks::signals::planning_time::bind(source, scan.base())),
         Box::new(checks::signals::untrusted_constraint::bind(source, scan.base())),
         Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
     ];

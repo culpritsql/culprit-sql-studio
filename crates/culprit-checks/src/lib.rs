@@ -1,9 +1,11 @@
 //! Portable analysis over an admitted scan with host-supplied check declarations.
 
+pub mod connection_churn;
 pub mod deadlocks;
 pub mod indexes;
 pub mod network_wait;
 pub mod operational_errors;
+pub mod planning_time;
 mod plugin_scan;
 pub mod posture;
 pub mod query_family;

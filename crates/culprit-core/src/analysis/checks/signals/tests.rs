@@ -524,56 +524,14 @@ fn churn_thresholds_differ_per_engine() {
     };
     let pg = with_pressure(crate::engine_ids::POSTGRES, |p| p.signals = vec![signal(3.0)]);
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &pg;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &ConnectionChurnCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .title,
+        crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &pg)[0].title,
         "This database recorded 3 new connections a second on average"
     );
     let mssql = with_pressure(crate::engine_ids::MSSQL, |p| p.signals = vec![signal(3.0)]);
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &mssql;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &ConnectionChurnCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .is_empty()
-    );
+    assert!(crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &mssql).is_empty());
     let mysql = with_pressure(crate::engine_ids::MYSQL, |p| p.signals = vec![signal(40.0)]);
     assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &mysql;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &ConnectionChurnCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }[0]
-        .fix
-        .as_ref()
-        .unwrap()
-        .sql
-        .as_deref(),
+        crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &mysql)[0].fix.as_ref().unwrap().sql.as_deref(),
         Some("SET PERSIST thread_cache_size = 64;")
     );
 }
