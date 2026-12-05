@@ -1,6 +1,6 @@
 //! Original cache-entry grant counters describe retained use, not the cause or owner of current memory pressure.
 use crate::{
-    SourceOutcome, SourceState, StatementGrantExplanation, StatementGrantRead, StatementGrantReport,
+    SourceOutcome, StatementGrantExplanation, StatementGrantRead, StatementGrantReport,
     i18n::{Message, MessageValue},
     telemetry::{CollectionBudget, SourceObservation, StatementGrantSnapshot},
 };

@@ -6,11 +6,9 @@
 pub(crate) use std::collections::BTreeMap;
 
 pub(crate) use crate::analysis::support::*;
+pub(crate) use crate::{EngineAccess, Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot, TableStat};
 #[cfg(test)]
 pub(crate) use crate::{FileIo, FileKind};
-pub(crate) use crate::{
-    EngineAccess, Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot, TableStat,
-};
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
 pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format, key, t};
 
@@ -48,7 +46,7 @@ pub use slow_storage::*;
 pub use untrusted_constraint::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) use culprit_check_kit::workload_finding::{share_words, workload_at_least, workload_ran_phrase};
+pub(crate) use culprit_check_kit::workload_finding::share_words;
 
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     use super::BuiltinCheck::{Kit, Legacy};
@@ -79,11 +77,6 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     ]
 };
 
-pub(crate) fn capitalize(s: &str) -> String {
-    let mut chars = s.chars();
-    chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-}
-
 pub(crate) fn engine_name(snapshot: &Snapshot, access: EngineAccess) -> &'static str {
     let profile = access.profile();
     profile.product(&snapshot.server.product).map_or_else(|| profile.label(), |product| product.label)
@@ -92,12 +85,6 @@ pub(crate) fn engine_name(snapshot: &Snapshot, access: EngineAccess) -> &'static
 #[cfg(test)]
 pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
     EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap())
-}
-
-/// When statement `q`'s counts were made: "on Oct 11, 13:56–14:19 UTC" for runs that came in bursts
-/// ([`culprit_core::Cadence`]), otherwise the window ([`window_phrase`]).
-pub(crate) fn ran_phrase(snapshot: &Snapshot, q: &QueryStat) -> String {
-    workload_ran_phrase(snapshot.workload.as_ref(), q)
 }
 
 /// The statement's verb, a `WITH` list resolved to the statement it leads to.
@@ -178,18 +165,6 @@ pub(crate) fn severity_score(f: &mut Finding) {
     f.impact.score = f.impact.score.max(base_score(f.severity));
 }
 
-/// Where a finding on statement `q` with `severity` ranks among its check's: the score [`with_query`] and
-/// [`severity_score`] give it, so a check can order and keep its cases before wording them.
-pub(crate) fn query_score(snapshot: &Snapshot, q: &QueryStat, severity: Severity) -> f64 {
-    query_impact(snapshot, &[q]).map_or(0.0, |impact| score_for_share(impact.share)).max(base_score(severity))
-}
-
-/// The tense a finding on statements tells them in, as its messages' `select` reads it: the past once every one of
-/// them stopped running ([`crate::all_stopped`]).
-pub(crate) fn tense(snapshot: &Snapshot, queries: &[&QueryStat]) -> &'static str {
-    if crate::analysis::all_stopped(snapshot, queries) { "past" } else { "present" }
-}
-
 pub(crate) fn per_run(total: f64, runs: f64) -> f64 {
     culprit_check_kit::query_health::per_execution(total, runs)
 }
@@ -202,22 +177,7 @@ pub(crate) fn window_start_unknown(snapshot: &Snapshot, profile: &crate::Profile
         && snapshot.workload.as_ref().is_some_and(|w| !w.is_windowed())
 }
 
-/// [`at_least_per_day_of`] for statement `q`'s `total` (at the rate it ran while it ran: a burst on its own total),
-/// false where the window's start is unknown (see [`window_start_unknown`]).
-pub(crate) fn window_at_least(
-    snapshot: &Snapshot,
-    profile: &crate::Profile,
-    q: &QueryStat,
-    total: f64,
-    per_day: f64,
-) -> bool {
-    snapshot
-        .workload
-        .as_ref()
-        .is_some_and(|workload| workload_at_least(workload, &snapshot.server, profile, q, total, per_day))
-}
-
-/// [`window_at_least`] for the runs of several statements together, each at the pace it ran
+/// Qualify the runs of several statements together, each at the pace it ran
 /// ([`culprit_core::Workload::rate_per_day_of`]): a burst on its own total.
 pub(crate) fn runs_at_least(
     snapshot: &Snapshot,

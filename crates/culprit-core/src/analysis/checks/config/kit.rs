@@ -173,6 +173,7 @@ impl CounterClock {
 }
 
 /// Assemble an owner decision and its wording into one finding for the native check.
+#[cfg(test)]
 pub(crate) fn assemble_finding<T>(id: &str, decision: Decision<T>, verdict: Verdict, words: Words) -> Finding {
     assert_eq!(decision.evidence.metrics.len(), words.metric_labels.len(), "one label per metric");
     let mut found = finding(id, &decision.subject_key, verdict.category, decision.subject);

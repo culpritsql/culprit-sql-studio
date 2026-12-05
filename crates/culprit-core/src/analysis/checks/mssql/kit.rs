@@ -201,8 +201,6 @@ pub(super) fn legacy<C>(declaration: &CheckDecl, decision: Decision<C>, verdict:
     out
 }
 
-pub(super) use culprit_mssql::pressure_checks::uptime;
-
 macro_rules! native_diagnosis {
     (
         $check:ty, case<$native:lifetime> = $case:ty, declaration = $declaration:ident,

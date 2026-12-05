@@ -1,5 +1,6 @@
 use super::*;
 use crate::analysis::statement_grant_fixture;
+use crate::{SourceState, telemetry::DefinitionPayload};
 use crate::{
     source_id,
     telemetry::{PayloadUnavailable, SourcePartition, StateSourceCoverage},

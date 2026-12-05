@@ -3,10 +3,13 @@
 //! of the snapshot's waits, pressure signals and resource samples.
 
 pub(crate) use crate::analysis::support::*;
+#[cfg(test)]
 pub(crate) use crate::waits::category_key;
 pub(crate) use crate::{EngineAccess, Finding, Pressure, SignalStatus, SignalUnit, SnapshotDraft as Snapshot};
-pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
-pub(crate) use culprit_model::{Fix, Severity, Unit, format, key, t};
+pub(crate) use culprit_model::finding::{Category, CheckInfo};
+#[cfg(test)]
+pub(crate) use culprit_model::{Fix, Unit, finding::Confidence};
+pub(crate) use culprit_model::{Severity, format, key, t};
 
 pub(crate) mod health;
 pub(crate) mod held_cleanup;
@@ -79,4 +82,5 @@ pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option
     (hours.filter(|h| *h >= crate::RATE_MIN_HOURS), windowed)
 }
 
+#[cfg(test)]
 pub(crate) use culprit_check_kit::worker_queue::seen_once;

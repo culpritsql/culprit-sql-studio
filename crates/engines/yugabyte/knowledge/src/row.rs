@@ -1,8 +1,8 @@
 //! Decode the aliases declared by a wire query, before projecting them into the report.
 
+use crate::family::session::NativeRow;
 use culprit_model::{Error, Result};
 use culprit_protocol::CollectionStop;
-use crate::family::session::NativeRow;
 
 pub struct Columns<'a>(pub &'a dyn NativeRow);
 

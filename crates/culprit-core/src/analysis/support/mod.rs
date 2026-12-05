@@ -130,7 +130,7 @@ pub fn severity_for_share_of(snapshot: &Snapshot, queries: &[&QueryStat], share:
 }
 
 /// The grade of `queries`' whole impact ([`query_impact`]): over Culprit's scans where they measured them, the share
-/// and the amount a day it is of what the database ran in those scans ([`severity_over_scans`]); otherwise their share
+/// and the amount a day it is of what the database ran in those scans; otherwise their share
 /// of the workload at the pace their runs came ([`severity_for_share_of`]).
 pub fn severity_for_impact(snapshot: &Snapshot, queries: &[&QueryStat], impact: &QueryImpact) -> Severity {
     severity_for_statement_share(snapshot, queries, impact.share)
@@ -138,7 +138,7 @@ pub fn severity_for_impact(snapshot: &Snapshot, queries: &[&QueryStat], impact: 
 
 /// The grade of `share` of database time spent by `queries` (their share as [`query_impact`] states it, or a fraction
 /// of it: what an index would save of their time), on one basis: over Culprit's scans where they measured them, the
-/// share and the amount a day it is of what the database ran in those scans ([`severity_over_scans`]); otherwise at the
+/// share and the amount a day it is of what the database ran in those scans; otherwise at the
 /// pace their runs came ([`severity_for_share_of`]). Never the scans' share with the time their totals hold.
 pub fn severity_for_statement_share(snapshot: &Snapshot, queries: &[&QueryStat], share: f64) -> Severity {
     snapshot.workload.as_ref().map_or_else(
@@ -195,13 +195,6 @@ pub fn query_impact(snapshot: &Snapshot, queries: &[&QueryStat]) -> Option<Query
 pub fn scans_time_per_day(snapshot: &Snapshot, queries: &[&QueryStat]) -> Option<f64> {
     let w = snapshot.workload.as_ref()?;
     queries.iter().find_map(|q| w.scans_of(q)).map(|s| s.per_day(s.workload_time_ms))
-}
-
-/// The grade of a share of database time over Culprit's scans ([`scans_time_per_day`]): the share, and the amount a
-/// day it is of what the database ran in them. `None` where none of `queries` is read by the scans.
-pub fn severity_over_scans(snapshot: &Snapshot, queries: &[&QueryStat], share: f64) -> Option<Severity> {
-    let a_day = scans_time_per_day(snapshot, queries)? * share;
-    Some(severity_for_share(share).min(severity_for_amount(a_day)))
 }
 
 /// Measured workload supporting a query-driven index change, shared by checks and the advisor. Reuse the
@@ -974,12 +967,6 @@ pub(crate) fn log_lock_waits(
             culprit_mysql_knowledge::lock_capture::log_next_waits(server, settings, slower_than, profile)
         }
     }
-}
-
-/// Whether [`find_lock_holder_in`] has what holds `q`'s locks found live, while it waits: it still runs, more than once,
-/// and its waits (`waits`, at least; every run without it) come at least once an hour.
-pub fn catches_live(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) -> bool {
-    lock_advice(snapshot, q, waits) == culprit_check_kit::evidence::LockAdvice::Live
 }
 
 fn lock_advice(snapshot: &Snapshot, query: &QueryStat, waits: Option<f64>) -> culprit_check_kit::evidence::LockAdvice {
