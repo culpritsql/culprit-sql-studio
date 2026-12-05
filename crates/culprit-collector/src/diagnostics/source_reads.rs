@@ -57,7 +57,7 @@ pub(super) async fn parents(
 }
 
 pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &str) -> Result<Option<DiagnosticUpdate>> {
-    if !input.source.observation.is_source_read_result()
+    if !NativeDiagnostics::is_source_read_result(&input.source)
         || !crate::outbox::source_read_retains_rows(&input.source, input.investigation.as_ref())?
             && !input.rows.is_empty()
     {

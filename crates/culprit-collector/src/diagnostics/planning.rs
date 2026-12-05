@@ -53,7 +53,7 @@ pub(super) fn qualify_questions(
         }
         return source_read::qualify(input, assignment, update);
     }
-    if let Some(route) = input.source.observation.retained_diagnostic_route()
+    if let Some(route) = NativeDiagnostics::retained_route(&input.source)
         && let Some(result) = super::pages::qualify(route, input, assignment, update)
     {
         return result;

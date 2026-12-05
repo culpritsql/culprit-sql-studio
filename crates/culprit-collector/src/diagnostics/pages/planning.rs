@@ -4,20 +4,20 @@ use culprit_model::locate_error;
 use culprit_protocol::PageInvestigation;
 
 pub(in crate::diagnostics) fn qualify(
-    route: RetainedDiagnosticRoute<'_>,
+    route: RetainedRoute<'_>,
     input: &DiagnosticInput,
     assignment: &DiagnosticAssignment,
     update: &mut DiagnosticUpdate,
 ) -> Option<Result<()>> {
     match route {
-        RetainedDiagnosticRoute::QualifyCompilationAdmission => Some(source_read::qualify(input, assignment, update)),
-        RetainedDiagnosticRoute::AttachPageContext => {
+        RetainedRoute::QualifyQuestions => Some(source_read::qualify(input, assignment, update)),
+        RetainedRoute::AttachContext => {
             Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update))
         }
-        RetainedDiagnosticRoute::AnalyzePageTasks(_) => {
+        RetainedRoute::AnalyzeTasks(_) => {
             Some(qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update))
         }
-        RetainedDiagnosticRoute::VerifyPageParents => None,
+        RetainedRoute::VerifyParents => None,
     }
 }
 

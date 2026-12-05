@@ -5,10 +5,10 @@ pub(super) use planning::qualify;
 mod tasks;
 mod writers;
 
-pub(super) async fn follow_up(route: RetainedDiagnosticRoute<'_>, context: FollowUpContext<'_>) -> Result<FollowUp> {
+pub(super) async fn follow_up(route: RetainedRoute<'_>, context: FollowUpContext<'_>) -> Result<FollowUp> {
     let FollowUpContext { outbox, input, policies, recovery, cancellation } = context;
     match route {
-        RetainedDiagnosticRoute::VerifyPageParents => {
+        RetainedRoute::VerifyParents => {
             return if writers::verify_parents(
                 outbox,
                 &input.connection,
@@ -23,7 +23,7 @@ pub(super) async fn follow_up(route: RetainedDiagnosticRoute<'_>, context: Follo
                 Ok(FollowUp::WaitingForParent)
             };
         }
-        RetainedDiagnosticRoute::AnalyzePageTasks(activity) => {
+        RetainedRoute::AnalyzeTasks(activity) => {
             let Some(original) =
                 tasks::resolve_original_activity(outbox, &input.connection, activity, recovery, cancellation).await?
             else {
@@ -32,8 +32,8 @@ pub(super) async fn follow_up(route: RetainedDiagnosticRoute<'_>, context: Follo
             let update = tasks::analyze(input, &original, &chrono::Utc::now().to_rfc3339())?;
             return Ok(FollowUp::Analyzed(Box::new(update)));
         }
-        RetainedDiagnosticRoute::AttachPageContext => {}
-        RetainedDiagnosticRoute::QualifyCompilationAdmission => return Ok(FollowUp::Standard),
+        RetainedRoute::AttachContext => {}
+        RetainedRoute::QualifyQuestions => return Ok(FollowUp::Standard),
     }
     let mut update = super::analyze(input, &policies.for_input(input)?, &chrono::Utc::now().to_rfc3339())?;
     attach_page_contexts(outbox, input, &mut update).await?;
@@ -64,12 +64,7 @@ async fn attach_page_contexts(
             .iter()
             .find(|row| row.reference == *observation)
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        let Some(page) = native.row.record.operational().and_then(|row| row.body.page_wait()) else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        };
-        let participation =
-            culprit_core::page_wait_blocking_participation(&input.source, page, &result.focus.participant, &frame)?;
-        *blocking_contexts = participation.references().cloned().collect();
+        *blocking_contexts = result.blocking_contexts_from_originals(&input.source, &native.row.record, &frame)?;
         for reference in blocking_contexts {
             if !revision.inputs.contains(reference) {
                 revision.inputs.push(reference.clone());
