@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use culprit_model::{
-    ActivityKey, DatabaseIdentity, DatabaseLocation, EngineId, EngineOwners, Result, Roster, SharedResourceKind,
-    ids::valid_evidence_key,
+    ActivityKey, DatabaseIdentity, DatabaseLocation, EngineId, EngineOwners, OwnerVisitor, Result, Roster,
+    SharedResourceKind, ids::valid_evidence_key,
 };
 use culprit_protocol::{
     CapturedRead, CollectionDescriptionFields, CollectionStop, CollectionTarget, EngineTypes, ObservationFrame,
@@ -132,6 +132,17 @@ pub fn check_operational<'a>(
     partition: &SourcePartition,
     roster: &Roster,
 ) -> Result<CheckedCapture<'a, Operational>> {
+    qualify_operational(read, target, partition)?;
+    roster.require(&target.engine())?;
+    Ok(CheckedCapture { read })
+}
+
+/// Check the exact native read, including relationships across rows, without a roster.
+pub fn qualify_operational(
+    read: &CapturedRead<Operational>,
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+) -> Result<()> {
     let description = &read.description;
     check_description(description, target, partition)?;
     read.validate()?;
@@ -148,8 +159,11 @@ pub fn check_operational<'a>(
         ClickHouseObservation::QueryFamily(family) => Some(family),
         _ => None,
     }))?;
-    read.admit_in(roster)?;
-    Ok(CheckedCapture { read })
+    let owner = target.engine();
+    // The projected read must still carry only this source's claims. Check them before roster membership.
+    OwnerVisitor::collect(read)
+        .map_err(|_| culprit_model::locate_error!(invalid_page()))?
+        .admit(|id| if id == &owner { Ok(()) } else { Err(culprit_model::locate_error!(invalid_page())) }, invalid_page)
 }
 
 /// Match a native row to an already checked operational header and its original key.

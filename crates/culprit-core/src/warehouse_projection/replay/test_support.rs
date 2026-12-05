@@ -30,7 +30,9 @@ impl EvidenceService {
         captures: &[&EvidenceCapture],
         roster: &Roster,
     ) -> Result<Option<crate::WindowTelemetry>> {
-        incidents::window::telemetry::project(captures, roster, &BuiltinWarehouseProjection, &|| Ok(()))
+        use incidents::window::telemetry;
+        let qualified = telemetry::qualify_operational_windows(captures, &|| Ok(()))?;
+        telemetry::project(captures, qualified, roster, &BuiltinWarehouseProjection, &|| Ok(()))
     }
 
     pub async fn first_preflight_clock_for_test(
