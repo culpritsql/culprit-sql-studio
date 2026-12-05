@@ -1,0 +1,232 @@
+//! PostgreSQL owns a settings cohort's version, point validity and advice.
+use std::collections::BTreeSet;
+
+use culprit_model::{DatabaseIdentity, MeasurementScope, SharedResourceKind, catalog::Setting};
+use culprit_postgres_portable::ID;
+use culprit_protocol::{NativeReadContext, SourcePartition};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::applies_to_role;
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum PostgresSettingsFormat {
+    PostgresSettings,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = ID)]
+pub struct PostgresSettingsContext {
+    pub format: PostgresSettingsFormat,
+    pub version: String,
+}
+
+impl PostgresSettingsContext {
+    pub fn new(version: String) -> Self {
+        Self { format: PostgresSettingsFormat::PostgresSettings, version }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        super::normalize_version(&self.version).is_some()
+    }
+
+    pub fn project(&self, observation: &impl PostgresSettingRow) -> Option<Setting> {
+        self.is_valid().then(|| project(observation.postgres_setting_fields())).flatten()
+    }
+}
+
+/// A host settings record supplies only its intrinsic validity and observed native fields.
+pub trait PostgresSettingRow {
+    fn postgres_setting_fields(&self) -> SettingsFields<'_>;
+}
+
+pub struct SettingsFields<'a> {
+    pub valid: bool,
+    pub configuration: bool,
+    pub source: &'a str,
+    pub namespace: &'a str,
+    pub name: &'a str,
+    pub scope: MeasurementScope,
+    pub current: Option<&'a str>,
+    pub unit: Option<&'a str>,
+    pub default: Option<&'a str>,
+}
+
+pub fn project(fields: SettingsFields<'_>) -> Option<Setting> {
+    if !fields.valid
+        || !fields.configuration
+        || !matches!(fields.scope, MeasurementScope::Server | MeasurementScope::Session)
+    {
+        return None;
+    }
+    crate::family::settings::project(
+        fields.namespace,
+        fields.scope,
+        fields.name,
+        fields.current,
+        fields.unit,
+        fields.default,
+    )
+}
+
+const MAX_POSTGRES_SETTINGS_READ: usize = 1_000;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum PostgresSettingsAcquisition {
+    Completed {
+        context: Box<NativeReadContext>,
+    },
+    Unqualified {
+        before: Option<Box<NativeReadContext>>,
+        after: Option<Box<NativeReadContext>>,
+        reason: PostgresSettingsAcquisitionGap,
+    },
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum PostgresSettingsAcquisitionGap {
+    ContextUnavailable,
+    SourceChanged,
+    ReadFailed,
+    SharingWithheld,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[engine_owners(fixed = ID)]
+pub struct PostgresSettingsRead<Row> {
+    pub settings_context: PostgresSettingsContext,
+    pub observations: Vec<Row>,
+    /// EOF of this source's selected settings roster, not a census of every PostgreSQL setting.
+    pub population_complete: bool,
+    pub acquisition: PostgresSettingsAcquisition,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum PostgresSettingsAdviceLimit {
+    MissingAcquisition,
+    UnqualifiedAcquisition,
+    RecoveryMaintenanceInactive,
+    PartialPopulation,
+    UnavailableValue,
+    SessionValue,
+    InvalidObservation,
+}
+
+/// A pure advice view, never native admission, a current action owner or a replacement for the raw observations.
+pub struct PostgresConfigurationAdvice {
+    pub settings: Vec<Setting>,
+    pub limitations: Vec<PostgresSettingsAdviceLimit>,
+}
+impl PostgresConfigurationAdvice {
+    pub fn setting(&self, name: &str) -> Option<&Setting> {
+        self.settings.iter().find(|setting| setting.name.eq_ignore_ascii_case(name))
+    }
+    pub fn is_complete(&self) -> bool {
+        self.limitations.is_empty()
+    }
+}
+impl<Row: PostgresSettingRow> PostgresSettingsRead<Row> {
+    pub fn is_valid(&self) -> bool {
+        let mut names = BTreeSet::new();
+        self.settings_context.is_valid()
+            && self.observations.len() <= MAX_POSTGRES_SETTINGS_READ
+            && self.observations.iter().all(|observation| {
+                let observation = observation.postgres_setting_fields();
+                observation.valid
+                    && observation.source == "pg_settings"
+                    && observation.namespace == "pg_catalog.pg_settings"
+                    && names.insert(observation.name)
+            })
+            && match &self.acquisition {
+                PostgresSettingsAcquisition::Completed { context } => {
+                    qualified_context(context) && context.database_writable.is_some()
+                }
+                PostgresSettingsAcquisition::Unqualified { before, after, .. } => [before, after]
+                    .into_iter()
+                    .flatten()
+                    .all(|context| context.is_valid() && context.target.engine() == ID),
+            }
+    }
+
+    pub fn configuration(&self, database: Option<&DatabaseIdentity>) -> PostgresConfigurationAdvice {
+        let mut advice = PostgresConfigurationAdvice { settings: vec![], limitations: vec![] };
+        if !self.is_valid() {
+            advice.limitations.push(PostgresSettingsAdviceLimit::InvalidObservation);
+            return advice;
+        }
+        if self.observations.is_empty() {
+            advice.limitations.push(PostgresSettingsAdviceLimit::UnavailableValue);
+        }
+        let context = match &self.acquisition {
+            PostgresSettingsAcquisition::Completed { context }
+                if context.target.database() == database && database.is_some() =>
+            {
+                Some(context)
+            }
+            _ => {
+                advice.limitations.push(PostgresSettingsAdviceLimit::UnqualifiedAcquisition);
+                None
+            }
+        };
+        let role = context.and_then(|context| context.database_writable);
+        if !self.population_complete {
+            advice.limitations.push(PostgresSettingsAdviceLimit::PartialPopulation);
+        }
+        for observation in &self.observations {
+            let fields = observation.postgres_setting_fields();
+            let issue = if fields.scope != MeasurementScope::Server {
+                Some(PostgresSettingsAdviceLimit::SessionValue)
+            } else if let Some(setting) = self.settings_context.project(observation) {
+                if applies_to_role(fields.name, role) {
+                    advice.settings.push(setting);
+                    None
+                } else {
+                    Some(if role == Some(false) {
+                        PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive
+                    } else {
+                        PostgresSettingsAdviceLimit::UnqualifiedAcquisition
+                    })
+                }
+            } else {
+                Some(PostgresSettingsAdviceLimit::UnavailableValue)
+            };
+            if let Some(issue) = issue
+                && !advice.limitations.contains(&issue)
+            {
+                advice.limitations.push(issue);
+            }
+        }
+        advice
+    }
+
+    /// Sharing withholds the raw cohort and acquisition; it neither rewrites a native member nor grants a new one.
+    pub fn withdraw_for_sharing(&mut self) {
+        self.observations.clear();
+        self.population_complete = false;
+        self.acquisition = PostgresSettingsAcquisition::Unqualified {
+            before: None,
+            after: None,
+            reason: PostgresSettingsAcquisitionGap::SharingWithheld,
+        };
+    }
+}
+fn qualified_context(context: &NativeReadContext) -> bool {
+    context.has_qualified_local_owner()
+        && context.target.database().is_some()
+        && context.target.engine() == ID
+        && matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
+            if member.kind == SharedResourceKind::Instance)
+}

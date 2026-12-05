@@ -1,7 +1,6 @@
 //! One native Settings original feeds the installed pure pipeline without query-history or current catalog claims.
 use super::*;
 use crate::evidence::NativeProjection;
-mod postgres;
 use crate::{MeasurementScope, Report, locate_error, telemetry::*};
 use std::collections::BTreeSet;
 
@@ -49,7 +48,7 @@ pub(crate) fn analyze_settings_original_impl(
         snapshot.server.set_platform_in(Some(crate::Platform::AzureSqlManagedInstance), owner)?;
     }
     if let Some(read) = projection.postgres {
-        read.install_retained_settings(&mut snapshot);
+        crate::facts::postgres::set_settings_read(&mut snapshot, Some(read));
     }
     let empty = snapshot.settings.is_empty();
     let outcome = snapshot
@@ -102,12 +101,12 @@ pub fn settings_read(original: &dyn OriginalProjection<NativeProjection>) -> Res
     validate_original(original)?;
     let source = original.source();
     let observations = observations(original)?;
+    let context = source.observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
+    if context.format != NativeSettingsFormat::PostgresSettings {
+        return Err(locate_error!(invalid()));
+    }
     let read = PostgresSettingsRead {
-        settings_context: source
-            .observation
-            .snapshot_settings_context()
-            .ok_or_else(|| locate_error!(invalid()))?
-            .clone(),
+        settings_context: PostgresSettingsContext::new(context.version.clone()),
         observations,
         population_complete: catalogs::complete(original),
         acquisition: PostgresSettingsAcquisition::Completed {
@@ -142,7 +141,7 @@ fn project_settings(original: &dyn OriginalProjection<NativeProjection>) -> Resu
                 .observations
                 .iter()
                 .filter(|setting| setting.scope == MeasurementScope::Server)
-                .filter_map(|setting| context.project(setting))
+                .filter_map(|setting| read.settings_context.project(setting))
                 .collect();
             Ok(SettingsProjection { settings, postgres: Some(Box::new(read)), complete, recovery_limited })
         }

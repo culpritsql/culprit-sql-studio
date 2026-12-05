@@ -9,6 +9,23 @@ pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::EngineId = crat
 
 use culprit_postgres_knowledge::{family::settings, settings::applies_to_role};
 
+impl culprit_postgres_knowledge::settings::cohort::PostgresSettingRow for SettingObservation {
+    fn postgres_setting_fields(&self) -> culprit_postgres_knowledge::settings::cohort::SettingsFields<'_> {
+        use culprit_postgres_knowledge::settings::cohort::SettingsFields;
+        SettingsFields {
+            valid: self.is_valid(),
+            configuration: self.nature == SettingNature::Configuration,
+            source: &self.source,
+            namespace: &self.namespace,
+            name: &self.name,
+            scope: self.scope,
+            current: self.value_in_use.as_deref().or(self.value.as_deref()),
+            unit: self.unit.as_deref(),
+            default: self.default_value.as_deref(),
+        }
+    }
+}
+
 impl SettingObservation {
     /// Native recovery role is separate from session write permission. Maintenance settings remain
     /// raw facts on a standby, but do not establish an active primary-maintenance problem there.
@@ -22,8 +39,8 @@ impl SettingObservation {
     /// Project the observed native value. Missing values and unsupported scopes remain unavailable.
     /// This conversion does not establish a source owner, a complete catalog or action authority.
     pub fn to_postgres_setting(&self) -> Option<Setting> {
-        self.project_family_setting()
-            .filter(|_| matches!(self.scope, MeasurementScope::Server | MeasurementScope::Session))
+        use culprit_postgres_knowledge::settings::cohort::{PostgresSettingRow as _, project};
+        project(self.postgres_setting_fields())
     }
 
     /// Project a node-qualified YugabyteDB observation from its original setting.

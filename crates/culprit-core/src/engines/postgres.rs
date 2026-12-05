@@ -225,16 +225,7 @@ impl NativeEngineSpec for Postgres {
         if format != crate::telemetry::NativeSettingsFormat::PostgresSettings {
             return None;
         }
-        const MIN_POSTGRES_SETTINGS_VERSION_NUM: u32 = 90_600;
-        let version = raw_version.parse::<u32>().ok().filter(|n| n.to_string() == raw_version)?;
-        if version < MIN_POSTGRES_SETTINGS_VERSION_NUM {
-            return None;
-        }
-        Some(if version >= 100_000 {
-            format!("{}.{}", version / 10_000, version % 10_000)
-        } else {
-            format!("{}.{}.{}", version / 10_000, version / 100 % 100, version % 100)
-        })
+        culprit_postgres_knowledge::settings::normalize_version(raw_version)
     }
 
     fn connection_outcome_profile(

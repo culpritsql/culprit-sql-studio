@@ -54,10 +54,7 @@ pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: boo
     crate::facts::postgres::set_settings_read(
         snapshot,
         Some(Box::new(PostgresSettingsRead {
-            settings_context: NativeSettingsContext {
-                format: NativeSettingsFormat::PostgresSettings,
-                version: "180006".into(),
-            },
+            settings_context: PostgresSettingsContext::new("180006".into()),
             observations,
             population_complete: true,
             acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(context) },

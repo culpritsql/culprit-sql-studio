@@ -9,7 +9,7 @@ pub use context::*;
 pub use mssql::*;
 pub use postgres::{
     PostgresConfigurationAdvice, PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap,
-    PostgresSettingsAdviceLimit, PostgresSettingsRead,
+    PostgresSettingsAdviceLimit, PostgresSettingsContext, PostgresSettingsRead,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
