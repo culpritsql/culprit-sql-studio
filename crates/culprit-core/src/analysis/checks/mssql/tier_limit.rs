@@ -5,14 +5,19 @@ use std::sync::LazyLock;
 use super::kit;
 use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
 
-use crate::analysis::checks::identities::LOG_WRITE_LIMIT;
 use crate::analysis::checks::pressure::*;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{ResourceSample, telemetry::DataIoAccounting};
 
+const LOG_WRITE_LIMIT: &str = "log-write";
+
+pub(crate) fn log_write_tier_limit_finding_id() -> crate::FindingId {
+    crate::FindingId::new(&DECLARATION.id, LOG_WRITE_LIMIT).expect("declared tier-limit finding")
+}
+
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = kit::declaration(
-        crate::analysis::checks::identities::TIER_LIMIT,
+        "tier-limit",
         Category::Configuration,
         &[],
         &[Requirement::Observed(|scan| scan.base().fields().resources.len() >= 8)],

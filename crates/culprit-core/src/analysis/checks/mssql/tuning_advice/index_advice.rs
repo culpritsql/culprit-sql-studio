@@ -2,7 +2,7 @@
 //! missing-index requests, existing indexes, and measured statement runs.
 
 use super::*;
-use crate::analysis::checks::identities::{create_index_subject_key, drop_index_subject_key};
+use super::{create_index_subject_key, drop_index_subject_key};
 
 /// Azure SQL's waiting recommendation to create an index on these key columns of a table. The missing-index finding for
 /// the same index says so rather than a second finding.

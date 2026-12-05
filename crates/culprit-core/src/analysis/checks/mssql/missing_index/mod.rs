@@ -14,7 +14,7 @@ use super::kit;
 
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = kit::declaration(
-        crate::analysis::checks::identities::MISSING_INDEX,
+        "missing-index",
         Category::Indexes,
         &[Capability::MissingIndexes],
         &[
@@ -26,6 +26,10 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     decl.explains_elapsed_time = Some(culprit_model::finding::ElapsedTimeExplanation::Direct);
     decl
 });
+
+pub(crate) fn missing_index_finding_id(table: &str, keys: &[String]) -> Option<crate::FindingId> {
+    crate::FindingId::new(&DECLARATION.id, &index_columns_subject_key(table, keys)).ok()
+}
 
 mod candidates;
 mod parameterized;

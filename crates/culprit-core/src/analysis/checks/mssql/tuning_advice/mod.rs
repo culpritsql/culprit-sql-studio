@@ -10,9 +10,25 @@ use std::sync::LazyLock;
 
 use super::kit;
 
+fn create_index_subject_key(table: &str, columns: &[String]) -> String {
+    format!("create-index:{}", crate::analysis::indexes::diagnosis::index_columns_subject_key(table, columns))
+}
+
+fn drop_index_subject_key(table: &str, index: &str) -> String {
+    format!("drop-index:{table}.{index}")
+}
+
+pub(crate) fn tuning_create_index_finding_id(table: &str, columns: &[String]) -> Option<crate::FindingId> {
+    crate::FindingId::new(&DECLARATION.id, &create_index_subject_key(table, columns)).ok()
+}
+
+pub(crate) fn tuning_drop_index_finding_id(table: &str, index: &str) -> Option<crate::FindingId> {
+    crate::FindingId::new(&DECLARATION.id, &drop_index_subject_key(table, index)).ok()
+}
+
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = kit::declaration(
-        crate::analysis::checks::identities::TUNING_ADVICE,
+        "tuning-advice",
         Category::Queries,
         &[Capability::QueryStore],
         &[Requirement::Source(crate::source_id::TUNING)],

@@ -1031,6 +1031,7 @@ CHECK_OPERATION = re.compile(
     r"|(?P<rule>rule)\s*==|(?P<strip>strip_prefix)\s*\()"
     r"|\b(?P<format>format(?:_args)?)\s*!\s*\("
     r"|\bFindingId\s*::\s*(?P<parse>parse)\s*\("
+    r"|\bCheckId\s*::\s*(?P<check_id>parse)\s*\("
 )
 CHECK_INVOCATION = re.compile(r"\bcheck\s*!\s*")
 CHECK_REGISTRATION = re.compile(r"\s*\w+\s*:\s*(\w+)\s*,")
