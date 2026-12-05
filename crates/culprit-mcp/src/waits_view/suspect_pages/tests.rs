@@ -1,18 +1,5 @@
 use super::*;
-use culprit_core::evidence::test_support::{SuspectPageHistoryCase, suspect_page_history_evidence};
-use culprit_core::telemetry::TelemetryRecord;
-
-fn original(case: SuspectPageHistoryCase) -> GenericSection {
-    let (source, rows) = suspect_page_history_evidence(case);
-    let observations = rows
-        .iter()
-        .map(|row| match row {
-            TelemetryRecord::Operational(row) => row,
-            _ => unreachable!(),
-        })
-        .collect::<Vec<_>>();
-    culprit_core::reports::suspect_pages::from_retained(&source, &observations, true).unwrap()
-}
+use culprit_core::evidence::test_support::{SuspectPageHistoryCase, suspect_page_history_section as original};
 
 #[test]
 fn compact_history_retains_repaired_only_and_unknown_states_without_source_proof() {

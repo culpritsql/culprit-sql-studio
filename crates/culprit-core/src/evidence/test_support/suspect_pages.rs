@@ -183,6 +183,14 @@ impl SuspectPageHistoryCase {
         original
     }
 }
+pub fn suspect_page_history_section(case: SuspectPageHistoryCase) -> crate::GenericSection {
+    let (source, records) = suspect_page_history_evidence(case);
+    let observations =
+        records.iter().map(|record| record.operational().expect("suspect-page original")).collect::<Vec<_>>();
+    let read = crate::telemetry::retained_suspect_pages(&source, &observations, true).unwrap();
+    crate::reports::suspect_pages::from_retained(&read).unwrap()
+}
+
 pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, _) = database_performance_counter_evidence(DatabasePerformanceCounterCase::Denied);
     let SourceObservation::Snapshot {

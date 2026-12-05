@@ -9,7 +9,10 @@ mod collector_connections;
 pub use collector_connections::{CollectorConnectionCase, collector_connection_evidence};
 
 mod suspect_pages;
-pub use suspect_pages::{SuspectPageHistoryCase, assert_suspect_page_history_capture, suspect_page_history_evidence};
+pub use suspect_pages::{
+    SuspectPageHistoryCase, assert_suspect_page_history_capture, suspect_page_history_evidence,
+    suspect_page_history_section,
+};
 mod backup_history;
 pub use backup_history::{BackupHistoryCase, assert_backup_history_capture, backup_history_evidence};
 mod cdc;

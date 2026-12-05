@@ -156,18 +156,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
     assert!(value.get("operations").is_none(), "compact scan output does not include private original receipts");
 }
 
-fn suspect_history(case: culprit_core::evidence::test_support::SuspectPageHistoryCase) -> culprit_core::GenericSection {
-    use culprit_core::telemetry::*;
-    let (source, records) = culprit_core::evidence::test_support::suspect_page_history_evidence(case);
-    let rows = records
-        .iter()
-        .map(|record| {
-            let TelemetryRecord::Operational(row) = record else { panic!() };
-            row
-        })
-        .collect::<Vec<_>>();
-    culprit_core::reports::suspect_pages::from_retained(&source, &rows, true).unwrap()
-}
+use culprit_core::evidence::test_support::suspect_page_history_section as suspect_history;
 
 #[test]
 fn compact_scan_history_stays_visible_without_an_event_finding_or_private_original_proof() {

@@ -1224,6 +1224,7 @@ impl Connections<'_> {
         self.open_provider(&spec)
     }
 
+    #[cfg(test)]
     async fn saved_spec(
         &self,
         name: &str,
