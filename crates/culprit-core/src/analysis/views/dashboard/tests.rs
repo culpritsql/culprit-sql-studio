@@ -13,7 +13,8 @@ fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
     let owner_id = crate::engine_ids::CLICKHOUSE;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner_id)).unwrap();
     let owner = roster.require(&owner_id).unwrap();
-    let mut snapshot = crate::analysis::waits::snapshot_with(owner_id);
+    let mut snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
     snapshot.workload = None;
     snapshot.server.missing =
         vec![crate::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];

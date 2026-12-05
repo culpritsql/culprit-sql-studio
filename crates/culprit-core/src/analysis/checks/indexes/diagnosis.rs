@@ -378,16 +378,13 @@ mod tests {
             serde_json::from_str(include_str!("../../../../../../fixtures/yugabyte-demo.json")).unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&snapshot.server.engine).unwrap();
-        let findings = crate::Check::run_in(
-            &indexes::FilteredScanCheck,
-            &snapshot,
-            EngineAccess::admitted(engine),
-            CheckEngines::Admitted(&roster).plans(),
-        );
-        let advice = findings
+        let report = crate::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+        let advice = report
+            .findings
             .iter()
-            .find(|f| f.fix.as_ref().is_none_or(|fix| fix.sql.is_none()))
-            .expect("the fixture shows a filtered scan without a script");
+            .find(|f| f.check.as_str() == "filtered-scan")
+            .expect("the prepared Yugabyte scan supports index advice");
+        assert!(advice.fix.as_ref().is_some_and(|fix| fix.sql.is_none()));
         assert_eq!(advice.facts.index_advice, Some(crate::IndexAdviceRole::Add));
         assert_eq!(advice.facts.fix_kind, None);
     }
