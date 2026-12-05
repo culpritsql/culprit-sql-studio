@@ -96,7 +96,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
         }
         let summary_supported = columns.contains("QUANTILE_95") || columns.contains("QUANTILE_99");
         let features = culprit_mysql_knowledge::reads::ServerFeatures {
-            flavor: before.flavor.declaration(),
+            flavor: before.flavor,
             version: &before.version,
             performance_schema: before.performance_schema,
             slow_log_table: false,

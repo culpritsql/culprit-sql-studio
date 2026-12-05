@@ -19,7 +19,7 @@ impl Context {
 pub(crate) fn supported(flavor: Flavor, version: &str) -> bool {
     use culprit_mysql_knowledge::reads::{Availability, AvailabilityRule, ServerFeatures};
     AvailabilityRule::Galera.available(ServerFeatures {
-        flavor: flavor.declaration(),
+        flavor,
         version,
         performance_schema: false,
         slow_log_table: false,

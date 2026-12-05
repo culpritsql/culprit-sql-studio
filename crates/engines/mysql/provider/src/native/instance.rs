@@ -128,7 +128,7 @@ fn valid_uuid(uuid: &str) -> bool {
 }
 
 pub(crate) fn member_expression(flavor: Flavor, version: &str) -> &'static str {
-    culprit_mysql_knowledge::reads::member_expression(flavor.declaration(), version)
+    culprit_mysql_knowledge::reads::member_expression(flavor, version)
 }
 
 /// The existing native identifier availability policy, shared by discovery and local ownership.

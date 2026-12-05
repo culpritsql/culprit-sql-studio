@@ -71,7 +71,7 @@ impl Kind {
         }
     }
     pub(crate) fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
-        self.declaration().query(flavor.declaration(), version, limit)
+        self.declaration().query(flavor, version, limit)
     }
     pub(crate) fn decode_declared(self, row: &Rec) -> Result<CatalogRow> {
         use CatalogRow::*;
@@ -306,8 +306,8 @@ pub(crate) use culprit_mysql_knowledge::catalog::{
     AUTO_INCREMENT_QUERY, columns_query, foreign_keys_query, tables_query,
 };
 pub(crate) fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String {
-    culprit_mysql_knowledge::catalog::indexes_query(flavor.declaration(), version, expressions)
+    culprit_mysql_knowledge::catalog::indexes_query(flavor, version, expressions)
 }
 pub(crate) fn histogram_query(flavor: Flavor) -> String {
-    culprit_mysql_knowledge::catalog::histogram_query(flavor.declaration())
+    culprit_mysql_knowledge::catalog::histogram_query(flavor)
 }

@@ -1,6 +1,8 @@
 //! The owner describes what can be read. The driver binds values and establishes the member,
 //! source layout, coverage, clocks, transaction and settlement before publication.
 
+use std::time::Duration;
+
 use culprit_model::{
     DatabaseIdentity, EngineOwners, Error, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind, SourceId,
     UtcInstant, t, version_at_least,
@@ -27,6 +29,33 @@ pub enum Flavor {
 }
 
 impl Flavor {
+    /// From `VERSION()`: MariaDB says so (`11.8.9-MariaDB-ubu2404`, `10.11.6-MariaDB-log`).
+    pub fn of_version(version: &str) -> Flavor {
+        if version.to_ascii_lowercase().contains("mariadb") { Flavor::Mariadb } else { Flavor::Mysql }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Flavor::Mysql => "MySQL",
+            Flavor::Mariadb => "MariaDB",
+        }
+    }
+
+    pub fn timeout_for(self, timeout: Duration) -> String {
+        match self {
+            Flavor::Mysql => format!("SET SESSION max_execution_time = {}", timeout.as_millis().max(1)),
+            Flavor::Mariadb => format!("SET SESSION max_statement_time = {}", timeout.as_secs_f64().max(0.001)),
+        }
+    }
+
+    /// Lifts the timeout for a statement the person chose to run as a change: MySQL never limited it.
+    pub fn no_timeout(self) -> Option<&'static str> {
+        match self {
+            Flavor::Mysql => None,
+            Flavor::Mariadb => Some("SET SESSION max_statement_time = 0"),
+        }
+    }
+
     pub fn version_at_least(self, version: &str, minimum: [u32; 3]) -> bool {
         version_at_least(
             if self == Self::Mariadb { version.strip_prefix("5.5.5-").unwrap_or(version) } else { version },

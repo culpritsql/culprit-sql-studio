@@ -96,7 +96,7 @@ pub(crate) async fn context(reader: &mut impl QueryRead) -> Result<(Context, Str
 }
 pub(crate) fn supported(flavor: Flavor, version: &str, performance_schema: bool) -> bool {
     AvailabilityRule::GroupReplication.available(ServerFeatures {
-        flavor: flavor.declaration(),
+        flavor,
         version,
         performance_schema,
         slow_log_table: false,

@@ -49,7 +49,7 @@ impl Kind {
     pub(crate) fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
         match self {
             Self::Status => owner::global_status_query(),
-            Self::InnoDb => owner::innodb_query(flavor.declaration(), version, limit),
+            Self::InnoDb => owner::innodb_query(flavor, version, limit),
             Self::Waits => format!("{WAITS_QUERY} LIMIT {limit}"),
             Self::Files => format!("{FILES_QUERY} LIMIT {limit}"),
             // Preserve a text-protocol read for server-wide cleanup and the existing schema bind for table I/O.

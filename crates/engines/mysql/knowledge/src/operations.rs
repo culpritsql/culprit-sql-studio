@@ -15,42 +15,66 @@ pub const WAITS: &str = "performance_schema.events_waits_summary_global_by_event
 pub const FILES: &str = "performance_schema.file_summary_by_instance";
 pub const TRANSACTIONS: &str = "information_schema.innodb_trx";
 pub const INNODB_HISTORY_LENGTH: &str = "trx_rseg_history_len";
-const SETTINGS: [(&str, Option<&str>, Option<&str>); 23] = [
-    ("performance_schema_digests_size", Some("10000"), Some("-1")),
-    ("performance_schema_max_digest_length", Some("1024"), Some("1024")),
-    ("performance_schema_max_sql_text_length", Some("1024"), Some("1024")),
-    ("max_digest_length", Some("1024"), Some("1024")),
-    ("innodb_buffer_pool_size", Some("134217728"), Some("134217728")),
-    ("innodb_page_size", Some("16384"), Some("16384")),
-    ("tmp_table_size", Some("16777216"), Some("16777216")),
-    ("max_heap_table_size", Some("16777216"), Some("16777216")),
-    // Which engine keeps internal temporary tables in memory, and TempTable's memory for all of them together (1 GB
-    // on 8.0; 8.4 takes 3% of the host's memory, between 1 and 4 GB).
-    ("internal_tmp_mem_storage_engine", Some("TempTable"), None),
-    ("temptable_max_ram", Some(""), None),
-    ("sort_buffer_size", Some("262144"), Some("2097152")),
-    ("join_buffer_size", Some("262144"), Some("262144")),
-    ("long_query_time", Some("10.000000"), Some("10.000000")),
-    ("slow_query_log", Some("OFF"), Some("OFF")),
-    ("log_output", Some("FILE"), Some("FILE")),
-    ("performance_schema", Some("ON"), Some("OFF")),
-    ("max_connections", Some("151"), Some("151")),
-    ("innodb_flush_log_at_trx_commit", Some("1"), Some("1")),
-    ("transaction_isolation", Some("REPEATABLE-READ"), Some("REPEATABLE-READ")),
-    ("tx_isolation", None, Some("REPEATABLE-READ")),
-    ("max_execution_time", Some("0"), None),
-    ("max_statement_time", None, Some("0.000000")),
-    ("userstat", None, Some("OFF")),
+#[derive(Clone, Copy)]
+enum ProductDefault {
+    Absent,
+    Variable,
+    Fixed(&'static str),
+}
+
+use ProductDefault::{Absent, Fixed, Variable};
+
+/// Units and reference defaults of one setting on the selected server product.
+#[derive(Clone, Copy)]
+pub struct GlobalVariable {
+    pub name: &'static str,
+    pub unit: Option<&'static str>,
+    pub compiled_default: Option<&'static str>,
+}
+
+const SETTINGS: &[(&str, Option<&str>, ProductDefault, ProductDefault)] = &[
+    ("performance_schema_digests_size", None, Fixed("10000"), Fixed("-1")),
+    ("performance_schema_max_digest_length", Some("B"), Fixed("1024"), Fixed("1024")),
+    ("performance_schema_max_sql_text_length", Some("B"), Fixed("1024"), Fixed("1024")),
+    ("max_digest_length", Some("B"), Fixed("1024"), Fixed("1024")),
+    ("innodb_buffer_pool_size", Some("B"), Fixed("134217728"), Fixed("134217728")),
+    ("innodb_page_size", Some("B"), Fixed("16384"), Fixed("16384")),
+    ("tmp_table_size", Some("B"), Fixed("16777216"), Fixed("16777216")),
+    ("max_heap_table_size", Some("B"), Fixed("16777216"), Fixed("16777216")),
+    ("internal_tmp_mem_storage_engine", None, Fixed("TempTable"), Absent),
+    ("temptable_max_ram", Some("B"), Variable, Absent),
+    ("sort_buffer_size", Some("B"), Fixed("262144"), Fixed("2097152")),
+    ("join_buffer_size", Some("B"), Fixed("262144"), Fixed("262144")),
+    ("long_query_time", Some("s"), Fixed("10.000000"), Fixed("10.000000")),
+    ("slow_query_log", None, Fixed("OFF"), Fixed("OFF")),
+    ("log_output", None, Fixed("FILE"), Fixed("FILE")),
+    ("performance_schema", None, Fixed("ON"), Fixed("OFF")),
+    ("max_connections", None, Fixed("151"), Fixed("151")),
+    ("innodb_flush_log_at_trx_commit", None, Fixed("1"), Fixed("1")),
+    ("transaction_isolation", None, Fixed("REPEATABLE-READ"), Fixed("REPEATABLE-READ")),
+    ("tx_isolation", None, Absent, Fixed("REPEATABLE-READ")),
+    ("max_execution_time", Some("ms"), Fixed("0"), Absent),
+    ("max_statement_time", Some("s"), Absent, Fixed("0.000000")),
+    ("userstat", None, Absent, Fixed("OFF")),
 ];
 
+pub fn global_variables(flavor: Flavor) -> impl Iterator<Item = GlobalVariable> {
+    SETTINGS.iter().filter_map(move |&(name, unit, mysql, mariadb)| {
+        let reference = match flavor {
+            Flavor::Mysql => mysql,
+            Flavor::Mariadb => mariadb,
+        };
+        let compiled_default = match reference {
+            Absent => return None,
+            Variable => None,
+            Fixed(value) => Some(value),
+        };
+        Some(GlobalVariable { name, unit, compiled_default })
+    })
+}
+
 pub fn setting_names(flavor: Flavor) -> impl Iterator<Item = &'static str> {
-    SETTINGS
-        .iter()
-        .filter(move |(_, mysql, maria)| match flavor {
-            Flavor::Mysql => mysql.is_some(),
-            Flavor::Mariadb => maria.is_some(),
-        })
-        .map(|(name, _, _)| *name)
+    global_variables(flavor).map(|field| field.name)
 }
 
 fn show_global(kind: &str, names: impl Iterator<Item = &'static str>) -> String {
@@ -314,16 +338,8 @@ impl SettingRow {
         setting_names(flavor).any(|name| name.eq_ignore_ascii_case(&self.name))
     }
 
-    /// The compiled reference value is not a native default verdict. Empty means the compiled value is unknown.
     pub fn compiled_default(&self, flavor: Flavor) -> Option<&'static str> {
-        SETTINGS
-            .iter()
-            .find(|(name, _, _)| name.eq_ignore_ascii_case(&self.name))
-            .and_then(|(_, mysql, maria)| match flavor {
-                Flavor::Mysql => *mysql,
-                Flavor::Mariadb => *maria,
-            })
-            .filter(|value| !value.is_empty())
+        global_variables(flavor).find(|field| field.name.eq_ignore_ascii_case(&self.name))?.compiled_default
     }
 }
 

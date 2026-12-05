@@ -37,7 +37,7 @@ impl Context {
             return Err(unsupported());
         }
         let grantee = metadata::grantee(&connection.login)?;
-        let query = jobs::configuration_query(connection.flavor.declaration());
+        let query = jobs::configuration_query(connection.flavor);
         let row = one(
             reader,
             &query,
@@ -87,7 +87,7 @@ impl Context {
 }
 fn supported(flavor: Flavor, version: &str) -> bool {
     AvailabilityRule::Jobs.available(ServerFeatures {
-        flavor: flavor.declaration(),
+        flavor,
         version,
         performance_schema: false,
         slow_log_table: false,
@@ -126,7 +126,7 @@ pub(crate) async fn capture<R: QueryRead>(
     let coverage = match layout(reader).await {
         Ok(true) => match reader
             .read(
-                &jobs::events_query(before.connection.flavor.declaration()),
+                &jobs::events_query(before.connection.flavor),
                 vec![Value::from(before.connection.database_name.clone()), Value::from((limit + 1) as u64)],
                 limit + 1,
             )

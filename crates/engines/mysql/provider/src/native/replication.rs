@@ -9,7 +9,7 @@ use culprit_mysql_knowledge::replication::{
 };
 pub(crate) const SOURCE: &str = "replication-channels";
 pub(crate) fn query(flavor: Flavor, version: &str) -> &'static str {
-    culprit_mysql_knowledge::operations::replication_query(flavor.declaration(), version)
+    culprit_mysql_knowledge::operations::replication_query(flavor, version)
 }
 pub(crate) async fn read(
     reader: &mut impl QueryRead,
@@ -34,8 +34,7 @@ pub(crate) fn decode(row: &Rec, flavor: Flavor) -> Result<TelemetryRecord> {
 }
 
 fn observation(row: &Rec, flavor: Flavor) -> Result<ReplicationObservation> {
-    let ReplicationRow { mut properties, counters, source_purged_gtids } =
-        ReplicationRow::decode(row, flavor.declaration())?;
+    let ReplicationRow { mut properties, counters, source_purged_gtids } = ReplicationRow::decode(row, flavor)?;
     if source_purged_gtids {
         properties.insert(MysqlPurgedGtids::PROPERTY.into(), MysqlPurgedGtids::SOURCE_ERROR.into());
     }

@@ -332,7 +332,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
                         snapshot,
                         Box::new(execution),
                         acquired.then(|| NativeSettingsContext {
-                            format: meta.connection.flavor.settings_format(),
+                            format: culprit_core::telemetry::NativeSettingsFormat::from(meta.connection.flavor),
                             version: meta.connection.version.clone(),
                         }),
                     ),
@@ -455,7 +455,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
             && layout_after.as_ref().is_none_or(|layout| layout.overflow_calls == 0);
         Ok(SnapshotRecheck {
             settings_context: acquired.then(|| NativeSettingsContext {
-                format: after.connection.flavor.settings_format(),
+                format: culprit_core::telemetry::NativeSettingsFormat::from(after.connection.flavor),
                 version: after.connection.version.clone(),
             }),
             execution,

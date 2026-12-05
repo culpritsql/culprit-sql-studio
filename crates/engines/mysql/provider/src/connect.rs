@@ -13,6 +13,7 @@ use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
 
 /// Marks Culprit's own statements so workload collection leaves them out of the application's history.
 pub const TAG: &str = "/* culprit */";
+const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const NATIVE_PACKET_BYTES: usize = 16 * 1024 * 1024;
 const NATIVE_CLIENT_IDLE_SECONDS: usize = 60;
@@ -44,64 +45,7 @@ pub(crate) const SESSION_SETUP: [(&str, bool); 4] = [
     ("SET SESSION innodb_lock_wait_timeout = 2", false),
 ];
 
-/// MySQL and MariaDB share the protocol, information_schema and InnoDB, and differ in performance_schema, EXPLAIN,
-/// timeouts and lock views. Every collector that cares asks the connector which one it is talking to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Flavor {
-    Mysql,
-    Mariadb,
-}
-
-impl Flavor {
-    pub(crate) const fn declaration(self) -> culprit_mysql_knowledge::reads::Flavor {
-        match self {
-            Self::Mysql => culprit_mysql_knowledge::reads::Flavor::Mysql,
-            Self::Mariadb => culprit_mysql_knowledge::reads::Flavor::Mariadb,
-        }
-    }
-
-    pub(crate) fn settings_format(self) -> culprit_core::telemetry::NativeSettingsFormat {
-        match self {
-            Self::Mysql => culprit_core::telemetry::NativeSettingsFormat::MysqlGlobalVariables,
-            Self::Mariadb => culprit_core::telemetry::NativeSettingsFormat::MariaDbGlobalVariables,
-        }
-    }
-    /// From `VERSION()`: MariaDB says so (`11.8.9-MariaDB-ubu2404`, `10.11.6-MariaDB-log`).
-    pub fn of_version(version: &str) -> Flavor {
-        if version.to_ascii_lowercase().contains("mariadb") { Flavor::Mariadb } else { Flavor::Mysql }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Flavor::Mysql => "MySQL",
-            Flavor::Mariadb => "MariaDB",
-        }
-    }
-
-    /// The statement timeout: `max_execution_time` (milliseconds, SELECT only) on MySQL, `max_statement_time`
-    /// (seconds, every statement) on MariaDB.
-    fn timeout(self) -> &'static str {
-        match self {
-            Flavor::Mysql => "SET SESSION max_execution_time = 10000",
-            Flavor::Mariadb => "SET SESSION max_statement_time = 10",
-        }
-    }
-
-    pub fn timeout_for(self, timeout: Duration) -> String {
-        match self {
-            Flavor::Mysql => format!("SET SESSION max_execution_time = {}", timeout.as_millis().max(1)),
-            Flavor::Mariadb => format!("SET SESSION max_statement_time = {}", timeout.as_secs_f64().max(0.001)),
-        }
-    }
-
-    /// Lifts the timeout for a statement the person chose to run as a change: MySQL never limited it.
-    pub fn no_timeout(self) -> Option<&'static str> {
-        match self {
-            Flavor::Mysql => None,
-            Flavor::Mariadb => Some("SET SESSION max_statement_time = 0"),
-        }
-    }
-}
+pub use culprit_mysql_knowledge::reads::Flavor;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tls {
@@ -326,7 +270,8 @@ impl Connector {
                 self.record_version(version.unwrap_or_default())
             }
         };
-        for (statement, required) in SESSION_SETUP.into_iter().chain([(flavor.timeout(), false)]) {
+        let timeout = flavor.timeout_for(DEFAULT_STATEMENT_TIMEOUT);
+        for (statement, required) in SESSION_SETUP.into_iter().chain([(timeout.as_str(), false)]) {
             let result = conn.query_drop(format!("{statement} {TAG}")).await;
             if required {
                 result.map_err(map_error)?;

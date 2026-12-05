@@ -286,7 +286,7 @@ async fn innodb_keys(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> R
     // The transport refuses the entire response on overflow. A matching SQL cap also bounds server output.
     let sql = format!(
         "{} LIMIT {}",
-        innodb_statistics_keys(probe.flavor.declaration(), &probe.version),
+        innodb_statistics_keys(probe.flavor, &probe.version),
         culprit_core::limits::MAX_RESULT_ROWS + 1,
     );
     let rows = query_with(conn, &sql, vec![Value::from(probe.database.as_str())]).await?;
@@ -433,7 +433,9 @@ pub(crate) async fn settings(conn: &mut impl crate::read::QueryRead, flavor: Fla
     let mut settings = Vec::new();
     for row in &rows {
         let native = crate::native::settings::decode(row, flavor)?;
-        if let Some(setting) = flavor.settings_format().project_global_variable(&native) {
+        if let Some(setting) =
+            culprit_core::telemetry::NativeSettingsFormat::from(flavor).project_global_variable(&native)
+        {
             settings.push(setting);
         }
     }
