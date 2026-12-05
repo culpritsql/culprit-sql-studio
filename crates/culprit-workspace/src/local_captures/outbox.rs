@@ -70,6 +70,11 @@ impl LocalCaptureIdReader for OutboxLocalCaptureReader {
     }
 }
 
+struct AdmittedCaptureRoute {
+    roster: Arc<culprit_core::Roster>,
+    owner: culprit_core::ResolvedEngine,
+}
+
 /// Last async ownership releases the directory lock before its share of the reader permit.
 /// A started worker retains a second share until exclusive Files access has ended.
 struct DirectoryOwnership {
@@ -115,7 +120,7 @@ impl OutboxCaptureReader {
         label: &str,
         analysis: LocalCaptureAnalysisKind,
         operation: culprit_core::limits::OperationHandle,
-        blocking_owner: Option<culprit_core::ResolvedEngine>,
+        admitted_route: Option<AdmittedCaptureRoute>,
     ) -> Result<LocalCapturedAnalysis> {
         check(&operation)?;
         let permit = tokio::time::timeout(operation.remaining(), self.readers.clone().acquire_owned())
@@ -139,7 +144,7 @@ impl OutboxCaptureReader {
         }
         match &self.source {
             LocalOutbox::Delivery(delivery) => {
-                self.project(delivery, lookup, label, analysis, operation, permit.clone(), blocking_owner).await
+                self.project(delivery, lookup, label, analysis, operation, permit.clone(), admitted_route).await
             }
             LocalOutbox::Directory(directory) => {
                 let directory = directory.clone();
@@ -160,7 +165,7 @@ impl OutboxCaptureReader {
                 let ownership = DirectoryOwnership { outbox, permit };
                 let delivery = ownership.outbox.delivery();
                 let result = self
-                    .project(&delivery, lookup, label, analysis, operation, ownership.permit.clone(), blocking_owner)
+                    .project(&delivery, lookup, label, analysis, operation, ownership.permit.clone(), admitted_route)
                     .await;
                 drop(delivery);
                 drop(ownership);
@@ -178,7 +183,7 @@ impl OutboxCaptureReader {
         analysis: LocalCaptureAnalysisKind,
         operation: culprit_core::limits::OperationHandle,
         permit: Arc<OwnedSemaphorePermit>,
-        blocking_owner: Option<culprit_core::ResolvedEngine>,
+        admitted_route: Option<AdmittedCaptureRoute>,
     ) -> Result<LocalCapturedAnalysis> {
         #[cfg(test)]
         let boundary = self.projection_boundary.clone();
@@ -275,14 +280,17 @@ impl OutboxCaptureReader {
                     .await
             }
             LocalCaptureReadPlan::Snapshot(datasets) => {
-                let roster = self.roster.clone();
+                let (roster, admitted_owner) = match admitted_route {
+                    Some(route) => (route.roster, Some(route.owner)),
+                    None => (self.roster.clone(), None),
+                };
                 delivery
                     .with_completed_snapshots(lookup, datasets, self.budget, operation, permit, move |capture| {
-                        let owner = match blocking_owner {
+                        let owner = match admitted_owner {
                             Some(owner) => owner,
                             None => roster.require(&capture.source().target.engine())?,
                         };
-                        let result = explain_operational(capture, analysis, owner);
+                        let result = explain_operational(capture, analysis, owner, &roster);
                         #[cfg(test)]
                         if let Some(boundary) = boundary {
                             boundary()?;
@@ -307,6 +315,7 @@ impl OutboxCaptureReader {
             }
             LocalCaptureReadPlan::Blocking => {
                 let roster = self.roster.clone();
+                let blocking_owner = admitted_route.map(|route| route.owner);
                 let project = move |capture| {
                     let result = blocking::explain(capture, blocking_owner, &roster)
                         .map(|analysis| LocalCapturedAnalysis::Blocking(Box::new(analysis)));
@@ -354,7 +363,7 @@ impl OutboxCaptureReader {
         }
         .into();
         let result = async {
-            if let Some(authority) = authority {
+            let admitted_route = if let Some(authority) = authority {
                 lookup = lookup.with_authority(authority.check.clone());
                 let preflight = lookup.clone();
                 let focused = matches!(request.analysis.read_plan(), LocalCaptureReadPlan::Blocking);
@@ -367,9 +376,12 @@ impl OutboxCaptureReader {
                         delivery.preflight_scoped_capture(preflight, self.budget, operation, focused).await?
                     }
                 }
-            }
-            let blocking_owner = authority.map(|authority| authority.roster.require(&authority.engine)).transpose()?;
-            self.read(lookup, request.connection, request.analysis, request.operation, blocking_owner).await
+                let owner = authority.roster.require(&authority.engine)?;
+                Some(AdmittedCaptureRoute { roster: authority.roster.clone(), owner })
+            } else {
+                None
+            };
+            self.read(lookup, request.connection, request.analysis, request.operation, admitted_route).await
         }
         .await;
         result.map_err(|error| {
@@ -484,10 +496,11 @@ fn explain_operational(
     capture: CompletedSnapshot,
     kind: LocalCaptureAnalysisKind,
     owner: culprit_core::ResolvedEngine,
+    roster: &culprit_core::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
-        LocalCaptureAnalysisKind::Mssql(native) => mssql::snapshot(capture, native, owner),
-        _ => snapshot_report(kind, operational_original(capture)?, owner),
+        LocalCaptureAnalysisKind::Mssql(native) => mssql::snapshot(capture, native, owner, roster),
+        _ => snapshot_report(kind, operational_original(capture)?, owner, roster),
     }
 }
 fn operational_original(capture: CompletedSnapshot) -> Result<LocalOperationalCapture> {
@@ -507,8 +520,10 @@ fn snapshot_report(
     kind: LocalCaptureAnalysisKind,
     original: LocalOperationalCapture,
     owner: culprit_core::ResolvedEngine,
+    roster: &culprit_core::Roster,
 ) -> Result<LocalCapturedAnalysis> {
-    let report = super::explain_operational_report(kind, original.read(), owner)?;
+    let report =
+        culprit_core::retained_synthesis::operational_reports::explain_in(kind, original.read(), owner, roster)?;
     let job_section = match &report {
         culprit_core::LocalSnapshotReport::Jobs(jobs) => {
             Some(culprit_core::analysis::jobs::retained_section(owner, jobs)?)

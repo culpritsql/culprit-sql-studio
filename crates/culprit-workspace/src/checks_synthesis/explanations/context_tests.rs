@@ -481,12 +481,14 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
     let captured = retained(source, records, 910_001).await;
     let original = captured.verified_original().unwrap();
     let read = native_rows(&original).unwrap();
-    let LocalSnapshotReport::CurrentRequestWork(report) = crate::local_captures::explain_operational_report(
-        Kind::CurrentRequestWork,
-        &read,
-        culprit_portable_roster::builtin_roster().require(&original.source().target.engine()).unwrap(),
-    )
-    .unwrap() else {
+    let LocalSnapshotReport::CurrentRequestWork(report) =
+        culprit_core::retained_synthesis::operational_reports::explain(
+            Kind::CurrentRequestWork,
+            &read,
+            culprit_portable_roster::builtin_roster().require(&original.source().target.engine()).unwrap(),
+        )
+        .unwrap()
+    else {
         panic!()
     };
     let explanation = current_work(
