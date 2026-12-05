@@ -918,7 +918,7 @@ async fn watcher_59_datasets_map_to_registered_recipes_sources_and_canonical_pro
     }
 
     // Regression (Plan §2): Culprit must never query Azure SQL's discouraged internal `dl` XE session.
-    let events_src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../providers/culprit-mssql/src/deadlocks.rs"));
+    let events_src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../engines/mssql/provider/src/deadlocks.rs"));
     assert!(!events_src.contains("fn_xe_telemetry_blob_target_read_file"));
 }
 

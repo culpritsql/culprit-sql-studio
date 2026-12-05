@@ -108,6 +108,6 @@ SQLite is an in-process embedded library with no server session table, wait-even
 
 Verified against SQLite **3.53.2** using the reproducible fixture and framework query logs in [`dev/sqlite/README.md`](../../dev/sqlite/README.md)—covering WAL vs rollback-journal read budgets, inode replacement detection, `query_only` enforcement, EQP parsing and log correlation.
 
-- Declared SQLite sources: [`culprit-sqlite/src/sources.rs`](../../crates/providers/culprit-sqlite/src/sources.rs)
+- Declared SQLite sources: [`culprit-sqlite/src/sources.rs`](../../crates/engines/sqlite/provider/src/sources.rs)
 - Query-log parser (`Rails`, `Django`, `EF Core`, `Ecto`, `JSONL`): [`crates/culprit-querylog`](../../crates/culprit-querylog)
 - Native error codes: [SQLite result and extended error codes](https://www.sqlite.org/rescode.html)

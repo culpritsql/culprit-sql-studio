@@ -22,7 +22,7 @@ fn every_native_format_parses_without_database_provider_features() {
             "postgres-json",
             r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"items","Plan Rows":1,"Total Cost":1}}]"#,
         ),
-        ("yugabyte-json", include_str!("../../../providers/culprit-yugabyte/tests/data/loops.json")),
+        ("yugabyte-json", include_str!("../../../engines/yugabyte/provider/tests/data/loops.json")),
         ("postgres-text", "Seq Scan on items  (cost=0.00..1.00 rows=1 width=4)"),
         (
             "mysql-json",
@@ -41,7 +41,7 @@ fn every_native_format_parses_without_database_provider_features() {
 
 #[test]
 fn native_yugabyte_context_selects_its_parser_for_an_unmarked_qpm_plan() {
-    let text = include_str!("../../../providers/culprit-yugabyte/tests/data/qpm.json");
+    let text = include_str!("../../../engines/yugabyte/provider/tests/data/qpm.json");
     assert_eq!(detect(text), Some("postgres-json"));
     let scope = culprit_workspace::plan_io::scope(crate::fixture_admission::fixture_roster());
     assert_eq!(

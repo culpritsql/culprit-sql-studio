@@ -557,10 +557,19 @@ class DependencyBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             for name in ["culprit-first", "culprit-new"]:
-                manifest = root / "crates/providers" / name / "Cargo.toml"
+                manifest = root / "crates/engines" / name.removeprefix("culprit-") / "provider/Cargo.toml"
                 manifest.parent.mkdir(parents=True)
                 manifest.write_text(f'[package]\nname = "{name}-provider"\n')
             self.assertEqual(BOUNDARIES.source_packages(root), {"culprit-first-provider", "culprit-new-provider"})
+            misplaced = root / "crates/elsewhere/Cargo.toml"
+            misplaced.parent.mkdir()
+            misplaced.write_text('[package]\nname = "culprit-misplaced-provider"\n')
+            with self.assertRaisesRegex(RuntimeError, r"crates/engines/misplaced/provider/Cargo.toml"):
+                BOUNDARIES.source_packages(root)
+            misplaced.unlink()
+            manifest.write_text('[package]\nname = "unrelated"\n')
+            with self.assertRaisesRegex(RuntimeError, r"must declare package culprit-new-provider"):
+                BOUNDARIES.source_packages(root)
         rules = BOUNDARIES.default_rules()
         self.assertIn("culprit-clickhouse-provider", BOUNDARIES.SOURCES)
         for consumer in ("culprit-core", "culprit-checks", "culprit-collector", "culprit-evidence", "culprit-pgwire", *BOUNDARIES.STORES):
@@ -2762,7 +2771,7 @@ class SecretBoundaryTests(unittest.TestCase):
         root = BOUNDARIES.ROOT
         holders = BOUNDARIES.verify_secret_holders(root, BOUNDARIES.RustSources(root, strict=True))
         session = Type((root / "crates/culprit-pgwire-host/src/lib.rs", "read", "ReadSession"))
-        reader = Type((root / "crates/providers/culprit-postgres/src/lib.rs", "jobs", "Reader"), (session,))
+        reader = Type((root / "crates/engines/postgres/provider/src/lib.rs", "jobs", "Reader"), (session,))
         frozen = Type((root / "crates/culprit-core/src/lib.rs", "read_adapter", "frozen", "FrozenSource"), (reader,))
         self.assertIn(reader, holders)
         self.assertIn(frozen, holders)
@@ -3260,7 +3269,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             model = root / "crates/culprit-core/src/telemetry/state.rs"
             model.parent.mkdir(parents=True)
             model.write_text("pub enum SnapshotDataset { Example, Mssql(MssqlDataset) }")
-            paths = [root / "crates/providers" / engine / "src/read.rs" for engine in ("culprit-mssql", "culprit-mysql")]
+            paths = [root / "crates/engines" / engine / "provider/src/read.rs" for engine in ("mssql", "mysql")]
             for path in paths:
                 path.parent.mkdir(parents=True)
             paths[0].write_text("StateSnapshotDescription { dataset: SnapshotDataset::Example }")
@@ -3286,7 +3295,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_provider_readers_must_use_declared_source_descriptors(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            provider = root / "crates/providers/culprit-example/src"
+            provider = root / "crates/engines/example/provider/src"
             provider.mkdir(parents=True)
             (provider / "sources.rs").write_text("pub const LISTED: Source = Source { name, reads, delivers };")
             reader = provider / "reader.rs"
@@ -3362,7 +3371,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_semantic_boundaries(root)
             shared_check.unlink()
 
-            unsettled = root / "crates/providers/culprit-postgres/src/live.rs"
+            unsettled = root / "crates/engines/postgres/provider/src/live.rs"
             unsettled.parent.mkdir(parents=True)
             unsettled.write_text("async fn bad() { connect_unsettled_for_test().await; }\n")
             with self.assertRaisesRegex(RuntimeError, "connect_unsettled_for_test forbidden"):
@@ -3469,7 +3478,7 @@ class NativeFailureTextTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / "crates/providers/culprit-fixture/src/lib.rs"
+            path = root / "crates/engines/fixture/provider/src/lib.rs"
             path.parent.mkdir(parents=True)
             for example in examples:
                 with self.subTest(example=example):
@@ -3479,7 +3488,7 @@ class NativeFailureTextTests(unittest.TestCase):
     def test_attachment_is_limited_to_the_exact_adapter_and_site_count(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / "crates/providers/culprit-sqlite/src/read.rs"
+            path = root / "crates/engines/sqlite/provider/src/read.rs"
             path.parent.mkdir(parents=True)
             attachment = 'error.attach_native_detail(raw.to_string());'
             path.write_text(f"fn example() {{ {attachment} }}")

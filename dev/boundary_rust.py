@@ -351,12 +351,12 @@ class RustSources:
             for manifest in crates.rglob("Cargo.toml"):
                 self.load_crate(manifest.parent)
             if not self.strict:
-                for pattern in ("*/src", "*/*/src"):
+                for pattern in ("*/src", "*/*/src", "engines/*/provider/src"):
                     for src in crates.glob(pattern):
                         self.load_crate(src.parent)
         else:
             parts = directory.relative_to(crates).parts
-            groups = {"authentication", "providers", "telemetry", "recovery", "notify"}
+            groups = {"authentication", "telemetry", "recovery", "notify"}
             if parts[0] == "engines":
                 crate = crates.joinpath(*parts[:3])
             else:

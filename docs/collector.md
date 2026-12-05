@@ -1034,7 +1034,7 @@ work, not proof of zero impact or measured production CPU, I/O or memory cost.
 
 All built-in SQL Server recipes, including the Activity baseline, currently remain `Unqualified` for automatic admission.
 The pinned official Tiberius 0.13.0 does not satisfy the
-[strict active-cancellation acknowledgement prerequisite](../crates/providers/culprit-mssql/src/read/admission_prerequisites.rs).
+[strict active-cancellation acknowledgement prerequisite](../crates/engines/mssql/provider/src/read/admission_prerequisites.rs).
 That requires a released upstream driver fix and native revalidation; a new release alone would not qualify a
 profile. Explicit reads and native fixture passes do not enable automatic collection or establish production cost.
 

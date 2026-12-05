@@ -3,7 +3,7 @@ import argparse
 import tomllib
 from pathlib import Path
 
-PROVIDER = Path("crates/providers/culprit-clickhouse")
+PROVIDER = Path("crates/engines/clickhouse/provider")
 OUTPUT = PROVIDER / "src/safety/drivers.rs"
 PACKAGE = "culprit-clickhouse-provider"
 

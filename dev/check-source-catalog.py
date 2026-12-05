@@ -206,7 +206,7 @@ def imports(text, prefix):
 def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
     path = sources_file.relative_to(root)
     text = mask_tokens(sources_file.read_text(encoding="utf-8"))
-    engine = sources_file.parent.parent.name.removeprefix("culprit-")
+    engine = sources_file.parents[2].name
     owner = root / "crates/engines" / engine / "knowledge/src"
     try:
         if engine == "mysql":
@@ -316,7 +316,7 @@ def check_sources(root):
     body = item_body(model, r"\bimpl\s+Source\s*\{")
     descriptors = {name: value for name, value, _ in constant_values(body, "Self")}
     shared_ids = shared_source_values(root, coverage, core_ids, descriptors)
-    manifests = sorted((root / "crates/providers").glob("*/Cargo.toml"))
+    manifests = sorted(root.glob("crates/engines/*/provider/Cargo.toml"))
     if not manifests:
         raise ValueError("no source-provider manifests found")
     for manifest in manifests:

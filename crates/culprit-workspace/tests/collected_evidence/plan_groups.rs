@@ -289,7 +289,7 @@ async fn query_history_uses_its_authenticated_yugabyte_parser_for_unmarked_nativ
                 plan.id = id;
                 plan.query_definition_id = Some(plan.identity.query.definition_id(&source).unwrap());
                 plan.plan = culprit_core::telemetry::plan_in(
-                    include_str!("../../../providers/culprit-yugabyte/tests/data/qpm.json"),
+                    include_str!("../../../engines/yugabyte/provider/tests/data/qpm.json"),
                     yugabyte_payload_owner.plan_policy(),
                 );
             }

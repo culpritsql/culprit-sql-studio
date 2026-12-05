@@ -108,5 +108,5 @@ When a stopped MySQL receiver using GTID auto-positioning reports that its sourc
 Verified against **MySQL 5.7.44** and **MySQL 8.4** (saved fixture: MySQL **8.4.11**), covering `performance_schema` digests, latency histograms, MySQL 5.7 lock-view fallbacks, `INVISIBLE` index handling, metadata-lock blocking and InnoDB deadlocks.
 
 - Reproducible Docker fixture & workload: [`dev/mysql/README.md`](../../dev/mysql/README.md)
-- Declared MySQL sources: [`culprit-mysql/src/sources.rs`](../../crates/providers/culprit-mysql/src/sources.rs)
+- Declared MySQL sources: [`culprit-mysql/src/sources.rs`](../../crates/engines/mysql/provider/src/sources.rs)
 - Native references: [MySQL 8.4 error-log table](https://dev.mysql.com/doc/refman/8.4/en/performance-schema-error-log-table.html) · [metadata-lock waits](https://dev.mysql.com/doc/refman/8.4/en/sys-schema-table-lock-waits.html)

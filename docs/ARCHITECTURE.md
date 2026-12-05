@@ -22,7 +22,7 @@ receives its roster from its host. The same process can use two disjoint rosters
 | Boundary | Ownership |
 |---|---|
 | Model | Portable values, ownership traversal, SQL grammar mechanics, plan trees and tagged wire admission. |
-| Engine directory | `portable/` owns its profile, grammar, products, plan codecs and format-native facts. `knowledge/` owns declared reads, meanings, checks, sections and wording. The corresponding crate under [`crates/providers/`](../crates/providers) owns its driver, acquisition and settlement, using credentials supplied by the host. |
+| Engine directory | `portable/` owns its profile, grammar, products, plan codecs and format-native facts. `knowledge/` owns declared reads, meanings, checks, sections and wording. The adjacent `provider/` crate owns the driver, acquisition and settlement, using credentials supplied by the host. |
 | Roster | [`engines.toml`](../crates/culprit-portable-roster/engines.toml) declares portable owners. The generator produces Rust registrations, dependency entries and browser schema previews. Native composition installs the provider and knowledge for the engines it supports. |
 | Analysis | Protocol frames typed captures. Check Kit supplies evidence rules and typed decisions, verdicts and wording. Checks and synthesis consume scoped scans and owner contributions. |
 | Storage and front doors | Evidence defines durable shapes and read contracts. Collector writes and publishes. Warehouse reads and verifies the originals selected for replay. Hosts select adapters and language and present the resulting reports. |
@@ -83,7 +83,7 @@ the evidence required for an attachment.
 | [`culprit-pgwire-host`](../crates/culprit-pgwire-host) | Adapts the admitted provider session to the transport. The selected provider supplies the statement suffix, planning policy and decoder. The host checks ownership before it sends planner work. |
 | [`culprit-admission`](../crates/culprit-admission), [`culprit-auth`](../crates/authentication/culprit-auth) | Typed admission at saved and live boundaries, and authentication services provided by a host. |
 | [`culprit-core`](../crates/culprit-core) | Native union, owner registry, native scan and replay composition, and concrete report assembly. |
-| [`Database providers`](../crates/providers), [`culprit-querylog`](../crates/culprit-querylog) | Source sessions and read-only acquisition. Query Log reads existing application logs and groups statements over the logs' own period. |
+| [Database providers](../crates/engines), [`culprit-querylog`](../crates/culprit-querylog) | Source sessions and read-only acquisition. Query Log reads existing application logs and groups statements over the logs' own period. |
 | [`culprit-check-kit`](../crates/culprit-check-kit), [`culprit-checks`](../crates/culprit-checks), [`culprit-synthesis`](../crates/culprit-synthesis) | Check and section contracts, portable scan analysis, and reconstruction of checked report parts from retained evidence. |
 | [`culprit-evidence`](../crates/culprit-evidence), [`culprit-warehouse`](../crates/culprit-warehouse), [`culprit-collector`](../crates/culprit-collector) | Schemas and verification, read-side replay, and collection, outbox, scheduling and publication. See [Collector](collector.md). |
 | [Telemetry stores](../crates/telemetry), [recovery backends](../crates/recovery), [notification adapters](../crates/notify) | Analytical delivery and access, original-evidence storage, and notification delivery. |
@@ -99,8 +99,8 @@ native acquisition; an explicit certificate file remains its own input.
 PostgreSQL partitions snapshot acquisition into concurrent workload, schema, settings and optional
 shared-resource reads under one application scope. MySQL and MariaDB keep the metadata reads in sequence
 on the scan's native owner to limit source pressure. In both paths, each read settles before its data
-becomes evidence. [PostgreSQL collection](../crates/providers/culprit-postgres/src/collect.rs)
-[MySQL collection](../crates/providers/culprit-mysql/src/collect.rs)
+becomes evidence. [PostgreSQL collection](../crates/engines/postgres/provider/src/collect.rs)
+[MySQL collection](../crates/engines/mysql/provider/src/collect.rs)
 
 ### Workspace services
 
@@ -534,13 +534,13 @@ The package layout distinguishes independent extension roles:
 
 | Directory | Role | Examples |
 |---|---|---|
-| `crates/providers/` | Databases being analyzed | `culprit-postgres-provider`, `culprit-mssql-provider` |
+| `crates/engines/<engine>/provider/` | Databases being analyzed | `culprit-postgres-provider`, `culprit-mssql-provider` |
 | `crates/telemetry/` | Analytical destinations | `culprit-store-adx`, `culprit-store-clickhouse` |
 | `crates/recovery/` | Private object recovery transports | `culprit-blob-azure`, `culprit-blob-s3` |
 | `crates/culprit-cloud/` | Cloud discovery and metrics adapters | `culprit-cloud` |
 | `crates/authentication/` | Credential interfaces and native authentication | `culprit-auth`, `culprit-auth-azure`, `culprit-auth-aws` |
 
-A future ClickHouse database provider can be `crates/providers/culprit-clickhouse` independently of the telemetry
+A future ClickHouse database provider can be `crates/engines/clickhouse/provider` independently of the telemetry
 store. Workspace's `evidence` feature owns query-only warehouse assembly. The explicit read-only compositions
 `warehouse-adx,evidence-azure` and `warehouse-clickhouse,evidence-s3`, with default features disabled, include no
 Collector, source provider or built-in authentication adapter. Hosts inject named credential interfaces separately.

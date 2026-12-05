@@ -2,7 +2,7 @@
 //!
 //! Each engine defines **one** fact enum (`MssqlFact`, `PostgresFact`, `MysqlFact`, `YugabyteFact`, `ClickhouseFact`,
 //! `SqliteFact`), carried inside [`EngineFact`]. Shared code may inspect portable [`crate::ObservationBody`] variants;
-//! only `<engine>` modules (`providers/culprit-<engine>`, `checks/<engine>`, `views/<engine>`) may name or match any
+//! only `<engine>` modules (`engines/<engine>/provider`, `checks/<engine>`, `views/<engine>`) may name or match any
 //! per-engine fact enum.
 
 pub mod clickhouse;

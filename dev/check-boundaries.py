@@ -28,10 +28,21 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def source_packages(root):
-    manifests = sorted((root / "crates/providers").glob("*/Cargo.toml"))
-    if not manifests:
+    providers = set()
+    for manifest in (root / "crates").rglob("Cargo.toml"):
+        name = tomllib.loads(manifest.read_text()).get("package", {}).get("name", "")
+        path = manifest.relative_to(root)
+        if path.match("crates/engines/*/provider/Cargo.toml"):
+            expected = f"culprit-{manifest.parents[1].name}-provider"
+            if name != expected:
+                raise RuntimeError(f"{path} must declare package {expected}")
+            providers.add(name)
+        elif name.startswith("culprit-") and name.endswith("-provider"):
+            engine = name.removeprefix("culprit-").removesuffix("-provider")
+            raise RuntimeError(f"{name} must live at crates/engines/{engine}/provider/Cargo.toml")
+    if not providers:
         raise RuntimeError("no source-provider manifests found")
-    return {tomllib.loads(path.read_text())["package"]["name"] for path in manifests}
+    return providers
 
 
 ROSTER_GENERATOR = runpy.run_path(str(ROOT / "dev/engine-roster.py"))
@@ -983,9 +994,8 @@ def verify_dataset_owners(root, rust=None):
         raise RuntimeError(f"cannot identify production SnapshotDataset in {model}")
     portable = {variant for variant in variants if variant.lower() not in ENGINE_DIRS}
     owners = {variant: set() for variant in portable}
-    providers = root / "crates/providers"
-    for provider in providers.glob("culprit-*"):
-        engine = provider.name.removeprefix("culprit-")
+    for provider in root.glob("crates/engines/*/provider"):
+        engine = provider.parent.name
         for path in legacy_rust_files(provider / "src"):
             # This is a minimum. Giving a provider credit for a suffix discarded by the original
             # rule could turn a one-owner rejection into a pass. Keep its exact evidence text.
@@ -2645,9 +2655,9 @@ def verify_declared_source_descriptors(root, rust):
 
     A reader that builds a descriptor of its own can record an outcome under an id no list declares.
     Reads every non-test Rust file of each provider crate with comments removed and literals visible.
-    It cannot see a descriptor built by a macro or a function, or one built outside crates/providers.
+    It cannot see a descriptor built by a macro or a function, or one built outside an engine provider.
     """
-    for provider in sorted((root / "crates/providers").glob("culprit-*")):
+    for provider in sorted(root.glob("crates/engines/*/provider")):
         src = provider / "src"
         for path in legacy_rust_files(src):
             if path != src / "sources.rs" and SOURCE_DESCRIPTOR_LITERAL.search(rust_line_source(rust, path)):
@@ -2994,10 +3004,10 @@ NATIVE_DETAIL_SITES = {
     "attach_native_detail": {
         NATIVE_ERROR_MODULE: 1,
         "crates/culprit-pgwire-host/src/connect.rs": 4,
-        "crates/providers/culprit-mssql/src/conn.rs": 7,
-        "crates/providers/culprit-mysql/src/connect.rs": 4,
-        "crates/providers/culprit-sqlite/src/lib.rs": 1,
-        "crates/providers/culprit-sqlite/src/read.rs": 1,
+        "crates/engines/mssql/provider/src/conn.rs": 7,
+        "crates/engines/mysql/provider/src/connect.rs": 4,
+        "crates/engines/sqlite/provider/src/lib.rs": 1,
+        "crates/engines/sqlite/provider/src/read.rs": 1,
     },
     "attach_storage_detail": {
         NATIVE_ERROR_MODULE: 1,
@@ -3069,7 +3079,7 @@ def verify_native_failure_text(root, rust):
     It does not resolve types, flow across functions, destructuring, macro expansion, or dependency logging.
     The rest of the guarantee rests on the error and admission types and review.
     """
-    sources = tuple(path.relative_to(root).as_posix() + "/" for path in (root / "crates/providers").glob("*/src"))
+    sources = tuple(path.relative_to(root).as_posix() + "/" for path in root.glob("crates/engines/*/provider/src"))
     authentication = tuple(path.relative_to(root).as_posix() + "/"
                            for path in (root / "crates/authentication").glob("*/src"))
     adapters = (*sources, *authentication, "crates/culprit-pgwire/src/", "crates/culprit-pgwire-host/src/")

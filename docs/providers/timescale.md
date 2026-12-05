@@ -99,5 +99,5 @@ Verified against **TimescaleDB 2.31.0** on **PostgreSQL 17.11** using `public.se
 
 - Disposable database & compression fixture: [`dev/timescale/README.md`](../../dev/timescale/README.md)
 - Retained job-failure & permission test cases: [`dev/timescale/jobs.md`](../../dev/timescale/jobs.md)
-- Extension reader implementation: [`culprit-postgres/src/timescale.rs`](../../crates/providers/culprit-postgres/src/timescale.rs)
+- Extension reader implementation: [`culprit-postgres/src/timescale.rs`](../../crates/engines/postgres/provider/src/timescale.rs)
 - Live fixture screenshots: [TimescaleDB dashboard](../screenshots/timescale-dashboard.png) · [Hypertable with rowstore and compressed chunks](../screenshots/timescale-hypertable.png)

@@ -209,12 +209,12 @@ fn a_complete_parameter_population_is_bounded_without_accepting_its_prefix_or_un
     }
     let a = crate::plan::test_support::parse(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../providers/culprit-mssql/tests/data/scalar-reuse/lookup.sqlplan"
+        "/../provider/tests/data/scalar-reuse/lookup.sqlplan"
     )))
     .unwrap();
     let b = crate::plan::test_support::parse(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../providers/culprit-mssql/tests/data/scalar-reuse/scan.sqlplan"
+        "/../provider/tests/data/scalar-reuse/scan.sqlplan"
     )))
     .unwrap();
     let unknown = changed(

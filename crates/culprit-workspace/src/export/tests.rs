@@ -38,7 +38,7 @@ fn report_labels_use_the_same_product_identity_as_the_model() {
 #[test]
 fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
     let mut plan = crate::fixture_admission::parse_native_plan_fixture(
-        include_str!("../../../providers/culprit-yugabyte/tests/data/qpm.json"),
+        include_str!("../../../engines/yugabyte/provider/tests/data/qpm.json"),
         culprit_core::engine_ids::YUGABYTE,
     )
     .unwrap();

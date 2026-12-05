@@ -596,7 +596,7 @@ async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_inde
     native.definition.query_definition_id = None;
     native.definition.native_properties = [("cache".into(), native_source.into())].into();
     native.definition.plan = culprit_core::telemetry::plan_in(
-        include_str!("../../../providers/culprit-yugabyte/tests/data/qpm.json"),
+        include_str!("../../../engines/yugabyte/provider/tests/data/qpm.json"),
         yugabyte_payload_owner.plan_policy(),
     );
     native.counters.identity = NativeIdentity::new(&native.definition.id).qualified("node", node);

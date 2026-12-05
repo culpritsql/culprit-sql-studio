@@ -8,7 +8,7 @@ SPEC = importlib.util.spec_from_file_location("check_source_catalog", Path(__fil
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
 
-PROVIDER = Path("crates/providers/culprit-example")
+PROVIDER = Path("crates/engines/example/provider")
 SOURCES = PROVIDER / "src/sources.rs"
 COVERAGE = """
 pub mod source_id {
@@ -86,7 +86,7 @@ const TABLES: Source = Source { name: crate::collector::ID, reads: "tables", del
         ])
 
     def owner_errors(self, engine, sources):
-        provider = Path(f"crates/providers/culprit-{engine}")
+        provider = Path(f"crates/engines/{engine}/provider")
         self.write(provider / "Cargo.toml", f'[package]\nname = "culprit-{engine}-provider"')
         self.write(provider / "src/sources.rs", sources)
         self.write(SOURCES, "pub const ALL: &[Source] = &[];")
@@ -137,10 +137,10 @@ pub const TABLES: Source = declared(reads::TABLES);
 """
         self.assertEqual(self.owner_errors("sqlite", sources), [])
         self.assertEqual(self.owner_errors("sqlite", sources.replace("reads::TABLES", "reads::OTHER")), [
-            "crates/providers/culprit-sqlite/src/sources.rs:2: TABLES is missing from this provider's ALL",
+            "crates/engines/sqlite/provider/src/sources.rs:2: TABLES is missing from this provider's ALL",
         ])
         self.assertEqual(self.owner_errors("sqlite", sources.splitlines()[0]), [
-            'crates/providers/culprit-sqlite/src/sources.rs: owner source ID "tables" has no provider alias',
+            'crates/engines/sqlite/provider/src/sources.rs: owner source ID "tables" has no provider alias',
         ])
 
     def test_owner_read_declaration_resolves_the_projected_id(self):
@@ -157,11 +157,11 @@ pub const TABLES: Source = Source { name: read_sources::catalog::TABLES.id, read
 """
         self.assertEqual(self.owner_errors("mssql", sources), [])
         self.assertEqual(self.owner_errors("mssql", sources.replace("TABLES.id", "UNKNOWN.id")), [
-            "crates/providers/culprit-mssql/src/sources.rs:3: TABLES: cannot resolve owner source ID read_sources::catalog::UNKNOWN.id",
+            "crates/engines/mssql/provider/src/sources.rs:3: TABLES: cannot resolve owner source ID read_sources::catalog::UNKNOWN.id",
         ])
         self.write(declaration, owner.replace('"tables"', '"unregistered"'))
         self.assertEqual(self.owner_errors("mssql", sources), [
-            "crates/providers/culprit-mssql/src/sources.rs:3: TABLES: uses read_sources::catalog::TABLES.id,"
+            "crates/engines/mssql/provider/src/sources.rs:3: TABLES: uses read_sources::catalog::TABLES.id,"
             " which is missing from core's source catalog",
         ])
 
@@ -173,7 +173,7 @@ pub const ALL: &[Source] = &[JOBS];
 """
         self.assertEqual(self.owner_errors("postgres", sources), [])
         self.assertEqual(self.owner_errors("postgres", sources.replace("&[JOBS]", "&[]")), [
-            "crates/providers/culprit-postgres/src/sources.rs:1: JOBS is missing from this provider's ALL",
+            "crates/engines/postgres/provider/src/sources.rs:1: JOBS is missing from this provider's ALL",
         ])
 
     def test_owner_read_projection_requires_every_macro_entry(self):

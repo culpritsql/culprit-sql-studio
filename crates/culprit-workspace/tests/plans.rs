@@ -11,7 +11,7 @@ mod native_inputs;
 
 #[test]
 fn native_docdb_plans_are_imported_as_yugabyte_with_total_rows_and_native_metrics() {
-    let text = include_str!("../../providers/culprit-yugabyte/tests/data/loops.json");
+    let text = include_str!("../../engines/yugabyte/provider/tests/data/loops.json");
     assert_eq!(detect(text), Some("yugabyte-json"));
     let plan = parse_plan(text).unwrap();
     assert_eq!(plan.engine, engine_ids::YUGABYTE);

@@ -597,11 +597,11 @@ CI (`.github/workflows/ci.yml`) checks formatting, runs clippy and the tests on 
 ```
 crates/culprit-core                model: snapshots, plans, findings; Provider and Check contracts
 crates/culprit-checks              every check, as a pure function of a snapshot
-crates/providers/culprit-mssql     SQL Server provider
-crates/providers/culprit-postgres  PostgreSQL provider and TimescaleDB integration
-crates/providers/culprit-yugabyte  Native YugabyteDB YSQL/DocDB provider
-crates/providers/culprit-mysql     MySQL and MariaDB provider
-crates/providers/culprit-sqlite    SQLite 3 file provider
+crates/engines/mssql/provider     SQL Server provider
+crates/engines/postgres/provider  PostgreSQL provider and TimescaleDB integration
+crates/engines/yugabyte/provider  Native YugabyteDB YSQL/DocDB provider
+crates/engines/mysql/provider     MySQL and MariaDB provider
+crates/engines/sqlite/provider    SQLite 3 file provider
 crates/culprit-querylog            framework query log parser (Rails, Django, EF Core, Ecto, JSONL)
 crates/authentication/             credential contracts, Azure/Entra and AWS authentication providers
 crates/telemetry/                  ADX and ClickHouse analytical stores

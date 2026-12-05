@@ -81,7 +81,7 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
     snapshot.connection = "native-cache".into();
     let q = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let mut cached = crate::fixture_admission::parse_native_plan_fixture(
-        include_str!("../../providers/culprit-yugabyte/tests/data/qpm.json"),
+        include_str!("../../engines/yugabyte/provider/tests/data/qpm.json"),
         culprit_core::engine_ids::YUGABYTE,
     )
     .unwrap();

@@ -102,4 +102,4 @@ The profile reads one summary per configured group, up to 128 groups. A larger c
 Verified across **MariaDB 10.5.29, 10.6.28, 10.11 and 11.8**—exercising `performance_schema` on and off, `mysql.slow_log` + `userstat` fallback, `ANALYZE FORMAT=JSON` plans, `IGNORED` indexes, blocking chains, InnoDB deadlocks and `SHOW ANALYZE` live progress.
 
 - Reproducible Docker fixture: [`dev/mysql/README.md`](../../dev/mysql/README.md)
-- Declared MySQL/MariaDB sources: [`culprit-mysql/src/sources.rs`](../../crates/providers/culprit-mysql/src/sources.rs)
+- Declared MySQL/MariaDB sources: [`culprit-mysql/src/sources.rs`](../../crates/engines/mysql/provider/src/sources.rs)

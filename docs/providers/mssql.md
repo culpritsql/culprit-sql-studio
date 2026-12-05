@@ -169,4 +169,4 @@ A failed SQL Agent run can identify the last failed step from its retained histo
 
 Exercised against **SQL Server 2022** and **Azure SQL Database**, with saved snapshots, `.sqlplan` / `.xel` corpora and offline golden replay tests. Spin up the local Docker fixture with planted indexing, parameter-sensitivity, blocking and deadlock scenarios in [`dev/mssql/README.md`](../../dev/mssql/README.md).
 
-All declared SQL Server sources and capability locks live in [`culprit-mssql/src/sources.rs`](../../crates/providers/culprit-mssql/src/sources.rs).
+All declared SQL Server sources and capability locks live in [`culprit-mssql/src/sources.rs`](../../crates/engines/mssql/provider/src/sources.rs).

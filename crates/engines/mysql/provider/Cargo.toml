@@ -1,0 +1,40 @@
+[package]
+name = "culprit-mysql-provider"
+description = "MySQL provider for Culprit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# Its doc comments hold no Rust examples: rustdoc would have nothing to test.
+doctest = false
+
+[features]
+# Explicit owned-fixture composition only; absent from ordinary provider/desktop/MCP graphs.
+native-test-support = ["dep:futures-util"]
+
+[dependencies]
+culprit-mysql-knowledge = { path = "../knowledge" }
+culprit-protocol = { path = "../../../culprit-protocol", default-features = false }
+culprit-admission.workspace = true
+culprit-model = { path = "../../../culprit-model", default-features = false }
+culprit-portable-roster = { path = "../../../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
+culprit-mysql-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
+culprit-plans.workspace = true
+culprit-core.workspace = true
+culprit-read.workspace = true
+async-trait.workspace = true
+futures-util = { workspace = true, optional = true }
+mysql_async.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+culprit-core = { workspace = true, features = ["test-support"] }
+culprit-evidence = { workspace = true, features = ["test-support"] }
+culprit-collector-host = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
