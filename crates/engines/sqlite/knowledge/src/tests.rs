@@ -146,9 +146,12 @@ fn file_checks_grade_large_supported_measurements_and_dated_failures() {
     let at = UtcInstant::parse(AT).unwrap();
     assert!(checks::decide_wal(Some(0.0), &at, None).is_none());
     assert!(checks::decide_wal(None, &at, None).is_none());
-    let earlier = checks::WalPoint { at: UtcInstant::parse("2026-02-28T10:00:00Z").unwrap(), count: 0.0 };
+    let earlier =
+        culprit_model::measurement::CounterReading { at: "2026-02-28T10:00:00Z".into(), count: 0.0, reference: None };
     let wal = checks::decide_wal(Some((16 << 20) as f64), &at, Some(&earlier)).unwrap();
-    assert_eq!(checks::word_wal("orders", wal).unwrap().severity, Severity::Low);
+    assert!(checks::wal_words(&wal).fix.unwrap().sql.is_none());
+    let future = culprit_model::measurement::CounterReading { at: "2027-01-01T10:00:00Z".into(), ..earlier };
+    assert!(checks::decide_wal(Some((16 << 20) as f64), &at, Some(&future)).is_none());
     let input = checks::ConfigInput {
         has_statistics: false,
         tables: &[],
@@ -164,18 +167,39 @@ fn file_checks_grade_large_supported_measurements_and_dated_failures() {
     assert_eq!(cases.len(), 1);
     let words = checks::config_words(&cases[0], |schema, table| format!("{schema}.{table}"));
     assert_eq!(words.fix.unwrap().sql.as_deref(), Some("PRAGMA incremental_vacuum;"));
-    let failure = checks::LogFailure {
-        query_id: "q".into(),
-        code: "SQLITE_CORRUPT".into(),
-        statement: "SELECT ...".into(),
+    let failure = checks::LogFailureReading {
+        query_id: "q",
+        code: "SQLITE_CORRUPT",
+        statement: "SELECT ...",
         count: 1.0,
-        last_at: Some(at.clone()),
+        last_at: Some(at.as_str()),
     };
-    let case = checks::decide_logged_error(&failure, &at, 60, false).unwrap();
+    let now = culprit_model::format::epoch_seconds(at.as_str());
+    let case = checks::assess_log_failure(failure, now, 3600.0).unwrap();
     assert_eq!(case.verdict().0, Severity::Medium);
-    let unknown = checks::LogFailure { last_at: None, ..failure };
-    assert_eq!(checks::decide_logged_error(&unknown, &at, 60, false).unwrap().verdict().0, Severity::Low);
+    let unknown = checks::LogFailureReading { last_at: None, ..failure };
+    assert_eq!(checks::assess_log_failure(unknown, now, 3600.0).unwrap().verdict().0, Severity::Low);
 }
+
+#[test]
+fn invalid_log_counts_and_unrelated_codes_cannot_establish_an_allocation_incident() {
+    let now = culprit_model::format::epoch_seconds(AT);
+    let row = checks::LogFailureReading {
+        query_id: "q",
+        code: "SQLITE_NOMEM",
+        statement: "SELECT value FROM items WHERE id = ?",
+        count: 1.0,
+        last_at: Some(AT),
+    };
+    for count in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(checks::assess_log_failure(checks::LogFailureReading { count, ..row }, now, 3600.0).is_none());
+    }
+    for code in ["SQLITE_FULL", "SQLITE_INTERRUPT", "SIGKILL", "SQLITE_UNKNOWN"] {
+        let reading = checks::LogFailureReading { code, ..row };
+        assert!(!checks::assess_log_failure(reading, now, 3600.0).unwrap().is_allocation_failure());
+    }
+}
+
 #[test]
 fn replay_keeps_empty_wal_distinct_from_the_other_operational_gauges() {
     let zero = culprit_model::Counter::new(0);

@@ -54,9 +54,17 @@ pub trait OperationalProjection: Send + Sync {
     }
 }
 
+type CatalogProjection = fn(
+    &mut super::catalogs::CatalogContext,
+    &StateSnapshotDescription,
+    u16,
+    &dyn OriginalProjection<NativeProjection>,
+) -> Result<bool>;
+
 pub(crate) struct CaptureRegistration {
     pub(crate) claims: fn(&MeaningKey) -> Result<bool>,
     pub(crate) projection: Option<&'static dyn OperationalProjection>,
+    pub(crate) catalog: Option<CatalogProjection>,
     pub(crate) setting: Option<fn(&SettingObservation, bool) -> Result<Option<crate::Setting>>>,
     pub(crate) check_description: fn(&CollectionDescription) -> Result<()>,
     pub(crate) check_record: fn(&CollectionDescription, &TelemetryRecord) -> Result<()>,
@@ -136,6 +144,18 @@ pub(crate) fn check_declared_row(source: &CollectionDescription, record: &Teleme
         read.check_record(record)?;
     }
     Ok(())
+}
+
+pub(super) fn project_declared_catalog(
+    context: &mut super::catalogs::CatalogContext,
+    native: &StateSnapshotDescription,
+    input: u16,
+    original: &dyn OriginalProjection<NativeProjection>,
+) -> Result<bool> {
+    let Some(read) = DeclaredCapture::from_description(original.source())? else { return Ok(false) };
+    let Some(project) = read.registration.catalog else { return Ok(false) };
+    read.check_description()?;
+    project(context, native, input, original)
 }
 
 pub(crate) fn project_declared_setting(

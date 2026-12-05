@@ -3,6 +3,7 @@ use super::metadata::Metadata;
 use super::*;
 use culprit_core::MeasurementScope;
 use culprit_pgwire_host::catalog::{self, KindExt};
+use culprit_yugabyte_knowledge::family::catalog::DefinitionIdentity as _;
 use culprit_yugabyte_knowledge::family::catalog::definitions as definition_sql;
 use std::collections::BTreeMap;
 
@@ -115,7 +116,8 @@ impl Kind {
         }
         let mut definition = match self {
             Self::Catalog(kind) => {
-                catalog::decode(kind, row.clone(), Some(&meta.probe.oid.to_string()), sql_bytes, grammar)?.definition
+                catalog::decode(kind.object_type(), row.clone(), Some(&meta.probe.oid.to_string()), sql_bytes, grammar)?
+                    .definition
             }
             Self::Tables | Self::Indexes => NativeCatalogDefinition {
                 identity: NativeIdentity::new(text(row, "native_id")?)

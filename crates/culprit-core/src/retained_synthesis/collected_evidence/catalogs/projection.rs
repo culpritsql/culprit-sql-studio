@@ -108,6 +108,75 @@ impl CatalogProjection for PgFamilyCatalog {
     }
 }
 
+/// Bind owner-projected catalog rows to the common retained context and
+/// original row positions. The envelope never supplies the row's meaning.
+pub(crate) fn project_sqlite_catalog(
+    context: &mut CatalogContext,
+    native: &StateSnapshotDescription,
+    input: u16,
+    original: &dyn OriginalProjection<NativeProjection>,
+) -> Result<bool> {
+    use crate::CatalogObjectRef;
+    use culprit_sqlite_knowledge::retained_catalog::{self, CatalogRow, RecordedRow};
+
+    let rows = original.records().iter().map(|row| {
+        let catalog = match &row.row().record {
+            TelemetryRecord::Operational(crate::Observation {
+                body: crate::ObservationBody::CatalogCounters(point),
+                ..
+            }) => &point.catalog,
+            TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
+                fact: ObjectDefinitionFact::NativeCatalog(point),
+                ..
+            }) => point.as_ref(),
+            _ => return None,
+        };
+        Some(RecordedRow { identity: &catalog.identity, kind: &catalog.object_type, properties: &catalog.properties })
+    });
+    let Some(projected) = retained_catalog::project(&native.dataset.qualified_name()?, rows)? else { return Ok(false) };
+    for (positions, row) in projected.rows {
+        let key = match row {
+            CatalogRow::Table(table) => {
+                let key = CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() };
+                context.tables.push(table.into());
+                key
+            }
+            CatalogRow::Index(index) => {
+                let key = CatalogObjectRef::Index {
+                    schema: index.schema.clone(),
+                    table: index.table.clone(),
+                    index: index.name.clone(),
+                };
+                context.indexes.push(index.into());
+                key
+            }
+            CatalogRow::Column(column) => {
+                let key = CatalogObjectRef::Column {
+                    schema: column.schema.clone(),
+                    table: column.table.clone(),
+                    column: column.name.clone(),
+                };
+                context.columns.push(column);
+                key
+            }
+            CatalogRow::ForeignKey(foreign_key) => {
+                let key = CatalogObjectRef::ForeignKey {
+                    schema: foreign_key.schema.clone(),
+                    table: foreign_key.table.clone(),
+                    name: foreign_key.name.clone(),
+                };
+                context.foreign_keys.push(foreign_key);
+                key
+            }
+        };
+        for position in positions {
+            super::super::record_provenance(&mut context.provenance, key.clone(), input, position);
+        }
+    }
+    context.record_coverage(native, input, projected.complete)?;
+    Ok(true)
+}
+
 impl CatalogContext {
     pub(super) fn project(
         &mut self,
@@ -122,6 +191,9 @@ impl CatalogContext {
             return Ok(());
         }
         if native.dataset != SnapshotDataset::Settings {
+            if super::super::native_operations::project_declared_catalog(self, native, input, original)? {
+                return Ok(());
+            }
             return projection.project(self, native, input, original);
         }
         let mut projected = true;

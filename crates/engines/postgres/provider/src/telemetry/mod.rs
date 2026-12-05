@@ -1,5 +1,6 @@
 //! Provider-owned recipes over the common capture contract and bounded native reader.
 use culprit_core::telemetry::PostgresQuestion;
+use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
 mod activity;
 mod blocking;
 #[cfg(test)]
@@ -169,7 +170,7 @@ impl Recipe {
             }
             Self::Catalog(kind) => {
                 let definition = native::catalog::decode(
-                    kind,
+                    kind.object_type(),
                     row.clone(),
                     Some(&meta.database_oid),
                     budget.max_sql_bytes as usize,

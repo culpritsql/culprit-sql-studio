@@ -3,16 +3,45 @@
 
 use super::*;
 
+use crate::analysis::DeclaredScanCheck;
 use crate::facts::sqlite::selected;
 use crate::retained_synthesis::collected_evidence::native_operations::CaptureRegistration;
-use culprit_sqlite_knowledge::guidance;
+use culprit_sqlite_knowledge::{checks, guidance};
 use culprit_sqlite_portable as portable;
 
 pub(super) struct Sqlite;
 
+pub(crate) static WAL_CHECK: DeclaredScanCheck = DeclaredScanCheck {
+    declaration: checks::wal_declaration,
+    title: checks::wal_title,
+    description: checks::wal_description,
+    sources: checks::WAL_EVIDENCE_SOURCES,
+    observed: |snapshot| crate::facts::sqlite::file_health(snapshot).is_some_and(|sample| sample.wal_bytes.is_some()),
+    bind: |origin, snapshot| Box::new(checks::bind_wal(origin, crate::facts::sqlite::file_health(snapshot))),
+};
+
+pub(crate) static LOGGED_ERRORS_CHECK: DeclaredScanCheck = DeclaredScanCheck {
+    declaration: checks::logged_errors_declaration,
+    title: checks::logged_errors_title,
+    description: checks::logged_errors_description,
+    sources: &[],
+    observed: |snapshot| snapshot.log_failures().next().is_some(),
+    bind: |origin, snapshot| {
+        let failures = snapshot.log_failures().map(|row| checks::LogFailureReading {
+            query_id: &row.query_id,
+            code: &row.code,
+            statement: &row.statement,
+            count: row.count,
+            last_at: row.last_at.as_deref(),
+        });
+        Box::new(checks::bind_logged_errors(origin, failures.collect()))
+    },
+};
+
 pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
     claims: selected::claims,
     projection: None,
+    catalog: Some(crate::retained_synthesis::collected_evidence::catalogs::project_sqlite_catalog),
     setting: Some(selected::project_setting),
     check_description: selected::check_description,
     check_record: selected::check_record,
@@ -22,6 +51,7 @@ pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
 pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
     claims: selected::claims_operational,
     projection: Some(&selected::WalProjection),
+    catalog: None,
     setting: None,
     ..SQLITE_FILE_READ
 };
@@ -35,42 +65,18 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     }),
 };
 
-const ARCHIVE_PLACEHOLDERS: &[&str] = &{
-    const SOURCES: &[crate::Source] = culprit_sqlite_knowledge::reads::SOURCES;
-    const OWNED_COUNT: usize = SOURCES.len() - 1;
-    let mut owned = [""; OWNED_COUNT];
-    let mut next = 0;
-    let mut index = 0;
-    while index < SOURCES.len() {
-        let name = SOURCES[index].name;
-        // The framework supplies query logs.
-        if !same_source_name(name.as_bytes(), culprit_sqlite_knowledge::reads::QUERY_LOG.as_bytes()) {
-            owned[next] = name;
-            next += 1;
-        }
-        index += 1;
-    }
-    assert!(next == OWNED_COUNT);
-    crate::source_id::ordered_archive_sources::<{ OWNED_COUNT + crate::source_id::ARCHIVE_FRAMEWORK_SOURCES.len() }>(
-        &owned,
-    )
-};
-
-const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut index = 0;
-    while index < left.len() {
-        if left[index] != right[index] {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
+const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources::<
+    { culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES.len() + crate::source_id::ARCHIVE_FRAMEWORK_SOURCES.len() },
+>(&culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES);
 
 impl NativeEngineSpec for Sqlite {
+    fn bind_scan_checks<'a>(
+        &self,
+        snapshot: &'a crate::SnapshotDraft,
+    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        Ok(vec![LOGGED_ERRORS_CHECK.for_snapshot(snapshot)?, WAL_CHECK.for_snapshot(snapshot)?])
+    }
+
     fn configuration_check<'s>(
         &self,
         _snapshot: &'s crate::SnapshotDraft,
@@ -142,3 +148,6 @@ impl NativeEngineSpec for Sqlite {
         guidance::SKIP_UNDEFINED_SECONDARY_INDEX_DDL
     }
 }
+
+#[cfg(test)]
+mod tests;

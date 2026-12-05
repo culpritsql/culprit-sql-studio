@@ -104,7 +104,6 @@ pub(crate) mod posture;
 pub(crate) mod pressure;
 pub(crate) mod queries;
 pub(crate) mod signals;
-pub(crate) mod sqlite;
 pub mod tuning;
 pub(crate) mod yugabyte;
 

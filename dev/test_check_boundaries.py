@@ -2998,6 +2998,17 @@ class SemanticBoundaryTests(unittest.TestCase):
                                 "fn read() { SnapshotAcquisition::from_sqlite(acquired); }")
             BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
 
+    def test_sqlite_catalog_binding_cannot_interpret_recorded_catalog_properties(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            host = root / "crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/projection.rs"
+            host.parent.mkdir(parents=True)
+            host.write_text("fn project_sqlite_catalog() { retained_catalog::project(dataset, rows); }")
+            BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
+            host.write_text('fn project_sqlite_catalog() { let filtered = row.properties.get("partial"); }')
+            with self.assertRaisesRegex(RuntimeError, "retained catalog interpretation belongs to Knowledge"):
+                BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_selected_capture_host_cannot_restore_sqlite_policy(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

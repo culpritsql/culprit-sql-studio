@@ -95,6 +95,7 @@ pub struct Read {
 impl Read {
     pub fn statements(&self) -> Vec<String> {
         match self.dataset {
+            FileDataset::Tables => vec![catalog::tables_with_keys()],
             FileDataset::Settings | FileDataset::Operational => file::FilePragma::ALL.map(file::FilePragma::sql).into(),
             _ => self.sql.iter().map(|statement| (*statement).into()).collect(),
         }
@@ -182,12 +183,12 @@ macro_rules! reads {
 }
 
 reads! {
-    Tables: Tables, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Table, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA];
+    Tables: Tables, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Table, MaskCatalogAndOmitSql, false, 10_000, [];
     Indexes: Indexes, SCHEMA_SOURCE, catalog::IndexRow, catalog::IndexRow::is_valid, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA, catalog::INDEXES, catalog::INDEX_KEYS];
     Columns: Columns, SCHEMA_SOURCE, catalog::ColumnRow, catalog::ColumnRow::is_valid, MaskCatalogAndOmitSql, false, 25_000, [catalog::SCHEMA, catalog::COLUMNS];
     ForeignKeys: ForeignKeys, SCHEMA_SOURCE, catalog::ForeignKeyRow, catalog::ForeignKeyRow::is_valid, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA, catalog::FOREIGN_KEYS];
     Objects: Objects, SCHEMA_SOURCE, catalog::SchemaRow, catalog::SchemaRow::is_valid, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA];
-    Triggers: Triggers, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Trigger, MaskCatalogAndOmitSql, false, 10_000, [catalog::TRIGGERS];
+    Triggers: Triggers, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Trigger, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA];
     Statistics: Statistics, STAT_SOURCE, catalog::Stat1Row, catalog::Stat1Row::is_valid, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA_CONTAINS, catalog::STATISTICS];
     Sequences: Sequences, SEQUENCE_SOURCE, catalog::SequenceRow, |r: &catalog::SequenceRow| crate::label(&r.table), MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA_CONTAINS, catalog::SEQUENCES];
     Settings: Settings, FILE_SOURCE, file::PragmaRow, |r: &file::PragmaRow| r.value().is_ok(), Measurements, false, 6, [];
@@ -278,3 +279,36 @@ pub const WAL_SOURCE: Source =
 
 pub const SOURCES: &[Source] =
     &[CATALOG_SOURCE, STATISTICS_SOURCE, SIZES_SOURCE, SETTINGS_SOURCE, Source::QUERY_LOG, WAL_SOURCE];
+
+const OWNED_COUNT: usize = SOURCES.len() - 1;
+
+pub const ARCHIVE_SOURCES: [&str; OWNED_COUNT] = {
+    let mut owned = [""; OWNED_COUNT];
+    let mut next = 0;
+    let mut index = 0;
+    while index < SOURCES.len() {
+        let name = SOURCES[index].name;
+        // The framework supplies query logs.
+        if !same_source_name(name.as_bytes(), QUERY_LOG.as_bytes()) {
+            owned[next] = name;
+            next += 1;
+        }
+        index += 1;
+    }
+    assert!(next == OWNED_COUNT);
+    owned
+};
+
+const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

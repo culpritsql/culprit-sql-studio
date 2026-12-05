@@ -135,3 +135,33 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
     }
     assert_eq!(engine_tags.len(), roster.engines().len());
 }
+
+#[test]
+fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_header() {
+    use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
+
+    let wire = serde_json::json!({
+        "engine": "sqlite",
+        "fact": {
+            "kind": "file-health",
+            "data": {"wal_bytes": 0.0, "before": {"at": "2026-03-01T10:00:00Z", "count": 1024.0}}
+        }
+    });
+    let fact: EngineFact = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&fact).unwrap(), wire);
+    assert_eq!(fact.as_file_health().unwrap().wal_bytes, Some(0.0));
+    assert_eq!(fact.singleton_envelope(), Some(("wal_file", crate::MeasurementScope::Database)));
+    assert!(!fact.is_valid_sample());
+    let source = SourceObservation::Snapshot {
+        snapshot: StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: "2026-03-01T10:00:00Z".into(),
+            observed_until: "2026-03-01T10:00:00Z".into(),
+            records: 0,
+            sources: vec![crate::StateSourceCoverage::observed("sqlite-file-metadata".into(), 0, true)],
+        },
+        header: None,
+        scope: None,
+    };
+    assert!(fact.project_observation(&source).is_err());
+}

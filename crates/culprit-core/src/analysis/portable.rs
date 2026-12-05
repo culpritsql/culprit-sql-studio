@@ -196,7 +196,7 @@ fn analyze_with_native_signals(
 
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
-    use checks::{index_health, indexes, maintenance, mssql, mysql, postgres, sqlite};
+    use checks::{index_health, indexes, maintenance, mssql, mysql, postgres};
     let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
@@ -256,12 +256,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
                 as Box<dyn Check + 'a>,
             Box::new(mysql::missing_histogram::MissingHistogramDiagnosis::from_snapshot(snapshot, access, plans)?),
             Box::new(mysql::row_lock_waits::RowLockWaitsDiagnosis::from_snapshot(snapshot, access)?),
-        ]);
-    } else if owner == engine_ids::SQLITE {
-        result.extend([
-            Box::new(sqlite::logged_errors::LoggedErrorsDiagnosis::from_snapshot(snapshot, access)?)
-                as Box<dyn Check + 'a>,
-            Box::new(sqlite::sqlite_wal::SqliteWalDiagnosis::from_snapshot(snapshot, access)?),
         ]);
     }
     Ok(result)

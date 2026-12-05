@@ -1044,7 +1044,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 111
+CORE_HELPER_CALL_CEILING = 110
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 2
 CLI_DIRECT_STORE_CEILING = 0
@@ -2741,6 +2741,19 @@ def verify_sqlite_read_ownership(root, rust):
                     raise RuntimeError(location(relative, code, literal.start(),
                                                 "SQLite read SQL belongs to its Knowledge declaration"))
     verify_registered_capture_host(root, rust, "SQLite", r"sqlite")
+
+    projector = root / "crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/projection.rs"
+    if projector.is_file():
+        source = rust.read(projector).code
+        syntax = mask_tokens(source, literals=True)
+        binding = re.search(r"\bfn\s+project_sqlite_catalog\b[^{]*\{", syntax)
+        if binding:
+            end = after_balanced(syntax, binding.end(), BRACES, "{")
+            for literal in RUST_TOKENS.finditer(source, binding.end(), end):
+                if literal[0].startswith(('"', 'r"')) or re.match(r'r#+"', literal[0]):
+                    raise RuntimeError(location(projector.relative_to(root), source, literal.start(),
+                                                "SQLite retained catalog interpretation belongs to Knowledge"))
+
 
 
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")

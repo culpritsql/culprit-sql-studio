@@ -87,18 +87,6 @@ fn allocation_capacity(row: &crate::Observation, point: &NativeCatalogCounters) 
     })
 }
 
-pub(super) fn sequence_capacity_title(name: &str, remaining_steps: Option<std::num::NonZeroU16>) -> String {
-    match remaining_steps {
-        None => crate::t!("incident.native.sequence.boundary", name = name),
-        Some(steps) => crate::t!(
-            "incident.native.sequence.near_boundary",
-            name = name,
-            n = steps.get(),
-            count = crate::format::digits(steps.to_string())
-        ),
-    }
-}
-
 pub(super) fn observes_healthy_operational(
     family: ProviderIncidentSource,
     header: &CollectionDescription,

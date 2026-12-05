@@ -2,11 +2,8 @@
 //! synthesis interpret the same schema, collation, operator-class, foreign-key, constraint, and sequence facts.
 
 use crate::operations::SequenceCapacity;
-use crate::telemetry::{
-    CatalogExpression, DefinitionPayload, MeasurementValue, NativeCatalogCounters, NativeCatalogDefinition,
-    NativeCounterSet,
-};
-use crate::{ColumnInfo, ConstraintIssue, ConstraintKind, ForeignKey, TableStat};
+use crate::telemetry::{MeasurementValue, NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSet};
+use crate::{ColumnInfo, ConstraintIssue, TableStat};
 use std::collections::BTreeMap;
 
 /// Counter value as `f64` when present and parseable.
@@ -107,76 +104,6 @@ pub fn mysql_sequence_capacity(
         maximum: maximum.into(),
         cycles: false,
         allocated: true,
-    })
-}
-
-/// Projects a PostgreSQL/YSQL `NativeCatalogDefinition` (`column`) into `ColumnInfo`.
-pub fn pg_catalog_column(def: &NativeCatalogDefinition, raw_default: Option<String>) -> Option<ColumnInfo> {
-    let prop = |name: &str| def.properties.get(name).cloned().unwrap_or_default();
-    let ordinal = prop("ordinal").parse::<u32>().ok()?;
-    let default = raw_default.or_else(|| match &def.definition {
-        Some(CatalogExpression { payload: DefinitionPayload::Available { text, .. }, .. }) => Some(text.clone()),
-        _ => None,
-    });
-    Some(ColumnInfo {
-        schema: prop("schema_name"),
-        table: prop("table_name"),
-        name: prop("column_name"),
-        data_type: prop("data_type"),
-        nullable: prop("nullable") == "true",
-        generated: !prop("identity").is_empty()
-            || !prop("generated").is_empty()
-            || default.as_deref().is_some_and(|value| value.starts_with("nextval(")),
-        default,
-        ordinal,
-    })
-}
-
-/// Projects a PostgreSQL/YSQL `NativeCatalogDefinition` (`foreign-key`) into `ForeignKey`.
-pub fn pg_catalog_foreign_key(def: &NativeCatalogDefinition) -> Option<ForeignKey> {
-    let prop = |name: &str| def.properties.get(name).cloned().unwrap_or_default();
-    let columns: Vec<String> = serde_json::from_str(&prop("columns")).ok()?;
-    let ref_columns: Vec<String> = serde_json::from_str(&prop("ref_columns")).ok()?;
-    Some(ForeignKey {
-        name: prop("name"),
-        schema: prop("schema_name"),
-        table: prop("table_name"),
-        columns,
-        ref_schema: prop("ref_schema"),
-        ref_table: prop("ref_table"),
-        ref_columns,
-        delete_rule: match prop("delete_rule").as_str() {
-            "c" => Some("CASCADE".into()),
-            "n" => Some("SET NULL".into()),
-            "d" => Some("SET DEFAULT".into()),
-            "r" => Some("RESTRICT".into()),
-            _ => None,
-        },
-    })
-}
-
-/// Projects an unvalidated PostgreSQL/YSQL constraint (`NOT VALID`) into `ConstraintIssue`.
-pub fn pg_catalog_constraint_issue(
-    def: &NativeCatalogDefinition,
-    default_kind: ConstraintKind,
-    allow_inheritance_child: bool,
-) -> Option<ConstraintIssue> {
-    let prop = |name: &str| def.properties.get(name).cloned().unwrap_or_default();
-    if prop("validated") != "false" {
-        return None;
-    }
-    let kind = match prop("constraint_type").as_str() {
-        "f" => ConstraintKind::ForeignKey,
-        "c" => ConstraintKind::Check,
-        _ => default_kind,
-    };
-    Some(ConstraintIssue {
-        schema: prop("schema_name"),
-        table: prop("table_name"),
-        name: prop("name"),
-        kind,
-        disabled: false,
-        inheritance_child: allow_inheritance_child && prop("inheritance_child") == "true",
     })
 }
 

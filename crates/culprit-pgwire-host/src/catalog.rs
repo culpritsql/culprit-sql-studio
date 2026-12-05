@@ -3,9 +3,7 @@ use crate::{
     helpers::{flag, invalid, one, text},
     read::QueryRead,
 };
-use culprit_core::{
-    ColumnInfo, ConstraintIssue, ConstraintKind, ForeignKey, Result, dialect::GrammarProfile, telemetry::*,
-};
+use culprit_core::{Result, dialect::GrammarProfile, telemetry::*};
 use culprit_pgwire::rows::Row;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -14,8 +12,6 @@ pub use culprit_protocol::CatalogDefinitionKind as Kind;
 
 pub trait KindExt {
     fn dataset(self) -> SnapshotDataset;
-    fn source(self) -> &'static str;
-    fn object_type(self) -> &'static str;
 }
 
 impl KindExt for Kind {
@@ -30,36 +26,13 @@ impl KindExt for Kind {
             Self::Statistics => SnapshotDataset::Statistics,
         }
     }
-    fn source(self) -> &'static str {
-        match self {
-            Self::Columns => "pg_attribute",
-            Self::ForeignKeys | Self::Checks | Self::UnvalidatedChecks | Self::UnvalidatedConstraints => {
-                "pg_constraint"
-            }
-            Self::Objects | Self::Partitions => "pg_class",
-            Self::Triggers => "pg_trigger",
-            Self::Statistics => "pg_stats",
-        }
-    }
-    fn object_type(self) -> &'static str {
-        match self {
-            Self::Columns => "column",
-            Self::ForeignKeys => "foreign-key",
-            Self::Checks | Self::UnvalidatedChecks => "check-constraint",
-            Self::UnvalidatedConstraints => "constraint",
-            Self::Objects => "relation",
-            Self::Triggers => "trigger",
-            Self::Partitions => "partition",
-            Self::Statistics => "column-statistics",
-        }
-    }
 }
 pub struct CatalogReading {
     pub definition: NativeCatalogDefinition,
     row: Row,
 }
 pub fn decode(
-    kind: Kind,
+    object_type: &str,
     row: Row,
     database_oid: Option<&str>,
     max_sql_bytes: usize,
@@ -90,27 +63,18 @@ pub fn decode(
         }),
         None => None,
     };
-    let definition = NativeCatalogDefinition {
-        identity,
-        object_type: kind.object_type().into(),
-        properties,
-        definition,
-        predicate: None,
-    };
+    let definition =
+        NativeCatalogDefinition { identity, object_type: object_type.into(), properties, definition, predicate: None };
     if !definition.is_valid() {
         return Err(invalid());
     }
     Ok(CatalogReading { definition, row })
 }
-pub fn column(reading: CatalogReading) -> Result<ColumnInfo> {
-    let default = reading.row.text("definition");
-    culprit_core::catalog_projection::pg_catalog_column(&reading.definition, default).ok_or_else(invalid)
-}
-pub fn foreign_key(reading: CatalogReading) -> Result<ForeignKey> {
-    culprit_core::catalog_projection::pg_catalog_foreign_key(&reading.definition).ok_or_else(invalid)
-}
-pub fn constraint(reading: CatalogReading) -> Option<ConstraintIssue> {
-    culprit_core::catalog_projection::pg_catalog_constraint_issue(&reading.definition, ConstraintKind::Check, true)
+impl CatalogReading {
+    /// The caller may use the original definition only on an authorized live scan.
+    pub fn scan_definition(&self) -> Option<String> {
+        self.row.text("definition")
+    }
 }
 
 pub async fn statistics_visible<R: QueryRead>(reader: &mut R, sql: &str) -> Result<bool> {
