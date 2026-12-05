@@ -21,9 +21,21 @@ use std::{
 
 use culprit_core::ConnectionSecuritySpecExt;
 const STATEMENT_TIMEOUT: Duration = Duration::from_secs(8);
-const MAX_ROWS_READ: &str = "2000000";
-const MAX_BYTES_READ: &str = "134217728";
-const MAX_MEMORY_BYTES: &str = "134217728";
+/// Applied to every statement and bound into scheduled read grants.
+pub(crate) const READ_SETTINGS: &[(&str, &str)] = &[
+    ("wait_end_of_query", "1"),
+    ("timeout_overflow_mode", "throw"),
+    ("max_threads", "1"),
+    ("max_rows_to_read", "2000000"),
+    ("max_bytes_to_read", "134217728"),
+    ("max_memory_usage", "134217728"),
+    ("max_result_bytes", "7340032"),
+    ("result_overflow_mode", "throw"),
+    ("read_overflow_mode", "throw"),
+    ("cancel_http_readonly_queries_on_client_close", "1"),
+    ("output_format_json_quote_64bit_integers", "0"),
+    ("readonly", "1"),
+];
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -378,19 +390,10 @@ impl Client {
             .header("X-ClickHouse-Key", self.endpoint.password.expose_secret())
             .query("database", &self.endpoint.database)
             .query("query_id", id)
-            .query("wait_end_of_query", "1")
-            .query("max_execution_time", self.timeout.as_secs_f64().to_string())
-            .query("timeout_overflow_mode", "throw")
-            .query("max_threads", "1")
-            .query("max_rows_to_read", MAX_ROWS_READ)
-            .query("max_bytes_to_read", MAX_BYTES_READ)
-            .query("max_memory_usage", MAX_MEMORY_BYTES)
-            .query("max_result_bytes", "7340032")
-            .query("result_overflow_mode", "throw")
-            .query("read_overflow_mode", "throw")
-            .query("cancel_http_readonly_queries_on_client_close", "1")
-            .query("output_format_json_quote_64bit_integers", "0")
-            .query("readonly", "1");
+            .query("max_execution_time", self.timeout.as_secs_f64().to_string());
+        for &(name, value) in READ_SETTINGS {
+            request = request.query(name, value);
+        }
         if let Some(session) = &self.session {
             request = request.query("session_id", &session.id).query("session_timeout", "60");
             if session.established.load(Ordering::Acquire) {

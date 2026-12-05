@@ -1,17 +1,20 @@
 //! Source-owned safety admission is not a claim of measured database work or portable cost.
 use super::*;
 
-/// Bind the compiled statements and resolved driver versions to a recipe. Group lengths and field lengths
+/// Bind the compiled statements, resolved drivers and fixed server settings to a recipe. Group lengths and field lengths
 /// are encoded independently, so changing a boundary between two inputs changes the fingerprint.
 pub fn declared_read_fingerprint(
     drivers: &[(&str, &str)],
+    settings: &[(&str, &str)],
     statements: impl IntoIterator<Item = &'static str>,
 ) -> String {
-    let mut bytes = b"culprit-declared-read-v1".to_vec();
-    bytes.extend_from_slice(&(drivers.len() as u64).to_be_bytes());
-    for (name, version) in drivers {
-        append_fingerprint_field(&mut bytes, name);
-        append_fingerprint_field(&mut bytes, version);
+    let mut bytes = b"culprit-declared-read-v2".to_vec();
+    for pairs in [drivers, settings] {
+        bytes.extend_from_slice(&(pairs.len() as u64).to_be_bytes());
+        for (name, value) in pairs {
+            append_fingerprint_field(&mut bytes, name);
+            append_fingerprint_field(&mut bytes, value);
+        }
     }
     for statement in statements {
         append_fingerprint_field(&mut bytes, statement);
@@ -114,13 +117,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn declared_fingerprint_binds_driver_versions_and_statement_boundaries() {
+    fn declared_fingerprint_binds_driver_versions_settings_and_statement_boundaries() {
         let drivers = [("driver", "1.0")];
-        let hash = declared_read_fingerprint(&drivers, ["select 1", "select 2"]);
-        assert_ne!(hash, declared_read_fingerprint(&[("driver", "1.1")], ["select 1", "select 2"]));
-        assert_ne!(hash, declared_read_fingerprint(&drivers, ["select 2", "select 1"]));
-        assert_ne!(hash, declared_read_fingerprint(&drivers, ["select 1select 2"]));
-        assert_ne!(hash, declared_read_fingerprint(&drivers, ["select 1", "select 2", ""]));
+        let settings = [("readonly", "1")];
+        let statements = ["select 1", "select 2"];
+        let hash = declared_read_fingerprint(&drivers, &settings, statements);
+        assert_ne!(hash, declared_read_fingerprint(&[("driver", "1.1")], &settings, statements));
+        assert_ne!(hash, declared_read_fingerprint(&drivers, &[("readonly", "0")], statements));
+        assert_ne!(hash, declared_read_fingerprint(&[drivers[0], settings[0]], &[], statements));
+        assert_ne!(hash, declared_read_fingerprint(&drivers, &settings, ["select 2", "select 1"]));
+        assert_ne!(hash, declared_read_fingerprint(&drivers, &settings, ["select 1select 2"]));
+        assert_ne!(hash, declared_read_fingerprint(&drivers, &settings, ["select 1", "select 2", ""]));
     }
 }
 

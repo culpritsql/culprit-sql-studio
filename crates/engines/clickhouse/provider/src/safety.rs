@@ -14,7 +14,11 @@ pub(crate) fn policy(recipe: &RecipeDescriptor, declared: &Recipe) -> BuiltinRec
         purpose: recipe.purpose,
         selector: recipe.selector.clone(),
         component: component_version(),
-        templates_sha256: declared_read_fingerprint(drivers::RESOLVED, declared.templates()),
+        templates_sha256: declared_read_fingerprint(
+            drivers::RESOLVED,
+            crate::client::READ_SETTINGS,
+            declared.templates(),
+        ),
         budget: recipe.budget.clone(),
     }
 }
