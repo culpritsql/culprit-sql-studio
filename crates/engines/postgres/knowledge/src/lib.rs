@@ -3,6 +3,8 @@
 const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_postgres_portable::ID];
 
 pub use family_knowledge as family;
+pub mod settings;
+pub mod statements;
 
 pub mod checkpoint_pressure;
 pub mod checks;

@@ -2,7 +2,7 @@
 use crate::{native, probe, read::QueryRead, sessions::literal};
 use culprit_core::{Result, telemetry::*};
 use culprit_pgwire::rows::Row;
-use culprit_pgwire_host::activity;
+use culprit_yugabyte_knowledge::family::activity;
 
 pub(super) const SOURCE: &str = "pg_stat_progress_create_index";
 

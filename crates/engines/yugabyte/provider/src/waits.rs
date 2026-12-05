@@ -5,27 +5,7 @@ use culprit_pgwire_host::{Connector, ReadSession};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::{Instant, sleep_until};
 
-/// Only the native type/event establishes a category. A missing event is unknown, not measured CPU time.
-pub(crate) fn category(kind: &str, event: &str) -> &'static str {
-    if event == "WAL_Read" {
-        return "Storage";
-    }
-    if event.starts_with("WAL_") || event.starts_with("Raft_WaitingFor") {
-        return "Log";
-    }
-    if matches!(event, "LockedBatchEntry_Lock" | "ConflictResolution_WaitOnConflictingTxns") {
-        return "Lock";
-    }
-    match kind.to_ascii_lowercase().as_str() {
-        "cpu" => "CPU",
-        "lock" => "Lock",
-        "lwlock" | "bufferpin" => "Latch",
-        "rpcwait" => "RPC",
-        "diskio" | "io" => "Storage",
-        "client" => "Network",
-        _ => "Other",
-    }
-}
+pub(crate) use culprit_yugabyte_knowledge::activity::wait_category as category;
 
 pub(crate) async fn sample(connector: &Connector, requested: u32) -> Result<WaitSample> {
     let mut session = crate::read::application(connector.clone(), Duration::from_secs(requested.clamp(1, 60).into()));
@@ -36,7 +16,6 @@ async fn observe(session: &mut ReadSession, requested: u32) -> Result<WaitSample
     let p = probe::read_from(session).await?;
     let inventory =
         if p.global { Some(Ok::<_, culprit_core::Error>(global::nodes_from(session).await?)) } else { None };
-    let relation = if p.global { "pg_catalog.\"gv$pg_stat_activity\"" } else { "pg_catalog.pg_stat_activity" };
     let seconds = requested.clamp(1, 60);
     let started = Instant::now();
     let notices = session.notices();
@@ -50,17 +29,8 @@ async fn observe(session: &mut ReadSession, requested: u32) -> Result<WaitSample
         if tick > 0 {
             sleep_until(started + Duration::from_secs(tick.into())).await
         }
-        let rows = query(
-            session,
-            &format!(
-                "SELECT state,wait_event_type AS kind,wait_event AS event,count(*)::float8 AS n
-            FROM {relation} WHERE datid={} AND (state='active' OR state IS NULL)
-            AND backend_type IN ('client backend','yb-conn-mgr worker connection')
-            AND COALESCE(application_name,'') <> 'culprit' GROUP BY state,wait_event_type,wait_event",
-                p.oid
-            ),
-        )
-        .await?;
+        let sql = culprit_yugabyte_knowledge::activity::wait_samples_sql(p.oid, p.global);
+        let rows = query(session, &sql).await?;
         samples += 1.0;
         for row in rows {
             if row.text("state").is_none() {

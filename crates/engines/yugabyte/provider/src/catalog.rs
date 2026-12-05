@@ -265,9 +265,23 @@ pub(crate) async fn foreign_keys(reader: &mut impl QueryRead, probe: &Probe) -> 
     .collect()
 }
 
-pub(crate) async fn settings(client: &mut impl QueryRead) -> Result<Vec<Setting>> {
-    Ok(query(client,"SELECT name,setting,boot_val FROM pg_settings WHERE name LIKE 'yb_%' OR name IN ('work_mem','statement_timeout','lock_timeout','default_statistics_target','idle_in_transaction_session_timeout','plan_cache_mode','pg_stat_statements.track_planning')").await?.iter()
-        .map(|r|Setting{name:r.string("name"),value:r.string("setting"),default_value:r.text("boot_val"),scope:"YSQL node".into()}).collect())
+pub(crate) async fn settings(client: &mut impl QueryRead, node: Option<&str>) -> Result<Vec<Setting>> {
+    use culprit_core::telemetry::SettingObservation;
+    let node = node.ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceUnavailable.error())?;
+    let rows = culprit_yugabyte_knowledge::settings::READ
+        .acquire(CATALOG_ROW_LIMIT, |sql, names, limit| async move {
+            let values = culprit_pgwire_host::ArrayParameter::Text(names.into_iter().map(str::to_owned).collect());
+            client.query_array_rows(&sql, values, limit).await
+        })
+        .await?;
+    let rows = rows.into_iter().map(|row| SettingObservation::from_family_setting(row, Some(node)));
+    let mut settings = Vec::new();
+    for row in rows {
+        if let Some(setting) = row?.to_yugabyte_setting() {
+            settings.push(setting);
+        }
+    }
+    Ok(settings)
 }
 
 pub(crate) async fn constraints(
@@ -297,6 +311,55 @@ pub(crate) async fn constraints(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    struct SettingsReader(Option<Result<Vec<Row>>>);
+
+    #[async_trait::async_trait]
+    impl QueryRead for SettingsReader {
+        async fn query(&mut self, _: &str, _: usize) -> Result<Vec<Row>> {
+            panic!("settings use a bound allowlist")
+        }
+
+        async fn query_array_rows(
+            &mut self,
+            sql: &str,
+            values: culprit_pgwire_host::ArrayParameter,
+            limit: usize,
+        ) -> Result<Vec<Row>> {
+            let read = culprit_yugabyte_knowledge::settings::READ;
+            let culprit_pgwire_host::ArrayParameter::Text(names) = values else { panic!("expected text names") };
+            assert!(names.iter().map(String::as_str).eq(read.names()));
+            assert_eq!(sql, read.sql(CATALOG_ROW_LIMIT));
+            assert_eq!(limit, CATALOG_ROW_LIMIT);
+            self.0.take().expect("only one settings query")
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_publish_only_observed_node_values_and_preserve_shutdown_failure() {
+        use culprit_core::telemetry::CollectionStop;
+        let row = Row::from_fields([
+            ("name".into(), Some("max_connections".into())),
+            ("setting".into(), Some("100".into())),
+            ("boot_value".into(), None),
+            ("unit".into(), None),
+            ("source".into(), Some("configuration file".into())),
+            ("context".into(), Some("postmaster".into())),
+            ("pending_restart".into(), Some("f".into())),
+        ]);
+        let mut reader = SettingsReader(Some(Ok(vec![row])));
+        let no_node = settings(&mut reader, None).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&no_node), CollectionStop::SourceUnavailable);
+        let node = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let values = settings(&mut reader, Some(node)).await.unwrap();
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].value, "100");
+        assert_eq!(values[0].default_value, None);
+        assert_eq!(values[0].scope, "node");
+        let mut reader = SettingsReader(Some(Err(CollectionStop::CancellationUnconfirmed.error())));
+        let failure = settings(&mut reader, Some(node)).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&failure), CollectionStop::CancellationUnconfirmed);
+    }
 
     struct ConstraintReader(Vec<Row>);
 

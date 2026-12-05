@@ -1,7 +1,6 @@
 //! Provider host adapter for admitted routes, bounded reads, and planner execution over the wire transport.
 //! Native policy and plan interpretation are supplied by the session owner.
 
-pub mod activity;
 pub mod catalog;
 pub mod connect;
 pub mod executor;
@@ -11,7 +10,6 @@ pub mod policy;
 pub mod read;
 pub mod results;
 pub mod rows;
-pub mod settings;
 pub mod trust;
 
 pub use connect::{COLLECTOR, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state};

@@ -7,20 +7,7 @@ pub use read::*;
 
 pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::EngineId = crate::engine_ids::POSTGRES;
 
-const PRIMARY_MAINTENANCE_SETTINGS: &[&str] = &[
-    "autovacuum",
-    "autovacuum_vacuum_scale_factor",
-    "autovacuum_analyze_scale_factor",
-    "autovacuum_vacuum_threshold",
-    "autovacuum_vacuum_max_threshold",
-    "autovacuum_analyze_threshold",
-    "autovacuum_multixact_freeze_max_age",
-    "autovacuum_freeze_max_age",
-];
-
-fn applies_to_role(name: &str, database_writable: Option<bool>) -> bool {
-    !PRIMARY_MAINTENANCE_SETTINGS.contains(&name) || database_writable == Some(true)
-}
+use culprit_postgres_knowledge::{family::settings, settings::applies_to_role};
 
 impl SettingObservation {
     /// Native recovery role is separate from session write permission. Maintenance settings remain
@@ -35,79 +22,55 @@ impl SettingObservation {
     /// Project the observed native value. Missing values and unsupported scopes remain unavailable.
     /// This conversion does not establish a source owner, a complete catalog or action authority.
     pub fn to_postgres_setting(&self) -> Option<Setting> {
-        if !self.is_valid() || self.namespace != "pg_catalog.pg_settings" || self.nature != SettingNature::Configuration
-        {
-            return None;
-        }
-        let scope = match self.scope {
-            MeasurementScope::Server => "server",
-            MeasurementScope::Session => "session",
-            _ => return None,
-        };
-        let observed = self.value_in_use.as_deref().or(self.value.as_deref())?;
-        Some(Setting {
-            name: self.name.clone(),
-            value: pretty_value(observed, self.unit.as_deref())?,
-            default_value: self.default_value.as_deref().and_then(|value| pretty_value(value, self.unit.as_deref())),
-            scope: scope.into(),
-        })
+        self.project_family_setting()
+            .filter(|_| matches!(self.scope, MeasurementScope::Server | MeasurementScope::Session))
     }
 
-    /// Project a node-qualified YugabyteDB `pg_settings` observation (`pg_catalog.pg_settings@<node>`).
+    /// Project a node-qualified YugabyteDB observation from its original setting.
     pub fn to_yugabyte_setting(&self) -> Option<Setting> {
-        const PREFIX: &str = "pg_catalog.pg_settings@";
-        if !self.is_valid()
-            || !self.namespace.starts_with(PREFIX)
-            || self.namespace.len() <= PREFIX.len()
-            || self.scope != MeasurementScope::Node
-            || self.nature != SettingNature::Configuration
-        {
+        self.project_family_setting().filter(|_| self.scope == MeasurementScope::Node)
+    }
+
+    fn project_family_setting(&self) -> Option<Setting> {
+        if !self.is_valid() || self.nature != SettingNature::Configuration {
             return None;
         }
-        let observed = self.value_in_use.as_deref().or(self.value.as_deref())?;
-        Some(Setting {
-            name: self.name.clone(),
-            value: pretty_value(observed, self.unit.as_deref())?,
-            default_value: self.default_value.as_deref().and_then(|value| pretty_value(value, self.unit.as_deref())),
-            scope: "node".into(),
-        })
+        settings::project(
+            &self.namespace,
+            self.scope,
+            &self.name,
+            self.value_in_use.as_deref().or(self.value.as_deref()),
+            self.unit.as_deref(),
+            self.default_value.as_deref(),
+        )
     }
-}
 
-fn pretty_value(value: &str, unit: Option<&str>) -> Option<String> {
-    let Some(unit) = unit else { return Some(value.into()) };
-    let number = match value.trim().parse::<i64>() {
-        Ok(number) => number,
-        Err(_) if matches!(unit, "B" | "kB" | "8kB" | "16kB" | "32kB" | "MB" | "ms" | "s" | "min") => return None,
-        Err(_) => return Some(value.into()),
-    };
-    if number < 0 {
-        return Some(number.to_string());
+    /// Bind an owner-decoded row to the shared settings observation envelope.
+    pub fn from_family_setting(row: settings::SettingRow, node: Option<&str>) -> crate::Result<Self> {
+        let scope = row.scope(if node.is_some() { MeasurementScope::Node } else { MeasurementScope::Server });
+        let observation = Self {
+            source: settings::SOURCE.into(),
+            namespace: settings::namespace(node),
+            name: row.name,
+            scope,
+            nature: SettingNature::Configuration,
+            value: None,
+            value_in_use: row.setting,
+            value_for_secondary: None,
+            unit: row.unit,
+            native_context: Some(row.context),
+            pending_restart: Some(row.pending_restart),
+            native_is_default: Some(row.source == "default"),
+            native_source: Some(row.source),
+            default_source: if row.boot_value.is_some() {
+                SettingDefaultSource::NativeValue
+            } else {
+                SettingDefaultSource::Unknown
+            },
+            default_value: row.boot_value,
+        };
+        observation.is_valid().then_some(observation).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
-    const MEMORY: &[(&str, i64)] = &[("TB", 1 << 40), ("GB", 1 << 30), ("MB", 1 << 20), ("kB", 1 << 10), ("B", 1)];
-    const TIME: &[(&str, i64)] = &[("d", 86_400_000), ("h", 3_600_000), ("min", 60_000), ("s", 1_000), ("ms", 1)];
-    let (base, scale) = match unit {
-        "B" => (MEMORY, 1),
-        "kB" => (MEMORY, 1 << 10),
-        "8kB" => (MEMORY, 8 << 10),
-        "16kB" => (MEMORY, 16 << 10),
-        "32kB" => (MEMORY, 32 << 10),
-        "MB" => (MEMORY, 1 << 20),
-        "ms" => (TIME, 1),
-        "s" => (TIME, 1_000),
-        "min" => (TIME, 60_000),
-        _ => return Some(format!("{value} {unit}")),
-    };
-    let amount = number.checked_mul(scale)?;
-    if amount == 0 {
-        return Some(format!("0{}", base.last().map(|(unit, _)| *unit).unwrap_or("")));
-    }
-    for (label, size) in base {
-        if amount % size == 0 {
-            return Some(format!("{}{label}", amount / size));
-        }
-    }
-    Some(amount.to_string())
 }
 
 #[cfg(test)]

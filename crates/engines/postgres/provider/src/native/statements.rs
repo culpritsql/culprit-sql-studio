@@ -2,7 +2,7 @@
 use super::metadata::{Metadata, StatementCatalog};
 use super::*;
 use culprit_core::{Error, ErrorCode, ResetMarker, StatementTemporaryWork, telemetry::*};
-use std::collections::BTreeMap;
+use culprit_postgres_knowledge::family::statements as family;
 
 pub(crate) struct Layout {
     pub total: &'static str,
@@ -144,7 +144,7 @@ fn temporary_projection(layout: &Layout) -> String {
 }
 
 fn integer_value(row: &Row, name: &str) -> Result<Option<String>> {
-    row.text(name).map(|value| value.parse::<u64>().map(|value| value.to_string()).map_err(|_| invalid())).transpose()
+    family::integer(row, name).map(|value| value.map(String::from))
 }
 
 fn metrics(meta: &Metadata, layout: &Layout) -> Vec<MetricSpec> {
@@ -340,22 +340,14 @@ pub(crate) fn query(
 ) -> Result<String> {
     let catalog = catalog(meta)?;
     let layout = Layout::detect(catalog, meta.version)?;
-    let mut columns =
-        vec!["s.userid::text AS userid".into(), "s.dbid::text AS dbid".into(), "s.queryid::text AS queryid".into()];
-    columns.push(format!("{} AS observed_at", iso("pg_catalog.clock_timestamp()")));
-    if layout.toplevel {
-        columns.push("s.toplevel::text AS toplevel".into());
-    }
+    let mut columns = family::entry_columns(true, layout.toplevel);
     for name in ["stats_since", "minmax_stats_since"] {
         if catalog.columns.contains(name) {
-            columns.push(format!("{} AS {name}", iso(&format!("s.{name}"))));
+            columns.push(family::clock_column(&format!("s.{name}"), name));
         }
     }
     if definitions {
-        columns.push(format!(
-            "CASE WHEN pg_catalog.octet_length(s.query)<={max_sql_bytes} THEN s.query ELSE NULL END AS query"
-        ));
-        columns.push("pg_catalog.octet_length(s.query)::text AS source_text_bytes".into());
+        columns.extend(family::DefinitionColumn::Query.columns(max_sql_bytes));
     } else {
         for spec in metrics(meta, &layout) {
             if catalog.columns.contains(spec.column) {
@@ -377,12 +369,9 @@ pub(crate) fn query(
             }
         }
     }
-    Ok(format!(
-        "SELECT {} FROM {}.pg_stat_statements({definitions}) s WHERE s.dbid={} LIMIT {limit}",
-        columns.join(","),
-        crate::rows::quote_ident_for(profile, &catalog.schema),
-        meta.database_oid
-    ))
+    let database_oid = meta.database_oid.parse().map_err(|_| invalid())?;
+    let function = format!("{}.pg_stat_statements", crate::rows::quote_ident_for(profile, &catalog.schema));
+    Ok(family::point_sql(&function, database_oid, None, definitions, &columns, limit))
 }
 fn identity(row: &Row, meta: &Metadata) -> Result<NativeQueryIdentity> {
     entry_identity(row, &meta.database_oid, &meta.started_at)
@@ -405,23 +394,12 @@ fn qualified_identity(
     started_at: &str,
     native: &culprit_postgres_knowledge::family::statements::StatementIdentity,
 ) -> Result<NativeQueryIdentity> {
-    let query_id = native.query_id.to_string();
-    let dbid = native.database_oid.to_string();
-    if dbid != database_oid {
-        return Err(invalid());
-    }
-    let mut qualifiers = BTreeMap::from([
-        ("userid".into(), native.user_oid.to_string()),
-        ("dbid".into(), dbid),
-        ("postmaster_started_at".into(), canonical_time(started_at)?),
-    ]);
-    if let Some(top_level) = native.top_level {
-        qualifiers.insert("toplevel".into(), top_level.to_string());
-    }
-    if let Some(value) = row.text("stats_since") {
-        qualifiers.insert("stats_since".into(), canonical_time(&value)?);
-    }
-    Ok(NativeQueryIdentity { query_id, qualifiers })
+    culprit_postgres_knowledge::statements::entry_identity(
+        *native,
+        database_oid,
+        started_at,
+        row.value("stats_since").flatten(),
+    )
 }
 fn reset_marker(row: &Row, name: &str) -> Result<ResetMarker> {
     row.text(name)
@@ -430,11 +408,7 @@ fn reset_marker(row: &Row, name: &str) -> Result<ResetMarker> {
         .map(|value| value.unwrap_or(ResetMarker::Unknown))
 }
 fn number(row: &Row, name: &str) -> Result<Option<f64>> {
-    row.text(name)
-        .map(|value| {
-            value.parse::<f64>().ok().filter(|number| number.is_finite() && *number >= 0.0).ok_or_else(invalid)
-        })
-        .transpose()
+    family::nonnegative(row, name)
 }
 pub(crate) fn counters(row: &Row, meta: &Metadata) -> Result<StatementCounterSample> {
     let layout = Layout::detect(catalog(meta)?, meta.version)?;
@@ -501,51 +475,10 @@ pub(crate) fn definition(
     max_sql_bytes: usize,
     grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<QueryDefinition> {
-    let statement = culprit_postgres_knowledge::family::statements::identity(row)?;
+    let statement = family::identity(row)?;
     let identity = qualified_identity(row, &meta.database_oid, &meta.started_at, &statement)?;
-    let native = culprit_postgres_knowledge::family::statements::definition(row, statement, "query")?;
-    let source_text_bytes = native.text_bytes.map(String::from);
-    let raw = native.text;
-    let ((origin, monitoring_template_id), sql) = match raw.as_deref() {
-        Some("<insufficient privilege>") => (
-            (StatementOrigin::Unknown, None),
-            DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
-        ),
-        Some("<command string not enabled>") => {
-            ((StatementOrigin::Unknown, None), DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing })
-        }
-        Some(text) if text.trim().is_empty() => {
-            ((StatementOrigin::Unknown, None), DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing })
-        }
-        Some(text) => {
-            (StatementOrigin::from_sql_for_grammar(text, grammar), DefinitionPayload::sql_with_grammar(text, grammar))
-        }
-        None => (
-            (StatementOrigin::Unknown, None),
-            DefinitionPayload::Unavailable {
-                reason: if source_text_bytes
-                    .as_deref()
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .is_some_and(|bytes| bytes > max_sql_bytes)
-                {
-                    PayloadUnavailable::Oversized
-                } else {
-                    PayloadUnavailable::Missing
-                },
-            },
-        ),
-    };
-    Ok(QueryDefinition {
-        variant_family: None,
-        id: identity.definition_id(source)?,
-        identity,
-        origin,
-        monitoring_template_id,
-        context: Default::default(),
-        context_available: false,
-        source_text_bytes,
-        sql,
-    })
+    let native = family::definition(row, statement, family::DefinitionColumn::Query.alias())?;
+    QueryDefinition::from_family_statement(identity, native, source, max_sql_bytes, grammar)
 }
 
 /// Every selected row remains one native userid/dbid/queryid/top-level entry and counter lifetime.

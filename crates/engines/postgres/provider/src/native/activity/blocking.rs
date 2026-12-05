@@ -215,7 +215,8 @@ fn pid(row: &Row) -> Result<u32> {
     text(row, "pid")?.parse().map_err(|_| invalid())
 }
 fn selectors(frame: &ActivityFrame, indices: &BTreeSet<usize>) -> Result<String> {
-    indices.iter().map(|index| selector(&frame.records[*index])).collect::<Result<Vec<_>>>().map(|rows| rows.join(","))
+    let rows = indices.iter().map(|index| selector(&frame.records[*index])).collect::<Result<Vec<_>>>()?;
+    Ok(rows.iter().map(|row| row.sql()).collect::<Vec<_>>().join(","))
 }
 fn decode_edges(rows: Vec<Row>, expected: &BTreeSet<u32>) -> Result<Edges> {
     let mut edges = BTreeMap::new();

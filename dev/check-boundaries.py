@@ -2773,6 +2773,26 @@ def verify_family_catalog_wire_binding(root, rust):
                                             "family catalog read and decoding belong to Knowledge"))
 
 
+def verify_family_read_ownership(root, rust):
+    # These are native query shapes, not transport or source-registration names.
+    templates = re.compile(
+        r"name\s*=\s*ANY\(\$1::text\[\]\)|"
+        r"SELECT\s+a\.pid::text\s+AS\s+pid,\s*CASE\s+WHEN\s+pg_catalog\.octet_length\(a\.query\)|"
+        r"CASE\s+WHEN\s+pg_catalog\.octet_length\(s\.query\)|"
+        r"to_jsonb\(a\)::text\s+AS\s+sample\s+FROM|"
+        r"row_number\(\)\s+OVER\s*\(ORDER BY total_ms DESC\)|"
+        r"CASE\s+WHEN\s+count\(\*\)=1\s+THEN\s+min\(userid\)", re.IGNORECASE,
+    )
+    for crate in ("culprit-pgwire-host", "engines/postgres/provider", "engines/yugabyte/provider"):
+        directory = root / "crates" / crate / "src"
+        if not (directory / "lib.rs").is_file():
+            continue
+        for path, code in rust.under(directory):
+            if match := templates.search(code):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "family native statement belongs to Knowledge"))
+
+
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
 LOCATOR_MACRO = re.compile(r"\bmacro_rules!\s+locate_error\s*\{")
 LOCATOR_CTOR = re.compile(r"\b__new_code_rule_locator\b")
@@ -3308,6 +3328,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
     verify_family_catalog_wire_binding(root, rust)
+    verify_family_read_ownership(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)

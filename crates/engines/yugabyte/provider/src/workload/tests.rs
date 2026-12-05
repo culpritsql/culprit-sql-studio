@@ -201,7 +201,15 @@ async fn detected_projection_never_returns_a_multi_population_temp_sum_or_an_uns
     let sql = &reader.calls[1];
     assert!(sql.contains("NULL::text AS temp_blks_read"));
     assert!(!sql.contains("sum(temp_blks") && !sql.contains("min(temp_blks"));
-    assert!(single_identity(&statement(&[]), &global).is_none());
+    assert!(
+        culprit_yugabyte_knowledge::statements::grouped_identity(
+            &statement(&[]),
+            global.oid,
+            global.node.as_deref(),
+            global.cluster,
+        )
+        .is_none()
+    );
     let mut reader =
         Reader { replies: [Ok(columns()), Ok(vec![statement(&[])])].into(), calls: vec![], notice_on: None };
     statement_rows(&mut reader, &probe(), "public.pg_stat_statements", 5).await.unwrap();
@@ -315,7 +323,8 @@ async fn typed_terminal_stops_cannot_trigger_optional_reset_fallback_or_followup
 
 #[tokio::test]
 async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads() {
-    use crate::{native::statements, statement_metrics::METRICS};
+    use crate::native::statements;
+    use culprit_yugabyte_knowledge::statement_metrics::METRICS;
 
     for storage in [false, true] {
         for rpc in [false, true] {

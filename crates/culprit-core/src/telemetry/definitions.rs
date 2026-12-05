@@ -138,6 +138,32 @@ pub struct QueryDefinition {
 }
 
 impl QueryDefinition {
+    /// Bind source-owned text and identity to this exact selected definition envelope.
+    pub fn from_family_statement(
+        identity: NativeQueryIdentity,
+        native: culprit_postgres_family_knowledge::statements::StatementDefinition,
+        source: &CollectionDescription,
+        max_sql_bytes: usize,
+        grammar: &crate::dialect::GrammarProfile,
+    ) -> Result<Self> {
+        let source_text_bytes = native.text_bytes.map(String::from);
+        let text = native.bounded_text(max_sql_bytes)?;
+        let (origin, monitoring_template_id) = text
+            .text()
+            .map_or((StatementOrigin::Unknown, None), |raw| StatementOrigin::from_sql_for_grammar(raw, grammar));
+        Ok(Self {
+            id: identity.definition_id(source)?,
+            identity,
+            origin,
+            monitoring_template_id,
+            variant_family: None,
+            context: Default::default(),
+            context_available: false,
+            source_text_bytes,
+            sql: text.payload(grammar),
+        })
+    }
+
     /// Exact native definition namespace only. Payload availability and wrapper hashes cannot repair a foreign ID.
     pub(super) fn matches_source(&self, source: &CollectionDescription) -> Result<bool> {
         Ok(self.id == self.identity.definition_id(source)?)

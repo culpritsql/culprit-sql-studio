@@ -3048,6 +3048,26 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "SQLite capture selection"):
                         BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
 
+    def test_wire_and_provider_layers_cannot_restore_family_statements(self):
+        for crate, sql in (
+            ("culprit-pgwire-host", "SELECT name WHERE name=ANY($1::text[])"),
+            ("culprit-pgwire-host", "SELECT a.pid::text AS pid, CASE WHEN pg_catalog.octet_length(a.query)<100 THEN a.query END"),
+            ("engines/postgres/provider", "SELECT row_number() OVER (ORDER BY total_ms DESC)"),
+            ("engines/yugabyte/provider", "SELECT CASE WHEN count(*)=1 THEN min(userid) END"),
+            ("engines/yugabyte/provider", "SELECT CASE WHEN pg_catalog.octet_length(s.query)<100 THEN s.query END"),
+            ("engines/yugabyte/provider", "SELECT to_jsonb(a)::text AS sample FROM pg_stat_activity a"),
+        ):
+            with self.subTest(crate=crate, sql=sql), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "crates" / crate / "src/lib.rs"
+                source.parent.mkdir(parents=True)
+                template = f'fn statement() {{ let _ = "{sql}"; }}'
+                source.write_text("#[cfg(test)] " + template)
+                BOUNDARIES.verify_family_read_ownership(root, BOUNDARIES.RustSources(root))
+                source.write_text(template)
+                with self.assertRaisesRegex(RuntimeError, "family native statement belongs to Knowledge"):
+                    BOUNDARIES.verify_family_read_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_clickhouse_provider_cannot_restore_an_inline_or_included_read(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -16,7 +16,6 @@ mod resources;
 mod row;
 mod sessions;
 pub mod sources;
-mod statement_metrics;
 mod telemetry;
 mod terminations;
 #[cfg(test)]

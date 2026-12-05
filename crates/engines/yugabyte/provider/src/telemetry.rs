@@ -182,7 +182,8 @@ impl SnapshotReader for Reader {
         )?;
         let limit = self.budget.max_snapshot_rows as usize + 1;
         if matches!(self.recipe, Recipe::Schema(schema::Kind::Settings)) {
-            let values = culprit_pgwire_host::settings::parameter(schema::SETTINGS.iter().copied());
+            let names = culprit_yugabyte_knowledge::settings::READ.names();
+            let values = culprit_pgwire_host::ArrayParameter::Text(names.map(str::to_owned).collect());
             self.io.begin_array_stream(&sql, values, limit).await
         } else {
             self.io.begin_stream(&sql, limit).await

@@ -2,7 +2,8 @@
 use super::*;
 use culprit_core::MeasurementScope;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_pgwire_host::{NativeRead, activity as sql_activity};
+use culprit_core::telemetry::family_activity as sql_activity;
+use culprit_pgwire_host::NativeRead;
 const MAX_BASELINE_ROWS: u32 = 500;
 const MAX_BASELINE_QUERIES: u32 = 8; // Three metadata reads at either bound, one local frame and owned setup.
 pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
@@ -67,18 +68,12 @@ async fn capture<R: culprit_pgwire_host::NoticeRead>(
 ) -> Result<FrozenObservation> {
     let before = metadata::read(reader, host, port).await?;
     let notices = reader.notices();
-    let sql = culprit_yugabyte_knowledge::family::activity::query_layout(
-        false,
-        "'client backend','yb-conn-mgr worker connection'",
-        ",a.yb_backend_xid::text AS transaction_id",
-        request.budget.max_snapshot_rows as usize + 1,
-    );
-    let read = sql_activity::observe_baseline_rows(
-        reader,
-        &sql,
+    let sql = culprit_yugabyte_knowledge::activity::selected_query(request.budget.max_snapshot_rows as usize + 1);
+    let read_session = &mut *reader;
+    let read = sql_activity::observe(
         &before.probe.oid.to_string(),
-        &request.budget,
-        culprit_yugabyte_knowledge::family::activity::statement_identity,
+        request.budget.max_snapshot_rows as usize,
+        |cap| async move { read_session.query(&sql, cap).await },
     )
     .await?;
     let after = metadata::read(reader, host, port).await?;

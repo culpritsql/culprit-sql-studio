@@ -1,80 +1,35 @@
-//! PostgreSQL allowlisted configuration reader built on shared `culprit-pgwire::settings`.
+//! Bind PostgreSQL settings observations to their held read and capture envelopes.
 use super::*;
-use culprit_core::{MeasurementScope, telemetry::*};
-
-pub use culprit_pgwire_host::settings::parameter;
-pub use culprit_postgres_knowledge::family::settings::query;
+use culprit_core::telemetry::*;
+use culprit_postgres_knowledge::settings::SELECTED;
 
 mod scan;
 pub(crate) use scan::{CollectedSettings, scan};
 
-pub(crate) const SETTINGS: &[&str] = &[
-    "pg_stat_statements.max",
-    "pg_stat_statements.track",
-    "pg_stat_statements.track_planning",
-    "shared_buffers",
-    "wal_buffers",
-    "work_mem",
-    "maintenance_work_mem",
-    "effective_cache_size",
-    "random_page_cost",
-    "seq_page_cost",
-    "effective_io_concurrency",
-    "max_connections",
-    "autovacuum",
-    "autovacuum_vacuum_scale_factor",
-    "autovacuum_analyze_scale_factor",
-    "autovacuum_vacuum_threshold",
-    "autovacuum_vacuum_max_threshold",
-    "autovacuum_analyze_threshold",
-    "autovacuum_multixact_freeze_max_age",
-    "autovacuum_freeze_max_age",
-    "jit",
-    "jit_above_cost",
-    "track_io_timing",
-    "track_wal_io_timing",
-    "log_lock_waits",
-    "default_statistics_target",
-];
-pub(crate) const ADVICE: &[&str] = &["wal_compression", "constraint_exclusion", "max_slot_wal_keep_size"];
-const COLLECTION: &[&str] = &[
-    "max_parallel_workers_per_gather",
-    "statement_timeout",
-    "lock_timeout",
-    "default_transaction_read_only",
-    "application_name",
-    "track_activities",
-    "stats_fetch_consistency",
-];
-
 pub(crate) fn capture_rows() -> u32 {
-    (SETTINGS.len() + ADVICE.len() + COLLECTION.len()) as u32
-}
-
-fn capture_names() -> impl Iterator<Item = &'static str> {
-    SETTINGS.iter().chain(ADVICE).chain(COLLECTION).copied()
+    SELECTED.rows() as u32
 }
 
 pub(crate) fn capture_query(limit: usize) -> String {
-    query(&capture_names().collect::<Vec<_>>(), limit)
+    SELECTED.sql(limit)
 }
 
 pub(crate) fn capture_parameter() -> culprit_pgwire_host::ArrayParameter {
-    parameter(capture_names())
+    parameter(SELECTED.names())
+}
+
+pub(crate) fn parameter(names: impl IntoIterator<Item = &'static str>) -> culprit_pgwire_host::ArrayParameter {
+    culprit_pgwire_host::ArrayParameter::Text(names.into_iter().map(str::to_owned).collect())
 }
 
 pub(crate) fn decode(row: &Row) -> Result<SettingObservation> {
-    culprit_pgwire_host::settings::decode_native(
-        row,
-        capture_names(),
-        MeasurementScope::Server,
-        culprit_postgres_knowledge::family::settings::scope,
-    )
+    SettingObservation::from_family_setting(SELECTED.decode(row)?, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::MeasurementScope;
     #[test]
     fn capture_allowlist_excludes_credentials_and_retains_native_scope_and_units() {
         let sql = capture_query(1000);
