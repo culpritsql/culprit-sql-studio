@@ -122,18 +122,3 @@ pub fn push_unique_constraint_issue(issues: &mut Vec<ConstraintIssue>, issue: Co
         issues.push(issue);
     }
 }
-
-/// Projects a PostgreSQL `NativeCatalogCounters` (`sequence`) into `SequenceCapacity`.
-pub fn pg_sequence_capacity(reading: &NativeCatalogCounters) -> Option<SequenceCapacity> {
-    let values = &reading.catalog.properties;
-    Some(SequenceCapacity {
-        name: values.get("name")?.clone(),
-        table: values.get("table_name").cloned(),
-        current: values.get("current_value")?.clone(),
-        increment: values.get("step")?.clone(),
-        minimum: values.get("min_value")?.clone(),
-        maximum: values.get("max_value")?.clone(),
-        cycles: values.get("cycle").is_some_and(|value| value == "t" || value == "true"),
-        allocated: true,
-    })
-}

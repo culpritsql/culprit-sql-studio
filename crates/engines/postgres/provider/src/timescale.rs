@@ -7,11 +7,12 @@ use crate::{probe::Probe, rows::Row};
 use culprit_core::{Coverage, Workload};
 use culprit_postgres_knowledge::scan::{ScanCatalog, ScanOperations};
 
+#[cfg(test)]
 use culprit_model::Counter;
 use culprit_postgres_knowledge::timescale::{
-    Chunk, ExtensionRead, Hypertable, IndexSize, apply_hypertables, apply_index_sizes, assign_chunk_storage,
-    chunks_sql, hypertable_sizes, hypertables_sql, indexes_sql, qualify_index_usage, retain_application_catalog,
-    unresolved_catalog,
+    ExtensionRead, apply_hypertables, apply_index_sizes, assign_chunk_storage, chunks_sql, decode_chunk,
+    decode_hypertable, decode_index_size, hypertable_sizes, hypertables_sql, indexes_sql, qualify_index_usage,
+    retain_application_catalog, unresolved_catalog,
 };
 
 const ROW_LIMIT: usize = culprit_core::limits::MAX_RESULT_ROWS - 1;
@@ -58,7 +59,7 @@ pub async fn collect(
     let hypertables = read_extension(
         client,
         &hypertables_sql(schema, limit),
-        hypertable,
+        decode_hypertable,
         &mut coverage,
         &culprit_postgres_knowledge::PostgresRead::Hypertables.source(),
     )
@@ -92,7 +93,7 @@ pub async fn collect(
     let chunks = read_extension(
         client,
         &chunks_sql(schema, limit),
-        chunk,
+        decode_chunk,
         &mut coverage,
         &culprit_postgres_knowledge::PostgresRead::Chunks.source(),
     )
@@ -104,7 +105,7 @@ pub async fn collect(
     let indexes = read_extension(
         client,
         &indexes_sql(schema, limit),
-        index_size,
+        decode_index_size,
         &mut coverage,
         &culprit_postgres_knowledge::PostgresRead::HypertableIndexes.source(),
     )
@@ -118,75 +119,12 @@ pub async fn collect(
     coverage
 }
 
-fn counter(row: &Row, alias: &str) -> culprit_core::Result<Option<Counter>> {
-    row.value(alias).ok_or_else(culprit_pgwire_host::helpers::invalid)?.map(Counter::parse).transpose()
-}
-
-fn rows(row: &Row) -> culprit_core::Result<Option<f64>> {
-    row.value("rows")
-        .ok_or_else(culprit_pgwire_host::helpers::invalid)?
-        .map(|value| {
-            value
-                .parse::<f64>()
-                .ok()
-                .filter(|value| value.is_finite() && *value >= 0.0)
-                .ok_or_else(culprit_pgwire_host::helpers::invalid)
-        })
-        .transpose()
-}
-
-fn hypertable(row: &Row) -> culprit_core::Result<Hypertable> {
-    use culprit_pgwire_host::helpers::{flag, text};
-    Ok(Hypertable {
-        schema_name: text(row, "schema_name")?,
-        table_name: text(row, "table_name")?,
-        rows: rows(row)?,
-        num_chunks: counter(row, "num_chunks")?,
-        compressed_chunks: counter(row, "compressed_chunks")?,
-        dimensions: row
-            .value("dimensions")
-            .ok_or_else(culprit_pgwire_host::helpers::invalid)?
-            .map(|value| value.split(culprit_pgwire::rows::LIST_SEPARATOR).map(str::to_owned).collect())
-            .unwrap_or_default(),
-        compression_enabled: flag(row, "compression_enabled")?,
-        table_bytes: counter(row, "table_bytes")?,
-        index_bytes: counter(row, "index_bytes")?,
-        toast_bytes: counter(row, "toast_bytes")?,
-        total_bytes: counter(row, "total_bytes")?,
-    })
-}
-
-fn chunk(row: &Row) -> culprit_core::Result<Chunk> {
-    use culprit_pgwire_host::helpers::{flag, text};
-    Ok(Chunk {
-        hypertable_schema: text(row, "hypertable_schema")?,
-        hypertable_name: text(row, "hypertable_name")?,
-        chunk_schema: text(row, "chunk_schema")?,
-        chunk_name: text(row, "chunk_name")?,
-        is_compressed: flag(row, "is_compressed")?,
-        rows: rows(row)?,
-        table_bytes: counter(row, "table_bytes")?,
-        index_bytes: counter(row, "index_bytes")?,
-        toast_bytes: counter(row, "toast_bytes")?,
-        total_bytes: counter(row, "total_bytes")?,
-    })
-}
-
-fn index_size(row: &Row) -> culprit_core::Result<IndexSize> {
-    use culprit_pgwire_host::helpers::text;
-    Ok(IndexSize {
-        schema_name: text(row, "schema_name")?,
-        table_name: text(row, "table_name")?,
-        indexname: text(row, "indexname")?,
-        bytes: counter(row, "bytes")?,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sources;
     use culprit_core::engine_ids;
+    use culprit_postgres_knowledge::timescale::Hypertable;
 
     #[tokio::test]
     #[ignore = "requires dev/timescale and CULPRIT_TIMESCALE_TEST_PORT"]

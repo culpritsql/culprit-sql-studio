@@ -442,6 +442,22 @@ mod index_tests {
 mod tests {
     use super::*;
     #[test]
+    fn retained_sequence_projects_exact_signed_limits_only_after_first_value() {
+        let mut values = BTreeMap::from([
+            ("name".into(), "public.slot_sequence".into()),
+            ("step".into(), "-1".into()),
+            ("min_value".into(), "-9223372036854775808".into()),
+            ("max_value".into(), "9223372036854775807".into()),
+        ]);
+        assert!(project_sequence(&values).is_none());
+        values.insert("current_value".into(), "-9223372036854775807".into());
+        let sequence = project_sequence(&values).unwrap();
+        assert_eq!(sequence.current, "-9223372036854775807");
+        assert_eq!(sequence.minimum, "-9223372036854775808");
+        assert_eq!(sequence.increment, "-1");
+    }
+
+    #[test]
     fn rows_after_a_statistics_reset_come_from_the_planner() {
         // No vacuum or analyze since the counters started: n_live_tup counts only inserts minus deletes since.
         assert!(ROWS_SQL.contains("s.last_autoanalyze IS NULL THEN greatest(c.reltuples, s.n_live_tup)"));
@@ -508,4 +524,80 @@ pub fn project_archived_index(
         opclasses,
         counters_since: None,
     })
+}
+
+pub fn sequence_query(limit: Option<usize>) -> String {
+    let sql="SELECT sc.oid::text AS sequence_oid, (SELECT oid::text FROM pg_database WHERE datname=current_database()) AS database_oid, s.schemaname || '.' || s.sequencename AS name,
+ own.table_name,
+ s.last_value::text AS current_value,
+ s.increment_by::text AS step,
+ GREATEST(s.min_value, COALESCE(own.col_min, s.min_value))::text AS min_value,
+ LEAST(s.max_value, COALESCE(own.col_max, s.max_value))::text AS max_value,
+ s.cycle
+ FROM pg_sequences s
+ JOIN pg_namespace sn ON sn.nspname = s.schemaname
+ JOIN pg_class sc ON sc.relnamespace = sn.oid AND sc.relname = s.sequencename AND sc.relkind = 'S'
+ LEFT JOIN LATERAL (
+     SELECT tn.nspname || '.' || tc.relname AS table_name,
+            CASE a.atttypid WHEN 21 THEN -32768::bigint WHEN 23 THEN -2147483648::bigint END AS col_min,
+            CASE a.atttypid WHEN 21 THEN 32767::bigint WHEN 23 THEN 2147483647::bigint END AS col_max
+       FROM pg_depend d
+       JOIN pg_class tc ON tc.oid = d.refobjid
+       JOIN pg_namespace tn ON tn.oid = tc.relnamespace
+       JOIN pg_attribute a ON a.attrelid = tc.oid AND a.attnum = d.refobjsubid AND NOT a.attisdropped
+      WHERE d.classid = 'pg_class'::regclass
+        AND d.objid = sc.oid
+        AND d.refclassid = 'pg_class'::regclass
+        AND d.refobjsubid > 0
+        AND d.deptype IN ('a', 'i')
+      LIMIT 1
+ ) own ON true
+ WHERE s.schemaname NOT IN ('pg_catalog', 'information_schema')";
+    match limit {
+        Some(limit) => format!("{sql} LIMIT {limit}"),
+        None => sql.into(),
+    }
+}
+
+pub struct SequenceEvidence {
+    pub identity: NativeIdentity,
+    pub properties: BTreeMap<String, String>,
+}
+
+pub fn decode_sequence(row: &impl NativeRow) -> Result<SequenceEvidence> {
+    let identity = NativeIdentity::new(integer(row, "sequence_oid")?.to_string())
+        .qualified("database_oid", integer(row, "database_oid")?.to_string());
+    let mut properties = BTreeMap::new();
+    for name in ["name", "table_name", "current_value", "step", "min_value", "max_value", "cycle"] {
+        if let Some(value) = row.value(name).flatten().map(str::to_owned) {
+            properties.insert(name.into(), value);
+        }
+    }
+    for name in ["current_value", "step", "min_value", "max_value"] {
+        if let Some(value) = properties.get(name) {
+            value.parse::<i64>().map_err(|_| invalid())?;
+        }
+    }
+    Ok(SequenceEvidence { identity, properties })
+}
+
+/// Portable allocation bounds from the original signed sequence values.
+pub fn project_sequence(values: &BTreeMap<String, String>) -> Option<culprit_model::resources::SequenceCapacity> {
+    Some(culprit_model::resources::SequenceCapacity {
+        name: values.get("name")?.clone(),
+        table: values.get("table_name").cloned(),
+        current: values.get("current_value")?.clone(),
+        increment: values.get("step")?.clone(),
+        minimum: values.get("min_value")?.clone(),
+        maximum: values.get("max_value")?.clone(),
+        cycles: values.get("cycle").is_some_and(|value| value == "t" || value == "true"),
+        allocated: true,
+    })
+}
+
+/// Project validation evidence under the native inheritance rules for this catalog.
+pub fn project_check_constraint(
+    properties: &BTreeMap<String, String>,
+) -> Option<culprit_model::catalog::ConstraintIssue> {
+    crate::family::catalog::project_constraint_issue(properties, culprit_model::catalog::ConstraintKind::Check, true)
 }

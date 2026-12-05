@@ -17,7 +17,3 @@ pub use culprit_postgres_knowledge::retention::{
 pub use postgres_error_interval::*;
 pub use sources::*;
 pub use transaction_metadata::*;
-
-pub(in crate::telemetry) fn supports_database_replication_acquisition(engine: crate::EngineId) -> bool {
-    engine == crate::engine_ids::POSTGRES
-}

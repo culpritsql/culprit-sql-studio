@@ -140,3 +140,4 @@ pub mod table_bloat;
 pub mod catalog_scan;
 pub mod lock_capture;
 pub mod scan;
+pub mod scan_counters;

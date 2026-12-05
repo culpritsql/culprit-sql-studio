@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use crate::scan::{ScanCatalog, ScanOperations};
-use culprit_model::{Counter, SourceState, catalog::TableStorage};
+use culprit_model::{Counter, Result, SourceState, catalog::TableStorage};
+
+use culprit_protocol::{CollectionStop, NativeRow};
 
 pub mod jobs;
 
@@ -352,5 +354,109 @@ pub fn update_catalog_statistics(catalog: &mut ScanCatalog) {
             stat.modifications = table.modifications_since_analyze;
             stat.last_updated = table.last_analyze.clone();
         }
+    }
+}
+
+fn invalid() -> culprit_model::Error {
+    CollectionStop::InvalidPage.error()
+}
+fn text(row: &impl NativeRow, alias: &str) -> Result<String> {
+    row.value(alias).flatten().filter(|value| !value.is_empty()).map(str::to_owned).ok_or_else(invalid)
+}
+fn flag(row: &impl NativeRow, alias: &str) -> Result<bool> {
+    match row.value(alias).flatten() {
+        Some("t" | "true" | "on" | "1") => Ok(true),
+        Some("f" | "false" | "off" | "0") => Ok(false),
+        _ => Err(invalid()),
+    }
+}
+
+fn counter(row: &impl NativeRow, alias: &str) -> Result<Option<Counter>> {
+    row.value(alias).ok_or_else(invalid)?.map(Counter::parse).transpose()
+}
+
+fn rows(row: &impl NativeRow) -> Result<Option<f64>> {
+    row.value("rows")
+        .ok_or_else(invalid)?
+        .map(|value| value.parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.0).ok_or_else(invalid))
+        .transpose()
+}
+
+pub fn decode_hypertable(row: &impl NativeRow) -> Result<Hypertable> {
+    Ok(Hypertable {
+        schema_name: text(row, "schema_name")?,
+        table_name: text(row, "table_name")?,
+        rows: rows(row)?,
+        num_chunks: counter(row, "num_chunks")?,
+        compressed_chunks: counter(row, "compressed_chunks")?,
+        dimensions: row
+            .value("dimensions")
+            .ok_or_else(invalid)?
+            .map(|value| value.split('\u{1f}').map(str::to_owned).collect())
+            .unwrap_or_default(),
+        compression_enabled: flag(row, "compression_enabled")?,
+        table_bytes: counter(row, "table_bytes")?,
+        index_bytes: counter(row, "index_bytes")?,
+        toast_bytes: counter(row, "toast_bytes")?,
+        total_bytes: counter(row, "total_bytes")?,
+    })
+}
+
+pub fn decode_chunk(row: &impl NativeRow) -> Result<Chunk> {
+    Ok(Chunk {
+        hypertable_schema: text(row, "hypertable_schema")?,
+        hypertable_name: text(row, "hypertable_name")?,
+        chunk_schema: text(row, "chunk_schema")?,
+        chunk_name: text(row, "chunk_name")?,
+        is_compressed: flag(row, "is_compressed")?,
+        rows: rows(row)?,
+        table_bytes: counter(row, "table_bytes")?,
+        index_bytes: counter(row, "index_bytes")?,
+        toast_bytes: counter(row, "toast_bytes")?,
+        total_bytes: counter(row, "total_bytes")?,
+    })
+}
+
+pub fn decode_index_size(row: &impl NativeRow) -> Result<IndexSize> {
+    Ok(IndexSize {
+        schema_name: text(row, "schema_name")?,
+        table_name: text(row, "table_name")?,
+        indexname: text(row, "indexname")?,
+        bytes: counter(row, "bytes")?,
+    })
+}
+
+#[cfg(test)]
+mod native_storage_tests {
+    use super::*;
+
+    struct Row<'a>(&'a [(&'a str, Option<&'a str>)]);
+    impl NativeRow for Row<'_> {
+        fn value(&self, alias: &str) -> Option<Option<&str>> {
+            self.0.iter().find(|(column, _)| *column == alias).map(|(_, value)| *value)
+        }
+    }
+
+    #[test]
+    fn native_storage_distinguishes_null_from_an_absent_size_column() {
+        let fields = [
+            ("schema_name", Some("public")),
+            ("table_name", Some("samples")),
+            ("rows", Some("0")),
+            ("num_chunks", Some("2")),
+            ("compressed_chunks", None),
+            ("dimensions", Some("measured_at")),
+            ("compression_enabled", Some("t")),
+            ("table_bytes", Some("9007199254740993")),
+            ("index_bytes", Some("0")),
+            ("toast_bytes", None),
+            ("total_bytes", None),
+        ];
+        let native = decode_hypertable(&Row(&fields)).unwrap();
+        assert_eq!(native.table_bytes.map(Counter::get), Some(9_007_199_254_740_993));
+        assert_eq!(native.rows, Some(0.0));
+        assert_eq!(native.index_bytes.map(Counter::get), Some(0));
+        assert_eq!(native.toast_bytes, None);
+        assert!(decode_hypertable(&Row(&fields[..fields.len() - 1])).is_err());
     }
 }

@@ -1044,7 +1044,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 107
+CORE_HELPER_CALL_CEILING = 103
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
@@ -2844,6 +2844,11 @@ def verify_family_scan_ownership(root, rust):
                     raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                                 f"{label} catalog SQL belongs to its Knowledge declaration"))
 
+            if label == "PostgreSQL" and path.name in {"operations.rs", "sequences.rs"}:
+                if match := re.search(r"\bFROM\s+(?:pg_sequences|pg_stat_subscription_stats|pg_stat_database_conflicts)\b",
+                                      code):
+                    raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                                "PostgreSQL counter SQL belongs to its Knowledge declaration"))
 
 def verify_family_fact_ownership(root, rust):
     core = root / "crates/culprit-core/src"

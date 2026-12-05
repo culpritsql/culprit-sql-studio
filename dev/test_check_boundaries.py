@@ -3158,6 +3158,12 @@ class SemanticBoundaryTests(unittest.TestCase):
                     catalog.write_text(mutation)
                     with self.assertRaisesRegex(RuntimeError, error):
                         BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
+            catalog.write_text("fn scan() { SnapshotAcquisition::from_postgres(input, bindings, options); }")
+            (provider / "lib.rs").write_text("mod indexes; mod sequences;")
+            (provider / "sequences.rs").write_text('const SQL: &str = "SELECT * FROM pg_sequences";')
+            with self.assertRaisesRegex(RuntimeError, "counter SQL belongs to"):
+                BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
+
 
     def test_native_family_fact_and_recovery_sql_cannot_return_to_the_host_or_driver(self):
         with tempfile.TemporaryDirectory() as temporary:

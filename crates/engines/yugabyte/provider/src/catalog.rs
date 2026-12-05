@@ -103,7 +103,7 @@ pub(crate) async fn constraints(
         .into_iter()
         .filter_map(|row| {
             // YSQL validation cannot establish PostgreSQL heap inheritance behavior.
-            family_catalog::project_constraint_issue(&row.properties, culprit_core::ConstraintKind::Check, false)
+            culprit_yugabyte_knowledge::catalog_scan::project_check_constraint(&row.properties)
         })
         .collect();
     Ok((constraints, !batch.complete))

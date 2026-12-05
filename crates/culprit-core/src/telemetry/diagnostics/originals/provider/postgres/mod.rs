@@ -79,7 +79,7 @@ fn allocation_capacity(row: &crate::Observation, point: &NativeCatalogCounters) 
     if !matches!(point.catalog.properties.get("cycle")?.as_str(), "f" | "false") {
         return None;
     }
-    let sequence = crate::catalog_projection::pg_sequence_capacity(point)?;
+    let sequence = culprit_postgres_knowledge::catalog_scan::project_sequence(&point.catalog.properties)?;
     let steps = super::sequences::capacity_steps(row, point, &sequence)?;
     Some(ProviderIncident::SequenceBoundary {
         sequence: sequence.name,

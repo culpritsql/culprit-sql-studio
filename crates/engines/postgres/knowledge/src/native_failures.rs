@@ -125,3 +125,8 @@ pub fn explanation(kind: PostgresFailureKind, pattern: Option<DeadlockPattern>) 
         PostgresFailureKind::Unclassified => return None,
     })
 }
+
+/// This owner recognizes its native file and retained failure populations under the same engine ID.
+pub fn owns_failure_history(engine: &culprit_model::EngineId) -> bool {
+    engine == &crate::ID
+}
