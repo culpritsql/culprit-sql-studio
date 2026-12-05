@@ -21,7 +21,6 @@ pub const RATE_MIN_HOURS: f64 = 1.0;
 #[engine_owners(api = crate)]
 pub enum WorkloadKind {
     /// Terminal statement events on the selected database and node.
-    #[serde(rename = "click-house-query-log")]
     TerminalQueryLog,
     /// Runtime statistics by selected interval.
     QueryStore,

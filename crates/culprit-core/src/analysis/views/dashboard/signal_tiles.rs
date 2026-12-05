@@ -574,7 +574,7 @@ pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<crate
                     let mut item = TileItem::new(
                         ItemKind::Capability,
                         m.capability.id(),
-                        crate::engines::recorded_capability_label(m.capability),
+                        m.capability.label_for_profile(Some(profile)),
                     );
                     item.value = Some(t!("view.dashboard.statistics.off"));
                     item.status = Some(TileStatus::Bad);
@@ -681,7 +681,7 @@ pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<crate
             let mut caps: Vec<String> = report
                 .locked
                 .iter()
-                .flat_map(|l| l.missing.iter().map(|c| crate::engines::recorded_capability_label(*c)))
+                .flat_map(|l| l.missing.iter().map(|c| c.label_for_profile(Some(profile))))
                 .collect();
             caps.sort_unstable();
             caps.dedup();

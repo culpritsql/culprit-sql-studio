@@ -82,7 +82,8 @@ impl EngineAbilities {
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate, generic_id)]
 pub enum Capability {
-    ClickHouseQueryLog,
+    /// Terminal database statement events, including failures, for the observed workload.
+    TerminalQueryLog,
     QueryStore,
     PlanCache,
     PgStatStatements,
@@ -137,7 +138,7 @@ impl Capability {
             self,
             Capability::QueryStore
                 | Capability::PlanCache
-                | Capability::ClickHouseQueryLog
+                | Capability::TerminalQueryLog
                 | Capability::PgStatStatements
                 | Capability::PerformanceSchema
                 | Capability::SlowLog
@@ -160,7 +161,7 @@ impl Capability {
             Self::Sessions => crate::catalog_key!("core.model.capability.sessions"),
             Self::SlowLog => crate::catalog_key!("core.model.capability.slow_log"),
             Self::QueryLog => crate::catalog_key!("core.model.capability.query_log"),
-            Self::ClickHouseQueryLog
+            Self::TerminalQueryLog
             | Self::PgStatStatements
             | Self::PerformanceSchema
             | Self::QueryStore

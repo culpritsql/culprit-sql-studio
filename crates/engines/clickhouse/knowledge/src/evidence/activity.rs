@@ -185,13 +185,16 @@ pub enum RequestWorkScope {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 #[serde(deny_unknown_fields)]
+#[ts(rename = "ClickHouseCurrentRequestWorkObservation")]
 pub struct CurrentRequestWork {
     pub observed_at: String,
     pub actor: ActivityKey,
     pub database: String,
+    #[ts(type = "\"session-database\"")]
     pub scope: RequestWorkScope,
     pub statement_identity: NativeIdentity,
     pub statement: DefinitionPayload,
+    #[ts(inline)]
     pub work: RequestCounters,
     pub interval: ClickHouseProcessInterval,
 }
@@ -225,6 +228,12 @@ impl CurrentRequestWork {
             .map_err(|_| CollectionStop::InvalidPage.error())
     }
 
+    pub(super) fn redact_statement(&mut self) {
+        if let DefinitionPayload::Available { text, .. } = &self.statement {
+            self.statement = DefinitionPayload::sql_with_grammar(text, culprit_clickhouse_portable::PROFILE.grammar);
+        }
+    }
+
     pub fn redact_for_sharing(&mut self, opaque: fn(&str) -> String) -> Result<()> {
         let request = self.actor.request.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         let actor =
@@ -233,9 +242,7 @@ impl CurrentRequestWork {
             clickhouse_running_statement(&actor).ok_or_else(|| CollectionStop::InvalidPage.error())?;
         self.actor = actor;
         self.statement_identity = statement_identity;
-        if let DefinitionPayload::Available { text, .. } = &self.statement {
-            self.statement = DefinitionPayload::sql_with_grammar(text, culprit_clickhouse_portable::PROFILE.grammar);
-        }
+        self.redact_statement();
         Ok(())
     }
 }

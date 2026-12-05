@@ -8,7 +8,7 @@ use culprit_model::plan::digest;
 use serde::Serialize;
 use serde_json::Value;
 
-mod clickhouse;
+pub(crate) mod clickhouse;
 mod mssql;
 mod mysql;
 mod postgres;

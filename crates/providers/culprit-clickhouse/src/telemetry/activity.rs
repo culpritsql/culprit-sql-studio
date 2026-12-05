@@ -1,7 +1,7 @@
 //! The provider brackets the declared process-list read on the same native session.
 use super::*;
 use culprit_clickhouse_knowledge::{
-    evidence::{self, ActivityClocks, CurrentRequestBinding, CurrentRequestWork},
+    evidence::{self, ActivityClocks, ClickhouseFact, CurrentRequestBinding, CurrentRequestWork},
     reads::ProcessRow,
 };
 use culprit_core::MeasurementScope;
@@ -174,8 +174,10 @@ impl Frame {
                 if point.statement_identity != focus.statement_identity {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                let observation = ClickHouseCurrentRequestWorkObservation::from_declared(point);
-                records.push(TelemetryRecord::Operational(observation.into_observation(SOURCE)?));
+                let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
+                records.push(TelemetryRecord::Operational(culprit_core::facts::clickhouse::capture_observation(
+                    SOURCE, fact,
+                )?));
             }
         }
         let count = records.len() as u32;

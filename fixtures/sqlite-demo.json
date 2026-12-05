@@ -28,7 +28,7 @@
       "reason": null
     }
   ],
-  "format": 66,
+  "format": 67,
   "id": "20261016T210115.862Z",
   "connection": "sqlite-demo",
   "environment": "development",

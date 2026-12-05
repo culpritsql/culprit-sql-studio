@@ -131,7 +131,11 @@ async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order(
             bytes_on_disk: 1024,
         });
         context_source = Some(point.source_name());
-        let row = culprit_core::facts::clickhouse::capture_observation(point.source_name(), point).unwrap();
+        let row = culprit_core::facts::clickhouse::capture_observation(
+            point.source_name(),
+            culprit_core::facts::ClickhouseFact::Observation(Box::new(point)),
+        )
+        .unwrap();
         records.push(TelemetryRecord::Operational(row));
     }
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };

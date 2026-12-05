@@ -1,5 +1,5 @@
 use super::EngineFact;
-use crate::telemetry::SourceObservation;
+use crate::telemetry::{SourceObservation, publication::PublishedScope};
 use culprit_model::Result;
 use serde_json::Value;
 

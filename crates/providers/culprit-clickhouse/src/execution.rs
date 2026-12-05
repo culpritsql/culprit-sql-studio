@@ -1,4 +1,5 @@
 use crate::client::{Client, QueryOutput, invalid_response};
+use culprit_clickhouse_knowledge::reads::{SERVER_VERSION_SQL, ServerVersionRow, explain_statement};
 use culprit_core::{Error, ErrorCode, ExplainMode, Plan, Result, ResultSet, limits, message, sql};
 use serde::Deserialize;
 use serde_json::Value;
@@ -57,11 +58,7 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
     let version = match client.cached_version() {
         Some(v) => v.to_owned(),
         None => {
-            #[derive(Deserialize)]
-            struct ServerVersion {
-                version: String,
-            }
-            let versions = client.rows::<ServerVersion>("/* culprit */ SELECT version() AS version", vec![]).await?;
+            let versions = client.rows::<ServerVersionRow>(SERVER_VERSION_SQL, vec![]).await?;
             let [owner] = versions.as_slice() else { return Err(invalid_response()) };
             client.remember_version(&owner.version);
             owner.version.clone()
@@ -72,7 +69,7 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
     } else {
         QueryOutput::Native
     };
-    let result = result_table(client, &format!("EXPLAIN PLAN json=1, indexes=1 {statement}"), output).await?;
+    let result = result_table(client, &explain_statement(statement), output).await?;
     let [row] = result.data.as_slice() else { return Err(invalid_response()) };
     let [Value::String(raw)] = row.as_slice() else { return Err(invalid_response()) };
     let mut plan = crate::native_plan::parse(raw)?;

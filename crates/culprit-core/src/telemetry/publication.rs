@@ -8,6 +8,7 @@ mod prepared;
 mod worker_contexts;
 
 pub use capture::describe_capture;
+pub(crate) use context::clickhouse::PublishedScope;
 pub use context::observation;
 pub use decode::decode_record;
 pub use investigations::{lineage, source_stage};

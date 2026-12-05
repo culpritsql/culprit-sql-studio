@@ -7,7 +7,7 @@
         "reason": null
       }
     ],
-    "format": 66,
+    "format": 67,
     "id": "20261011T120002.000Z",
     "connection": "mysql-section-fixture",
     "environment": "local",
