@@ -121,6 +121,22 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeEngineSpec for Mysql {
+    fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+        culprit_checks::replica_lag::NativeAdvice {
+            stopped: Some(culprit_mysql_knowledge::checks::stopped_replica_advice),
+            ..Default::default()
+        }
+    }
+
+    fn prepared_owner_checks<'a>(
+        &self,
+        source: crate::ResolvedSnapshot<'a>,
+        base: &'a crate::SnapshotBase,
+    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        use crate::analysis::checks::mysql::{cluster_health, row_lock_waits};
+        Ok(vec![Box::new(cluster_health::bind(source, base)), Box::new(row_lock_waits::bind(source, base))])
+    }
+
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_mysql_knowledge::catalog::TableEngines::default())
     }

@@ -333,15 +333,7 @@ fn native_rate(
     })
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ConnectionOutcomeRate {
-    pub per_second: f64,
-    pub seconds: f64,
-    pub reset_at: String,
-    pub observed_at: String,
-}
+pub use culprit_model::resources::ConnectionOutcomeRate;
 
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()

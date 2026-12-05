@@ -178,15 +178,15 @@ pub struct UnstableQueryGuidance {
 pub enum ConnectionChurnDetail {
     None,
     Static(&'static str),
-    SessionLength,
-    PooledReuse,
-    ThreadCacheMisses,
+    SessionLength { explanation: &'static str },
+    PooledReuse { fallback: &'static str },
+    ThreadCacheMisses { fallback: &'static str },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectionChurnFix {
     Static(&'static str),
-    ThreadCache,
+    ThreadCache { raise: &'static str, kept: &'static str, fallback: &'static str },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

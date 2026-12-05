@@ -49,6 +49,7 @@ pub mod optimizer_index_fix;
 pub mod optimizer_requests;
 
 pub mod plan_replacement;
+pub mod pressure_checks;
 pub mod workload_advice;
 
 pub mod warehouse_replay;

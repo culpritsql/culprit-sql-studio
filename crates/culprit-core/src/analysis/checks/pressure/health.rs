@@ -11,14 +11,6 @@ fn epoch(at: &str) -> Option<i64> {
 
 pub(crate) type ResourcePick = fn(&ResourceSample) -> Option<f64>;
 
-pub(crate) struct ResourceUsage {
-    pub average: f64,
-    pub peak: f64,
-    pub at_limit: f64,
-    pub hours: f64,
-    pub measured: bool,
-}
-
 /// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules. A tile
 /// cannot independently escalate a one-off queue or a harmless transaction just because it crossed a raw threshold.
 pub(crate) fn grade_findings(snapshot: &mut Snapshot, findings: &[Finding]) {
@@ -117,28 +109,13 @@ fn signal_grade<'a>(
     Some((status, healthy))
 }
 
-/// Azure's samples cover 15 seconds each. A sparse set of points spread over an hour is not an hour of evidence;
-/// each dimension needs half an hour of actual samples and at least 80% coverage before it carries a verdict.
-pub(crate) fn resource_usage(samples: &[ResourceSample], pick: ResourcePick) -> Option<ResourceUsage> {
-    let mut values: Vec<_> = samples
-        .iter()
-        .filter_map(|s| {
-            let value = pick(s).filter(|v| v.is_finite() && (0.0..=100.0).contains(v))?;
-            let at = epoch(&s.at)?;
-            Some((at, value))
-        })
-        .collect();
-    values.sort_by_key(|(at, _)| *at);
-    values.dedup_by_key(|(at, _)| *at);
-    let seconds = (values.last()?.0 - values.first()?.0 + 15).max(15) as f64;
-    let n = values.len() as f64;
-    Some(ResourceUsage {
-        average: values.iter().map(|(_, v)| v).sum::<f64>() / n,
-        peak: values.iter().map(|(_, v)| *v).fold(0.0, f64::max),
-        at_limit: values.iter().filter(|(_, v)| *v >= 95.0).count() as f64 / n,
-        hours: seconds / 3600.0,
-        measured: n >= 120.0 && seconds >= 1800.0 && n * 15.0 / seconds >= 0.8,
-    })
+fn resource_usage(
+    samples: &[ResourceSample],
+    pick: ResourcePick,
+) -> Option<culprit_mssql::pressure_checks::utilization::ResourceUsage> {
+    culprit_mssql::pressure_checks::utilization::resource_usage(
+        samples.iter().map(|sample| (sample.at.as_str(), pick(sample))),
+    )
 }
 
 #[cfg(test)]

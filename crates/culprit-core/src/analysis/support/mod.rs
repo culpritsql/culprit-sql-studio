@@ -222,31 +222,10 @@ pub fn base_score(severity: Severity) -> f64 {
     culprit_check_kit::severity_score(severity)
 }
 
-pub struct QueryImpact {
-    pub share: f64,
-    /// Database time a day, when the window is long enough to say so without extrapolating.
-    pub per_day_ms: Option<f64>,
-}
+pub use culprit_check_kit::workload_finding::QueryImpact;
 
 pub fn query_impact(snapshot: &Snapshot, queries: &[&QueryStat]) -> Option<QueryImpact> {
-    let workload = snapshot.workload.as_ref()?;
-    if queries.is_empty() {
-        return None;
-    }
-    let total_ms: f64 = queries.iter().map(|q| q.total_time_ms).sum();
-    // Each statement's share as every surface states it (`Workload::statement_share`): over Culprit's scans where they
-    // measured it, otherwise weighed as the source allows (a plan cached for a month against one compiled an hour ago).
-    let share: f64 = queries.iter().map(|q| workload.statement_share(q)).sum();
-    let per_day_ms = if queries.iter().any(|q| workload.scans_of(q).is_some()) {
-        // What the scans measured a day, beside the others' a day over the window.
-        let days: Vec<f64> = queries.iter().filter_map(|q| workload.statement_time_per_day(q)).collect();
-        (!days.is_empty()).then(|| days.iter().sum())
-    } else {
-        // A day's worth only of runs that came that way: a burst's or a single run's time spread over the window is a
-        // rate it never ran at.
-        workload.per_day_measured(total_ms).filter(|_| queries.iter().any(|q| workload.runs_per_day_of(q).is_some()))
-    };
-    Some(QueryImpact { share: share.min(1.0), per_day_ms })
+    culprit_check_kit::workload_finding::query_impact(snapshot.workload.as_ref()?, queries)
 }
 
 /// The database's time a day over Culprit's scans, where they measured one of `queries` ([`culprit_core::Workload::scans_of`]): what

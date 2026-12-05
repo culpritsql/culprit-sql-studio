@@ -8,7 +8,7 @@ pub(crate) use std::collections::BTreeMap;
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::{
     ConstraintIssue, ConstraintKind, EngineAccess, FileIo, FileKind, Finding, IndexStat, QueryStat, Replica,
-    ReplicaCondition, ReplicaRole, SnapshotDraft as Snapshot, TableStat, signals::plan_row_bytes,
+    ReplicaCondition, ReplicaRole, SnapshotDraft as Snapshot, TableStat,
 };
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
 pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format, key, t};
@@ -47,32 +47,34 @@ pub use slow_storage::*;
 pub use untrusted_constraint::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
+pub(crate) use culprit_check_kit::workload_finding::{share_words, workload_at_least, workload_ran_phrase};
+
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     use super::BuiltinCheck::{Kit, Legacy};
     [
-        Legacy(&crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck),
-        Legacy(&crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck),
+        Kit(&crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck),
+        Kit(&crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck),
         Legacy(&sequence_capacity::SequenceCapacityCheck),
-        Legacy(&operational_errors::OperationalErrorsCheck),
-        Legacy(&crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck),
+        Kit(&operational_errors::OperationalErrorsCheck),
+        Kit(&crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck),
         Kit(&crate::engines::sqlite::WAL_CHECK),
         Legacy(&FailingQueryCheck),
-        Legacy(&PlanningTimeCheck),
-        Legacy(&JitOverheadCheck),
-        Legacy(&LogVolumeCheck),
+        Kit(&PlanningTimeCheck),
+        Kit(&JitOverheadCheck),
+        Kit(&LogVolumeCheck),
         Legacy(&LockTimeCheck),
-        Legacy(&BigResultCheck),
+        Kit(&BigResultCheck),
         Legacy(&HotRowsCheck),
         Legacy(&LockEscalationsCheck),
-        Legacy(&LastPageInsertCheck),
-        Legacy(&UntrustedConstraintCheck),
+        Kit(&LastPageInsertCheck),
+        Kit(&UntrustedConstraintCheck),
         Legacy(&MissingHistogramCheck),
-        Legacy(&HotUpdatesCheck),
+        Kit(&HotUpdatesCheck),
         Legacy(&TableBloatCheck),
         Legacy(&LargeRowsCheck),
         Legacy(&SlowStorageCheck),
-        Legacy(&ConnectionChurnCheck),
-        Legacy(&ReplicaLagCheck),
+        Kit(&ConnectionChurnCheck),
+        Kit(&ReplicaLagCheck),
     ]
 };
 
@@ -119,52 +121,10 @@ pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
     EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap())
 }
 
-fn workload_window_phrase<P, C, V, W, T>(
-    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
-) -> String {
-    if let Some(workload) = workload {
-        if workload.log.is_some() {
-            return t!("common.signals.window.over", window = workload.window_phrase());
-        }
-        if let Some(hours) = workload.measurement_hours() {
-            if workload.is_windowed() {
-                return t!("common.signals.window.in", window = crate::last_span(hours));
-            }
-            if hours > 0.0 {
-                return began_ago(hours);
-            }
-        }
-    }
-    t!("common.signals.window.began")
-}
-
-/// "since its statistics began 1277 days ago", worded whole per unit as [`culprit_core::last_span`] is.
-fn began_ago(hours: f64) -> String {
-    let count = |n: f64| format::digits(format!("{n}"));
-    match crate::span_length(hours) {
-        crate::SpanLength::Days(n) => t!("common.signals.window.began_days_ago", n = n, count = count(n)),
-        crate::SpanLength::Hours(n) => t!("common.signals.window.began_hours_ago", n = n, count = count(n)),
-        crate::SpanLength::Minutes(n) => {
-            t!("common.signals.window.began_minutes_ago", n = n, count = count(n))
-        }
-    }
-}
-
 /// When statement `q`'s counts were made: "on Oct 11, 13:56–14:19 UTC" for runs that came in bursts
 /// ([`culprit_core::Cadence`]), otherwise the window ([`window_phrase`]).
 pub(crate) fn ran_phrase(snapshot: &Snapshot, q: &QueryStat) -> String {
     workload_ran_phrase(snapshot.workload.as_ref(), q)
-}
-
-fn workload_ran_phrase<P, C, V, W, T>(
-    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
-) -> String {
-    workload
-        .map(|w| w.cadence(q))
-        .filter(|c| c.is_burst())
-        .and_then(|c| c.when())
-        .unwrap_or_else(|| workload_window_phrase(workload))
 }
 
 /// The statement's verb, a `WITH` list resolved to the statement it leads to.
@@ -222,24 +182,6 @@ pub(crate) fn returns_rows(q: &QueryStat) -> bool {
     true
 }
 
-/// Identify reads that copy out a whole table, including infrequent unfiltered exports.
-fn workload_export<P, C, V, W, T>(
-    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
-) -> bool {
-    let lower = q.text.to_ascii_lowercase();
-    if lower.contains("sql_no_cache") {
-        return true;
-    }
-    let unfiltered = !lower.contains(" where ") && !lower.contains(" limit ") && !lower.contains(" top ");
-    // A few a day at the pace it ran: a burst's own total, never spread over the window.
-    let few_a_day = workload
-        .filter(|w| w.measurement_hours().is_some_and(|hours| hours >= crate::PER_DAY_MIN_HOURS))
-        .and_then(|w| w.rate_per_day_of(q, q.executions))
-        .is_some_and(|d| d <= 4.0);
-    unfiltered && few_a_day
-}
-
 pub(crate) fn is_write(q: &QueryStat) -> bool {
     matches!(verb(&q.text).as_str(), "insert" | "update" | "delete" | "merge" | "copy" | "replace" | "upsert")
 }
@@ -284,11 +226,6 @@ pub(crate) fn with_query(snapshot: &Snapshot, f: &mut Finding, q: &QueryStat) {
     f.last_seen = q.last_seen.clone();
 }
 
-/// "40%", or "almost all" when rounding would claim 100%.
-pub(crate) fn share_words(share: f64) -> String {
-    if share >= 0.97 { t!("common.signals.almost_all") } else { format::percent(share) }
-}
-
 pub(crate) fn per_run(total: f64, runs: f64) -> f64 {
     if runs > 0.0 { total / runs } else { 0.0 }
 }
@@ -314,25 +251,6 @@ pub(crate) fn window_at_least(
         .workload
         .as_ref()
         .is_some_and(|workload| workload_at_least(workload, &snapshot.server, profile, q, total, per_day))
-}
-
-fn workload_at_least<P, C, V, W, T>(
-    workload: &culprit_model::workload::Workload<P, C, V, W, T>,
-    server: &culprit_model::ServerInfo,
-    profile: &crate::Profile,
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
-    total: f64,
-    per_day: f64,
-) -> bool {
-    if profile.workload_window_start_is_exact_reset()
-        && !crate::version_at_least(&server.version, [14, 0, 0])
-        && !workload.is_windowed()
-    {
-        return false;
-    }
-    let Some(hours) = workload.measurement_hours() else { return false };
-    workload.rate_per_day_of(q, total).is_some_and(|rate| rate >= per_day)
-        || (hours > 0.0 && hours <= 24.0 && total >= per_day)
 }
 
 /// [`window_at_least`] for the runs of several statements together, each at the pace it ran

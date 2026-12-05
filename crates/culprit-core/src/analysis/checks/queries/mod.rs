@@ -13,7 +13,7 @@ pub(crate) use culprit_model::{Capability, Fix, Metric, Severity, Unit, format, 
 mod chatty_query;
 mod heavy_query;
 pub(crate) mod parameter_sensitive;
-mod plan_insights;
+pub(crate) mod plan_insights;
 mod plan_warnings;
 pub(crate) mod recorded_waits;
 mod regression;
@@ -44,7 +44,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck),
         Legacy(&ChattyQueryCheck),
         Legacy(&PlanWarningsCheck),
-        Legacy(&PlanInsightsCheck),
+        Kit(&PlanInsightsCheck),
         Kit(&PlanRegressionCheck),
         Kit(&RegressionCheck),
         Legacy(&UnstableQueryCheck),

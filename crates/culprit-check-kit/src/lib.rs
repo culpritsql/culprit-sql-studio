@@ -36,6 +36,7 @@ pub mod statistics;
 pub mod work_comparison;
 pub mod worker_queue;
 pub mod workload_family;
+pub mod workload_finding;
 
 mod check;
 mod scan;

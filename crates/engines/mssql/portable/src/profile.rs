@@ -610,7 +610,7 @@ fn connection_churn_spec(server: ServerPolicyInput<'_>) -> Option<ConnectionChur
         check_long_session_length: false,
         check_high_pooled_reuse: true,
         check_thread_cache: false,
-        detail: ConnectionChurnDetail::PooledReuse,
+        detail: ConnectionChurnDetail::PooledReuse { fallback: key!("check.connection_churn.detail.mssql") },
         fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.mssql")),
     })
 }

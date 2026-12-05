@@ -52,14 +52,25 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+        culprit_checks::replica_lag::NativeAdvice {
+            inspect_slot: Some(culprit_postgres_family_knowledge::replica_view::slot_inspection_sql),
+            ..Default::default()
+        }
+    }
+
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
         base: &'a crate::SnapshotBase,
     ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        use crate::analysis::checks::postgres::{dead_rows, multixact_age, parallel_worker_shortfall, xid_age};
+        use crate::analysis::checks::postgres::{
+            dead_rows, jit_overhead, multixact_age, parallel_worker_shortfall, xid_age,
+        };
         Ok(vec![
             Box::new(xid_age::bind(source, base)),
+            Box::new(jit_overhead::bind(source, base)),
+            Box::new(hot_updates::bind(source, base)),
             Box::new(multixact_age::bind(source, base)),
             Box::new(dead_rows::bind(source, base)),
             Box::new(parallel_worker_shortfall::bind(source, base)),

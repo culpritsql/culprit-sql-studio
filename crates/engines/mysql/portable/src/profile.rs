@@ -674,8 +674,12 @@ fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec
         check_long_session_length: false,
         check_high_pooled_reuse: false,
         check_thread_cache: true,
-        detail: ConnectionChurnDetail::ThreadCacheMisses,
-        fix: ConnectionChurnFix::ThreadCache,
+        detail: ConnectionChurnDetail::ThreadCacheMisses { fallback: key!("check.connection_churn.detail.mysql") },
+        fix: ConnectionChurnFix::ThreadCache {
+            raise: key!("check.connection_churn.fix.mysql_thread_cache"),
+            kept: key!("check.connection_churn.fix.mysql_cache_kept"),
+            fallback: key!("check.connection_churn.fix.mysql"),
+        },
     })
 }
 
