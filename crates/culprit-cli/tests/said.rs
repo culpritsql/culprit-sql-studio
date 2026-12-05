@@ -447,6 +447,93 @@ fn saved_waits_file_keeps_measured_waits_and_unavailable_jobs() {
     assert_eq!(jobs["rows"], serde_json::json!([]));
 }
 
+#[tokio::test]
+async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
+    use culprit_core::evidence::test_support::{MssqlAgentJobsCase, mssql_agent_jobs_evidence};
+    use culprit_core::telemetry::TelemetryRecord;
+    use culprit_core::{AuthKind, Report, engine_ids};
+    use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    let h = home("waits-shared-sections");
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let ws = Arc::new(Workspace::open_in(&h.0, roster));
+    let name = "saved-waits";
+    ws.add_connection(NewConnection {
+        name: name.into(),
+        input: "Server=agent.example,14333;Database=culprit_demo".into(),
+        engine: Some(engine_ids::MSSQL),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    ws.set_agent_access(name, AgentAccess::Stats).unwrap();
+    let mut snapshot: culprit_core::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
+    // Agent monitors an instance. An unknown scan namespace keeps the captured rows but withholds placement.
+    snapshot.identity = None;
+    snapshot.record_unavailable_evidence(
+        culprit_core::source_id::SUSPECT_PAGES,
+        culprit_core::message!("view.suspect_pages.invalid"),
+    );
+    let (source, records) = mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed);
+    let observations = records
+        .into_iter()
+        .map(|record| {
+            let TelemetryRecord::Operational(row) = record else { panic!("Agent observation") };
+            row
+        })
+        .collect();
+    snapshot
+        .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, observations, true).unwrap()));
+    let owner = ws.roster().require(&snapshot.server.engine).unwrap();
+    let mut report: Report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
+    report.job_section = None;
+    reports::save_for_connection(&ws, name, &report).unwrap();
+
+    let cli = execute(&h, &["--format", "json", "waits", name], None);
+    assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
+    let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
+    let arguments = json!({ "connection": name, "report_id": report.snapshot.id }).as_object().unwrap().clone();
+    let reply = server.handle("contract", "waits", arguments.clone()).await;
+    let mcp: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+    assert_ne!(reply.is_error, Some(true), "{mcp}");
+
+    assert_eq!(mcp["sections"], cli["sections"]);
+    let history =
+        cli["sections"].as_array().unwrap().iter().find(|section| section["header"]["id"] == "suspect_pages").unwrap();
+    assert_eq!(history["header"]["status"], "unavailable");
+    assert!(history["header"]["observed_rows"].is_null());
+    assert_eq!(
+        history["header"]["unavailable_reasons"][0]["message"]["text"],
+        culprit_core::t!("view.suspect_pages.invalid")
+    );
+    let jobs = &cli["job_section"];
+    assert_eq!(jobs["header"]["provenance"]["taken_at"], source.observation.snapshot().unwrap().observed_until);
+    assert!(jobs["header"]["provenance"]["database"].is_null());
+    let rows = jobs["rows"].as_array().unwrap();
+    let presented = mcp["job_rows"]["presented"].as_u64().unwrap() as usize;
+    assert!(!rows.is_empty());
+    assert_eq!(mcp["job_rows"]["available"], rows.len());
+    assert_eq!(mcp["job_section"]["header"], jobs["header"]);
+    assert_eq!(mcp["job_section"]["rows"], json!(rows[..presented]));
+    assert!(
+        rows.iter()
+            .flat_map(|row| row["metrics"].as_array().unwrap())
+            .any(|metric| { metric["key"] == "view.mssql_agent_jobs.field.service_status" && metric["text"] == "4" })
+    );
+    assert!(!jobs.to_string().contains("private-recorded-server"));
+
+    ws.set_agent_access(name, AgentAccess::Query).unwrap();
+    let reply = server.handle("contract", "waits", arguments).await;
+    assert_ne!(reply.is_error, Some(true));
+    let query: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+    assert_eq!(query["job_section"], mcp["job_section"]);
+    assert_eq!(query["sections"], mcp["sections"]);
+}
+
 #[test]
 fn raw_add_refuses_a_ca_the_native_mode_ignores() {
     let h = home("tls-ca-applicability");

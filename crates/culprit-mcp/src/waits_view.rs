@@ -4,7 +4,8 @@ use crate::tools::response::reference;
 #[cfg(test)]
 use culprit_core::Report;
 use culprit_core::{FileIo, Signal, SnapshotDraft, WaitSample, WaitsReport, format};
-use culprit_model::{disclosure::SqlDisclosure, presentation::section::public_generic};
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_workspace::section_presentation::ReportSections;
 use serde_json::{Value, json};
 
 const COMPILATION_ENTRIES: usize = 5;
@@ -14,6 +15,7 @@ const CLEANUP_BOUNDARY_REFERENCES: usize = 5;
 const PARTICIPANT_ENTRIES: usize = 5;
 const REPLICATION_ENTRIES: usize = 16;
 const QUERY_ENTRIES: usize = 5;
+const JOB_ENTRY_LIMIT: usize = 5;
 const RECORDED_QUERY_TEXT: usize = 140;
 const ACTIVITY_QUERY_TEXT: usize = 200;
 
@@ -24,7 +26,8 @@ mod counter_ratios;
 pub(crate) mod index_configuration;
 pub(crate) mod indexed_views;
 pub(crate) mod instance_resources;
-mod jobs;
+#[cfg(test)]
+mod jobs_tests;
 pub(crate) mod page_server_reads;
 mod page_waits;
 pub(crate) mod performance_counters;
@@ -196,7 +199,7 @@ pub fn report_in(
         })),
     });
     statement_work::attach(&mut response, report)?;
-    jobs::attach(&mut response, admitted.snapshot())?;
+    ReportSections::retained(admitted)?.write_json(&mut response, Some(JOB_ENTRY_LIMIT));
     completed_spills::attach(&mut response, report);
     page_server_reads::attach(&mut response, report)?;
     connection_outcomes::attach(&mut response, report)?;
@@ -214,9 +217,6 @@ pub fn report_in(
     galera::attach(&mut response, report);
     pool_settings::attach(&mut response, report);
     managed_instance_resources::attach(&mut response, report);
-    if let Some(sections) = &report.sections {
-        response["sections"] = json!(sections.iter().map(public_generic).collect::<Vec<_>>());
-    }
     configured_log_rates::attach(&mut response, report);
     instance_resources::attach(&mut response, report);
     if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {

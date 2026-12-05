@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::presentation::section::Section;
 use std::collections::BTreeSet;
 
 fn report() -> Report {
@@ -7,17 +8,22 @@ fn report() -> Report {
     serde_json::from_str(&text).expect("report")
 }
 
-// Inspect the two human renderers' observation calls even for sections that a demo database cannot produce.
-// Compact JSON exposes those section keys directly, including when their values are null or empty.
-fn human_scan_section_keys(signature: &str, end: &str) -> BTreeSet<&'static str> {
-    let (_, renderer) = include_str!("mod.rs").split_once(signature).expect("scan renderer");
-    let (body, _) = renderer.split_once(end).expect("end of renderer");
+// The shared human formatter includes native families that the demo cannot populate all at once.
+fn human_scan_section_keys() -> BTreeSet<&'static str> {
+    let source = include_str!("mod.rs");
+    let (_, renderer) = source.split_once("fn native_scan_sections(").expect("scan renderer");
+    let (body, _) = renderer.split_once("\n}").expect("end of renderer");
+    for signature in ["fn scan_text(", "fn markdown_report("] {
+        let (_, renderer) = source.split_once(signature).unwrap();
+        let body = renderer.split("fn ").next().unwrap();
+        assert!(body.contains("native_scan_sections("));
+        assert!(body.contains("ReportSections::prepared("));
+    }
     let mut keys: BTreeSet<_> = body
         .lines()
-        .map(|line| line.split("//").next().unwrap())
         .flat_map(|line| line.split("observations::").skip(1))
         .map(|call| {
-            let (formatter, _) = call.split_once('(').expect("observation formatter call");
+            let formatter = call.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap();
             match formatter {
                 "instance_resources" => "numa_nodes",
                 "cdc" => "change_capture.cdc",
@@ -29,9 +35,7 @@ fn human_scan_section_keys(signature: &str, end: &str) -> BTreeSet<&'static str>
             }
         })
         .collect();
-    if body.contains("report_sections(report)") {
-        keys.extend(["sections", "job_section"]);
-    }
+    keys.extend(["sections", "job_section"]);
     keys
 }
 
@@ -90,8 +94,7 @@ fn all_scan_renderers_cover_the_same_observation_sections() {
     keys.remove("change_capture");
     keys.extend(compact["change_capture"].as_object().unwrap().keys().map(|key| format!("change_capture.{key}")));
     assert_section_keys("compact JSON", &expected, keys.iter().map(String::as_str).collect());
-    assert_section_keys("text", &expected, human_scan_section_keys("pub fn scan(", "\n    }"));
-    assert_section_keys("Markdown", &expected, human_scan_section_keys("fn markdown_report(", "\n}"));
+    assert_section_keys("shared human scan", &expected, human_scan_section_keys());
 }
 
 pub(super) fn assert_markdown_scan_section(text: String, fence: &str, populate: impl FnOnce(&mut Report)) {

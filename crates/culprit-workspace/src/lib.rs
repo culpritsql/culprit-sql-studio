@@ -88,6 +88,7 @@ pub mod reports;
 pub mod saved;
 mod scan;
 pub mod secrets;
+pub mod section_presentation;
 mod share;
 mod source_operation;
 pub use culprit_protocol::{

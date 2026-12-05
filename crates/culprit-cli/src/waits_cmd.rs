@@ -8,7 +8,7 @@ use culprit_core::{
     Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit,
     SnapshotDraft as Snapshot, WaitSample, WaitsReport, format, t,
 };
-use culprit_workspace::Workspace;
+use culprit_workspace::{Workspace, section_presentation::ReportSections};
 use serde_json::json;
 
 use crate::output::{Format, Out};
@@ -82,11 +82,10 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
 }
 
 fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) -> Result<()> {
-    use culprit_model::presentation::section::{Section, public_generic, public_jobs};
     let report = admitted.wire();
     let snapshot = admitted.snapshot().wire();
     let waits = culprit_workspace::explain_waits_in(admitted.snapshot());
-    let jobs = culprit_core::analysis::jobs::published_section(*admitted.snapshot())?;
+    let sections = ReportSections::retained(admitted)?;
     match out.format() {
         Format::Json => {
             let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });
@@ -129,12 +128,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
             if let Some(view) = &report.statement_work {
                 value["statement_work"] = json!(view);
             }
-            if let Some(sections) = &report.sections {
-                value["sections"] = json!(sections.iter().map(public_generic).collect::<Vec<_>>());
-            }
-            if let Some(section) = &jobs {
-                value["job_section"] = json!(public_jobs(section));
-            }
+            sections.write_json(&mut value, None);
             let mut notes = snapshot
                 .source_problem(&[
                     culprit_core::source_id::DOCDB_ACTIVITY_HISTORY,
@@ -151,9 +145,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
         }
         format => {
             print_report(name, snapshot, waits.as_ref());
-            for section in
-                report.sections.iter().flatten().map(Section::Generic).chain(jobs.as_ref().map(Section::Jobs))
-            {
+            for section in sections.iter() {
                 if format == Format::Md {
                     println!("\n{}", section.markdown());
                 } else {
