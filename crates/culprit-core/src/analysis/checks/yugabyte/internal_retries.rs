@@ -3,21 +3,16 @@
 use crate::Finding;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, SectionProvenance, UtcInstant, t};
+use culprit_model::finding::CheckInfo;
+use culprit_model::{SectionProvenance, UtcInstant, t};
 use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
 
-const ID: &str = "internal-retries";
-
-pub fn internal_retries_info() -> CheckInfo {
-    CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.internal_retries.info.title"),
-        category: Category::Queries,
-        engines: vec![crate::engine_ids::YUGABYTE],
-        requires: vec![],
-        description: t!("check.internal_retries.info.description"),
-    }
+pub fn internal_retries_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
+    InternalRetriesDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.internal_retries.info.title"),
+        t!("check.internal_retries.info.description"),
+    )
 }
 
 check!(InternalRetriesCheck: internal_retries_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::InternalRetries)]);
@@ -51,11 +46,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> crate::Result<Interna
         database: snapshot.identity.clone(),
         taken_at: UtcInstant::parse(&snapshot.taken_at)?,
     };
-    Ok(InternalRetriesDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(origin, rows),
-        crate::analysis::support::query_handle_of,
-    ))
+    Ok(InternalRetriesDiagnosis::bind(Contributed::new(origin, rows), crate::analysis::support::query_handle_of))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {

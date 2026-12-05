@@ -63,9 +63,15 @@ pub struct InternalRetriesDiagnosis {
 }
 
 impl InternalRetriesDiagnosis {
-    pub fn bind(id: CheckId, evidence: Contributed<Vec<RetryReading>>, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("internal-retries").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
+        declaration
+    }
+
+    pub fn bind(evidence: Contributed<Vec<RetryReading>>, handle: fn(&QueryStat) -> Handle) -> Self {
+        let declaration = Self::declaration();
         Self { evidence, declaration, handle }
     }
 }
