@@ -22,7 +22,7 @@ pub(crate) mod operational_errors;
 pub(crate) mod planning_time;
 pub(crate) mod replica_lag;
 pub(crate) mod sequence_capacity;
-mod slow_storage;
+pub(crate) mod slow_storage;
 #[cfg(test)]
 mod tests;
 pub(crate) mod untrusted_constraint;
@@ -71,7 +71,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&HotUpdatesCheck),
         Kit(&TableBloatCheck),
         Legacy(&LargeRowsCheck),
-        Legacy(&SlowStorageCheck),
+        Kit(&SlowStorageCheck),
         Kit(&ConnectionChurnCheck),
         Kit(&ReplicaLagCheck),
     ]

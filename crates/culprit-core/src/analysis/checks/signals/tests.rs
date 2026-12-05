@@ -458,20 +458,8 @@ fn slow_tempdb_and_log() {
             file("shop_log", "shop", FileKind::Log, 0.0, 0.0, 50_000.0, 600_000.0),
         ];
     });
-    let titles: Vec<String> = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &SlowStorageCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
-    .into_iter()
-    .map(|f| f.base.title)
-    .collect();
+    let titles: Vec<String> =
+        crate::analysis::checks::test_kit_run(&SlowStorageCheck, &s).into_iter().map(|f| f.base.title).collect();
     assert_eq!(
         titles,
         vec!["Recorded reads from tempdb averaged 45 ms", "Recorded log writes to shop's log averaged 12 ms"]
