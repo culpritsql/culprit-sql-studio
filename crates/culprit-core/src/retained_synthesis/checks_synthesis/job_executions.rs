@@ -13,7 +13,7 @@ impl<'a> JobExecutionPlan<'a> {
             return Ok(None);
         }
         let read = crate::retained_synthesis::collected_resources::jobs::from_original(primary)?;
-        let projection = culprit_checks::jobs::execution_projection(&read)?;
+        let projection = culprit_core::analysis::jobs::execution_projection(&read)?;
         Ok(Some(Self { original: primary, projection }))
     }
     pub fn evaluation(&self) -> DerivedChangeEvaluation {

@@ -46,28 +46,29 @@ fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_w
     assert!(proof.matches_retained(&source, &definition));
     assert_eq!(proof.context.parameters[0].comparison, Comparison::DifferentRepresentation);
     assert_eq!(proof.context.uses[0].node_id, 7);
-    let original = culprit_checks::mssql_plan_capture::parse_cached_statement(
+    let original = culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
         XML,
-        culprit_checks::mssql_plan_capture::CachedInputContext {
+        culprit_core::analysis::mssql_plan_capture::CachedInputContext {
             statement: &definition.context,
             module_parameters: None,
             text: Some(SQL),
-            origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source: &source },
+            origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source: &source },
         },
     )
     .unwrap();
-    let offline = culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
+    let offline = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
     assert_eq!(offline.facts().parameter_context, original.facts().parameter_context);
     assert_eq!(offline.root.facts().access_rows, original.root.facts().access_rows);
     assert_eq!(offline.root.facts().serial_execution_count.as_deref(), Some("1"));
     assert!(offline.facts().last_run_at.is_none());
     assert_eq!(definition.statement_executions.as_deref(), Some("9007199254740993"));
-    let insights =
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+    let insights = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&offline, &roster).unwrap(),
-        ))
-        .unwrap()
-        .items;
+        ),
+    )
+    .unwrap()
+    .items;
     let context = insights.iter().find(|insight| insight.rule.as_str() == "parameter-context").unwrap();
     assert_eq!(context.nodes, vec![7]);
     assert_eq!(context.impact, 0.0);
@@ -89,13 +90,15 @@ fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_matchi
     for sql in [None, Some("SELECT customer FROM dbo.other_orders WHERE customer=@customer")] {
         let definition = decode(&row(sql, XML), &limits(), Some(&source)).unwrap();
         assert!(definition.parameter_context_proof.is_none());
-        let original = culprit_checks::mssql_plan_capture::parse_cached_statement(
+        let original = culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
             XML,
-            culprit_checks::mssql_plan_capture::CachedInputContext {
+            culprit_core::analysis::mssql_plan_capture::CachedInputContext {
                 statement: &definition.context,
                 module_parameters: None,
                 text: sql,
-                origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source: &source },
+                origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalCapture {
+                    source: &source,
+                },
             },
         )
         .unwrap();
@@ -103,11 +106,14 @@ fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_matchi
         assert!(context.issues.contains(&Issue::UnboundStatement));
         assert!(context.uses.is_empty());
         assert!(context.parameters.iter().all(|parameter| parameter.comparison == Comparison::Unavailable));
-        let offline = culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
+        let offline =
+            culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
         assert!(
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&offline, &roster).unwrap()
-            ))
+            culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                    culprit_core::engines::PlanView::resolve(&offline, &roster).unwrap()
+                )
+            )
             .unwrap()
             .items
             .iter()
@@ -125,12 +131,13 @@ fn native_statement_ambiguity_and_changed_source_never_choose_a_representative_p
     );
     let definition = decode(&row(Some(SQL), &duplicate), &limits(), Some(&source)).unwrap();
     assert!(definition.parameter_context_proof.is_none());
-    assert!(culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &source).is_err());
+    assert!(culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).is_err());
     let definition = decode(&row(Some(SQL), XML), &limits(), Some(&source)).unwrap();
     let mut changed = source;
     let SourcePartition::InstanceLocal { epoch, .. } = &mut changed.partition else { panic!() };
     *epoch = Some("different-native-process".into());
-    let error = culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &changed).unwrap_err();
+    let error =
+        culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &changed).unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
@@ -143,7 +150,8 @@ fn content_binding_cannot_replace_the_native_access_relationship_even_with_a_rec
     definition.parameter_context_proof =
         Some(MssqlParameterContextProof::for_retained(&source, &definition, facts).unwrap());
     assert!(definition.is_valid(), "structural content binding is separate from native parser qualification");
-    let error = culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
+    let error =
+        culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
@@ -191,7 +199,7 @@ fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canoni
     assert_eq!(retained.parameter_context_proof.as_ref(), Some(&original_proof));
     assert_eq!(retained.batch_plan.native_sha256, original_native_sha);
     assert!(original_proof.matches_retained(&source, retained));
-    let restored = culprit_checks::mssql_plan_capture::parse_retained_definition(retained, &source).unwrap();
+    let restored = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(retained, &source).unwrap();
     assert_eq!(restored.facts().parameter_context.as_ref(), Some(&original_proof.context));
     assert_eq!(restored.root.facts().access_rows.unwrap().actual_total, Some(10000.0));
     let encoded = serde_json::to_string(&first).unwrap();

@@ -131,7 +131,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
             (row.source == coverage.source).then_some(row)
         })
         .collect::<Vec<_>>();
-    let shared = culprit_checks::performance_counters::explain_source_in(
+    let shared = culprit_core::analysis::performance_counters::explain_source_in(
         &source,
         coverage,
         &observations,
@@ -141,7 +141,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
         ),
     )
     .unwrap();
-    let selected = culprit_checks::performance_counters::unavailable(
+    let selected = culprit_core::analysis::performance_counters::unavailable(
         culprit_core::PerformanceCounterPopulation::SelectedDatabase,
         &culprit_core::message!("view.performance_counters.sharing_withheld"),
     );
@@ -158,7 +158,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
 
 fn suspect_history(
     case: culprit_evidence::analytical::test_support::SuspectPageHistoryCase,
-) -> culprit_core::SuspectPageHistoryReport {
+) -> culprit_core::GenericSection {
     use culprit_core::telemetry::*;
     let (source, records) = culprit_evidence::analytical::test_support::suspect_page_history_evidence(case);
     let rows = records
@@ -168,7 +168,7 @@ fn suspect_history(
             row
         })
         .collect::<Vec<_>>();
-    culprit_checks::suspect_pages::explain(&SuspectPageHistoryRead::from_source(&source, &rows, true).unwrap()).unwrap()
+    culprit_core::reports::suspect_pages::from_retained(&source, &rows, true).unwrap()
 }
 
 #[test]
@@ -179,46 +179,21 @@ fn compact_scan_history_stays_visible_without_an_event_finding_or_private_origin
         scan.findings.clear();
         let history = suspect_history(case);
         let original = serde_json::to_value(&history).unwrap();
-        scan.suspect_pages = Some(Box::new(history.clone()));
+        scan.sections = Some(vec![history.clone()]);
         let engine = culprit_portable_roster::builtin_roster().require(&scan.snapshot.server.engine).unwrap();
         let output = compact_report_in(&scan, Path::new("saved-report.json"), engine.spec());
         let shown = &output["suspect_pages"];
         assert!(output["findings"].as_array().unwrap().is_empty());
-        assert_eq!(shown["active_rows"], serde_json::to_value(&history.active_rows).unwrap());
-        assert_eq!(shown["retained_rows"], serde_json::to_value(&history.retained_rows).unwrap());
-        assert_eq!(shown["native_database_id"], serde_json::to_value(&history.native_database_id).unwrap());
-        assert_eq!(shown["observed_at"], serde_json::to_value(&history.observed_at).unwrap());
-        assert_eq!(
-            shown["last_reported_time_without_offset"],
-            serde_json::to_value(&history.last_reported_time_without_offset).unwrap()
-        );
-        assert_eq!(shown["source_state"], serde_json::to_value(history.source_state).unwrap());
-        assert_eq!(shown["limitations"], serde_json::to_value(&history.limitations).unwrap());
-        if let Some(context) = &history.context {
-            let (from, until) = context.bounds();
-            assert_eq!(shown["read_bounds"]["observed_from"], from);
-            assert_eq!(shown["read_bounds"]["observed_until"], until);
+        case.assert_public_section(shown, true);
+        let text = |id| {
+            shown["body"]["values"].as_array().unwrap().iter().find(|value| value["key"] == id).unwrap()["cell"]["text"]
+                ["text"]
+                .clone()
+        };
+        for key in ["observed_from", "observed_until"] {
+            assert_eq!(text(key), history.text(key).unwrap().to_string());
         }
-        let keys = shown.as_object().unwrap().keys().map(String::as_str).collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(
-            keys,
-            std::collections::BTreeSet::from([
-                "title",
-                "summary",
-                "source_state",
-                "source_reason",
-                "read_complete",
-                "database",
-                "native_database_id",
-                "observed_at",
-                "active_rows",
-                "retained_rows",
-                "last_reported_time_without_offset",
-                "read_bounds",
-                "metrics",
-                "limitations",
-            ])
-        );
+        assert!(shown["header"]["provenance"]["database"].is_null());
         for private in [
             "private-member",
             "private-process",
@@ -229,11 +204,7 @@ fn compact_scan_history_stays_visible_without_an_event_finding_or_private_origin
         ] {
             assert!(!shown.to_string().contains(private));
         }
-        if matches!(case, SuspectPageHistoryCase::Denied | SuspectPageHistoryCase::Unsupported) {
-            assert!(shown["active_rows"].is_null());
-            assert!(shown["retained_rows"].is_null());
-        }
-        assert_eq!(serde_json::to_value(scan.suspect_pages.as_ref().unwrap()).unwrap(), original);
+        assert_eq!(serde_json::to_value(&scan.sections.as_ref().unwrap()[0]).unwrap(), original);
     }
 }
 
@@ -245,28 +216,29 @@ fn markdown_scan_preserves_historical_counts_and_limits_as_bounded_text_without_
         scan.findings.clear();
         let history = suspect_history(case);
         let expected = observations::suspect_pages(&history);
-        scan.suspect_pages = Some(Box::new(history.clone()));
+        scan.sections = Some(vec![history.clone()]);
         let output = markdown_report(&scan);
         assert!(output.contains(&expected));
-        assert!(output.contains(&history.title));
-        assert!(output.contains(&history.summary));
-        for limitation in &history.limitations {
-            assert!(output.contains(limitation));
+        assert!(output.contains(&history.header.title.to_string()));
+        assert!(output.contains(&history.body.summary.as_ref().unwrap().to_string()));
+        for limitation in &history.header.limitations {
+            assert!(output.contains(&limitation.to_string()));
         }
     }
     let mut scan = report();
     scan.findings.clear();
     let mut history = suspect_history(SuspectPageHistoryCase::Active);
-    history.database = Some("shop\n```\n<img src=x> [link](javascript:test)\u{1b}[31m".into());
+    history.body.values.iter_mut().find(|value| value.key == "database").unwrap().cell =
+        culprit_core::SectionCell::Text { text: "shop\n```\n<img src=x> [link](javascript:test)\u{1b}[31m".into() };
     let original = serde_json::to_value(&history).unwrap();
-    scan.suspect_pages = Some(Box::new(history));
+    scan.sections = Some(vec![history]);
     let output = markdown_report(&scan);
     let opening = output.lines().find(|line| line.starts_with("````") && line.ends_with("text")).unwrap();
     let fence = opening.strip_suffix("text").unwrap();
     assert_eq!(output.lines().last(), Some(fence));
     assert!(output.contains("<img src=x>"), "native labels are literal content inside the enclosing text fence");
     assert!(!output.contains('\u{1b}'));
-    assert_eq!(serde_json::to_value(scan.suspect_pages.as_ref().unwrap()).unwrap(), original);
+    assert_eq!(serde_json::to_value(&scan.sections.as_ref().unwrap()[0]).unwrap(), original);
 }
 
 #[test]

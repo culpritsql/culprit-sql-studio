@@ -8,7 +8,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
     if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) {
         let original = crate::retained_synthesis::collected_resources::references::operational_read(capture, dataset)?;
-        let report = culprit_checks::instance_resources::explain_captured(&original)?;
+        let report = culprit_core::analysis::instance_resources::explain_captured(&original)?;
         return Ok(CollectedInstanceResourceAnalysis {
             context: crate::retained_synthesis::collected_context::from_capture(capture),
             report: Box::new(report),
@@ -27,8 +27,11 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
             .flatten()
             .cloned()
             .collect::<Vec<_>>();
-        let report =
-            culprit_checks::instance_resources::explain_source(capture.source(), &rows, capture.is_read_complete())?;
+        let report = culprit_core::analysis::instance_resources::explain_source(
+            capture.source(),
+            &rows,
+            capture.is_read_complete(),
+        )?;
         return Ok(CollectedInstanceResourceAnalysis {
             context: crate::retained_synthesis::collected_context::from_capture(capture),
             report: Box::new(report),
@@ -46,9 +49,12 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
             .flatten()
             .cloned()
             .collect::<Vec<_>>();
-        let report =
-            culprit_checks::instance_resources::explain_source(capture.source(), &rows, capture.is_read_complete())
-                .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+        let report = culprit_core::analysis::instance_resources::explain_source(
+            capture.source(),
+            &rows,
+            capture.is_read_complete(),
+        )
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
         return Ok(CollectedInstanceResourceAnalysis {
             context: crate::retained_synthesis::collected_context::from_capture(capture),
             report: Box::new(report),
@@ -69,7 +75,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
         rows.extend(input.rows()?.into_iter().cloned());
     }
     let report =
-        culprit_checks::instance_resources::explain_source(capture.source(), &rows, capture.is_read_complete())
+        culprit_core::analysis::instance_resources::explain_source(capture.source(), &rows, capture.is_read_complete())
             .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedInstanceResourceAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
@@ -90,5 +96,5 @@ pub fn process_cpu_interval(
         second,
         SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
     )?;
-    culprit_checks::instance_resources::compare_cpu_originals(&first, &second)
+    culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &second)
 }

@@ -15,7 +15,7 @@ fn report(case: usize) -> ConfiguredLogRateReport {
         _ => None,
     });
     let read = ConfiguredLogRateRead::from_source(&source, point).unwrap();
-    culprit_checks::configured_log_rates::explain(&read, true).unwrap()
+    culprit_core::analysis::configured_log_rates::explain(&read, true).unwrap()
 }
 
 #[test]

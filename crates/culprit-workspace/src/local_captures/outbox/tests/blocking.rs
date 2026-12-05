@@ -35,7 +35,7 @@ async fn an_authenticated_pair_reuses_the_same_pure_graph_and_preserves_all_nati
         let analysis = analyze(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
         let frame = analysis.followup().frame().unwrap();
         let rows = frame.rows().collect::<Vec<_>>();
-        let expected = culprit_checks::focused_blocking::explain_in_roster(
+        let expected = culprit_core::analysis::focused_blocking::explain_in_roster(
             frame.source(),
             &rows,
             true,

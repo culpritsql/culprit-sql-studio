@@ -23,7 +23,7 @@ pub fn append(
     else {
         return Err(locate_error!(invalid()));
     };
-    let report = culprit_checks::worker_starvation::explain(answer, point)?;
+    let report = culprit_core::analysis::worker_starvation::explain(answer, point)?;
     explanation.mechanism =
         Some(std::iter::once(report.summary).chain(report.mechanisms).collect::<Vec<_>>().join(" "));
     explanation.action = Some(report.investigation);

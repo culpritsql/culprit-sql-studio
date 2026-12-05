@@ -41,32 +41,8 @@ impl PostgresRecoveryRelationEdge {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PostgresRecoveryConflictKind {
-    Tablespace,
-    Lock,
-    SnapshotDraft,
-    BufferPin,
-    Deadlock,
-    LogicalSlot,
-}
-impl PostgresRecoveryConflictKind {
-    pub const ALL: &'static [Self] =
-        &[Self::Tablespace, Self::Lock, Self::Snapshot, Self::BufferPin, Self::Deadlock, Self::LogicalSlot];
-    pub fn native_name(self) -> &'static str {
-        match self {
-            Self::Tablespace => "confl_tablespace",
-            Self::Lock => "confl_lock",
-            Self::Snapshot => "confl_snapshot",
-            Self::BufferPin => "confl_bufferpin",
-            Self::Deadlock => "confl_deadlock",
-            Self::LogicalSlot => "confl_active_logicalslot",
-        }
-    }
-}
+pub use culprit_postgres_knowledge::secondary_recovery::PostgresRecoveryConflictKind;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]

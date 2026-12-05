@@ -2,7 +2,7 @@
 use super::{EvidenceService, EvidenceSession};
 use crate::retained_synthesis::collected_resources::references;
 use crate::{telemetry::*, *};
-use culprit_checks::incident_history::{HistoryRevision, explain};
+use culprit_core::analysis::incident_history::{HistoryRevision, explain};
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::range_id_for;

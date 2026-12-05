@@ -1,0 +1,105 @@
+//! The dashboard's top queries tile.
+
+use super::*;
+
+pub(super) fn top_queries(s: &Snapshot, profile: &Profile) -> Tile {
+    let Some(w) = &s.workload else {
+        return no_workload(TileKey::TopQueries, t!("view.dashboard.no_workload.top_queries"));
+    };
+    let total = w.total_time_ms;
+    // Each one's share as every surface states it (over Culprit's scans where they measured it), and one whose cost is
+    // behind it (stopped, or ran once) never takes the place of one that runs.
+    let share = |q: &QueryStat| w.statement_share(q).min(1.0);
+    let mut queries: Vec<(&QueryStat, bool)> = app_queries_with_profile(s, profile)
+        .filter(|q| q.total_time_ms > 0.0)
+        .map(|q| (q, crate::analysis::query_is_history(s, q)))
+        .collect();
+    queries.sort_by(|(a, a_history), (b, b_history)| a_history.cmp(b_history).then(share(b).total_cmp(&share(a))));
+    let queries: Vec<&QueryStat> = queries.into_iter().map(|(q, _)| q).collect();
+    if queries.is_empty() || total <= 0.0 {
+        let mut tile = Tile::new(
+            TileKey::TopQueries,
+            TileStatus::Info,
+            t!("view.dashboard.top_queries.none", window = window_phrase(w)),
+        );
+        tile.detail = Some(t!(
+            "view.dashboard.top_queries.recorded",
+            source = w.source_name(),
+            count = format::count(w.query_count)
+        ));
+        return tile;
+    }
+    let top = &queries[..queries.len().min(5)];
+    let first = share(top[0]);
+    let three: f64 = top.iter().take(3).map(|q| share(q)).sum();
+    let five: f64 = top.iter().map(|q| share(q)).sum();
+    let takeaway = if first >= 0.3 {
+        t!("view.dashboard.top_queries.one", share = format::percent(first), query = query_handle(top[0]))
+    } else if three >= 0.6 && top.len() >= 3 {
+        t!("view.dashboard.top_queries.three", share = format::percent(three))
+    } else if top.len() >= 5 {
+        t!("view.dashboard.top_queries.spread", share = format::percent(five))
+    } else {
+        t!(
+            "view.dashboard.top_queries.few",
+            n = top.len(),
+            count = top.len().to_string(),
+            share = format::percent(five)
+        )
+    };
+    let mut tile = Tile::new(TileKey::TopQueries, TileStatus::Info, takeaway);
+    let stopped = top.iter().filter(|q| crate::analysis::query_stopped(s, q).is_some()).count();
+    // What the shares are over, where Culprit's scans measured every one of them.
+    let scans: Option<Vec<crate::ScanSpan>> = top.iter().map(|q| w.scans_of(q)).collect();
+    let over = scans.and_then(|spans| spans.into_iter().max_by(|a, b| a.hours.total_cmp(&b.hours)));
+    let (n, count) = (w.query_count as usize, (w.query_count as usize).to_string());
+    let mut detail = vec![match over {
+        Some(scans) => t!(
+            "view.dashboard.top_queries.tracked_over_scans",
+            n = n,
+            count = count,
+            window = window_phrase(w),
+            scans = scans.phrase()
+        ),
+        None => t!("view.dashboard.top_queries.tracked", n = n, count = count, window = window_phrase(w)),
+    }];
+    match stopped {
+        0 => {}
+        n if n == top.len() => detail.push(t!("view.dashboard.top_queries.all_stopped")),
+        n => detail.push(t!("view.dashboard.top_queries.some_stopped", n = n, count = n.to_string())),
+    }
+    tile.detail = Some(detail.join(" "));
+    tile.metrics = vec![
+        TileMetric::new("top-share", &t!("view.dashboard.top_queries.metric.top"), Some(first), format::percent(first)),
+        TileMetric::new(
+            "top5-share",
+            &t!("view.dashboard.top_queries.metric.top_five"),
+            Some(five.min(1.0)),
+            format::percent(five.min(1.0)),
+        ),
+        TileMetric::new(
+            "queries",
+            &t!("view.dashboard.metric.queries"),
+            Some(w.query_count),
+            format::count(w.query_count),
+        ),
+    ];
+    tile.items = top
+        .iter()
+        .map(|q| {
+            let label = if crate::analysis::ran_once(q) {
+                t!("view.dashboard.top_queries.ran_once", query = query_handle(q))
+            } else if crate::analysis::query_stopped(s, q).is_some() {
+                t!("view.dashboard.top_queries.stopped", query = query_handle(q))
+            } else {
+                query_handle(q)
+            };
+            let mut item = TileItem::new(ItemKind::Query, q.id.clone(), label);
+            item.value = Some(format::percent(share(q)));
+            item.share = Some(share(q));
+            item.query_id = Some(q.id.clone());
+            item
+        })
+        .collect();
+    tile
+}

@@ -29,7 +29,7 @@ fn report(missing_body: bool) -> PageServerReadReport {
     assert!(original.record_id.is_none());
     let reference = CapturedRecordReference::from_export(&read, &case.source, &original, 0).unwrap();
     let TelemetryRecord::QueryRuntime(runtime) = &original.record else { panic!() };
-    let rows = [culprit_checks::page_server_reads::RuntimeEvidence { reference, runtime }];
+    let rows = [culprit_core::analysis::page_server_reads::RuntimeEvidence { reference, runtime }];
     let reference_coverage = ReferenceCoverage {
         queries: DefinitionCoverage { required: 1, resolved: 0, unresolved: 1 },
         plans: DefinitionCoverage { required: 1, resolved: 0, unresolved: 1 },
@@ -37,15 +37,17 @@ fn report(missing_body: bool) -> PageServerReadReport {
         complete: false,
         ..Default::default()
     };
-    culprit_checks::page_server_reads::explain_archive(culprit_checks::page_server_reads::PageServerReadEvidence {
-        source: &case.source,
-        read: &read,
-        reference_coverage: &reference_coverage,
-        rows: &rows,
-        selected_rows,
-        read_complete: !missing_body,
-        definitions: None,
-    })
+    culprit_core::analysis::page_server_reads::explain_archive(
+        culprit_core::analysis::page_server_reads::PageServerReadEvidence {
+            source: &case.source,
+            read: &read,
+            reference_coverage: &reference_coverage,
+            rows: &rows,
+            selected_rows,
+            read_complete: !missing_body,
+            definitions: None,
+        },
+    )
     .unwrap()
 }
 

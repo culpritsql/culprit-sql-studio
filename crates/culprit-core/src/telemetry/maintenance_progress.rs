@@ -4,9 +4,8 @@ use super::*;
 pub const MAX_MAINTENANCE_PROGRESS_PHASE_BYTES: usize = 512;
 
 mod postgres;
+pub use culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand;
 pub use postgres::*;
-mod work;
-pub use work::*;
 mod yugabyte;
 pub use yugabyte::*;
 

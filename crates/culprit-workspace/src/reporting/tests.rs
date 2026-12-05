@@ -17,7 +17,7 @@ fn fixture_shared(input: analysis::Input) -> Report {
 fn fixture_digest(report: &Report, previous: Option<&Report>, top: usize, top_queries: usize) -> culprit_core::Digest {
     let (owner, roster) = fixture_scope(&report.snapshot);
     let (engine, plans) = scope(owner, roster);
-    culprit_checks::digest_in(report, previous, top, top_queries, engine, plans).unwrap()
+    culprit_core::analysis::digest_in(report, previous, top, top_queries, engine, plans).unwrap()
 }
 
 fn fixture_digest_details(report: &Report, digest: culprit_core::Digest) -> culprit_core::Digest {
@@ -306,7 +306,8 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let report = fixture_shared(input);
     let (owner, roster) = fixture_scope(&report.snapshot);
     let (engine, plans) = scope(owner, roster);
-    let expected = culprit_checks::digest_since_in(&report, &prior_digest, top, top_queries, engine, plans).unwrap();
+    let expected =
+        culprit_core::analysis::digest_since_in(&report, &prior_digest, top, top_queries, engine, plans).unwrap();
     let expected = fixture_digest_details(&report, expected);
     let actual = service.digest(None, Some(&path), Some(&prior_digest_path), top, top_queries).unwrap();
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
@@ -398,7 +399,7 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let query = collected.queries()[0].id.clone();
-    let mut report = culprit_checks::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
+    let mut report = culprit_core::analysis::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
     let mut other_database = collected.clone();
     other_database.identity =
         Some(DatabaseIdentity::file(engine_ids::SQLITE, &collected.server.database, "/data/other.db".into()));
@@ -461,7 +462,7 @@ fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
     snapshot.bind_identity(database);
     snapshot.taken_at.clone_from(&read.jobs_context().unwrap().observed_from);
     snapshot.set_jobs_fact(Some(read));
-    let mut event = culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap().remove(0);
+    let mut event = culprit_core::analysis::jobs::execution_events_snapshot(&snapshot).unwrap().remove(0);
     event.clear_rendered_text();
     (snapshot, event)
 }
@@ -653,7 +654,7 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     let home = tempfile::tempdir().unwrap();
     let directory = home.path();
     let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    let mut report = culprit_checks::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
+    let mut report = culprit_core::analysis::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
     let provenance = report.provenance.as_mut().unwrap();
     provenance.collection = Some(culprit_core::CollectionProvenance {
         collector: culprit_core::ComponentVersion::package("fixture-collector", "1", None),

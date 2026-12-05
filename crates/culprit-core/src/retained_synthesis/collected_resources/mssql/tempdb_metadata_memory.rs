@@ -2,7 +2,7 @@
 use super::super::*;
 use crate::collected_resource_analysis::CollectedTempdbMetadataMemoryAnalysis;
 use crate::retained_synthesis::remap_integrity;
-use culprit_checks::tempdb_metadata_memory::TempdbMetadataMemoryEvidence;
+use culprit_core::analysis::tempdb_metadata_memory::TempdbMetadataMemoryEvidence;
 use culprit_model::locate_error;
 
 pub fn tempdb_metadata_memory(capture: &EvidenceCapture) -> Result<CollectedTempdbMetadataMemoryAnalysis> {
@@ -13,7 +13,7 @@ pub fn tempdb_metadata_memory(capture: &EvidenceCapture) -> Result<CollectedTemp
     let context = NativeReadContext::from_snapshot(capture.source())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let rows = input.rows()?;
-    let report = culprit_checks::tempdb_metadata_memory::explain(TempdbMetadataMemoryEvidence {
+    let report = culprit_core::analysis::tempdb_metadata_memory::explain(TempdbMetadataMemoryEvidence {
         context: &context,
         coverage: input.coverage,
         observations: &rows,

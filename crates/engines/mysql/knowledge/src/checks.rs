@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use culprit_check_kit::Words;
+
 use culprit_model::{
     CheckId, Finding, FindingId, Fix, HistogramStrategy, Metric, Result, ServerInfo, SettingChange, Severity, Unit,
     catalog::{IndexStat, TableStat},
@@ -501,12 +503,24 @@ fn restart_change(wording: &ConfigWording<'_>, changes: &[(&str, &str)]) -> Sett
     }
 }
 
+pub struct ClusterReading<'s> {
+    pub ready: Option<bool>,
+    pub connected: Option<bool>,
+    pub primary_component: Option<bool>,
+    pub local_state: Option<&'s str>,
+    pub flow_control_paused: Option<f64>,
+}
+
 pub struct ClusterNode<'s> {
-    health: &'s GaleraRow,
+    health: ClusterReading<'s>,
     unavailable: bool,
     paused: Option<f64>,
 }
 impl ClusterNode<'_> {
+    pub fn paused(&self) -> Option<f64> {
+        self.paused
+    }
+
     pub fn verdict(&self) -> (Severity, Actionability) {
         if self.unavailable {
             (Severity::Medium, Actionability::NeedsAttention)
@@ -517,6 +531,16 @@ impl ClusterNode<'_> {
 }
 
 pub fn decide_cluster_health(health: &GaleraRow) -> Option<ClusterNode<'_>> {
+    decide_cluster_reading(ClusterReading {
+        ready: health.ready,
+        connected: health.connected,
+        primary_component: health.primary_component,
+        local_state: health.local_state.as_deref(),
+        flow_control_paused: health.flow_control_paused,
+    })
+}
+
+pub fn decide_cluster_reading(health: ClusterReading<'_>) -> Option<ClusterNode<'_>> {
     let unavailable =
         health.ready == Some(false) || health.connected == Some(false) || health.primary_component == Some(false);
     let paused = health.flow_control_paused.filter(|ratio| ratio.is_finite() && (0.0..=1.0).contains(ratio));
@@ -524,47 +548,61 @@ pub fn decide_cluster_health(health: &GaleraRow) -> Option<ClusterNode<'_>> {
 }
 
 pub fn word_cluster_health(database: &str, node: ClusterNode<'_>) -> Result<Finding> {
-    let c = node.health;
+    let words = cluster_health_words(&node);
     let mut f = finding("cluster-health", database, Category::Configuration, subject(SubjectKind::Database, database))?;
-    f.title = if node.unavailable {
-        t!("check.cluster_health.title.unavailable")
-    } else {
-        t!("check.cluster_health.title.flow_control")
-    };
-    f.summary = [
-        t!(
-            "check.cluster_health.summary.status",
-            ready = flag(c.ready),
-            connected = flag(c.connected),
-            primary = flag(c.primary_component)
-        ),
-        match c.local_state.as_deref() {
-            Some(state) => t!("check.cluster_health.summary.local_state", state = state),
-            None => t!("check.cluster_health.summary.local_state_unknown"),
-        },
-        if node.unavailable {
-            t!("check.cluster_health.summary.unavailable")
-        } else {
-            t!("check.cluster_health.summary.flow_control")
-        },
-    ]
-    .join(" ");
+    f.title = words.title;
+    f.summary = words.summary;
     (f.severity, f.actionability) = node.verdict();
     f.confidence = Confidence::High;
     f.impact.score = base_score(f.severity);
-    f.impact.set_label(if node.unavailable {
-        t!("check.cluster_health.impact.unavailable")
-    } else {
-        t!("check.cluster_health.impact.flow_control")
-    });
+    f.impact.set_label(words.impact_label);
     if let Some(p) = node.paused {
         f.metrics.push(Metric::said(catalog_key!("check.cluster_health.metric.paused"), p, Unit::Ratio));
     }
-    f.fix = Some(Fix { summary: t!("check.cluster_health.fix"), sql: None, cost: None });
-    f.verify = vec![t!("check.cluster_health.verify")];
+    f.fix = words.fix;
+    f.verify = words.verify;
     Ok(f)
 }
 
+pub fn cluster_health_words(node: &ClusterNode<'_>) -> Words {
+    let c = &node.health;
+    Words {
+        title: if node.unavailable {
+            t!("check.cluster_health.title.unavailable")
+        } else {
+            t!("check.cluster_health.title.flow_control")
+        },
+        summary: [
+            t!(
+                "check.cluster_health.summary.status",
+                ready = flag(c.ready),
+                connected = flag(c.connected),
+                primary = flag(c.primary_component)
+            ),
+            match c.local_state {
+                Some(state) => t!("check.cluster_health.summary.local_state", state = state),
+                None => t!("check.cluster_health.summary.local_state_unknown"),
+            },
+            if node.unavailable {
+                t!("check.cluster_health.summary.unavailable")
+            } else {
+                t!("check.cluster_health.summary.flow_control")
+            },
+        ]
+        .join(" "),
+        impact_label: if node.unavailable {
+            t!("check.cluster_health.impact.unavailable")
+        } else {
+            t!("check.cluster_health.impact.flow_control")
+        },
+        metric_labels: node.paused.into_iter().map(|_| t!("check.cluster_health.metric.paused")).collect(),
+        fix: Some(Fix { summary: t!("check.cluster_health.fix"), sql: None, cost: None }),
+        verify: vec![t!("check.cluster_health.verify")],
+        ..Words::default()
+    }
+}
+
+/// A status the node reports, as the summary's `select` reads it.
 fn flag(v: Option<bool>) -> &'static str {
     match v {
         Some(true) => "yes",

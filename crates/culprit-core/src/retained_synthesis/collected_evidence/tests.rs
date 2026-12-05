@@ -63,7 +63,7 @@ async fn captured_property_reports_keep_their_words_and_require_the_original_own
 
 #[tokio::test]
 async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_archives() {
-    let pipeline = culprit_checks::Pipeline::builtin();
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
     let mssql_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let postgres_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let full_roster = culprit_portable_roster::builtin_roster();
@@ -147,21 +147,15 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         assert_eq!(sections.memory_clerks.is_some(), owns_sections);
         assert_eq!(sections.instance_resources.is_some(), owns_sections);
         assert_eq!(!sections.performance_counters.is_empty(), owns_sections);
-        assert_eq!(sections.suspect_pages.is_some(), owns_sections);
+        assert_eq!(sections.section(source_id::SUSPECT_PAGES).is_some(), owns_sections);
     }
 }
 
 #[tokio::test]
-async fn sql_server_archive_reports_keep_the_parent_bytes_of_three_source_states() {
+async fn sql_server_archive_sections_keep_coverage_original_denial_and_measured_zero_distinct() {
     use test_support::SuspectPageHistoryCase;
-    // Serialized OperationalReports captured with the parent composition at 143e52aa9.
-    for (index, (case, expected)) in [
-        (None, "96ebeb18e607efe12b42f746c53de590fcad7dd28f649b6f27d51ce6ef899598"),
-        (Some(SuspectPageHistoryCase::Denied), "a0743eeec5d8b304d93d6f117cb6367552a31f9c1ae40ea37765488dc272b355"),
-        (Some(SuspectPageHistoryCase::Empty), "7587252e5fa874481c20f873882618b4d2b42451b326b9ab63c5db6da9ffd06c"),
-    ]
-    .into_iter()
-    .enumerate()
+    for (index, case) in
+        [None, Some(SuspectPageHistoryCase::Denied), Some(SuspectPageHistoryCase::Empty)].into_iter().enumerate()
     {
         let (source, rows) =
             test_support::suspect_page_history_evidence(case.unwrap_or(SuspectPageHistoryCase::Denied));
@@ -176,7 +170,7 @@ async fn sql_server_archive_reports_keep_the_parent_bytes_of_three_source_states
         let original = archive.verified_original().unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
-        let pipeline = culprit_checks::Pipeline::builtin();
+        let pipeline = culprit_core::analysis::Pipeline::builtin();
         let catalogs = catalogs::CatalogContext::default();
         let policy = AnalysisPolicy {
             analysis_key: "orders-retained-suspect-pages",
@@ -199,14 +193,19 @@ async fn sql_server_archive_reports_keep_the_parent_bytes_of_three_source_states
                 snapshot.sources.iter_mut().find(|outcome| outcome.source == source_id::SUSPECT_PAGES).unwrap();
             outcome.state = read.source.state;
             outcome.reason = None;
-            crate::facts::mssql::set_suspect_pages(&mut snapshot, Some(Box::new(read)));
+            snapshot.set_mssql_suspect_pages(Some(read.declared_scan().unwrap())).unwrap();
         }
         let report = pipeline.run_admitted(snapshot, &roster, owner).unwrap();
-        crate::ResolvedReport::resolve(&report, &roster).unwrap();
-        let suspect_pages = report.operational.suspect_pages.as_ref().unwrap();
-        assert_eq!(suspect_pages.native_source.is_some(), case.is_some());
-        assert_eq!(suspect_pages.active_rows.as_deref(), (case == Some(SuspectPageHistoryCase::Empty)).then_some("0"));
-        assert_eq!(digest(&serde_json::to_vec(&report.operational).unwrap()), expected, "{case:?}");
+        culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+        let section = report.section(source_id::SUSPECT_PAGES).unwrap();
+        assert_eq!(section.header.provenance.scan_id.as_deref(), Some(report.snapshot.id.as_str()));
+        if let Some(case) = case {
+            case.assert_public_section(&serde_json::to_value(section).unwrap(), true);
+        } else {
+            assert_eq!(section.header.status, culprit_core::SectionStatus::Unavailable);
+            assert!(section.body.values.is_empty());
+            assert!(section.header.observed_rows.is_none());
+        }
     }
 }
 
@@ -366,7 +365,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
 }
 
 struct NeverPrepare;
-impl culprit_checks::Prepare for NeverPrepare {
+impl culprit_core::analysis::Prepare for NeverPrepare {
     fn name(&self) -> &str {
         "refused-original"
     }
@@ -404,7 +403,7 @@ async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
     let engine = catalog.source().target.engine();
     let full = culprit_portable_roster::builtin_roster();
     let owner = full.require(&engine).unwrap();
-    let pipeline = culprit_checks::Pipeline::builtin();
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
     let legacy = analyze_catalog_originals(&original, &[&original], &pipeline).unwrap();
     let admitted = analyze_catalog_originals_in(&original, &[&original], &pipeline, &full, owner).unwrap();
     assert_eq!(serde_json::to_vec(&legacy.report).unwrap(), serde_json::to_vec(&admitted.report).unwrap());
@@ -526,7 +525,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
     // The writer cannot seal an inconsistent partition. Exercise the reader's structural gate
     // with an authenticated receipt whose decoded header has been substituted.
     let inconsistent = HeaderOnlyOriginal(&partial, Some(&inconsistent_source));
-    let pipeline = culprit_checks::Pipeline::builtin();
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
     let tables_only = analyze_catalog_originals(&tables, &[&tables], &pipeline).unwrap();
     assert_eq!(tables_only.report.snapshot.tables[0].name, "orders");
     let expected_report = digest(&serde_json::to_vec(&tables_only.report).unwrap());
@@ -648,7 +647,7 @@ async fn catalog_context_is_bound_to_its_primary_receipt_before_roster_lookup() 
     assert_ne!(first.original(), other.original());
     let context = catalogs::CatalogContext::from_originals(&first, &[&columns]).unwrap();
     assert_eq!(context.inputs(), [0]);
-    let pipeline = culprit_checks::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
+    let pipeline = culprit_core::analysis::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
     for roster in [
         culprit_portable_roster::builtin_roster(),
         culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap(),
@@ -692,7 +691,7 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     .await;
     let original = primary.verified_original().unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let pipeline = culprit_checks::Pipeline::builtin();
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
     let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
     let scope = RetainedAccess::Admitted { roster: &roster, owner };
     let query_catalogs = catalogs::CatalogContext::from_originals_with(&original, &[&same], scope).unwrap();
@@ -891,7 +890,7 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     .await;
     let original = capture.verified_original().unwrap();
     let check = Arc::new(CheckScopeProbe::default());
-    let pipeline = culprit_checks::Pipeline::builtin()
+    let pipeline = culprit_core::analysis::Pipeline::builtin()
         .with_check_in(check.clone(), crate::CheckEngines::Admitted(&culprit_portable_roster::builtin_roster()));
     let catalogs = catalogs::CatalogContext::default();
     let inspect_missing = |reports: &mut Vec<Vec<u8>>, report: &crate::Report| {
@@ -1056,7 +1055,7 @@ async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
     };
     assert_eq!(error.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(serde_json::to_value(error).unwrap(), restricted_error);
-    let pipeline = culprit_checks::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
+    let pipeline = culprit_core::analysis::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
     for roster in [&full, &narrow] {
         let owner = full.require(&crate::engine_ids::POSTGRES).unwrap();
         let error = analyze_catalog_originals_in(&foreign, &[&foreign], &pipeline, roster, owner)
@@ -1089,7 +1088,7 @@ async fn standalone_catalog_rejects_a_mismatched_primary_slot_before_admission()
     let substituted = column_catalog(pg.into(), "name", 438).await;
     let primary = primary.verified_original().unwrap();
     let substituted = substituted.verified_original().unwrap();
-    let pipeline = culprit_checks::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
+    let pipeline = culprit_core::analysis::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
     let full = culprit_portable_roster::builtin_roster();
     let owner = full.require(&crate::engine_ids::POSTGRES).unwrap();
     let expected = serde_json::to_value(DeliveryProblem::Integrity.error()).unwrap();
@@ -1114,7 +1113,7 @@ async fn standalone_catalog_requires_companion_ownership_before_reporting_qualif
     let narrow = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let full = culprit_portable_roster::builtin_roster();
     let owner = full.require(&crate::engine_ids::POSTGRES).unwrap();
-    let pipeline = culprit_checks::Pipeline::builtin();
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
 
     let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&primary, &originals, &narrow) else {
         panic!("the excluded companion affected qualification");
@@ -1137,7 +1136,7 @@ fn replay_with_both_policies(
     context: &[&EvidenceCapture],
 ) -> (DerivedDiagnosis, DerivedDiagnosis) {
     use crate::retained_synthesis::ChecksSynthesizer;
-    let pipeline = Arc::new(culprit_checks::Pipeline::builtin());
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin());
     let analyzer = ChecksSynthesizer::new(pipeline, "archive-redaction-parity").unwrap();
     let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
     let recorded_at = "2026-11-22T10:01:00Z";
@@ -1297,7 +1296,7 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
 
     let primary = capture_selected(source, rows, 581, at, &[EvidenceFamily::OperationalSamples]).await;
     let analyzer = crate::retained_synthesis::ChecksSynthesizer::new(
-        std::sync::Arc::new(culprit_checks::Pipeline::builtin()),
+        std::sync::Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "scope-test",
     )
     .unwrap();
@@ -1413,7 +1412,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         header.scope_bindings = [(scope.key().unwrap(), scope.clone())].into();
         let primary = capture_selected(diagnosis, records, 584, at, &[EvidenceFamily::OperationalSamples]).await;
         let analyzer = crate::retained_synthesis::ChecksSynthesizer::new(
-            Arc::new(culprit_checks::Pipeline::builtin()),
+            Arc::new(culprit_core::analysis::Pipeline::builtin()),
             "scope-test",
         )
         .unwrap();
@@ -1506,7 +1505,7 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
 
     let projection = registry.for_original(original.source()).unwrap();
     assert!(projection.is_some());
-    let pipeline = culprit_checks::Pipeline::builtin();
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
     let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     assert!(
         operational::analyze_operational_original_registered(

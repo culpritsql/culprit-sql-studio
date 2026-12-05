@@ -72,8 +72,10 @@ pub fn append(
 
     let parameter_mechanism = if native.parameter_context_proof.is_some() {
         retained_parameter_mechanism_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(crate::engines::PlanView::resolve(&plan, roster)?)
-                .portable(),
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::engines::PlanView::resolve(
+                &plan, roster,
+            )?)
+            .portable(),
         )
     } else {
         None

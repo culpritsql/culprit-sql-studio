@@ -77,7 +77,6 @@ culprit-store-adx = { workspace = true, optional = true, default-features = fals
 culprit-blob-azure = { workspace = true, optional = true, default-features = false }
 culprit-blob-s3 = { workspace = true, optional = true, default-features = false }
 culprit-store-clickhouse = { workspace = true, optional = true, default-features = false }
-culprit-checks.workspace = true
 culprit-mssql-provider = { workspace = true, optional = true }
 culprit-postgres-provider = { workspace = true, optional = true }
 culprit-clickhouse-provider = { workspace = true, optional = true }
@@ -113,6 +112,8 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+culprit-check-kit.workspace = true
+culprit-model.workspace = true
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false, features = ["plan-codecs"] }
 culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false, features = ["plan-codecs"] }
 culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-features = false, features = ["plan-codecs"] }

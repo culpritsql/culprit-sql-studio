@@ -35,7 +35,7 @@ pub(super) fn report(capture: &owned_fixture::Captured) -> culprit_core::Blockin
             _ => unreachable!(),
         })
         .collect::<Vec<_>>();
-    culprit_checks::focused_blocking::explain_in_roster(
+    culprit_core::analysis::focused_blocking::explain_in_roster(
         capture.source(),
         &rows,
         true,

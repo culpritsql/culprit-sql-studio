@@ -169,7 +169,7 @@ async fn incomplete_eof_or_changed_original_counter_receipt_cannot_supply_an_int
     input[2].read_complete = false;
     let owner = crate::fixture_admission::fixture_engine(original[0].source().target.engine());
     let access = culprit_core::EngineAccess::admitted(owner);
-    let report = culprit_checks::commit_pipeline::explain_in(&input, &reference, access).unwrap();
+    let report = culprit_core::analysis::commit_pipeline::explain_in(&input, &reference, access).unwrap();
     assert!(report.intervals.is_empty());
     assert!(report.interval_gaps.iter().any(|gap| gap.reason == Issue::IncompleteRead));
     assert_eq!(
@@ -178,7 +178,7 @@ async fn incomplete_eof_or_changed_original_counter_receipt_cannot_supply_an_int
     );
     let mut input = super::super::super::commit_pipeline::inputs(&borrowed, original[0].original()).unwrap();
     input[2].rows[0].reference.payload_sha256 = digest(b"changed-native-counter-original");
-    assert!(culprit_checks::commit_pipeline::explain_in(&input, &reference, access).is_err());
+    assert!(culprit_core::analysis::commit_pipeline::explain_in(&input, &reference, access).is_err());
 }
 
 #[tokio::test]

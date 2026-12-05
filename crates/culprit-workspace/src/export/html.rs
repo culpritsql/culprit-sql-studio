@@ -74,13 +74,13 @@ fn finding_body(
             let plan = export.prepare_plan(plan)?;
             let view = export.plan_view(&plan)?;
             // The step the finding names, else its plan's working step where the finding is about one.
-            let focus = culprit_checks::finding_step_in(finding, r, view).map(|node| node.id);
+            let focus = culprit_core::analysis::finding_step_in(finding, r, view).map(|node| node.id);
             let label = t!("engine.export.page.plan_of_query", id = &q.id);
             let _ = write!(
                 out,
                 r#"<div class="wrap" style="margin-top:12px">{}</div>"#,
                 diagram_in(
-                    culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+                    culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
                     &HashMap::new(),
                     focus,
                     &label,
@@ -95,7 +95,7 @@ fn finding_body(
                     .or(node.seek_predicate.as_deref())
                     .map(|p| format!("<code>{}</code>", escape(&format::predicate(p))));
                 // A share only where the plan can state one, and rows only where it estimates them.
-                let share = plan.weighed().then(|| culprit_checks::finding_step_share_in(view, node));
+                let share = plan.weighed().then(|| culprit_core::analysis::finding_step_share_in(view, node));
                 let rows = || escape(&rows_phrase(node));
                 let said = match (share, predicate) {
                     (None, None) => t!("engine.export.page.step.plain", step = step),
@@ -147,7 +147,7 @@ fn finding_body(
             let _ = write!(out, "<li>{}</li>", escape(step));
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
-        if culprit_checks::gone_after_rescan(export.shared.as_ref().unwrap_or(report), finding) {
+        if culprit_core::analysis::gone_after_rescan(export.shared.as_ref().unwrap_or(report), finding) {
             let command = format!("<code>culprit verify &lt;connection&gt; {}</code>", escape(&finding.id));
             let _ = write!(out, "<li>{}</li>", t!("engine.export.page.verify_after", command = command));
         }

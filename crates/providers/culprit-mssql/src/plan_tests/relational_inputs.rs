@@ -18,7 +18,7 @@ fn document(statements: &str) -> String {
 }
 
 fn input(xml: &str) -> Option<RelationalInput> {
-    culprit_checks::mssql_plan_capture::parse_statement(xml, Some("0xA")).unwrap().root.facts.relational_input
+    culprit_core::analysis::mssql_plan_capture::parse_statement(xml, Some("0xA")).unwrap().root.facts.relational_input
 }
 
 fn access_plan(estimated: Option<&str>, threads: &str) -> culprit_core::Plan {
@@ -29,7 +29,7 @@ fn access_plan(estimated: Option<&str>, threads: &str) -> culprit_core::Plan {
         <RunTimeInformation>{threads}</RunTimeInformation><TableScan><Object Table="[@rows]" /></TableScan>
         </RelOp></QueryPlan></StmtSimple>"#
     ));
-    culprit_checks::mssql_plan_capture::parse_statement(&xml, Some("0xA")).unwrap()
+    culprit_core::analysis::mssql_plan_capture::parse_statement(&xml, Some("0xA")).unwrap()
 }
 
 #[test]
@@ -105,16 +105,17 @@ fn variable_reference_and_parameter_data_type_do_not_distinguish_tvp_from_typed_
         r#"<ParameterList><ColumnReference Column="@rows" ParameterDataType="[dbo].[RowsType]" /></ParameterList>"#,
     ));
     assert_eq!(input(&xml), Some(RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved }));
-    let plan = culprit_checks::mssql_plan_capture::parse(&xml).unwrap();
-    let concern =
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+    let plan = culprit_core::analysis::mssql_plan_capture::parse(&xml).unwrap();
+    let concern = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ))
-        .unwrap()
-        .items
-        .into_iter()
-        .find(|insight| insight.rule.as_str() == "misestimate")
-        .expect("recorded estimate mismatch remains useful without knowing input kind");
+        ),
+    )
+    .unwrap()
+    .items
+    .into_iter()
+    .find(|insight| insight.rule.as_str() == "misestimate")
+    .expect("recorded estimate mismatch remains useful without knowing input kind");
     assert!(concern.title.contains("100"), "{}", concern.title);
     assert!(!concern.title.contains("Expected 1 row"), "{}", concern.title);
     assert!(concern.fix_sql.is_none());
@@ -170,7 +171,7 @@ fn internal_relops_and_ambiguous_local_declarations_cannot_borrow_outer_variable
         r#"<TableScan><Object Table="[@rows]" /><InternalInfo><RelOp NodeId="8" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="1"><TableScan><Object Table="[@rows]" /></TableScan></RelOp></InternalInfo></TableScan>"#,
         "",
     );
-    let plan = culprit_checks::mssql_plan_capture::parse_statement(
+    let plan = culprit_core::analysis::mssql_plan_capture::parse_statement(
         &document(&format!("{declaration}{selected}")),
         Some("0xA"),
     )
@@ -208,11 +209,13 @@ fn filter_output_and_repeated_operator_executions_are_not_input_cardinality() {
     );
     let repeated = base.replace("ActualExecutions=\"1\"", "ActualExecutions=\"100\"");
     for xml in [filtered, repeated] {
-        let plan = culprit_checks::mssql_plan_capture::parse(&xml).unwrap();
+        let plan = culprit_core::analysis::mssql_plan_capture::parse(&xml).unwrap();
         assert!(
-            !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
-            ))
+            !culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+                )
+            )
             .unwrap()
             .items
             .iter()

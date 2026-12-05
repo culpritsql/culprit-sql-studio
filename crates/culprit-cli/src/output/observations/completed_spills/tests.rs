@@ -1,5 +1,5 @@
 use super::*;
-use culprit_checks::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
+use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::Recovery;
 use culprit_evidence::analytical::test_support::completed_spill_evidence_cases;
@@ -15,7 +15,7 @@ fn report_for(name: &str) -> CompletedSpillReport {
     let (definition_read_id, definition_rows) = receipts(&definition_source, &definition_records, 2);
     let runtime_sources = outcomes(&case.runtime.0);
     let definition_sources = outcomes(&definition_source);
-    culprit_checks::completed_spills::explain(
+    culprit_core::analysis::completed_spills::explain(
         CompletedSpillEvidence {
             read_id: &runtime_read_id,
             source: &case.runtime.0,

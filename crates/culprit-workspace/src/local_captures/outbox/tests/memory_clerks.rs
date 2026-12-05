@@ -60,7 +60,7 @@ async fn shared_originals_reach_the_same_view_with_exact_counts_positions_and_in
     assert_eq!(report.read_complete, Some(true));
     assert_eq!(
         serde_json::to_value(report).unwrap(),
-        serde_json::to_value(culprit_checks::memory_clerks::explain_captured(raw).unwrap()).unwrap()
+        serde_json::to_value(culprit_core::analysis::memory_clerks::explain_captured(raw).unwrap()).unwrap()
     );
     assert_eq!(report.context.as_ref().unwrap().native(), Some(&expected_context));
     for entry in &report.entries {

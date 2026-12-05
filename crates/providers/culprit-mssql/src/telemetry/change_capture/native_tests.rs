@@ -57,11 +57,12 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
             Ok(row)
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = culprit_checks::change_feed::explain(culprit_checks::change_feed::ChangeFeedEvidence {
-        source,
-        observations: &rows,
-        read_complete: true,
-    })?;
+    let report =
+        culprit_core::analysis::change_feed::explain(culprit_core::analysis::change_feed::ChangeFeedEvidence {
+            source,
+            observations: &rows,
+            read_complete: true,
+        })?;
     // Preserve the authoritative original before asserting native availability and independent original population checks.
     save_cost_receipt(
         directory,

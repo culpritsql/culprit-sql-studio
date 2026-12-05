@@ -77,7 +77,7 @@ fn separately_recorded_trigger_work_does_not_turn_unknown_memory_into_zero() {
     assert_eq!((s.triggers[0].time_ms, s.triggers[0].calls), (120.5, Some(10.0)));
     let roster = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
     let view = PlanView::resolve(&p, &roster).unwrap();
-    let admitted = culprit_checks::plan_presentation::plan_view_resolved(view).unwrap();
+    let admitted = culprit_core::analysis::plan_presentation::plan_view_resolved(view).unwrap();
     let actual = admitted.actual.unwrap();
     assert_eq!(actual.memory_used_kb, None);
     assert_eq!(actual.triggers.len(), 1);
@@ -99,7 +99,7 @@ fn names_in_scripts_cannot_break_out_of_their_quotes() {
 
 use super::fixture::mark_parallel_settings;
 use super::insight_items;
-use culprit_checks::plan_catalog::{
+use culprit_core::analysis::plan_catalog::{
     CatalogIndex, CatalogTable, apply_changed_columns, apply_index_methods, apply_possible_keys, mark_query_in,
     statistics_maintenance_note,
 };
@@ -2095,7 +2095,7 @@ fn scans_are_marked_with_their_tables_indexes() {
         let mut snapshot = fixture_table_catalog(&tables, &ids::POSTGRES);
         snapshot.workload.as_mut().unwrap().queries[0].plan = Some(p);
         let checked = crate::fixture_admission::admit_snapshot(&snapshot);
-        culprit_checks::plan_catalog::mark_snapshot_in(checked).unwrap()[0]
+        culprit_core::analysis::plan_catalog::mark_snapshot_in(checked).unwrap()[0]
             .as_ref()
             .unwrap()
             .root
@@ -3209,8 +3209,9 @@ fn scan_advice_sql(owner: EngineId, target: &str, predicate: &str) -> Option<Str
 }
 
 fn registered_insights(plan: &Plan) -> culprit_core::PlanInsights {
-    let input = culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan));
-    culprit_checks::plan_presentation::insights_in(input).unwrap()
+    let input =
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan));
+    culprit_core::analysis::plan_presentation::insights_in(input).unwrap()
 }
 
 fn project_stopped_catalog(plan: &mut Plan, tables: &[CatalogTable]) {
@@ -3220,7 +3221,7 @@ fn project_stopped_catalog(plan: &mut Plan, tables: &[CatalogTable]) {
     let row = &mut workload.queries[0];
     row.last_seen = Some("2026-03-01T00:00:00Z".into());
     row.plan = Some(plan.clone());
-    *plan = culprit_checks::plan_catalog::mark_snapshot_in(crate::fixture_admission::admit_snapshot(&snapshot))
+    *plan = culprit_core::analysis::plan_catalog::mark_snapshot_in(crate::fixture_admission::admit_snapshot(&snapshot))
         .unwrap()
         .remove(0)
         .expect("fixture carries a plan");

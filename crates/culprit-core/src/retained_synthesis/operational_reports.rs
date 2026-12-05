@@ -7,7 +7,7 @@ use crate::{
     ConnectionOutcomeSnapshot, EngineAccess, Error, LocalCaptureAnalysisKind, LocalSnapshotReport, OwnerVisitor,
     ResolvedEngine, locate_error, telemetry::*,
 };
-use culprit_checks::compilation::CompilationEvidence;
+use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_model::{Engine, Result, error_detail::DeliveryProblem};
 
 pub fn explain(
@@ -48,7 +48,7 @@ pub fn explain_with_meaning(
     match kind {
         LocalCaptureAnalysisKind::ConnectionOutcomes => {
             let native = ConnectionOutcomeSnapshot::from_source(source, read.observations.clone())?;
-            Ok(LocalSnapshotReport::ConnectionOutcomes(Box::new(culprit_checks::connection_outcomes::explain(
+            Ok(LocalSnapshotReport::ConnectionOutcomes(Box::new(culprit_core::analysis::connection_outcomes::explain(
                 &native,
                 read.read_complete,
             )?)))
@@ -56,11 +56,11 @@ pub fn explain_with_meaning(
         LocalCaptureAnalysisKind::Jobs => {
             let native =
                 crate::facts::EngineFact::jobs_from_source(source, read.observations.clone(), read.read_complete)?;
-            Ok(LocalSnapshotReport::Jobs(Box::new(culprit_checks::jobs::explain(&native, access)?)))
+            Ok(LocalSnapshotReport::Jobs(Box::new(culprit_core::analysis::jobs::explain(&native, access)?)))
         }
         LocalCaptureAnalysisKind::StatementWork => {
             let native = StatementCounterSnapshot::from_source(source, read.observations.clone())?;
-            Ok(LocalSnapshotReport::StatementWork(Box::new(culprit_checks::statement_work::explain_in(
+            Ok(LocalSnapshotReport::StatementWork(Box::new(culprit_core::analysis::statement_work::explain_in(
                 &native,
                 read.read_complete,
                 access,
@@ -69,7 +69,7 @@ pub fn explain_with_meaning(
         LocalCaptureAnalysisKind::CurrentRequestWork => current_request_work(read),
         LocalCaptureAnalysisKind::MaintenanceProgress => maintenance_progress(read),
         LocalCaptureAnalysisKind::Storage => {
-            Ok(LocalSnapshotReport::Storage(Box::new(culprit_checks::storage::explain_captured(read)?)))
+            Ok(LocalSnapshotReport::Storage(Box::new(culprit_core::analysis::storage::explain_captured(read)?)))
         }
         LocalCaptureAnalysisKind::IncidentHistory
         | LocalCaptureAnalysisKind::SourceOverhead
@@ -113,7 +113,7 @@ fn current_request_work(read: &CapturedOperationalRead) -> Result<LocalSnapshotR
         result: result.clone(),
         observations,
     };
-    Ok(LocalSnapshotReport::CurrentRequestWork(Box::new(culprit_checks::current_request_work::explain(
+    Ok(LocalSnapshotReport::CurrentRequestWork(Box::new(culprit_core::analysis::current_request_work::explain(
         &snapshot,
         read.read_complete,
     )?)))
@@ -136,7 +136,7 @@ fn maintenance_progress(read: &CapturedOperationalRead) -> Result<LocalSnapshotR
         result: result.clone(),
         observations,
     };
-    Ok(LocalSnapshotReport::MaintenanceProgress(Box::new(culprit_checks::maintenance_progress::explain(
+    Ok(LocalSnapshotReport::MaintenanceProgress(Box::new(culprit_core::analysis::maintenance_progress::explain(
         &snapshot,
         read.read_complete,
     )?)))

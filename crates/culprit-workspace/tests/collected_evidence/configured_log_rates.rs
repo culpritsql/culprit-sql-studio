@@ -26,7 +26,7 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
             _ => None,
         });
         let read = ConfiguredLogRateRead::from_source(&source, point).unwrap();
-        let expected = culprit_checks::configured_log_rates::explain(&read, true).unwrap();
+        let expected = culprit_core::analysis::configured_log_rates::explain(&read, true).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(
             analysis.context.source.observation.snapshot().unwrap().sources.len(),
@@ -83,7 +83,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(absent.configured_log_rates.is_none());
     assert!(serde_json::to_value(&absent).unwrap().get("configured_log_rates").is_none());
@@ -98,7 +98,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
     let present = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let expected = present.configured_log_rates.as_ref().unwrap();
     let display = serde_json::to_value(culprit_workspace::reports::display(&present)).unwrap();

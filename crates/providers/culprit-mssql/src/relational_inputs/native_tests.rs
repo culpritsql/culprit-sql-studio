@@ -248,8 +248,8 @@ async fn original_module_headers_bind_tvp_kind_and_withhold_reused_handle_enrich
         assert_current_type_schema(original.current_type_schema.as_ref(),&original.context,metadata,&native_identity,&until);
         assert_current_type_schema(detail.current_type_schema.as_ref(),&detail.context,detail.module_parameters.as_ref().unwrap(),&native_identity,&until);
         let original_type=original.current_type_schema.as_ref().unwrap().types[0].clone();
-        let plan=culprit_checks::mssql_plan_capture::parse_cached_statement(detail.plan.text().unwrap(),culprit_checks::mssql_plan_capture::CachedInputContext{
-            statement:&detail.context,module_parameters:detail.module_parameters.as_ref(),text:detail.statement.text(),origin:culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative{read:None},
+        let plan=culprit_core::analysis::mssql_plan_capture::parse_cached_statement(detail.plan.text().unwrap(),culprit_core::analysis::mssql_plan_capture::CachedInputContext{
+            statement:&detail.context,module_parameters:detail.module_parameters.as_ref(),text:detail.statement.text(),origin:culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative{read:None},
         }).unwrap();
         assert!(qualified_input(&plan),"the actual selected native plan must carry the proven READONLY input kind");
         let mut bindings=Bindings::default();

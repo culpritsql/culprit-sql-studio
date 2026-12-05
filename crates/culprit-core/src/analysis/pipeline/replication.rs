@@ -1,0 +1,12 @@
+use super::*;
+
+pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::ReplicationReport>> {
+    let captured = snapshot.pressure.as_ref()?.replication.as_ref()?;
+    let result = crate::analysis::replication::explain(captured, true).map(Box::new);
+    admit_explanation(
+        snapshot,
+        crate::source_id::REPLICATION.into(),
+        crate::message!("view.replication.invalid"),
+        result,
+    )
+}

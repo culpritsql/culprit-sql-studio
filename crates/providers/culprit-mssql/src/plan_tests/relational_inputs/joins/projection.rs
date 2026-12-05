@@ -22,12 +22,13 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
         assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
         assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20000.0));
         assert_eq!(input.act_rows, Some(10000.0));
-        let insights =
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+        let insights = culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ))
-            .unwrap()
-            .items;
+            ),
+        )
+        .unwrap()
+        .items;
         let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
         assert_eq!(
             concern.fix,
@@ -46,9 +47,11 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
         let healthy = parse(sql, &healthy, Some(&read));
         assert_eq!(kinds(&healthy), vec![Kind::TableValuedParameter]);
         assert!(
-            !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
-            ))
+            !culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                    culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
+                )
+            )
             .unwrap()
             .items
             .iter()
@@ -127,8 +130,8 @@ fn direct_projections_do_not_supply_missing_completed_scan_or_serial_ancestor_pr
                 plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
                 Kind::TableValuedParameter
             );
-            let insights = culprit_checks::plan_presentation::insights_in(
-                culprit_checks::plan_presentation::PlanInput::from_view(
+            let insights = culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(
                     culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
                 ),
             )
@@ -189,12 +192,13 @@ fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_
         assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
         assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20_000.0));
         assert_eq!(input.act_rows, Some(10_000.0));
-        let observed =
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+        let observed = culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ))
-            .unwrap()
-            .items;
+            ),
+        )
+        .unwrap()
+        .items;
         let concern =
             observed.iter().find(|insight| insight.rule.as_str() == "misestimate" && insight.nodes == vec![1]).unwrap();
         assert!(concern.fix.ends_with(&culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
@@ -206,9 +210,11 @@ fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_
         let healthy = parse(&sql, &healthy, Some(&read));
         assert_eq!(kinds(&healthy), vec![Kind::TableValuedParameter]);
         assert!(
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
-            ))
+            culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                    culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
+                )
+            )
             .unwrap()
             .items
             .iter()
@@ -288,18 +294,23 @@ fn original_cached_and_retained_alias_bindings_replay_without_reconstructing_cur
                 };
                 let original = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
                 assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
-                let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(&original, &source).unwrap();
+                let plan =
+                    culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&original, &source).unwrap();
                 let mut missing = original;
                 missing.relational_input_proof = None;
-                (plan, culprit_checks::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap())
+                (
+                    plan,
+                    culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap(),
+                )
             } else {
                 let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
                 let original = crate::cached_definitions::decode(&row, &limits, Some(&source)).unwrap();
                 assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
-                let plan = culprit_checks::mssql_plan_capture::parse_cached_definition(&original, &source).unwrap();
+                let plan =
+                    culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&original, &source).unwrap();
                 let mut missing = original;
                 missing.relational_input_proof = None;
-                (plan, culprit_checks::mssql_plan_capture::parse_cached_definition(&missing, &source).unwrap())
+                (plan, culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&missing, &source).unwrap())
             };
             assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
             assert_eq!(plan.root.children[0].facts().table_alias.as_deref(), Some("r"));
@@ -325,8 +336,8 @@ fn explicit_column_names_do_not_supply_missing_scan_completion_or_ancestor_runti
             let plan = parse(sql, &xml, None);
             let input = &plan.root.children[0];
             assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
-            let observed = culprit_checks::plan_presentation::insights_in(
-                culprit_checks::plan_presentation::PlanInput::from_view(
+            let observed = culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(
                     culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
                 ),
             )

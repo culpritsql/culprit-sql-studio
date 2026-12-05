@@ -1,4 +1,4 @@
-use crate::{Dialect, Fix, IndexStat, ServerInfo, format, t};
+use crate::{Dialect, Fix, IndexStat, ResolvedServer, ServerInfo, format, t};
 
 pub enum ExistingIndexAdvice {
     /// Advice for the existing index, with a runnable statement when the engine permits one.
@@ -10,15 +10,23 @@ pub enum ExistingIndexAdvice {
 
 /// The original definition and the subset of requested columns it still lacks.
 pub struct ExistingIndexChange<'a> {
-    pub server: &'a ServerInfo,
+    server: ResolvedServer<'a>,
     pub index: &'a IndexStat,
     pub requested: &'a [String],
     missing: Vec<String>,
 }
 
 impl<'a> ExistingIndexChange<'a> {
-    pub fn new(server: &'a ServerInfo, index: &'a IndexStat, requested: &'a [String]) -> Self {
+    pub fn new(server: ResolvedServer<'a>, index: &'a IndexStat, requested: &'a [String]) -> Self {
         Self { server, index, requested, missing: index.missing_includes(requested) }
+    }
+
+    pub fn server(&self) -> &'a ServerInfo {
+        self.server.wire()
+    }
+
+    pub(super) fn admitted_server(&self) -> ResolvedServer<'a> {
+        self.server
     }
 
     pub fn missing(&self) -> &[String] {

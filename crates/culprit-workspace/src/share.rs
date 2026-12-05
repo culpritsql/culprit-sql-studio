@@ -175,7 +175,7 @@ impl Workspace {
     ) -> Result<(PlanView<'a>, CompareCatalog<'a>)> {
         let snapshot = crate::resolve_snapshot(snapshot, self.roster())?;
         let stored = PlanView::resolve(plan, self.roster())?;
-        let catalog = culprit_checks::plan_catalog::compare_catalog_in(stored, snapshot)?;
+        let catalog = culprit_core::analysis::plan_catalog::compare_catalog_in(stored, snapshot)?;
         Ok((stored, catalog))
     }
 
@@ -803,7 +803,7 @@ mod context_tests {
             let checked = crate::resolve_snapshot(&snapshot, workspace.roster()).unwrap();
             let plan = comparison_row(&snapshot, &source_a).unwrap().plan.as_ref().unwrap();
             let recorded = workspace.plan_view(plan).unwrap();
-            let catalog = culprit_checks::plan_catalog::compare_catalog_in(recorded, checked).unwrap();
+            let catalog = culprit_core::analysis::plan_catalog::compare_catalog_in(recorded, checked).unwrap();
             let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
             let refusal = crate::plan_io::compare(
                 (recorded.wire(), "Before"),

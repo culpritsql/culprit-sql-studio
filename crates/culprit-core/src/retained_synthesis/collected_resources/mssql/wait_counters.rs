@@ -39,7 +39,7 @@ fn wait_counters_impl(
         }
         None => capture.source().target.engine(),
     };
-    let report = culprit_checks::wait_counters::explain(&read, engine)
+    let report = culprit_core::analysis::wait_counters::explain(&read, engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedWaitCounterAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),

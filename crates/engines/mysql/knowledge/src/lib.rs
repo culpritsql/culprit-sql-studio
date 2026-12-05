@@ -9,9 +9,13 @@ pub mod catalog;
 pub mod checks;
 pub mod galera;
 pub mod jobs;
+pub mod native_failures;
+pub mod operational_sections;
 pub mod operations;
 pub mod reads;
+pub mod replica_view;
 pub mod replication;
+pub mod request_work;
 pub mod workload;
 
 fn invalid() -> culprit_model::Error {
@@ -24,3 +28,5 @@ fn label(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+pub mod incident_history;

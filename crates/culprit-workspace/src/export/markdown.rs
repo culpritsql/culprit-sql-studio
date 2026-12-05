@@ -4,9 +4,9 @@ use culprit_core::{Finding, Metric, Report, Verification, VerifyStatus, format, 
 use culprit_plans::export::markdown::{cell, code, fence, footer, notes_section, redaction_note, text};
 use std::fmt::Write;
 
-/// A finding's metric as the brief says it (`culprit_checks::metric_text`): a total wait to the second, as its title.
+/// A finding's metric as the brief says it (`culprit_core::analysis::metric_text`): a total wait to the second, as its title.
 pub(crate) fn metric_text(m: &Metric) -> String {
-    culprit_checks::metric_text(m)
+    culprit_core::analysis::metric_text(m)
 }
 
 /// One finding in full for a digest (a chat thread, a ticket): the same pieces as [`finding_markdown`], always
@@ -85,8 +85,8 @@ fn detail_plan(
     let view = PlanView::resolve(plan, snapshot.roster())?;
     let plan = culprit_plans::redact_plan_in(view.wire(), crate::plan_io::scope(snapshot.roster()))?;
     let view = PlanView::resolve(&plan, snapshot.roster())?;
-    let Some(node) = culprit_checks::finding_step_in(finding, reference, view) else { return Ok(None) };
-    let share = culprit_checks::finding_step_share_in(view, node);
+    let Some(node) = culprit_core::analysis::finding_step_in(finding, reference, view) else { return Ok(None) };
+    let share = culprit_core::analysis::finding_step_share_in(view, node);
     let mut line = match (plan.weighed(), share) {
         (true, Some(share)) => {
             format!("{}: {} of the plan's cost, {}", node_label(node), format::percent(share), rows_phrase(node))
@@ -146,11 +146,11 @@ fn finding_section(
             let plan = export.prepare_plan(plan)?;
             let view = export.plan_view(&plan)?;
             // The step the finding names, else its plan's working step where the finding is about one.
-            if let Some(node) = culprit_checks::finding_step_in(finding, r, view) {
+            if let Some(node) = culprit_core::analysis::finding_step_in(finding, r, view) {
                 let step = format!("**{}**", node_label(node));
                 let predicate =
                     node.predicate.as_deref().or(node.seek_predicate.as_deref()).map(|p| code(&format::predicate(p)));
-                let share = plan.weighed().then(|| culprit_checks::finding_step_share_in(view, node));
+                let share = plan.weighed().then(|| culprit_core::analysis::finding_step_share_in(view, node));
                 let mut line = match (share, predicate) {
                     (None, None) => t!("engine.export.md.step.plain", step = step),
                     (None, Some(predicate)) => t!("engine.export.md.step.on", step = step, predicate = predicate),
@@ -198,7 +198,7 @@ fn finding_section(
             let _ = writeln!(out, "{}. {step}", i + 1);
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
-        if culprit_checks::gone_after_rescan(export.shared.as_ref().unwrap_or(report), finding) {
+        if culprit_core::analysis::gone_after_rescan(export.shared.as_ref().unwrap_or(report), finding) {
             let command = format!("`culprit verify <connection> {}`", finding.id);
             let _ = writeln!(
                 out,

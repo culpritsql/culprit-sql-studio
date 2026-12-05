@@ -6,6 +6,8 @@
 mod fixture_admission;
 use culprit_workspace::plan_io;
 
+mod analysis_evidence;
+mod check_analysis;
 mod observed;
 
 #[cfg(feature = "collector")]

@@ -160,7 +160,7 @@ fn blocking_report(capture: &owned_fixture::Captured) -> culprit_core::BlockingR
         .iter()
         .map(|(observation, reference)| ActivityFrameRow { observation, reference: Some(reference) })
         .collect::<Vec<_>>();
-    culprit_checks::focused_blocking::explain_in_roster(
+    culprit_core::analysis::focused_blocking::explain_in_roster(
         capture.source(),
         &rows,
         true,

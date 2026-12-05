@@ -105,7 +105,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
             &culprit_core::ResolvedSnapshot::open(&reopened.snapshot, roster, owner).unwrap(),
         )
         .unwrap();
-        let shared = culprit_checks::analyze_admitted(shared, &[], roster, owner).unwrap();
+        let shared = culprit_core::analysis::analyze_admitted(shared, &[], roster, owner).unwrap();
         assert!(matches!(shared.source_acquisitions.as_slice(), [HistoricalSourceOverhead::Unavailable { .. }]));
     }
 }

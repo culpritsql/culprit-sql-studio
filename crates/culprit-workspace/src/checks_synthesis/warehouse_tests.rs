@@ -43,7 +43,7 @@ fn display() -> DerivedDisplayContext {
     }
 }
 fn policy(many: bool) -> ChecksSynthesizer {
-    let pipeline = culprit_checks::Pipeline::builtin().with_check_in(
+    let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
         Arc::new(CaptureFinding { many }),
         culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     );
@@ -286,7 +286,7 @@ async fn explicit_policy_rejects_duplicate_originals_bad_metadata_and_output_ove
     let before = warehouse.work();
     assert!(
         ChecksSynthesizer::new_in(
-            Arc::new(culprit_checks::Pipeline::builtin()),
+            Arc::new(culprit_core::analysis::Pipeline::builtin()),
             "\n",
             std::sync::Arc::new(culprit_portable_roster::builtin_roster())
         )

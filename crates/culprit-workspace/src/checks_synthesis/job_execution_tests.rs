@@ -7,7 +7,7 @@ use culprit_evidence::analytical::{
 };
 fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "job-record-rules-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
@@ -37,7 +37,7 @@ async fn canonical_job_profiles_share_one_projection_and_publish_only_actual_utc
         let before = serde_json::to_value(capture.metrics()).unwrap();
         let raw = serde_json::to_value(capture.source()).unwrap();
         let read = crate::collected_resources::jobs::from_original(&original).unwrap();
-        let projection = culprit_checks::jobs::execution_projection(&read).unwrap();
+        let projection = culprit_core::analysis::jobs::execution_projection(&read).unwrap();
         let via_sdk =
             crate::collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(via_sdk.report.executions, projection, "{case:?}");
@@ -132,7 +132,7 @@ async fn duplicate_run_identity_is_withheld_before_display_cap_and_errors_only_n
     let capture = read_case(Case::TimescaleDuplicateRun).await;
     let original = capture.verified_original().unwrap();
     let read = crate::collected_resources::jobs::from_original(&original).unwrap();
-    let report = culprit_checks::jobs::explain_bounded(
+    let report = culprit_core::analysis::jobs::explain_bounded(
         &read,
         1,
         culprit_core::EngineAccess::admitted(
@@ -223,27 +223,27 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     snapshot.bind_identity(database);
     snapshot.taken_at = "2026-11-15T12:01:00Z".into();
     snapshot.set_jobs_fact(Some(read));
-    let expected = culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap();
+    let expected = culprit_core::analysis::jobs::execution_events_snapshot(&snapshot).unwrap();
     assert_eq!(expected.len(), 1);
     let id = snapshot.server.engine.clone();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
-    let actual = culprit_checks::history_diff::diff_in(None, &snapshot, vec![], access);
+    let actual = culprit_core::analysis::history_diff::diff_in(None, &snapshot, vec![], access);
     assert!(actual.iter().any(|event| event == &expected[0]));
     let mut foreign = snapshot.clone();
     foreign.identity.as_mut().unwrap().database = "different-database".into();
-    assert!(culprit_checks::jobs::execution_events_snapshot(&foreign).unwrap().is_empty());
+    assert!(culprit_core::analysis::jobs::execution_events_snapshot(&foreign).unwrap().is_empty());
     assert!(
-        !culprit_checks::history_diff::diff_in(None, &foreign, vec![], access)
+        !culprit_core::analysis::history_diff::diff_in(None, &foreign, vec![], access)
             .iter()
             .any(|event| event.kind == EventKind::JobExecution)
     );
     let mut unknown = snapshot.clone();
     unknown.identity = None;
-    assert!(culprit_checks::jobs::execution_events_snapshot(&unknown).unwrap().is_empty());
+    assert!(culprit_core::analysis::jobs::execution_events_snapshot(&unknown).unwrap().is_empty());
     let original_scope = serde_json::to_value(unknown.jobs_fact()).unwrap();
     assert!(
-        culprit_checks::jobs::explain_snapshot(&unknown, access)
+        culprit_core::analysis::jobs::explain_snapshot(&unknown, access)
             .unwrap()
             .unwrap()
             .limitations
@@ -253,7 +253,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     let shared = read_case(Case::AgentSummaryAndRetries).await;
     let original = shared.verified_original().unwrap();
     snapshot.set_jobs_fact(Some(crate::collected_resources::jobs::from_original(&original).unwrap()));
-    assert!(culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap().is_empty());
+    assert!(culprit_core::analysis::jobs::execution_events_snapshot(&snapshot).unwrap().is_empty());
 }
 
 #[tokio::test]

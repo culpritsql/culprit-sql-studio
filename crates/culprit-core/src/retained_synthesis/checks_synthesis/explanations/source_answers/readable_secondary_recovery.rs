@@ -25,7 +25,7 @@ pub fn append(
             Ok((observation, membership, focus_original))
         })
         .transpose()?;
-    let report = culprit_checks::readable_secondary_recovery::explain(answer, point.map(|(obs, _, _)| obs))?;
+    let report = culprit_core::analysis::readable_secondary_recovery::explain(answer, point.map(|(obs, _, _)| obs))?;
     explanation.mechanism = Some(report.summary);
     explanation.action = Some(report.investigation);
     explanation.verify = Some(report.verify);

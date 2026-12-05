@@ -175,34 +175,6 @@ pub fn set_pool_settings(snapshot: &mut Snapshot, value: Option<Box<RecordedPool
     );
 }
 
-pub fn suspect_pages(snapshot: &Snapshot) -> Option<&SuspectPageHistoryRead> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::SuspectPages(v) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn take_suspect_pages(snapshot: &mut Snapshot) -> Option<Box<SuspectPageHistoryRead>> {
-    take_singleton(
-        snapshot,
-        |f| matches!(f, MssqlFact::SuspectPages(_)),
-        |f| match f {
-            MssqlFact::SuspectPages(v) => v,
-            _ => unreachable!(),
-        },
-    )
-}
-
-pub fn set_suspect_pages(snapshot: &mut Snapshot, value: Option<Box<SuspectPageHistoryRead>>) {
-    set_singleton(
-        snapshot,
-        source_id::SUSPECT_PAGES,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::SuspectPages(_)),
-        value.map(MssqlFact::SuspectPages),
-    );
-}
-
 pub fn cached_runtime(snapshot: &Snapshot) -> Option<&CachedRuntimeRead> {
     mssql_facts(snapshot).find_map(|f| match f {
         MssqlFact::CachedRuntime(v) => Some(v.as_ref()),

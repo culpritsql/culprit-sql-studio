@@ -43,7 +43,7 @@ fn report_with(
         state: snapshot.sources[0].state,
         reason: None,
     };
-    culprit_checks::page_waits::explain_writers(
+    culprit_core::analysis::page_waits::explain_writers(
         focus,
         &NativeReadContext::from_snapshot(&source).unwrap(),
         row_available.then_some(&row),

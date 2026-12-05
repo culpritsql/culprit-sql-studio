@@ -21,7 +21,7 @@ async fn authenticated_tuning_points_reuse_the_pure_view_without_inventing_query
                 _ => panic!("tuning record"),
             })
             .collect::<Vec<_>>();
-        let pure = culprit_checks::tuning::explain(&rows, &analysis.report.sources).unwrap();
+        let pure = culprit_core::analysis::tuning::explain(&rows, &analysis.report.sources).unwrap();
         assert_eq!(serde_json::to_value(&pure).unwrap(), serde_json::to_value(&analysis.report).unwrap());
         assert_eq!(analysis.report.entries.len(), records.len());
         assert!(analysis.context.read_gaps.is_empty());

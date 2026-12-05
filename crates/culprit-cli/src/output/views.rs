@@ -1,4 +1,4 @@
-use culprit_checks::plan_presentation::PlanInput;
+use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_core::{LiveState, PlanNode, ResultSet, Severity, format, t};
 use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
 use culprit_plans::view::{StepShare, hottest_step_in};
@@ -19,7 +19,7 @@ fn plan_json(view: culprit_core::engines::PlanView<'_>, found: &culprit_core::Pl
 
 impl Out {
     pub fn plan_in(&self, view: culprit_core::engines::PlanView<'_>) -> culprit_core::Result<()> {
-        let found = culprit_checks::plan_presentation::insight_set_in(view)?;
+        let found = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
         self.render_plan(view, found.insights(), |insight| found.stated_share(insight));
         Ok(())
     }
@@ -142,8 +142,9 @@ impl Out {
             println!("{}", self.paint(DIM, &format!("   —  {note}")));
         }
         print!("{}", self.plan_insights_text(found, stated_share));
-        if let Some(schema) =
-            culprit_checks::plan_presentation::plan_view_resolved(view).ok().and_then(|view| view.current_type_schema)
+        if let Some(schema) = culprit_core::analysis::plan_presentation::plan_view_resolved(view)
+            .ok()
+            .and_then(|view| view.current_type_schema)
         {
             println!("\n{}", self.paint(BOLD, &schema.title));
             println!("{}", schema.summary);

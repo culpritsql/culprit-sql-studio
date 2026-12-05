@@ -577,7 +577,7 @@ impl Out {
         }
         println!();
         self.findings_published(report, Severity::Low);
-        if let Some(history) = &report.suspect_pages {
+        if let Some(history) = report.section(culprit_core::reports::suspect_pages::SECTION_ID) {
             println!("\n{}", observations::suspect_pages(history));
         }
         if let Some(history) = &report.managed_instance_resources {
@@ -933,7 +933,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
         .transpose()?;
     let hot = view.and_then(|view| {
         use culprit_plans::view::{StepShare, hottest_step_in};
-        let (n, share) = hottest_step_in(culprit_checks::plan_presentation::PlanInput::from_view(view).portable())?;
+        let (n, share) = hottest_step_in(culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable())?;
         let mut operator = json!({
             "op": format!("{:?}", n.kind),
             "object": n.object,
@@ -941,7 +941,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
             "predicate": n.predicate.as_deref().map(|sql| SqlDisclosure::redacted(view.policy().grammar()).sql(sql)),
             "cost_share": match share {
                 StepShare::EstimatedCost(cost) => Some(cost),
-                StepShare::MeasuredTime { .. } => culprit_checks::plan_presentation::PlanInput::from_view(view).step_share(n),
+                StepShare::MeasuredTime { .. } => culprit_core::analysis::plan_presentation::PlanInput::from_view(view).step_share(n),
             },
             "warnings": n.warnings,
         });
@@ -1050,7 +1050,7 @@ pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_
         "pool_settings": report.pool_settings.as_deref().map(observations::compact_pool_settings),
         "managed_instance_resources":report.managed_instance_resources.as_deref().map(observations::compact_managed_instance_resources),
         "performance_counters": report.performance_counters,
-        "suspect_pages": report.suspect_pages.as_deref().map(observations::compact_suspect_pages),
+        "suspect_pages": report.section(culprit_core::reports::suspect_pages::SECTION_ID).map(observations::compact_suspect_pages),
         "notes": s.notes,
         "next": report.findings.iter().take(3).map(|f| format!("culprit show {} '{}'", s.connection, f.id)).collect::<Vec<_>>(),
     })
@@ -1140,7 +1140,7 @@ pub(super) fn markdown_report(report: &Report) -> String {
         let counters = observations::performance_counter_populations(&report.performance_counters);
         out.push_str(&markdown_text_block(&counters));
     }
-    if let Some(history) = &report.suspect_pages {
+    if let Some(history) = report.section(culprit_core::reports::suspect_pages::SECTION_ID) {
         out.push_str("\n\n");
         out.push_str(&markdown_text_block(&observations::suspect_pages(history)));
     }

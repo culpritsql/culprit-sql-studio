@@ -48,7 +48,7 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     let mut foreign_snapshot = snapshot.clone();
     let roster = ws.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
     let report_id = &report.snapshot.id;
     let options = ExportOptions::default();
@@ -71,7 +71,7 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     foreign_snapshot.id = "20261110T080002Z".into();
     foreign_snapshot.workload.as_mut().unwrap().queries[0].plan_history.as_mut().unwrap().captured_plan =
         Some(plan("pg-index.json"));
-    let foreign = culprit_checks::analyze_admitted(foreign_snapshot, &[], roster, owner).unwrap();
+    let foreign = culprit_core::analysis::analyze_admitted(foreign_snapshot, &[], roster, owner).unwrap();
     let report_id = &foreign.snapshot.id;
     reports::save(&ws.connection_reports_dir("shop"), &foreign).unwrap();
     let Err(mismatch) = ws.query_plan_at("shop", &query_id, Some("retained"), Some(report_id)).await else {
@@ -369,7 +369,7 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
         // Read the way a saved report is opened now: with today's checks, which the export runs too.
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
-        let report = culprit_checks::analyze_admitted(report(file).snapshot, &[], &roster, owner).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(report(file).snapshot, &[], &roster, owner).unwrap();
         for finding in &report.findings {
             for out in [
                 culprit_workspace::export::finding_markdown_in(
@@ -403,7 +403,7 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
                     || out.contains(&format!("`culprit verify <connection> {}`", finding.id));
                 assert_eq!(
                     verify_step,
-                    !finding.verify.is_empty() && culprit_checks::gone_after_rescan(&report, finding),
+                    !finding.verify.is_empty() && culprit_core::analysis::gone_after_rescan(&report, finding),
                     "{file}: {}",
                     finding.id
                 );

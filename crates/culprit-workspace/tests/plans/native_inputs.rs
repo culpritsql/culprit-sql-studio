@@ -231,7 +231,7 @@ fn imported_json_flags_redaction_and_edited_runtime_cannot_supply_the_missing_na
         .unwrap();
     for unavailable in [
         detached,
-        culprit_checks::plan_presentation::redact_plan_in(crate::fixture_admission::admit_plan(&a)).unwrap(),
+        culprit_core::analysis::plan_presentation::redact_plan_in(crate::fixture_admission::admit_plan(&a)).unwrap(),
         edited,
     ] {
         let comparison = culprit_workspace::plan_io::compare(

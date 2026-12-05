@@ -94,7 +94,7 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
         native_instant(after.last_updated_without_offset.as_ref().unwrap())
     );
     assert_eq!(original.result, counterpart.result);
-    let pair = culprit_checks::mssql_plan_capture::runtime_input_pair(&original.plan, &counterpart.plan);
+    let pair = culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&original.plan, &counterpart.plan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
     let used_before = used_statistic(&original.plan);
     let used_after = used_statistic(&counterpart.plan);
@@ -114,8 +114,9 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
     let counterpart_name = "After statistics and explicit recompile";
     let comparison = {
         let roster = culprit_portable_roster::builtin_roster();
-        let [a, b] =
-            culprit_checks::plan_presentation::scope(&roster).open_pair(&original.plan, &counterpart.plan).unwrap();
+        let [a, b] = culprit_core::analysis::plan_presentation::scope(&roster)
+            .open_pair(&original.plan, &counterpart.plan)
+            .unwrap();
         culprit_plans::plan_compare::compare_native_pair_in(
             pair,
             a,
@@ -161,7 +162,7 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
     retained.verify_after_actor_disappears(fixture, database, actor).await;
     let replayed = retained.explain();
     assert_eq!(
-        culprit_checks::mssql_plan_capture::runtime_input_pair(&replayed, &counterpart.plan).relation(),
+        culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&replayed, &counterpart.plan).relation(),
         NativeRuntimeInputRelation::Unavailable,
         "recovered/redacted facts cannot reconstruct the original runtime tuple"
     );

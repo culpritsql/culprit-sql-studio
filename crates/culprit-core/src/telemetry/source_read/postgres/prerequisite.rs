@@ -151,3 +151,11 @@ impl PostgresQuestion {
         }
     }
 }
+
+impl PostgresPrerequisite {
+    pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
+        if matches!(self, Self::ObservedTransactionMetadataContinuation { .. }) {
+            reasons.extend(culprit_postgres_knowledge::incident_history::transaction_metadata_prerequisite());
+        }
+    }
+}

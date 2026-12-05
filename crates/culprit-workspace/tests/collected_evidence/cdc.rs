@@ -24,7 +24,7 @@ async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_wi
                 _ => unreachable!(),
             })
             .collect::<Vec<_>>();
-        let canonical = culprit_checks::cdc::explain(culprit_checks::cdc::CdcEvidence {
+        let canonical = culprit_core::analysis::cdc::explain(culprit_core::analysis::cdc::CdcEvidence {
             source: &source,
             observations: &observations,
             read_complete: true,

@@ -77,7 +77,7 @@ pub fn compilation(original: &dyn OriginalProjection, position: usize) -> Result
     };
     let context = read.context()?;
     let outcome = source(&read, &point.source)?;
-    let report = culprit_checks::compiler_admission::explain(
+    let report = culprit_core::analysis::compiler_admission::explain(
         &CompilerAdmissionSnapshot {
             source: point.source.to_string(),
             context: Some(context),
@@ -112,7 +112,8 @@ pub(super) fn page(original: &dyn OriginalProjection, position: usize, owner: Re
         })
         .collect::<Result<Vec<_>>>()?;
     let outcome = source(&read, &point.source)?;
-    let report = culprit_checks::page_waits::explain(&rows, Some(&outcome), None, EngineAccess::admitted(owner))?;
+    let report =
+        culprit_core::analysis::page_waits::explain(&rows, Some(&outcome), None, EngineAccess::admitted(owner))?;
     let mut explanation = report
         .entries
         .iter()
@@ -146,7 +147,7 @@ pub fn writers(original: &dyn OriginalProjection, position: usize, owner: Resolv
     };
     let outcome = source(&read, &point.source)?;
     let report =
-        culprit_checks::page_waits::explain_writers(focus, &context, Some(observation), Some(&outcome), owner)?;
+        culprit_core::analysis::page_waits::explain_writers(focus, &context, Some(observation), Some(&outcome), owner)?;
     let mut mechanisms = vec![report.summary.clone(), mapped_target_detail(&report.original_target)];
     for entry in report.entries.iter().take(8) {
         push_unique(&mut mechanisms, entry.explanation.clone());
@@ -212,7 +213,8 @@ pub fn holders(original: &dyn OriginalProjection, position: usize) -> Result<Exp
         return Err(locate_error!(invalid()));
     };
     let outcome = source(&read, &point.source)?;
-    let report = culprit_checks::page_waits::explain_task_holders(focus, &context, Some(observation), Some(&outcome))?;
+    let report =
+        culprit_core::analysis::page_waits::explain_task_holders(focus, &context, Some(observation), Some(&outcome))?;
     let mut mechanisms = vec![report.summary.clone(), mapped_target_detail(&focus.target)];
     for entry in &report.entries {
         push_unique(&mut mechanisms, entry.explanation.clone());

@@ -298,7 +298,7 @@ async fn final_statistics_visibility_loss_is_explicit_in_the_retained_focused_re
             ActivityFrameRow { observation, reference: None }
         })
         .collect::<Vec<_>>();
-    let report = culprit_checks::focused_blocking::explain_in_roster(
+    let report = culprit_core::analysis::focused_blocking::explain_in_roster(
         &captured.description,
         &rows,
         true,

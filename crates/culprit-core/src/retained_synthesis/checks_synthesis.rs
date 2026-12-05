@@ -35,14 +35,14 @@ pub mod queries;
 pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-25");
 
 pub struct ChecksSynthesizer {
-    pipeline: Arc<culprit_checks::Pipeline>,
+    pipeline: Arc<culprit_core::analysis::Pipeline>,
     report_builder: Option<Arc<dyn crate::retained_synthesis::report_parts::ReportPartsBuilder>>,
     native_meaning: crate::retained_synthesis::collected_evidence::native_operations::NativeMeaning,
     rules_version: String,
 }
 impl ChecksSynthesizer {
     /// The host retains its installed checks/stages and supplies their explicit versioned rules policy.
-    pub fn new(pipeline: Arc<culprit_checks::Pipeline>, rules_version: impl Into<String>) -> Result<Self> {
+    pub fn new(pipeline: Arc<culprit_core::analysis::Pipeline>, rules_version: impl Into<String>) -> Result<Self> {
         let rules_version = rules_version.into();
         if rules_version.is_empty() || rules_version.len() > 1024 || rules_version.chars().any(char::is_control) {
             return Err(locate_error!(invalid()));
@@ -92,7 +92,7 @@ impl ChecksSynthesizer {
     pub fn rules_version(&self) -> &str {
         &self.rules_version
     }
-    pub fn pipeline(&self) -> &Arc<culprit_checks::Pipeline> {
+    pub fn pipeline(&self) -> &Arc<culprit_core::analysis::Pipeline> {
         &self.pipeline
     }
     pub fn builtin_analyzer() -> ComponentVersion {

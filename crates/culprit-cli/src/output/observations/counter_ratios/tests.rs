@@ -24,7 +24,7 @@ fn report(case: CounterRatioCase) -> CounterRatioReport {
         state: native.state,
         reason: None,
     };
-    culprit_checks::counter_ratios::explain(&samples, Some(&outcome), true).unwrap()
+    culprit_core::analysis::counter_ratios::explain(&samples, Some(&outcome), true).unwrap()
 }
 
 #[test]

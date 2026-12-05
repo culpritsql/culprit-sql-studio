@@ -3,7 +3,7 @@
 //! started over, statistics), and why a replica's usage counters are set aside. Their words come from the language
 //! catalog (locales/en.json); the pins in `tests/words/` hold the English to what they said when it was in code.
 
-use culprit_checks::history_diff::diff_in;
+use culprit_core::analysis::history_diff::diff_in;
 use culprit_core::{
     Capability, ChangeEvent, ConstraintIssue, ConstraintKind, EngineAccess, ForeignKey, Report, Setting,
     SnapshotDraft as Snapshot,

@@ -69,7 +69,7 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
         })
         .unwrap();
         snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
-        mark_fixture_plans(snapshot, culprit_checks::plan_catalog::mark_snapshot_in);
+        mark_fixture_plans(snapshot, culprit_core::analysis::plan_catalog::mark_snapshot_in);
         let facts = snapshot.queries()[0].plan.as_ref().unwrap().root.facts();
         (facts.table_indexes.clone(), facts.table_missing.clone())
     };
@@ -259,7 +259,7 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     snapshot.workload.as_mut().unwrap().queries = vec![query];
     let roster = ws.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     culprit_workspace::reports::save(&ws.connection_reports_dir("replayed"), &report).unwrap();
     for id in ["slow", "fast", "unmeasured"] {
         {
@@ -336,7 +336,7 @@ fn retained_workspace(
     snapshot.workload.as_mut().unwrap().queries = vec![query];
     let roster = workspace.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
     (directory, workspace, report)
 }
@@ -400,7 +400,7 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
     let plan =
         workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
     let shared =
-        culprit_checks::plan_presentation::redact_plan_in(crate::fixture_admission::admit_plan(&plan)).unwrap();
+        culprit_core::analysis::plan_presentation::redact_plan_in(crate::fixture_admission::admit_plan(&plan)).unwrap();
     let bytes = serde_json::to_vec(&shared).unwrap();
     let text = std::str::from_utf8(&bytes).unwrap();
     for withheld in ["private-plan-marker", "owned-test-machine", "replay.invalid", "\"retained\""] {
@@ -484,7 +484,7 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
     assert!(snapshot.queries()[0].native_identity.is_none());
     let roster = workspace.roster();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-    let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
     let error =
         workspace.last_actual_plan_at("replayed", &query_id, None, Some(&report.snapshot.id)).await.unwrap_err();

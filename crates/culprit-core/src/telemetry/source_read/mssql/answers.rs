@@ -92,3 +92,15 @@ impl MssqlQuestion {
         }
     }
 }
+
+impl MssqlAnswer {
+    pub(crate) fn history_next_step(&self) -> Option<String> {
+        matches!(self, Self::TemporaryResources(_)).then(culprit_mssql::incident_history::temporary_resource_followup)
+    }
+}
+
+impl MssqlQuestion {
+    pub(crate) fn history_reuse(self) -> Option<(String, [String; 2])> {
+        (self == Self::CurrentExecutionProfile).then(culprit_mssql::incident_history::reused_execution_profile)
+    }
+}

@@ -75,7 +75,7 @@ async fn independent_original_families_replay_idempotently_after_current_databas
         1
     );
     let saved: Snapshot = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
-    let report = culprit_checks::analyze_admitted(saved, &[], &roster, owner).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(saved, &[], &roster, owner).unwrap();
     let cdc_report = &report.change_capture.cdc.as_ref().unwrap()[0];
     let feed_report = &report.change_capture.change_feed.as_ref().unwrap()[0];
     assert_eq!(cdc_report.context.as_ref().unwrap().target, cdc.description.target);
@@ -142,7 +142,7 @@ async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_surv
         .push(serde_json::to_value(RecordedOperationalRead::Captured { read: changed }).unwrap());
     let saved: Snapshot = serde_json::from_value(imported).unwrap();
     let raw = culprit_core::facts::mssql::change_capture_originals(&saved, MssqlChangeCaptureFamily::Cdc).to_vec();
-    let report = culprit_checks::analyze_admitted(saved, &[], &roster, engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(saved, &[], &roster, engine).unwrap();
     assert_eq!(
         culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc),
         raw
@@ -181,7 +181,7 @@ async fn sharing_withdraws_both_independent_histories_instead_of_masking_or_reis
         assert!(matches!(&originals[0], RecordedOperationalRead::Unavailable { .. }));
         assert!(!serde_json::to_string(originals).unwrap().contains("original-instance"));
     }
-    let report = culprit_checks::analyze_admitted(shared, &[], &roster, owner).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
     let cdc = &report.change_capture.cdc.as_ref().unwrap()[0];
     let feed = &report.change_capture.change_feed.as_ref().unwrap()[0];
     assert!(cdc.context.is_none() && feed.context.is_none());

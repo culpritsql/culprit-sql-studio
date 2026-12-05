@@ -11,6 +11,7 @@ mod queries;
 mod resource_io;
 mod source_overhead;
 mod statement_work;
+mod suspect_pages;
 use crate::{catalog::SchemaCatalog, client::QueryRequest, response::QueryTable, schema::Schema};
 use async_trait::async_trait;
 use culprit_collector::analytical::encoding::BatchEncoder;

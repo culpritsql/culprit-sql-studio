@@ -20,6 +20,7 @@ pub use culprit_model::{
 pub use culprit_model::{SessionAction, session_number};
 pub use culprit_model::{SnapshotBase, SnapshotBaseFields};
 pub use server::{ServerInfo, version_at_least};
+pub(crate) use snapshot_pair::join_workload;
 pub use snapshot_pair::{IndexNative, Snapshot, SnapshotNative, TableNative};
 
 pub use session_action::{SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget};
@@ -451,6 +452,9 @@ mod telemetry_model {
     pub struct SnapshotDraft {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub observations: Vec<crate::Observation>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub suspect_pages: Option<culprit_mssql::suspect_pages::SuspectPagesRead>,
         #[serde(with = "current_format")]
         #[ts(as = "u32")]
         pub format: u32,
@@ -528,7 +532,15 @@ mod telemetry_model {
             &self,
             visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
         ) -> crate::OwnerWalkResult {
-            visitor.check_integrity(self.identity_names_this_database())
+            visitor.check_integrity(
+                self.identity_names_this_database()
+                    && snapshot_pair::validate_suspect_pages(
+                        &self.server,
+                        self.identity.as_ref(),
+                        self.suspect_pages.as_ref(),
+                    )
+                    .is_ok(),
+            )
         }
 
         pub fn render_recorded_messages(&mut self) {

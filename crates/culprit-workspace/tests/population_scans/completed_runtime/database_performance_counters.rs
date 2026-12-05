@@ -295,7 +295,7 @@ async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_populati
         Some(RecordedPerformanceCounters::Unavailable { .. })
     ));
     let reparsed: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
-    let replay = culprit_checks::analyze_admitted(reparsed, &[], roster, owner).unwrap();
+    let replay = culprit_core::analysis::analyze_admitted(reparsed, &[], roster, owner).unwrap();
     assert_eq!(replay.performance_counters.len(), 2);
     assert_eq!(replay.performance_counters[0].population, Population::SharedServer);
     assert_eq!(replay.performance_counters[0].source_state, Some(SourceState::Collected));
@@ -420,7 +420,7 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
         &culprit_core::ResolvedSnapshot::open(&restored.snapshot, roster, owner).unwrap(),
     )
     .unwrap();
-    let replay = culprit_checks::analyze_admitted(shared_snapshot, &[], roster, owner).unwrap();
+    let replay = culprit_core::analysis::analyze_admitted(shared_snapshot, &[], roster, owner).unwrap();
     assert!(replay.performance_counters[0].fields_withheld);
     assert!(replay.performance_counters[0].entries.is_empty());
     assert_eq!(selected(&replay).source_state, Some(SourceState::Unavailable));

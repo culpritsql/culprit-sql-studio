@@ -1,0 +1,459 @@
+//! The `plan-regression` check: Queries whose current plan is much slower than a plan they used before.
+
+use std::sync::LazyLock;
+
+use super::kit;
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+
+use crate::analysis::checks::queries::*;
+use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use culprit_model::t;
+
+const ID: &str = "plan-regression";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = kit::declaration(
+        ID,
+        Category::Queries,
+        &[Capability::QueryStore],
+        &[Requirement::Observed(|scan| {
+            scan.base().fields().workload.as_ref().is_some_and(|workload| {
+                !workload.queries.is_empty()
+                    && workload.queries.iter().all(|query| {
+                        let plans = query.workload_plans();
+                        plans.len() >= 2
+                            && plans.iter().all(|plan| {
+                                plan.executions >= PLAN_MIN_RUNS
+                                    && plan.mean_time_ms.is_finite()
+                                    && plan_span(plan).is_some()
+                            })
+                    })
+            })
+        })],
+    );
+    decl.refine_role = Some(culprit_model::finding::FindingRole::PlanRegression);
+    decl.explains_elapsed_time = Some(culprit_model::finding::ElapsedTimeExplanation::Direct);
+    decl
+});
+
+kit::native_diagnosis!(
+    PlanRegressionCheck, case<'native> = PlanRegression<'native>, declaration = DECLARATION,
+    decide = |input| plan_regressions_in(input.snapshot, input.access, input.plans).into_iter().map(decision).collect(),
+    verdict = verdict, word = words,
+);
+
+pub fn plan_regression_info() -> CheckInfo {
+    CheckInfo {
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        title: t!("check.plan_regression.info.title"),
+        category: Category::Queries,
+        engines: vec![crate::engine_ids::MSSQL],
+        requires: vec![Capability::QueryStore],
+        description: t!("check.plan_regression.info.description"),
+    }
+}
+
+check!(
+    PlanRegressionCheck: plan_regression_info,
+    decide = plan_regressions_in, policy = plans,
+    render = plan_regression_finding,
+    case<'s> = PlanRegression<'s>,
+    evidence = &[Evidence::Query(QueryMeasure::PlanVariants)],
+);
+
+/// A plan with this many runs or more counts as one the query used.
+pub(super) const PLAN_MIN_RUNS: f64 = crate::PLAN_VARIANT_MIN_RUNS;
+fn run(plan: &PlanVariant) -> culprit_mssql::plan_replacement::PlanRun<'_> {
+    culprit_mssql::plan_replacement::PlanRun {
+        executions: plan.executions,
+        cpu_time_ms: plan.cpu_time_ms,
+        logical_reads: plan.logical_reads,
+        first_seen: plan.first_seen.as_deref(),
+        last_seen: plan.last_seen.as_deref(),
+        is_forced: plan.is_forced,
+        mean_time_ms: plan.mean_time_ms,
+    }
+}
+
+pub(super) fn does_more_work(best: &PlanVariant, latest: &PlanVariant) -> Option<bool> {
+    culprit_mssql::plan_replacement::does_more_work(run(best), run(latest))
+}
+
+pub(super) fn plan_span(plan: &PlanVariant) -> Option<(f64, f64)> {
+    culprit_mssql::plan_replacement::plan_span(run(plan))
+}
+
+pub(super) fn replaced_plan(query: &QueryStat) -> Option<(&PlanVariant, &PlanVariant)> {
+    culprit_mssql::plan_replacement::replaced_plan(query.workload_plans(), PLAN_MIN_RUNS, run)
+}
+
+/// A statement whose plan changed for a much slower one, and what that establishes.
+pub struct PlanRegression<'s> {
+    correcting: bool,
+    query: &'s QueryStat,
+    impact: QueryImpact,
+    /// The plan it ran fast with, and the slower one that replaced it.
+    best: &'s PlanVariant,
+    latest: &'s PlanVariant,
+    /// How many times slower the replacement is.
+    factor: f64,
+    /// The slow plan's runs' time beyond the fast plan's (ms).
+    wasted: f64,
+    /// That a day, over a day or more of the slow plan's runs.
+    wasted_per_day: Option<f64>,
+    score: f64,
+    severity: Severity,
+    /// It stopped running: the slow plan ran for a while, and was its last.
+    stopped: bool,
+    /// A table its plan reads that the catalog no longer has: there is nothing to force.
+    gone: Option<String>,
+}
+
+/// The statements whose plan was replaced by a much slower one that is a real part of the workload.
+fn plan_regressions_in<'s>(
+    snapshot: &'s Snapshot,
+    access: crate::EngineAccess,
+    plans: crate::CheckPlans<'_>,
+) -> Vec<PlanRegression<'s>> {
+    plan_regressions(snapshot, app_queries_in(snapshot, access), Some(plans))
+}
+
+fn plan_regressions<'s>(
+    snapshot: &'s Snapshot,
+    queries: impl Iterator<Item = &'s QueryStat>,
+    plans: Option<crate::CheckPlans<'_>>,
+) -> Vec<PlanRegression<'s>> {
+    let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
+    queries
+        .filter_map(|q| {
+            let (best, latest) = replaced_plan(q)?;
+            let impact = query_impact(snapshot, &[q])?;
+            let factor = latest.mean_time_ms / best.mean_time_ms.max(0.001);
+            let wasted = (latest.mean_time_ms - best.mean_time_ms) * latest.executions;
+            // The same bar as `regression`: the slow plan's extra time, or its own time, is a real part of the workload.
+            let (wasted_share, latest_share) =
+                (workload.share_of(wasted, q), workload.share_of(latest.total_time_ms, q));
+            if wasted_share < 0.01 && latest_share < 0.03 {
+                return None;
+            }
+            // Its time a day since it took over, so a regression that began this morning isn't diluted by the week.
+            let since = latest.first_seen.as_deref().and_then(parse_epoch_seconds);
+            let end = workload.window_end.as_deref().or(Some(snapshot.taken_at.as_str())).and_then(parse_epoch_seconds);
+            // The extra time a day over the hours the slow plan ran, from its first run to its last (to the window's end
+            // while it still runs), and only over a day of them: a burst of three minutes is no rate a day.
+            let stopped = crate::analysis::query_stopped(snapshot, q).is_some();
+            let until = if stopped { latest.last_seen.as_deref().and_then(parse_epoch_seconds) } else { end };
+            let wasted_per_day = match (since, until) {
+                (Some(since), Some(until)) if (until - since) / 3600.0 >= crate::PER_DAY_MIN_HOURS => {
+                    Some(wasted * 86_400.0 / (until - since))
+                }
+                _ => None,
+            };
+            let amount = match (since, end) {
+                // Runs that came in bursts are graded on their total, never extrapolated to a day.
+                (Some(since), Some(end)) => severity_for_recent_time(
+                    burst_hours(snapshot, q, (end - since) / 3600.0),
+                    latest.total_time_ms,
+                    1.0,
+                ),
+                _ => severity_for_time_of(snapshot, &[q], latest.total_time_ms, 1.0),
+            };
+            let mut severity = severity_for_share(latest_share).min(amount);
+            if factor >= 3.0 && wasted_share >= 0.05 {
+                severity = severity.max(Severity::Medium.min(amount));
+            }
+            Some(PlanRegression {
+                correcting: crate::analysis::tuning::automatic_plan_correction(snapshot) == Some(true),
+                query: q,
+                impact,
+                best,
+                latest,
+                factor,
+                wasted,
+                wasted_per_day,
+                score: score_for_share(latest_share.max(wasted_share)),
+                severity,
+                stopped,
+                gone: table_gone(snapshot, q, plans),
+            })
+        })
+        .collect()
+}
+
+fn verdict(case: &PlanRegression<'_>) -> Verdict {
+    Verdict {
+        actionability: if case.gone.is_some() { crate::Actionability::History } else { Default::default() },
+        ..kit::verdict(Category::Queries, case.severity, Confidence::High)
+    }
+}
+
+fn decision(case: PlanRegression<'_>) -> Decision<PlanRegression<'_>> {
+    let query = case.query;
+    let mut decided = kit::decision(case, &query.id, SubjectKind::Query, &query.id);
+    let case = &decided.case;
+    decided.facts.focuses_plan_view = true;
+    decided.facts.plan_change =
+        Some(crate::FindingPlanChange { from: case.best.id.clone(), to: case.latest.id.clone() });
+    if case.gone.is_some() {
+        decided.facts.nothing_to_check = Some(crate::NothingToCheck::UntilItReturns);
+        decided.tense = culprit_check_kit::Tense::Historical;
+    }
+    decided.evidence.impact = culprit_check_kit::ImpactEvidence {
+        score: culprit_check_kit::ScoreBasis::Explicit(case.score),
+        db_time_share: Some(case.impact.share),
+        time_ms_per_day: case.wasted_per_day,
+    };
+    decided.evidence.queries = query_refs(&[query]);
+    let extra = case.wasted_per_day.map_or_else(
+        || kit::metric(crate::key!("common.metric.extra_time"), case.wasted, Unit::Ms),
+        |per_day| kit::metric(crate::key!("common.metric.extra_time_per_day"), per_day, Unit::Ms),
+    );
+    decided.evidence.metrics = vec![
+        kit::metric(crate::key!("common.metric.fast_plan"), case.best.mean_time_ms, Unit::Ms),
+        culprit_check_kit::MetricEvidence {
+            key: None,
+            value: culprit_check_kit::MetricValue::Number { value: case.latest.mean_time_ms, unit: Unit::Ms },
+        },
+        extra,
+    ];
+    decided
+}
+
+fn plan_regression_finding(_: &Snapshot, case: PlanRegression<'_>) -> Finding {
+    let baseline = case.latest.last_seen.as_ref().map(|last| crate::PlanBaseline {
+        query: case.query.id.clone(),
+        mean_ms: case.best.mean_time_ms,
+        observed_until: last.clone(),
+    });
+    let words = words(&case);
+    let verdict = verdict(&case);
+    let mut finding = kit::legacy(&DECLARATION, decision(case), verdict, words);
+    finding.facts.plan_baseline = baseline;
+    finding
+}
+
+fn words(regression: &PlanRegression<'_>) -> Words {
+    let PlanRegression { query: q, best, .. } = regression;
+    let slow = if regression.stopped || regression.gone.is_some() {
+        t!("check.plan_regression.metric.last_plan")
+    } else {
+        t!("check.plan_regression.metric.current_plan")
+    };
+    let extra = if regression.wasted_per_day.is_some() {
+        t!("common.metric.extra_time_per_day")
+    } else {
+        t!("common.metric.extra_time")
+    };
+    let mut f = Words { metric_labels: vec![t!("common.metric.fast_plan"), slow, extra], ..Default::default() };
+    let factor = format::factor(regression.factor);
+    f.impact_label = t!("common.impact.times_slower", factor = factor.clone());
+    f.title = t!("check.plan_regression.title", query = capitalize(&query_handle(q)), factor = factor);
+    f.summary = plan_change_sentence(regression, None);
+    // A plan forced onto a table that is gone can't apply: there is nothing to force.
+    if let Some(gone) = &regression.gone {
+        f.fix = Some(Fix {
+            summary: t!("check.plan_regression.fix.table_gone", table = gone, plan = &best.id),
+            sql: None,
+            cost: None,
+        });
+        f.verify = vec![t!("check.plan_regression.verify.table_gone")];
+        return f;
+    }
+    // Where SQL Server corrects regressions itself, the fix says what it does and what forcing by hand adds.
+    let mut fix = vec![t!("check.plan_regression.fix.force")];
+    if regression.correcting {
+        fix.push(t!("check.tuning_advice.hand_forcing_note"));
+        fix.push(t!("check.plan_regression.fix.not_forced_yet", plan = &best.id));
+    }
+    f.fix = Some(Fix {
+        summary: fix.join(" "),
+        sql: Some(format!("EXEC sp_query_store_force_plan @query_id = {}, @plan_id = {};", q.id, best.id)),
+        cost: None,
+    });
+    f.verify = vec![t!("check.plan_regression.verify.force")];
+    f.caveats.push(t!("check.plan_regression.caveat.force_failure"));
+    f
+}
+
+/// The plan change, as its own finding says it, or (`told_elsewhere`) as a finding that takes it in says it: of "this
+/// query", or (`Some(named)`) naming it where that finding is about several.
+fn plan_change_sentence(regression: &PlanRegression<'_>, told_elsewhere: Option<bool>) -> String {
+    let PlanRegression { query: q, best, latest, .. } = regression;
+    let when = |at: Option<&str>| at.map(crate::analysis::queries::short_when).unwrap_or_default();
+    let (fast, fast_ms, until) = (&best.id, format::duration(best.mean_time_ms), when(best.last_seen.as_deref()));
+    let (slow, slow_ms, runs) = (&latest.id, format::duration(latest.mean_time_ms), format::count(latest.executions));
+    let named = if told_elsewhere == Some(true) { "yes" } else { "no" };
+    match (regression.stopped, latest.first_seen.as_deref(), latest.last_seen.as_deref()) {
+        // A statement that stopped ran the slow plan for a while, not "since".
+        (true, Some(first), Some(last)) => {
+            let span = crate::span_when(first, last);
+            match told_elsewhere {
+                None => t!(
+                    "check.plan_regression.summary.stopped",
+                    fast = fast,
+                    fast_ms = fast_ms,
+                    until = until,
+                    slow = slow,
+                    slow_ms = slow_ms,
+                    span = span,
+                    runs = runs
+                ),
+                Some(_) => t!(
+                    "check.plan_regression.timeline.stopped",
+                    named = named,
+                    query = &q.id,
+                    fast = fast,
+                    fast_ms = fast_ms,
+                    until = until,
+                    slow = slow,
+                    slow_ms = slow_ms,
+                    span = span,
+                    runs = runs
+                ),
+            }
+        }
+        _ => {
+            let since = when(latest.first_seen.as_deref());
+            match told_elsewhere {
+                None => t!(
+                    "check.plan_regression.summary.running",
+                    fast = fast,
+                    fast_ms = fast_ms,
+                    until = until,
+                    slow = slow,
+                    slow_ms = slow_ms,
+                    since = since,
+                    runs = runs
+                ),
+                Some(_) => t!(
+                    "check.plan_regression.timeline.running",
+                    named = named,
+                    query = &q.id,
+                    fast = fast,
+                    fast_ms = fast_ms,
+                    until = until,
+                    slow = slow,
+                    slow_ms = slow_ms,
+                    since = since,
+                    runs = runs
+                ),
+            }
+        }
+    }
+}
+
+/// The plan change of `query` as a finding that takes it in says it, naming the statement where that finding is about
+/// several (`named`), where this scan shows one.
+#[cfg(test)]
+fn plan_regression_timeline(snapshot: &Snapshot, query: &str, named: bool) -> Option<String> {
+    let roster = culprit_portable_roster::builtin_roster();
+    let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    PlanRegression::timeline(snapshot, query, named, access, crate::CheckEngines::Admitted(&roster).plans())
+}
+
+impl PlanRegression<'_> {
+    pub(crate) fn timeline(
+        snapshot: &Snapshot,
+        query: &str,
+        named: bool,
+        access: crate::EngineAccess,
+        plans: crate::CheckPlans<'_>,
+    ) -> Option<String> {
+        plan_regression_timeline_with(snapshot, query, named, app_queries_in(snapshot, access), Some(plans))
+    }
+}
+
+fn plan_regression_timeline_with<'s>(
+    snapshot: &'s Snapshot,
+    query: &str,
+    named: bool,
+    queries: impl Iterator<Item = &'s QueryStat>,
+    plans: Option<crate::CheckPlans<'_>>,
+) -> Option<String> {
+    let regression = plan_regressions(snapshot, queries, plans).into_iter().find(|r| r.query.id == query)?;
+    Some(plan_change_sentence(&regression, Some(named)))
+}
+
+/// A table the statement's plan reads that the catalog no longer has (dropped or renamed since), by its name as the
+/// plan writes it. `None` when the scan read no tables at all (the catalog wasn't readable), for temporary tables and
+/// table variables, and for a name the plan doesn't qualify with its schema.
+fn table_gone(snapshot: &Snapshot, q: &QueryStat, plans: Option<crate::CheckPlans<'_>>) -> Option<String> {
+    if snapshot.tables.is_empty() {
+        return None;
+    }
+    check_query_plan(q, plans)?
+        .wire()
+        .nodes()
+        .into_iter()
+        .filter(|n| matches!(n.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup))
+        .find_map(|n| {
+            let (schema, table) = crate::analysis::indexes::plan_target(snapshot, n)?;
+            if table.starts_with(['#', '@']) {
+                return None;
+            }
+            snapshot.table(&schema, &table).is_none().then(|| format!("{schema}.{table}"))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The SQL Server demo's query 8, its plan 8 replaced by a 6.7× slower plan 47, and no timeline.
+    fn replaced() -> Snapshot {
+        let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+        let w = s.workload.as_mut().unwrap();
+        let q = w.queries.iter_mut().find(|q| q.id == "8").unwrap();
+        q.plans = [
+            ("8", 200.0, 9.0, "2026-10-11T07:44:00Z", "2026-10-11T10:44:00Z"),
+            ("47", 100.0, 60.0, "2026-10-11T10:46:00Z", "2026-10-11T12:13:00Z"),
+        ]
+        .map(|(id, runs, mean, first, last)| {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "executions": runs, "total_time_ms": runs * mean, "mean_time_ms": mean,
+                "first_seen": first, "last_seen": last, "is_forced": false
+            }))
+            .unwrap()
+        })
+        .to_vec();
+        q.executions = 300.0;
+        q.total_time_ms = 200.0 * 9.0 + 100.0 * 60.0;
+        q.mean_time_ms = q.total_time_ms / q.executions;
+        q.trend = None;
+        w.total_time_ms = w.queries.iter().map(|q| q.total_time_ms).sum();
+        s
+    }
+
+    #[test]
+    fn unforced_advice_requires_native_false_for_both_observed_plans() {
+        let baseline = replaced();
+        let query = baseline.workload.as_ref().unwrap().queries.iter().find(|query| query.id == "8").unwrap();
+        assert!(replaced_plan(query).is_some());
+        for index in 0..query.plans.len() {
+            for unknown_or_forced in [None, Some(true)] {
+                let mut changed = query.clone();
+                changed.plans[index].is_forced = unknown_or_forced;
+                assert!(replaced_plan(&changed).is_none());
+            }
+        }
+    }
+
+    // Another finding tells the plan change from its facts: of this query, or naming it among several.
+    #[test]
+    fn another_finding_tells_the_plan_change_from_its_facts() {
+        let report = {
+            let snapshot = replaced();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let f = report.findings.iter().find(|f| f.id == "plan-regression:8").expect("plan 47 replaced plan 8");
+        let this = plan_regression_timeline(&report.snapshot, "8", false).unwrap();
+        assert!(this.starts_with("Query Store saw this query run with plan 8 at 9 ms"), "{this}");
+        assert!(f.summary.contains(&this), "{}", f.summary);
+        let named = plan_regression_timeline(&report.snapshot, "8", true).unwrap();
+        assert_eq!(named, this.replacen("this query", "query 8", 1));
+        let french = crate::i18n::scope("fr", || plan_regression_timeline(&report.snapshot, "8", true)).unwrap();
+        assert!(french.starts_with("Query Store a vu la requête 8 s’exécuter avec le plan 8"), "{french}");
+    }
+}

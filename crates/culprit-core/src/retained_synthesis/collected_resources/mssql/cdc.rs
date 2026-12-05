@@ -8,7 +8,7 @@ pub fn cdc(capture: &EvidenceCapture) -> Result<CollectedCdcAnalysis> {
     for source in CapturedState::sources(capture, SnapshotDataset::Mssql(MssqlDataset::Cdc))? {
         rows.extend(source.rows()?);
     }
-    let report = culprit_checks::cdc::explain(culprit_checks::cdc::CdcEvidence {
+    let report = culprit_core::analysis::cdc::explain(culprit_core::analysis::cdc::CdcEvidence {
         source: capture.source(),
         observations: &rows,
         read_complete: capture.is_read_complete(),

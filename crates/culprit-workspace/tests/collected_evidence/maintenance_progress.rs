@@ -25,7 +25,7 @@ async fn native_maintenance_points_reuse_the_pure_report_and_keep_original_conte
                 })
                 .collect(),
         };
-        let expected = culprit_checks::maintenance_progress::explain(&raw, true).unwrap();
+        let expected = culprit_core::analysis::maintenance_progress::explain(&raw, true).unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

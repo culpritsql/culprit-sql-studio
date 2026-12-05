@@ -280,7 +280,7 @@ async fn a_real_source_read_reuses_compilation_view_and_preserves_originals_with
         .collect::<Vec<_>>();
     let coverage = &source.observation.snapshot().unwrap().sources[0];
     let outcome = state::read_outcome(coverage, raw.len(), true).unwrap();
-    let expected = culprit_checks::compilation::explain(CompilationEvidence {
+    let expected = culprit_core::analysis::compilation::explain(CompilationEvidence {
         engine: culprit_core::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
         ),

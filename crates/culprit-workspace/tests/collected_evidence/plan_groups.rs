@@ -407,7 +407,7 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
         let snapshot = scan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let direct = direct.snapshot.workload.as_ref().unwrap().queries[0]
         .plan

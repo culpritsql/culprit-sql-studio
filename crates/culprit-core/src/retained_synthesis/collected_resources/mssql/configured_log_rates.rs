@@ -20,7 +20,7 @@ pub fn configured_log_rates(capture: &EvidenceCapture) -> Result<CollectedConfig
         .transpose()?;
     let read = ConfiguredLogRateRead::from_source(capture.source(), point)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let report = culprit_checks::configured_log_rates::explain(&read, capture.is_read_complete())
+    let report = culprit_core::analysis::configured_log_rates::explain(&read, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedConfiguredLogRateAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),

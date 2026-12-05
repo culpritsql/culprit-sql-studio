@@ -66,7 +66,7 @@ pub(super) async fn read(
         snapshot.bind_identity(identity);
         snapshot.waits = result.waits;
         result.coverage.append_to(&mut snapshot);
-        let check = culprit_checks::all()
+        let check = culprit_core::analysis::all()
             .into_iter()
             .find(|check| {
                 check.info_in(culprit_core::check::CheckEngines::Admitted(&roster)).id == "parameter-sensitive"
@@ -148,6 +148,7 @@ fn assert_family_populations(
 fn snapshot(server: ServerInfo, workload: culprit_core::Workload) -> Box<Snapshot> {
     Box::new(Snapshot {
         observations: Vec::new(),
+        suspect_pages: None,
         format: culprit_core::SNAPSHOT_FORMAT,
         id: "owned-psp-native".into(),
         connection: "owned-psp-native".into(),

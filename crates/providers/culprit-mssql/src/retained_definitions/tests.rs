@@ -142,7 +142,7 @@ fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_wi
     let definition = decode(&tvp_row(), &layout, None).unwrap();
     assert!(definition.statement.payload.is_available());
     assert!(definition.module_parameters.is_some());
-    let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(
+    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(
         &definition,
         &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
     )
@@ -154,15 +154,16 @@ fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_wi
     assert_eq!(plan.root.act_rows, Some(1000.0));
     assert_eq!(plan.root.facts().access_rows.unwrap().actual_total, Some(10000.0));
     assert!(plan.root.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
-    let insight =
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+    let insight = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ))
-        .unwrap()
-        .items
-        .into_iter()
-        .find(|insight| insight.rule.as_str() == "misestimate")
-        .unwrap();
+        ),
+    )
+    .unwrap()
+    .items
+    .into_iter()
+    .find(|insight| insight.rule.as_str() == "misestimate")
+    .unwrap();
     assert!(insight.detail.contains(&culprit_core::t!(
         "insight.relational_input.completed_input_counts",
         estimated = "100",
@@ -182,14 +183,14 @@ fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_wi
         }
         if field == "scope" {
             assert!(
-                culprit_checks::mssql_plan_capture::parse_retained_definition(
+                culprit_core::analysis::mssql_plan_capture::parse_retained_definition(
                     &missing,
                     &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans)
                 )
                 .is_err()
             );
         } else {
-            let unknown = culprit_checks::mssql_plan_capture::parse_retained_definition(
+            let unknown = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(
                 &missing,
                 &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
             )
@@ -220,7 +221,7 @@ async fn statement_retention_intersects_the_existing_budget_and_never_adds_a_nat
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
     ));
     assert!(record.batch_plan.payload.is_available());
-    let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(
+    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(
         &record,
         &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
     )

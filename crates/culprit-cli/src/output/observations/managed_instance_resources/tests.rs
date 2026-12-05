@@ -10,8 +10,8 @@ fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
             _ => panic!(),
         })
         .collect::<Vec<_>>();
-    culprit_checks::managed_instance_resources::explain(
-        culprit_checks::managed_instance_resources::ManagedInstanceResourceEvidence {
+    culprit_core::analysis::managed_instance_resources::explain(
+        culprit_core::analysis::managed_instance_resources::ManagedInstanceResourceEvidence {
             source: &source,
             observations: &rows,
             read_complete: true,
@@ -74,7 +74,7 @@ fn terminal_native_labels_and_compact_intervals_are_bounded_escaped_and_leave_or
     assert!(output.contains("\\n"));
     assert!(!output.contains('�'));
     assert_eq!(serde_json::to_value(&report).unwrap(), original);
-    let unavailable = culprit_checks::managed_instance_resources::unavailable(&culprit_core::message!(
+    let unavailable = culprit_core::analysis::managed_instance_resources::unavailable(&culprit_core::message!(
         "view.mi_resources.sharing_withheld"
     ));
     let value = super::compact(&unavailable);

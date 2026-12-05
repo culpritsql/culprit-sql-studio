@@ -1,6 +1,6 @@
 //! Pure canonical source/row binding for authenticated diagnostic revision captures.
 use crate::{IncidentHistoryProvenance, IncidentHistoryReport, Result, locate_error, telemetry::*};
-use culprit_checks::incident_history::{HistoryRevision, explain};
+use culprit_core::analysis::incident_history::{HistoryRevision, explain};
 
 pub fn revision(row: &ExportedRecord) -> Result<&DiagnosticRevision> {
     let TelemetryRecord::Operational(observation) = &row.record else { return Err(locate_error!(invalid())) };

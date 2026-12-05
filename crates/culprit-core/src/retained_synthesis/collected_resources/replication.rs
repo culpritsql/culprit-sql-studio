@@ -46,7 +46,7 @@ fn explain_read_impl(
     if let Some(roster) = roster {
         roster.admit_value(&(source, &snapshot))?;
     }
-    culprit_checks::replication::explain(&snapshot, read_complete)
+    culprit_core::analysis::replication::explain(&snapshot, read_complete)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }
 

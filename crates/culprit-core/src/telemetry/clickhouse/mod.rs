@@ -50,3 +50,18 @@ impl TelemetryRecord {
         }
     }
 }
+
+/// Assemble the concrete retained workload only after the owner has checked the captured families.
+pub trait ClickHouseRetainedWorkload {
+    fn captured_workload(points: &[Self]) -> crate::Result<Option<crate::Workload>>
+    where
+        Self: Sized;
+}
+
+impl ClickHouseRetainedWorkload for ClickHouseObservation {
+    fn captured_workload(points: &[Self]) -> crate::Result<Option<crate::Workload>> {
+        let captured = Self::project_captured_workload(points)?;
+        let (base, native) = crate::facts::clickhouse::split_workload(captured)?;
+        crate::model::join_workload(base, native)
+    }
+}

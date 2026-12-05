@@ -171,7 +171,7 @@ impl CollectionDescription {
         {
             return local_resource_header_is_valid(snapshot)
                 && (!snapshot.dataset.is_mssql_database_catalog()
-                    || (super::mssql::supports_database_local_catalog_owner(self.target.engine())
+                    || (culprit_mssql::read_sources::supports_database_local_catalog_owner(&self.target.engine())
                         && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
                             if member.kind == SharedResourceKind::Instance)))
                 && self.target.database().is_some()

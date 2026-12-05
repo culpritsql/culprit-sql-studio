@@ -1,5 +1,6 @@
 //! SQLite checks over file facts and separately qualified application-log observations.
 
+use culprit_check_kit::Words;
 use culprit_model::{
     CheckId, EngineOwners, Finding, FindingId, Fix, Metric, Result, Severity, Unit, UtcInstant,
     catalog::{IndexStat, TableStat},
@@ -68,25 +69,32 @@ pub struct WalPoint {
 }
 
 pub struct LargeWal<'s> {
-    bytes: f64,
-    before: Option<(&'s WalPoint, f64)>,
+    pub bytes: f64,
+    before: Option<(&'s str, f64)>,
+}
+
+pub fn assess_wal<'s>(bytes: Option<f64>, earlier: Option<(&'s str, f64)>) -> Option<LargeWal<'s>> {
+    let bytes = bytes.filter(|size| size.is_finite() && *size >= 0.0)?;
+    let before = earlier.map(|(at, count)| (at, bytes - count));
+    if bytes < WAL_BYTES_AT_LEAST && before.is_none_or(|(_, growth)| growth < WAL_GROWTH_AT_LEAST) {
+        return None;
+    }
+    Some(LargeWal { bytes, before })
 }
 pub fn decide_wal<'s>(
     bytes: Option<f64>,
     current: &UtcInstant,
     comparable_before: Option<&'s WalPoint>,
 ) -> Option<LargeWal<'s>> {
-    let bytes = bytes.filter(|size| size.is_finite() && *size >= 0.0)?;
     let now = culprit_model::parse_utc_instant(current.as_str()).ok()?;
-    let before = comparable_before
+    let earlier = comparable_before
         .filter(|point| {
             point.count.is_finite()
                 && point.count >= 0.0
                 && culprit_model::parse_utc_instant(point.at.as_str()).is_ok_and(|at| at < now)
         })
-        .map(|point| (point, bytes - point.count));
-    (bytes >= WAL_BYTES_AT_LEAST || before.is_some_and(|(_, growth)| growth >= WAL_GROWTH_AT_LEAST))
-        .then_some(LargeWal { bytes, before })
+        .map(|point| (point.at.as_str(), point.count));
+    assess_wal(bytes, earlier)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -100,14 +108,27 @@ pub struct LogFailure {
     pub last_at: Option<UtcInstant>,
 }
 
+#[derive(Clone, Copy)]
+pub struct LogFailureReading<'s> {
+    pub query_id: &'s str,
+    pub code: &'s str,
+    pub statement: &'s str,
+    pub count: f64,
+    pub last_at: Option<&'s str>,
+}
+
 pub struct LoggedError<'s> {
-    failure: &'s LogFailure,
+    pub failure: LogFailureReading<'s>,
     code: ErrorCode,
     critical: bool,
     workload_reference: bool,
 }
 
 impl LoggedError<'_> {
+    pub fn is_allocation_failure(&self) -> bool {
+        self.code == ErrorCode::Allocation
+    }
+
     pub fn verdict(&self) -> (Severity, Actionability) {
         if self.critical {
             (Severity::Medium, Actionability::NeedsAttention)
@@ -123,13 +144,32 @@ pub fn decide_logged_error<'s>(
     window_minutes: u32,
     workload_reference: bool,
 ) -> Option<LoggedError<'s>> {
+    assess_log_failure(
+        LogFailureReading {
+            query_id: &failure.query_id,
+            code: &failure.code,
+            statement: &failure.statement,
+            count: failure.count,
+            last_at: failure.last_at.as_ref().map(UtcInstant::as_str),
+        },
+        format::epoch_seconds(current.as_str()),
+        f64::from(window_minutes) * 60.0,
+        workload_reference,
+    )
+}
+
+pub fn assess_log_failure(
+    failure: LogFailureReading<'_>,
+    now: Option<f64>,
+    window_seconds: f64,
+    workload_reference: bool,
+) -> Option<LoggedError<'_>> {
     if !failure.count.is_finite() || failure.count <= 0.0 {
         return None;
     }
-    let now = format::epoch_seconds(current.as_str());
-    let last = failure.last_at.as_ref().and_then(|at| format::epoch_seconds(at.as_str()));
-    let recent = now.zip(last).is_some_and(|(now, at)| at <= now && at >= now - f64::from(window_minutes) * 60.0);
-    let code = ErrorCode::of(&failure.code);
+    let last = failure.last_at.and_then(format::epoch_seconds);
+    let recent = now.zip(last).is_some_and(|(now, at)| at <= now && at >= now - window_seconds);
+    let code = ErrorCode::of(failure.code);
     let critical = recent && matches!(code, ErrorCode::Full | ErrorCode::Storage | ErrorCode::Allocation);
     Some(LoggedError { failure, code, critical, workload_reference })
 }
@@ -333,31 +373,45 @@ pub fn word_config(database: &str, case: ConfigCase<'_>) -> Result<Finding> {
 }
 pub fn word_wal(database: &str, wal: LargeWal<'_>) -> Result<Finding> {
     let mut f = finding("sqlite-wal", database, Category::Maintenance, subject(SubjectKind::Database, database))?;
-    f.title = t!("check.sqlite_wal.title", size = format::bytes(wal.bytes));
-    f.summary = [
-        t!("check.sqlite_wal.summary.read"),
-        match wal.before {
-            Some((p, growth)) if growth < 0.0 => {
-                t!("check.sqlite_wal.summary.shrank", size = format::bytes(growth.abs()), at = p.at.as_str())
-            }
-            Some((p, growth)) => {
-                t!("check.sqlite_wal.summary.grew", size = format::bytes(growth.abs()), at = p.at.as_str())
-            }
-            None => t!("check.sqlite_wal.summary.no_earlier"),
-        },
-        t!("check.sqlite_wal.summary.not_established"),
-    ]
-    .join(" ");
+    let words = wal_words(&wal);
+    f.title = words.title;
+    f.summary = words.summary;
     f.severity = Severity::Low;
     f.actionability = Actionability::Information;
     f.confidence = Confidence::High;
     f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.sqlite_wal.impact"));
+    f.impact.set_label(words.impact_label);
     f.metrics = vec![Metric::said(catalog_key!("check.sqlite_wal.metric.length"), wal.bytes, Unit::Bytes)];
-    f.fix = Some(Fix { summary: t!("check.sqlite_wal.fix"), sql: None, cost: None });
-    f.verify = vec![t!("check.sqlite_wal.verify")];
+    f.fix = words.fix;
+    f.verify = words.verify;
     Ok(f)
 }
+
+pub fn wal_words(wal: &LargeWal<'_>) -> Words {
+    Words {
+        title: t!("check.sqlite_wal.title", size = format::bytes(wal.bytes)),
+        summary: [
+            t!("check.sqlite_wal.summary.read"),
+            match wal.before {
+                Some((at, growth)) if growth < 0.0 => {
+                    t!("check.sqlite_wal.summary.shrank", size = format::bytes(growth.abs()), at = at)
+                }
+                Some((at, growth)) => {
+                    t!("check.sqlite_wal.summary.grew", size = format::bytes(growth.abs()), at = at)
+                }
+                None => t!("check.sqlite_wal.summary.no_earlier"),
+            },
+            t!("check.sqlite_wal.summary.not_established"),
+        ]
+        .join(" "),
+        impact_label: t!("check.sqlite_wal.impact"),
+        metric_labels: vec![t!("check.sqlite_wal.metric.length")],
+        fix: Some(Fix { summary: t!("check.sqlite_wal.fix"), sql: None, cost: None }),
+        verify: vec![t!("check.sqlite_wal.verify")],
+        ..Words::default()
+    }
+}
+
 /// The codes Culprit knows the meaning of.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ErrorCode {
@@ -422,36 +476,58 @@ impl ErrorCode {
 
 pub fn word_logged_error(error: LoggedError<'_>) -> Result<Finding> {
     let (severity, actionability) = error.verdict();
-    let LoggedError { failure: e, code, workload_reference, .. } = error;
+    let words = logged_error_words(&error);
+    let LoggedError { failure: e, workload_reference, .. } = error;
     let mut f = finding(
         "logged-errors",
         &format!("{}:{}", e.query_id, e.code),
         Category::Queries,
-        subject(SubjectKind::Query, &e.query_id),
+        subject(SubjectKind::Query, e.query_id),
     )?;
     f.facts.workload_dependency = Some(culprit_model::finding::WorkloadDependency::Independent);
-    let count = format::count(e.count);
-    f.title = t!("check.logged_errors.title", code = &e.code, count = count.clone());
-    let dated = match e.last_at.as_ref().map(UtcInstant::as_str) {
-        Some(at) => t!("check.logged_errors.summary.latest", at = at),
-        None => t!("check.logged_errors.summary.undated"),
-    };
-    f.summary =
-        [code.why(), t!("check.logged_errors.summary.records"), dated, t!("check.logged_errors.summary.durations")]
-            .join(" ");
+    f.title = words.title;
+    f.summary = words.summary;
     (f.severity, f.actionability) = (severity, actionability);
     f.confidence = Confidence::High;
     f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.logged_errors.impact", count = count));
+    f.impact.set_label(words.impact_label);
     f.metrics = vec![
-        Metric::said_text(catalog_key!("check.logged_errors.metric.code"), &e.code),
-        Metric::said_text(catalog_key!("check.logged_errors.metric.statement"), &e.statement),
+        Metric::said_text(catalog_key!("check.logged_errors.metric.code"), e.code),
+        Metric::said_text(catalog_key!("check.logged_errors.metric.statement"), e.statement),
         Metric::said(catalog_key!("check.logged_errors.metric.records"), e.count, Unit::Count),
     ];
     if workload_reference {
-        f.queries.push(QueryRef { id: e.query_id.clone(), plan_node: None, note: None });
+        f.queries.push(QueryRef { id: e.query_id.to_owned(), plan_node: None, note: None });
     }
-    f.fix = Some(Fix { summary: code.fix(), sql: None, cost: None });
-    f.verify = vec![t!("check.logged_errors.verify")];
+    f.fix = words.fix;
+    f.verify = words.verify;
     Ok(f)
+}
+
+pub fn logged_error_words(error: &LoggedError<'_>) -> Words {
+    let e = error.failure;
+    let count = format::count(e.count);
+    let dated = match e.last_at {
+        Some(at) => t!("check.logged_errors.summary.latest", at = at),
+        None => t!("check.logged_errors.summary.undated"),
+    };
+    Words {
+        title: t!("check.logged_errors.title", code = e.code, count = count.clone()),
+        summary: [
+            error.code.why(),
+            t!("check.logged_errors.summary.records"),
+            dated,
+            t!("check.logged_errors.summary.durations"),
+        ]
+        .join(" "),
+        impact_label: t!("check.logged_errors.impact", count = count),
+        metric_labels: vec![
+            t!("check.logged_errors.metric.code"),
+            t!("check.logged_errors.metric.statement"),
+            t!("check.logged_errors.metric.records"),
+        ],
+        fix: Some(Fix { summary: error.code.fix(), sql: None, cost: None }),
+        verify: vec![t!("check.logged_errors.verify")],
+        ..Words::default()
+    }
 }

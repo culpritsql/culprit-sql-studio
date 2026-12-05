@@ -38,7 +38,8 @@ async fn local_wait_history_reuses_one_completed_owner_and_preserves_empty_unkno
         assert_eq!(result.read().read.streams[0].stream, TelemetryStream::QueryWaits);
         assert_eq!(
             serde_json::to_value(result.report()).unwrap(),
-            serde_json::to_value(culprit_checks::query_wait_fragments::explain(result.read()).unwrap()).unwrap()
+            serde_json::to_value(culprit_core::analysis::query_wait_fragments::explain(result.read()).unwrap())
+                .unwrap()
         );
     }
 }

@@ -179,6 +179,31 @@ pub struct Finding<Facts = FindingFacts> {
 }
 
 impl<Facts> Finding<Facts> {
+    /// Keep a worded finding intact when the host attaches its own facts.
+    pub fn map_facts<Output>(self, map: impl FnOnce(Facts) -> Output) -> Finding<Output> {
+        Finding {
+            id: self.id,
+            check: self.check,
+            category: self.category,
+            severity: self.severity,
+            actionability: self.actionability,
+            confidence: self.confidence,
+            title: self.title,
+            summary: self.summary,
+            subject: self.subject,
+            impact: self.impact,
+            metrics: self.metrics,
+            queries: self.queries,
+            fix: self.fix,
+            verify: self.verify,
+            verification_basis: self.verification_basis,
+            caveats: self.caveats,
+            last_seen: self.last_seen,
+            inactive: self.inactive,
+            facts: map(self.facts),
+        }
+    }
+
     pub fn is_actionable(&self) -> bool {
         !self.inactive && self.actionability.is_actionable()
     }

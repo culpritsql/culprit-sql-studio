@@ -76,7 +76,7 @@ async fn capture_original_profile() {
             assert_eq!(point.idle_percent(), None);
         }
     }
-    let report = culprit_checks::instance_resources::explain_source(source, &rows, true).unwrap();
+    let report = culprit_core::analysis::instance_resources::explain_source(source, &rows, true).unwrap();
     assert_eq!(report.process_cpu.as_ref().unwrap().populations.len(), 2);
     assert!(report.process_cpu_interval.is_none());
     let retained_ring_present = history.records == 1;

@@ -67,7 +67,7 @@ fn analyze_statement_counters_impl(
         }
     }
     let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
-    culprit_checks::statement_work::explain_in(
+    culprit_core::analysis::statement_work::explain_in(
         &primary_snapshot,
         primary.is_read_complete(),
         crate::EngineAccess::admitted(engine.admitted_owner()?),

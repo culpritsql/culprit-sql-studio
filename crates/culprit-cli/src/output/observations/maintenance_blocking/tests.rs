@@ -1,5 +1,5 @@
 use super::*;
-use culprit_checks::maintenance_blocking::{MaintenanceProgressEvidence, explain};
+use culprit_core::analysis::maintenance_blocking::{MaintenanceProgressEvidence, explain};
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::MaintenanceBlockingCase;
 use culprit_evidence::analytical::test_support::maintenance_blocking_evidence;

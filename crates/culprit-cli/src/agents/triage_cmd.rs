@@ -258,6 +258,7 @@ fn load_or_empty_snapshot(
     let engine = ws.roster().require(engine)?;
     Ok(culprit_core::SnapshotDraft {
         observations: Vec::new(),
+        suspect_pages: None,
         format: culprit_core::SNAPSHOT_FORMAT,
         id: "offline-triage".into(),
         connection: db.into(),

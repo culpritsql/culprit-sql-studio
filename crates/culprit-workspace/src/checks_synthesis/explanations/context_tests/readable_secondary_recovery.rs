@@ -132,7 +132,7 @@ fn exact_reset_counter_windows_keep_zero_large_values_and_every_comparability_ga
     ] {
         let (answer, point) = readable_secondary_answer(case);
         let point = point.unwrap();
-        let report = culprit_checks::readable_secondary_recovery::explain(&answer, Some(&point)).unwrap();
+        let report = culprit_core::analysis::readable_secondary_recovery::explain(&answer, Some(&point)).unwrap();
         assert_eq!(report.conflict_changes.len(), PostgresRecoveryConflictKind::ALL.len());
         match case {
             Case::PostgresRelation=>assert!(report.conflict_changes.iter().all(|change|matches!(change,RecoveryConflictChange::Observed{before,after,change,..} if before=="9007199254740993"&&after=="9007199254740994"&&change=="1"))),
@@ -148,7 +148,7 @@ fn exact_reset_counter_windows_keep_zero_large_values_and_every_comparability_ga
         };
         let SourcePartition::InstanceLocal { epoch, .. } = &mut inner.context.partition else { panic!() };
         *epoch = Some("other-native-member-process".into());
-        assert!(culprit_checks::readable_secondary_recovery::explain(&answer, Some(&foreign)).is_err());
+        assert!(culprit_core::analysis::readable_secondary_recovery::explain(&answer, Some(&foreign)).is_err());
     }
 }
 #[tokio::test]

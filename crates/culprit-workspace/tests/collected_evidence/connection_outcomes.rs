@@ -24,7 +24,7 @@ async fn authenticated_archive_outcomes_use_the_same_pure_view_with_all_original
             })
             .collect();
         let raw = ConnectionOutcomeSnapshot::from_source(&source, rows).unwrap();
-        let expected = culprit_checks::connection_outcomes::explain(&raw, true).unwrap();
+        let expected = culprit_core::analysis::connection_outcomes::explain(&raw, true).unwrap();
         let actual = culprit_workspace::collected_resources::connection_outcomes(&capture).unwrap();
         assert_eq!(serde_json::to_value(actual.report.as_ref()).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(actual.context.source, source);

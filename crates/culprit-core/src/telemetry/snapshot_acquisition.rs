@@ -87,7 +87,7 @@ pub(super) fn source_is_consistent(source: &CollectionDescription) -> Option<boo
     };
     let namespace_matches = match dataset {
         SnapshotDataset::Settings => {
-            if super::mssql::settings_acquisition_uses_execution_partition(execution.target.engine()) {
+            if culprit_mssql::read_sources::settings_acquisition_uses_execution_partition(&execution.target.engine()) {
                 source.partition == execution.partition
             } else {
                 source.partition == SourcePartition::Target

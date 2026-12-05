@@ -9,7 +9,7 @@ impl EvidenceService {
         reader: EvidenceReader,
     ) -> Self {
         Self {
-            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
+            pipeline: Arc::new(culprit_core::analysis::Pipeline::builtin()),
             projection: Arc::new(BuiltinWarehouseProjection),
             roster,
             contract,

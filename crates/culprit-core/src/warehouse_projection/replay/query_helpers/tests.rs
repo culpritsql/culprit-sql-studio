@@ -14,7 +14,7 @@ async fn service() -> (EvidenceService, ReadOnlyFixture) {
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let service = EvidenceService {
         projection: Arc::new(crate::warehouse_projection::BuiltinWarehouseProjection),
-        pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
+        pipeline: Arc::new(culprit_core::analysis::Pipeline::builtin()),
         roster: Arc::new(culprit_portable_roster::builtin_roster()),
         recovery: fixture.transport(),
         contract: fixture.contract.clone(),

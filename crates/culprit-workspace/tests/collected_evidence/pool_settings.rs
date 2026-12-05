@@ -21,11 +21,13 @@ async fn recorded_pool_settings_reuse_original_projection_scope_clocks_nulls_and
                 row
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::pool_settings::explain(culprit_checks::pool_settings::PoolSettingsEvidence {
-            source: &source,
-            observations: &observations,
-            read_complete: true,
-        })
+        let expected = culprit_core::analysis::pool_settings::explain(
+            culprit_core::analysis::pool_settings::PoolSettingsEvidence {
+                source: &source,
+                observations: &observations,
+                read_complete: true,
+            },
+        )
         .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.report.native_source.as_ref(), Some(&source.observation.snapshot().unwrap().sources[0]));

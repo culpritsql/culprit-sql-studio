@@ -6,7 +6,7 @@ use culprit_core::{
 
 use crate::query_store::waits;
 use crate::read::NativeRead;
-use culprit_checks::mssql_plan_capture as mssql;
+use culprit_core::analysis::mssql_plan_capture as mssql;
 use culprit_core::telemetry::{NativePlanIdentity, NativeQueryIdentity, WaitCaptureState};
 
 #[cfg(test)]

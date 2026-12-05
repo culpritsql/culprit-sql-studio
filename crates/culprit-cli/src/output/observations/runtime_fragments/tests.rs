@@ -29,7 +29,7 @@ fn report() -> QueryRuntimeFragmentReport {
         true,
     )
     .unwrap();
-    culprit_checks::query_runtime_fragments::explain(&read).unwrap()
+    culprit_core::analysis::query_runtime_fragments::explain(&read).unwrap()
 }
 #[test]
 fn human_runtime_output_preserves_exact_endpoints_unknown_mean_all_present_metrics_and_native_qualifications() {
@@ -59,7 +59,7 @@ fn human_runtime_output_preserves_exact_endpoints_unknown_mean_all_present_metri
 }
 #[test]
 fn withdrawn_runtime_originals_are_explicitly_unavailable_without_fake_zero_statistics() {
-    let report = culprit_checks::query_runtime_fragments::unavailable(&culprit_core::message!(
+    let report = culprit_core::analysis::query_runtime_fragments::unavailable(&culprit_core::message!(
         "view.runtime_fragments.sharing_withheld"
     ));
     let text = runtime_fragments(&report);

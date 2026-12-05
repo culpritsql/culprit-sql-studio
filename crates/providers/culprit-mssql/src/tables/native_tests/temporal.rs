@@ -67,7 +67,7 @@ async fn run(layout: RetentionLayout) {
         .expect("owned temporal cleanup returned")
         .expect("only admitted objects were removed after native readers settled");
     let names = fixture.temporal_names();
-    let retained = culprit_checks::table_temporal::configuration_fields(&original[&names[0]]).unwrap();
+    let retained = culprit_core::analysis::table_temporal::configuration_fields(&original[&names[0]]).unwrap();
     assert_eq!(retained[0].text, "2", "original configuration remains interpretable after owned objects are removed");
     if layout == RetentionLayout::Available {
         assert_eq!(original[&names[0]].history_retention_period, Some(6));
@@ -95,7 +95,7 @@ async fn compare(
     assert_eq!(stream[&history].history_table_id_availability, MssqlCatalogAvailability::Available);
     assert!(stream[&history].history_table_id.is_none(), "genuine native NULL is not unsupported or a fabricated ID");
     for name in [current, history] {
-        let fields = culprit_checks::table_temporal::configuration_fields(&stream[&name])?;
+        let fields = culprit_core::analysis::table_temporal::configuration_fields(&stream[&name])?;
         assert_eq!(fields.len(), 6);
         assert_eq!(fields[0].availability, MssqlCatalogAvailability::Available);
         assert_eq!(fields[0].text, culprit_core::format::digits(stream[&name].temporal_type.unwrap().to_string()));
@@ -116,7 +116,7 @@ async fn compare(
     assert_eq!(configuration.history_retention_period_unit_desc_availability, expected);
     assert_eq!(configuration.history_retention_period, native.period);
     assert_eq!(configuration.history_retention_period_unit, native.unit);
-    let interpreted = culprit_checks::table_temporal::configuration_fields(configuration)?;
+    let interpreted = culprit_core::analysis::table_temporal::configuration_fields(configuration)?;
     if layout == RetentionLayout::Available {
         assert_eq!(interpreted[3].text, culprit_core::format::digits(native.period.unwrap().to_string()));
         assert_eq!(interpreted[4].text, culprit_core::format::digits(native.unit.unwrap().to_string()));

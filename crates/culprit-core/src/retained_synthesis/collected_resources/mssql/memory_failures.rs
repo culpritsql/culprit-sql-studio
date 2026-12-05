@@ -99,7 +99,7 @@ fn memory_failures_from_original_with(
             roster,
         )?;
     }
-    let mut report = culprit_checks::memory_failures::explain(
+    let mut report = culprit_core::analysis::memory_failures::explain(
         &MemoryFailureSnapshot {
             source: coverage.source.clone(),
             observed_from: native.observed_from.clone(),

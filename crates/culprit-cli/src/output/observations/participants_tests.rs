@@ -32,8 +32,8 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
             grant.as_ref()
         })
         .collect::<Vec<_>>();
-    culprit_checks::request_memory::explain_in(
-        culprit_checks::request_memory::RequestMemoryEvidence {
+    culprit_core::analysis::request_memory::explain_in(
+        culprit_core::analysis::request_memory::RequestMemoryEvidence {
             context: &NativeReadContext::from_snapshot(source).unwrap(),
             observations: &observations,
         },
@@ -167,7 +167,8 @@ fn reservation_and_session_memory_reports_keep_each_original_source_qualificatio
                 memory.as_ref()
             })
             .collect::<Vec<_>>();
-        let report = culprit_checks::session_memory::explain(&observations, Some(&source_outcome(&source))).unwrap();
+        let report =
+            culprit_core::analysis::session_memory::explain(&observations, Some(&source_outcome(&source))).unwrap();
         assert_canonical_fields(&report);
         assert_source_state(&report);
         let text = participants(&report);

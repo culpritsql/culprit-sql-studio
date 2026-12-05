@@ -36,7 +36,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
     ];
     let mut reports = BTreeMap::new();
     for (name, case) in cases {
-        reports.insert(name, culprit_checks::replication::explain(&snapshot(case)?, true)?);
+        reports.insert(name, culprit_core::analysis::replication::explain(&snapshot(case)?, true)?);
     }
     reports.insert("limited", limited()?);
     let output = std::env::args_os()
@@ -94,5 +94,5 @@ fn limited() -> culprit_core::Result<ReplicationReport> {
     }
     snapshot.sources = vec![StateSourceCoverage::observed(template.source, rows.len() as u32, false)];
     snapshot.observations = rows;
-    culprit_checks::replication::explain_bounded(&snapshot, true, SAMPLE_DETAIL_LIMIT)
+    culprit_core::analysis::replication::explain_bounded(&snapshot, true, SAMPLE_DETAIL_LIMIT)
 }

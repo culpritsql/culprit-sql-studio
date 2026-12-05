@@ -30,7 +30,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
             true,
         )
         .unwrap();
-        let expected = culprit_checks::database_properties::explain_in(
+        let expected = culprit_core::analysis::database_properties::explain_in(
             &read,
             culprit_core::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),

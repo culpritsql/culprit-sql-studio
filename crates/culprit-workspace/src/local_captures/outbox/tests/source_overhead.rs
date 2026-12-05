@@ -42,7 +42,7 @@ async fn successful_failed_and_unconfirmed_original_metadata_reuses_one_interpre
         let report = analysis.measurements().unwrap();
         assert_eq!(
             serde_json::to_value(report).unwrap(),
-            serde_json::to_value(culprit_checks::source_overhead::explain_recorded(original).unwrap()).unwrap()
+            serde_json::to_value(culprit_core::analysis::source_overhead::explain_recorded(original).unwrap()).unwrap()
         );
         assert_native_source_overhead_summary(
             &serde_json::to_value(original.summary.read_metrics.as_ref().unwrap()).unwrap(),

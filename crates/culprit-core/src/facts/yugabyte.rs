@@ -498,10 +498,16 @@ fn set_singleton(
 }
 
 pub fn activity_history(snapshot: &Snapshot) -> Option<&ActivityHistory> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::ActivityHistory(v))) => Some(v.as_ref()),
-        _ => None,
-    })
+    snapshot.activity_history()
+}
+
+impl Snapshot {
+    pub(crate) fn activity_history(&self) -> Option<&ActivityHistory> {
+        self.observations.iter().find_map(|obs| match &obs.body {
+            ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::ActivityHistory(v))) => Some(v.as_ref()),
+            _ => None,
+        })
+    }
 }
 
 pub fn activity_history_mut(snapshot: &mut Snapshot) -> Option<&mut ActivityHistory> {
@@ -522,10 +528,16 @@ pub fn set_activity_history(snapshot: &mut Snapshot, value: Option<ActivityHisto
 }
 
 pub fn termination_history(snapshot: &Snapshot) -> Option<&TerminationHistory> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::TerminationHistory(v))) => Some(v.as_ref()),
-        _ => None,
-    })
+    snapshot.termination_history()
+}
+
+impl Snapshot {
+    pub(crate) fn termination_history(&self) -> Option<&TerminationHistory> {
+        self.observations.iter().find_map(|obs| match &obs.body {
+            ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::TerminationHistory(v))) => Some(v.as_ref()),
+            _ => None,
+        })
+    }
 }
 
 pub fn termination_history_mut(snapshot: &mut Snapshot) -> Option<&mut TerminationHistory> {
@@ -546,10 +558,16 @@ pub fn set_termination_history(snapshot: &mut Snapshot, value: Option<Terminatio
 }
 
 pub fn node_resources(snapshot: &Snapshot) -> Option<&NodeResources> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::NodeResources(v))) => Some(v.as_ref()),
-        _ => None,
-    })
+    snapshot.node_resources()
+}
+
+impl Snapshot {
+    pub(crate) fn node_resources(&self) -> Option<&NodeResources> {
+        self.observations.iter().find_map(|obs| match &obs.body {
+            ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::NodeResources(v))) => Some(v.as_ref()),
+            _ => None,
+        })
+    }
 }
 
 pub fn node_resources_mut(snapshot: &mut Snapshot) -> Option<&mut NodeResources> {
@@ -594,6 +612,4 @@ pub fn set_maintenance_progress_read(snapshot: &mut Snapshot, value: Option<Main
     );
 }
 
-pub(super) fn snapshot_question_scope(_question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
-    None
-}
+mod report_projection;

@@ -146,3 +146,23 @@ pub(super) struct SourceReadOriginals<'a> {
     pub(super) capture: &'a DiagnosticCaptureRef,
     pub(super) rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
 }
+
+impl SourceReadAnswer {
+    pub(crate) fn history_next_step(&self) -> Option<String> {
+        match self {
+            Self::Mssql(value) => value.history_next_step(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
+        match self {
+            Self::Mssql(value) => value.append_history(reasons),
+            Self::Postgres(value) => reasons.extend(value.history_reasons()),
+            Self::Mysql(value) => reasons.push(value.history_reason()),
+            Self::ReadableSecondaryRecovery(value) => {
+                reasons.extend(crate::analysis::views::readable_secondary_recovery::answer_reasons(value))
+            }
+        }
+    }
+}

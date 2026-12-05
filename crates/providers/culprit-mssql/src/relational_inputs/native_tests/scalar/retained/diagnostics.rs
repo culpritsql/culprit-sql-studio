@@ -13,7 +13,7 @@ pub(super) fn report(source: &CollectionDescription, definition: &MssqlRetainedP
 }
 
 fn describe(source: &CollectionDescription, definition: &MssqlRetainedPlanDefinition) -> Value {
-    let parsed = culprit_checks::mssql_plan_capture::parse_retained_definition(definition, source);
+    let parsed = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(definition, source);
     let parameters = parsed.as_ref().ok().and_then(|plan| plan.facts().parameter_context.as_ref());
     json!({
         "source_supports_relational_proof":MssqlRelationalInputProof::supports_source(source),
@@ -48,8 +48,11 @@ fn payload_structure(definition: &MssqlRetainedPlanDefinition) -> Value {
         let Ok(document) = document else {
             return json!({"xml_readable":false});
         };
-        let candidates =
-            || document.descendants().filter(|node| culprit_checks::mssql_plan_capture::query_plan_of(*node).is_some());
+        let candidates = || {
+            document
+                .descendants()
+                .filter(|node| culprit_core::analysis::mssql_plan_capture::query_plan_of(*node).is_some())
+        };
         let candidate_count = candidates().take(2).count();
         let relop_count = document
             .descendants()
@@ -66,13 +69,13 @@ fn payload_structure(definition: &MssqlRetainedPlanDefinition) -> Value {
             })
             .take(2)
             .count();
-        let Ok(statement) = culprit_checks::mssql_plan_capture::select_native_statement(
+        let Ok(statement) = culprit_core::analysis::mssql_plan_capture::select_native_statement(
             &document,
             definition.context.query_hash.as_deref(),
         ) else {
             return json!({"xml_readable":true,"candidate_statement_count_capped_at_two":candidate_count,"matching_statement_count_capped_at_two":matching,"native_selection_succeeded":false,"relop_count_capped_at_two":relop_count,"has_runtime_information":has_runtime});
         };
-        let plan = culprit_checks::mssql_plan_capture::query_plan_of(statement).unwrap();
+        let plan = culprit_core::analysis::mssql_plan_capture::query_plan_of(statement).unwrap();
         let sql = match &definition.statement.payload {
             DefinitionPayload::Available { text, .. } => Some(text.as_str()),
             _ => None,

@@ -1,5 +1,6 @@
 //! Portable PostgreSQL profile and dialect.
 
+pub mod failure_kind;
 pub mod plan;
 
 use culprit_model::EngineId;

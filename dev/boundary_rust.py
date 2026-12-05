@@ -41,7 +41,7 @@ def mask_tokens(text, *, literals=False):
 
 def comma_separated(body):
     start = depth = 0
-    for token in re.finditer(r"[,(){}<>\[\]]", body):
+    for token in re.finditer(r"->|[,(){}<>\[\]]", body):
         if token[0] == "," and not depth:
             yield start, body[start:token.start()]
             start = token.end()

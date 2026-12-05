@@ -516,3 +516,11 @@ impl GroupRow {
             && label(channel)
     }
 }
+
+/// Upper-bound literal from a catalog's range partition declaration.
+pub fn range_upper_literal(bound: &str) -> Option<&str> {
+    const LESS_THAN: &str = "VALUES LESS THAN";
+    let at = bound.to_ascii_uppercase().find(LESS_THAN)?;
+    let after = bound.get(at + LESS_THAN.len()..)?.trim_start().strip_prefix('(')?.trim_start();
+    Some(after.strip_prefix('\'')?.split('\'').next()?.trim())
+}

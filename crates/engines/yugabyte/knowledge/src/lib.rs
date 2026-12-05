@@ -1,9 +1,11 @@
 //! YugabyteDB-owned reads, DocDB measurements and plan experiments.
 
 pub use family_knowledge as family;
-
+pub mod activity_report;
+pub mod dashboard;
 pub mod docdb;
 pub mod hints;
+pub mod maintenance_progress;
 pub mod retries;
 
 use culprit_model::{Source, catalog_key};

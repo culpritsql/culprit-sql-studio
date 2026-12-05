@@ -85,7 +85,7 @@ fn page_waits_impl(
         super::super::admit_captures_in(std::iter::once(capture).chain(activity), roster)?;
     }
     let engine = crate::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_checks::page_waits::explain(&observations, Some(&source), participation, engine)?;
+    let report = culprit_core::analysis::page_waits::explain(&observations, Some(&source), participation, engine)?;
     Ok(CollectedPageWaitAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
         activity_context: activity.map(crate::retained_synthesis::collected_context::from_capture),

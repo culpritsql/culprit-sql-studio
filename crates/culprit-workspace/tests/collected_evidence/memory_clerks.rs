@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_checks::memory_clerks::MemoryClerkEvidence;
+use culprit_core::analysis::memory_clerks::MemoryClerkEvidence;
 use culprit_core::{MeasurementScope, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -39,7 +39,7 @@ async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts
                 (row.source == culprit_core::source_id::MEMORY_CLERKS).then_some(row)
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::memory_clerks::explain(MemoryClerkEvidence::Captured {
+        let expected = culprit_core::analysis::memory_clerks::explain(MemoryClerkEvidence::Captured {
             context: &context,
             coverage,
             observations: &rows,
@@ -190,7 +190,7 @@ async fn client_serialization_preserves_the_shared_clerk_report_and_omits_an_abs
     let mut report = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(report.memory_clerks.is_none());
     assert!(serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap().get("memory_clerks").is_none());

@@ -16,7 +16,7 @@ pub trait ReportPartsBuilder: Send + Sync {
 }
 
 /// Current built-in assembly. Hosts using declared meaning install a builder that consumes its contributions.
-impl ReportPartsBuilder for culprit_checks::Pipeline {
+impl ReportPartsBuilder for culprit_core::analysis::Pipeline {
     fn archive_placeholder_sources(&self, owner: Engine) -> &'static [&'static str] {
         crate::native_spec(owner).archive_placeholder_sources()
     }

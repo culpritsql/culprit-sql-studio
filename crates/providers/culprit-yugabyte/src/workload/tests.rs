@@ -396,8 +396,8 @@ fn retry_counts_stay_exact_and_malformed_wire_numbers_refuse_the_row() {
 
     let query = decode_statement(&exact, Instruments::default()).unwrap().unwrap();
     let metrics = query.costs.unwrap().docdb.unwrap();
-    assert!(metrics.retries.is_none(), "a display float cannot hold this exact count");
-    assert_eq!(metrics.read_restarts, Some(0.0));
+    assert_eq!(metrics.retries.map(culprit_model::Counter::get), Some(9_007_199_254_740_993));
+    assert_eq!(metrics.read_restarts.map(culprit_model::Counter::get), Some(0));
 
     let malformed = statement(&[("total_retries", Some("1.5"))]);
     assert!(decode_statement(&malformed, Instruments::default()).is_err());

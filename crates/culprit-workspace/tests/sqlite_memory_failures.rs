@@ -44,7 +44,7 @@ fn analyze_log(code: Value) -> Report {
     });
     snapshot.set_log_failures(log.failures());
     snapshot.workload = Some(log.workload(format, 100));
-    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
 }
 
 #[test]

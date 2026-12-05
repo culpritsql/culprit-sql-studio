@@ -5,16 +5,34 @@ pub mod agent_jobs;
 pub mod backup_history;
 pub mod catalog;
 pub mod columnstore_rowgroups;
+pub mod commit_evidence;
+pub mod configured_log_rates;
 pub mod declared_read;
+pub mod included_columns;
+pub mod last_actual_plans;
+pub mod native_failures;
+pub mod operational_sections;
 pub mod platform;
 pub mod query_store;
 pub mod read_sources;
 pub mod replica;
 pub mod replication;
+pub mod request_work;
 pub mod resources;
 pub mod row;
+pub mod secondary_recovery;
 pub mod sql_time;
+pub mod stale_statistics;
 pub mod suspect_pages;
+pub mod worker_queue;
 
 mod authority;
 pub use authority::{AzureDatabaseAuthority, LocalDatabaseAuthority, SqlServerVersion};
+
+pub mod cleanup;
+
+pub mod incident_history;
+
+pub mod optimizer_requests;
+
+pub mod plan_replacement;

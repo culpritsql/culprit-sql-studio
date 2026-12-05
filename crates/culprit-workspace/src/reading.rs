@@ -26,11 +26,11 @@ pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
         |finding| crate::agent_brief_in(report, finding),
         |out, plan, query| {
             let view = culprit_core::engines::PlanView::resolve(plan, snapshot.roster())?;
-            let runs = culprit_checks::plan_runs::WorkloadPlan::open(view, snapshot, query);
-            let projected = culprit_checks::plan_presentation::plan_view_resolved(view)?;
+            let runs = culprit_core::analysis::plan_runs::WorkloadPlan::open(view, snapshot, query);
+            let projected = culprit_core::analysis::plan_presentation::plan_view_resolved(view)?;
             let note = culprit_plans::export::shares_note_in(
-                culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
-                runs.as_ref().map(culprit_checks::plan_runs::WorkloadPlan::context),
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
+                runs.as_ref().map(culprit_core::analysis::plan_runs::WorkloadPlan::context),
             );
             plan_section(out, plan, |index, _| projected.insights.get(index).and_then(|item| item.share), note);
             Ok(())
@@ -92,7 +92,7 @@ fn finding(out: &mut String, report: &Report, f: &Finding, brief: &str) {
     if !f.metrics.is_empty() {
         let _ = writeln!(out, "metrics:");
         for m in &f.metrics {
-            line(out, "  ", &format!("- {}", m.label), &culprit_checks::metric_text(m));
+            line(out, "  ", &format!("- {}", m.label), &culprit_core::analysis::metric_text(m));
         }
     }
     if let Some(fix) = &f.fix {
@@ -121,7 +121,9 @@ fn finding(out: &mut String, report: &Report, f: &Finding, brief: &str) {
         let workload = report.snapshot.workload.as_ref();
         for r in &f.queries {
             let share = match workload.and_then(|w| Some((w, w.query(&r.id)?))) {
-                Some((w, q)) => format!("{} of database time", format::percent(culprit_checks::query_share(w, f, q))),
+                Some((w, q)) => {
+                    format!("{} of database time", format::percent(culprit_core::analysis::query_share(w, f, q)))
+                }
                 None => "not in the workload".to_string(),
             };
             let step = r.plan_node.map(|n| format!(" · plan step {n}")).unwrap_or_default();

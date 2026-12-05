@@ -7,11 +7,12 @@ pub fn pool_settings(capture: &EvidenceCapture) -> Result<CollectedPoolSettingsA
     for input in inputs {
         rows.extend(input.settings()?);
     }
-    let report = culprit_checks::pool_settings::explain(culprit_checks::pool_settings::PoolSettingsEvidence {
-        source: capture.source(),
-        observations: &rows,
-        read_complete: capture.is_read_complete(),
-    })?;
+    let report =
+        culprit_core::analysis::pool_settings::explain(culprit_core::analysis::pool_settings::PoolSettingsEvidence {
+            source: capture.source(),
+            observations: &rows,
+            read_complete: capture.is_read_complete(),
+        })?;
     Ok(CollectedPoolSettingsAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
         report: Box::new(report),

@@ -11,7 +11,6 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
-culprit-checks.workspace = true
 culprit-read.workspace = true
 culprit-admission = { path = "../culprit-admission" }
 culprit-core.workspace = true

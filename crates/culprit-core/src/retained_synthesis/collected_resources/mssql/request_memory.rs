@@ -34,10 +34,12 @@ fn request_memory_with(
         })
         .collect::<Result<Vec<_>>>()?;
     let source = input.outcome(observations.len())?;
-    let evidence =
-        culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &observations };
+    let evidence = culprit_core::analysis::request_memory::RequestMemoryEvidence {
+        context: &context,
+        observations: &observations,
+    };
     let engine = crate::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_checks::request_memory::explain_in(evidence, Some(&source), engine)
+    let report = culprit_core::analysis::request_memory::explain_in(evidence, Some(&source), engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedMemoryParticipantsAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),

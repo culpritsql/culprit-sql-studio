@@ -3,25 +3,8 @@ use super::*;
 
 pub(super) const ENGINE: crate::EngineId = crate::engine_ids::YUGABYTE;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct YsqlIndexBuildProgress {
-    pub tuples_done: Option<String>,
-    /// DocDB's backfill estimate is separate from PostgreSQL heap work and whole-command completion.
-    pub tuples_total_estimate: Option<String>,
-}
+pub use culprit_yugabyte_knowledge::maintenance_progress::YsqlIndexBuildProgress;
 
-impl YsqlIndexBuildProgress {
-    pub fn is_valid(&self) -> bool {
-        [&self.tuples_done, &self.tuples_total_estimate].into_iter().flatten().all(|value| canonical_counter(value))
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct YsqlMaintenanceProgressObservation {
     pub observed_at: String,

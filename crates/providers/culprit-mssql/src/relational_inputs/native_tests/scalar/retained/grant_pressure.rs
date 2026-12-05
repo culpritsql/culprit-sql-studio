@@ -42,8 +42,11 @@ pub(crate) async fn prove(fixture: &mut Fixture) -> culprit_core::Result<()> {
     let report = grant_report(&episode.waiting)?;
     require_waiting_episode(&episode.waiting, &actor, &episode.original.context, &episode.holder)?;
     assert_eq!(
-        culprit_checks::mssql_plan_capture::runtime_input_pair(&episode.retained.explain(), &episode.counterpart.plan)
-            .relation(),
+        culprit_core::analysis::mssql_plan_capture::runtime_input_pair(
+            &episode.retained.explain(),
+            &episode.counterpart.plan
+        )
+        .relation(),
         NativeRuntimeInputRelation::Unavailable,
         "retained payloads cannot borrow ephemeral runtime values from the executed comparison"
     );
@@ -62,8 +65,8 @@ pub(crate) async fn prove(fixture: &mut Fixture) -> culprit_core::Result<()> {
             "original_waiter":episode.original_waiter,
             "original_holder":episode.holder,
             "original_memory_report":report,
-            "original_plan":culprit_checks::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&episode.original.plan, &roster).unwrap()).unwrap(),
-            "counterpart_plan":culprit_checks::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&episode.counterpart.plan, &roster).unwrap()).unwrap(),
+            "original_plan":culprit_core::analysis::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&episode.original.plan, &roster).unwrap()).unwrap(),
+            "counterpart_plan":culprit_core::analysis::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&episode.counterpart.plan, &roster).unwrap()).unwrap(),
             "same_complete_runtime_input_tuple":true,
             "same_cached_statement_incarnation":true,
             "same_result_and_own_access_work":true,
@@ -229,8 +232,8 @@ fn capture_episode<'a>(
                 "phase":"both-original-responses-complete-before-comparison",
                 "retained_manifest":retained.capture.manifest,
                 "original_retained_records":retained.capture.records,
-                "original_plan":culprit_checks::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&original.plan, &roster).unwrap()).unwrap(),
-                "counterpart_plan":culprit_checks::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&counterpart.plan, &roster).unwrap()).unwrap(),
+                "original_plan":culprit_core::analysis::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&original.plan, &roster).unwrap()).unwrap(),
+                "counterpart_plan":culprit_core::analysis::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&counterpart.plan, &roster).unwrap()).unwrap(),
                 "original_controller_window_ms":original_controller_window.as_secs_f64()*1000.0,
                 "original_sampled_wait_ms":observed_waiter.1.wait_ms,
                 "controller_window_includes_metadata_and_is_only_an_elapsed_upper_bound":true,
@@ -455,8 +458,11 @@ fn grant_report(captured: &Captured) -> culprit_core::Result<culprit_core::Memor
         state: coverage.state,
         reason: None,
     };
-    culprit_checks::request_memory::explain_in(
-        culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &grants(captured) },
+    culprit_core::analysis::request_memory::explain_in(
+        culprit_core::analysis::request_memory::RequestMemoryEvidence {
+            context: &context,
+            observations: &grants(captured),
+        },
         Some(&outcome),
         culprit_core::EngineAccess::admitted(crate::native_owner()),
     )
@@ -562,7 +568,7 @@ fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun
     let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(original.context.identity.key().unwrap(), counterpart.context.identity.key().unwrap());
     assert_eq!(original.result, counterpart.result);
-    let pair = culprit_checks::mssql_plan_capture::runtime_input_pair(&original.plan, &counterpart.plan);
+    let pair = culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&original.plan, &counterpart.plan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
     for physical in ["Index Seek", "Key Lookup"] {
         let before = original.operator(physical);
@@ -595,12 +601,13 @@ fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun
     );
     // The native admission-delay comparison is separate from total elapsed time or an exclusive cause.
     for plan in [&original.plan, &counterpart.plan] {
-        let insights =
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+        let insights = culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
-            ))
-            .unwrap()
-            .items;
+            ),
+        )
+        .unwrap()
+        .items;
         let contexts =
             insights.iter().filter(|insight| insight.rule.as_str() == "parameter-context").collect::<Vec<_>>();
         let [insight] = contexts.as_slice() else { panic!("one real native parameter-context explanation") };
@@ -611,8 +618,9 @@ fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun
     }
     let compared = {
         let roster = culprit_portable_roster::builtin_roster();
-        let [a, b] =
-            culprit_checks::plan_presentation::scope(&roster).open_pair(&original.plan, &counterpart.plan).unwrap();
+        let [a, b] = culprit_core::analysis::plan_presentation::scope(&roster)
+            .open_pair(&original.plan, &counterpart.plan)
+            .unwrap();
         culprit_plans::plan_compare::compare_native_pair_in(
             pair,
             a,

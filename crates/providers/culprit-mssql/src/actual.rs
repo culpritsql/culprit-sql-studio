@@ -16,7 +16,7 @@ pub(crate) mod retained;
 use crate::conn::{Pool, permission_hint};
 use crate::read::{NativeRead, optional_nonnegative_number};
 use crate::value::Rec;
-use culprit_checks::mssql_plan_capture as mssql;
+use culprit_core::analysis::mssql_plan_capture as mssql;
 pub(crate) use layout::{Availability, Layout};
 use std::sync::Arc;
 

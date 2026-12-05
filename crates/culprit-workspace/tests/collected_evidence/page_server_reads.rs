@@ -33,11 +33,14 @@ async fn original_runtime_fragments_reuse_the_pure_explanation_with_no_definitio
                 };
                 reference.validate_canonical_record(read, &case.source, &record.row().record).unwrap();
                 assert_eq!(native.as_ref(), &runtime.key);
-                culprit_checks::page_server_reads::RuntimeEvidence { reference: reference.as_ref().clone(), runtime }
+                culprit_core::analysis::page_server_reads::RuntimeEvidence {
+                    reference: reference.as_ref().clone(),
+                    runtime,
+                }
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::page_server_reads::explain_archive(
-            culprit_checks::page_server_reads::PageServerReadEvidence {
+        let expected = culprit_core::analysis::page_server_reads::explain_archive(
+            culprit_core::analysis::page_server_reads::PageServerReadEvidence {
                 source: &case.source,
                 read,
                 reference_coverage: capture.reference_coverage(),
@@ -86,7 +89,7 @@ async fn exact_one_fragment_plan_projection_retains_the_same_pure_statistics_wit
     assert_ne!(plan.id, plan.native_identity.as_ref().unwrap().plan_id, "archive display labels remain definition ids");
     let summary = plan.page_server_reads.as_ref().unwrap();
     assert_eq!(summary.statistics().last_pages.as_deref(), Some("17"));
-    let report = culprit_checks::page_server_reads::explain_workload(workload, None).unwrap();
+    let report = culprit_core::analysis::page_server_reads::explain_workload(workload, None).unwrap();
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.entries[0].executions, "1");
     assert_eq!(fixture.recovery_object_reads(), before);

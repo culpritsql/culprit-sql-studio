@@ -1,8 +1,8 @@
 //! Local original compilation history uses the same pure view, without fabricating an archive capture.
 use super::*;
-use culprit_checks::compilation::CompilationEvidence;
 use culprit_collector::outbox::CompletedSnapshot;
 use culprit_core::CompilationReport;
+use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_core::telemetry::MssqlDataset;
 
 /// The canonical local read remains available once, independently of its derived explanation. This value is
@@ -46,7 +46,7 @@ pub fn completed_compilation(
         .collect::<Result<Vec<_>>>()?;
     let outcome = state::read_outcome(coverage, rows.len(), original.is_read_complete())?;
     let context = NativeReadContext::from_snapshot(source)?;
-    let report = culprit_checks::compilation::explain(CompilationEvidence {
+    let report = culprit_core::analysis::compilation::explain(CompilationEvidence {
         engine: culprit_core::EngineAccess::admitted(owner),
         context: Some(&context),
         observations: &rows,

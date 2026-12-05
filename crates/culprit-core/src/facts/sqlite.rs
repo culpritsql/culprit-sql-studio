@@ -438,7 +438,3 @@ pub fn set_file_health(snapshot: &mut Snapshot, value: Option<SqliteFileHealth>)
         ));
     }
 }
-
-pub(super) fn snapshot_question_scope(_question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
-    None
-}

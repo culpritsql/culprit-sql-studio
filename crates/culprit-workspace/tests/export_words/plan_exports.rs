@@ -168,9 +168,11 @@ mod redact_plan_tests {
             .iter()
             .filter_map(|q| q.plan.clone())
             .find(|p| {
-                culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-                    crate::fixture_admission::admit_plan(p),
-                ))
+                culprit_core::analysis::plan_presentation::insights_in(
+                    culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                        crate::fixture_admission::admit_plan(p),
+                    ),
+                )
                 .unwrap()
                 .items
                 .iter()
@@ -178,7 +180,7 @@ mod redact_plan_tests {
             })
             .expect("a plan with index advice");
         let mut source =
-            culprit_checks::plan_presentation::insight_set_in(admit_plan(&plan)).unwrap().insights().clone();
+            culprit_core::analysis::plan_presentation::insight_set_in(admit_plan(&plan)).unwrap().insights().clone();
         source.scan_context = Some(true);
         for item in &mut source.items {
             item.scan_context = Some(true);
@@ -192,7 +194,7 @@ mod redact_plan_tests {
         .unwrap();
         for language in ["en", "fr", "de"] {
             culprit_core::i18n::scope(language, || {
-                let redacted = culprit_checks::plan_presentation::redact_plan_in(admit_plan(&plan)).unwrap();
+                let redacted = culprit_core::analysis::plan_presentation::redact_plan_in(admit_plan(&plan)).unwrap();
                 let insights = redacted.insights.as_ref().unwrap();
                 assert_eq!(insights.scan_context, Some(true));
                 assert!(insights.note.as_deref().unwrap().contains(&t!("core.redact.plan.scan_context")));

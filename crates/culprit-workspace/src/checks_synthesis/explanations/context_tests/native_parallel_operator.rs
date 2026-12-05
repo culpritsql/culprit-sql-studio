@@ -102,7 +102,7 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Collect
     else {
         panic!()
     };
-    let report = culprit_checks::current_execution_profile::explain(&answer, point)?;
+    let report = culprit_core::analysis::current_execution_profile::explain(&answer, point)?;
     assert!(
         !report.parallel_context.observations.is_empty(),
         "real parallel operator observations expected; gaps={:?}",
@@ -207,7 +207,7 @@ fn synthesize(
     originals.extend(hist_origs.iter().map(|o| o as &dyn OriginalProjection));
     originals.extend(cap_origs.iter().map(|o| o as &dyn OriginalProjection));
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "native-parallel-operator-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )?

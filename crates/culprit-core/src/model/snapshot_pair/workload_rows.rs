@@ -46,7 +46,7 @@ fn split_workload(row: Workload, native: &mut WorkloadNative) -> Result<portable
     })
 }
 
-pub(super) fn join(workload: Option<portable_workload::Workload>, native: WorkloadNative) -> Result<Option<Workload>> {
+pub(crate) fn join(workload: Option<portable_workload::Workload>, native: WorkloadNative) -> Result<Option<Workload>> {
     workload.map(|row| join_workload(row, native)).transpose()
 }
 

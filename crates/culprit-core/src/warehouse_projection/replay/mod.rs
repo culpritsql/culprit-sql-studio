@@ -53,7 +53,7 @@ impl EvidenceRequest {
 }
 
 pub struct EvidenceService {
-    pipeline: Arc<culprit_checks::Pipeline>,
+    pipeline: Arc<culprit_core::analysis::Pipeline>,
     projection: Arc<BuiltinWarehouseProjection>,
     roster: Arc<Roster>,
     recovery: Arc<dyn ObjectReadTransport>,
@@ -63,14 +63,14 @@ pub struct EvidenceService {
 /// Compose the concrete retained analysis with a reader selected by the host.
 #[derive(Clone)]
 pub struct BuiltinWarehouseReplay {
-    pipeline: Arc<culprit_checks::Pipeline>,
+    pipeline: Arc<culprit_core::analysis::Pipeline>,
     projection: Arc<BuiltinWarehouseProjection>,
 }
 
 impl Default for BuiltinWarehouseReplay {
     fn default() -> Self {
         Self {
-            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
+            pipeline: Arc::new(culprit_core::analysis::Pipeline::builtin()),
             projection: Arc::new(BuiltinWarehouseProjection),
         }
     }
@@ -104,7 +104,7 @@ impl EvidenceService {
         &self.roster
     }
 
-    pub fn pipeline(&self) -> &culprit_checks::Pipeline {
+    pub fn pipeline(&self) -> &culprit_core::analysis::Pipeline {
         &self.pipeline
     }
 

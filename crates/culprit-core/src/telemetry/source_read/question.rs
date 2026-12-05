@@ -137,3 +137,20 @@ impl SourceReadQuestion {
         Self::all().any(|question| question.collection() == collection && question.definition().source == Some(source))
     }
 }
+
+impl SourceReadQuestion {
+    pub(crate) fn history_reuse(self) -> Option<(String, [String; 2])> {
+        match self {
+            Self::Mssql(question) => question.history_reuse(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn append_history_prerequisite(&self, proof: &SourceReadPrerequisite, reasons: &mut Vec<String>) {
+        match (self, proof) {
+            (Self::Mssql(_), SourceReadPrerequisite::Mssql(proof)) => proof.append_history(reasons),
+            (Self::Postgres(_), SourceReadPrerequisite::Postgres(proof)) => proof.append_history(reasons),
+            _ => {}
+        }
+    }
+}

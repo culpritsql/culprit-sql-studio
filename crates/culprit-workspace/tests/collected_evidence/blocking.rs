@@ -45,7 +45,7 @@ async fn exact_original_focus_and_native_owner_closures_use_the_same_offline_exp
                 ActivityFrameRow { observation, reference: Some(reference) }
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::focused_blocking::explain_in_roster(
+        let expected = culprit_core::analysis::focused_blocking::explain_in_roster(
             &source,
             &rows,
             true,

@@ -40,6 +40,8 @@ impl EngineTypes for SuspectPages {
     type Dataset = SuspectPagesDataset;
 }
 
+pub type SuspectPagesRead = CapturedRead<SuspectPages>;
+
 pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
     source: Source {
         name: SOURCE,
@@ -217,6 +219,29 @@ fn unavailable_section(reason: Option<LocalizedText>) -> SuspectPagesSection {
     }
 }
 
+/// Qualify the declared witness independently of report wording.
+pub fn validate_read(read: &SuspectPagesRead) -> Result<()> {
+    admit_description(&read.description)?;
+    own(read)?;
+    let Some(sample) = read.rows.first() else { return Ok(()) };
+    let row = &sample.row;
+    let matches_scope = match &read.description.scope {
+        SuspectPagesScope::Scan { database_writable } => {
+            database_writable.zip(row.database_writable).is_none_or(|(scope, observed)| scope == observed)
+        }
+        SuspectPagesScope::Selected { native_database, .. } => {
+            native_database.id == row.native_database_id.to_string() && row.database_writable == Some(true)
+        }
+    };
+    if !row.is_valid()
+        || !matches_scope
+        || read.description.target.database().is_none_or(|database| database.database != row.database)
+    {
+        return invalid();
+    }
+    Ok(())
+}
+
 fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Result<Option<SuspectPagesSection>> {
     let outcomes = coverage.outcomes();
     let outcome = source_outcome(&outcomes, SOURCE);
@@ -229,8 +254,7 @@ fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Re
         };
         return Ok(Some(section));
     };
-    admit_description(&read.description)?;
-    own(read)?;
+    validate_read(read)?;
     let ObservationFrame::Snapshot { sources, .. } = &read.description.observation else { return invalid() };
     let [source] = sources.as_slice() else { return invalid() };
     let missing_rows = !read.read_complete && matches!(source.state, SourceState::Collected | SourceState::Partial);
@@ -243,22 +267,8 @@ fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Re
     }
     if let Some(sample) = read.rows.first() {
         let row = &sample.row;
-        if !row.is_valid()
-            || read.description.target.database().is_none_or(|database| database.database != row.database)
-            || outcome
-                .is_some_and(|outcome| matches!(outcome.state, SourceState::Unavailable | SourceState::NotApplicable))
+        if outcome.is_some_and(|outcome| matches!(outcome.state, SourceState::Unavailable | SourceState::NotApplicable))
         {
-            return invalid();
-        }
-        let matches_scope = match &read.description.scope {
-            SuspectPagesScope::Scan { database_writable } => {
-                database_writable.zip(row.database_writable).is_none_or(|(scope, observed)| scope == observed)
-            }
-            SuspectPagesScope::Selected { native_database, .. } => {
-                native_database.id == row.native_database_id.to_string() && row.database_writable == Some(true)
-            }
-        };
-        if !matches_scope {
             return invalid();
         }
         section.active_rows = Some(row.active_rows);

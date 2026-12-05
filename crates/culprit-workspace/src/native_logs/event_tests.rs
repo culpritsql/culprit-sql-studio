@@ -26,7 +26,7 @@ fn explicit_xml_intake_reuses_the_native_failure_view_and_places_only_qualified_
     assert_eq!(result.input.sha256, digest(input.as_bytes()));
     assert_eq!(
         result.report,
-        culprit_checks::native_failures::explain(&result.evidence, Some(&result.source)).unwrap()
+        culprit_core::analysis::native_failures::explain(&result.evidence, Some(&result.source)).unwrap()
     );
     let events = result.native_events.as_ref().unwrap();
     assert_eq!(events.timeline.len(), 1);

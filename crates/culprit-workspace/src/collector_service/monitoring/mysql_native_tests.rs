@@ -272,7 +272,7 @@ fn verify_original(
             ActivityFrameRow { observation: actor, reference: Some(&row.reference) }
         })
         .collect::<Vec<_>>();
-    let report = culprit_checks::focused_blocking::explain_in_roster(
+    let report = culprit_core::analysis::focused_blocking::explain_in_roster(
         &focused.source,
         &rows,
         true,

@@ -79,6 +79,8 @@ def migrate(value):
         if selector is not None:
             value["native_workload_selector"] = selector
         migrate_retry_counts(value)
+        # A declared suspect_pages read, when present, stays at the snapshot root.
+        # Its clocks, exact counters and custody data belong to that read's schema.
         snapshots = 1
     return snapshots + sum(migrate(child) for child in value.values())
 

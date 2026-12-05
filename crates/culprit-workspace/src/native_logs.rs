@@ -136,7 +136,7 @@ fn analyze(
     if !evidence.is_valid_native_failures_read() {
         return Err(Error::invalid(t!("native_logs.invalid_capture")));
     }
-    let report = culprit_checks::native_failures::explain(&evidence, Some(&source))?;
+    let report = culprit_core::analysis::native_failures::explain(&evidence, Some(&source))?;
     Ok(NativeLogAnalysis {
         input: artifact,
         evidence,

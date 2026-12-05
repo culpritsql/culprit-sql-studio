@@ -1,31 +1,10 @@
 //! Displayed configured limits preserve their native scopes and exact integer values.
-use crate::{Metric, SourceState, telemetry::NativeReadContext};
+use crate::{SourceState, telemetry::NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ConfiguredLogRateScope {
-    UserWorkloadGroup,
-    UserResourcePool,
-    DatabaseEngineInstance,
-}
+pub use culprit_mssql::configured_log_rates::{ConfiguredLogRateEntry, ConfiguredLogRateScope};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ConfiguredLogRateEntry {
-    pub scope: ConfiguredLogRateScope,
-    pub bytes_per_second: Option<String>,
-    pub title: String,
-    pub explanation: String,
-    pub metric: Metric,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct ConfiguredLogRateReport {
     pub context: NativeReadContext,

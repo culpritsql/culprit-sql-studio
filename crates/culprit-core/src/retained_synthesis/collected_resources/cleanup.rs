@@ -114,8 +114,8 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
     if sources.is_empty() {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    culprit_checks::cleanup::explain(
-        culprit_checks::cleanup::CleanupEvidence { retention: None, native: &observations },
+    culprit_core::analysis::cleanup::explain(
+        culprit_core::analysis::cleanup::CleanupEvidence { retention: None, native: &observations },
         &sources,
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))

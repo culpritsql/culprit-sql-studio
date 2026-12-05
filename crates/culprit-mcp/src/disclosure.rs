@@ -151,7 +151,7 @@ pub(super) fn finding_markdown(
     let _ = writeln!(out, "{} · {}\n", severity, finding.actionability.label());
     let _ = writeln!(out, "{}\n", text(&finding.summary));
     for metric in &finding.metrics {
-        let _ = writeln!(out, "- {}: **{}**", text(&metric.label), text(&culprit_checks::metric_text(metric)));
+        let _ = writeln!(out, "- {}: **{}**", text(&metric.label), text(&culprit_core::analysis::metric_text(metric)));
     }
     out.push('\n');
     if let Some(workload) = &report.snapshot().wire().workload {

@@ -63,7 +63,7 @@ async fn authenticated_statement_work_reuses_pure_explanations_and_keeps_native_
         let snapshot =
             StatementCounterSnapshot::from_source(&source, observations(&rows).into_iter().cloned().collect()).unwrap();
         let expected =
-            culprit_checks::statement_work::explain_in(&snapshot, true, EngineAccess::admitted(owner)).unwrap();
+            culprit_core::analysis::statement_work::explain_in(&snapshot, true, EngineAccess::admitted(owner)).unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());

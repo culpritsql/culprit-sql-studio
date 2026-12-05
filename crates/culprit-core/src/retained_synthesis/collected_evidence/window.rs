@@ -21,7 +21,7 @@ pub fn analyze_window(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
 ) -> Result<CollectedQueryWindowAnalysis> {
-    analyze_window_with(captures, window, &culprit_checks::Pipeline::builtin(), &|| Ok(()))
+    analyze_window_with(captures, window, &culprit_core::analysis::Pipeline::builtin(), &|| Ok(()))
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -80,7 +80,7 @@ fn analyze_window_impl(
     analyze_originals(&borrowed, window, pipeline, roster, check)
 }
 
-fn analyze_originals(
+pub fn analyze_originals(
     originals: &[&dyn OriginalProjection],
     window: &PublishedResourceWindow,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,

@@ -1365,7 +1365,7 @@ mod hyperscale_replication_tests {
                 .collect(),
         )
         .unwrap();
-        let report = culprit_checks::replication::explain(&read, true).unwrap();
+        let report = culprit_core::analysis::replication::explain(&read, true).unwrap();
         let text = replication(&report);
         assert!(text.contains(&report.summary));
         assert!(text.contains(&culprit_core::t!("view.replication.mssql.hyperscale.limit")));
@@ -1419,7 +1419,7 @@ mod mssql_current_request_work_tests {
                 row
             })
             .collect();
-        let report = culprit_checks::current_request_work::explain(
+        let report = culprit_core::analysis::current_request_work::explain(
             &CurrentRequestWorkSnapshot {
                 profile,
                 source: source.source.clone(),

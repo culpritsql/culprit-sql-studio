@@ -92,6 +92,40 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn configuration_cases<'s>(
+        &self,
+        snapshot: &'s crate::SnapshotDraft,
+        _access: crate::EngineAccess,
+        _plans: crate::CheckPlans<'_>,
+    ) -> Vec<crate::analysis::ConfigCase<'s>> {
+        use crate::analysis::checks::{
+            config::ConfigCase,
+            postgres::config::{decide, render},
+        };
+        decide(snapshot)
+            .into_iter()
+            .map(|case| ConfigCase::new(move |snapshot, access| render(snapshot, case, access)))
+            .collect()
+    }
+
+    fn stale_statistics(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
+        snapshot
+            .tables
+            .iter()
+            .filter_map(|table| {
+                let rows = table.rows?;
+                culprit_postgres_knowledge::stale_statistics::assess(
+                    &table.schema,
+                    &table.name,
+                    rows,
+                    table.modifications_since_analyze?,
+                    table.last_analyze.as_deref(),
+                    crate::analysis::autovacuum_trigger(snapshot, table, rows, "analyze"),
+                )
+            })
+            .collect()
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_postgres_portable::PROFILE)
     }
@@ -235,7 +269,7 @@ impl NativeEngineSpec for Postgres {
         }
         let name = change.qualified_name(portable::PROFILE.dialect());
         let index = &change.index.name;
-        if crate::version_at_least(&change.server.version, [12, 0, 0]) {
+        if crate::version_at_least(&change.server().version, [12, 0, 0]) {
             change.restore(
                 Some(format!("REINDEX INDEX CONCURRENTLY {name};")),
                 t!("common.bring_back.postgres", index = index),

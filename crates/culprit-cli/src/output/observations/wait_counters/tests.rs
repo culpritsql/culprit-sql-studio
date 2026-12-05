@@ -13,7 +13,7 @@ fn report(case: WaitCounterCase) -> WaitCounterReport {
         })
         .collect();
     let read = WaitCounterSnapshot::from_source(&source, rows, true).unwrap();
-    culprit_checks::wait_counters::explain(&read, source.target.engine()).unwrap()
+    culprit_core::analysis::wait_counters::explain(&read, source.target.engine()).unwrap()
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn pool_native_corpus_keeps_shared_scope_unqualified_tiers_and_exact_counts_in_b
             })
             .collect();
         let read = WaitCounterSnapshot::from_source(&source, rows, true).unwrap();
-        let report = culprit_checks::wait_counters::explain(&read, source.target.engine()).unwrap();
+        let report = culprit_core::analysis::wait_counters::explain(&read, source.target.engine()).unwrap();
         let text = wait_counters(&report);
         for limitation in &report.limitations {
             assert!(text.contains(limitation));

@@ -102,7 +102,7 @@ pub(super) fn present_in(
         #[cfg(test)]
         PLAN_PRESENTATIONS.with(|count| count.set(count.get() + 1));
         let projected = culprit_plans::view::present_progress_plan_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
         );
         plan.edit_portable(|plan| {
             plan.view = Some(projected);
@@ -149,7 +149,7 @@ fn explain_page_server_reads(progress: &mut QueryProgress) -> Result<()> {
     progress.page_server_reads_report = progress
         .page_server_reads
         .as_deref()
-        .map(culprit_checks::page_server_reads::explain_request)
+        .map(culprit_core::analysis::page_server_reads::explain_request)
         .transpose()?
         .map(Box::new);
     Ok(())
@@ -171,7 +171,7 @@ fn validate_session_point(progress: &QueryProgress) -> Result<()> {
 
 fn explain_current_work(progress: &mut QueryProgress, profile: &Profile) -> Result<()> {
     let Some(captured) = &progress.current_work else { return Ok(()) };
-    let report = culprit_checks::current_request_work::explain(captured, true)?;
+    let report = culprit_core::analysis::current_request_work::explain(captured, true)?;
     if report.entries.iter().any(|point| {
         let session = &point.actor.session;
         profile.live_session_id(&session.id, &session.generation) != progress.session
@@ -204,7 +204,7 @@ mod tests {
         let mut input = QueryProgress::unobserved("42", engine_ids::MSSQL, "2020-01-01T12:00:01Z".into());
         input.running = Some(true);
         input.page_server_reads = Some("9007199254740993".into());
-        let mut stale = culprit_checks::page_server_reads::explain_request("0").unwrap();
+        let mut stale = culprit_core::analysis::page_server_reads::explain_request("0").unwrap();
         stale.summary = "STALE-PROVIDER-DERIVED-CANARY".into();
         input.page_server_reads_report = Some(Box::new(stale));
         let output = present(input.clone()).unwrap();

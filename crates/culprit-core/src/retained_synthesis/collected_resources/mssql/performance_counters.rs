@@ -29,7 +29,7 @@ fn performance_counters_with(
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     let rows = input.rows()?;
     let engine = crate::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_checks::performance_counters::explain_source_in(
+    let report = culprit_core::analysis::performance_counters::explain_source_in(
         capture.source(),
         input.coverage,
         &rows,

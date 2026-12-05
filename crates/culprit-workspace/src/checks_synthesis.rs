@@ -22,7 +22,7 @@ pub struct ChecksSynthesizer {
 
 impl ChecksSynthesizer {
     pub fn new_in(
-        pipeline: Arc<culprit_checks::Pipeline>,
+        pipeline: Arc<culprit_core::analysis::Pipeline>,
         rules_version: impl Into<String>,
         roster: Arc<Roster>,
     ) -> Result<Self> {
@@ -83,7 +83,7 @@ impl ChecksSynthesizer {
     }
 
     #[cfg(test)]
-    pub(super) fn pipeline(&self) -> &Arc<culprit_checks::Pipeline> {
+    pub(super) fn pipeline(&self) -> &Arc<culprit_core::analysis::Pipeline> {
         self.inner.pipeline()
     }
 }

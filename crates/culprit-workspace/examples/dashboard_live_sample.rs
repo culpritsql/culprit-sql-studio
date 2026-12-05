@@ -61,16 +61,17 @@ fn main() {
             let mut remaining: Vec<_> = live.sessions.iter().map(|s| &s.id).collect();
             remaining.sort();
             let key = serde_json::to_string(&remaining).unwrap();
-            cases.insert(key, culprit_checks::dashboard::refresh(dashboard.clone(), Ok(live)));
+            cases.insert(key, culprit_core::analysis::dashboard::refresh(dashboard.clone(), Ok(live)));
         }
         let mut incomplete = captured.clone();
         incomplete.sessions.clear();
         incomplete.blocking = None;
         incomplete.notes = vec!["Lock instrumentation unavailable".into()];
-        cases.insert("incomplete".into(), culprit_checks::dashboard::refresh(dashboard.clone(), Ok(incomplete)));
+        cases
+            .insert("incomplete".into(), culprit_core::analysis::dashboard::refresh(dashboard.clone(), Ok(incomplete)));
         cases.insert(
             "unavailable".into(),
-            culprit_checks::dashboard::refresh(
+            culprit_core::analysis::dashboard::refresh(
                 dashboard.clone(),
                 Err(culprit_core::Error::new(
                     culprit_core::ErrorCode::PermissionDenied,

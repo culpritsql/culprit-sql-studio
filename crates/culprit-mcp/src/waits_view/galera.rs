@@ -40,7 +40,7 @@ mod tests {
                 row
             })
             .collect::<Vec<_>>();
-        culprit_checks::galera::explain(culprit_checks::galera::GaleraEvidence {
+        culprit_core::analysis::galera::explain(culprit_core::analysis::galera::GaleraEvidence {
             source: &source,
             observations: &rows,
             read_complete: true,
@@ -79,7 +79,8 @@ mod tests {
     }
     #[test]
     fn unavailable_original_does_not_regain_clock_identity_or_zero_count_in_compact_output() {
-        let report = culprit_checks::galera::unavailable(&culprit_core::message!("view.galera.sharing_withheld"));
+        let report =
+            culprit_core::analysis::galera::unavailable(&culprit_core::message!("view.galera.sharing_withheld"));
         let value = value(&report);
         assert!(value["original_read_bounds"].is_null());
         assert!(value["native_rows"].is_null());

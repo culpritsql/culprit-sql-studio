@@ -1,5 +1,7 @@
 use super::*;
-use culprit_checks::compilation::{CompilationEvidence, QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord};
+use culprit_core::analysis::compilation::{
+    CompilationEvidence, QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord,
+};
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::Recovery;
 use culprit_evidence::analytical::test_support::compilation_definition_evidence_cases;
@@ -55,7 +57,7 @@ fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
         vec![CapturedStreamRows { stream: TelemetryStream::QueryDefinitions, rows: records.len() as u32 }],
     )
     .unwrap();
-    culprit_checks::compilation::explain(CompilationEvidence {
+    culprit_core::analysis::compilation::explain(CompilationEvidence {
         engine: culprit_core::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
         ),

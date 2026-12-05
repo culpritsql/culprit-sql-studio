@@ -1,0 +1,12 @@
+use super::*;
+pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::TableTemporalReport>> {
+    match crate::analysis::table_temporal::explain_snapshot(snapshot) {
+        Ok(report) => report.map(Box::new),
+        Err(error) => admit_explanation(
+            snapshot,
+            crate::source_id::TABLES.into(),
+            crate::message!("view.table_temporal.invalid"),
+            Err(error),
+        ),
+    }
+}

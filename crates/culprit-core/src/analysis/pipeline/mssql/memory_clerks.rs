@@ -1,0 +1,13 @@
+use super::*;
+
+pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::MemoryClerkReport>> {
+    match crate::analysis::memory_clerks::explain_snapshot(snapshot) {
+        Ok(report) => report.map(Box::new),
+        Err(error) => admit_explanation(
+            snapshot,
+            crate::source_id::MEMORY_CLERKS.into(),
+            crate::message!("collected.memory_clerks.invalid"),
+            Err(error),
+        ),
+    }
+}

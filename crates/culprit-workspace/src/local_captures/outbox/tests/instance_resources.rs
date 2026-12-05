@@ -45,7 +45,7 @@ async fn local_shared_instance_points_keep_the_same_original_owner_all_rows_and_
         };
         assert_eq!(
             report,
-            &Box::new(culprit_checks::instance_resources::explain_captured(value.original().read()).unwrap())
+            &Box::new(culprit_core::analysis::instance_resources::explain_captured(value.original().read()).unwrap())
         );
         assert_eq!(report.read_complete, Some(true));
         assert!(report.context.as_ref().unwrap().native().unwrap().target.database().is_none());
@@ -168,7 +168,9 @@ async fn cold_scheduler_originals_keep_the_native_row_counts_and_typed_detail_on
         };
         assert_eq!(
             report,
-            &Box::new(culprit_checks::instance_resources::explain_captured(analysis.original().read()).unwrap())
+            &Box::new(
+                culprit_core::analysis::instance_resources::explain_captured(analysis.original().read()).unwrap()
+            )
         );
         let schedulers = report.schedulers.as_deref().unwrap();
         assert_eq!(schedulers.read_complete, Some(true));

@@ -32,7 +32,8 @@ async fn authenticated_cache_objects_reuse_the_pure_view_and_preserve_exact_focu
         };
         let context = NativeReadContext::from_snapshot(&source).unwrap();
         let expected =
-            culprit_checks::cache_entry_memory::explain(&context, &observations(&records), Some(&outcome)).unwrap();
+            culprit_core::analysis::cache_entry_memory::explain(&context, &observations(&records), Some(&outcome))
+                .unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;

@@ -153,7 +153,7 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
         }
         assert!(source.io.calls.iter().all(|call| !call.sql.contains("sys.dm_io_virtual_file_stats(NULL")));
         let storage = StorageRead::from_source(&description, operational(&rows), true).unwrap();
-        let report = culprit_checks::storage::explain(&storage).unwrap();
+        let report = culprit_core::analysis::storage::explain(&storage).unwrap();
         assert_eq!(report.source_state, SourceState::Collected);
         let versions =
             operational(&rows).into_iter().find(|row| row.source == culprit_core::source_id::VERSION_STORE).unwrap();

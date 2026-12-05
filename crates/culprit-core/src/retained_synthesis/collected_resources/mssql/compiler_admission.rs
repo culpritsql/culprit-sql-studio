@@ -40,7 +40,7 @@ pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompiler
     {
         return Err(locate_error!(invalid()));
     }
-    let report = culprit_checks::compiler_admission::explain(&snapshot, Some(&source))
+    let report = culprit_core::analysis::compiler_admission::explain(&snapshot, Some(&source))
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedCompilerAdmissionAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),

@@ -1,6 +1,6 @@
 //! Native stage words and selected producer candidates reuse the one pure view; no source acquisition/detector.
 use super::*;
-use culprit_checks::commit_pipeline::{Original, OriginalRow};
+use culprit_core::analysis::commit_pipeline::{Original, OriginalRow};
 use culprit_model::locate_error;
 
 pub fn append_in(
@@ -34,7 +34,7 @@ fn append_impl(
         return Ok(());
     };
     let inputs = inputs(originals, basis.original())?;
-    let report = culprit_checks::commit_pipeline::explain_in(&inputs, &episode.first, access)?;
+    let report = culprit_core::analysis::commit_pipeline::explain_in(&inputs, &episode.first, access)?;
     let Some(mechanism) = &report.mechanism else {
         explanation.limitations.push(report.summary);
         explanation.limitations.extend(report.limitations);

@@ -115,6 +115,7 @@ pub use wait_resources::{ObservedWaitResource, WaitResourceKind};
 pub use window::{MAX_WINDOW_MINUTES, MINUTES_PER_DAY, parse_window, window_label};
 
 pub mod advice;
+pub mod analysis;
 pub mod blocking;
 pub mod catalog_projection;
 pub mod check;
@@ -292,7 +293,6 @@ mod telemetry_reexports {
     };
     pub use crate::reports::statement_work_report::{StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport};
     pub use crate::reports::storage_report::{StorageEntry, StorageField, StorageFileSummary, StorageReport};
-    pub use crate::reports::suspect_page_history_report::SuspectPageHistoryReport;
     pub use crate::reports::table_full_text_report::{TableFullTextEntry, TableFullTextReport};
     pub use crate::reports::table_memory_report::{TableMemoryOrigin, TableMemoryReport};
     pub use crate::reports::table_temporal_report::{TableTemporalEntry, TableTemporalField, TableTemporalReport};
@@ -322,6 +322,7 @@ mod telemetry_reexports {
     pub use crate::warehouse_connection::*;
     pub use crate::warehouse_fleet::*;
     pub use crate::warehouse_window::*;
+    pub use culprit_model::{GenericSection, JobEntryRow, JobsSection, SectionCell, SectionStatus};
 }
 pub use telemetry_reexports::*;
 

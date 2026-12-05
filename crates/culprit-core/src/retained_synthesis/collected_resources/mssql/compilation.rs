@@ -4,7 +4,7 @@ use crate::retained_synthesis::collected_resources::query_store_definitions::Que
 use crate::retained_synthesis::collected_resources::*;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::MssqlDataset;
-use culprit_checks::compilation::{CompilationEvidence, check_definition_binding};
+use culprit_core::analysis::compilation::{CompilationEvidence, check_definition_binding};
 use culprit_model::locate_error;
 
 pub fn compilation_in(
@@ -60,7 +60,7 @@ fn compilation_impl(
     let mut report = qualified.explain();
     if let Some(previous) = selected_baseline {
         report.comparison = Some(
-            culprit_checks::compilation::compare(evidence, &previous)
+            culprit_core::analysis::compilation::compare(evidence, &previous)
                 .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
         );
     }

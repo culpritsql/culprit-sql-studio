@@ -11,7 +11,7 @@ fn report(case: ChangeFeedCase) -> ChangeFeedReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_checks::change_feed::explain(culprit_checks::change_feed::ChangeFeedEvidence {
+    culprit_core::analysis::change_feed::explain(culprit_core::analysis::change_feed::ChangeFeedEvidence {
         source: &source,
         observations: &rows,
         read_complete: true,
@@ -53,7 +53,7 @@ fn change_feed_native_fields_are_escaped_and_fixed_entry_field_and_text_budgets_
 
 #[test]
 fn withdrawn_change_feed_has_no_fabricated_read_window_or_healthy_empty() {
-    let r = culprit_checks::change_feed::unavailable(&culprit_core::message!(
+    let r = culprit_core::analysis::change_feed::unavailable(&culprit_core::message!(
         "view.change_capture.history.sharing_withheld"
     ));
     assert!(r.context.is_none());

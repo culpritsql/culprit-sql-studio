@@ -74,7 +74,7 @@ async fn instance_points_replay_exact_original_scope_populations_flags_and_pure_
             })
             .collect::<Vec<_>>();
         let read = InstanceResourceRead::from_source(&source, &original, true).unwrap();
-        let expected = culprit_checks::instance_resources::explain(&read).unwrap();
+        let expected = culprit_core::analysis::instance_resources::explain(&read).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(*analysis.report, expected);
         let context = analysis.report.context.as_ref().unwrap().native().unwrap();
@@ -479,7 +479,7 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
             .iter()
             .all(|original| matches!(original, RecordedOperationalRead::Unavailable { .. }))
     );
-    let shared = culprit_checks::analyze_admitted(shared, &[], &roster, owner).unwrap();
+    let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
     let text = serde_json::to_string(&shared.instance_resources).unwrap();
     assert!(!text.contains("controlled-cpu") && !text.contains("total_cpu_usage_ms"));
 }
@@ -532,7 +532,7 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
     let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body else { panic!() };
     sample.counters[0].value = MeasurementValue::Integer("2001".into());
     assert!(!changed.is_valid());
-    assert!(culprit_checks::instance_resources::compare_cpu_originals(&first, &changed).is_err());
+    assert!(culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &changed).is_err());
     for input in ["process_utilization", "system_idle"] {
         let mut altered = first.clone();
         let row = altered.observations.iter_mut().find(|row| row.source == MSSQL_CPU_HISTORY_SOURCE).unwrap();
@@ -543,13 +543,13 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
             "the altered native-shaped row is structurally valid"
         );
         assert!(!altered.is_valid(), "changed same-record inputs cannot borrow the original receipt");
-        assert!(culprit_checks::instance_resources::explain_captured(&altered).is_err());
+        assert!(culprit_core::analysis::instance_resources::explain_captured(&altered).is_err());
     }
     let mut foreign = second;
     let SourcePartition::InstanceLocal { epoch, .. } = &mut foreign.description.partition else { panic!() };
     *epoch = Some(digest(b"foreign-process"));
     assert!(!foreign.is_valid());
-    assert!(culprit_checks::instance_resources::compare_cpu_originals(&first, &foreign).is_err());
+    assert!(culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &foreign).is_err());
 }
 
 fn replay_cpu_originals(
@@ -557,7 +557,7 @@ fn replay_cpu_originals(
     roster: &culprit_core::Roster,
     owner: culprit_core::ResolvedEngine,
 ) -> Box<culprit_core::InstanceResourceReport> {
-    let mut report = culprit_checks::analyze_admitted(snapshot.clone(), &[], roster, owner).unwrap();
+    let mut report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], roster, owner).unwrap();
     report.instance_resources.take().unwrap()
 }
 

@@ -23,7 +23,9 @@ culprit-plans.workspace = true
 culprit-check-kit.workspace = true
 culprit-checks.workspace = true
 culprit-evidence.workspace = true
+culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
 culprit-sqlite-knowledge.workspace = true
+culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-read.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }

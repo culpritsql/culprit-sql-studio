@@ -60,7 +60,7 @@ fn base(engine: EngineId, coverage: Coverage) -> SnapshotBase {
             waits: Vec::new(),
             resources: Vec::new(),
             pressure: None,
-            deadlocks: Vec::new(),
+            deadlocks: None,
             evictions_before: None,
             sizes_before: None,
             scan_request: None,
@@ -75,7 +75,7 @@ fn base(engine: EngineId, coverage: Coverage) -> SnapshotBase {
 fn provenance() -> SectionProvenance {
     SectionProvenance {
         engine: profile::ID,
-        scan_id: SCAN_ID.into(),
+        scan_id: Some(SCAN_ID.into()),
         database: None,
         taken_at: UtcInstant::parse(TIME).unwrap(),
     }
@@ -117,7 +117,7 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
     assert!(Scan::open(&base, engine, &malformed).is_err());
 
     for wrong in [
-        SectionProvenance { scan_id: "another".into(), ..origin.clone() },
+        SectionProvenance { scan_id: Some("another".into()), ..origin.clone() },
         SectionProvenance {
             database: Some(DatabaseIdentity::server(profile::ID, "another", "fixture.invalid", 1000, None)),
             ..origin.clone()
@@ -128,6 +128,30 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
         let slots = Contributions { config_cases: Some(Contributed::new(wrong, Vec::new())), ..Default::default() };
         assert!(Scan::open(&base, engine, &slots).is_err());
     }
+}
+
+#[test]
+fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from_unknown() {
+    let base = base(profile::ID, Coverage::default());
+    let owner = profile::engine();
+    let empty = Contributions::default();
+    let scan = Scan::open(&base, owner, &empty).unwrap();
+    assert_eq!(scan.automatic_plan_correction(), None);
+    assert!(!*scan.contribution(&Contributed::new(provenance(), false)).unwrap());
+    let stale = SectionProvenance { scan_id: Some("previous".into()), ..provenance() };
+    assert!(scan.contribution(&Contributed::new(stale.clone(), false)).is_err());
+
+    for enabled in [false, true] {
+        let contributions = Contributions {
+            automatic_plan_correction: Some(Contributed::new(provenance(), enabled)),
+            ..Default::default()
+        };
+        assert_eq!(Scan::open(&base, owner, &contributions).unwrap().automatic_plan_correction(), Some(enabled));
+    }
+    let contributions =
+        Contributions { automatic_plan_correction: Some(Contributed::new(stale, false)), ..Default::default() };
+    assert!(Scan::check_origins(&base, &contributions).is_err());
+    assert!(Scan::open(&base, owner, &contributions).is_err());
 }
 
 #[test]
@@ -157,8 +181,8 @@ mod external_consumer {
         Verdict, Wording, Words, check, evidence::RateBasis,
     };
     use culprit_model::{
-        MetricKey, Result, Severity, Unit,
-        finding::{Actionability, Category, Confidence, FindingFacts, Subject, SubjectKind},
+        CheckId, MetricKey, Result, Severity, Unit,
+        finding::{Actionability, Category, Confidence, FindingFacts, QueryRef, Subject, SubjectKind},
     };
     use std::sync::Mutex;
 
@@ -174,6 +198,12 @@ mod external_consumer {
             &self.declaration
         }
 
+        fn finding_family<'a>(&'a self, _: &&str) -> &'a CheckId {
+            static ALTERNATE_FAMILY: std::sync::LazyLock<CheckId> =
+                std::sync::LazyLock::new(|| CheckId::parse("alternate-example").unwrap());
+            &ALTERNATE_FAMILY
+        }
+
         fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<&'s str>>> {
             self.visits.lock().unwrap().push("decide");
             let database = &scan.server().database;
@@ -183,10 +213,14 @@ mod external_consumer {
                 subject: Subject { kind: SubjectKind::Database, name: database.clone() },
                 evidence: Evidence {
                     impact: ImpactEvidence { score: ScoreBasis::DatabaseTimeShare(0.04), ..Default::default() },
-                    metrics: vec![MetricEvidence {
-                        key: Some(MetricKey::parse("common.metric.runs")?),
-                        value: MetricValue::Number { value: 0.0, unit: Unit::Count },
-                    }],
+                    metrics: vec![
+                        MetricEvidence {
+                            key: Some(MetricKey::parse("common.metric.runs")?),
+                            value: MetricValue::Number { value: 0.0, unit: Unit::Count },
+                        },
+                        MetricEvidence { key: None, value: MetricValue::Number { value: 1.0, unit: Unit::Count } },
+                    ],
+                    queries: vec![QueryRef { id: "statement".into(), plan_node: None, note: None }],
                     ..Default::default()
                 },
                 facts: FindingFacts::default(),
@@ -212,11 +246,14 @@ mod external_consumer {
             assert_eq!(wording.tense(), Tense::Historical);
             assert_eq!(wording.first_statement_word(" /* trivia */ SELECT x"), Some("SELECT"));
             assert_eq!(wording.first_statement_word(" /* unterminated SELECT"), None);
-            assert_eq!(wording.first_statement_word(""quoted" SELECT"), None);
+            assert_eq!(wording.first_statement_word(r#""quoted" SELECT"#), None);
             Words {
+                subject_name: Some(wording.quote_identifier(case)),
                 title: wording.quote_identifier(case),
                 summary: culprit_model::t!("core.finding.actionability.history"),
-                metric_labels: vec![culprit_model::t!("common.metric.runs")],
+                metric_labels: vec![culprit_model::t!("common.metric.runs"); 2],
+                metric_texts: vec![None, Some("recorded".into())],
+                query_notes: vec![Some("one observed statement".into())],
                 ..Default::default()
             }
         }
@@ -242,11 +279,16 @@ fn external_check_preserves_decision_verdict_and_wording_order() {
     assert_eq!(*detector.visits.lock().unwrap(), ["decide", "verdict", "word"]);
     assert_eq!(findings.len(), 1);
     let finding = &findings[0];
-    assert_eq!(finding.id.as_str(), "external-example:orders");
-    assert_eq!(finding.title, ""orders"");
+    assert_eq!(finding.id.as_str(), "alternate-example:orders");
+    assert_eq!(finding.check.as_str(), "external-example");
+    assert_eq!(finding.subject.name, r#""orders""#);
+    assert_eq!(finding.title, r#""orders""#);
     assert_eq!(finding.impact.score, 20.0);
     assert_eq!(finding.actionability, Actionability::History);
     assert_eq!(finding.metrics[0].value, 0.0);
+    assert_eq!(finding.metrics[0].text, None);
+    assert_eq!(finding.metrics[1].text.as_deref(), Some("recorded"));
+    assert_eq!(finding.queries[0].note.as_deref(), Some("one observed statement"));
     assert_eq!(finding.facts.refine_role, Some(FindingRole::HeavyQuery));
     assert_eq!(finding.facts.signal_slot, Some(DashboardSignalSlot::OperationalHealth));
     assert_eq!(finding.facts.explains_elapsed_time, Some(ElapsedTimeExplanation::Direct));

@@ -55,7 +55,7 @@ pub(crate) fn set_names(root: &mut culprit_core::PlanNode) {
 
 /// Set the requested values on a real admitted snapshot before projecting its catalog onto the plan.
 pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_core::EngineId, settings: &[(&str, String)]) {
-    use culprit_checks::plan_catalog::{COST_THRESHOLD, DATABASE_MAXDOP, SERVER_MAXDOP};
+    use culprit_core::analysis::plan_catalog::{COST_THRESHOLD, DATABASE_MAXDOP, SERVER_MAXDOP};
     use culprit_core::{SnapshotDraft, engine_ids};
     let json = if owner == &engine_ids::MSSQL {
         include_str!("../../../../fixtures/mssql-demo.json")
@@ -91,7 +91,7 @@ pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_core::Engi
     rows[0].plan = Some(plan.clone());
     rows[0].text = plan.statement.clone().unwrap_or_default();
     let checked = crate::fixture_admission::admit_snapshot(&snapshot);
-    let mut projection = culprit_checks::plan_catalog::mark_snapshot_in(checked).unwrap();
+    let mut projection = culprit_core::analysis::plan_catalog::mark_snapshot_in(checked).unwrap();
     if plan.engine_id() == owner {
         *plan = projection.remove(0).expect("fixture carries a plan");
     } else {

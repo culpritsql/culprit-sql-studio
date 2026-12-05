@@ -126,9 +126,11 @@ fn assert_native_parameter_comparison(plan: &Plan) {
 fn assert_no_causal_upgrade(plan: &Plan) {
     let roster = culprit_portable_roster::builtin_roster();
     assert!(
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(plan, &roster).unwrap()
-        ))
+        culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                culprit_core::engines::PlanView::resolve(plan, &roster).unwrap()
+            )
+        )
         .unwrap()
         .items
         .iter()

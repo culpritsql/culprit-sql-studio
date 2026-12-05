@@ -5,8 +5,8 @@ use super::*;
 
 fn owner_insights(plan: &Plan) -> Vec<culprit_core::PlanInsight> {
     let view = crate::fixture_admission::admit_plan(plan);
-    let input = culprit_checks::plan_presentation::PlanInput::from_view(view);
-    culprit_checks::plan_presentation::insights_in(input).unwrap().items
+    let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(view);
+    culprit_core::analysis::plan_presentation::insights_in(input).unwrap().items
 }
 
 fn edit(plan: &mut Plan, update: impl FnOnce(&mut PortablePlan)) {

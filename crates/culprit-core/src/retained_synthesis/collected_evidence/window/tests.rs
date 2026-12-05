@@ -34,7 +34,7 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
     let error = analyze_originals(
         &originals,
         &window(6, 7),
-        &culprit_checks::Pipeline::builtin(),
+        &culprit_core::analysis::Pipeline::builtin(),
         &culprit_portable_roster::builtin_roster(),
         &|| {
             calls.set(calls.get() + 1);

@@ -6,11 +6,13 @@ use crate::telemetry::MssqlDataset;
 pub fn backup_history(capture: &EvidenceCapture) -> Result<CollectedBackupHistoryAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::BackupHistory))?;
     let rows = input.rows()?;
-    let report = culprit_checks::backup_history::explain(culprit_checks::backup_history::BackupHistoryEvidence {
-        source: capture.source(),
-        observations: &rows,
-        read_complete: capture.is_read_complete(),
-    })?;
+    let report = culprit_core::analysis::backup_history::explain(
+        culprit_core::analysis::backup_history::BackupHistoryEvidence {
+            source: capture.source(),
+            observations: &rows,
+            read_complete: capture.is_read_complete(),
+        },
+    )?;
     Ok(CollectedBackupHistoryAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
         report: Box::new(report),

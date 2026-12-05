@@ -28,8 +28,9 @@ pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementG
         description: capture.source().clone(),
         observations,
     };
-    let report = culprit_checks::statement_grants::explain_read(&[snapshot], &[source], capture.is_read_complete())
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let report =
+        culprit_core::analysis::statement_grants::explain_read(&[snapshot], &[source], capture.is_read_complete())
+            .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedStatementGrantAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
         report,

@@ -90,7 +90,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     // 1. Verify OutputGrantRetention positive, ended, and resolved Gold.
     let grant_answer = build_grant_answer(r_basis, r_grant, &output_focus, &output_id)?;
     let grant_read = culprit_core::retained_synthesis::operational_read_from_original(&r_grant.verified_original()?)?;
-    let grant_report = culprit_checks::output_grant_retention::explain(
+    let grant_report = culprit_core::analysis::output_grant_retention::explain(
         &grant_answer,
         &grant_read,
         None,
@@ -103,7 +103,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     let grant_ended_answer = build_grant_answer(r_basis, r_grant_ended, &output_focus, &output_id)?;
     let grant_ended_read =
         culprit_core::retained_synthesis::operational_read_from_original(&r_grant_ended.verified_original()?)?;
-    let grant_ended_report = culprit_checks::output_grant_retention::explain(
+    let grant_ended_report = culprit_core::analysis::output_grant_retention::explain(
         &grant_ended_answer,
         &grant_ended_read,
         None,
@@ -147,7 +147,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
             ActivityFrameRow { observation: obs, reference: Some(r) }
         })
         .collect::<Vec<_>>();
-    let block_report = culprit_checks::focused_blocking::explain_in_roster(
+    let block_report = culprit_core::analysis::focused_blocking::explain_in_roster(
         block_orig.source(),
         &block_frame_rows,
         true,
@@ -236,7 +236,7 @@ fn synthesize(
     originals.extend(hist_origs.iter().map(|o| o as &dyn OriginalProjection));
     originals.extend(cap_origs.iter().map(|o| o as &dyn OriginalProjection));
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "native-mssql-output-retention-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )?

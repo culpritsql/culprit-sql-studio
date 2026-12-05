@@ -15,7 +15,7 @@ fn main() {
         for value in queries.as_object_mut().unwrap().values_mut() {
             let plan: culprit_core::Plan = serde_json::from_value(value.clone()).unwrap();
             value["view"] = serde_json::to_value(
-                culprit_checks::plan_presentation::plan_view_resolved(
+                culprit_core::analysis::plan_presentation::plan_view_resolved(
                     culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
                 )
                 .unwrap(),

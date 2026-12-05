@@ -206,8 +206,8 @@ pub(super) async fn capture(
         reason: None,
     };
     let rows = observations.iter().collect::<Vec<_>>();
-    let report = culprit_checks::request_memory::explain_in(
-        culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &rows },
+    let report = culprit_core::analysis::request_memory::explain_in(
+        culprit_core::analysis::request_memory::RequestMemoryEvidence { context: &context, observations: &rows },
         Some(&outcome),
         culprit_core::EngineAccess::admitted(crate::native_owner()),
     )?;

@@ -35,6 +35,6 @@ async fn local_runtime_and_wait_views_select_the_same_original_history_without_l
     );
     assert_eq!(
         serde_json::to_value(value.report()).unwrap(),
-        serde_json::to_value(culprit_checks::query_runtime_fragments::explain(value.read()).unwrap()).unwrap()
+        serde_json::to_value(culprit_core::analysis::query_runtime_fragments::explain(value.read()).unwrap()).unwrap()
     );
 }

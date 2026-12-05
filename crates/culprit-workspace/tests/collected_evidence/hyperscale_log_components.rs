@@ -21,7 +21,7 @@ async fn all_native_component_cases_use_the_same_view_and_preserve_exact_origina
             })
             .collect();
         let read = HyperscaleLogComponentRead::from_source(&source, observations, true).unwrap();
-        let expected = culprit_checks::hyperscale_log_components::explain(&read).unwrap();
+        let expected = culprit_core::analysis::hyperscale_log_components::explain(&read).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
         assert_eq!(fixture.recovery_object_reads(), opened);

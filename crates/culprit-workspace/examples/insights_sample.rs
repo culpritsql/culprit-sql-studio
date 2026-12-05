@@ -22,10 +22,10 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(plan) = &query.plan {
                 let view =
                     culprit_core::engines::PlanView::resolve(plan, &roster).map_err(culprit_core::Error::from)?;
-                let set = culprit_checks::query_plan_insights_in(
+                let set = culprit_core::analysis::query_plan_insights_in(
                     &report.snapshot,
                     query,
-                    culprit_checks::plan_presentation::PlanInput::from_view(view),
+                    culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
                     Some(culprit_core::EngineAccess::admitted(report_owner)),
                 );
                 queries.insert(query.id.clone(), serde_json::to_value(set)?);

@@ -78,6 +78,7 @@ pub use engine_facts::EngineFacts;
 pub use engine_owners::{EngineOwners, OwnerVisitor, OwnerWalkError, OwnerWalkResult};
 pub use error::{Error, ErrorCode, ErrorDetail, Result};
 pub use file_kind::FileKind;
+pub use finding::FindingFacts;
 pub use fix::Fix;
 pub use format::span_when;
 pub use i18n::LocalizedText;

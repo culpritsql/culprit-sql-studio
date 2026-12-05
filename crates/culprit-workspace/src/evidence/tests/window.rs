@@ -288,7 +288,7 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
         .await
         .unwrap();
     let synthesizer = crate::ChecksSynthesizer::new_in(
-        std::sync::Arc::new(culprit_checks::Pipeline::builtin()),
+        std::sync::Arc::new(culprit_core::analysis::Pipeline::builtin()),
         crate::checks_synthesis::BUILTIN_RULES_VERSION,
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )

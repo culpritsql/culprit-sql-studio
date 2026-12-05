@@ -21,13 +21,17 @@ fn words(dir: &str) -> String {
         let plan = parse_plan(&text).unwrap_or_else(|e| panic!("{name}: {}", e.message));
         let _ = writeln!(out, "== {dir}/{name}");
         if let Some(note) = culprit_plans::insights::coverage_note_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&plan))
-                .portable(),
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                &plan,
+            ))
+            .portable(),
         ) {
             let _ = writeln!(out, "note: {note}");
         }
-        for i in culprit_checks::plan_presentation::insights_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&plan)),
+        for i in culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                &plan,
+            )),
         )
         .unwrap()
         .items

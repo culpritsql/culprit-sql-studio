@@ -68,7 +68,7 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
     save_observation("focused", &current)?;
     let report = current.with_activity_frame(|frame| {
         let rows = frame.rows().collect::<Vec<_>>();
-        culprit_checks::focused_blocking::explain_in_roster(
+        culprit_core::analysis::focused_blocking::explain_in_roster(
             current.source()?,
             &rows,
             true,

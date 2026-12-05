@@ -109,14 +109,6 @@ pub use triggers::*;
 pub use tuning::*;
 pub use worker_starvation::*;
 
-pub(in crate::telemetry) fn settings_acquisition_uses_execution_partition(engine: crate::EngineId) -> bool {
-    engine == crate::engine_ids::MSSQL
-}
-
-pub(in crate::telemetry) fn supports_database_local_catalog_owner(engine: crate::EngineId) -> bool {
-    engine == crate::engine_ids::MSSQL
-}
-
 pub(in crate::telemetry) fn supports_process_cpu_subject(subject: &CollectionSubject) -> bool {
     matches!(
         subject,

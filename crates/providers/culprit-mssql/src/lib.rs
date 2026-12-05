@@ -61,7 +61,7 @@ mod page_waits;
 mod partitions;
 mod performance;
 mod periods;
-use culprit_checks::mssql_plan_capture as mssql;
+use culprit_core::analysis::mssql_plan_capture as mssql;
 use culprit_core::engine_ids;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub mod native_test_support;

@@ -141,9 +141,13 @@ fn changed_columns_keep_schema_and_target_type_and_can_be_withdrawn() {
         }],
         ..Default::default()
     };
-    let column =
-        |schema, ty| culprit_checks::plan_catalog::CatalogColumn { schema, table: "jobs", name: "name", data_type: ty };
-    culprit_checks::plan_catalog::apply_changed_columns(
+    let column = |schema, ty| culprit_core::analysis::plan_catalog::CatalogColumn {
+        schema,
+        table: "jobs",
+        name: "name",
+        data_type: ty,
+    };
+    culprit_core::analysis::plan_catalog::apply_changed_columns(
         &mut p,
         &[column("current", "nvarchar(64)"), column("archive", "varchar(64)")],
     );
@@ -151,7 +155,7 @@ fn changed_columns_keep_schema_and_target_type_and_can_be_withdrawn() {
     assert_eq!(culprit_plans::insights::current_conversions(&p, &b).len(), 1);
     let another_target = "CONVERT_IMPLICIT(varbinary(64),[db].[current].[jobs].[name],0)=[@p1]";
     assert_eq!(culprit_plans::insights::current_conversions(&p, another_target).len(), 1);
-    culprit_checks::plan_catalog::apply_changed_columns(&mut p, &[]);
+    culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, &[]);
     assert_eq!(culprit_plans::insights::current_conversions(&p, &a).len(), 1);
     assert!(!p.props.contains_key(culprit_plans::insights::CHANGED_SINCE_CAPTURE));
 }
@@ -175,34 +179,34 @@ fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_diff
         }],
         ..Default::default()
     };
-    let column = culprit_checks::plan_catalog::CatalogColumn {
+    let column = culprit_core::analysis::plan_catalog::CatalogColumn {
         schema: "current",
         table: "jobs",
         name: "name",
         data_type: "nvarchar(64)",
     };
-    culprit_checks::plan_catalog::apply_changed_columns(&mut p, std::slice::from_ref(&column));
+    culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, std::slice::from_ref(&column));
     assert!(culprit_plans::insights::current_conversions(&p, aliased).is_empty());
     assert!(culprit_plans::insights::current_conversions(&p, physical).is_empty());
     let mut other = p.root.clone();
     other.object = Some("archive.jobs".into());
     other.children.clear();
     super::edit(&mut p, |p| p.root.children = vec![other]);
-    culprit_checks::plan_catalog::apply_changed_columns(&mut p, &[column]);
+    culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, &[column]);
     assert_eq!(culprit_plans::insights::current_conversions(&p, aliased).len(), 1);
     assert!(culprit_plans::insights::current_conversions(&p, physical).is_empty());
     super::edit(&mut p, |p| p.root.children[0].object = None);
-    culprit_checks::plan_catalog::apply_changed_columns(&mut p, &[]);
+    culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, &[]);
     assert_eq!(culprit_plans::insights::current_conversions(&p, physical)[0].0, "jobs.name");
     let quoted_as = "CONVERT_IMPLICIT(nvarchar(64),[db].[current].[jobs as old].[name],0)=[@p1]";
     assert_eq!(culprit_plans::insights::current_conversions(&p, quoted_as)[0].0, "jobs as old.name");
-    let column = culprit_checks::plan_catalog::CatalogColumn {
+    let column = culprit_core::analysis::plan_catalog::CatalogColumn {
         schema: "current",
         table: "jobs",
         name: "name",
         data_type: "nvarchar(64)",
     };
-    culprit_checks::plan_catalog::apply_changed_columns(&mut p, &[column]);
+    culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, &[column]);
     assert_eq!(culprit_plans::insights::current_conversions(&p, aliased).len(), 1);
 }
 

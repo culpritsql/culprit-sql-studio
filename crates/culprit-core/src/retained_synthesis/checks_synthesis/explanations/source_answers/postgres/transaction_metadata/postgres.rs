@@ -4,7 +4,7 @@ use culprit_model::locate_error;
 
 pub(super) fn slru_inputs<'a>(
     originals: &[&'a dyn OriginalProjection],
-) -> Result<Vec<culprit_checks::transaction_metadata::SlruOriginal<'a>>> {
+) -> Result<Vec<culprit_core::analysis::transaction_metadata::SlruOriginal<'a>>> {
     let mut inputs = Vec::new();
     for original in originals.iter().copied().filter(|original| {
         matches!(
@@ -28,7 +28,7 @@ pub(super) fn slru_inputs<'a>(
             ) {
                 return Err(locate_error!(invalid()));
             }
-            inputs.push(culprit_checks::transaction_metadata::SlruOriginal {
+            inputs.push(culprit_core::analysis::transaction_metadata::SlruOriginal {
                 source: original.source(),
                 reference: original.reference(position)?,
                 record: &row.row().record,

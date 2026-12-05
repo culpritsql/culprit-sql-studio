@@ -34,10 +34,10 @@ mod availability;
 
 fn insight_items(plan: &Plan) -> Vec<culprit_core::PlanInsight> {
     let checked = crate::fixture_admission::admit_plan(plan);
-    let input = culprit_checks::plan_presentation::PlanInput::from_view(checked);
-    culprit_checks::plan_presentation::insights_in(input).unwrap().items
+    let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(checked);
+    culprit_core::analysis::plan_presentation::insights_in(input).unwrap().items
 }
 
 fn redact_fixture(view: culprit_core::engines::PlanView<'_>) -> Plan {
-    culprit_checks::plan_presentation::redact_plan_in(view).unwrap()
+    culprit_core::analysis::plan_presentation::redact_plan_in(view).unwrap()
 }

@@ -38,9 +38,9 @@ fn with_table_size(mut plan: culprit_core::Plan, table: &str, rows: f64) -> culp
 }
 
 fn rules_of(plan: &culprit_core::Plan) -> Vec<String> {
-    culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-        crate::fixture_admission::admit_plan(plan),
-    ))
+    culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan)),
+    )
     .unwrap()
     .items
     .into_iter()
@@ -50,9 +50,9 @@ fn rules_of(plan: &culprit_core::Plan) -> Vec<String> {
 
 fn find(name: &str, rule: &str) -> PlanInsight {
     let plan = load(name);
-    let all = culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-        crate::fixture_admission::admit_plan(&plan),
-    ))
+    let all = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&plan)),
+    )
     .unwrap()
     .items;
     let found = all.iter().find(|i| i.rule.as_str() == rule).cloned();
@@ -62,9 +62,11 @@ fn find(name: &str, rule: &str) -> PlanInsight {
 }
 
 fn rules(name: &str) -> Vec<String> {
-    culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-        crate::fixture_admission::admit_plan(&load(name)),
-    ))
+    culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&load(
+            name,
+        ))),
+    )
     .unwrap()
     .items
     .into_iter()
@@ -74,9 +76,11 @@ fn rules(name: &str) -> Vec<String> {
 
 /// Every insight is complete: a sentence, a fix, a verify step and an operator to show.
 fn complete(name: &str) {
-    for i in culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-        crate::fixture_admission::admit_plan(&load(name)),
-    ))
+    for i in culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&load(
+            name,
+        ))),
+    )
     .unwrap()
     .items
     {
@@ -168,8 +172,8 @@ fn native_grant_increase_is_statement_context_without_replacing_the_spilling_ope
     assert_eq!(plan.facts().memory_requested_kb, Some(3232.0));
     assert_eq!(plan.facts().memory_granted_kb, Some(7328.0));
     assert_eq!(plan.facts().memory_grant_warning.as_deref(), Some("Grant Increase"));
-    let spill = culprit_checks::plan_presentation::insights_in(
-        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&plan)),
+    let spill = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&plan)),
     )
     .unwrap()
     .items
@@ -196,8 +200,10 @@ fn postgres_shapes() {
     let function = with_table_size(load("pg-function.json"), "public.orders", 2_000_000.0);
     let scan = &function.root.children[0];
     assert!((scan.est_rows - 4_167.0 * 2.4).abs() < 1.0, "{}", scan.est_rows);
-    let nonsargable = culprit_checks::plan_presentation::insights_in(
-        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&function)),
+    let nonsargable = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+            &function,
+        )),
     )
     .unwrap()
     .items
@@ -265,9 +271,9 @@ fn mysql_shapes() {
 fn coverage_notes_say_what_each_plan_cannot_show() {
     assert!(
         culprit_plans::insights::coverage_note_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&load(
-                "mssql-sort-spill.sqlplan"
-            )))
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                &load("mssql-sort-spill.sqlplan")
+            ))
             .portable()
         )
         .is_none(),
@@ -275,9 +281,9 @@ fn coverage_notes_say_what_each_plan_cannot_show() {
     );
     assert!(
         culprit_plans::insights::coverage_note_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&load(
-                "mssql-like.sqlplan"
-            )))
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                &load("mssql-like.sqlplan")
+            ))
             .portable()
         )
         .unwrap()
@@ -285,9 +291,9 @@ fn coverage_notes_say_what_each_plan_cannot_show() {
     );
     assert!(
         culprit_plans::insights::coverage_note_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&load(
-                "pg-like.json"
-            )))
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                &load("pg-like.json")
+            ))
             .portable()
         )
         .unwrap()
@@ -295,9 +301,9 @@ fn coverage_notes_say_what_each_plan_cannot_show() {
     );
     assert!(
         culprit_plans::insights::coverage_note_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&load(
-                "mysql-like.json"
-            )))
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                &load("mysql-like.json")
+            ))
             .portable()
         )
         .unwrap()
@@ -305,9 +311,9 @@ fn coverage_notes_say_what_each_plan_cannot_show() {
     );
     assert!(
         culprit_plans::insights::coverage_note_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&load(
-                "mysql-analyze-join.txt"
-            )))
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                &load("mysql-analyze-join.txt")
+            ))
             .portable()
         )
         .unwrap()

@@ -29,7 +29,7 @@ pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedTuningAnalysis> {
         sources.push(input.outcome(rows.len())?);
         observations.extend(rows);
     }
-    let report = culprit_checks::tuning::explain(&observations, &sources)
+    let report = culprit_core::analysis::tuning::explain(&observations, &sources)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedTuningAnalysis { context: crate::retained_synthesis::collected_context::from_capture(capture), report })
 }

@@ -38,9 +38,9 @@ fn supplied_plan(tvp_build: bool) -> Plan {
 
 fn complete_input(plan: &Plan) -> bool {
     let counts = t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
-    culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-        crate::fixture_admission::admit_plan(plan),
-    ))
+    culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan)),
+    )
     .unwrap()
     .items
     .iter()

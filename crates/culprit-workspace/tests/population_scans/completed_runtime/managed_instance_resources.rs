@@ -56,7 +56,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
             &culprit_core::ResolvedSnapshot::open(&replay.snapshot, roster, owner).unwrap(),
         )
         .unwrap();
-        let shared = culprit_checks::analyze_admitted(shared, &[], roster, owner).unwrap();
+        let shared = culprit_core::analysis::analyze_admitted(shared, &[], roster, owner).unwrap();
         let report = shared.operational.managed_instance_resources.unwrap();
         assert_eq!(report.source_state, SourceState::Unavailable);
         assert!(report.intervals.is_empty());

@@ -59,7 +59,7 @@ async fn authenticated_memory_failures_reuse_scan_explanations_without_inventing
         let snapshot = scan(&source, &records);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
     .operational
     .memory_failures
@@ -199,7 +199,7 @@ async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_e
         let snapshot = scan(&source, &records);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
     .operational
     .memory_failures

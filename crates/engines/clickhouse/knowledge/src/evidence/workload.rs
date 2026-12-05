@@ -91,7 +91,7 @@ impl ClickHouseQueryFamily {
 }
 
 impl ClickHouseObservation {
-    pub fn captured_workload(points: &[ClickHouseObservation]) -> Result<Option<CapturedWorkload>> {
+    pub fn project_captured_workload(points: &[ClickHouseObservation]) -> Result<Option<CapturedWorkload>> {
         let mut families = points
             .iter()
             .filter_map(|point| match point {

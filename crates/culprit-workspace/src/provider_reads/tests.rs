@@ -288,7 +288,8 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         result: result.clone(),
         observations: vec![observation.clone()],
     };
-    progress.current_work_report = Some(Box::new(culprit_checks::current_request_work::explain(&work, true).unwrap()));
+    progress.current_work_report =
+        Some(Box::new(culprit_core::analysis::current_request_work::explain(&work, true).unwrap()));
     assert_ne!(progress.current_work_report.as_ref().unwrap().context.target.engine(), progress.engine);
     *state.progress.lock().unwrap() = Some(progress.clone());
     let direct = ws.query_progress("pilot", "42", true).await.unwrap();

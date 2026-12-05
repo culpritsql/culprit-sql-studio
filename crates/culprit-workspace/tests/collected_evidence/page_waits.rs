@@ -65,7 +65,7 @@ async fn authenticated_page_targets_reuse_scan_explanations_and_reference_origin
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     for (source, rows) in page_wait_evidence_cases() {
         let expected = if source.target.database().is_some() {
-            culprit_checks::analyze_admitted(scan(&source, &rows), &[], &roster, owner)
+            culprit_core::analysis::analyze_admitted(scan(&source, &rows), &[], &roster, owner)
                 .unwrap()
                 .operational
                 .page_waits
@@ -77,7 +77,7 @@ async fn authenticated_page_targets_reuse_scan_explanations_and_reference_origin
                 state: coverage.state,
                 reason: None,
             };
-            culprit_checks::page_waits::explain(
+            culprit_core::analysis::page_waits::explain(
                 &observations(&rows),
                 Some(&outcome),
                 None,
@@ -306,7 +306,7 @@ async fn mismatched_task_request_clock_or_ended_statement_proof_cannot_be_export
         assert!(!row.is_valid(), "{field}");
         record.key = row.key().unwrap();
         assert!(ExportedRecord::new(&source, capture.capture(), broken[0].clone()).is_err(), "{field}");
-        let rejected = culprit_checks::analyze_admitted(scan(&source, &broken), &[], &roster, owner).unwrap();
+        let rejected = culprit_core::analysis::analyze_admitted(scan(&source, &broken), &[], &roster, owner).unwrap();
         assert!(rejected.page_waits.is_none(), "{field}");
     }
 }
@@ -816,7 +816,7 @@ async fn mismatched_page_coordinates_cannot_enter_authenticated_export_or_a_scan
         }
         assert!(!row.is_valid(), "{field}");
         assert!(ExportedRecord::new(&source, capture.capture(), broken[0].clone()).is_err(), "{field}");
-        let rejected = culprit_checks::analyze_admitted(scan(&source, &broken), &[], &roster, owner).unwrap();
+        let rejected = culprit_core::analysis::analyze_admitted(scan(&source, &broken), &[], &roster, owner).unwrap();
         assert!(rejected.page_waits.is_none(), "{field}");
         assert!(
             rejected

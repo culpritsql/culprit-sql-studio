@@ -163,19 +163,31 @@ fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_reje
         assert!(!point.is_valid());
     }
 }
+fn scan_read(target: crate::DatabaseIdentity) -> SuspectPageHistoryRead {
+    let source = fixture_source();
+    let row = row(point());
+    let mut read = SuspectPageHistoryRead::from_source(&source, &[&row], true).unwrap();
+    let (observed_from, observed_until) = read.context.bounds();
+    read.context = ObservationReadContext::Collector {
+        observed_from: observed_from.into(),
+        observed_until: observed_until.into(),
+    };
+    read.observation.as_mut().unwrap().database = target.database.clone();
+    read.target = target.into();
+    read
+}
+
 #[test]
 fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
     let roster = culprit_portable_roster::builtin_roster();
-    let source = fixture_source();
-    let row = row(point());
-    let read = SuspectPageHistoryRead::from_source(&source, &[&row], true).unwrap();
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_suspect_pages(&mut snapshot, Some(Box::new(read)));
+    let read = scan_read(snapshot.identity.clone().unwrap()).declared_scan().unwrap();
+    snapshot.set_mssql_suspect_pages(Some(read)).unwrap();
     snapshot.sources.clear();
     let redacted = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert!(crate::facts::mssql::suspect_pages(&redacted).is_none());
+    assert!(redacted.mssql_suspect_pages().is_none());
     let source = redacted.sources.iter().find(|source| source.source == crate::source_id::SUSPECT_PAGES).unwrap();
     assert_eq!(source.state, SourceState::Unavailable);
     let json = serde_json::to_value(&redacted).unwrap();
@@ -187,4 +199,29 @@ fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
         .unwrap()
     );
     assert!(!json.to_string().contains("private-process"));
+}
+
+#[test]
+fn format_65_preserves_a_native_suspect_pages_witness() {
+    let mut draft: crate::SnapshotDraft =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+            .unwrap();
+    let read = scan_read(draft.identity.clone().unwrap()).declared_scan().unwrap();
+    draft.set_mssql_suspect_pages(Some(read.clone())).unwrap();
+
+    let pair = draft.checked_pair().unwrap();
+    let flat = serde_json::to_value(&pair).unwrap();
+    assert_eq!(flat["format"], 65);
+    assert_eq!(flat["suspect_pages"], serde_json::to_value(&read).unwrap());
+    assert!(flat.get("native").is_none());
+    let decoded: crate::Snapshot = serde_json::from_value(flat.clone()).unwrap();
+    assert_eq!(decoded.mssql_suspect_pages(), Some(&read));
+    assert_eq!(serde_json::to_value(decoded).unwrap(), flat);
+
+    let mut bad = flat.clone();
+    bad["suspect_pages"]["rows"][0]["row"]["database"] = serde_json::json!("unrelated");
+    assert!(serde_json::from_value::<crate::Snapshot>(bad).is_err());
+    let mut cleared: crate::Snapshot = serde_json::from_value(flat).unwrap();
+    cleared.clear_mssql_suspect_pages();
+    assert!(serde_json::to_value(cleared).unwrap().get("suspect_pages").is_none());
 }

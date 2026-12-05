@@ -2,7 +2,7 @@
 use culprit_core::engines::ids;
 
 use super::test_read_context;
-use culprit_checks::mssql_plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
+use culprit_core::analysis::mssql_plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{plan_facts::RelationalInputKind, telemetry::*};
 

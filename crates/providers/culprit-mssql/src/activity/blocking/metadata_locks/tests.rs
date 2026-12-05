@@ -151,7 +151,7 @@ fn report(observation: &culprit_core::read_adapter::FrozenObservation) -> culpri
             ActivityFrameRow { observation, reference: None }
         })
         .collect::<Vec<_>>();
-    culprit_checks::focused_blocking::explain_in_roster(
+    culprit_core::analysis::focused_blocking::explain_in_roster(
         &observation.description,
         &rows,
         true,

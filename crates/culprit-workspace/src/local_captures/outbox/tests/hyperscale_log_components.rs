@@ -47,7 +47,7 @@ async fn local_component_analysis_reuses_original_counts_native_clocks_and_the_s
             assert_eq!(first.last_reported_time_without_offset.as_deref(), Some("2026-11-18T12:00:00.003"));
         }
         let recomputed =
-            culprit_checks::hyperscale_log_components::explain_captured(original.original().read()).unwrap();
+            culprit_core::analysis::hyperscale_log_components::explain_captured(original.original().read()).unwrap();
         assert_eq!(serde_json::to_value(report).unwrap(), serde_json::to_value(recomputed).unwrap());
     }
 }

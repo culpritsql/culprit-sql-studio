@@ -3,12 +3,14 @@ use culprit_clickhouse_knowledge::{
     evidence::ClickHouseNodePressure,
     reads::{DeclaredRead, LogTimeline, Window, WorkloadLog, instant, scan_health_reads},
 };
+use culprit_core::coverage::CoverageExt;
 use culprit_core::{
     Capability, Coverage, Result, Snapshot, SnapshotDraft, SnapshotNative, SnapshotOptions, facts::clickhouse, message,
 };
 use culprit_model::{
     UtcInstant,
-    snapshot::{PopulationIntent, ScanRequestSummary, SnapshotBase, SnapshotBaseFields},
+    resources::{PopulationIntent, ScanRequestSummary},
+    snapshot::{SnapshotBase, SnapshotBaseFields},
 };
 use std::time::Instant;
 
@@ -89,7 +91,7 @@ pub(crate) async fn snapshot(
             notes: vec![],
             sources: vec![],
         },
-        coverage,
+        culprit_model::Coverage::default(),
     )?;
     Snapshot::from_parts(
         base,

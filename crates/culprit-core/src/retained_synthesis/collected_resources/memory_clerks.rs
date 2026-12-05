@@ -10,7 +10,7 @@ pub fn memory_clerks(capture: &EvidenceCapture) -> Result<CollectedMemoryClerkAn
         .find(|input| input.coverage.source == crate::source_id::MEMORY_CLERKS)
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     let rows = input.rows()?;
-    let report = culprit_checks::memory_clerks::explain_source(
+    let report = culprit_core::analysis::memory_clerks::explain_source(
         capture.source(),
         input.coverage,
         &rows,

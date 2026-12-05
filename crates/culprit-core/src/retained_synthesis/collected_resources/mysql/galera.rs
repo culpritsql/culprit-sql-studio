@@ -8,7 +8,7 @@ pub fn galera(capture: &EvidenceCapture) -> Result<CollectedGaleraAnalysis> {
     for input in inputs {
         rows.extend(input.rows()?);
     }
-    let report = culprit_checks::galera::explain(culprit_checks::galera::GaleraEvidence {
+    let report = culprit_core::analysis::galera::explain(culprit_core::analysis::galera::GaleraEvidence {
         source: capture.source(),
         observations: &rows,
         read_complete: capture.is_read_complete(),

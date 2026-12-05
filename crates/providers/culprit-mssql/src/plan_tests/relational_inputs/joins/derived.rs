@@ -13,12 +13,13 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
     assert_eq!(input.facts().table_alias.as_deref(), Some("r"));
     assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
     assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20000.0));
-    let insights =
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+    let insights = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ))
-        .unwrap()
-        .items;
+        ),
+    )
+    .unwrap()
+    .items;
     let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
     assert_eq!(
         concern.fix,
@@ -39,7 +40,7 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
     );
     assert_eq!(kinds(&parse(SQL, &xml, None)), vec![Kind::Unknown]);
     assert_eq!(kinds(&parse(SQL, &xml, Some(&crate::plan_fixture::test_read_context("other")))), vec![Kind::Unknown]);
-    assert_eq!(kinds(&culprit_checks::mssql_plan_capture::parse(&xml).unwrap()), vec![Kind::Unknown]);
+    assert_eq!(kinds(&culprit_core::analysis::mssql_plan_capture::parse(&xml).unwrap()), vec![Kind::Unknown]);
 
     let healthy = xml
         .replace("ActualRows=\"10000\"", "ActualRows=\"100\"")
@@ -47,9 +48,11 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
     let plan = parse(SQL, &healthy, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
     assert!(
-        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
-        ))
+        !culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+            )
+        )
         .unwrap()
         .items
         .iter()

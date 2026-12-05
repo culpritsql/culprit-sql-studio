@@ -87,7 +87,7 @@ async fn seal_original(source: CollectionDescription, records: Vec<TelemetryReco
 
 fn project(capture: &EvidenceCapture) -> DerivedDiagnosis {
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "controlled-counter-assessment-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
@@ -204,7 +204,7 @@ async fn automatic_completed_counter_capture_seals_its_assessment_through_the_ex
     };
     use culprit_core::limits::OperationGuard;
     let policy = ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "automatic-counter-assessment-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
@@ -380,7 +380,7 @@ async fn seal_stream(
 
 fn project_with_context(primary: &EvidenceCapture, context: &[&EvidenceCapture]) -> DerivedDiagnosis {
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "controlled-counter-definitions-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
@@ -694,7 +694,7 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     use culprit_core::limits::OperationGuard;
 
     let policy = ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "automatic-pg-counter-findings-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )

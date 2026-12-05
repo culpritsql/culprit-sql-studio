@@ -14,7 +14,7 @@ fn jobs_impl(capture: &EvidenceCapture, roster: Option<&crate::Roster>) -> Resul
     let snapshot = from_original_impl(&original, roster)?;
     let roster = roster.ok_or(crate::EngineRefusal::InvalidSource)?;
     let engine = crate::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_checks::jobs::explain(&snapshot, engine)
+    let report = culprit_core::analysis::jobs::explain(&snapshot, engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedJobsAnalysis { context: crate::retained_synthesis::collected_context::from_capture(capture), report })
 }

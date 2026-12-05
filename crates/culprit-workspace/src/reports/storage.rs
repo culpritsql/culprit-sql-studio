@@ -745,7 +745,7 @@ mod tests {
             "query log",
             culprit_core::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0)),
         ));
-        let report = scope("en", || culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap());
+        let report = scope("en", || culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap());
         let encoded = encode(&report, None).unwrap();
         let stored: Value = serde_json::from_slice(&encoded).unwrap();
         let note =
@@ -760,7 +760,7 @@ mod tests {
         let replay = scope("fr", || {
             let input =
                 analysis_input(serde_json::from_slice(&encoded).unwrap(), None, ReplayPurpose::Analyze).unwrap();
-            culprit_checks::analyze_admitted(*input.snapshot, &[], &roster, engine).unwrap()
+            culprit_core::analysis::analyze_admitted(*input.snapshot, &[], &roster, engine).unwrap()
         });
         assert_eq!(message(&fr), message(&replay));
     }
@@ -852,7 +852,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let mut report = culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap();
+        let mut report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap();
         let evidence = report.evidence.as_mut().unwrap();
         evidence.collected = Some(Box::new(snapshot));
         evidence.input.indexes[0].counters_since = Some("2026-10-01T00:00:00Z".into());
@@ -905,7 +905,7 @@ mod tests {
         let engine = roster.require(&engine_ids::MSSQL).unwrap();
         let snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         let mut value = serde_json::from_slice::<Value>(&encode(&report, None).unwrap()).unwrap();
         value["findings"] = serde_json::json!({"obsolete": "finding format"});
         value["summary"] = serde_json::json!("obsolete summary format");
@@ -927,7 +927,7 @@ mod tests {
         let engine = roster.require(&engine_ids::MSSQL).unwrap();
         let snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+        let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         let evidence = report.evidence.as_mut().unwrap();
         evidence.collected = Some(evidence.input.clone());
         let value: Value = serde_json::from_slice(&encode(&report, None).unwrap()).unwrap();

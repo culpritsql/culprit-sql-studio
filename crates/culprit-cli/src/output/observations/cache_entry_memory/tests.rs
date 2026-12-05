@@ -23,7 +23,7 @@ fn explain(source: &CollectionDescription, records: &[TelemetryRecord]) -> Cache
             _ => panic!("cache-entry corpus"),
         })
         .collect::<Vec<_>>();
-    culprit_checks::cache_entry_memory::explain(&context, &rows, Some(&source)).unwrap()
+    culprit_core::analysis::cache_entry_memory::explain(&context, &rows, Some(&source)).unwrap()
 }
 
 fn assert_no_original_sql(text: &str) {
@@ -72,14 +72,14 @@ fn population_report() -> CacheEntryMemoryReport {
     let (after_context, after_coverage) = evidence(&after_source);
     let before_rows = rows(&before_records);
     let after_rows = rows(&after_records);
-    culprit_checks::cache_entry_memory::compare(
-        culprit_checks::cache_entry_memory::CacheEntryMemoryEvidence {
+    culprit_core::analysis::cache_entry_memory::compare(
+        culprit_core::analysis::cache_entry_memory::CacheEntryMemoryEvidence {
             context: &before_context,
             observations: &before_rows,
             source: Some(&before_coverage),
             read_complete: true,
         },
-        culprit_checks::cache_entry_memory::CacheEntryMemoryEvidence {
+        culprit_core::analysis::cache_entry_memory::CacheEntryMemoryEvidence {
             context: &after_context,
             observations: &after_rows,
             source: Some(&after_coverage),

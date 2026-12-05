@@ -7,8 +7,9 @@ use crate::{
 
 pub fn maintenance_progress(capture: &EvidenceCapture) -> Result<CollectedMaintenanceProgressAnalysis> {
     let evidence = CapturedMaintenance::new(capture)?;
-    let mut report = culprit_checks::maintenance_progress::explain(&evidence.snapshot, capture.is_read_complete())
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let mut report =
+        culprit_core::analysis::maintenance_progress::explain(&evidence.snapshot, capture.is_read_complete())
+            .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     evidence.qualify_report(&mut report);
     Ok(CollectedMaintenanceProgressAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),

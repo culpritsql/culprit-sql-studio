@@ -113,7 +113,7 @@ async fn an_original_native_activity_receipt_authenticates_the_focused_owner_and
                 .iter()
                 .map(|(observation, reference)| ActivityFrameRow { observation, reference: Some(reference) })
                 .collect::<Vec<_>>();
-            let report = culprit_checks::focused_blocking::explain_in_roster(current.source(), &evidence, true, &culprit_portable_roster::builtin_roster()).unwrap();
+            let report = culprit_core::analysis::focused_blocking::explain_in_roster(current.source(), &evidence, true, &culprit_portable_roster::builtin_roster()).unwrap();
             assert_eq!(report.original, parent);
             let progress =
                 report.maintenance_progress.as_ref().expect("the automatic blocker read retained the waiting index");

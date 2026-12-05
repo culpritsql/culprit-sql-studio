@@ -1083,7 +1083,8 @@ async fn retained_input_binding_uses_the_original_stream_descriptor_and_still_re
                 proof.matches_cached(&completed, definition),
                 "final clocks and row counts do not replace the original native scope"
             );
-            let plan = culprit_checks::mssql_plan_capture::parse_cached_definition(definition, &completed).unwrap();
+            let plan =
+                culprit_core::analysis::mssql_plan_capture::parse_cached_definition(definition, &completed).unwrap();
             assert_eq!(
                 plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
                 culprit_core::plan_facts::RelationalInputKind::TableValuedParameter

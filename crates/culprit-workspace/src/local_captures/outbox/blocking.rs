@@ -11,8 +11,8 @@ pub(super) fn explain(
         let frame = capture.followup().frame()?;
         let rows = frame.rows().collect::<Vec<_>>();
         Box::new(match owner {
-            Some(owner) => culprit_checks::focused_blocking::explain_in(frame.source(), &rows, true, owner)?,
-            None => culprit_checks::focused_blocking::explain_in_roster(frame.source(), &rows, true, roster)?,
+            Some(owner) => culprit_core::analysis::focused_blocking::explain_in(frame.source(), &rows, true, owner)?,
+            None => culprit_core::analysis::focused_blocking::explain_in_roster(frame.source(), &rows, true, roster)?,
         })
     };
     let bytes_read = capture.bytes_read();

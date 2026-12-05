@@ -72,7 +72,8 @@ async fn selected_rowgroups_keep_the_original_target_selection_and_every_native_
         assert_eq!(report.target, *target);
         assert_eq!(analysis.original().read().description, source);
         assert!(analysis.original().read().is_valid());
-        let canonical = culprit_checks::columnstore_rowgroups::explain_captured(analysis.original().read()).unwrap();
+        let canonical =
+            culprit_core::analysis::columnstore_rowgroups::explain_captured(analysis.original().read()).unwrap();
         assert_eq!(serde_json::to_value(report).unwrap(), serde_json::to_value(canonical).unwrap(), "{case:?}");
         assert!(report.read_complete);
         assert_eq!(report.source.state, source.observation.snapshot().unwrap().sources[0].state);
@@ -98,7 +99,10 @@ async fn backup_profiles_keep_empty_unavailable_nullable_and_partial_retained_hi
         else {
             unreachable!()
         };
-        assert_eq!(**report, culprit_checks::backup_history::explain_captured(analysis.original().read()).unwrap());
+        assert_eq!(
+            **report,
+            culprit_core::analysis::backup_history::explain_captured(analysis.original().read()).unwrap()
+        );
         assert_eq!(analysis.original().read().description, source);
         assert!(report.read_complete);
         assert!(!report.source.complete_scope);

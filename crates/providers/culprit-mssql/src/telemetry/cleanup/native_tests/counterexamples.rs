@@ -182,7 +182,7 @@ fn task_report(captured: &Captured, tasks: &[&TaskSpaceObservation]) -> culprit_
         state: coverage.state,
         reason: None,
     };
-    culprit_checks::task_space::explain(
+    culprit_core::analysis::task_space::explain(
         tasks,
         Some(&source),
         culprit_core::EngineAccess::admitted(crate::native_owner()),

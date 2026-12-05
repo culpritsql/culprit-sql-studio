@@ -13,7 +13,7 @@ fn agent_brief_preserves_exact_native_tokens_scope_limits_and_safe_verification_
         })
         .collect();
     let read = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
-    let report = culprit_checks::jobs::explain(
+    let report = culprit_core::analysis::jobs::explain(
         &read,
         culprit_core::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
@@ -54,7 +54,7 @@ fn scheduled_event_brief_uses_canonical_status_and_escapes_native_controls_witho
     event.name = "夜\\r\n\u{1b}[31m private-native-event".into();
     rows[0].key = event.key().unwrap();
     let read = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
-    let report = culprit_checks::jobs::explain(
+    let report = culprit_core::analysis::jobs::explain(
         &read,
         culprit_core::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
@@ -89,7 +89,7 @@ fn job_execution_briefs_keep_scope_and_placement_when_retained_local_rows_cannot
             })
             .collect();
         let read = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
-        let report = culprit_checks::jobs::explain(
+        let report = culprit_core::analysis::jobs::explain(
             &read,
             culprit_core::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&read.engine()).unwrap(),

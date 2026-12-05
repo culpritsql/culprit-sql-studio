@@ -80,7 +80,9 @@ async fn authenticated_runtime_space_averages_reach_the_same_pure_information_vi
         })
     );
     let work = projected.temporary_work.as_ref().unwrap();
-    let explanation = culprit_checks::temporary_work::explain(culprit_checks::temporary_work::evidence(work).unwrap());
+    let explanation = culprit_core::analysis::temporary_work::explain(
+        culprit_core::analysis::temporary_work::evidence(work).unwrap(),
+    );
     let finding = analysis.analyses[0].findings.iter().find(|finding| finding.check == "temp-spill").unwrap();
     assert_eq!(finding.actionability, Actionability::Information);
     assert_eq!(finding.summary, explanation.summary);

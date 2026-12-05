@@ -49,9 +49,9 @@ fn replay_rebuilds_chunk_ownership_from_saved_native_plans() {
             && parent.relation.as_str() == "sensor_readings"
     })));
     for insight in queries.iter().filter_map(|q| q.plan.as_ref()).flat_map(|plan| {
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-            crate::fixture_admission::admit_plan(plan),
-        ))
+        culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan)),
+        )
         .unwrap()
         .items
     }) {

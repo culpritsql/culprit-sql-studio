@@ -39,7 +39,7 @@ fn task_space_impl(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<
         admit_selected(capture, roster)?;
     }
     let engine = crate::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_checks::task_space::explain(&observations, Some(&source), engine)?;
+    let report = culprit_core::analysis::task_space::explain(&observations, Some(&source), engine)?;
     Ok(CollectedTaskSpaceAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
         report,

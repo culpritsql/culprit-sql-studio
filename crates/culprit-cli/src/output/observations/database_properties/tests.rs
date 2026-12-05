@@ -13,7 +13,7 @@ fn text_retains_native_code_unknown_zero_clock_and_original_source_without_confi
         })
         .collect();
     let read = DatabasePropertiesRead::from_source(&source, rows, true).unwrap();
-    let report = culprit_checks::database_properties::explain_in(
+    let report = culprit_core::analysis::database_properties::explain_in(
         &read,
         culprit_core::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
@@ -47,7 +47,7 @@ fn a_native_no_record_sentinel_and_unknown_metadata_keep_distinct_plain_text_val
             })
             .collect();
         let read = DatabasePropertiesRead::from_source(&source, rows, true).unwrap();
-        let report = culprit_checks::database_properties::explain_in(
+        let report = culprit_core::analysis::database_properties::explain_in(
             &read,
             culprit_core::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
@@ -89,7 +89,7 @@ fn canonical_auto_shrink_configuration_and_unknown_are_rendered_without_a_shrink
             })
             .collect();
         let read = DatabasePropertiesRead::from_source(&source, rows, true).unwrap();
-        let report = culprit_checks::database_properties::explain_in(
+        let report = culprit_core::analysis::database_properties::explain_in(
             &read,
             culprit_core::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
@@ -138,7 +138,7 @@ fn canonical_standby_and_delayed_durability_states_are_present_without_restore_o
             })
             .collect();
         let read = DatabasePropertiesRead::from_source(&source, rows, true).unwrap();
-        let report = culprit_checks::database_properties::explain_in(
+        let report = culprit_core::analysis::database_properties::explain_in(
             &read,
             culprit_core::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
@@ -172,7 +172,7 @@ fn canonical_service_broker_configuration_and_unknown_render_without_enablement_
             })
             .collect();
         let read = DatabasePropertiesRead::from_source(&source, rows, true).unwrap();
-        let report = culprit_checks::database_properties::explain_in(
+        let report = culprit_core::analysis::database_properties::explain_in(
             &read,
             culprit_core::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
@@ -206,7 +206,7 @@ fn canonical_catalog_features_keep_their_exact_field_values_and_limits_in_plain_
             })
             .collect();
         let read = DatabasePropertiesRead::from_source(&source, rows, true).unwrap();
-        let report = culprit_checks::database_properties::explain_in(
+        let report = culprit_core::analysis::database_properties::explain_in(
             &read,
             culprit_core::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),

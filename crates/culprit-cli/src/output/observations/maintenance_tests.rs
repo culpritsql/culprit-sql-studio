@@ -11,7 +11,7 @@ fn report(direction: MaintenanceDirection) -> MaintenanceReport {
             ActivityFrameRow { observation, reference: None }
         })
         .collect::<Vec<_>>();
-    culprit_checks::maintenance::explain_in(
+    culprit_core::analysis::maintenance::explain_in(
         &source,
         &observations,
         true,

@@ -53,7 +53,7 @@ async fn saved_wait_original_replays_with_original_database_interval_and_fragmen
     CapturedScanEvidence::query_wait_fragments(read.clone()).unwrap().attach(&mut snapshot).unwrap();
     CapturedScanEvidence::query_wait_fragments(read).unwrap().attach(&mut snapshot).unwrap();
     let saved: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let report = culprit_checks::analyze_admitted(saved, &[], &roster, owner).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(saved, &[], &roster, owner).unwrap();
     let waits = report.query_wait_fragments.as_ref().unwrap();
     assert_eq!(waits.description.as_deref(), Some(&expected));
     assert_eq!(waits.entries.len(), 2);
@@ -88,7 +88,7 @@ async fn conflicting_selected_originals_refuse_and_sharing_withdraws_native_hist
         culprit_core::facts::mssql::query_wait_fragments(&shared),
         Some(RecordedQueryHistoryRead::Unavailable { .. })
     ));
-    let replay = culprit_checks::analyze_admitted(
+    let replay = culprit_core::analysis::analyze_admitted(
         serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap(),
         &[],
         &roster,
@@ -146,7 +146,7 @@ async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clock
     CapturedScanEvidence::query_wait_fragments(waits.clone()).unwrap().attach(&mut snapshot).unwrap();
     assert!(CapturedScanEvidence::runtime_fragments(waits).is_err());
     assert!(CapturedScanEvidence::query_wait_fragments(runtime.clone()).is_err());
-    let replay = culprit_checks::analyze_admitted(
+    let replay = culprit_core::analysis::analyze_admitted(
         serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
         &[],
         &roster,
@@ -169,7 +169,7 @@ async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clock
     assert!(!native_wait.entries.is_empty());
     let shared =
         culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap()).unwrap();
-    let shared = culprit_checks::analyze_admitted(shared, &[], &roster, owner).unwrap();
+    let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
     for (state, empty, original) in [
         (
             shared.runtime_fragments.as_ref().unwrap().source_state,

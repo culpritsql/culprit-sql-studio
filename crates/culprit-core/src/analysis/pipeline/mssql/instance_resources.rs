@@ -1,0 +1,15 @@
+mod cpu_originals;
+use super::*;
+
+pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::InstanceResourceReport>> {
+    let current = match crate::analysis::instance_resources::explain_snapshot(snapshot) {
+        Ok(report) => report.map(Box::new),
+        Err(error) => admit_explanation(
+            snapshot,
+            crate::telemetry::INSTANCE_RESOURCES_SOURCE.into(),
+            crate::message!("view.instance_resources.invalid"),
+            Err(error),
+        ),
+    };
+    cpu_originals::attach(snapshot, current)
+}

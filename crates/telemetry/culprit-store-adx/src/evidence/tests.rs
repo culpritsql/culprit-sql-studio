@@ -20,6 +20,7 @@ mod populations;
 mod queries;
 mod resource_io;
 mod source_overhead;
+mod suspect_pages;
 mod waits;
 
 struct Fixture {

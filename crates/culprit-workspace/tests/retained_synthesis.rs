@@ -1,7 +1,7 @@
 //! Controlled canonical source/rows are sealed before the existing warehouse proof reader opens them.
 //! These are source-free interpretation controls, not native cost/readiness qualification.
 use culprit_core::retained_synthesis::collected_evidence::{
-    analyze, analyze_window,
+    analyze, analyze_window, analyze_window_originals,
     window_fixture::{capture_selected, case, move_interval, rebind, window},
 };
 use culprit_core::{collected_analysis::*, telemetry::*, *};
@@ -213,6 +213,32 @@ async fn native_interval_edges_are_expanded_not_prorated_and_uncovered_gaps_rema
     assert_eq!(result.sections[0].analysis.runtime_totals.as_ref().unwrap().executions, "50");
     assert!(result.gaps.iter().any(|gap| matches!(gap, CollectedWindowGap::NativeBoundaryExpanded { .. })));
 }
+#[tokio::test]
+async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopening_originals() {
+    use culprit_evidence::original_projection::OriginalProjection;
+    use std::cell::Cell;
+    let capture = standard(6, 1).await;
+    let original = capture.verified_original().unwrap();
+    let originals: [&dyn OriginalProjection; 1] = [&original];
+    let calls = Cell::new(0);
+    let error = analyze_window_originals(
+        &originals,
+        &window(6, 7),
+        &culprit_core::analysis::Pipeline::builtin(),
+        &culprit_portable_roster::builtin_roster(),
+        &|| {
+            calls.set(calls.get() + 1);
+            if calls.get() > 2 { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.detail, CollectionStop::Cancelled.error().detail);
+    let copies = vec![&capture; MAX_COLLECTED_WINDOW_INPUTS + 1];
+    assert_eq!(analyze_window(&copies, &window(6, 7)).unwrap_err().detail, DeliveryProblem::Capacity.error().detail);
+    assert!(capture.is_read_complete());
+    assert_eq!(capture.records().len(), 8);
+}
+
 #[tokio::test]
 async fn exact_execution_sum_can_exceed_a_native_u64_without_inventing_a_float_denominator() {
     let mut captures = Vec::new();

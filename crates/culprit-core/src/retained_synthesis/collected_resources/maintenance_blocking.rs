@@ -32,8 +32,8 @@ fn maintenance_blocking_impl(
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     admit_selected(maintenance, roster)?;
     admit_selected(blocking, roster)?;
-    let mut report = culprit_checks::maintenance_blocking::explain(
-        culprit_checks::maintenance_blocking::MaintenanceProgressEvidence {
+    let mut report = culprit_core::analysis::maintenance_blocking::explain(
+        culprit_core::analysis::maintenance_blocking::MaintenanceProgressEvidence {
             source: maintenance.source(),
             snapshot: &progress.snapshot,
             observation: observation.as_ref(),

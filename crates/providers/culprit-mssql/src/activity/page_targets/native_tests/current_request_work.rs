@@ -299,7 +299,7 @@ fn report(captured: &Captured) -> Result<CurrentRequestWorkReport> {
             _ => Err(invalid("foreign current-work row")),
         })
         .collect::<Result<Vec<_>>>()?;
-    culprit_checks::current_request_work::explain(
+    culprit_core::analysis::current_request_work::explain(
         &CurrentRequestWorkSnapshot {
             profile,
             source: source.source.clone(),

@@ -20,7 +20,7 @@ fn display() -> DerivedDisplayContext {
 }
 fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "controlled-native-settings-rules-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
@@ -102,7 +102,7 @@ async fn enabled_null_session_partial_empty_and_unknown_native_values_keep_expli
 }
 
 struct SettingsWitness(Arc<AtomicBool>);
-impl culprit_checks::pipeline::Prepare for SettingsWitness {
+impl culprit_core::analysis::pipeline::Prepare for SettingsWitness {
     fn name(&self) -> &str {
         "native settings pipeline witness"
     }
@@ -125,8 +125,9 @@ impl culprit_checks::pipeline::Prepare for SettingsWitness {
 async fn installed_prepare_checks_and_rules_remain_the_single_settings_analysis_owner() {
     let capture = captured(Case::Disabled).await;
     let entered = Arc::new(AtomicBool::new(false));
-    let pipeline =
-        culprit_checks::Pipeline::builtin().with_prepare(Arc::new(SettingsWitness(entered.clone()))).with_check_in(
+    let pipeline = culprit_core::analysis::Pipeline::builtin()
+        .with_prepare(Arc::new(SettingsWitness(entered.clone())))
+        .with_check_in(
             Arc::new(super::test_support::CaptureFinding { many: false }),
             culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
         );
@@ -222,7 +223,7 @@ async fn a_settings_capture_cannot_erase_or_supply_unresolved_original_query_his
         .await
         .unwrap();
     let settings = captured(Case::Enabled).await;
-    let pipeline = culprit_checks::Pipeline::builtin().with_check_in(
+    let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
         Arc::new(super::test_support::CaptureFinding { many: false }),
         culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     );
@@ -277,7 +278,7 @@ async fn scan_shaped_and_retained_settings_use_one_role_policy_and_preserve_the_
     for case in [Case::Disabled, Case::ReadOnly] {
         let capture = captured(case).await;
         let original = capture.verified_original().unwrap();
-        let pipeline = culprit_checks::Pipeline::builtin();
+        let pipeline = culprit_core::analysis::Pipeline::builtin();
         let retained = crate::collected_evidence::analyze_settings_original(&original, &pipeline).unwrap();
         let snapshot = &retained.report.snapshot;
         let read = culprit_core::facts::postgres::settings_read(snapshot).unwrap();
@@ -429,7 +430,7 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
             assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
             assert_eq!(finding.inputs, vec![original.reference(ordinal).unwrap()]);
         }
-        let pipeline = culprit_checks::Pipeline::builtin();
+        let pipeline = culprit_core::analysis::Pipeline::builtin();
         let report = crate::collected_evidence::analyze_settings_original(&original, &pipeline).unwrap().report;
         let platform = (format == NativeSettingsFormat::AzureSqlManagedInstanceSettings)
             .then_some(Platform::AzureSqlManagedInstance);

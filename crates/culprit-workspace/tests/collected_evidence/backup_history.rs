@@ -22,13 +22,14 @@ async fn original_backup_profiles_keep_native_fields_retention_gaps_and_one_cano
                 _ => unreachable!(),
             })
             .collect::<Vec<_>>();
-        let canonical =
-            culprit_checks::backup_history::explain(culprit_checks::backup_history::BackupHistoryEvidence {
+        let canonical = culprit_core::analysis::backup_history::explain(
+            culprit_core::analysis::backup_history::BackupHistoryEvidence {
                 source: &source,
                 observations: &observations,
                 read_complete: true,
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert_eq!(*analysis.report, canonical, "{case:?}");
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.context.records.len(), rows.len());

@@ -39,23 +39,28 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     let original = captured.into_operational_read().unwrap();
     assert!(original.is_valid() && original.read_complete);
     assert!(original.captured_references().unwrap().len() == original.observations.len());
-    let clerks = culprit_checks::memory_clerks::explain_captured(&original).unwrap();
+    let clerks = culprit_core::analysis::memory_clerks::explain_captured(&original).unwrap();
     assert_eq!(clerks.entries.len(), 1);
     let mut foreign_coverage = original.memory_clerk_source().unwrap().clone();
     foreign_coverage.complete_scope = !foreign_coverage.complete_scope;
     let clerk_rows =
         original.observations.iter().filter(|row| row.source == foreign_coverage.source).collect::<Vec<_>>();
     assert!(
-        culprit_checks::memory_clerks::explain_source(&original.description, &foreign_coverage, &clerk_rows, true)
-            .is_err()
+        culprit_core::analysis::memory_clerks::explain_source(
+            &original.description,
+            &foreign_coverage,
+            &clerk_rows,
+            true
+        )
+        .is_err()
     );
     let mut scan = empty_scan();
     culprit_core::facts::mssql::set_memory_clerks(&mut scan, Some(Box::new(original.clone())));
-    let scan_report = culprit_checks::memory_clerks::explain_snapshot(&scan).unwrap().unwrap();
+    let scan_report = culprit_core::analysis::memory_clerks::explain_snapshot(&scan).unwrap().unwrap();
     assert_eq!(scan_report.entries.len(), clerks.entries.len());
     let coverage = original.source_coverage(culprit_core::source_id::PERFORMANCE_COUNTERS).unwrap();
     let rows = original.observations.iter().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
-    let counters = culprit_checks::performance_counters::explain_source_in(
+    let counters = culprit_core::analysis::performance_counters::explain_source_in(
         &original.description,
         coverage,
         &rows,
@@ -65,9 +70,9 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     .unwrap();
     assert_eq!(counters.population, culprit_core::PerformanceCounterPopulation::SharedPool);
     assert!(!counters.entries.is_empty());
-    let schedulers = culprit_checks::instance_resources::explain_captured(&original).unwrap();
+    let schedulers = culprit_core::analysis::instance_resources::explain_captured(&original).unwrap();
     assert_eq!(schedulers.schedulers.unwrap().entries.len(), 1);
-    let storage = culprit_checks::storage::explain_captured(&original).unwrap();
+    let storage = culprit_core::analysis::storage::explain_captured(&original).unwrap();
     assert_eq!(storage.target, original.description.target);
     assert_eq!(storage.native_rows, 1);
     assert_eq!(storage.observed_rows, 1);
@@ -96,8 +101,8 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     };
     authority.native.as_mut().unwrap().after = "f".repeat(64);
     assert!(!tampered.is_valid());
-    assert!(culprit_checks::memory_clerks::explain_captured(&tampered).is_err());
-    assert!(culprit_checks::storage::explain_captured(&tampered).is_err());
+    assert!(culprit_core::analysis::memory_clerks::explain_captured(&tampered).is_err());
+    assert!(culprit_core::analysis::storage::explain_captured(&tampered).is_err());
 }
 
 #[tokio::test]
@@ -165,6 +170,7 @@ fn empty_scan() -> culprit_core::SnapshotDraft {
     use culprit_core::{Environment, SNAPSHOT_FORMAT, ServerInfo, SnapshotDraft as Snapshot};
     Snapshot {
         observations: Vec::new(),
+        suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: "scripted-current-scan".into(),
         connection: "pool-anchor".into(),

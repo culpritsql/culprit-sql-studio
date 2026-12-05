@@ -47,12 +47,12 @@ impl<'a> RetainedAccess<'a> {
 
     pub(crate) fn require_parser(self, tag: &str) -> Result<()> {
         let Self::Admitted { roster, owner } = self;
-        RetainedPlans::new(owner, culprit_checks::plan_presentation::scope(roster)).require_codec(tag)
+        RetainedPlans::new(owner, culprit_core::analysis::plan_presentation::scope(roster)).require_codec(tag)
     }
 
     pub(crate) fn detect(self, text: &str) -> Result<Option<culprit_plans::DetectedFormat>> {
         let Self::Admitted { roster, owner } = self;
-        RetainedPlans::new(owner, culprit_checks::plan_presentation::scope(roster)).detect(text)
+        RetainedPlans::new(owner, culprit_core::analysis::plan_presentation::scope(roster)).detect(text)
     }
 
     pub(crate) fn parse(self, text: &str) -> Result<Option<Plan>> {
@@ -65,7 +65,7 @@ impl<'a> RetainedAccess<'a> {
         observe: impl FnMut(PlanReadStep, &'static PlanPolicy),
     ) -> Result<Option<Plan>> {
         let Self::Admitted { roster, owner } = self;
-        RetainedPlans::new(owner, culprit_checks::plan_presentation::scope(roster)).parse(text, observe)
+        RetainedPlans::new(owner, culprit_core::analysis::plan_presentation::scope(roster)).parse(text, observe)
     }
 
     pub(crate) fn run(self, builder: &dyn ReportPartsBuilder, snapshot: Snapshot) -> Result<Report> {
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn a_host_report_builder_cannot_substitute_a_different_observation() {
-        struct ReplaceId(culprit_checks::Pipeline);
+        struct ReplaceId(culprit_core::analysis::Pipeline);
         impl ReportPartsBuilder for ReplaceId {
             fn required_capabilities(&self, roster: &Roster) -> std::collections::BTreeSet<culprit_model::Capability> {
                 self.0.required_capabilities(roster)
@@ -106,7 +106,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
         let access = RetainedAccess::resolve(Some(&roster), snapshot.server.engine.clone()).unwrap();
-        let error = access.run(&ReplaceId(culprit_checks::Pipeline::builtin()), snapshot).unwrap_err();
+        let error = access.run(&ReplaceId(culprit_core::analysis::Pipeline::builtin()), snapshot).unwrap_err();
         assert_eq!(error.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 

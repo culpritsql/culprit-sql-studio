@@ -23,7 +23,7 @@ pub fn current_request_work(capture: &EvidenceCapture) -> Result<CollectedCurren
         result: result.clone(),
         observations,
     };
-    let mut report = culprit_checks::current_request_work::explain(&snapshot, capture.is_read_complete())
+    let mut report = culprit_core::analysis::current_request_work::explain(&snapshot, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     report.source_state = outcome.state;
     report.source_reason = outcome.reason_text().map(str::to_owned);

@@ -7,11 +7,12 @@ pub fn change_feed(capture: &EvidenceCapture) -> Result<CollectedChangeFeedAnaly
     for source in CapturedState::sources(capture, SnapshotDataset::Mssql(MssqlDataset::ChangeFeed))? {
         rows.extend(source.rows()?);
     }
-    let report = culprit_checks::change_feed::explain(culprit_checks::change_feed::ChangeFeedEvidence {
-        source: capture.source(),
-        observations: &rows,
-        read_complete: capture.is_read_complete(),
-    })?;
+    let report =
+        culprit_core::analysis::change_feed::explain(culprit_core::analysis::change_feed::ChangeFeedEvidence {
+            source: capture.source(),
+            observations: &rows,
+            read_complete: capture.is_read_complete(),
+        })?;
     Ok(CollectedChangeFeedAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
         report: Box::new(report),

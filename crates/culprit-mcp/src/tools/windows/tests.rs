@@ -146,7 +146,7 @@ async fn window_without_workload_refuses_a_typed_excluded_blocking_context() {
             ActivityFrameRow { observation, reference: None }
         })
         .collect::<Vec<_>>();
-    let blocking = culprit_checks::focused_blocking::explain_in_roster(
+    let blocking = culprit_core::analysis::focused_blocking::explain_in_roster(
         &fixture.source,
         &rows,
         true,

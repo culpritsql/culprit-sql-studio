@@ -142,7 +142,7 @@ fn original_archive_fragment_renders_its_native_ids_without_definition_or_sql_lo
         .enumerate()
         .map(|(ordinal, exported)| {
             let TelemetryRecord::QueryRuntime(runtime) = &exported.record else { panic!() };
-            culprit_checks::page_server_reads::RuntimeEvidence {
+            culprit_core::analysis::page_server_reads::RuntimeEvidence {
                 reference: CapturedRecordReference::from_export(&read, &case.source, exported, ordinal as u32).unwrap(),
                 runtime,
             }
@@ -155,8 +155,8 @@ fn original_archive_fragment_renders_its_native_ids_without_definition_or_sql_lo
         integrity_complete: true,
         ..Default::default()
     };
-    let report =
-        culprit_checks::page_server_reads::explain_archive(culprit_checks::page_server_reads::PageServerReadEvidence {
+    let report = culprit_core::analysis::page_server_reads::explain_archive(
+        culprit_core::analysis::page_server_reads::PageServerReadEvidence {
             source: &case.source,
             read: &read,
             reference_coverage: &reference_coverage,
@@ -164,8 +164,9 @@ fn original_archive_fragment_renders_its_native_ids_without_definition_or_sql_lo
             selected_rows,
             read_complete: true,
             definitions: None,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let text = page_server_reads(&report);
     assert!(matches!(report.entries[0].identity, PageServerReadEntryIdentity::RuntimeFragment { .. }));
     assert!(text.contains(&t!("evidence.cli.page_server_reads.reference", query = "42", plan = "4", row = "17")));

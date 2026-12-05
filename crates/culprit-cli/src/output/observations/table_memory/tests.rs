@@ -11,7 +11,7 @@ fn report(case: TableMemoryCase) -> TableMemoryReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_checks::table_memory::explain(culprit_checks::table_memory::TableMemoryEvidence {
+    culprit_core::analysis::table_memory::explain(culprit_core::analysis::table_memory::TableMemoryEvidence {
         source: &source,
         observations: &rows,
         read_complete: true,
@@ -27,7 +27,7 @@ fn selected_table_memory_human_output_keeps_exact_native_metrics_and_every_origi
         assert!(text.contains(&report.summary));
         assert!(text.contains("dbo.Hot"));
         for metric in &report.metrics {
-            assert!(text.contains(&culprit_checks::metric_text(metric)));
+            assert!(text.contains(&culprit_core::analysis::metric_text(metric)));
         }
         for limitation in &report.limitations {
             assert!(text.contains(limitation));

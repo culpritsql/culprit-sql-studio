@@ -1,33 +1,16 @@
 [package]
 name = "culprit-checks"
-description = "Culprit's built-in checks: pure functions from a Snapshot to Findings"
+description = "Portable analysis over admitted snapshots and host-supplied checks"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-# The files in tests/ are modules of one test binary, tests/all.rs.
 autotests = false
 
 [lib]
 # Its doc comments hold no Rust examples: rustdoc would have nothing to test.
 doctest = false
 
-# All of tests/ in one binary: each test binary is linked, and scanned on its first run, on its own.
-[[test]]
-name = "all"
-path = "tests/all.rs"
-
 [dependencies]
-culprit-clickhouse-knowledge.workspace = true
-culprit-mysql-knowledge.workspace = true
-culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false, features = ["plan-codecs"] }
+culprit-check-kit.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
-culprit-plans.workspace = true
-culprit-core.workspace = true
-chrono.workspace = true
-serde_json.workspace = true
-
-[dev-dependencies]
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
-culprit-evidence = { workspace = true, features = ["test-support"] }

@@ -631,6 +631,7 @@ async fn acquire(
     let mut snapshot = Box::new(Snapshot {
         identity: None,
         sources,
+        suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: taken_at.format("%Y%m%dT%H%M%SZ").to_string(),
         connection: connection.to_string(),

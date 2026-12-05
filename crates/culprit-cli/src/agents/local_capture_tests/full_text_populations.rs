@@ -49,8 +49,8 @@ async fn actual_local_mcp_full_text_population_route_keeps_the_same_original_can
                 row
             })
             .collect::<Vec<_>>();
-        let canonical = culprit_checks::full_text_populations::explain(
-            culprit_checks::full_text_populations::FullTextPopulationEvidence {
+        let canonical = culprit_core::analysis::full_text_populations::explain(
+            culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
                 source: &source,
                 observations: &rows,
                 read_complete: true,

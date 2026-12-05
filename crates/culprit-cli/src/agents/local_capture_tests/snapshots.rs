@@ -119,7 +119,17 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         };
         if !title_key.is_empty() {
             let expected = culprit_core::i18n::scope("en", || culprit_core::i18n::t(title_key, &[]));
-            assert_eq!(report["title"], expected);
+            let title = if matches!(
+                kind,
+                LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::SuspectPages
+                )
+            ) {
+                &report["header"]["title"]["text"]
+            } else {
+                &report["title"]
+            };
+            assert_eq!(title, &json!(expected));
         }
         if let Some(entries) = report["entries"].as_array() {
             assert!(entries.len() <= 5);
@@ -502,7 +512,7 @@ async fn canonical_file_census_summary_reaches_bounded_local_mcp_with_no_native_
             true,
         )
         .unwrap();
-        let expected = culprit_checks::storage::explain(&read).unwrap();
+        let expected = culprit_core::analysis::storage::explain(&read).unwrap();
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));

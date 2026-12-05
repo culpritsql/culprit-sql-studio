@@ -1,0 +1,330 @@
+//! Interpret an already qualified maintenance point without claiming a lock owner or completion.
+
+use culprit_check_kit::request_work::counter_metrics;
+use culprit_model::{Counter, Metric, key, t};
+use culprit_postgres_family_knowledge::maintenance_command::MaintenanceCommand;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct PostgresIndexBuildProgress {
+    pub blocks_total: Option<String>,
+    pub blocks_done: Option<String>,
+    pub tuples_total: Option<String>,
+    pub tuples_done: Option<String>,
+    pub lockers_total: Option<String>,
+    pub lockers_done: Option<String>,
+    /// A raw PID cannot establish another session's generation or SQL.
+    pub current_locker_pid: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct PostgresVacuumProgress {
+    pub heap_blks_total: Option<String>,
+    pub heap_blks_scanned: Option<String>,
+    pub heap_blks_vacuumed: Option<String>,
+    pub index_vacuum_count: Option<String>,
+    /// Legacy tuple counts and newer byte/item counters describe different native populations.
+    pub max_dead_tuples: Option<String>,
+    pub num_dead_tuples: Option<String>,
+    pub indexes_total: Option<String>,
+    pub indexes_processed: Option<String>,
+    pub max_dead_tuple_bytes: Option<String>,
+    pub dead_tuple_bytes: Option<String>,
+    pub num_dead_item_ids: Option<String>,
+    /// Native float8 milliseconds, not an exact integer or complete execution delay. Zero can be untracked.
+    pub cost_delay_ms: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct PostgresAnalyzeProgress {
+    pub sample_blks_total: Option<String>,
+    pub sample_blks_scanned: Option<String>,
+    pub ext_stats_total: Option<String>,
+    pub ext_stats_computed: Option<String>,
+    pub child_tables_total: Option<String>,
+    pub child_tables_done: Option<String>,
+    pub current_child_table_relid: Option<String>,
+    pub cost_delay_ms: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct PostgresClusterProgress {
+    pub heap_tuples_scanned: Option<String>,
+    pub heap_tuples_written: Option<String>,
+    pub heap_blks_total: Option<String>,
+    pub heap_blks_scanned: Option<String>,
+    pub index_rebuild_count: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum PostgresMaintenanceWork {
+    IndexBuild { progress: Box<PostgresIndexBuildProgress> },
+    Vacuum { progress: Box<PostgresVacuumProgress> },
+    Analyze { progress: Box<PostgresAnalyzeProgress> },
+    Cluster { progress: Box<PostgresClusterProgress> },
+}
+
+impl PostgresMaintenanceWork {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::IndexBuild { .. } => "postgres-index-build",
+            Self::Vacuum { .. } => "postgres-vacuum",
+            Self::Analyze { .. } => "postgres-analyze",
+            Self::Cluster { .. } => "postgres-cluster",
+        }
+    }
+
+    pub fn accepts_command(&self, command: MaintenanceCommand) -> bool {
+        match self {
+            Self::IndexBuild { .. } => command.is_index_build(),
+            Self::Vacuum { .. } => command == MaintenanceCommand::Vacuum,
+            Self::Analyze { .. } => command == MaintenanceCommand::Analyze,
+            Self::Cluster { .. } => {
+                matches!(command, MaintenanceCommand::Cluster | MaintenanceCommand::VacuumFull)
+            }
+        }
+    }
+
+    pub fn has_index_reference(&self) -> bool {
+        matches!(self, Self::IndexBuild { .. } | Self::Cluster { .. })
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let counters = match self {
+            Self::IndexBuild { progress: p } => vec![
+                &p.blocks_total,
+                &p.blocks_done,
+                &p.tuples_total,
+                &p.tuples_done,
+                &p.lockers_total,
+                &p.lockers_done,
+                &p.current_locker_pid,
+            ],
+            Self::Vacuum { progress: p } => {
+                if !p.cost_delay_ms.as_deref().is_none_or(native_milliseconds) {
+                    return false;
+                }
+                vec![
+                    &p.heap_blks_total,
+                    &p.heap_blks_scanned,
+                    &p.heap_blks_vacuumed,
+                    &p.index_vacuum_count,
+                    &p.max_dead_tuples,
+                    &p.num_dead_tuples,
+                    &p.indexes_total,
+                    &p.indexes_processed,
+                    &p.max_dead_tuple_bytes,
+                    &p.dead_tuple_bytes,
+                    &p.num_dead_item_ids,
+                ]
+            }
+            Self::Analyze { progress: p } => {
+                if !p.current_child_table_relid.as_deref().is_none_or(oid)
+                    || !p.cost_delay_ms.as_deref().is_none_or(native_milliseconds)
+                {
+                    return false;
+                }
+                vec![
+                    &p.sample_blks_total,
+                    &p.sample_blks_scanned,
+                    &p.ext_stats_total,
+                    &p.ext_stats_computed,
+                    &p.child_tables_total,
+                    &p.child_tables_done,
+                ]
+            }
+            Self::Cluster { progress: p } => vec![
+                &p.heap_tuples_scanned,
+                &p.heap_tuples_written,
+                &p.heap_blks_total,
+                &p.heap_blks_scanned,
+                &p.index_rebuild_count,
+            ],
+        };
+        counters.into_iter().flatten().all(|value| canonical_counter(value))
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum PostgresIndexWaitPhase {
+    WritersBeforeBuild,
+    WritersBeforeValidation,
+    OldSnapshots,
+    ReadersBeforeMarkingDead,
+    ReadersBeforeDropping,
+}
+
+impl PostgresIndexWaitPhase {
+    // These exact native command/phase pairs are documented from PostgreSQL 12 onward:
+    // https://www.postgresql.org/docs/12/progress-reporting.html#CREATE-INDEX-PROGRESS-REPORTING
+    pub fn from_native(command: MaintenanceCommand, phase: &str) -> Option<Self> {
+        use MaintenanceCommand::{CreateIndexConcurrently, ReindexConcurrently};
+        match (command, phase) {
+            (CreateIndexConcurrently | ReindexConcurrently, "waiting for writers before build") => {
+                Some(Self::WritersBeforeBuild)
+            }
+            (CreateIndexConcurrently | ReindexConcurrently, "waiting for writers before validation") => {
+                Some(Self::WritersBeforeValidation)
+            }
+            (CreateIndexConcurrently | ReindexConcurrently, "waiting for old snapshots") => Some(Self::OldSnapshots),
+            (ReindexConcurrently, "waiting for readers before marking dead") => Some(Self::ReadersBeforeMarkingDead),
+            (ReindexConcurrently, "waiting for readers before dropping") => Some(Self::ReadersBeforeDropping),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct PostgresIndexBuildWait {
+    pub phase: PostgresIndexWaitPhase,
+    /// A point-reported PID has no independently captured backend or transaction generation.
+    pub unresolved_locker_pid: Option<String>,
+}
+
+fn canonical_counter(value: &str) -> bool {
+    Counter::parse(value).is_ok()
+}
+
+fn oid(value: &str) -> bool {
+    canonical_counter(value) && value.parse::<u32>().is_ok()
+}
+
+fn native_milliseconds(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.parse::<f64>().is_ok_and(|number| number.is_finite() && number >= 0.0)
+}
+
+pub fn limitations<'a>(rows: impl Iterator<Item = &'a PostgresMaintenanceWork> + Clone, limitations: &mut Vec<String>) {
+    if rows.clone().any(|work| {
+        matches!(
+            work,
+            PostgresMaintenanceWork::IndexBuild { progress }
+                if progress.current_locker_pid.as_deref().is_some_and(|pid| pid != "0")
+        )
+    }) {
+        limitations.push(t!("view.maintenance_progress.limit.locker"));
+    }
+    if rows.into_iter().any(|work| match work {
+        PostgresMaintenanceWork::Vacuum { progress } => progress.cost_delay_ms.is_some(),
+        PostgresMaintenanceWork::Analyze { progress } => progress.cost_delay_ms.is_some(),
+        _ => false,
+    }) {
+        limitations.push(t!("view.maintenance_progress.limit.cost_delay"));
+    }
+}
+
+pub fn explain_wait(phase: PostgresIndexWaitPhase) -> (String, String, String) {
+    let (explanation, investigation) = match phase {
+        PostgresIndexWaitPhase::WritersBeforeBuild => (
+            t!("view.maintenance_progress.wait.writers_before_build"),
+            t!("view.maintenance_progress.wait.investigate_writers"),
+        ),
+        PostgresIndexWaitPhase::WritersBeforeValidation => (
+            t!("view.maintenance_progress.wait.writers_before_validation"),
+            t!("view.maintenance_progress.wait.investigate_writers"),
+        ),
+        PostgresIndexWaitPhase::OldSnapshots => (
+            t!("view.maintenance_progress.wait.old_snapshots"),
+            t!("view.maintenance_progress.wait.investigate_snapshots"),
+        ),
+        PostgresIndexWaitPhase::ReadersBeforeMarkingDead => (
+            t!("view.maintenance_progress.wait.readers_before_marking_dead"),
+            t!("view.maintenance_progress.wait.investigate_readers"),
+        ),
+        PostgresIndexWaitPhase::ReadersBeforeDropping => (
+            t!("view.maintenance_progress.wait.readers_before_dropping"),
+            t!("view.maintenance_progress.wait.investigate_readers"),
+        ),
+    };
+    (explanation, investigation, t!("view.maintenance_progress.wait.verify"))
+}
+
+pub fn explain_work(work: &PostgresMaintenanceWork) -> (String, Vec<Metric>) {
+    match work {
+        PostgresMaintenanceWork::IndexBuild { progress: p } => (
+            t!("view.maintenance_progress.entry.postgres"),
+            counter_metrics([
+                (key!("view.maintenance_progress.metric.blocks_done"), &p.blocks_done),
+                (key!("view.maintenance_progress.metric.blocks_total"), &p.blocks_total),
+                (key!("view.maintenance_progress.metric.tuples_done"), &p.tuples_done),
+                (key!("view.maintenance_progress.metric.tuples_total"), &p.tuples_total),
+                (key!("view.maintenance_progress.metric.lockers_done"), &p.lockers_done),
+                (key!("view.maintenance_progress.metric.lockers_total"), &p.lockers_total),
+                (key!("view.maintenance_progress.metric.locker_pid"), &p.current_locker_pid),
+            ]),
+        ),
+        PostgresMaintenanceWork::Vacuum { progress: p } => (
+            t!("view.maintenance_progress.entry.vacuum"),
+            counter_metrics([
+                (key!("view.maintenance_progress.metric.heap_blocks_total"), &p.heap_blks_total),
+                (key!("view.maintenance_progress.metric.heap_blocks_scanned"), &p.heap_blks_scanned),
+                (key!("view.maintenance_progress.metric.heap_blocks_vacuumed"), &p.heap_blks_vacuumed),
+                (key!("view.maintenance_progress.metric.index_vacuum_cycles"), &p.index_vacuum_count),
+                (key!("view.maintenance_progress.metric.legacy_dead_tuple_capacity"), &p.max_dead_tuples),
+                (key!("view.maintenance_progress.metric.legacy_dead_tuples"), &p.num_dead_tuples),
+                (key!("view.maintenance_progress.metric.vacuum_indexes_total"), &p.indexes_total),
+                (key!("view.maintenance_progress.metric.vacuum_indexes_processed"), &p.indexes_processed),
+                (key!("view.maintenance_progress.metric.dead_item_capacity_bytes"), &p.max_dead_tuple_bytes),
+                (key!("view.maintenance_progress.metric.dead_item_bytes"), &p.dead_tuple_bytes),
+                (key!("view.maintenance_progress.metric.dead_item_ids"), &p.num_dead_item_ids),
+                (key!("view.maintenance_progress.metric.cost_delay_ms"), &p.cost_delay_ms),
+            ]),
+        ),
+        PostgresMaintenanceWork::Analyze { progress: p } => (
+            t!("view.maintenance_progress.entry.analyze"),
+            counter_metrics([
+                (key!("view.maintenance_progress.metric.sample_blocks_total"), &p.sample_blks_total),
+                (key!("view.maintenance_progress.metric.sample_blocks_scanned"), &p.sample_blks_scanned),
+                (key!("view.maintenance_progress.metric.extended_statistics_total"), &p.ext_stats_total),
+                (key!("view.maintenance_progress.metric.extended_statistics_computed"), &p.ext_stats_computed),
+                (key!("view.maintenance_progress.metric.child_tables_total"), &p.child_tables_total),
+                (key!("view.maintenance_progress.metric.child_tables_done"), &p.child_tables_done),
+                (key!("view.maintenance_progress.metric.child_table_oid"), &p.current_child_table_relid),
+                (key!("view.maintenance_progress.metric.cost_delay_ms"), &p.cost_delay_ms),
+            ]),
+        ),
+        PostgresMaintenanceWork::Cluster { progress: p } => (
+            t!("view.maintenance_progress.entry.cluster"),
+            counter_metrics([
+                (key!("view.maintenance_progress.metric.heap_tuples_scanned"), &p.heap_tuples_scanned),
+                (key!("view.maintenance_progress.metric.heap_tuples_written"), &p.heap_tuples_written),
+                (key!("view.maintenance_progress.metric.heap_blocks_total"), &p.heap_blks_total),
+                (key!("view.maintenance_progress.metric.heap_blocks_scanned"), &p.heap_blks_scanned),
+                (key!("view.maintenance_progress.metric.index_rebuilds"), &p.index_rebuild_count),
+            ]),
+        ),
+    }
+}

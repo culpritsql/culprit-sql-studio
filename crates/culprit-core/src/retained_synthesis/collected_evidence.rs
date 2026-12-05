@@ -37,6 +37,8 @@ pub use {
 mod tests;
 mod window;
 use crate::retained_synthesis::retained_access::RetainedAccess;
+#[cfg(any(test, feature = "test-support"))]
+pub use window::analyze_originals as analyze_window_originals;
 pub use window::analyze_window_with_in;
 #[cfg(any(test, feature = "test-support"))]
 pub use window::{analyze_window, analyze_window_with};
@@ -72,7 +74,7 @@ pub fn analyze_with_limit(
     limit: usize,
 ) -> Result<CollectedQueryAnalysis> {
     let roster = culprit_portable_roster::builtin_roster();
-    analyze_with_limit_in(capture, population, limit, &culprit_checks::Pipeline::builtin(), &roster)
+    analyze_with_limit_in(capture, population, limit, &culprit_core::analysis::Pipeline::builtin(), &roster)
 }
 
 pub fn analyze_with_limit_in(

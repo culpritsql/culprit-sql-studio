@@ -20,6 +20,8 @@ use culprit_model::{
     PortablePlanRule, catalog_key, t,
 };
 
+mod assessment;
+pub use assessment::{PlanAssessment, assess_in, assess_recorded_in};
 mod catalog;
 mod conversions;
 mod growth;

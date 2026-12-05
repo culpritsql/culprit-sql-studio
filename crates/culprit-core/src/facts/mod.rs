@@ -1222,10 +1222,124 @@ impl crate::telemetry::SourceReadQuestion {
         match engine {
             ref owner if *owner == crate::engine_ids::MSSQL => mssql::snapshot_question_scope(self),
             ref owner if *owner == crate::engine_ids::POSTGRES => postgres::snapshot_question_scope(self),
-            ref owner if *owner == crate::engine_ids::MYSQL => mysql::snapshot_question_scope(self),
-            ref owner if *owner == crate::engine_ids::YUGABYTE => yugabyte::snapshot_question_scope(self),
-            ref owner if *owner == crate::engine_ids::SQLITE => sqlite::snapshot_question_scope(self),
-            ref owner if *owner == crate::engine_ids::CLICKHOUSE => clickhouse::snapshot_question_scope(self),
+            _ => None,
+        }
+    }
+}
+
+mod report_projection;
+pub(crate) use report_projection::CleanupObservation;
+
+impl EngineFact {
+    pub(crate) fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
+        match self {
+            Self::Mssql(fact) => fact.native_schedule(),
+            Self::Postgres(fact) => fact.native_schedule(),
+            Self::Mysql(fact) => fact.native_schedule(),
+            _ => None,
+        }
+    }
+
+    fn cleanup_observation(&self) -> Option<CleanupObservation<'_>> {
+        match self {
+            Self::Mssql(fact) => fact.cleanup_observation(),
+            Self::Postgres(fact) => fact.cleanup_observation(),
+            _ => None,
+        }
+    }
+
+    fn log_file_reset(&self) -> Option<&crate::ResetMarker> {
+        match self {
+            Self::Mssql(fact) => fact.log_file_reset(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn commit_observation(
+        &self,
+        original: crate::CommitPipelineOriginal,
+    ) -> Option<crate::CommitPipelineFact> {
+        match self {
+            Self::Mssql(fact) => fact.commit_observation(original),
+            _ if self.is_maintenance_progress_sample() => {
+                Some(crate::CommitPipelineFact::Engine { original, fact: self.clone() })
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn commit_context_summary(&self) -> Option<String> {
+        match self {
+            Self::Mssql(fact) => fact.commit_context_summary(),
+            _ if self.is_maintenance_progress_sample() => {
+                Some(culprit_postgres_knowledge::family::maintenance_commit_context())
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn native_failure_descriptor(
+        &self,
+    ) -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>> {
+        match self {
+            Self::Mysql(fact) => fact.native_failure_descriptor(),
+            Self::Postgres(fact) => fact.native_failure_descriptor(),
+            Self::Mssql(fact) => fact.native_failure_descriptor(),
+            _ => None,
+        }
+    }
+
+    fn request_work_entry(&self) -> crate::Result<crate::CurrentRequestWorkEntry> {
+        match self {
+            Self::Clickhouse(fact) => fact.request_work_entry(),
+            Self::Mysql(fact) => fact.request_work_entry(),
+            Self::Postgres(fact) => fact.request_work_entry(),
+            Self::Mssql(fact) => fact.request_work_entry(),
+            _ => Err(crate::locate_error!(crate::Error::invalid(crate::t!("view.current_request_work.invalid")))),
+        }
+    }
+
+    fn statement_event_work(&self) -> Option<&crate::telemetry::MysqlCurrentRequestWorkObservation> {
+        match self {
+            Self::Mysql(fact) => fact.statement_event_work(),
+            _ => None,
+        }
+    }
+
+    fn maintenance_progress_entry(&self) -> crate::Result<crate::MaintenanceProgressEntry> {
+        match self {
+            Self::Postgres(fact) => fact.maintenance_progress_entry(),
+            Self::Yugabyte(fact) => fact.maintenance_progress_entry(),
+            _ => Err(crate::locate_error!(crate::Error::invalid(crate::t!("view.maintenance_progress.invalid")))),
+        }
+    }
+
+    fn has_member_progress(&self) -> bool {
+        matches!(self, Self::Yugabyte(fact) if fact.is_maintenance_progress_sample())
+    }
+
+    fn maintenance_work(&self) -> Option<&crate::telemetry::PostgresMaintenanceWork> {
+        match self {
+            Self::Postgres(fact) => fact.maintenance_point().map(|row| &row.work),
+            _ => None,
+        }
+    }
+
+    fn secondary_recovery_context(
+        &self,
+        answer: &crate::telemetry::ReadableSecondaryRecoveryAnswer,
+        report: &mut crate::telemetry::ReadableSecondaryRecoveryReport,
+    ) -> crate::Result<crate::telemetry::BlockingRequestState> {
+        match self {
+            Self::Postgres(fact) => fact.secondary_recovery_context(answer, report),
+            Self::Mssql(fact) => fact.secondary_recovery_context(answer, report),
+            _ => Err(crate::locate_error!(crate::telemetry::CollectionStop::InvalidPage.error())),
+        }
+    }
+
+    pub(crate) fn replication_conditions(&self) -> Option<Vec<crate::ReplicationCondition>> {
+        match self {
+            Self::Mssql(fact) => fact.replication_conditions(),
             _ => None,
         }
     }

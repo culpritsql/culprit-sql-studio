@@ -95,7 +95,7 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
     });
     let query = q.id.clone();
     let engine = ws.roster().require(&engine_ids::YUGABYTE).unwrap();
-    let report = culprit_checks::analyze_admitted(snapshot, &[], ws.roster(), engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), engine).unwrap();
     culprit_workspace::reports::save(&ws.connection_reports_dir("native-cache"), &report).unwrap();
     let plan = ws.query_plan_at("native-cache", &query, Some("-123"), Some(&report.snapshot.id)).await.unwrap();
     assert!(plan.facts().constants_redacted && plan.facts().estimated_cost_unavailable);
@@ -160,7 +160,7 @@ impl Check for Marker {
         _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
         let owner = engine.resolved().expect("the plug-in receives the admitted engine");
-        let report = culprit_checks::analyze_admitted(snapshot.clone(), &[], &self.0, owner).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &self.0, owner).unwrap();
         let mut f = report.findings.into_iter().next().expect("the demo has findings");
         f.check = culprit_core::CheckId::parse("acme.marker").expect("declared check ID");
         f.id = culprit_core::FindingId::new(&f.check, "demo").expect("fixture finding ID");
@@ -365,8 +365,8 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
         .expect("explained");
     assert_eq!((plan.root.facts().sort_space_kb, plan.root.facts().sort_on_disk), (Some(20480.0), Some(true)));
     assert_eq!(plan.facts().elapsed_ms, Some(815.1));
-    let spill = culprit_checks::plan_presentation::insights_in(
-        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&plan)),
+    let spill = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&plan)),
     )
     .unwrap()
     .items
@@ -549,7 +549,7 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_c
 async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_clerk_coverage() {
     let report = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::MemoryClerks).await;
     let snapshot = &report.snapshot;
-    assert!(culprit_checks::memory_clerks::explain_snapshot(snapshot).unwrap().is_some());
+    assert!(culprit_core::analysis::memory_clerks::explain_snapshot(snapshot).unwrap().is_some());
     assert!(snapshot.source_outcome(culprit_core::source_id::MEMORY_CLERKS).is_none());
     assert_shared_resource_fallbacks(snapshot, 0);
     let no_read = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::None).await;
@@ -716,13 +716,13 @@ async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_poin
     snapshot.id = "20260828T120000.000Z".into();
     snapshot.connection = "replayed".into();
     let owner = ws.roster().require(&engine_ids::POSTGRES).unwrap();
-    let selected = culprit_checks::analyze_admitted(snapshot.clone(), &[], ws.roster(), owner).unwrap();
+    let selected = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], ws.roster(), owner).unwrap();
     let q = selected.snapshot.queries().iter().find(|q| q.plan.is_some() && q.executions > 1.0).unwrap();
     let dir = ws.connection_reports_dir("replayed");
     culprit_workspace::reports::save(&dir, &selected).unwrap();
     snapshot.id = "20260828T130000.000Z".into();
     snapshot.workload = None;
-    let latest = culprit_checks::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
+    let latest = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
     culprit_workspace::reports::save(&dir, &latest).unwrap();
     let actual = ws.index_advice_at("replayed", &selected.snapshot.id).unwrap();
     let expected = ws.index_advice_for_in(selected.clone()).unwrap();

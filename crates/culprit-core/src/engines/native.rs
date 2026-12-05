@@ -14,6 +14,45 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// Configuration decisions and wording from the admitted native owner.
+    fn configuration_cases<'s>(
+        &self,
+        _snapshot: &'s crate::SnapshotDraft,
+        _access: crate::EngineAccess,
+        _plans: crate::CheckPlans<'_>,
+    ) -> Vec<crate::analysis::ConfigCase<'s>> {
+        Vec::new()
+    }
+
+    fn read_committed_snapshot_off(&self, _snapshot: &crate::SnapshotDraft) -> bool {
+        false
+    }
+
+    fn permits_table_index_advice(&self, _snapshot: &crate::SnapshotDraft, _schema: &str, _table: &str) -> bool {
+        true
+    }
+
+    /// Statistics age rules supplied by the native owner for a selected catalog.
+    fn stale_statistics(
+        &self,
+        _snapshot: &crate::SnapshotDraft,
+    ) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
+        Vec::new()
+    }
+
+    fn automatic_statistics_updates(&self, _snapshot: &crate::SnapshotDraft) -> bool {
+        false
+    }
+
+    /// Native worker queue and source-qualified accumulated waits.
+    fn worker_queue(
+        &self,
+        _snapshot: &crate::SnapshotDraft,
+        _access: crate::EngineAccess,
+    ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
+        None
+    }
+
     /// Ordered archive coverage placeholders contributed by this native owner.
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         &[]
@@ -258,7 +297,7 @@ impl NativeEngineSpec for UnregisteredNativeSpec {
     }
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        change.separate_index(|| crate::t!("common.widen_index.no_include", engine = change.server.engine.as_str()))
+        change.separate_index(|| crate::t!("common.widen_index.no_include", engine = change.server().engine.as_str()))
     }
 }
 

@@ -2,7 +2,7 @@
 use super::super::*;
 use crate::collected_resource_analysis::CollectedCacheEntryMemoryAnalysis;
 use crate::telemetry::MssqlDataset;
-use culprit_checks::cache_entry_memory::CacheEntryMemoryEvidence;
+use culprit_core::analysis::cache_entry_memory::CacheEntryMemoryEvidence;
 use culprit_model::locate_error;
 
 pub fn cache_entry_memory(
@@ -15,9 +15,13 @@ pub fn cache_entry_memory(
     let current = CapturedEntries::new(capture)?;
     let report = if let Some(baseline) = baseline {
         let previous = CapturedEntries::new(baseline)?;
-        culprit_checks::cache_entry_memory::compare(previous.evidence(), current.evidence())?
+        culprit_core::analysis::cache_entry_memory::compare(previous.evidence(), current.evidence())?
     } else {
-        culprit_checks::cache_entry_memory::explain(&current.context, &current.observations, Some(&current.source))?
+        culprit_core::analysis::cache_entry_memory::explain(
+            &current.context,
+            &current.observations,
+            Some(&current.source),
+        )?
     };
     Ok(CollectedCacheEntryMemoryAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),

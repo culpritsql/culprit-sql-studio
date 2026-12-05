@@ -20,7 +20,7 @@ use fixture::*;
 async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_population_verdicts() {
     let query = query().await;
     let primary = query.verified_original().unwrap();
-    let pipeline = culprit_checks::Pipeline::builtin().with_check_in(
+    let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
         Arc::new(PopulationDependentFinding),
         culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     );
@@ -70,7 +70,7 @@ async fn retained_catalogs_feed_the_installed_pipeline_once_without_current_sche
     let mut originals: Vec<&dyn OriginalProjection> = vec![&primary];
     originals.extend(catalogs.iter().map(|catalog| catalog as &dyn OriginalProjection));
     let entered = Arc::new(AtomicBool::new(false));
-    let pipeline = culprit_checks::Pipeline::builtin().with_prepare(Arc::new(CatalogWitness(entered.clone())));
+    let pipeline = culprit_core::analysis::Pipeline::builtin().with_prepare(Arc::new(CatalogWitness(entered.clone())));
     let policy = ChecksSynthesizer::new_in(
         Arc::new(pipeline),
         "retained-catalog-policy-1",
@@ -107,7 +107,7 @@ async fn retained_catalogs_feed_the_installed_pipeline_once_without_current_sche
     output.validate().unwrap();
 }
 struct CatalogWitness(Arc<AtomicBool>);
-impl culprit_checks::pipeline::Prepare for CatalogWitness {
+impl culprit_core::analysis::pipeline::Prepare for CatalogWitness {
     fn name(&self) -> &str {
         "retained catalog contract witness"
     }
@@ -174,7 +174,7 @@ async fn foreign_scope_future_partial_and_changed_generation_catalogs_remain_raw
             &primary,
             vec![],
             primary.collected_until(),
-            &culprit_checks::Pipeline::builtin(),
+            &culprit_core::analysis::Pipeline::builtin(),
         )
         .unwrap();
         context.apply(&mut snapshot);
@@ -200,7 +200,7 @@ async fn native_filter_versions_are_distinct_after_redaction_and_unavailable_fil
             &primary,
             vec![],
             primary.collected_until(),
-            &culprit_checks::Pipeline::builtin(),
+            &culprit_core::analysis::Pipeline::builtin(),
         )
         .unwrap();
         context.apply(&mut snapshot);
@@ -930,7 +930,7 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
     let dup = dups[0];
     assert_eq!(dup.finding.subject.name, "public.users.users_email_idx_dup");
 
-    // Live vs archived parity: feeding the reconstructed snapshot's indexes to `culprit_checks::analyze` yields the
+    // Live vs archived parity: feeding the reconstructed snapshot's indexes to the concrete analysis pipeline yields the
     // exact same duplicate-index finding set.
     let tbl_orig = tbl_cap.verified_original().unwrap();
     let col_orig = col_cap.verified_original().unwrap();
@@ -939,7 +939,7 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
     let retained = crate::collected_evidence::analyze_catalog_originals(
         &idx_orig,
         &[&idx_orig, &tbl_orig, &col_orig, &fk_orig],
-        &culprit_checks::Pipeline::builtin(),
+        &culprit_core::analysis::Pipeline::builtin(),
     )
     .unwrap();
     assert!(retained.issues.is_empty(), "expression index must not mark Indexes partial: {:?}", retained.issues);
@@ -1159,7 +1159,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
     let retained = crate::collected_evidence::analyze_catalog_originals(
         &fk_orig,
         &[&fk_orig, &tbl_orig, &col_orig, &idx_orig],
-        &culprit_checks::Pipeline::builtin(),
+        &culprit_core::analysis::Pipeline::builtin(),
     )
     .unwrap();
     assert!(retained.issues.is_empty(), "functional MySQL index must not poison Indexes: {:?}", retained.issues);
@@ -1395,7 +1395,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     let retained = crate::collected_evidence::analyze_catalog_originals(
         &idx_orig,
         &[&idx_orig, &tbl_orig, &col_orig, &fk_orig, &ck_orig],
-        &culprit_checks::Pipeline::builtin(),
+        &culprit_core::analysis::Pipeline::builtin(),
     )
     .unwrap();
     assert!(retained.issues.is_empty(), "{:?}", retained.issues);

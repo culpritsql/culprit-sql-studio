@@ -109,11 +109,12 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
     for Case { name, plan, operator, time_share } in cases() {
         let roster = ws.roster();
         let admitted = culprit_core::engines::PlanView::resolve(&plan, roster).unwrap();
-        let view = culprit_checks::plan_presentation::plan_view_resolved(admitted).unwrap();
+        let view = culprit_core::analysis::plan_presentation::plan_view_resolved(admitted).unwrap();
         let selected = if view.timed_total_ms.is_some() { view.hottest_time } else { view.hottest_cost };
         assert_eq!(selected, Some(operator), "{name}");
         let node = plan.nodes().into_iter().find(|node| node.id == operator).unwrap();
-        let cost_share = culprit_checks::plan_presentation::PlanInput::from_view(admitted).step_share(node).unwrap();
+        let cost_share =
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(admitted).step_share(node).unwrap();
         let op = node.op.clone();
         let mut label = op.clone();
         if let Some(object) = &node.object {
@@ -136,7 +137,7 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         let query_id = queries[0].id.clone();
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&snapshot.server.engine).unwrap();
-        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         reports::save_for_connection(&ws, &connection, &report).unwrap();
 
         let args = json!({ "connection": connection, "query_id": query_id });

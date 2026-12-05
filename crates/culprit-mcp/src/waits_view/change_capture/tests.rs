@@ -59,7 +59,7 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
             .unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&snapshot.server.engine).unwrap();
-    let mut report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+    let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
     report.change_capture = culprit_core::ChangeCaptureReports { cdc: Some(vec![]), change_feed: None };
     let mut response = json!({});
     attach(&mut response, &report);

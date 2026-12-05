@@ -24,6 +24,12 @@ mod telemetry_finding {
         pub base: culprit_model::finding::Finding<crate::FindingFacts>,
     }
 
+    impl From<culprit_model::finding::Finding> for Finding {
+        fn from(finding: culprit_model::finding::Finding) -> Self {
+            Self { base: finding.map_facts(|base| crate::FindingFacts { base, ..Default::default() }) }
+        }
+    }
+
     impl std::ops::Deref for Finding {
         type Target = culprit_model::finding::Finding<crate::FindingFacts>;
 
@@ -185,7 +191,7 @@ mod telemetry_finding {
         pub managed_instance_resources: Option<Box<crate::ManagedInstanceResourceReport>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub suspect_pages: Option<Box<crate::SuspectPageHistoryReport>>,
+        pub sections: Option<Vec<crate::GenericSection>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub wait_counters: Option<Box<crate::WaitCounterReport>>,
@@ -198,6 +204,9 @@ mod telemetry_finding {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub jobs: Option<Box<crate::JobsReport>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub job_section: Option<Box<crate::JobsSection<crate::JobEntryRow>>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub statement_work: Option<Box<crate::StatementWorkReport>>,
@@ -295,6 +304,12 @@ mod telemetry_finding {
         }
     }
 
+    impl OperationalReports {
+        pub fn section(&self, id: &str) -> Option<&crate::GenericSection> {
+            self.sections.as_deref()?.iter().find(|section| section.header.id == id)
+        }
+    }
+
     impl Report {
         fn snapshot_identities_match(&self) -> bool {
             self.snapshot.identity_names_this_database()
@@ -308,7 +323,25 @@ mod telemetry_finding {
             &self,
             visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
         ) -> crate::OwnerWalkResult {
-            visitor.check_integrity(self.snapshot_identities_match())
+            let matches_scan = |origin: &culprit_model::SectionProvenance| {
+                origin.engine == self.snapshot.server.engine
+                    && origin.scan_id.as_deref() == Some(self.snapshot.id.as_str())
+                    && origin.taken_at.as_str() == self.snapshot.taken_at
+                    && origin.database == self.snapshot.identity
+            };
+            visitor.check_integrity(
+                self.snapshot_identities_match()
+                    && self.operational.sections.iter().flatten().all(|section| {
+                        matches_scan(&section.header.provenance)
+                            && (section.header.id != crate::reports::suspect_pages::SECTION_ID
+                                || self.snapshot.server.engine == crate::engine_ids::MSSQL)
+                    })
+                    && self
+                        .operational
+                        .job_section
+                        .as_ref()
+                        .is_none_or(|section| matches_scan(&section.header.provenance)),
+            )
         }
 
         /// The input the analysis read: the retained original, or, for a report without retained evidence (`--json`

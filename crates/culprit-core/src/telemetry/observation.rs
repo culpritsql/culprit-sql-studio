@@ -1391,7 +1391,7 @@ impl CollectionDescription {
                     return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 if !snapshot.dataset.is_mssql_database_catalog()
-                    || !super::mssql::supports_database_local_catalog_owner(self.target.engine())
+                    || !culprit_mssql::read_sources::supports_database_local_catalog_owner(&self.target.engine())
                     || self.target.database().is_none()
                     || !declared.accepts_completion(&snapshot)
                     || !execution.has_qualified_local_owner()
