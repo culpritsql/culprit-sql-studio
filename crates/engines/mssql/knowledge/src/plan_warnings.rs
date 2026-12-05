@@ -4,7 +4,6 @@ use culprit_check_kit::{
     MetricEvidence, MetricValue, Wording, Words,
     plan_warnings::{NativeWarning, NativeWarnings, WarningAuthority},
 };
-use culprit_model::plan::PortablePlan;
 use culprit_model::{
     Fix, MetricKey, Unit,
     catalog::{StatisticsInfo, TableStat},

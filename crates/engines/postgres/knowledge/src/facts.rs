@@ -1,4 +1,7 @@
 //! PostgreSQL and TimescaleDB's closed catalog of native originals.
+use crate::timescale::jobs::evidence::{
+    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+};
 use crate::{
     secondary_recovery::{self, PostgresReadableSecondaryRecoveryPoint},
     transaction_metadata::{self, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata},
