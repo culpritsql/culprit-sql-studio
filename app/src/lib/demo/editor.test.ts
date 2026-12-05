@@ -1,0 +1,99 @@
+import { expect, test } from "bun:test";
+import pgDemo from "../../../../fixtures/pg-demo.report.json";
+import type { Engine } from "../../gen/Engine";
+import type { Report } from "../../gen/Report";
+import type { TablePreviewOptions } from "../../gen/TablePreviewOptions";
+import { EditorExecution, type ExecutionApi, type Output } from "../editor-execution";
+import { fromRust } from "../rust-json";
+import { demoEditor } from "./editor";
+
+const report = fromRust<Report>(pgDemo);
+const engine = report.snapshot.server.engine;
+const connection = report.snapshot.connection;
+const unsupported = async () => { throw new Error("Unsupported demo statement"); };
+const unsupportedFilter = async () => { throw new Error("Unsupported demo filter"); };
+const client = demoEditor((name) => name === connection ? report : null, unsupported, unsupportedFilter);
+
+test("the demo editor runs both fixture reads and explains only the last statement", async () => {
+  const first = "SELECT * FROM public.orders";
+  const last = "SELECT * FROM public.customers";
+  const sql = first + "; " + last + ";";
+  const planned: string[] = [];
+  const shown: Output[] = [];
+  const plan = report.snapshot.workload?.queries.find((query) => query.plan)?.plan;
+  if (!plan) throw new Error("Expected a captured plan in the demo");
+  const api: ExecutionApi = {
+    ...client,
+    explain: async (_name, statement) => { planned.push(statement); return plan; },
+    prepareRunApproval: async () => null,
+    checkStatement: unsupported,
+    lintSql: async () => [],
+    runApproved: unsupported,
+  };
+  const editor = new EditorExecution(async () => api, (_tab, output) => shown.push(output), () => {});
+
+  expect(await editor.run("query", { connection, engine, sql, limit: 100, production: false })).toBe("rows");
+  const rows = shown.at(-1);
+  expect(rows?.kind).toBe("rows");
+  if (rows?.kind !== "rows") throw new Error("Expected both result sets");
+  expect(rows.results.map((entry) => entry.sql)).toEqual([first, last]);
+  expect(rows.results.map((entry) => entry.result.columns)).toEqual([
+    ["id", "customer_id", "status", "total", "note", "created_at"],
+    ["id", "email", "name", "region", "created_at"],
+  ]);
+  expect(rows.results.every((entry) => entry.result.rows.length > 0)).toBe(true);
+
+  expect(await editor.explain("query", connection, engine, sql, "estimated")).toBe("plan");
+  expect(planned).toEqual([last]);
+});
+
+test("demo statement boundaries respect generated grammar, including the shared Postgres syntax", async () => {
+  const cases: [Engine, string, string][] = [
+    ["mssql", "SELECT [a]];b] /* ; /* nested ; */ comment */", "\r\nGO 2 -- batch\r\n"],
+    ["postgres", "SELECT $tag$; <table>$tag$, E'a\\';b'", ";"],
+    ["yugabyte", "SELECT $$a;b$$, \"a;name\"", ";"],
+    ["mysql", "SELECT 'a\\';b', `name;part` # ; comment", "\n;"],
+    ["sqlite", "SELECT 'ends with a backslash\\', [a;b]", ";"],
+    ["clickhouse", "SELECT $2$semi;colon$2$, “name;part”", ";"],
+  ];
+  for (const [owner, first, separator] of cases) {
+    expect(await client.prepareEditorSql(owner, first + separator + "SELECT 2; -- end")).toEqual({
+      statements: [first, "SELECT 2"],
+      can_open: true,
+    });
+  }
+  expect(await client.prepareEditorSql(engine, "-- nothing;\n; /* ; */ SELECT * FROM <table>;")).toEqual({
+    statements: [], can_open: false,
+  });
+});
+
+test("demo table preview returns the same quoted SQL as the editor draft", async () => {
+  const options: TablePreviewOptions = { schema: "public", table: "orders", filter: null, order: null, limit: 3 };
+  const sql = 'SELECT * FROM "public"."orders" LIMIT 3';
+  expect(await client.previewSql(engine, options)).toBe(sql);
+  const preview = await client.previewTable(connection, options);
+  expect(preview.sql).toBe(sql);
+  expect(preview.result.rows).toHaveLength(3);
+  expect(await client.run(connection, sql, 3)).toEqual(preview.result);
+  const sorted = await client.previewTable(connection, { ...options, order: { column: "id", direction: "desc" } });
+  expect(sorted.sql).toBe('SELECT * FROM "public"."orders" ORDER BY "id" DESC LIMIT 3');
+  expect(sorted.result.rows.map((row) => row[0])).toEqual([3, 2, 1]);
+  const filtered = { ...options, filter: "id > 1" };
+  expect(await client.previewSql(engine, filtered)).toBeNull();
+  await expect(client.previewTable(connection, filtered)).rejects.toThrow("Unsupported demo filter");
+});
+
+test("demo preview quotes identifier parts and keeps sort direction and limits bounded", async () => {
+  const options: TablePreviewOptions = {
+    schema: "app.name", table: 'order"; --', filter: null, order: { column: 'a"b', direction: "asc" }, limit: 20_000,
+  };
+  expect(await client.previewSql(engine, options)).toBe(
+    'SELECT * FROM "app.name"."order""; --" ORDER BY "a""b" ASC LIMIT 10000',
+  );
+  expect(await client.previewSql("mssql", { ...options, table: "a]b", order: null, limit: 3 })).toBe(
+    "SELECT TOP (3) * FROM [app.name].[a]]b]",
+  );
+  expect(await client.previewSql("clickhouse", { ...options, table: "a\\`b", order: null, limit: 3 })).toBe(
+    "SELECT * FROM `app.name`.`a\\\\\\`b` LIMIT 3",
+  );
+});
