@@ -6,8 +6,14 @@ use crate::backup_history::{
     MssqlBackupType, MssqlMsdbBackup,
 };
 use crate::catalog::MssqlCatalogAvailability;
+use crate::columnstore_rowgroups::{
+    ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget,
+};
 use crate::configured_log_rates::{ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope};
 use crate::dataset::MssqlDataset;
+use crate::memory_failures::{
+    MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
+};
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
 use crate::resources::hyperscale_log_components::{
@@ -39,6 +45,10 @@ fn export_engine_declarations() {
     MssqlBackupSoftware::export(&config).unwrap();
     MssqlBackupType::export(&config).unwrap();
     MssqlMsdbBackup::export(&config).unwrap();
+    ColumnstoreRowgroupEntry::export(&config).unwrap();
+    ColumnstoreRowgroupReport::export(&config).unwrap();
+    MssqlColumnstoreRowgroup::export(&config).unwrap();
+    MssqlColumnstoreTarget::export(&config).unwrap();
     ConfiguredLogRateEntry::export(&config).unwrap();
     ConfiguredLogRateLimits::export(&config).unwrap();
     ConfiguredLogRateRead::export(&config).unwrap();
@@ -47,6 +57,10 @@ fn export_engine_declarations() {
     HyperscaleLogComponent::export(&config).unwrap();
     HyperscaleLogComponentEntry::export(&config).unwrap();
     HyperscaleLogComponentReport::export(&config).unwrap();
+    MemoryFailureJsonDocument::export(&config).unwrap();
+    MemoryFailureJsonQualification::export(&config).unwrap();
+    MemoryFailureSnapshot::export(&config).unwrap();
+    MssqlOutOfMemoryObservation::export(&config).unwrap();
     MssqlDataset::export(&config).unwrap();
     MssqlQuestion::export(&config).unwrap();
     SharedResourceReadScope::export(&config).unwrap();

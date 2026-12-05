@@ -69,8 +69,11 @@ fn decode_azure(row: &NativeRow) -> Result<MssqlBackupRecord> {
         physical_database_name: text(row, "physical_database_name")?,
         logical_server_name: text(row, "logical_server_name")?,
         logical_database_name: text(row, "logical_database_name")?,
-        started_without_offset: normalize_clock(&text(row, "started_without_offset")?, "0001")?,
-        finished_without_offset: normalize_clock(&text(row, "finished_without_offset")?, "0001")?,
+        started_without_offset: crate::sql_time::normalize_native_clock(&text(row, "started_without_offset")?, "0001")?,
+        finished_without_offset: crate::sql_time::normalize_native_clock(
+            &text(row, "finished_without_offset")?,
+            "0001",
+        )?,
         backup_type: backup_type(&text(row, "backup_type")?)?,
         in_retention: boolean(row, "in_retention")?,
     })))
@@ -150,19 +153,7 @@ fn normalize_guid(value: String) -> Result<String> {
 }
 
 fn local_time(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    optional_text(row, name)?.map(|value| normalize_clock(&value, "1753")).transpose()
-}
-
-fn normalize_clock(value: &str, minimum_year: &str) -> Result<String> {
-    if !native_datetime(value, minimum_year, 7) {
-        return Err(invalid_data());
-    }
-    let mut clock = value.to_owned();
-    if clock.len() == 19 {
-        clock.push('.');
-    }
-    clock.extend(std::iter::repeat_n('0', 27 - clock.len()));
-    Ok(clock)
+    optional_text(row, name)?.map(|value| crate::sql_time::normalize_native_clock(&value, "1753")).transpose()
 }
 
 fn backup_type(value: &str) -> Result<MssqlBackupType> {

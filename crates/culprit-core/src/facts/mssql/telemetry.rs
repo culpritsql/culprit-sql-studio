@@ -823,7 +823,7 @@ impl MssqlFact {
             },
             Self::ColumnstoreRowgroupsScope { .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::MssqlColumnstoreRowgroup(point))) => {
-                    Ok(Some(point.fits_source(source)))
+                    Ok(Some(columnstore_point_fits_source(point, source)))
                 }
                 _ => Ok(Some(false)),
             },
@@ -930,7 +930,7 @@ impl MssqlFact {
             Self::MssqlWorkerStarvation(point) => point.fits_source(source),
             Self::MssqlCurrentExecutionProfile(point) => point.fits_source(source),
             Self::MssqlTableMemory(point) => point.fits_source(source),
-            Self::MssqlColumnstoreRowgroup(point) => point.fits_source(source),
+            Self::MssqlColumnstoreRowgroup(point) => columnstore_point_fits_source(point, source),
             Self::MssqlFullTextPopulation(point) => point.fits_source(source),
             Self::MssqlCdc(point) => point.fits_source(source),
             Self::MssqlChangeFeed(point) => point.fits_source(source),

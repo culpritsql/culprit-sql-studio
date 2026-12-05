@@ -35,6 +35,9 @@ impl Recipe {
 }
 
 pub mod catalog {
+    pub const COLUMNSTORE_ROWGROUPS: super::SourceDeclaration =
+        source!("columnstore rowgroups", culprit_model::catalog_key!("provider.mssql.source.columnstore_rowgroups"));
+
     pub const TABLES_RECIPE: super::Recipe = super::Recipe::new("mssql.tables", 9);
     pub const FOREIGN_KEYS_RECIPE: super::Recipe = super::Recipe::new("mssql.foreign-keys", 3);
     pub const COLUMNS_RECIPE: super::Recipe = super::Recipe::new("mssql.columns", 3);
@@ -114,6 +117,9 @@ pub mod activity {
 }
 
 pub mod resources {
+    pub const MEMORY_FAILURES: super::SourceDeclaration =
+        source!("memory failures", culprit_model::catalog_key!("provider.mssql.source.memory_failures"));
+
     pub const HYPERSCALE_LOG_COMPONENTS: super::SourceDeclaration =
         source!("hyperscale-log-components", culprit_model::catalog_key!("view.hyperscale_log_components.source"));
 

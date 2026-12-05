@@ -1,5 +1,10 @@
 use super::*;
-use crate::{resources::test_support::replace, value::Val};
+use crate::{
+    resources::test_support::replace,
+    value::{Rec, Val},
+};
+use culprit_model::time::canonical_time;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
 pub(crate) fn selection() -> MssqlColumnstoreTarget {
     MssqlColumnstoreTarget {
         table: MssqlObjectIdentity {
@@ -46,12 +51,12 @@ pub(crate) fn row() -> Rec {
 }
 #[test]
 fn catalog_query_selects_only_the_exact_target_with_lookahead_and_no_physical_or_user_data_work() {
-    assert!(sql::ROWGROUPS.contains("TOP(@P1)"));
-    assert!(sql::ROWGROUPS.contains("rg.object_id=@P2 AND rg.index_id=@P3"));
-    assert!(sql::ROWGROUPS.contains("rg.partition_number=@P4"));
-    assert!(sql::TARGET.contains("VIEW DEFINITION"));
-    assert!(sql::TARGET.contains("system_type_id=127"));
-    for sql in [sql::TARGET, sql::ROWGROUPS] {
+    assert!(ROWGROUPS.contains("TOP(@P1)"));
+    assert!(ROWGROUPS.contains("rg.object_id=@P2 AND rg.index_id=@P3"));
+    assert!(ROWGROUPS.contains("rg.partition_number=@P4"));
+    assert!(TARGET.contains("VIEW DEFINITION"));
+    assert!(TARGET.contains("system_type_id=127"));
+    for sql in [TARGET, ROWGROUPS] {
         for forbidden in [
             "dm_db_column_store",
             "row_group_physical",
@@ -69,7 +74,7 @@ fn catalog_query_selects_only_the_exact_target_with_lookahead_and_no_physical_or
 }
 #[test]
 fn target_signature_denial_unknown_layout_hidden_partition_and_memory_tables_fail_closed() {
-    assert_eq!(validate_target(&target_row(), &selection()).unwrap().index_type, 5);
+    assert_eq!(ColumnstoreTargetProbe::decode(&target_row(), &selection()).unwrap().index_type, 5);
     for (name, value) in [
         ("database_id", Val::Int(8)),
         ("object_id", Val::Int(101)),
@@ -82,7 +87,10 @@ fn target_signature_denial_unknown_layout_hidden_partition_and_memory_tables_fai
         ("index_type", Val::Int(1)),
         ("is_memory_optimized", Val::Int(1)),
     ] {
-        assert!(validate_target(&replace(&target_row(), &[(name, value)]), &selection()).is_err(), "{name}");
+        assert!(
+            ColumnstoreTargetProbe::decode(&replace(&target_row(), &[(name, value)]), &selection()).is_err(),
+            "{name}"
+        );
     }
 }
 #[test]
@@ -101,26 +109,26 @@ fn native_catalog_precision_preserves_exact_selected_table_creation_and_modifica
                 ("modified_without_offset", Val::Text(native.into())),
             ],
         );
-        let admitted = validate_target(&native_row, &target).unwrap();
+        let admitted = ColumnstoreTargetProbe::decode(&native_row, &target).unwrap();
         assert_eq!(admitted.index_type, 5);
-        assert_eq!(admitted.observed_at, canonical_time("2020-01-01T06:00:00.2Z").unwrap());
+        assert_eq!(admitted.observed_at.as_str(), canonical_time("2020-01-01T06:00:00.2Z").unwrap());
         for column in ["created_without_offset", "modified_without_offset"] {
             let changed_row = replace(&native_row, &[(column, Val::Text(changed.into()))]);
-            let error = validate_target(&changed_row, &target).unwrap_err();
+            let error = ColumnstoreTargetProbe::decode(&changed_row, &target).unwrap_err();
             assert_eq!(error.detail, CollectionStop::SourceChanged.error().detail, "{column}: {native}");
             for malformed in ["unknown", "2020-01-01T00:00:00Z", "2020-01-01T00:00:00.12300001"] {
                 let malformed_row = replace(&native_row, &[(column, Val::Text(malformed.into()))]);
-                assert!(validate_target(&malformed_row, &target).is_err(), "{column}: {malformed}");
+                assert!(ColumnstoreTargetProbe::decode(&malformed_row, &target).is_err(), "{column}: {malformed}");
             }
         }
     }
 }
 #[test]
 fn native_bigint_null_and_zero_are_exact_and_foreign_or_negative_native_identifiers_refuse() {
-    let point = decode(&row(), &selection(), 5).unwrap();
-    assert_eq!(point.size_bytes.as_deref(), Some("9007199254740993"));
+    let point = ColumnstoreRowgroup::decode(&row(), &selection(), 5).unwrap();
+    assert_eq!(point.size_bytes.map(culprit_model::Counter::get), Some(9007199254740993));
     assert_eq!(point.delta_store_hobt_id, None);
-    assert_eq!(point.deleted_rows.as_deref(), Some("0"));
+    assert_eq!(point.deleted_rows.map(culprit_model::Counter::get), Some(0));
     for (name, value) in [
         ("database_id", Val::Int(8)),
         ("object_id", Val::Int(101)),
@@ -128,6 +136,6 @@ fn native_bigint_null_and_zero_are_exact_and_foreign_or_negative_native_identifi
         ("row_group_id", Val::Int(-1)),
         ("partition_number", Val::Int(-1)),
     ] {
-        assert!(decode(&replace(&row(), &[(name, value)]), &selection(), 5).is_err(), "{name}");
+        assert!(ColumnstoreRowgroup::decode(&replace(&row(), &[(name, value)]), &selection(), 5).is_err(), "{name}");
     }
 }

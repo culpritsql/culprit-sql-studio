@@ -1,5 +1,5 @@
 //! Exact selected catalog predicates cap returned rows, not internal server work or a complete index footprint.
-pub(super) const TARGET: &str = r#"SELECT TOP(2) /* culprit */
+pub const TARGET: &str = r#"SELECT TOP(2) /* culprit */
  CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,DB_ID() AS database_id,
  s.name AS schema_name,t.object_id,i.index_id,CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
  CONVERT(varchar(40),t.modify_date,126) AS modified_without_offset,i.type AS index_type,t.is_memory_optimized,
@@ -12,7 +12,7 @@ pub(super) const TARGET: &str = r#"SELECT TOP(2) /* culprit */
  FROM sys.tables t JOIN sys.indexes i ON i.object_id=t.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
  WHERE t.object_id=@P1 AND i.index_id=@P2 AND t.is_ms_shipped=0 OPTION(MAXDOP 1)"#;
 
-pub(super) const ROWGROUPS: &str = r#"DECLARE /* culprit */ @culprit_rowgroups_at datetime2(7)=SYSUTCDATETIME();
+pub const ROWGROUPS: &str = r#"DECLARE /* culprit */ @culprit_rowgroups_at datetime2(7)=SYSUTCDATETIME();
  SELECT TOP(@P1) /* culprit */ DB_ID() AS database_id,
  CONVERT(varchar(40),@culprit_rowgroups_at,127)+'Z' AS observed_at,
  rg.object_id,rg.index_id,rg.partition_number,rg.row_group_id,i.type AS index_type,

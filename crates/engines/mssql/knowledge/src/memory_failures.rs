@@ -1,0 +1,202 @@
+//! SQL Server's retained memory-failure buffer. The buffer neither attributes a query nor proves incident counts.
+use crate::{
+    ID,
+    authority::native_datetime,
+    platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
+};
+use culprit_model::{
+    EngineId, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind,
+    ids::valid_evidence_key, measurement::MeasurementScope,
+};
+use culprit_protocol::CollectionStop;
+use serde::{Deserialize, Serialize, de::IgnoredAny};
+use std::collections::BTreeSet;
+use ts_rs::TS;
+
+mod read;
+pub use read::{NATIVE_OBJECT, PLATFORM_SQL, history_sql, qualify_read_error};
+
+mod meaning;
+pub use meaning::{MemoryFailureMeaning, explain};
+
+pub const NATIVE_ROWS: usize = 128;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Availability {
+    ManagedInstance,
+    AzureDatabase,
+    Boxed,
+    Unsupported,
+}
+
+impl Availability {
+    pub fn from_edition(edition: i64) -> Self {
+        match edition {
+            ENGINE_EDITION_MANAGED_INSTANCE => Self::ManagedInstance,
+            ENGINE_EDITION_AZURE_SQL_DATABASE => Self::AzureDatabase,
+            2..=4 => Self::Boxed,
+            _ => Self::Unsupported,
+        }
+    }
+}
+
+pub const MAX_MEMORY_FAILURE_OBSERVATIONS: usize = 4096;
+pub const MAX_MEMORY_FAILURE_JSON_UTF16: usize = 4000;
+const MAX_NATIVE_DESCRIPTION_UTF16: usize = 30;
+
+/// Parsing qualification does not change or discard the original bounded native document.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = ID)]
+pub enum MemoryFailureJsonQualification {
+    Parsed,
+    /// Malformed input or a representation outside the bounded parser's supported depth/number range.
+    Unparsed,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = ID)]
+pub struct MemoryFailureJsonDocument {
+    #[engine_owners(ignore = "opaque native JSON is display data in the owning SQL Server record")]
+    pub raw: String,
+    pub qualification: MemoryFailureJsonQualification,
+}
+
+impl MemoryFailureJsonDocument {
+    pub fn from_raw(raw: impl Into<String>) -> Result<Self> {
+        let raw = raw.into();
+        if !bounded_utf16(&raw, MAX_MEMORY_FAILURE_JSON_UTF16) {
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(Self { qualification: json_qualification(&raw), raw })
+    }
+
+    pub fn is_valid(&self) -> bool {
+        bounded_utf16(&self.raw, MAX_MEMORY_FAILURE_JSON_UTF16) && self.qualification == json_qualification(&self.raw)
+    }
+}
+
+fn bounded_utf16(value: &str, limit: usize) -> bool {
+    // Reject grossly oversized input before walking it. A UTF-16 unit needs at most three UTF-8 bytes.
+    value.len() <= limit * 3 && value.encode_utf16().take(limit + 1).count() <= limit
+}
+
+fn json_qualification(raw: &str) -> MemoryFailureJsonQualification {
+    let mut parser = serde_json::Deserializer::from_str(raw);
+    if IgnoredAny::deserialize(&mut parser).is_ok() && parser.end().is_ok() {
+        MemoryFailureJsonQualification::Parsed
+    } else {
+        MemoryFailureJsonQualification::Unparsed
+    }
+}
+
+/// One row present in `sys.dm_os_out_of_memory_events` at capture time. Native causes are reported classifications;
+/// the internal diagnostic factor is separate and establishes no corrective action or allocation owner.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = ID, validate = Self::validate_admission)]
+pub struct MssqlOutOfMemoryObservation {
+    /// Zero-based position in this frozen source read. It is not a native occurrence ID across captures.
+    pub position: u32,
+    /// Native SQL `datetime`; its offset is not established. Never compare it with UTC by appending an offset.
+    pub event_time_without_offset: String,
+    pub oom_cause: u8,
+    pub oom_cause_desc: String,
+    pub oom_factor: u8,
+    pub oom_factor_desc: String,
+    /// Native signed integer MB values. Their byte basis and negative diagnostic sentinels are not reinterpreted.
+    pub available_physical_memory_mb: i32,
+    pub process_memory_usage_mb: i32,
+    pub non_sos_memory_usage_mb: i32,
+    pub committed_memory_target_mb: i32,
+    pub committed_memory_mb: i32,
+    pub allocation_potential_memory_mb: i32,
+    pub initial_job_object_memory_limit_mb: Option<i32>,
+    pub current_job_object_memory_limit_mb: Option<i32>,
+    pub possible_non_sos_leaked_memory_mb: Option<i32>,
+    /// SQL NULL, a JSON `null` document and an unparsed document remain distinct.
+    pub oom_resource_pools: Option<MemoryFailureJsonDocument>,
+    pub top_memory_clerks: Option<MemoryFailureJsonDocument>,
+    pub top_resource_pools: Option<MemoryFailureJsonDocument>,
+    pub possible_leaked_memory_clerks: Option<MemoryFailureJsonDocument>,
+}
+
+impl MssqlOutOfMemoryObservation {
+    fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+        visitor.check_integrity(self.is_valid())
+    }
+
+    /// The outer operational-record identity supplies the capture and subject. Identical native rows at different
+    /// positions remain distinct; a position or content hash never identifies an occurrence across captures.
+    pub fn key(&self) -> Result<String> {
+        if self.position as usize >= MAX_MEMORY_FAILURE_OBSERVATIONS {
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let bytes = serde_json::to_vec(&("mssql-memory-failure-position-v1", self.position))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+        Ok(culprit_model::plan::digest(&bytes))
+    }
+
+    pub fn is_valid(&self) -> bool {
+        (self.position as usize) < MAX_MEMORY_FAILURE_OBSERVATIONS
+            && native_datetime(&self.event_time_without_offset, "1753", 3)
+            && [&self.oom_cause_desc, &self.oom_factor_desc]
+                .into_iter()
+                .all(|value| bounded_utf16(value, MAX_NATIVE_DESCRIPTION_UTF16))
+            && [
+                &self.oom_resource_pools,
+                &self.top_memory_clerks,
+                &self.top_resource_pools,
+                &self.possible_leaked_memory_clerks,
+            ]
+            .into_iter()
+            .flatten()
+            .all(MemoryFailureJsonDocument::is_valid)
+    }
+}
+
+/// Rows retained in a native memory-failure buffer when it was read. A complete buffer read is not complete
+/// historical coverage; even an empty observation cannot establish absence of failures.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = ID, validate = Self::validate_admission)]
+pub struct MemoryFailureSnapshot {
+    pub source: String,
+    pub observed_from: String,
+    pub observed_until: String,
+    /// Hosting scope, never the database selected to reach the source.
+    pub scope: MeasurementScope,
+    /// None is unowned hosting context. It does not fall back to a database or elastic-pool identity.
+    pub resource: Option<SharedResourceIdentity>,
+    pub observations: Vec<MssqlOutOfMemoryObservation>,
+}
+
+impl MemoryFailureSnapshot {
+    fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+        visitor.check_integrity(self.valid_capture_shape())
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.valid_capture_shape() && self.observations.iter().all(MssqlOutOfMemoryObservation::is_valid)
+    }
+
+    fn valid_capture_shape(&self) -> bool {
+        let resource_matches = match self.scope {
+            MeasurementScope::Server => SharedResourceKind::Instance,
+            MeasurementScope::Pool => SharedResourceKind::Pool,
+            _ => return false,
+        };
+        let mut positions = BTreeSet::new();
+        valid_evidence_key(&self.source)
+            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+            && match &self.resource {
+                Some(resource) => resource.is_valid() && resource.kind == resource_matches && resource.engine == ID,
+                None => self.scope == MeasurementScope::Server,
+            }
+            && self.observations.len() <= MAX_MEMORY_FAILURE_OBSERVATIONS
+            && self.observations.iter().all(|row| positions.insert(row.position))
+    }
+}

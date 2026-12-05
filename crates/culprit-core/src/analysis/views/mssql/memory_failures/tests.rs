@@ -1,6 +1,8 @@
 use super::*;
 use crate::telemetry::MemoryFailureJsonDocument;
+use crate::{SourceState, telemetry::MssqlOutOfMemoryObservation};
 use culprit_model::MeasurementScope;
+use culprit_model::t;
 
 fn observation(position: u32, cause: u8) -> MssqlOutOfMemoryObservation {
     MssqlOutOfMemoryObservation {
@@ -203,4 +205,24 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
             && note.message.text() == t!("view.memory_failures.invalid_capture")
             && matches!(&note.message.source().cloned(), Some(crate::i18n::Message::Catalog { key, .. }) if key == "view.memory_failures.invalid_capture")
     }));
+}
+
+#[test]
+fn saved_memory_failure_requires_the_observed_native_clock_and_document_qualification() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let original = evidence(vec![observation(0, 11)]);
+    let restored: MemoryFailureSnapshot = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
+    roster.admit_value(&restored).unwrap();
+    assert_eq!(explain(&original, None).unwrap().entries, explain(&restored, None).unwrap().entries);
+
+    let mut invalid_clock = restored.clone();
+    invalid_clock.observations[0].event_time_without_offset.push('Z');
+    assert!(roster.admit_value(&invalid_clock).is_err());
+    assert!(explain(&invalid_clock, None).is_err());
+
+    let mut changed_qualification = restored;
+    changed_qualification.observations[0].oom_resource_pools.as_mut().unwrap().qualification =
+        culprit_mssql::memory_failures::MemoryFailureJsonQualification::Unparsed;
+    assert!(roster.admit_value(&changed_qualification).is_err());
+    assert!(explain(&changed_qualification, None).is_err());
 }

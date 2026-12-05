@@ -1,5 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
+use culprit_model::{SourceState, t};
 fn original() -> (CollectionDescription, crate::Observation) {
     let context = NativeReadContext {
         target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
@@ -173,4 +174,24 @@ fn same_ids_from_another_native_owner_target_kind_or_clock_never_attach() {
         }
         assert!(report(&other, &[&row], true).is_err(), "{change}");
     }
+}
+
+#[test]
+fn saved_rowgroup_admission_refuses_inconsistent_native_quantities_and_keeps_zero() {
+    let (source, row) = original();
+    let mut admitted: crate::Observation = serde_json::from_slice(&serde_json::to_vec(&row).unwrap()).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    roster.admit_value(&admitted).unwrap();
+    let report_with_zero = report(&source, &[&admitted], true).unwrap();
+    assert_eq!(report_with_zero.entries[0].metrics[2].text.as_deref(), Some("0"));
+
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
+    )) = &mut admitted.body
+    else {
+        panic!("native columnstore row");
+    };
+    point.deleted_rows = Some("3".into());
+    assert!(roster.admit_value(&admitted).is_err());
+    assert!(report(&source, &[&admitted], true).is_err());
 }

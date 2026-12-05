@@ -22,8 +22,8 @@ pub const TABLE_MEMORY: Source = Source {
 };
 
 pub const COLUMNSTORE_ROWGROUPS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.columnstore_rowgroups"),
+    name: read_sources::catalog::COLUMNSTORE_ROWGROUPS.id,
+    reads: read_sources::catalog::COLUMNSTORE_ROWGROUPS.reads,
     delivers: &[],
 };
 
@@ -220,8 +220,8 @@ pub const MEMORY_CLERKS: Source = Source {
     delivers: &[],
 };
 pub const MEMORY_FAILURES: Source = Source {
-    name: source_id::MEMORY_FAILURES,
-    reads: culprit_core::key!("provider.mssql.source.memory_failures"),
+    name: read_sources::resources::MEMORY_FAILURES.id,
+    reads: read_sources::resources::MEMORY_FAILURES.reads,
     delivers: &[],
 };
 pub const NATIVE_FAILURES: Source = Source {

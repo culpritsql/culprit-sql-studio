@@ -193,3 +193,14 @@ pub struct JobsSection<Row> {
     pub header: SectionHeader,
     pub rows: Vec<Row>,
 }
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct RetainedFailureExplanation {
+    /// References one original native row in the input snapshot, without cloning its potentially large JSON.
+    pub position: u32,
+    pub title: String,
+    pub explanation: String,
+    pub investigation: String,
+    pub verify: String,
+}
