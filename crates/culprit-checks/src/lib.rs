@@ -2,6 +2,7 @@
 
 pub mod deadlocks;
 pub mod indexes;
+pub mod network_wait;
 mod plugin_scan;
 pub mod posture;
 pub mod query_family;

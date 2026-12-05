@@ -216,13 +216,7 @@ pub fn burst_hours(snapshot: &Snapshot, q: &QueryStat, hours: f64) -> f64 {
     if ran_in_bursts(snapshot, q) { hours.max(24.0) } else { hours }
 }
 
-/// [`severity_for_time`] for time spent over the last `hours` of the window (since a plan took over, since a change):
-/// the amount a day over those hours, or under an hour their own total, so a regression that began this morning isn't
-/// diluted by the week before it.
-pub fn severity_for_recent_time(hours: f64, time_ms: f64, share: f64) -> Severity {
-    let a_day = if hours >= crate::RATE_MIN_HOURS { time_ms * 24.0 / hours } else { time_ms };
-    severity_for_share(share).min(severity_for_amount(a_day))
-}
+pub use culprit_check_kit::evidence::severity_for_recent_time;
 
 pub fn base_score(severity: Severity) -> f64 {
     culprit_check_kit::severity_score(severity)

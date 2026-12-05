@@ -26,7 +26,6 @@ fn analyze_builtins(
         &deadlocks,
         &checks::signals::replica_lag::ReplicaLagDiagnosis,
         &checks::signals::untrusted_constraint::UntrustedConstraintDiagnosis,
-        &checks::pressure::network_wait::NetworkWaitDiagnosis { snapshot: evidence },
         &*checks::postgres::checkpoint_pressure::CHECKPOINT_DIAGNOSIS,
         &checks::mssql::actual::PortableLastActualPlans,
     ];
@@ -215,6 +214,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(maintenance::stale_stats::bind(source, inputs.base())),
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
         Box::new(checks::queries::temp_spill::bind(source, scan)),
+        Box::new(checks::pressure::network_wait::bind(source, scan)),
         Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));

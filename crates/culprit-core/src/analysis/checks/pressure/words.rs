@@ -258,7 +258,7 @@ fn network_wait_words() {
             tasks: None,
         }];
         q.rows = rows.map(|r| q.executions * r);
-        said(&NetworkWaitCheck, &s)
+        said_kit(network_wait(&s))
     };
     pin(
         vec![
