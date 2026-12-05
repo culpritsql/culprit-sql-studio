@@ -181,8 +181,8 @@ MssqlTableTemporalConfiguration.ts MssqlVersionCleanupSweep.ts MssqlWorkerBindin
 MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts MssqlWorkloadGroupTempdbObservation.ts
 MysqlAnswer.ts MysqlCaptureAnalysis.ts MysqlConnectionRefusalInterval.ts MysqlCurrentRequestWork.ts
 MysqlCurrentRequestWorkObservation.ts MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
-MysqlEventCatalogLayout.ts MysqlEventSchedulerSetting.ts
-MysqlEventStatus.ts MysqlEventType.ts MysqlEventsMetadata.ts MysqlEventsSnapshot.ts MysqlFact.ts
+
+MysqlEventsMetadata.ts MysqlEventsSnapshot.ts MysqlFact.ts
 MysqlMetadataLockAvailability.ts MysqlMetadataLockOrigin.ts MysqlMetadataLockPoint.ts
 MysqlMetadataLockResource.ts MysqlMetadataLockTicket.ts MysqlMetadataTransactionEvent.ts MysqlPrerequisite.ts
 MysqlQuestion.ts MysqlScheduledEvent.ts MysqlSessionContext.ts MysqlStageEvent.ts MysqlStageObservation.ts

@@ -8,7 +8,7 @@ use crate::{
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 use culprit_model::UtcInstant;
 use culprit_mysql_knowledge::{
-    jobs::{self, EventRow, EventType, Status},
+    jobs::{self, EventRow},
     reads::{Availability, AvailabilityRule, ServerFeatures},
 };
 use mysql_async::Value;
@@ -240,12 +240,7 @@ async fn layout<R: QueryRead>(reader: &mut R) -> Result<bool> {
         }))
 }
 fn scheduler(row: &Rec, field: &str) -> Result<Option<MysqlEventSchedulerSetting>> {
-    Ok(row.native_text(field)?.map(|value| match jobs::SchedulerSetting::from_native(&value) {
-        jobs::SchedulerSetting::On => MysqlEventSchedulerSetting::On,
-        jobs::SchedulerSetting::Off => MysqlEventSchedulerSetting::Off,
-        jobs::SchedulerSetting::Disabled => MysqlEventSchedulerSetting::Disabled,
-        jobs::SchedulerSetting::Unknown => MysqlEventSchedulerSetting::Unknown,
-    }))
+    Ok(row.native_text(field)?.map(|value| MysqlEventSchedulerSetting::from_native(&value)))
 }
 fn validate_data_owner(row: &Rec, before: &Context) -> Result<String> {
     let resource = instance::resource(before.connection.flavor, &text(row, "source_member")?)?;
@@ -268,8 +263,8 @@ fn decode(row: &Rec, database: &str) -> Result<EventRow> {
         observed_at: UtcInstant::try_from(canonical_time(&text(row, "observed_at")?)?)?,
         schema,
         name: text(row, "event_name")?,
-        status: row.native_text("status")?.map(|value| Status::from_native(&value)),
-        event_type: row.native_text("event_type")?.map(|value| EventType::from_native(&value)),
+        status: row.native_text("status")?.map(|value| MysqlEventStatus::from_native(&value)),
+        event_type: row.native_text("event_type")?.map(|value| MysqlEventType::from_native(&value)),
         time_zone: row.native_text("time_zone")?,
         interval_value: row.native_text("interval_value")?,
         interval_field: row.native_text("interval_field")?,

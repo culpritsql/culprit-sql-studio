@@ -6,6 +6,7 @@ use crate::group_replication::{
 };
 use crate::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading};
 use crate::innodb_waits::{InnodbWait, InnodbWaitInterval, InnodbWaitReading};
+use crate::jobs::{MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType};
 use crate::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 use crate::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
 use ts_rs::{Config, TS};
@@ -18,6 +19,10 @@ fn export_engine_declarations() {
     MysqlGroupReplicationMetadata::export(&config).unwrap();
     MysqlGroupReplicationPoint::export(&config).unwrap();
     MysqlGroupStatistics::export(&config).unwrap();
+    MysqlEventCatalogLayout::export(&config).unwrap();
+    MysqlEventStatus::export(&config).unwrap();
+    MysqlEventType::export(&config).unwrap();
+    MysqlEventSchedulerSetting::export(&config).unwrap();
     SessionMemoryContext::export(&config).unwrap();
     SessionMemoryObservation::export(&config).unwrap();
     SessionMemorySnapshot::export(&config).unwrap();

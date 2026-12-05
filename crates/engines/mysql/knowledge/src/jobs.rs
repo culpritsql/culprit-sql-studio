@@ -61,13 +61,13 @@ fn budget() -> CollectionBudget {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(rename_all = "kebab-case")]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum SchedulerSetting {
+pub enum MysqlEventSchedulerSetting {
     On,
     Off,
     Disabled,
     Unknown,
 }
-impl SchedulerSetting {
+impl MysqlEventSchedulerSetting {
     pub fn from_native(value: &str) -> Self {
         match value {
             "ON" => Self::On,
@@ -81,14 +81,14 @@ impl SchedulerSetting {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(rename_all = "kebab-case")]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum Status {
+pub enum MysqlEventStatus {
     Enabled,
     Disabled,
     ReplicaSideDisabled,
     SlavesideDisabled,
     Unknown,
 }
-impl Status {
+impl MysqlEventStatus {
     pub fn from_native(value: &str) -> Self {
         match value {
             "ENABLED" => Self::Enabled,
@@ -103,12 +103,12 @@ impl Status {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(rename_all = "kebab-case")]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum EventType {
+pub enum MysqlEventType {
     OneTime,
     Recurring,
     Unknown,
 }
-impl EventType {
+impl MysqlEventType {
     pub fn from_native(value: &str) -> Self {
         match value {
             "ONE TIME" => Self::OneTime,
@@ -121,7 +121,7 @@ impl EventType {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(rename_all = "kebab-case")]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum Layout {
+pub enum MysqlEventCatalogLayout {
     Available,
     Unsupported,
     PermissionDenied,
@@ -134,10 +134,10 @@ pub enum Layout {
 pub struct JobsScope {
     pub native: ReadScope,
     /// The global configuration, even when scheduler liveness could not be established.
-    pub scheduler_setting: Option<SchedulerSetting>,
+    pub scheduler_setting: Option<MysqlEventSchedulerSetting>,
     pub scheduler_observed_at: UtcInstant,
     pub database_event_visibility: bool,
-    pub layout: Layout,
+    pub layout: MysqlEventCatalogLayout,
     pub session_time_zone: Option<String>,
     pub database_writable: bool,
 }
@@ -155,8 +155,8 @@ pub struct EventRow {
     pub observed_at: UtcInstant,
     pub schema: String,
     pub name: String,
-    pub status: Option<Status>,
-    pub event_type: Option<EventType>,
+    pub status: Option<MysqlEventStatus>,
+    pub event_type: Option<MysqlEventType>,
     pub time_zone: Option<String>,
     pub interval_value: Option<String>,
     pub interval_field: Option<String>,
@@ -280,8 +280,10 @@ pub fn validate_frame(read: &CapturedRead<ScheduledEvents>, caller: &CollectionB
         return Err(invalid());
     };
     if coverage.source != SOURCE
-        || coverage.complete_scope && (!scope.database_event_visibility || scope.layout != Layout::Available)
-        || scope.layout != Layout::Available && (coverage.records != 0 || coverage.state != SourceState::Unavailable)
+        || coverage.complete_scope
+            && (!scope.database_event_visibility || scope.layout != MysqlEventCatalogLayout::Available)
+        || scope.layout != MysqlEventCatalogLayout::Available
+            && (coverage.records != 0 || coverage.state != SourceState::Unavailable)
     {
         return Err(invalid());
     }
@@ -312,8 +314,8 @@ pub fn project(
             let event = &sample.row;
             let unknown = t!("view.mysql_events.unknown");
             let event_type = match event.event_type {
-                Some(EventType::OneTime) => t!("view.mysql_events.type.one_time"),
-                Some(EventType::Recurring) => t!("view.mysql_events.type.recurring"),
+                Some(MysqlEventType::OneTime) => t!("view.mysql_events.type.one_time"),
+                Some(MysqlEventType::Recurring) => t!("view.mysql_events.type.recurring"),
                 _ => unknown.clone(),
             };
             let mut metrics = vec![
@@ -336,9 +338,9 @@ pub fn project(
                 metrics.push(Metric::said_text(key, value.unwrap_or(&unknown)));
             }
             let explanation = match event.status {
-                Some(Status::Enabled) => message!("view.mysql_events.event.enabled"),
-                Some(Status::Disabled) => message!("view.mysql_events.event.disabled"),
-                Some(Status::ReplicaSideDisabled | Status::SlavesideDisabled) => {
+                Some(MysqlEventStatus::Enabled) => message!("view.mysql_events.event.enabled"),
+                Some(MysqlEventStatus::Disabled) => message!("view.mysql_events.event.disabled"),
+                Some(MysqlEventStatus::ReplicaSideDisabled | MysqlEventStatus::SlavesideDisabled) => {
                     message!("view.mysql_events.event.replica_disabled")
                 }
                 _ => message!("view.mysql_events.event.unknown"),

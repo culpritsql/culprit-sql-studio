@@ -9,49 +9,9 @@ pub use typed::declared_event_budget;
 
 pub const MAX_MYSQL_SCHEDULED_EVENTS: usize = culprit_mysql_knowledge::jobs::MAX_EVENTS as usize;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MysqlEventSchedulerSetting {
-    On,
-    Off,
-    Disabled,
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MysqlEventStatus {
-    Enabled,
-    Disabled,
-    ReplicaSideDisabled,
-    SlavesideDisabled,
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MysqlEventType {
-    OneTime,
-    Recurring,
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MysqlEventCatalogLayout {
-    Available,
-    Unsupported,
-    PermissionDenied,
-    ReadFailed,
-}
+pub use culprit_mysql_knowledge::jobs::{
+    MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
