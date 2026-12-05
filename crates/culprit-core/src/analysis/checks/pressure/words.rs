@@ -176,9 +176,9 @@ fn compile_pressure_words() {
     };
     pin(
         vec![
-            ("days", said(&CompilePressureCheck, &compiles(true))),
-            ("hours", said(&CompilePressureCheck, &uptime(compiles(false), 30.0))),
-            ("minutes", said(&CompilePressureCheck, &uptime(compiles(false), 1.2))),
+            ("days", said_kit(compile_pressure(&compiles(true)))),
+            ("hours", said_kit(compile_pressure(&uptime(compiles(false), 30.0)))),
+            ("minutes", said_kit(compile_pressure(&uptime(compiles(false), 1.2)))),
         ],
         COMPILE_PRESSURE,
     );
@@ -208,7 +208,7 @@ fn tier_limit_words() {
     let at = |dim: usize| {
         let mut s = snapshot_with(crate::engine_ids::MSSQL);
         s.resources = samples(|i| if i % 5 < 2 { 99.0 } else { 40.0 }, dim);
-        said(&TierLimitCheck, &s)
+        said_kit(tier_limit(&s))
     };
     pin(vec![("cpu", at(0)), ("data-io", at(1)), ("log-write", at(2)), ("workers", at(3))], TIER_LIMIT);
 }

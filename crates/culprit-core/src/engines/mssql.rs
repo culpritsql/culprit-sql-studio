@@ -122,9 +122,16 @@ impl NativeEngineSpec for Mssql {
         source: crate::ResolvedSnapshot<'a>,
         base: &'a crate::SnapshotBase,
     ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        use crate::analysis::checks::mssql::{heap_table, optimizer_checks};
+        use crate::analysis::checks::mssql::{
+            compile_pressure, heap_table, optimizer_checks, sync_stats_refresh, tier_limit,
+        };
         let mut checks: Vec<_> = optimizer_checks(source, base)?.into();
-        checks.push(Box::new(heap_table::bind(source, base)));
+        checks.extend([
+            Box::new(heap_table::bind(source, base)) as Box<dyn culprit_check_kit::Check>,
+            Box::new(compile_pressure::bind()),
+            Box::new(sync_stats_refresh::bind(source, base)),
+            Box::new(tier_limit::bind()),
+        ]);
         Ok(checks)
     }
 

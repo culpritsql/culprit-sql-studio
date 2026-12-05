@@ -1,0 +1,191 @@
+//! Interpret native synchronous statistics waits against their selected database and time window.
+
+use culprit_check_kit::{
+    CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement,
+};
+use culprit_model::finding::{Category, Confidence, QueryRef, SubjectKind};
+use culprit_model::workload::QueryStat;
+use culprit_model::{CheckId, EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
+
+const SYNC_STATS_WAIT: &str = "WAIT_ON_SYNC_STATISTICS_REFRESH";
+const MIN_TOTAL_WAIT_MS: f64 = 5_000.0;
+const MIN_HOURLY_WAIT_MS: f64 = 1_000.0;
+const HIGH_HOURLY_WAIT_MS: f64 = 60_000.0;
+
+#[derive(EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct RefreshInput {
+    pub query_positions: Vec<usize>,
+    pub wait_hours: Option<f64>,
+    pub async_off: bool,
+}
+
+pub struct SyncStatsRefreshDiagnosis {
+    declaration: CheckDecl,
+    input: Contributed<RefreshInput>,
+}
+
+impl SyncStatsRefreshDiagnosis {
+    pub fn bind(id: CheckId, input: Contributed<RefreshInput>) -> Self {
+        let mut declaration = super::declaration(id, Category::Configuration);
+        declaration.requires = &[Requirement::Observed(|scan| !scan.base().fields().waits.is_empty())];
+        Self { declaration, input }
+    }
+}
+
+impl Diagnosis for SyncStatsRefreshDiagnosis {
+    type Case<'s> = SyncStatsCase<'s>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &self.declaration
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<SyncStatsCase<'s>>>> {
+        let input = scan.contribution(&self.input)?;
+        Ok(sync_stats_cases(scan, input)?.into_iter().map(decision).collect())
+    }
+
+    fn verdict(&self, case: &SyncStatsCase<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &SyncStatsCase<'_>) -> Words {
+        words(wording, case)
+    }
+}
+
+culprit_check_kit::diagnose!(SyncStatsRefreshDiagnosis);
+
+pub struct SyncStatsCase<'s> {
+    database: &'s str,
+    wait_ms: f64,
+    tasks: Option<f64>,
+    async_off: bool,
+    severity: Severity,
+    queries: Vec<(&'s QueryStat, f64)>,
+}
+
+fn sync_stats_cases<'s>(scan: &Scan<'s>, input: &RefreshInput) -> Result<Option<SyncStatsCase<'s>>> {
+    let snapshot = scan.base().fields();
+    let db_wait: (f64, Option<f64>) = snapshot
+        .waits
+        .iter()
+        .filter(|w| w.wait_type.as_deref() == Some(SYNC_STATS_WAIT))
+        .filter_map(|w| w.wait_ms.filter(|ms| ms.is_finite() && *ms > 0.0).map(|ms| (w, ms)))
+        .fold((0.0, None), |(ms, tasks), (w, wait_ms)| {
+            let next_tasks = match (tasks, w.tasks.filter(|t| t.is_finite() && *t > 0.0)) {
+                (Some(a), Some(b)) => Some(a + b),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            (ms + wait_ms, next_tasks)
+        });
+
+    let workload = snapshot.workload.as_ref();
+    let mut queries: Vec<_> = input
+        .query_positions
+        .iter()
+        .map(|index| workload.and_then(|workload| workload.queries.get(*index)).ok_or(EngineRefusal::InvalidSource))
+        .collect::<std::result::Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter_map(|q| {
+            let ms: f64 = q
+                .waits
+                .iter()
+                .filter(|w| w.wait_type.as_deref() == Some(SYNC_STATS_WAIT))
+                .filter_map(|w| w.wait_ms.filter(|ms| ms.is_finite() && *ms > 0.0))
+                .sum();
+            (ms > 0.0).then_some((q, ms))
+        })
+        .collect();
+    queries.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
+    let query_wait_ms: f64 = queries.iter().map(|(_, ms)| *ms).sum();
+    queries.truncate(5);
+
+    let wait_ms = db_wait.0.max(query_wait_ms);
+    if wait_ms < MIN_TOTAL_WAIT_MS {
+        return Ok(None);
+    }
+    let hours = input.wait_hours;
+    if let Some(hours) = hours
+        && wait_ms / hours < MIN_HOURLY_WAIT_MS
+    {
+        return Ok(None);
+    }
+    let async_off = input.async_off;
+    let hourly = hours.map(|h| wait_ms / h);
+    let severity = if async_off && hourly.is_some_and(|rate| rate >= HIGH_HOURLY_WAIT_MS) {
+        Severity::High
+    } else if async_off || hourly.is_some_and(|rate| rate >= MIN_HOURLY_WAIT_MS * 10.0) {
+        Severity::Medium
+    } else {
+        Severity::Low
+    };
+    Ok(Some(SyncStatsCase {
+        database: &snapshot.server.database,
+        wait_ms,
+        tasks: db_wait.1,
+        async_off,
+        severity,
+        queries,
+    }))
+}
+
+fn verdict(case: &SyncStatsCase<'_>) -> Verdict {
+    let category = if case.async_off { Category::Configuration } else { Category::Queries };
+    super::verdict(category, case.severity, Confidence::High)
+}
+
+fn metrics(case: &SyncStatsCase<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    let mut metrics = vec![super::metric(key!("check.sync_stats_refresh.metric.wait_ms"), case.wait_ms, Unit::Ms)];
+    if let Some(tasks) = case.tasks {
+        metrics.push(super::metric(key!("check.sync_stats_refresh.metric.tasks"), tasks, Unit::Count));
+    }
+    metrics
+}
+
+fn decision(case: SyncStatsCase<'_>) -> Decision<SyncStatsCase<'_>> {
+    let database = case.database;
+    let mut decided = super::decision(case, "server", SubjectKind::Database, database);
+    decided.evidence.metrics = metrics(&decided.case);
+    decided.evidence.queries = decided
+        .case
+        .queries
+        .iter()
+        .map(|(query, _)| QueryRef { id: query.id.clone(), plan_node: None, note: None })
+        .collect();
+    decided
+}
+
+fn words(wording: &Wording<'_>, case: &SyncStatsCase<'_>) -> Words {
+    let mut f = Words {
+        metric_labels: super::metric_labels(&metrics(case)),
+        query_notes: case.queries.iter().map(|(_, ms)| Some(format::duration(*ms))).collect(),
+        ..Default::default()
+    };
+    let waited = format::duration(case.wait_ms);
+    f.title = if case.async_off {
+        t!("check.sync_stats_refresh.title.async_off", waited = &waited)
+    } else {
+        t!("check.sync_stats_refresh.title.async_on", waited = &waited)
+    };
+    f.summary = if case.async_off {
+        t!("check.sync_stats_refresh.summary.async_off", waited = &waited)
+    } else {
+        t!("check.sync_stats_refresh.summary.async_on", waited = &waited)
+    };
+    f.impact_label = t!("check.sync_stats_refresh.impact", waited = &waited);
+    let db = wording.quote_identifier(case.database);
+    f.fix = Some(if case.async_off {
+        Fix {
+            summary: t!("check.sync_stats_refresh.fix.async_off"),
+            sql: Some(format!("ALTER DATABASE {db} SET AUTO_UPDATE_STATISTICS_ASYNC ON;")),
+            cost: Some(t!("check.sync_stats_refresh.fix_cost")),
+        }
+    } else {
+        Fix { summary: t!("check.sync_stats_refresh.fix.async_on"), sql: None, cost: None }
+    });
+    f.verify = vec![t!("check.sync_stats_refresh.verify")];
+    f
+}

@@ -1,202 +1,64 @@
-//! The `sync-stats-refresh` check: Queries stalling on `WAIT_ON_SYNC_STATISTICS_REFRESH` while SQL Server updates
-//! outdated statistics synchronously during compilation (especially with `AUTO_UPDATE_STATISTICS_ASYNC = OFF`).
+//! Register the SQL Server owner's sync stats refresh diagnosis.
 
-use std::sync::LazyLock;
-
-use super::kit;
-use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
-
-use crate::analysis::checks::pressure::*;
-use crate::analysis::evidence::{Observation, Requirement as Evidence};
+use crate::Finding;
+use crate::analysis::evidence::Observation;
+use crate::analysis::evidence::Requirement as Evidence;
 use crate::source_id;
-use culprit_model::finding::QueryRef;
-
-const SYNC_STATS_WAIT: &str = "WAIT_ON_SYNC_STATISTICS_REFRESH";
-const MIN_TOTAL_WAIT_MS: f64 = 5_000.0;
-const MIN_HOURLY_WAIT_MS: f64 = 1_000.0;
-const HIGH_HOURLY_WAIT_MS: f64 = 60_000.0;
+use culprit_check_kit::Contributed;
+use culprit_check_kit::Scan;
+use culprit_model::SnapshotBase;
+use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::{CheckId, t};
+use culprit_mssql::pressure_checks::sync_stats_refresh::SyncStatsRefreshDiagnosis;
 
 const ID: &str = "sync-stats-refresh";
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    kit::declaration(
-        ID,
-        Category::Configuration,
-        &[],
-        &[Requirement::Observed(|scan| !scan.base().fields().waits.is_empty())],
-    )
-});
 
-kit::native_diagnosis!(
-    SyncStatsRefreshCheck, case<'native> = SyncStatsCase<'native>, declaration = DECLARATION,
-    decide = |input| sync_stats_cases(input.snapshot, input.access).into_iter().map(decision).collect(),
-    verdict = verdict, word = words,
-);
-
-pub fn sync_stats_refresh_info() -> CheckInfo {
-    CheckInfo {
+pub fn sync_stats_refresh_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
+    engines.restrict(CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.sync_stats_refresh.info.title"),
         category: Category::Configuration,
         engines: vec![crate::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.sync_stats_refresh.info.description"),
-    }
+    })
 }
 
 check!(
     SyncStatsRefreshCheck: sync_stats_refresh_info,
-    decide = sync_stats_cases, policy = admitted,
-    render = sync_stats_finding,
-    case<'s> = SyncStatsCase<'s>,
+    kit = run,
     evidence = &[Evidence::Observed(
         Observation::SyncStatsWaits,
         &[source_id::WAITS, source_id::QUERY_WAITS],
     )],
 );
 
-pub struct SyncStatsCase<'s> {
-    database: &'s str,
-    access: EngineAccess,
-    wait_ms: f64,
-    tasks: Option<f64>,
-    async_off: bool,
-    severity: Severity,
-    queries: Vec<(&'s QueryStat, f64)>,
-}
-
-fn sync_stats_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<SyncStatsCase<'_>> {
-    if access.id() != crate::engine_ids::MSSQL {
-        return Vec::new();
-    }
-    let db_wait: (f64, Option<f64>) = snapshot
-        .waits
-        .iter()
-        .filter(|w| w.wait_type.as_deref() == Some(SYNC_STATS_WAIT))
-        .filter_map(|w| w.measured_wait_ms().filter(|ms| *ms > 0.0).map(|ms| (w, ms)))
-        .fold((0.0, None), |(ms, tasks), (w, wait_ms)| {
-            let next_tasks = match (tasks, w.tasks.filter(|t| t.is_finite() && *t > 0.0)) {
-                (Some(a), Some(b)) => Some(a + b),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                (None, None) => None,
-            };
-            (ms + wait_ms, next_tasks)
-        });
-
-    let mut queries: Vec<(&QueryStat, f64)> = app_queries_in(snapshot, access)
-        .filter_map(|q| {
-            let ms: f64 = q
-                .waits
-                .iter()
-                .filter(|w| w.wait_type.as_deref() == Some(SYNC_STATS_WAIT))
-                .filter_map(|w| w.measured_wait_ms().filter(|ms| *ms > 0.0))
-                .sum();
-            (ms > 0.0).then_some((q, ms))
-        })
-        .collect();
-    queries.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
-    let query_wait_ms: f64 = queries.iter().map(|(_, ms)| *ms).sum();
-    queries.truncate(5);
-
-    let wait_ms = db_wait.0.max(query_wait_ms);
-    if wait_ms < MIN_TOTAL_WAIT_MS {
-        return Vec::new();
-    }
-    let (hours, _) = waits_window(snapshot, access);
-    if let Some(hours) = hours
-        && wait_ms / hours < MIN_HOURLY_WAIT_MS
-    {
-        return Vec::new();
-    }
-    let async_off =
-        snapshot.setting("is_auto_update_stats_async_on").is_some_and(|s| !crate::analysis::config::is_on(&s.value));
-    let hourly = hours.map(|h| wait_ms / h);
-    let severity = if async_off && hourly.is_some_and(|rate| rate >= HIGH_HOURLY_WAIT_MS) {
-        Severity::High
-    } else if async_off || hourly.is_some_and(|rate| rate >= MIN_HOURLY_WAIT_MS * 10.0) {
-        Severity::Medium
-    } else {
-        Severity::Low
-    };
-    vec![SyncStatsCase {
-        database: &snapshot.server.database,
-        access,
-        wait_ms,
-        tasks: db_wait.1,
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> SyncStatsRefreshDiagnosis {
+    let snapshot = source.wire();
+    let access = crate::EngineAccess::admitted(source.engine());
+    let (wait_hours, _) = crate::analysis::checks::pressure::waits_window(snapshot, access);
+    let async_off = base
+        .setting("is_auto_update_stats_async_on")
+        .is_some_and(|setting| !crate::analysis::config::is_on(&setting.value));
+    let input = culprit_mssql::pressure_checks::sync_stats_refresh::RefreshInput {
+        query_positions: crate::analysis::portable::application_query_positions(source),
+        wait_hours,
         async_off,
-        severity,
-        queries,
-    }]
-}
-
-fn verdict(case: &SyncStatsCase<'_>) -> Verdict {
-    let category = if case.async_off { Category::Configuration } else { Category::Queries };
-    kit::verdict(category, case.severity, Confidence::High)
-}
-
-fn metrics(case: &SyncStatsCase<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
-    let mut metrics = vec![kit::metric(key!("check.sync_stats_refresh.metric.wait_ms"), case.wait_ms, Unit::Ms)];
-    if let Some(tasks) = case.tasks {
-        metrics.push(kit::metric(key!("check.sync_stats_refresh.metric.tasks"), tasks, Unit::Count));
-    }
-    metrics
-}
-
-fn decision(case: SyncStatsCase<'_>) -> Decision<SyncStatsCase<'_>> {
-    let database = case.database;
-    let mut decided = kit::decision(case, "server", SubjectKind::Database, database);
-    decided.evidence.metrics = metrics(&decided.case);
-    decided.evidence.queries = decided
-        .case
-        .queries
-        .iter()
-        .map(|(query, _)| QueryRef { id: query.id.clone(), plan_node: None, note: None })
-        .collect();
-    decided
-}
-
-fn sync_stats_finding(_: &Snapshot, case: SyncStatsCase<'_>) -> Finding {
-    let words = words(&case);
-    let verdict = verdict(&case);
-    kit::legacy(&DECLARATION, decision(case), verdict, words)
-}
-
-fn words(case: &SyncStatsCase<'_>) -> Words {
-    let mut f = Words {
-        metric_labels: kit::metric_labels(&metrics(case)),
-        query_notes: case.queries.iter().map(|(_, ms)| Some(format::duration(*ms))).collect(),
-        ..Default::default()
     };
-    let waited = format::duration(case.wait_ms);
-    f.title = if case.async_off {
-        t!("check.sync_stats_refresh.title.async_off", waited = &waited)
-    } else {
-        t!("check.sync_stats_refresh.title.async_on", waited = &waited)
-    };
-    f.summary = if case.async_off {
-        t!("check.sync_stats_refresh.summary.async_off", waited = &waited)
-    } else {
-        t!("check.sync_stats_refresh.summary.async_on", waited = &waited)
-    };
-    f.impact_label = t!("check.sync_stats_refresh.impact", waited = &waited);
-    let db = quote_in(case.access.profile().dialect(), case.database);
-    f.fix = Some(if case.async_off {
-        Fix {
-            summary: t!("check.sync_stats_refresh.fix.async_off"),
-            sql: Some(format!("ALTER DATABASE {db} SET AUTO_UPDATE_STATISTICS_ASYNC ON;")),
-            cost: Some(t!("check.sync_stats_refresh.fix_cost")),
-        }
-    } else {
-        Fix { summary: t!("check.sync_stats_refresh.fix.async_on"), sql: None, cost: None }
-    });
-    f.verify = vec![t!("check.sync_stats_refresh.verify")];
-    f
+    SyncStatsRefreshDiagnosis::bind(
+        CheckId::parse(ID).expect("declared check ID"),
+        Contributed::new(crate::analysis::portable::scan_origin(source, base), input),
+    )
+}
+
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Setting, WaitStat};
+    use crate::{Pressure, Setting, Severity, SnapshotDraft as Snapshot, WaitStat};
 
     fn mssql_snapshot(wait_ms: f64, async_value: Option<&str>, uptime_hours: Option<f64>) -> Snapshot {
         let mut s: Snapshot =
@@ -230,18 +92,7 @@ mod tests {
     #[test]
     fn sync_stats_refresh_stalls_recommend_async_auto_stats_when_off() {
         let snap = mssql_snapshot(120_000.0, Some("0"), Some(1.5));
-        let findings = {
-            let snapshot: &crate::SnapshotDraft = &snap;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &SyncStatsRefreshCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        };
+        let findings = crate::analysis::checks::test_kit_run(&SyncStatsRefreshCheck, &snap);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].severity, Severity::High);
         assert!(findings[0].summary.contains("AUTO_UPDATE_STATISTICS_ASYNC"));
@@ -251,8 +102,24 @@ mod tests {
     }
 
     #[test]
+    fn refresh_wait_evidence_cannot_be_reused_for_another_acquisition() {
+        let snapshot = mssql_snapshot(120_000.0, Some("0"), Some(1.5));
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+        let check = bind(source, inputs.base());
+        let supplied = culprit_check_kit::Contributions::default();
+        assert_eq!(culprit_check_kit::Check::run(&check, &inputs.scan(&supplied).unwrap()).unwrap().len(), 1);
+        let mut other = snapshot.clone();
+        other.id.push_str("-other");
+        let pair = other.checked_pair().unwrap();
+        let scan = Scan::open(pair.base(), source.engine(), &supplied).unwrap();
+        assert!(culprit_check_kit::Check::run(&check, &scan).is_err());
+    }
+
+    #[test]
     fn minor_historical_blips_over_long_uptime_do_not_false_flag() {
         let snap = mssql_snapshot(10_000.0, Some("0"), Some(720.0));
-        assert!(sync_stats_cases(&snap, crate::analysis::signals::test_access(&snap)).is_empty());
+        assert!(crate::analysis::checks::test_kit_run(&SyncStatsRefreshCheck, &snap).is_empty());
     }
 }
