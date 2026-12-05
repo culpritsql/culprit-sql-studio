@@ -47,7 +47,7 @@ pub fn explain(evidence: &MemoryFailureSnapshot, source: Option<&SourceOutcome>)
         entries: cases.map(render).collect(),
     })
 }
-fn validate_input(evidence: &MemoryFailureSnapshot, source: Option<&SourceOutcome>) -> crate::Result<()> {
+fn validate_input(evidence: &MemoryFailureSnapshot, source: Option<&SourceOutcome>) -> culprit_model::Result<()> {
     let inconsistent_source = source.is_some_and(|source| {
         *source.source != *evidence.source
             || (!evidence.observations.is_empty()
@@ -183,9 +183,9 @@ fn render(case: MemoryFailureCase<'_>) -> RetainedFailureExplanation {
     let (title, explanation, investigation) = case.cause.messages();
     RetainedFailureExplanation {
         position: case.observation.position,
-        title: crate::i18n::t(title, &[]),
-        explanation: crate::i18n::t(explanation, &[]),
-        investigation: crate::i18n::t(investigation, &[]),
+        title: culprit_model::i18n::t(title, &[]),
+        explanation: culprit_model::i18n::t(explanation, &[]),
+        investigation: culprit_model::i18n::t(investigation, &[]),
         verify: t!("view.memory_failures.verify"),
     }
 }

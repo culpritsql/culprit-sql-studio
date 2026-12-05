@@ -69,7 +69,7 @@ impl MemoryFailureJsonDocument {
     pub fn from_raw(raw: impl Into<String>) -> Result<Self> {
         let raw = raw.into();
         if !bounded_utf16(&raw, MAX_MEMORY_FAILURE_JSON_UTF16) {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Self { qualification: json_qualification(&raw), raw })
     }
@@ -134,10 +134,10 @@ impl MssqlOutOfMemoryObservation {
     /// positions remain distinct; a position or content hash never identifies an occurrence across captures.
     pub fn key(&self) -> Result<String> {
         if self.position as usize >= MAX_MEMORY_FAILURE_OBSERVATIONS {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let bytes = serde_json::to_vec(&("mssql-memory-failure-position-v1", self.position))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         Ok(culprit_model::plan::digest(&bytes))
     }
 
