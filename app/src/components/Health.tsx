@@ -17,7 +17,7 @@ import { SIGNAL_SCOPE, isHistoricalSignalScope, signalValue } from "../lib/waits
 import type { ReactNode } from "react";
 import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
-import type { JobsHeaderPresentation, JobsViewEvidence } from "./Jobs";
+import { ReportSections } from "./ReportSections";
 import type { NativeFailureViewEvidence } from "./RetainedNativeFailures";
 import { Replication, StorageLatency } from "./BeyondTime";
 import type { CleanupEvidence } from "./CleanupEvidence";
@@ -94,10 +94,6 @@ export type HealthPresentation = {
   panels?: ReactNode;
   hasEvidence: boolean;
   hasReadIssue: boolean;
-  jobs: JobsViewEvidence | null;
-  jobsHeader: JobsHeaderPresentation | null;
-  jobSources: readonly string[];
-  jobPanel?: ReactNode;
   failures: NativeFailureViewEvidence | null;
   failurePanel?: ReactNode;
   sessions: SessionMemorySnapshot | null;
@@ -115,11 +111,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
   const sources = report.snapshot.sources ?? [];
   const nativeFailures = presentation.failures;
   const nativeReport = report.native_failures;
-  const jobs = presentation.jobs;
-  const jobsReport = report.jobs;
-  const jobsHeader = presentation.jobsHeader;
-  const knownJobSources = presentation.jobSources;
-  const jobsAssessed = Boolean(jobs) || sources.some((outcome) => knownJobSources.some((source) => source === outcome.source));
+  const jobsAssessed = report.job_section != null;
   const explicitNativeFailureSource = sources.some((outcome) => outcome.source === (nativeFailures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
   const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, sources, report.snapshot.scan_request?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
   const requests = report.snapshot.pressure?.request_memory;
@@ -128,8 +120,6 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
   const sessions = presentation.sessions;
   const sessionReport = report.session_memory;
   const sessionIssue = observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, report.snapshot.scan_request?.collect_session_memory === true);
-  const jobsSources = sources.filter((outcome) => knownJobSources.some((source) => source === outcome.source));
-  const jobsIssues = jobsSources.map((source) => observationReadIssue(source.source, jobsSources, true)).filter((source) => source !== undefined);
   const statementWork = statementWorkOf(report.snapshot);
   const statementWorkReport = report.statement_work;
   const statementWorkUnexplained = Boolean(statementWork && !statementWorkReport);
@@ -164,8 +154,8 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
     instanceEvidence?.hasEvidence,
     connectionOutcomes,
     connectionOutcomesRead,
-    jobs,
-    jobsSources.length > 0,
+    jobsAssessed,
+    (report.sections?.length ?? 0) > 0,
     cleanup,
     cleanupUnexplained,
     report.replication,
@@ -231,9 +221,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
       {!(requests && requestReport) && requestIssue && <ObservationSourceIssue source={requestIssue} title={t("view.request_memory.title")} />}
       {sessions && sessionReport && <SessionMemoryParticipants key={`session-memory-participants:${sessions.observed_until}`} evidence={sessions} report={sessionReport} />}
       {!(sessions && sessionReport) && sessionIssue && <ObservationSourceIssue source={sessionIssue} title={t("view.session_memory.title")} />}
-      {presentation.jobPanel}
-      {jobsHeader && !(jobs && jobsReport) && jobsIssues.length > 0 && <ObservationSourceIssue sources={jobsIssues} title={jobsHeader.title} />}
-      {jobsHeader && !(jobs && jobsReport) && jobsIssues.length === 0 && <ObservationExplanationIssue title={jobsHeader.title} reason={t("view.jobs.invalid")} />}
+      <ReportSections report={report} />
       {statementWork && statementWorkReport && <StatementWork key={`statement-work:${report.snapshot.id}`} evidence={statementWork} report={statementWorkReport} />}
       {statementWorkUnexplained && <ObservationExplanationIssue title={t("view.statement_work.title")} reason={t("view.statement_work.invalid")} />}
       {configuredLogRateEvidence?.content}
