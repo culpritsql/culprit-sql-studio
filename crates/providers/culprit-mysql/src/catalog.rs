@@ -132,15 +132,16 @@ pub(crate) async fn indexes(
 ) -> Result<(Vec<IndexStat>, Option<String>)> {
     let sql = catalog::indexes_query(probe.flavor, &probe.version, true);
     let rows = query_with(conn, &sql, vec![Value::from(db)]).await?;
-    let engines: HashMap<String, String> = query_with(
+    let mut engines = culprit_mysql_knowledge::catalog::TableEngines::default();
+    for row in query_with(
         conn,
         "SELECT TABLE_NAME AS name, ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?",
         vec![Value::from(db)],
     )
     .await?
-    .into_iter()
-    .map(|r| (r.string("name").to_ascii_lowercase(), r.string("engine")))
-    .collect();
+    {
+        engines.record(&row.string("name"), &row.string("engine"));
+    }
     let page_size =
         query_one(conn, "SELECT @@innodb_page_size AS page").await.ok().flatten().and_then(|r| r.number("page"));
     let sizes: HashMap<(String, String), f64> = match page_size {
@@ -223,7 +224,7 @@ pub(crate) async fn indexes(
         let unique = first.number("non_unique") == Some(0.0);
         let key = (table.to_ascii_lowercase(), name.to_ascii_lowercase());
         let used = usage.get(&key);
-        let innodb = engines.get(&key.0).is_some_and(|e| e.eq_ignore_ascii_case("InnoDB"));
+        let clustered = engines.is_clustered(&table, primary);
         let quoted = |s: &str| format!("`{}`", s.replace('`', "``"));
         let definition = if primary {
             format!("ALTER TABLE {}.{} ADD PRIMARY KEY ({})", quoted(db), quoted(&table), columns.join(", "))
@@ -247,7 +248,7 @@ pub(crate) async fn indexes(
             filter: None,
             is_unique: unique,
             is_primary_key: primary,
-            is_clustered: primary && innodb,
+            is_clustered: clustered,
             is_disabled: first.text("visible").is_some_and(|v| v.eq_ignore_ascii_case("NO")),
             state: None,
             maintained: Some(true),

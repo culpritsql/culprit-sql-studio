@@ -1,5 +1,6 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
 use super::*;
+use crate::retained_synthesis::collected_evidence::catalogs;
 
 use culprit_yugabyte_portable as portable;
 pub use portable::session_target;
@@ -41,6 +42,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Yugabyte {
+    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
+        Box::new(catalogs::PgFamilyCatalog::yugabyte())
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_yugabyte_portable::PROFILE)
     }

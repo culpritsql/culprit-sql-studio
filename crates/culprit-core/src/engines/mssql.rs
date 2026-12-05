@@ -1,6 +1,7 @@
 //! SQL Server and Azure SQL.
 
 use super::*;
+use crate::retained_synthesis::collected_evidence::catalogs;
 mod execution_profile;
 mod performance_counters;
 use culprit_mssql_portable as portable;
@@ -116,6 +117,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mssql {
+    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
+        Box::new(catalogs::SqlServerRelations::default())
+    }
+
     fn read_committed_snapshot_off(&self, snapshot: &crate::SnapshotDraft) -> bool {
         culprit_mssql::optimizer_requests::read_committed_snapshot_off(crate::analysis::config::value(
             snapshot,

@@ -16,6 +16,17 @@ use std::collections::BTreeMap;
 type MysqlFkGroup<'a> = BTreeMap<(String, String), Vec<(u32, usize, &'a NativeCatalogDefinition)>>;
 type MysqlIndexGroup<'a> = BTreeMap<(String, String), Vec<(u32, usize, &'a NativeCatalogCounters)>>;
 
+pub(super) struct PgRelations {
+    col_names_by_oid: BTreeMap<(String, u32), String>,
+    tables_had_has_pk: bool,
+}
+
+impl Default for PgRelations {
+    fn default() -> Self {
+        Self { col_names_by_oid: BTreeMap::new(), tables_had_has_pk: true }
+    }
+}
+
 impl CatalogContext {
     pub(super) fn set_canonical_source(&mut self, source_name: &'static str, empty: bool, partial: bool) {
         let state = if partial {
@@ -40,6 +51,7 @@ impl CatalogContext {
 
     pub(super) fn project_postgres_dataset(
         &mut self,
+        relations: &mut PgRelations,
         ds: SnapshotDataset,
         index: u16,
         original: &dyn OriginalProjection<NativeProjection>,
@@ -47,7 +59,7 @@ impl CatalogContext {
         let mut ok = true;
         match ds {
             SnapshotDataset::Tables => {
-                self.tables_had_has_pk = true;
+                relations.tables_had_has_pk = true;
                 for (pos, row) in original.records().iter().enumerate() {
                     let TelemetryRecord::Operational(crate::Observation {
                         body: crate::ObservationBody::CounterSet(set),
@@ -89,7 +101,7 @@ impl CatalogContext {
                 self.set_canonical_source(source_id::TABLES, self.tables.is_empty(), !ok);
             }
             SnapshotDataset::Columns | SnapshotDataset::ForeignKeys | SnapshotDataset::CheckConstraints => {
-                ok = self.project_pg_family_columns_fks_constraints(ds, index, original, true);
+                ok = self.project_pg_family_columns_fks_constraints(relations, ds, index, original, true);
             }
             SnapshotDataset::Sequences => {
                 for (pos, row) in original.records().iter().enumerate() {
@@ -152,7 +164,7 @@ impl CatalogContext {
                         key_count,
                         &options,
                         expr_md5,
-                        &self.col_names_by_oid,
+                        &relations.col_names_by_oid,
                     ) else {
                         ok = false;
                         continue;
@@ -222,6 +234,7 @@ impl CatalogContext {
 
     pub(super) fn project_yugabyte_dataset(
         &mut self,
+        relations: &mut PgRelations,
         ds: SnapshotDataset,
         index: u16,
         original: &dyn OriginalProjection<NativeProjection>,
@@ -229,7 +242,7 @@ impl CatalogContext {
         let mut ok = true;
         match ds {
             SnapshotDataset::Tables => {
-                self.tables_had_has_pk = true;
+                relations.tables_had_has_pk = true;
                 for (pos, row) in original.records().iter().enumerate() {
                     let TelemetryRecord::Operational(crate::Observation {
                         body: crate::ObservationBody::CatalogCounters(native),
@@ -247,7 +260,7 @@ impl CatalogContext {
                         continue;
                     }
                     if !props.contains_key("has_pk") {
-                        self.tables_had_has_pk = false;
+                        relations.tables_had_has_pk = false;
                     }
                     let has_pk = props.get("has_pk").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
                     let kind = Some(if props.get("kind").is_some_and(|k| k == "p") {
@@ -297,7 +310,7 @@ impl CatalogContext {
                 self.set_canonical_source(source_id::TABLES, self.tables.is_empty(), !ok);
             }
             SnapshotDataset::Columns | SnapshotDataset::ForeignKeys | SnapshotDataset::CheckConstraints => {
-                ok = self.project_pg_family_columns_fks_constraints(ds, index, original, false);
+                ok = self.project_pg_family_columns_fks_constraints(relations, ds, index, original, false);
             }
             SnapshotDataset::Indexes => {
                 let mut pk_tables_from_indexes = Vec::new();
@@ -352,7 +365,7 @@ impl CatalogContext {
                         key_count,
                         &options,
                         expr_md5,
-                        &self.col_names_by_oid,
+                        &relations.col_names_by_oid,
                     ) else {
                         ok = false;
                         continue;
@@ -411,7 +424,7 @@ impl CatalogContext {
                         counters_since: None,
                     });
                 }
-                if !self.tables_had_has_pk && ok {
+                if !relations.tables_had_has_pk && ok {
                     for (schema, table) in pk_tables_from_indexes {
                         if let Some(tbl) = self.tables.iter_mut().find(|t| t.schema == schema && t.name == table) {
                             tbl.has_primary_key = true;
@@ -435,6 +448,7 @@ impl CatalogContext {
 
     pub(super) fn project_mysql_dataset(
         &mut self,
+        engines: &mut culprit_mysql_knowledge::catalog::TableEngines,
         ds: SnapshotDataset,
         index: u16,
         original: &dyn OriginalProjection<NativeProjection>,
@@ -456,9 +470,7 @@ impl CatalogContext {
                     let prop = |k: &str| native.catalog.properties.get(k).cloned().unwrap_or_default();
                     let name = prop("name");
                     let engine_name = prop("engine");
-                    if !engine_name.is_empty() {
-                        self.mysql_table_engines.insert(name.to_ascii_lowercase(), engine_name.clone());
-                    }
+                    engines.record(&name, &engine_name);
                     let data = counter_number(&native.counters, "data_bytes");
                     let idx_bytes = counter_number(&native.counters, "index_bytes");
                     let storage = (!engine_name.is_empty())
@@ -699,10 +711,7 @@ impl CatalogContext {
                     let first = &parts[0].2.catalog;
                     let primary_key = name.eq_ignore_ascii_case("PRIMARY");
                     let unique = first.properties.get("non_unique").is_some_and(|v| v == "0");
-                    let innodb = self
-                        .mysql_table_engines
-                        .get(&table.to_ascii_lowercase())
-                        .is_some_and(|eng| eng.eq_ignore_ascii_case("InnoDB"));
+                    let clustered = engines.is_clustered(&table, primary_key);
                     self.indexes.push(IndexStat {
                         mssql: None,
                         docdb: None,
@@ -716,7 +725,7 @@ impl CatalogContext {
                         filter: None,
                         is_unique: unique,
                         is_primary_key: primary_key,
-                        is_clustered: primary_key && innodb,
+                        is_clustered: clustered,
                         is_disabled: first.properties.get("visible").is_some_and(|v| v.eq_ignore_ascii_case("NO")),
                         state: None,
                         maintained: Some(true),
@@ -753,6 +762,7 @@ impl CatalogContext {
 
     fn project_pg_family_columns_fks_constraints(
         &mut self,
+        relations: &mut PgRelations,
         ds: SnapshotDataset,
         index: u16,
         original: &dyn OriginalProjection<NativeProjection>,
@@ -777,7 +787,7 @@ impl CatalogContext {
                     if let Some(rel_oid) = def.properties.get("relation_oid").filter(|s| !s.is_empty())
                         && !col.name.is_empty()
                     {
-                        self.col_names_by_oid.insert((rel_oid.clone(), col.ordinal), col.name.clone());
+                        relations.col_names_by_oid.insert((rel_oid.clone(), col.ordinal), col.name.clone());
                     }
                     super::super::record_provenance(
                         &mut self.provenance,

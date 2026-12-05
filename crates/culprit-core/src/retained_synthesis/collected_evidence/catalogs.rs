@@ -6,6 +6,9 @@ mod mssql;
 mod non_mssql;
 mod projection;
 use mssql::relational;
+pub(crate) use mssql::relational::Relations as SqlServerRelations;
+pub use projection::CatalogProjection;
+pub(crate) use projection::{PgFamilyCatalog, SettingsOnly};
 pub mod selection;
 pub mod settings;
 
@@ -20,11 +23,6 @@ pub struct CatalogContext {
     foreign_keys: Vec<ForeignKey>,
     constraints: Vec<ConstraintIssue>,
     sequences: Vec<crate::operations::SequenceCapacity>,
-    table_positions: std::collections::BTreeMap<(u32, u32), usize>,
-    table_options: Vec<relational::TableOption>,
-    col_names_by_oid: std::collections::BTreeMap<(String, u32), String>,
-    mysql_table_engines: std::collections::BTreeMap<String, String>,
-    tables_had_has_pk: bool,
     projected_datasets: Vec<SnapshotDataset>,
     sources: Vec<SourceOutcome>,
     upsert_sources: Vec<SourceOutcome>,
@@ -135,13 +133,15 @@ impl CatalogContext {
         let mut context = Self {
             primary: Some((primary.original().clone(), primary.source().target.clone())),
             issues,
-            tables_had_has_pk: true,
             ..Default::default()
         };
+        let owner = engine.id();
+        let mut projection = crate::native_spec(engine.owner()).retained_catalog();
         for (index, original) in heads {
-            context.project(index, original, engine.id())?;
+            context.project(index, original, &owner, projection.as_mut())?;
         }
-        context.finish_relational_projection();
+        projection.finish(&mut context);
+        context.inputs.sort_unstable();
         Ok(context)
     }
     pub(super) fn require_primary(&self, original: &dyn OriginalProjection<NativeProjection>) -> Result<()> {

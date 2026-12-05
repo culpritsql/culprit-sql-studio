@@ -2,45 +2,147 @@ use super::*;
 use crate::evidence::NativeProjection;
 use crate::{DerivedContextIssue as Issue, EngineId, locate_error};
 
+/// Native joins are scoped to one admitted catalog selection. The completed
+/// catalog only retains the material used by checks and its original provenance.
+pub trait CatalogProjection {
+    fn project(
+        &mut self,
+        catalog: &mut CatalogContext,
+        native: &StateSnapshotDescription,
+        input: u16,
+        original: &dyn OriginalProjection<NativeProjection>,
+    ) -> Result<()>;
+
+    fn finish(self: Box<Self>, _catalog: &mut CatalogContext) {}
+}
+
+pub(crate) struct SettingsOnly;
+
+impl CatalogProjection for SettingsOnly {
+    fn project(
+        &mut self,
+        catalog: &mut CatalogContext,
+        _: &StateSnapshotDescription,
+        _: u16,
+        _: &dyn OriginalProjection<NativeProjection>,
+    ) -> Result<()> {
+        catalog.issue(Issue::PartialCatalog);
+        Ok(())
+    }
+}
+
+impl CatalogProjection for relational::Relations {
+    fn project(
+        &mut self,
+        catalog: &mut CatalogContext,
+        native: &StateSnapshotDescription,
+        input: u16,
+        original: &dyn OriginalProjection<NativeProjection>,
+    ) -> Result<()> {
+        let mut projected = true;
+        for (position, row) in original.records().iter().enumerate() {
+            projected &= catalog.project_mssql_record(native.dataset, &row.row().record, input, position, self);
+        }
+        catalog.record_coverage(native, input, projected)
+    }
+
+    fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
+        catalog.finish_relational_projection(*self);
+    }
+}
+
+impl CatalogProjection for culprit_mysql_knowledge::catalog::TableEngines {
+    fn project(
+        &mut self,
+        catalog: &mut CatalogContext,
+        native: &StateSnapshotDescription,
+        input: u16,
+        original: &dyn OriginalProjection<NativeProjection>,
+    ) -> Result<()> {
+        catalog.project_mysql_dataset(self, native.dataset, input, original)
+    }
+}
+
+/// PostgreSQL and YugabyteDB share column-number joins and constraint coverage,
+/// and use different native index and table contracts.
+type PgDatasetProjector = fn(
+    &mut CatalogContext,
+    &mut non_mssql::PgRelations,
+    SnapshotDataset,
+    u16,
+    &dyn OriginalProjection<NativeProjection>,
+) -> Result<()>;
+
+pub(crate) struct PgFamilyCatalog {
+    relations: non_mssql::PgRelations,
+    project: PgDatasetProjector,
+}
+
+impl PgFamilyCatalog {
+    pub(crate) fn postgres() -> Self {
+        Self { relations: Default::default(), project: CatalogContext::project_postgres_dataset }
+    }
+
+    pub(crate) fn yugabyte() -> Self {
+        Self { relations: Default::default(), project: CatalogContext::project_yugabyte_dataset }
+    }
+}
+
+impl CatalogProjection for PgFamilyCatalog {
+    fn project(
+        &mut self,
+        catalog: &mut CatalogContext,
+        native: &StateSnapshotDescription,
+        input: u16,
+        original: &dyn OriginalProjection<NativeProjection>,
+    ) -> Result<()> {
+        (self.project)(catalog, &mut self.relations, native.dataset, input, original)
+    }
+
+    fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
+        if catalog.projected_datasets.contains(&SnapshotDataset::ForeignKeys)
+            && catalog.projected_datasets.contains(&SnapshotDataset::CheckConstraints)
+        {
+            catalog.set_canonical_source(crate::source_id::CONSTRAINTS, catalog.constraints.is_empty(), false);
+        }
+    }
+}
+
 impl CatalogContext {
     pub(super) fn project(
         &mut self,
         input: u16,
         original: &dyn OriginalProjection<NativeProjection>,
-        engine: EngineId,
+        owner: &EngineId,
+        projection: &mut dyn CatalogProjection,
     ) -> Result<()> {
         let native = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
         if !complete(original) {
             self.issue(Issue::PartialCatalog);
             return Ok(());
         }
-        if native.dataset != SnapshotDataset::Settings && engine != crate::engine_ids::MSSQL {
-            return match engine.as_str() {
-                "postgres" => self.project_postgres_dataset(native.dataset, input, original),
-                "yugabyte" => self.project_yugabyte_dataset(native.dataset, input, original),
-                "mysql" => self.project_mysql_dataset(native.dataset, input, original),
-                _ => {
-                    self.issue(Issue::PartialCatalog);
-                    Ok(())
-                }
-            };
+        if native.dataset != SnapshotDataset::Settings {
+            return projection.project(self, native, input, original);
         }
         let mut projected = true;
-        for (position, row) in original.records().iter().enumerate() {
-            match (native.dataset, &row.row().record) {
-                (SnapshotDataset::Settings, TelemetryRecord::Setting(setting)) => {
-                    match settings::project_for_checks(original, setting, engine.clone()) {
-                        Ok(Some(setting)) => self.settings.push(setting),
-                        Ok(None) => {}
-                        Err(issue) => {
-                            self.issue(issue);
-                            projected = false;
-                        }
-                    }
+        for row in original.records() {
+            let TelemetryRecord::Setting(setting) = &row.row().record else {
+                projected = false;
+                continue;
+            };
+            match settings::project_for_checks(original, setting, owner.clone()) {
+                Ok(Some(setting)) => self.settings.push(setting),
+                Ok(None) => {}
+                Err(issue) => {
+                    self.issue(issue);
+                    projected = false;
                 }
-                (dataset, record) => projected &= self.project_mssql_record(dataset, record, input, position),
             }
         }
+        self.record_coverage(native, input, projected)
+    }
+
+    fn record_coverage(&mut self, native: &StateSnapshotDescription, input: u16, projected: bool) -> Result<()> {
         if !projected {
             self.issue(Issue::PartialCatalog);
         }
@@ -63,5 +165,28 @@ impl CatalogContext {
             self.sources.push(outcome);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_registered_constraint_interpreter_can_publish_complete_issue_coverage() {
+        let roster = culprit_portable_roster::builtin_roster();
+        for (engine, assesses_issues) in [
+            (crate::engine_ids::MYSQL, false),
+            (crate::engine_ids::POSTGRES, true),
+            (crate::engine_ids::YUGABYTE, true),
+        ] {
+            let mut catalog = CatalogContext::default();
+            catalog.projected_datasets.extend([SnapshotDataset::ForeignKeys, SnapshotDataset::CheckConstraints]);
+            catalog.set_canonical_source(crate::source_id::FOREIGN_KEYS, true, false);
+            catalog.set_canonical_source(crate::source_id::CHECK_CONSTRAINTS, true, false);
+            crate::native_spec(roster.require(&engine).unwrap()).retained_catalog().finish(&mut catalog);
+            let coverage = catalog.upsert_sources.iter().find(|row| row.source == crate::source_id::CONSTRAINTS);
+            assert_eq!(coverage.map(|row| row.state), assesses_issues.then_some(SourceState::Empty), "{engine}");
+        }
     }
 }

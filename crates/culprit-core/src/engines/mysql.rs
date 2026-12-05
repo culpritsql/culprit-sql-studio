@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::model::Capability;
+use crate::retained_synthesis::collected_evidence::catalogs;
 
 mod connection_outcomes;
 use culprit_mysql_portable as portable;
@@ -120,6 +121,10 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeEngineSpec for Mysql {
+    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
+        Box::new(culprit_mysql_knowledge::catalog::TableEngines::default())
+    }
+
     fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,

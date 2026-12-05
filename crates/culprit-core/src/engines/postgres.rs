@@ -1,6 +1,7 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
 use super::*;
+use crate::retained_synthesis::collected_evidence::catalogs;
 
 use culprit_postgres_portable as portable;
 pub use culprit_postgres_portable::ID;
@@ -92,6 +93,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
+        Box::new(catalogs::PgFamilyCatalog::postgres())
+    }
+
     fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,

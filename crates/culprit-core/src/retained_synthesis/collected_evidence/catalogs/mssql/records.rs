@@ -7,6 +7,7 @@ impl CatalogContext {
         record: &TelemetryRecord,
         input: u16,
         position: usize,
+        relations: &mut relational::Relations,
     ) -> bool {
         match (dataset, record) {
             (
@@ -29,7 +30,8 @@ impl CatalogContext {
                         input,
                         position,
                     );
-                    self.table_positions
+                    relations
+                        .table_positions
                         .insert((table.identity.database_id, table.identity.object_id), self.tables.len());
                     self.tables.push(projected_table);
                 } else {
@@ -139,7 +141,7 @@ impl CatalogContext {
                 self.statistics.push(projected_stat);
             }
             (dataset, TelemetryRecord::ObjectDefinition(row)) => {
-                return self.project_relation(dataset, &row.fact, input, position);
+                return self.project_relation(dataset, &row.fact, input, position, relations);
             }
             _ => return false,
         }

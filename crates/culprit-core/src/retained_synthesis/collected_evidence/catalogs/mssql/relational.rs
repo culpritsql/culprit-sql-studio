@@ -6,6 +6,12 @@ pub(in crate::retained_synthesis::collected_evidence::catalogs) struct TableOpti
     parent: MssqlObjectIdentity,
     option: String,
 }
+#[derive(Default)]
+pub(crate) struct Relations {
+    pub(super) table_positions: std::collections::BTreeMap<(u32, u32), usize>,
+    table_options: Vec<TableOption>,
+}
+
 impl CatalogContext {
     pub(in crate::retained_synthesis::collected_evidence::catalogs) fn project_relation(
         &mut self,
@@ -13,6 +19,7 @@ impl CatalogContext {
         fact: &ObjectDefinitionFact,
         input: u16,
         position: usize,
+        relations: &mut Relations,
     ) -> bool {
         match (dataset, fact) {
             (
@@ -80,7 +87,7 @@ impl CatalogContext {
                     return false;
                 }
                 if let Some(option) = trigger.table_storage_option() {
-                    self.table_options.push(TableOption { parent: trigger.parent.clone(), option });
+                    relations.table_options.push(TableOption { parent: trigger.parent.clone(), option });
                 }
                 true
             }
@@ -102,7 +109,7 @@ impl CatalogContext {
                 let Some(option) = boundary.display_storage_option(Some(text)) else {
                     return false;
                 };
-                self.table_options.push(TableOption { parent: boundary.table.clone(), option });
+                relations.table_options.push(TableOption { parent: boundary.table.clone(), option });
                 true
             }
             // This metadata supplies exact subject kind/generation for the shared coherence guard only.
@@ -114,10 +121,12 @@ impl CatalogContext {
             _ => false,
         }
     }
-    pub(in crate::retained_synthesis::collected_evidence::catalogs) fn finish_relational_projection(&mut self) {
-        let options = std::mem::take(&mut self.table_options);
-        for option in options {
-            if let Some(index) = self.table_positions.get(&(option.parent.database_id, option.parent.object_id)) {
+    pub(in crate::retained_synthesis::collected_evidence::catalogs) fn finish_relational_projection(
+        &mut self,
+        relations: Relations,
+    ) {
+        for option in relations.table_options {
+            if let Some(index) = relations.table_positions.get(&(option.parent.database_id, option.parent.object_id)) {
                 self.tables[*index]
                     .storage
                     .get_or_insert_with(crate::TableStorage::default)
@@ -147,13 +156,5 @@ impl CatalogContext {
                     .then(|| LocalizedText::new(crate::message!("view.synthesis.context.constraint_scope"))),
             });
         }
-        let non_mssql_constraints = self
-            .upsert_sources
-            .iter()
-            .any(|source| matches!(source.source.as_str(), source_id::FOREIGN_KEYS | source_id::CHECK_CONSTRAINTS));
-        if non_mssql_constraints && assessed && self.mysql_table_engines.is_empty() {
-            self.set_canonical_source(source_id::CONSTRAINTS, self.constraints.is_empty(), false);
-        }
-        self.inputs.sort_unstable();
     }
 }

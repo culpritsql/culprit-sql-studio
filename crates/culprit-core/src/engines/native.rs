@@ -4,6 +4,11 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    /// Create the native projector for one authenticated set of retained catalogs.
+    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
+        Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
+    }
+
     /// Portable policy for canonical reconstruction of original native records.
     #[doc(hidden)]
     fn record_profile(&self) -> Option<&'static super::Profile> {

@@ -6,6 +6,27 @@ use ts_rs::TS;
 
 use crate::{label, reads::Flavor};
 
+/// Storage evidence for the tables in one database catalog read. Native table names
+/// can differ only by case. An ambiguous observation cannot prove a clustered key.
+#[derive(Default)]
+pub struct TableEngines {
+    clustered_primary_by_table: std::collections::BTreeMap<String, bool>,
+}
+
+impl TableEngines {
+    pub fn record(&mut self, table: &str, engine: &str) {
+        let clustered = engine.eq_ignore_ascii_case("InnoDB");
+        self.clustered_primary_by_table
+            .entry(table.to_owned())
+            .and_modify(|previous| *previous &= clustered)
+            .or_insert(clustered);
+    }
+
+    pub fn is_clustered(&self, table: &str, primary_key: bool) -> bool {
+        primary_key && self.clustered_primary_by_table.get(table) == Some(&true)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(rename_all = "kebab-case")]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -302,5 +323,25 @@ impl CatalogRow {
             }
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod table_engine_tests {
+    use super::TableEngines;
+
+    #[test]
+    fn clustered_primary_requires_an_unambiguous_engine_for_the_actual_table() {
+        let mut engines = TableEngines::default();
+        engines.record("Orders", "InnoDB");
+        engines.record("orders", "MyISAM");
+        engines.record("Orders", "innodb");
+        assert!(engines.is_clustered("Orders", true));
+        assert!(!engines.is_clustered("orders", true));
+        assert!(!engines.is_clustered("Orders", false));
+        assert!(!engines.is_clustered("ORDERS", true));
+        engines.record("Orders", "MyISAM");
+        engines.record("Orders", "InnoDB");
+        assert!(!engines.is_clustered("Orders", true));
     }
 }
