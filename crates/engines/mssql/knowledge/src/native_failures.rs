@@ -1,5 +1,7 @@
 //! What a retained event establishes about a request.
 
+pub mod extended_events;
+
 use culprit_model::{format, t};
 
 use culprit_mssql_portable::plan::MssqlExtendedEventKind;

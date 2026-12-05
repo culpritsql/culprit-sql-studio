@@ -7,6 +7,8 @@ mod archive_selector;
 mod budget;
 mod capture;
 mod capture_files;
+mod failure_capture;
+pub use failure_capture::NativeFailureWindow;
 pub mod collector_diagnostics;
 pub mod collector_outbox;
 mod counter_history;

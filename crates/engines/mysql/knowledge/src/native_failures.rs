@@ -1,5 +1,7 @@
 //! Interpret the error buffer's recorded conditions without inferring the affected statement.
 
+pub mod error_log;
+
 use culprit_model::t;
 
 pub fn explanation(code: Option<&str>, subsystem: Option<&str>, priority: &str) -> Option<(String, String, String)> {

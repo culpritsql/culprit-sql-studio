@@ -3,8 +3,7 @@ use std::collections::BTreeSet;
 
 use chrono::DateTime;
 use culprit_model::{
-    EngineOwners, Result, SharedResourceIdentity, SharedResourceKind,
-    ids::valid_evidence_key,
+    EngineOwners, Result, SharedResourceIdentity,
     plan::{DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::DeadlockPattern, failure_position_key},
     sql::redact_sql_for_grammar,
     time::canonical_time,
@@ -294,23 +293,13 @@ pub struct PostgresLogFailuresSnapshot {
 
 impl PostgresLogFailuresSnapshot {
     pub fn is_valid(&self) -> bool {
-        let mut positions = BTreeSet::new();
-        valid_evidence_key(&self.source)
-            && self.observed_from.len() <= MAX_TIMESTAMP_BYTES
-            && self.observed_until.len() <= MAX_TIMESTAMP_BYTES
-            && matches!(
-                (
-                    DateTime::parse_from_rfc3339(&self.observed_from),
-                    DateTime::parse_from_rfc3339(&self.observed_until),
-                ),
-                (Ok(from), Ok(until)) if from <= until
-                    && from.offset().local_minus_utc() == 0 && until.offset().local_minus_utc() == 0
-            )
-            && self.resource.as_ref().is_none_or(|resource| {
-                resource.is_valid() && resource.kind == SharedResourceKind::Instance && resource.engine == ID
-            })
-            && self.observations.len() <= MAX_NATIVE_FAILURE_OBSERVATIONS
-            && self.observations.iter().all(|row| row.is_valid() && positions.insert(row.position))
+        culprit_protocol::NativeFailureWindow {
+            source: &self.source,
+            observed_from: &self.observed_from,
+            observed_until: &self.observed_until,
+            resource: self.resource.as_ref(),
+        }
+        .accepts(crate::ID, &self.observations, |row| row.is_valid().then_some(row.position))
     }
 
     pub fn redact_for_sharing(&mut self) {

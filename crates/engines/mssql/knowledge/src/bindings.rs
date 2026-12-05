@@ -1,6 +1,7 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
 
 use crate::catalog::MssqlCatalogAvailability;
+use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
 use crate::resources::managed_instance::report::{
     ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
@@ -14,6 +15,7 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    MssqlExtendedEventsSnapshot::export(&config).unwrap();
     ManagedInstanceResourceField::export(&config).unwrap();
     ManagedInstanceResourceInterval::export(&config).unwrap();
     ManagedInstanceResourceReport::export(&config).unwrap();

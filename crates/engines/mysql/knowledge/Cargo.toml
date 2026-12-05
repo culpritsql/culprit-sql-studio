@@ -10,6 +10,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+chrono.workspace = true
 culprit-check-kit.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-protocol = { path = "../../../culprit-protocol", default-features = false }

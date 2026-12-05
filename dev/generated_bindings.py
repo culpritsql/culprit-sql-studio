@@ -207,9 +207,10 @@ def binding_owners():
         "mssql-knowledge": frozenset(name + ".ts" for name in """
             ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
             MssqlCatalogAvailability MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
-            MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
+            MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
         """.split()),
         "mysql-knowledge": frozenset(name + ".ts" for name in """
+            MysqlErrorLogObservation MysqlErrorLogSnapshot
             ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
             InnodbWait InnodbWaitInterval InnodbWaitReading
         """.split()),
