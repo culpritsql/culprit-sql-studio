@@ -252,7 +252,7 @@ fn a_selected_runtime_recipe_cannot_be_invoked_by_an_unqualified_broad_snapshot_
     };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: crate::facts::MssqlFact::full_text_populations_selection(target.clone()),
+        selection: crate::facts::mssql::full_text_populations_selection(target.clone()),
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok());

@@ -3407,12 +3407,13 @@ def verify_engine_fact_catalogs(root, rust):
         fact = f"{engine.capitalize()}Fact"
         facade = rust.read(fact_file).code
         enums = pub_enum.findall(facade)
-        knowledge_import = rf"\bpub\s+use\s+culprit_{engine}_knowledge\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
+        knowledge_crate = "culprit_mssql" if engine == "mssql" else f"culprit_{engine}_knowledge"
+        knowledge_import = rf"\bpub\s+use\s+{knowledge_crate}\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
         knowledge_binding = (
-            rf"\bpub\s+type\s+{fact}\s*=\s*culprit_{engine}_knowledge\s*::"
+            rf"\bpub\s+type\s+{fact}\s*=\s*{knowledge_crate}\s*::"
             rf"\s*(evidence|facts)\s*::\s*{fact}\s*<[^;]+>;")
         imports = re.findall(knowledge_import, facade) + re.findall(knowledge_binding, facade)
-        if enums == [fact] and not imports:
+        if engine != "mssql" and enums == [fact] and not imports:
             continue
         if not enums and len(imports) == 1:
             knowledge = root / "crates/engines" / engine / "knowledge"
@@ -3426,6 +3427,10 @@ def verify_engine_fact_catalogs(root, rust):
                     path = declaration.path.relative_to(root)
                     raise RuntimeError(f"serde(untagged) forbidden in {path}; keep EngineFact catalogs explicitly tagged")
                 continue
+        if engine == "mssql":
+            raise RuntimeError(
+                f"{fact_file.relative_to(root)} must bind MssqlFact to its Knowledge declaration"
+            )
         raise RuntimeError(
             f"{fact_file.relative_to(root)} must define exactly one pub enum ({fact}) "
             f"or re-export exactly that enum from its knowledge owner; found: {enums}"

@@ -105,7 +105,7 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
         RecipeSelector::Source { collection: TelemetryCollection::Snapshot(SnapshotDataset::Settings), source }
             if source == MSSQL_POOL_SETTINGS_SOURCE =>
         {
-            culprit_core::facts::MssqlFact::resource_pool_settings_selection()
+            culprit_core::facts::mssql::resource_pool_settings_selection()
         }
         selector if selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() => {
             super::super::worker_starvation::tests::request(false).await.selection
@@ -145,7 +145,7 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
             culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
         )) => {
             let focus = crate::activity::page_targets::holders::test_focus().await.participant;
-            culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+            culprit_core::facts::mssql::page_wait_tasks_selection(
                 focus.parent.capture_ref(),
                 Box::new(NativeReadContext {
                     target: focus.target,
@@ -162,12 +162,12 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
         }
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders,
-        )) => culprit_core::facts::MssqlFact::page_task_holders_selection(Box::new(
+        )) => culprit_core::facts::mssql::page_task_holders_selection(Box::new(
             crate::activity::page_targets::holders::test_focus().await,
         )),
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
-        )) => culprit_core::facts::MssqlFact::page_wait_writers_selection(Box::new(
+        )) => culprit_core::facts::mssql::page_wait_writers_selection(Box::new(
             crate::activity::page_targets::writers::test_focus().await,
         )),
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
@@ -196,20 +196,20 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
         }
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_core::telemetry::MssqlFocusedRecipeKind::TableMemory,
-        )) => culprit_core::facts::MssqlFact::table_memory_selection(Box::new(crate::table_memory::tests::selection())),
+        )) => culprit_core::facts::mssql::table_memory_selection(Box::new(crate::table_memory::tests::selection())),
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_core::telemetry::MssqlFocusedRecipeKind::FullTextPopulations,
-        )) => culprit_core::facts::MssqlFact::full_text_populations_selection(Box::new(
+        )) => culprit_core::facts::mssql::full_text_populations_selection(Box::new(
             crate::full_text_populations::tests::selection(),
         )),
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_core::telemetry::MssqlFocusedRecipeKind::ColumnstoreRowgroups,
-        )) => culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(Box::new(
+        )) => culprit_core::facts::mssql::columnstore_rowgroups_selection(Box::new(
             crate::columnstore_rowgroups::tests::selection(),
         )),
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_core::telemetry::MssqlFocusedRecipeKind::CacheEntryMemory,
-        )) => culprit_core::facts::MssqlFact::cache_entry_memory_selection(Box::new(
+        )) => culprit_core::facts::mssql::cache_entry_memory_selection(Box::new(
             crate::cache_entry_memory::tests::focus().await,
         )),
         RecipeSelector::Collection(
@@ -627,7 +627,7 @@ fn selected_columnstore_rowgroups_recipe_requires_native_target_and_stays_manual
     assert_eq!(recipe.budget.total_timeout_ms, 5000);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(Box::new(
+        selection: culprit_core::facts::mssql::columnstore_rowgroups_selection(Box::new(
             crate::columnstore_rowgroups::tests::selection(),
         )),
         budget: CollectionBudget::default(),
@@ -720,9 +720,9 @@ fn selected_table_memory_recipe_uses_actual_bounded_factory_and_remains_manual_u
     assert_eq!(recipe.budget.total_timeout_ms, 5000);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::MssqlFact::table_memory_selection(Box::new(
-            crate::table_memory::tests::selection(),
-        )),
+        selection: culprit_core::facts::mssql::table_memory_selection(
+            Box::new(crate::table_memory::tests::selection()),
+        ),
         budget: CollectionBudget::default(),
     };
     let source =
@@ -739,7 +739,7 @@ fn selected_table_memory_recipe_uses_actual_bounded_factory_and_remains_manual_u
 fn pool_governance_settings_are_one_closed_investigation_recipe_with_a_total_including_setup() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.resource-pool-settings").unwrap();
     assert_eq!(recipe.subjects, vec![RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)]);
-    assert_eq!(recipe.selector, culprit_core::facts::MssqlFact::resource_pool_settings_selector());
+    assert_eq!(recipe.selector, culprit_core::facts::mssql::resource_pool_settings_selector());
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.budget.max_queries, 9);

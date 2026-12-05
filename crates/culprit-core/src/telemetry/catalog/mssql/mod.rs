@@ -18,8 +18,14 @@ pub(in crate::telemetry) fn mssql_datetime(value: &str) -> Option<NaiveDateTime>
     ((1753..=9999).contains(&time.year()) && time.nanosecond() < 1_000_000_000).then_some(time)
 }
 
-impl crate::facts::MssqlFact {
-    pub(crate) fn definition_key(&self) -> Result<String> {
+pub(crate) trait MssqlDefinitionFact {
+    fn definition_key(&self) -> Result<String>;
+    fn is_valid_definition(&self) -> bool;
+    fn redact_definition(&mut self, profile: &crate::Profile) -> Result<()>;
+}
+
+impl MssqlDefinitionFact for crate::facts::MssqlFact {
+    fn definition_key(&self) -> Result<String> {
         match self {
             Self::MssqlForeignKey(key) => key.identity.key(),
             Self::MssqlColumn(column) => column.key(),
@@ -32,7 +38,7 @@ impl crate::facts::MssqlFact {
             _ => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
-    pub(crate) fn is_valid_definition(&self) -> bool {
+    fn is_valid_definition(&self) -> bool {
         match self {
             Self::MssqlForeignKey(key) => key.is_valid(),
             Self::MssqlColumn(column) => column.is_valid(),
@@ -45,7 +51,7 @@ impl crate::facts::MssqlFact {
             _ => false,
         }
     }
-    pub(crate) fn redact_definition(&mut self, profile: &crate::Profile) -> Result<()> {
+    fn redact_definition(&mut self, profile: &crate::Profile) -> Result<()> {
         match self {
             Self::MssqlCheckConstraint(constraint) => constraint.definition.redact(profile.grammar()),
             Self::MssqlCachedDefinition(definition) => definition.redact(profile),

@@ -71,8 +71,7 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
             }
             Ok(())
         })?;
-        let captured =
-            captures.capture(culprit_core::facts::MssqlFact::page_wait_writers_selection(focus.clone())).await;
+        let captured = captures.capture(culprit_core::facts::mssql::page_wait_writers_selection(focus.clone())).await;
         report_phase(started, "writer-source-returned", attempt, &outcomes);
         let captured = captured?;
         require_readable_capture(&captured)?;
@@ -158,7 +157,7 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
         }
     }
     // This real ended-request control preserves originals and cannot borrow a new request or current page.
-    let ended = captures.capture(culprit_core::facts::MssqlFact::page_wait_writers_selection(focus.clone())).await?;
+    let ended = captures.capture(culprit_core::facts::mssql::page_wait_writers_selection(focus.clone())).await?;
     require_readable_capture(&ended)?;
     let result = writers(&ended, &focus)?;
     if result.target_state == PageWriterTargetState::CurrentMapped

@@ -61,6 +61,7 @@ pub mod workload_advice;
 pub mod warehouse_replay;
 
 pub mod error_capture;
+pub mod facts;
 
 pub mod memory_failures;
 pub mod memory_grant;

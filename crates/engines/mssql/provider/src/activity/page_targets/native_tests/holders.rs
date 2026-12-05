@@ -50,7 +50,7 @@ async fn observe_owned_holder(fixture: &mut Fixture) -> Result<NativeHolderEvide
     let original_context = Box::new(original.activity_context()?);
     let original_requests = original.with_activity_frame(|frame| frame.page_wait_task_requests())?;
     captures.verify_retained(&original).await?;
-    let selection = culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+    let selection = culprit_core::facts::mssql::page_wait_tasks_selection(
         activity.clone(),
         original_context,
         original_requests.clone(),
@@ -247,7 +247,7 @@ async fn inspect_holder(
     outcomes: &mut BTreeMap<String, u32>,
 ) -> Result<(usize, u32)> {
     let captured =
-        captures.capture(culprit_core::facts::MssqlFact::page_task_holders_selection(Box::new(focus.clone()))).await?;
+        captures.capture(culprit_core::facts::mssql::page_task_holders_selection(Box::new(focus.clone()))).await?;
     require_readable_capture(&captured)?;
     let source = captured.source()?;
     let context = source.snapshot_read_context()?;

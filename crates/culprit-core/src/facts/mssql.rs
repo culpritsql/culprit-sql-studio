@@ -8,195 +8,128 @@ pub use snapshot::*;
 
 use crate::operations::MemoryFailureSnapshot;
 use crate::telemetry::*;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+/// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
+pub type MssqlFact = culprit_mssql::facts::MssqlFact<
+    ActivityRequestMemoryFocusResult,
+    RecordedOperationalRead,
+    RecordedManagedInstanceResourceRead,
+    RecordedPoolSettingsRead,
+    CachedRuntimeRead,
+    CapturedOperationalRead,
+    RecordedChangeCaptureHistories,
+    CompilationSnapshot,
+    MssqlAgentJobsSnapshot,
+    CleanupSnapshot,
+    StorageRead,
+    DatabasePropertiesRead,
+    PageWaitSnapshot,
+    TaskSpaceSnapshot,
+    CompilerAdmissionSnapshot,
+    RecordedPerformanceCounters,
+    RecordedQueryHistoryRead,
+    MssqlDatabaseFile,
+    DatabasePropertiesObservation,
+    MssqlInstanceResourceObservation,
+    MssqlWorkerStarvationPoint,
+    MssqlCurrentExecutionProfilePoint,
+    MssqlAgentJob,
+    MssqlAgentStep,
+    MssqlAgentHistory,
+    MssqlAgentContext,
+    StatementGrantStatistics,
+    MssqlCacheEntryMemory,
+    MssqlQueryCompilation,
+    CachedStatementRuntime,
+    CompilerWaiterObservation,
+    PageWaitObservation,
+    PageWaitWriterObservation,
+    PageTaskHolderObservation,
+    TaskSpaceObservation,
+    ExecutionGrantObservation,
+    FileIoCounters,
+    MssqlReadableSecondaryRecoveryPoint,
+    MssqlCurrentRequestWorkObservation,
+    NativeTuningRecommendation,
+    NativeForcedPlan,
+    NativeQueryHint,
+    MssqlCachedDefinition,
+    MssqlRetainedPlanDefinition,
+    AvailabilityReplicaSample,
+    GeoReplicationSample,
+    MssqlAzureReplicaState,
+    MssqlSessionReadWork,
+    MssqlReadableResourceHistory,
+    MssqlAgentJobsMetadata,
+    CacheEntryMemoryFocus,
+    MssqlPoolCurrentAuthority,
+    MssqlPoolSettingsMembership,
+    ActivityWaitFocusResult,
+    PageTaskHolderFocus,
+    PageWaitWriterFocus,
+    ActivityCompilationAdmissionFocusResult,
+    ActivityRequestSelector,
+>;
 
-/// Closed catalog of SQL Server facts across live scans, captures, object definitions, replication, and scopes.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MssqlFact {
-    SourceQuestion(MssqlQuestion),
-    FocusedRequestMemoryScope {
-        result: Box<ActivityRequestMemoryFocusResult>,
-    },
-    ReadableSecondaryRecoveryScope,
-    // Snapshot & read containers
-    IndexedViews(Box<MssqlIndexedViewCatalog>),
-    IndexedViewOriginal(RecordedOperationalRead),
-    IndexConfiguration(RecordedOperationalRead),
-    ManagedInstanceResources(Box<RecordedManagedInstanceResourceRead>),
-    PoolSettings(Box<RecordedPoolSettingsRead>),
-    CachedRuntime(Box<CachedRuntimeRead>),
-    MemoryClerks(Box<CapturedOperationalRead>),
-    TableMemory(RecordedOperationalRead),
-    FullTextPopulation(RecordedOperationalRead),
-    ChangeCapture(Box<RecordedChangeCaptureHistories>),
-    NumaNodes(RecordedOperationalRead),
-    ProcessCpuOriginal(RecordedOperationalRead),
-    TempdbMetadataMemory(Box<CapturedOperationalRead>),
-    HyperscaleLogComponents(Box<CapturedOperationalRead>),
-    QueryCompilation(Box<CompilationSnapshot>),
-    AgentJobs {
-        snapshot: Box<MssqlAgentJobsSnapshot>,
+pub(crate) trait MssqlHostFact {
+    fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
+    fn recovery_reader(
+        &self,
+        source: &CollectionDescription,
+    ) -> Option<(FocusedRequestMembership, &ActivityObservation)>;
+    fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth>;
+    fn as_multixact(&self) -> Option<&crate::operations::FreezeAge>;
+    fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth>;
+    fn is_valid_sample(&self) -> bool;
+    fn matches_sample_key(&self, key: &str) -> bool;
+    fn matches_sample_source(&self, source: &str) -> bool;
+    fn redact_sample(&mut self, profile: &crate::Profile);
+    fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
+    fn jobs_from_source(
+        &self,
+        source: &CollectionDescription,
+        observations: Vec<crate::Observation>,
         read_complete: bool,
-    },
-    ExtendedEvents(Box<MssqlExtendedEventsSnapshot>),
-    MemoryFailures(Box<MemoryFailureSnapshot>),
-    Cleanup(Box<CleanupSnapshot>),
-    Storage(Box<StorageRead>),
-    DatabasePropertiesRead(Box<DatabasePropertiesRead>),
-    PageWaits(Box<PageWaitSnapshot>),
-    TaskSpaceRead(Box<TaskSpaceSnapshot>),
-    CompilerAdmission(Box<CompilerAdmissionSnapshot>),
-    DatabasePerformanceCounters(Box<RecordedPerformanceCounters>),
-    RuntimeFragments(Box<RecordedQueryHistoryRead>),
-    QueryWaitFragments(Box<RecordedQueryHistoryRead>),
-
-    // Operational sample rows
-    MssqlDatabaseFile(Box<MssqlDatabaseFile>),
-    DatabaseProperties(Box<DatabasePropertiesObservation>),
-    MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-    MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint>),
-    MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint>),
-    MssqlOutOfMemory(Box<MssqlOutOfMemoryObservation>),
-    MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
-    MssqlAgentJob(Box<MssqlAgentJob>),
-    MssqlAgentStep(Box<MssqlAgentStep>),
-    MssqlAgentHistory(Box<MssqlAgentHistory>),
-    MssqlAgentContext(Box<MssqlAgentContext>),
-    MssqlCdc(Box<MssqlCdcObservation>),
-    MssqlChangeFeed(Box<MssqlChangeFeedObservation>),
-    MssqlBackupHistory(Box<MssqlBackupHistoryObservation>),
-    MssqlColumnstoreRowgroup(Box<MssqlColumnstoreRowgroup>),
-    MssqlTableMemory(Box<MssqlTableMemory>),
-    MssqlFullTextPopulation(Box<MssqlFullTextPopulation>),
-    MssqlCleanupHorizon(MssqlCleanupHorizon),
-    MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
-    MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
-    MssqlStatementGrants(Box<StatementGrantStatistics>),
-    MssqlCacheEntryMemory(Box<MssqlCacheEntryMemory>),
-    MssqlIndexOperations(Box<MssqlIndexOperations>),
-    MssqlTable(Box<MssqlTableSnapshot>),
-    MssqlStatistics(Box<MssqlStatisticsSnapshot>),
-    MssqlIndex(Box<MssqlIndexSnapshot>),
-    MssqlMissingIndex(Box<MssqlMissingIndexSnapshot>),
-    MssqlQueryCompilation(Box<MssqlQueryCompilation>),
-    HyperscaleLogComponent(Box<HyperscaleLogComponent>),
-    MssqlCachedRuntime(Box<CachedStatementRuntime>),
-    CompilerWaiter(Box<CompilerWaiterObservation>),
-    PageWait(Box<PageWaitObservation>),
-    PageWaitWriters(Box<PageWaitWriterObservation>),
-    PageTaskHolders(Box<PageTaskHolderObservation>),
-    TaskSpace(Box<TaskSpaceObservation>),
-    ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
-    ExecutionGrant(Box<ExecutionGrantObservation>),
-    Queue(QueueSample),
-    FileIo(Box<FileIoCounters>),
-    ReadableSecondaryRecovery(Box<MssqlReadableSecondaryRecoveryPoint>),
-    CurrentRequestWork(Box<MssqlCurrentRequestWorkObservation>),
-
-    // Object-definition, tuning, replication, and session-accounting facts
-    MssqlTuningAutomaticOption(crate::AutomaticTuningOption),
-    MssqlTuningRecommendation(Box<NativeTuningRecommendation>),
-    MssqlTuningForcedPlan(Box<NativeForcedPlan>),
-    MssqlTuningQueryHint(Box<NativeQueryHint>),
-    MssqlForeignKey(Box<MssqlForeignKey>),
-    MssqlColumn(Box<MssqlColumnDefinition>),
-    MssqlCheckConstraint(Box<MssqlCheckConstraint>),
-    MssqlObject(Box<MssqlCatalogObject>),
-    MssqlDmlTrigger(Box<MssqlDmlTrigger>),
-    MssqlPartitionBoundary(Box<MssqlPartitionBoundary>),
-    MssqlCachedDefinition(Box<MssqlCachedDefinition>),
-    MssqlRetainedPlan(Box<MssqlRetainedPlanDefinition>),
-    AvailabilityGroup(Box<AvailabilityReplicaSample>),
-    GeoLink(Box<GeoReplicationSample>),
-    HyperscaleReplica(Box<MssqlHyperscaleReplica>),
-    AzureReplicaState(Box<MssqlAzureReplicaState>),
-    MssqlSessionReadWork(Box<MssqlSessionReadWork>),
-
-    // Source-observation header scopes
-    MssqlReadableResources(Box<MssqlReadableResourceHistory>),
-    MssqlManagedInstanceResourcesScope(Box<MssqlManagedInstanceResourceHistory>),
-    SuspectPagesScope {
-        native_database: Box<NativeIdentity>,
-        database_writable: bool,
-    },
-    BackupHistoryScope {
-        scope: Box<MssqlBackupHistoryScope>,
-        database_writable: bool,
-    },
-    MssqlAgentJobsScope {
-        metadata: Box<MssqlAgentJobsMetadata>,
-    },
-    CacheEntryMemoryScope {
-        focus: Box<CacheEntryMemoryFocus>,
-    },
-    MssqlPoolCurrentScope {
-        authority: Box<MssqlPoolCurrentAuthority>,
-    },
-    MssqlPoolSettingsScope {
-        membership: Box<MssqlPoolSettingsMembership>,
-    },
-    MssqlReplicationScope {
-        scope: Box<MssqlReplicationScope>,
-        database_writable: bool,
-    },
-    TableMemoryScope {
-        target: Box<MssqlObjectIdentity>,
-        metadata: Box<MssqlTableMemoryMetadata>,
-        database_writable: bool,
-    },
-    ColumnstoreRowgroupsScope {
-        target: Box<MssqlColumnstoreTarget>,
-        index_type: u8,
-        database_writable: bool,
-    },
-    FullTextPopulationsScope {
-        target: Box<MssqlFullTextPopulationTarget>,
-        metadata: Box<MssqlFullTextPopulationMetadata>,
-        database_writable: bool,
-    },
-    DatabasePerformanceCountersScope {
-        native_database: Box<NativeIdentity>,
-        database_writable: bool,
-    },
-    PageWaitTargetsScope {
-        database_writable: Option<bool>,
-        original_activity: Option<DiagnosticCaptureRef>,
-    },
-    FocusedPageWaitScope {
-        result: Box<ActivityWaitFocusResult>,
-    },
-    PageTaskHoldersScope {
-        focus: Box<PageTaskHolderFocus>,
-        database_writable: Option<bool>,
-    },
-    PageWaitWritersScope {
-        focus: Box<PageWaitWriterFocus>,
-        database_writable: Option<bool>,
-    },
-    FocusedCompilationAdmissionScope {
-        result: Box<ActivityCompilationAdmissionFocusResult>,
-    },
-
-    // Snapshot selection targets
-    TableMemorySelection(Box<MssqlObjectIdentity>),
-    ColumnstoreRowgroupsSelection(Box<MssqlColumnstoreTarget>),
-    FullTextPopulationsSelection(Box<MssqlFullTextPopulationTarget>),
-    CacheEntryMemorySelection(Box<CacheEntryMemoryFocus>),
-    PageWaitTasksSelection {
-        activity: DiagnosticCaptureRef,
-        original_context: Box<NativeReadContext>,
-        original_requests: Vec<ActivityRequestSelector>,
-    },
-    PageWaitWritersSelection(Box<PageWaitWriterFocus>),
-    PageTaskHoldersSelection(Box<PageTaskHolderFocus>),
+    ) -> crate::Result<Self>;
+    fn is_valid_jobs_read(&self) -> bool;
+    fn jobs_context(&self) -> Option<&NativeReadContext>;
+    fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;
+    fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot>;
+    fn render_messages(&mut self);
+    fn clear_recorded_text(&mut self);
+    fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)>;
+    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition;
+    fn redact_for_sharing(
+        &mut self,
+        grammar: &crate::dialect::GrammarProfile,
+        obs_source: &mut crate::SourceId,
+        sources: &mut [crate::SourceOutcome],
+    ) -> crate::redact::FactShareDisposition;
+    fn is_withheld_replication_fact(&self) -> bool;
+    fn redact_replication_for_sharing(&mut self) -> crate::Result<()>;
+    fn current_request_statement(&self) -> Option<&crate::telemetry::DefinitionPayload>;
+    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
+    fn matches_current_request_work_snapshot(
+        &self,
+        profile: CurrentRequestWorkProfile,
+        context: &NativeReadContext,
+        result: &FocusedRequestResult,
+    ) -> bool;
+    fn is_maintenance_progress_sample(&self) -> bool;
+    fn fits_maintenance_progress_source(&self, _source: &CollectionDescription) -> bool;
+    fn matches_maintenance_progress_snapshot(
+        &self,
+        _context: &NativeReadContext,
+        _result: &FocusedRequestResult,
+    ) -> bool;
+    fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity));
+    fn tuning_key(&self) -> String;
+    fn tuning_attribution_is_complete(&self) -> bool;
+    fn is_valid_tuning_fact(&self) -> bool;
+    fn redact_tuning(&mut self, grammar: &crate::dialect::GrammarProfile);
 }
 
-impl MssqlFact {
-    pub(super) fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
+impl MssqlHostFact for MssqlFact {
+    fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
         match self {
             Self::SourceQuestion(question) => Some(SourceReadQuestion::Mssql(*question)),
             Self::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
@@ -204,7 +137,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn recovery_reader(
+    fn recovery_reader(
         &self,
         source: &CollectionDescription,
     ) -> Option<(FocusedRequestMembership, &ActivityObservation)> {
@@ -216,23 +149,19 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn is_jobs_scope(&self) -> bool {
-        matches!(self, Self::MssqlAgentJobsScope { .. })
-    }
-
-    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
+    fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
         None
     }
 
-    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
+    fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
         None
     }
 
-    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
+    fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
         None
     }
 
-    pub(crate) fn is_valid_sample(&self) -> bool {
+    fn is_valid_sample(&self) -> bool {
         match self {
             Self::MssqlDatabaseFile(file) => file.is_valid(),
             Self::DatabaseProperties(point) => point.is_valid(),
@@ -278,7 +207,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn matches_sample_key(&self, key: &str) -> bool {
+    fn matches_sample_key(&self, key: &str) -> bool {
         let expected = match self {
             Self::MssqlCdc(point) => point.key(),
             Self::MssqlChangeFeed(point) => point.key(),
@@ -324,7 +253,7 @@ impl MssqlFact {
         expected.is_ok_and(|expected| expected == key)
     }
 
-    pub(crate) fn matches_sample_source(&self, source: &str) -> bool {
+    fn matches_sample_source(&self, source: &str) -> bool {
         match self {
             Self::MssqlCdc(point) => source == point.source(),
             Self::MssqlChangeFeed(point) => source == point.source(),
@@ -354,7 +283,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn redact_sample(&mut self, profile: &crate::Profile) {
+    fn redact_sample(&mut self, profile: &crate::Profile) {
         match self {
             Self::CompilerWaiter(waiter) => waiter.request.redact_for_grammar(profile.grammar()),
             Self::PageWait(obs) => obs.redact_for_grammar(profile.grammar()),
@@ -387,7 +316,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
+    fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
         let reference = |kind, suffix: String, payload| DefinitionReference {
             kind,
             pointer: format!("{prefix}/{suffix}").into(),
@@ -575,24 +504,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn default_sample_scope(&self) -> crate::MeasurementScope {
-        use crate::MeasurementScope;
-        match self {
-            Self::MssqlInstanceResources(_)
-            | Self::MssqlWorkerStarvation(_)
-            | Self::MssqlOutOfMemory(_)
-            | Self::MssqlExtendedEvent(_)
-            | Self::MssqlAgentJob(_)
-            | Self::MssqlAgentStep(_)
-            | Self::MssqlAgentHistory(_)
-            | Self::MssqlAgentContext(_)
-            | Self::CompilerWaiter(_)
-            | Self::TaskSpace(_) => MeasurementScope::Server,
-            _ => MeasurementScope::Database,
-        }
-    }
-
-    pub(crate) fn jobs_from_source(
+    fn jobs_from_source(
         &self,
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
@@ -610,61 +522,35 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn is_valid_jobs_read(&self) -> bool {
+    fn is_valid_jobs_read(&self) -> bool {
         match self {
             Self::AgentJobs { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
             _ => false,
         }
     }
 
-    pub(crate) fn jobs_context(&self) -> Option<&NativeReadContext> {
+    fn jobs_context(&self) -> Option<&NativeReadContext> {
         match self {
             Self::AgentJobs { snapshot, .. } => Some(&snapshot.context),
             _ => None,
         }
     }
 
-    pub(crate) fn is_valid_native_failures_read(&self) -> bool {
-        match self {
-            Self::ExtendedEvents(s) => s.is_valid(),
-            _ => false,
-        }
-    }
-
-    pub(crate) fn native_failures_count(&self) -> Option<usize> {
-        match self {
-            Self::ExtendedEvents(s) => Some(s.observations.len()),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn is_operational_health(&self) -> bool {
-        false
-    }
-
-    pub(crate) fn is_jobs_fact(&self) -> bool {
-        matches!(self, Self::AgentJobs { .. })
-    }
-
-    pub(crate) fn is_native_failures_fact(&self) -> bool {
-        matches!(self, Self::ExtendedEvents(_))
-    }
-
-    pub(crate) fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot> {
+    fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot> {
         None
     }
 
-    pub(crate) fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
+    fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
         None
     }
 
-    pub(crate) fn render_messages(&mut self) {
+    fn render_messages(&mut self) {
         if let Self::IndexedViews(catalog) = self {
             catalog.source.refresh_language();
         }
     }
 
-    pub(crate) fn clear_recorded_text(&mut self) {
+    fn clear_recorded_text(&mut self) {
         if let Self::IndexedViews(catalog) = self
             && let Some(reason) = catalog.source.reason.as_mut()
         {
@@ -672,7 +558,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)> {
+    fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)> {
         use crate::{MeasurementScope, source_id};
         match self {
             Self::IndexedViews(_) => Some((source_id::INDEXES, MeasurementScope::Database)),
@@ -701,11 +587,11 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
+    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
         crate::redact::mssql::snapshot::withdraw_for_sharing(self)
     }
 
-    pub(crate) fn redact_for_sharing(
+    fn redact_for_sharing(
         &mut self,
         grammar: &crate::dialect::GrammarProfile,
         obs_source: &mut crate::SourceId,
@@ -714,26 +600,26 @@ impl MssqlFact {
         crate::redact::mssql::snapshot::redact_for_sharing(self, grammar, obs_source, sources)
     }
 
-    pub(crate) fn is_withheld_replication_fact(&self) -> bool {
+    fn is_withheld_replication_fact(&self) -> bool {
         crate::redact::mssql::replication::is_withheld_fact(self)
     }
 
-    pub(crate) fn redact_replication_for_sharing(&mut self) -> crate::Result<()> {
+    fn redact_replication_for_sharing(&mut self) -> crate::Result<()> {
         crate::redact::mssql::replication::redact_fact(self)
     }
 
-    pub(super) fn current_request_statement(&self) -> Option<&crate::telemetry::DefinitionPayload> {
+    fn current_request_statement(&self) -> Option<&crate::telemetry::DefinitionPayload> {
         if let Self::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
     }
 
-    pub(crate) fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
+    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
         match self {
             Self::CurrentRequestWork(point) => point.fits_source_scope(source),
             _ => false,
         }
     }
 
-    pub(crate) fn matches_current_request_work_snapshot(
+    fn matches_current_request_work_snapshot(
         &self,
         profile: CurrentRequestWorkProfile,
         context: &NativeReadContext,
@@ -747,15 +633,15 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn is_maintenance_progress_sample(&self) -> bool {
+    fn is_maintenance_progress_sample(&self) -> bool {
         false
     }
 
-    pub(crate) fn fits_maintenance_progress_source(&self, _source: &CollectionDescription) -> bool {
+    fn fits_maintenance_progress_source(&self, _source: &CollectionDescription) -> bool {
         false
     }
 
-    pub(crate) fn matches_maintenance_progress_snapshot(
+    fn matches_maintenance_progress_snapshot(
         &self,
         _context: &NativeReadContext,
         _result: &FocusedRequestResult,
@@ -763,9 +649,9 @@ impl MssqlFact {
         false
     }
 
-    pub(crate) fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity)) {}
+    fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity)) {}
 
-    pub(crate) fn tuning_key(&self) -> String {
+    fn tuning_key(&self) -> String {
         match self {
             Self::MssqlTuningAutomaticOption(v) => format!("option:{}", v.name),
             Self::MssqlTuningRecommendation(v) => {
@@ -779,7 +665,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn tuning_attribution_is_complete(&self) -> bool {
+    fn tuning_attribution_is_complete(&self) -> bool {
         let scope = match self {
             Self::MssqlTuningAutomaticOption(_) => return true,
             Self::MssqlTuningRecommendation(value) => &value.plan_scope,
@@ -790,7 +676,7 @@ impl MssqlFact {
         scope.is_valid() && *scope != crate::QueryStoreScope::Unknown
     }
 
-    pub(crate) fn is_valid_tuning_fact(&self) -> bool {
+    fn is_valid_tuning_fact(&self) -> bool {
         match self {
             Self::MssqlTuningAutomaticOption(option) => valid_tuning_option(option),
             Self::MssqlTuningRecommendation(rec) => valid_tuning_recommendation(rec),
@@ -800,7 +686,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn redact_tuning(&mut self, grammar: &crate::dialect::GrammarProfile) {
+    fn redact_tuning(&mut self, grammar: &crate::dialect::GrammarProfile) {
         let payload = match self {
             Self::MssqlTuningRecommendation(v) => &mut v.script,
             Self::MssqlTuningQueryHint(v) => &mut v.hint,
@@ -843,3 +729,11 @@ pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQues
 }
 
 mod report_projection;
+
+pub(crate) use report_projection::MssqlReportFact;
+pub(crate) use telemetry::MssqlCaptureFact;
+pub use telemetry::{
+    cache_entry_memory_selection, columnstore_rowgroups_selection, full_text_populations_selection,
+    page_task_holders_selection, page_wait_tasks_selection, page_wait_writers_selection,
+    resource_pool_settings_selection, resource_pool_settings_selector, table_memory_selection,
+};

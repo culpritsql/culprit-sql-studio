@@ -68,6 +68,7 @@ pub use captured_reference::{
 };
 pub use captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 mod catalog;
+pub(crate) use catalog::MssqlDefinitionFact;
 mod collection_activity;
 mod collection_references;
 pub use collection_activity::ActivityRecords;
@@ -79,6 +80,7 @@ mod definitions;
 mod delivery;
 pub mod diagnostic_custody;
 mod diagnostic_focus;
+pub(crate) use diagnostic_focus::MssqlFocusFact;
 mod diagnostic_observation;
 mod diagnostics;
 mod discovery;

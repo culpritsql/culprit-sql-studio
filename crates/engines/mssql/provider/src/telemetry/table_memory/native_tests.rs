@@ -50,7 +50,7 @@ INSERT dbo.[{table}] VALUES(1,10),(2,20);
         if replacement==target{return Err(invalid_data());}
         let refused = captures
             .capture_with_cancellation(
-                culprit_core::facts::MssqlFact::table_memory_selection(Box::new(target.clone())),
+                culprit_core::facts::mssql::table_memory_selection(Box::new(target.clone())),
                 &cancellation,
             )
             .await;
@@ -142,7 +142,7 @@ async fn capture(
 ) -> Result<Captured> {
     captures
         .capture_with_cancellation(
-            culprit_core::facts::MssqlFact::table_memory_selection(Box::new(target.clone())),
+            culprit_core::facts::mssql::table_memory_selection(Box::new(target.clone())),
             cancellation,
         )
         .await

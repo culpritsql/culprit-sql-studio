@@ -13,12 +13,14 @@ pub mod sqlite;
 mod synthesis;
 pub mod yugabyte;
 
+use crate::telemetry::{MssqlDefinitionFact, MssqlFocusFact};
 use clickhouse::CaptureEnvelope;
 pub use clickhouse::ClickhouseFact;
 pub(crate) use clickhouse::{
     ClickHouseInvestigationSelection, validation::checked_observation as checked_columnar_observation,
 };
 pub use mssql::MssqlFact;
+use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact};
 pub use mysql::MysqlFact;
 pub use postgres::PostgresFact;
 use postgres::PostgresRecords;

@@ -169,18 +169,18 @@ pub(in crate::telemetry) fn page_wait_tasks_selection(
     original_context: Box<NativeReadContext>,
     original_requests: Vec<ActivityRequestSelector>,
 ) -> CollectionSelection {
-    crate::facts::MssqlFact::page_wait_tasks_selection(activity, original_context, original_requests)
+    crate::facts::mssql::page_wait_tasks_selection(activity, original_context, original_requests)
 }
 
 impl PageWaitWriterFocus {
     pub fn selection(&self) -> CollectionSelection {
-        crate::facts::MssqlFact::page_wait_writers_selection(Box::new(self.clone()))
+        crate::facts::mssql::page_wait_writers_selection(Box::new(self.clone()))
     }
 }
 
 impl PageTaskHolderFocus {
     pub fn selection(&self) -> CollectionSelection {
-        crate::facts::MssqlFact::page_task_holders_selection(Box::new(self.clone()))
+        crate::facts::mssql::page_task_holders_selection(Box::new(self.clone()))
     }
 }
 

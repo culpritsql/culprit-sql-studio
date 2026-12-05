@@ -10,7 +10,7 @@ fn request(
 ) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+        selection: culprit_core::facts::mssql::page_wait_tasks_selection(
             activity,
             Box::new(original_context),
             original_requests,
@@ -179,7 +179,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
                 "fixture",
                 &CollectionRequest {
                     subject: CollectionSubject::Database,
-                    selection: culprit_core::facts::MssqlFact::page_task_holders_selection(forged),
+                    selection: culprit_core::facts::mssql::page_task_holders_selection(forged),
                     budget: Default::default()
                 }
             )
@@ -191,7 +191,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
             "fixture",
             &CollectionRequest {
                 subject: CollectionSubject::Database,
-                selection: culprit_core::facts::MssqlFact::page_task_holders_selection(focus),
+                selection: culprit_core::facts::mssql::page_task_holders_selection(focus),
                 budget: Default::default(),
             },
         )

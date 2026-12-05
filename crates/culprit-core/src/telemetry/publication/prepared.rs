@@ -1,5 +1,6 @@
 //! Target representation only: native recovery records remain unchanged and own every full payload.
 mod mssql;
+pub(crate) use mssql::MssqlPreparedFact;
 mod postgres;
 use crate::telemetry::*;
 use culprit_model::Result;

@@ -192,3 +192,21 @@ fn postgres_question_tags_round_trip_and_claim_their_native_owner() {
         assert!(excluded.admit_value(&decoded).is_err());
     }
 }
+
+#[test]
+fn the_knowledge_catalogue_preserves_sql_server_question_tags_and_owner_refusals() {
+    let wire = serde_json::json!({
+        "engine": "mssql",
+        "fact": {"kind": "source-question", "data": "worker-starvation"}
+    });
+    let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
+    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    assert_eq!(
+        decoded.captured_question(),
+        Some(crate::telemetry::SourceReadQuestion::Mssql(crate::telemetry::MssqlQuestion::WorkerStarvation))
+    );
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
+    assert!(allowed.admit_value(&decoded).is_ok());
+    assert!(excluded.admit_value(&decoded).is_err());
+}

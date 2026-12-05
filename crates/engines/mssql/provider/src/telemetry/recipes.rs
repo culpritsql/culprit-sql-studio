@@ -504,7 +504,7 @@ const REGISTRATIONS: &[Registration] = &[
     state!("mssql.settings", SnapshotDataset::Settings).bounded(state::settings_budget).baseline().version(8),
     Registration::database(
         "mssql.resource-pool-settings",
-        culprit_core::facts::MssqlFact::resource_pool_settings_selector(),
+        culprit_core::facts::mssql::resource_pool_settings_selector(),
         |pool, request, host, port| Ok(Box::new(state::StateSource::new(pool, request, host, port)?)),
     )
     .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)])

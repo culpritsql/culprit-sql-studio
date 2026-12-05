@@ -196,7 +196,7 @@ fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
 fn native_selection_is_explicit_and_does_not_widen_generic_snapshot_or_subject_admission() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: crate::facts::MssqlFact::table_memory_selection(Box::new(target())),
+        selection: crate::facts::mssql::table_memory_selection(Box::new(target())),
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok());

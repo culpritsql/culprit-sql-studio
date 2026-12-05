@@ -7,6 +7,7 @@ mod current_request_work;
 mod mssql;
 pub use blocking::analyze_diagnostic_blocking;
 pub use current_request_work::{DiagnosticCurrentRequestWorkRow, analyze_diagnostic_current_request_work};
+pub(crate) use mssql::MssqlFocusFact;
 pub use mssql::{
     DiagnosticCompilerRow, DiagnosticFocusRow, DiagnosticMemoryRow, DiagnosticPageTaskHolderRow,
     DiagnosticPageWriterRow, analyze_diagnostic_compilation_admission, analyze_diagnostic_focus,
