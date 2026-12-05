@@ -495,12 +495,12 @@ fn redact_snapshot_with<E>(
         s.record_unavailable_evidence(source, message);
     }
     let configured = s.pressure.as_mut().and_then(|pressure| pressure.native.configured_log_rates.take());
-    if let Some(evidence) = configured {
+    if let Some(mut evidence) = configured {
         let redacted = admit_shared_evidence(
             &mut s,
             crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
             crate::message!("view.configured_log_rates.invalid"),
-            mssql::configured_log_rates::redact(evidence),
+            evidence.redact_for_sharing(redact_read_context, opaque).map(|()| evidence),
         );
         if let Some(pressure) = &mut s.pressure {
             pressure.native.configured_log_rates = redacted;
