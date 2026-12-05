@@ -1,0 +1,90 @@
+use super::*;
+use crate::read::test_support::Read;
+
+fn index(table: &str, name: &str) -> Rec {
+    Rec::from_values(vec![
+        ("table_name", table.into()),
+        ("index_name", name.into()),
+        ("column_name", "id".into()),
+        ("non_unique", 0u64.into()),
+        ("index_type", "BTREE".into()),
+    ])
+}
+
+fn size(table: &str, name: &str, pages: u64) -> Rec {
+    Rec::from_values(vec![("t", table.into()), ("i", name.into()), ("pages", pages.into())])
+}
+
+fn usage(table: &str, name: &str, reads: u64, writes: u64) -> Rec {
+    Rec::from_values(vec![
+        ("t", table.into()),
+        ("i", name.into()),
+        ("read_count", reads.into()),
+        ("write_count", writes.into()),
+    ])
+}
+
+#[tokio::test]
+async fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions() {
+    let probe = crate::probe::fixture(Flavor::Mysql, true);
+    let mut read = Read::with(vec![
+        Ok(vec![
+            index("Orders", "PRIMARY"),
+            index("orders", "PRIMARY"),
+            index("orders", "secondary"),
+            index("ORDERS", "PRIMARY"),
+        ]),
+        Ok(vec![Rec::from_values(vec![("name", "Orders".into()), ("engine", "InnoDB".into())])]),
+        Ok(vec![Rec::from_values(vec![("page", 4096u64.into())])]),
+        Ok(vec![
+            size("Orders", "PRIMARY", 2),
+            size("orders#P#east", "primary", 3),
+            size("orders#P#west", "PRIMARY", 5),
+            size("orders", "secondary", 1),
+            size("orders", "secondary", 1),
+        ]),
+        Ok(vec![
+            usage("Orders", "primary", 12, 4),
+            usage("orders", "PRIMARY", 0, 3),
+            usage("orders", "secondary", 3, 5),
+            usage("orders", "secondary", 4, 5),
+        ]),
+    ]);
+    let (observed, note) = indexes(&mut read, "shop", &probe).await.unwrap();
+    assert!(note.is_none());
+    assert_eq!(observed.len(), 4);
+    let metrics = |table, name| {
+        let index = observed.iter().find(|index| index.table == table && index.name == name).unwrap();
+        (index.size_bytes, index.reads, index.writes, index.is_clustered)
+    };
+    assert_eq!(metrics("Orders", "PRIMARY"), (Some(8192.0), Some(12.0), Some(4.0), true));
+    assert_eq!(metrics("orders", "PRIMARY"), (Some(32768.0), Some(0.0), Some(3.0), false));
+    assert_eq!(metrics("orders", "secondary"), (None, None, None, false));
+    assert_eq!(metrics("ORDERS", "PRIMARY"), (None, None, None, false));
+    assert!(read.replies.is_empty());
+}
+
+#[tokio::test]
+async fn userstat_attributes_an_absent_index_to_zero_only_on_its_observed_table() {
+    let mut probe = crate::probe::fixture(Flavor::Mariadb, false);
+    probe.userstat = Some(true);
+    let mut read = Read::with(vec![
+        Ok(vec![index("Orders", "PRIMARY"), index("Orders", "secondary"), index("orders", "PRIMARY")]),
+        Ok(vec![]),
+        Ok(vec![]),
+        Ok(vec![Rec::from_values(vec![("t", "Orders".into()), ("changed", 4u64.into())])]),
+        Ok(vec![Rec::from_values(vec![("t", "Orders".into()), ("i", "PRIMARY".into()), ("rows_read", 7u64.into())])]),
+    ]);
+    let (observed, note) = indexes(&mut read, "shop", &probe).await.unwrap();
+    assert!(note.is_none());
+    let counts: Vec<_> =
+        observed.iter().map(|index| (index.table.as_str(), index.name.as_str(), index.reads, index.writes)).collect();
+    assert_eq!(
+        counts,
+        [
+            ("Orders", "PRIMARY", Some(7.0), Some(4.0)),
+            ("Orders", "secondary", Some(0.0), Some(4.0)),
+            ("orders", "PRIMARY", None, None),
+        ]
+    );
+}

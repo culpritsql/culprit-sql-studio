@@ -486,6 +486,9 @@ SELECT 1;"""
             self.prepare_mysql_current_statements()
         values = ",".join(f"({i},{i * 3})" for i in range(1, 101))
         self.sql(f"CREATE TABLE {table} (id int PRIMARY KEY, value int NOT NULL); INSERT INTO {table} VALUES {values};")
+        if fixture.engine == "mysql":
+            self.sql("CREATE TABLE CaseCatalog (id INT PRIMARY KEY); "
+                     "CREATE TABLE casecatalog (id INT, KEY secondary_key (id));")
         self.create_reader(table)
         self.sql("\n".join(f"SELECT sum(value) FROM {table} WHERE id > {i};" for i in range(20)))
         if fixture.engine == "mssql":

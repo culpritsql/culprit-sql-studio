@@ -84,3 +84,15 @@ async fn a_client_parameter_mismatch_dispatches_no_execution_and_keeps_the_proto
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn catalog_reports_the_primary_key_of_each_case_distinct_table() {
+    let connector = connector();
+    let database = std::env::var("CULPRIT_SMOKE_DATABASE").expect("use the owned MySQL fixture");
+    let mut connection = connector.connect(Scope::Server).await.unwrap();
+    let tables = crate::catalog::tables(&mut connection, &database).await.unwrap();
+    let has_key = |name| tables.iter().find(|table| table.name == name).unwrap().has_primary_key;
+    assert!(has_key("CaseCatalog"));
+    assert!(!has_key("casecatalog"));
+}

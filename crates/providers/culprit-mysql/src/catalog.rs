@@ -7,46 +7,57 @@ use crate::{
     vars,
 };
 use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat, t};
-use culprit_mysql_knowledge::catalog::CatalogRow;
+use culprit_mysql_knowledge::catalog::{CatalogRow, IndexPages};
 use mysql_async::Value;
 use std::collections::{BTreeMap, HashMap};
+use std::hash::Hash;
+
+/// A second row for the same catalog identity makes the measurement ambiguous.
+fn unique_measurements<K: Eq + Hash, V>(rows: impl Iterator<Item = (K, Option<V>)>) -> HashMap<K, Option<V>> {
+    let mut measurements = HashMap::new();
+    for (key, value) in rows {
+        measurements.entry(key).and_modify(|entry| *entry = None).or_insert(value);
+    }
+    measurements
+}
 
 pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> Result<Vec<TableStat>> {
     let rows = query_with(conn, &catalog::tables_query(), vec![Value::from(db)]).await?;
-    let io: HashMap<String, Rec> = query_with(
-        conn,
-        "SELECT OBJECT_NAME AS name, COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
-           FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA = ?",
-        vec![Value::from(db)],
-    )
-    .await
-    .unwrap_or_default()
-    .into_iter()
-    .map(|r| (r.string("name").to_ascii_lowercase(), r))
-    .collect();
+    let io = unique_measurements(
+        query_with(
+            conn,
+            "SELECT OBJECT_NAME AS name, COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
+           FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA = CAST(? AS BINARY)",
+            vec![Value::from(db)],
+        )
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.string("name"), Some(r))),
+    );
     // Rows read without any index: performance_schema files full scans under a NULL index name.
-    let scans: HashMap<String, f64> = query_with(
+    let scans = unique_measurements(query_with(
         conn,
         "SELECT OBJECT_NAME AS name, COUNT_READ AS read_rows FROM performance_schema.table_io_waits_summary_by_index_usage
-          WHERE OBJECT_SCHEMA = ? AND INDEX_NAME IS NULL",
+          WHERE OBJECT_SCHEMA = CAST(? AS BINARY) AND INDEX_NAME IS NULL",
         vec![Value::from(db)],
     )
     .await
     .unwrap_or_default()
     .into_iter()
-    .filter_map(|r| Some((r.string("name").to_ascii_lowercase(), r.number("read_rows")?)))
-    .collect();
-    let analyzed: HashMap<String, String> = query_with(
-        conn,
-        "SELECT table_name AS name, DATE_FORMAT(last_update, '%Y-%m-%dT%H:%i:%sZ') AS analyzed
-           FROM mysql.innodb_table_stats WHERE database_name = ?",
-        vec![Value::from(db)],
-    )
-    .await
-    .unwrap_or_default()
-    .into_iter()
-    .filter_map(|r| Some((r.string("name").to_ascii_lowercase(), r.text("analyzed")?)))
-    .collect();
+    .map(|r| (r.string("name"), r.number("read_rows"))));
+    let analyzed = unique_measurements(
+        query_with(
+            conn,
+            "SELECT table_name AS name, DATE_FORMAT(last_update, '%Y-%m-%dT%H:%i:%sZ') AS analyzed
+           FROM mysql.innodb_table_stats WHERE database_name = CAST(? AS BINARY)",
+            vec![Value::from(db)],
+        )
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.string("name"), r.text("analyzed"))),
+    );
     rows.iter()
         .map(|r| {
             let CatalogRow::Table { name, row_estimate, data_bytes, index_bytes, has_pk, .. } =
@@ -54,8 +65,7 @@ pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> 
             else {
                 return Err(crate::native::invalid());
             };
-            let key = name.to_ascii_lowercase();
-            let io = io.get(&key);
+            let io = io.get(&name).and_then(Option::as_ref);
             let data = data_bytes.map(|value| value.get() as f64);
             let index = index_bytes.map(|value| value.get() as f64);
             Ok(TableStat {
@@ -72,7 +82,7 @@ pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> 
                 has_primary_key: has_pk.unwrap_or_default(),
                 is_heap: None,
                 seq_scans: None,
-                seq_rows_read: scans.get(&key).copied(),
+                seq_rows_read: scans.get(&name).copied().flatten(),
                 index_scans: None,
                 inserts: io.and_then(|r| r.number("inserts")),
                 updates: io.and_then(|r| r.number("updates")),
@@ -80,7 +90,7 @@ pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> 
                 dead_rows: None,
                 modifications_since_analyze: None,
                 last_vacuum: None,
-                last_analyze: analyzed.get(&key).cloned(),
+                last_analyze: analyzed.get(&name).cloned().flatten(),
                 forwarded_records: None,
                 forwarded_fetches: None,
                 xid_age: None,
@@ -124,6 +134,14 @@ pub(crate) async fn columns(conn: &mut impl crate::read::QueryRead, db: &str) ->
     Ok(columns)
 }
 
+#[derive(Clone, Copy)]
+struct IndexUsage {
+    reads: Option<f64>,
+    writes: Option<f64>,
+}
+
+type UsageByIndex = HashMap<(String, String), Option<IndexUsage>>;
+
 /// Indexes with their key columns, size and usage since the server started. The note explains missing usage counters.
 pub(crate) async fn indexes(
     conn: &mut impl crate::read::QueryRead,
@@ -135,36 +153,32 @@ pub(crate) async fn indexes(
     let mut engines = culprit_mysql_knowledge::catalog::TableEngines::default();
     for row in query_with(
         conn,
-        "SELECT TABLE_NAME AS name, ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?",
+        "SELECT TABLE_NAME AS name, ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = CAST(? AS BINARY)",
         vec![Value::from(db)],
     )
     .await?
     {
         engines.record(&row.string("name"), &row.string("engine"));
     }
-    let page_size =
-        query_one(conn, "SELECT @@innodb_page_size AS page").await.ok().flatten().and_then(|r| r.number("page"));
-    let sizes: HashMap<(String, String), f64> = match page_size {
-        Some(page) => query_with(
+    let page_size = query_one(conn, "SELECT @@innodb_page_size AS page")
+        .await
+        .ok()
+        .flatten()
+        .and_then(|row| row.unsigned("page").ok().flatten());
+    let mut sizes = IndexPages::new(rows.iter().map(|row| row.string("table_name")));
+    if page_size.is_some() {
+        for row in query_with(
             conn,
             "SELECT table_name AS t, index_name AS i, stat_value AS pages FROM mysql.innodb_index_stats
-              WHERE database_name = ? AND stat_name = 'size'",
+              WHERE database_name = CAST(? AS BINARY) AND stat_name = 'size'",
             vec![Value::from(db)],
         )
         .await
         .unwrap_or_default()
-        .into_iter()
-        .filter_map(|r| {
-            let table = r.string("t");
-            let table = table.split("#p#").next().unwrap_or(&table).to_ascii_lowercase();
-            Some(((table, r.string("i").to_ascii_lowercase()), r.number("pages")? * page))
-        })
-        .fold(HashMap::new(), |mut acc, (key, bytes)| {
-            *acc.entry(key).or_insert(0.0) += bytes;
-            acc
-        }),
-        None => HashMap::new(),
-    };
+        {
+            sizes.record(row.string("t"), row.string("i"), row.unsigned("pages").ok().flatten());
+        }
+    }
     let (usage, usage_note) = if probe.performance_schema {
         match query_with(
             conn,
@@ -172,19 +186,18 @@ pub(crate) async fn indexes(
                     t.COUNT_INSERT + t.COUNT_UPDATE + t.COUNT_DELETE AS write_count
                FROM performance_schema.table_io_waits_summary_by_index_usage i
                LEFT JOIN performance_schema.table_io_waits_summary_by_table t
-                 ON t.OBJECT_TYPE = i.OBJECT_TYPE AND t.OBJECT_SCHEMA = i.OBJECT_SCHEMA AND t.OBJECT_NAME = i.OBJECT_NAME
-              WHERE i.OBJECT_SCHEMA = ? AND i.INDEX_NAME IS NOT NULL",
+                 ON t.OBJECT_TYPE = i.OBJECT_TYPE AND t.OBJECT_SCHEMA = CAST(i.OBJECT_SCHEMA AS BINARY)
+                AND t.OBJECT_NAME = CAST(i.OBJECT_NAME AS BINARY)
+              WHERE i.OBJECT_SCHEMA = CAST(? AS BINARY) AND i.INDEX_NAME IS NOT NULL",
             vec![Value::from(db)],
         )
         .await
         {
             Ok(rows) => (
-                rows.into_iter()
-                    .map(|r| {
-                        let key = (r.string("t").to_ascii_lowercase(), r.string("i").to_ascii_lowercase());
-                        (key, (r.number("read_count"), r.number("write_count")))
-                    })
-                    .collect::<HashMap<_, _>>(),
+                unique_measurements(rows.into_iter().map(|row| {
+                    let key = (row.string("t"), row.string("i").to_ascii_lowercase());
+                    (key, Some(IndexUsage { reads: row.number("read_count"), writes: row.number("write_count") }))
+                })),
                 None,
             ),
             Err(e) => (HashMap::new(), Some(t!("provider.mysql.indexes.usage_failed", error = e.message))),
@@ -222,8 +235,8 @@ pub(crate) async fn indexes(
             .collect();
         let primary = name.eq_ignore_ascii_case("PRIMARY");
         let unique = first.number("non_unique") == Some(0.0);
-        let key = (table.to_ascii_lowercase(), name.to_ascii_lowercase());
-        let used = usage.get(&key);
+        let key = (table.clone(), name.to_ascii_lowercase());
+        let used = usage.get(&key).and_then(Option::as_ref);
         let clustered = engines.is_clustered(&table, primary);
         let quoted = |s: &str| format!("`{}`", s.replace('`', "``"));
         let definition = if primary {
@@ -253,12 +266,12 @@ pub(crate) async fn indexes(
             state: None,
             maintained: Some(true),
             has_statistics: None,
-            size_bytes: sizes.get(&key).copied(),
+            size_bytes: page_size.and_then(|page| sizes.bytes(&table, &name, page)).map(|bytes| bytes as f64),
             // No row means the table hasn't been opened since the server started: usage is unknown, not zero.
-            reads: used.and_then(|u| u.0),
+            reads: used.and_then(|usage| usage.reads),
             // Writes to the table the index is kept up for: performance_schema files every insert under no index, and
             // counts an update or delete under the index that found its rows, so per-index counts aren't its upkeep.
-            writes: used.and_then(|u| u.1),
+            writes: used.and_then(|usage| usage.writes),
             seeks: None,
             scans: None,
             lookups: None,
@@ -279,35 +292,28 @@ pub(crate) async fn indexes(
 
 /// Index reads from MariaDB's userstat counters (since `userstat` was turned on or last flushed). An index missing from
 /// INDEX_STATISTICS on a table that has been read was not used; on a table nobody has touched, usage is unknown.
-async fn userstat_usage(
-    conn: &mut impl crate::read::QueryRead,
-    db: &str,
-    statistics: &[Rec],
-) -> Result<HashMap<(String, String), (Option<f64>, Option<f64>)>> {
-    let tables: HashMap<String, f64> = query_with(
+async fn userstat_usage(conn: &mut impl crate::read::QueryRead, db: &str, statistics: &[Rec]) -> Result<UsageByIndex> {
+    let tables = unique_measurements(query_with(
         conn,
-        "SELECT TABLE_NAME AS t, ROWS_CHANGED AS changed FROM information_schema.TABLE_STATISTICS WHERE TABLE_SCHEMA = ?",
+        "SELECT TABLE_NAME AS t, ROWS_CHANGED AS changed FROM information_schema.TABLE_STATISTICS WHERE TABLE_SCHEMA = CAST(? AS BINARY)",
         vec![Value::from(db)],
-    )
-    .await?
-    .into_iter()
-    .map(|r| (r.string("t").to_ascii_lowercase(), r.number("changed").unwrap_or(0.0)))
-    .collect();
-    let read: HashMap<(String, String), f64> = query_with(
+    ).await?.into_iter().map(|row| (row.string("t"), Some(row.number("changed")))));
+    let read = unique_measurements(query_with(
         conn,
-        "SELECT TABLE_NAME AS t, INDEX_NAME AS i, ROWS_READ AS rows_read FROM information_schema.INDEX_STATISTICS WHERE TABLE_SCHEMA = ?",
+        "SELECT TABLE_NAME AS t, INDEX_NAME AS i, ROWS_READ AS rows_read FROM information_schema.INDEX_STATISTICS WHERE TABLE_SCHEMA = CAST(? AS BINARY)",
         vec![Value::from(db)],
-    )
-    .await?
-    .into_iter()
-    .map(|r| ((r.string("t").to_ascii_lowercase(), r.string("i").to_ascii_lowercase()), r.number("rows_read").unwrap_or(0.0)))
-    .collect();
+    ).await?.into_iter().map(|row| {
+        ((row.string("t"), row.string("i").to_ascii_lowercase()), row.number("rows_read"))
+    }));
     let mut out = HashMap::new();
-    for r in statistics {
-        let key = (r.string("table_name").to_ascii_lowercase(), r.string("index_name").to_ascii_lowercase());
-        let Some(changed) = tables.get(&key.0) else { continue };
-        let reads = read.get(&key).copied().unwrap_or(0.0);
-        out.insert(key, (Some(reads), Some(*changed)));
+    for row in statistics {
+        let key = (row.string("table_name"), row.string("index_name").to_ascii_lowercase());
+        let Some(Some(changed)) = tables.get(&key.0) else { continue };
+        let reads = match read.get(&key) {
+            Some(measured) => *measured,
+            None => Some(0.0),
+        };
+        out.insert(key, Some(IndexUsage { reads, writes: *changed }));
     }
     Ok(out)
 }
@@ -414,3 +420,6 @@ async fn statement_status(conn: &mut impl crate::read::QueryRead) -> Vec<Setting
     }
     out
 }
+
+#[cfg(test)]
+mod tests;
