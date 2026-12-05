@@ -1,42 +1,7 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Write,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::innodb_filename::{decode_component, plain_filename_byte, reserved_device_name};
 use culprit_model::Result;
-
-/// Bind only schema paths covered by the native filename encoding below.
-pub fn innodb_schema_path(name: &str) -> Option<String> {
-    if name.is_empty()
-        || !name.bytes().all(|byte| (byte.is_ascii_graphic() || byte == b' ') && !matches!(byte, b'/' | b'\\'))
-        || name.starts_with("#mysql50#")
-    {
-        return None;
-    }
-    let mut path = String::new();
-    for byte in name.bytes() {
-        if plain_filename_byte(byte) {
-            path.push(char::from(byte));
-        } else {
-            write!(path, "@{byte:04x}").ok()?;
-        }
-    }
-    // Both servers can suffix reserved device names with @@@. Do not bind a guessed namespace.
-    (!reserved_device_name(&path)).then_some(path)
-}
-
-fn reserved_device_name(name: &str) -> bool {
-    if !matches!(name.len(), 3 | 4) {
-        return false;
-    }
-    let upper = name.to_ascii_uppercase();
-    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || matches!(upper.as_bytes(), [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9'])
-}
-
-fn plain_filename_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
 
 pub struct InnoDbLeaf {
     pub table: String,
@@ -86,13 +51,13 @@ impl NativeLeaf {
     fn parse(name: &str) -> Option<Self> {
         let fields: Vec<_> = name.split('#').collect();
         match fields.as_slice() {
-            [table] => Some(Self::new(decode_filename(table)?, None, None)),
+            [table] => Some(Self::new(decode_component(table)?, None, None)),
             [table, p, part] if p.eq_ignore_ascii_case("p") => {
-                Some(Self::new(decode_filename(table)?, Some(decode_filename(part)?), None))
+                Some(Self::new(decode_component(table)?, Some(decode_component(part)?), None))
             }
-            [table, p, part, sp, subpart] if p.eq_ignore_ascii_case("p") && sp.eq_ignore_ascii_case("sp") => {
-                Some(Self::new(decode_filename(table)?, Some(decode_filename(part)?), Some(decode_filename(subpart)?)))
-            }
+            [table, p, part, sp, subpart] if p.eq_ignore_ascii_case("p") && sp.eq_ignore_ascii_case("sp") => Some(
+                Self::new(decode_component(table)?, Some(decode_component(part)?), Some(decode_component(subpart)?)),
+            ),
             // An internal dictionary entry can compete for a key without naming a logical table leaf.
             _ => None,
         }
@@ -124,7 +89,15 @@ impl InnoDbDictionary {
             }
             // InnoDB's persistent stats writer preserves literal partition separators when it decodes
             // the physical filename. Keep that key byte for byte, and split structure before decoding.
-            let key = decode_filename(&table.replace('#', "@0023")).ok_or_else(crate::invalid)?;
+            if table.is_empty() {
+                return Err(crate::invalid());
+            }
+            let key = table
+                .split('#')
+                .map(|part| if part.is_empty() { Some(String::new()) } else { decode_component(part) })
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(crate::invalid)?
+                .join("#");
             *dictionary.key_counts.entry(key.clone()).or_default() += 1;
             if let Some(leaf) = NativeLeaf::parse(table) {
                 dictionary.by_leaf.entry(leaf).and_modify(|previous| *previous = None).or_insert(Some(key));
@@ -132,33 +105,4 @@ impl InnoDbDictionary {
         }
         Ok(dictionary)
     }
-}
-
-/// The filename charset leaves plain ASCII unchanged and escapes punctuation as `@hhhh`.
-/// Compact Unicode escapes and internal suffixes require proof this decoder cannot supply.
-fn decode_filename(name: &str) -> Option<String> {
-    let mut decoded = String::new();
-    let mut remaining = name.as_bytes();
-    while let Some((&first, rest)) = remaining.split_first() {
-        if plain_filename_byte(first) {
-            decoded.push(char::from(first));
-            remaining = rest;
-            continue;
-        }
-        if first != b'@' {
-            return None;
-        }
-        let (escape, rest) = rest.split_at_checked(4)?;
-        if !escape.iter().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
-            return None;
-        }
-        let code = u32::from_str_radix(std::str::from_utf8(escape).ok()?, 16).ok()?;
-        let character = char::from_u32(code)?;
-        if character == '\0' || character == '/' {
-            return None;
-        }
-        decoded.push(character);
-        remaining = rest;
-    }
-    (!decoded.is_empty()).then_some(decoded)
 }

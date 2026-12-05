@@ -149,6 +149,11 @@ async fn catalog_resolves_the_selected_schema_and_measures_only_its_table_and_pa
         assert_eq!(measured.size_bytes, Some(native_bytes as f64), "{index}");
         assert_eq!(measured.is_clustered, index == "PRIMARY");
     }
+    for name in ["aux", "café"] {
+        let bytes = exact_index_bytes(&mut connection, &physical_schema, name, "PRIMARY").await;
+        let native = snapshot.indexes.iter().find(|index| index.table == name && index.is_primary_key).unwrap();
+        assert_eq!(native.size_bytes, Some(bytes as f64), "{name}");
+    }
     if mode == 0 {
         let opposite =
             if lowercase_partitions { "PartCatalog#P#east#SP#hot-part" } else { "PartCatalog#p#EaSt#sp#Hot-Part" };

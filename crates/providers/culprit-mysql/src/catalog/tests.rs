@@ -216,16 +216,51 @@ async fn a_unicode_schema_preserves_plain_statistics_with_or_without_partitioned
             .into_iter()
             .map(|row| row.with_fields(&[("stats_schema", Value::from(probe.database.as_str()))]))
             .collect();
-        let mut read = Read::with(vec![Ok(rows)]);
+        let mut replies = vec![Ok(rows)];
+        if partitioned {
+            replies.push(Err(crate::native::invalid()));
+        }
+        let mut read = Read::with(replies);
         let (schema, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
         assert_eq!(schema, probe.database);
-        assert_eq!(read.queries.len(), 1);
+        assert_eq!(read.queries.len(), if partitioned { 2 } else { 1 });
         assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
         assert_eq!(keys.unpartitioned_table("orders"), Some("orders"));
         keys.record("orders", "PRIMARY", Some(3));
         assert_eq!(keys.bytes("orders", "PRIMARY", 4096), Some(3 * 4096));
         assert_eq!(keys.bytes("events", "PRIMARY", 4096), None);
     }
+}
+
+#[tokio::test]
+async fn unicode_and_device_names_keep_independent_partition_sizes_and_reject_a_literal_collision() {
+    let mut probe = crate::probe::fixture(Flavor::Mysql, true);
+    probe.database = "café".into();
+    let rows = [
+        leaf("aux", None, None, "aux"),
+        leaf("café", None, None, "café"),
+        leaf("events", Some("aux"), None, "events"),
+        leaf("events", Some("café"), None, "events"),
+        leaf("jobs", Some("aux"), None, "jobs"),
+        leaf("jobs#P#aux", None, None, "jobs#P#aux"),
+    ]
+    .into_iter()
+    .map(|row| row.with_fields(&[("stats_schema", Value::from("café"))]))
+    .collect();
+    let names = ["aux@@@", "caf@0p", "events#P#aux@@@", "events#P#caf@0p", "jobs#P#aux@@@", "jobs@0023P@0023aux"];
+    let dictionary = names.into_iter().map(|name| dictionary_row(&format!("caf@0p/{name}"))).collect();
+    let mut read = Read::with(vec![Ok(rows), Ok(dictionary), Ok(vec![warning_count(0)])]);
+    let (schema, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+    assert_eq!(schema, "café");
+    assert_eq!(read.queries[1].1, [Value::from("caf@0p")]);
+    for (key, pages) in [("aux", 2), ("café", 7), ("events#P#aux", 3), ("events#P#café", 5), ("jobs#P#aux", 13)] {
+        keys.record(key, "PRIMARY", Some(pages));
+    }
+    assert_eq!(keys.bytes("aux", "PRIMARY", 4096), Some(2 * 4096));
+    assert_eq!(keys.bytes("café", "PRIMARY", 4096), Some(7 * 4096));
+    assert_eq!(keys.bytes("events", "PRIMARY", 4096), Some(8 * 4096));
+    assert_eq!(keys.bytes("jobs", "PRIMARY", 4096), None);
+    assert_eq!(keys.bytes("jobs#P#aux", "PRIMARY", 4096), None);
 }
 
 #[tokio::test]

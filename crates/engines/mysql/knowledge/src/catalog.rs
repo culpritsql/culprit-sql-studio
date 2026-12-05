@@ -8,8 +8,10 @@ use crate::{label, reads::Flavor};
 
 mod index_pages;
 mod innodb_dictionary;
+mod innodb_filename;
 pub use index_pages::IndexPages;
-pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf, innodb_schema_path};
+pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
+pub use innodb_filename::innodb_schema_path;
 
 /// Resolve one configured database to its catalog spelling under the server's identifier rules.
 /// The scalar result refuses an ambiguous lookup before exact native joins use the selected identity.
