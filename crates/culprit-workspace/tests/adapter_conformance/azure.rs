@@ -1,7 +1,5 @@
 use culprit_blob_azure::fixture_transport;
-use culprit_evidence::delivery::object_store::transport::{
-    ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
-};
+use culprit_evidence::delivery::object_store::transport::{ObjectReadTransport, ObjectTransport, WriteCondition};
 use culprit_model::error_detail::DeliveryProblem;
 use std::{io::Write, sync::Arc};
 fn server(response: Vec<u8>) -> (u16, std::thread::JoinHandle<String>) {

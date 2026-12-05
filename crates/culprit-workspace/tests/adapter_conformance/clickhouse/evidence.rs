@@ -1,6 +1,6 @@
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::indexes::{ProjectionIndexWriter, ProjectionIndexes};
-use culprit_evidence::analytical::{ProjectionCatalog, read_store::AnalyticalReadStore};
+use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_store_clickhouse::evidence::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
