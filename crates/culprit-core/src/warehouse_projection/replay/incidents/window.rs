@@ -4,7 +4,7 @@ use crate::warehouse_projection::replay::resources::SelectedPublications;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
 use culprit_model::plan::JsonSizeError;
 use culprit_protocol::WarehouseProjection;
-mod operational;
+pub(in crate::warehouse_projection) mod operational;
 mod published;
 mod selection;
 pub(in crate::warehouse_projection::replay) mod telemetry;

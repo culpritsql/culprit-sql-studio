@@ -39,3 +39,5 @@ pub mod incident_history;
 pub mod optimizer_requests;
 
 pub mod plan_replacement;
+
+pub mod warehouse_replay;

@@ -30,3 +30,5 @@ fn label(value: &str) -> bool {
 mod tests;
 
 pub mod incident_history;
+
+pub mod warehouse_replay;

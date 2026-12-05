@@ -15,7 +15,7 @@ use std::{
 mod ancestry;
 mod named;
 mod records;
-pub(super) mod window;
+pub(in crate::warehouse_projection) mod window;
 use ancestry::Ancestry;
 pub use window::NamedWindowQuery;
 

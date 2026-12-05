@@ -32,14 +32,22 @@ impl WarehouseProjection for BuiltinWarehouseProjection {
     }
 
     fn operational_read(&self, dataset: Self::Dataset) -> Option<OperationalWindowRead> {
-        mssql::operational_read(dataset).or_else(|| mysql::operational_read(dataset))
+        match dataset {
+            SnapshotDataset::Mssql(dataset) => dataset.warehouse_operational_read(),
+            SnapshotDataset::Mysql(dataset) => dataset.warehouse_operational_read(),
+            _ => None,
+        }
     }
 
     fn spill_definitions(&self, dataset: Self::Dataset) -> bool {
-        mssql::spill_definitions(dataset)
+        match dataset {
+            SnapshotDataset::RetainedPlans => true,
+            SnapshotDataset::Mssql(dataset) => dataset.warehouse_spill_definitions(),
+            _ => false,
+        }
     }
 
     fn append_schema(&self, catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, record: &TelemetryRecord) {
-        mssql::append_schema(catalog, dataset, record);
+        record.append_warehouse_schema(catalog, dataset);
     }
 }

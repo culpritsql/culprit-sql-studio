@@ -2,7 +2,7 @@
 mod artifacts;
 pub use artifacts::{WindowArtifactChoice, window_artifact_choices};
 mod fleet;
-mod incidents;
+pub(in crate::warehouse_projection) mod incidents;
 pub use incidents::{IncidentRequest, NamedWindowQuery};
 mod query_helpers;
 mod resources;
