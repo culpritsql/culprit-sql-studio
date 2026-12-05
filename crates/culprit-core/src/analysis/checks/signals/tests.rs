@@ -582,17 +582,7 @@ fn hot_rows_and_last_page() {
     assert_eq!(hot[0].title, format!("{table} has 40 recorded historical lock waits"));
     assert_eq!(hot[0].actionability, crate::Actionability::Information);
     assert!(hot[0].summary.contains("escalated"));
-    let page = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &LastPageInsertCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let page = crate::analysis::checks::test_kit_run(&LastPageInsertCheck, &s);
     assert_eq!(page[0].title, format!("Page-latch waits on {index}"));
     assert!(page[0].fix.as_ref().unwrap().sql.is_none());
     assert!(page[0].queries.is_empty());
@@ -653,14 +643,19 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
         c.page_latch_waits = 50_000.0;
         c.page_latch_wait_ms = 900_000.0;
     }
-    for check in [&LockEscalationsCheck as &dyn crate::Check, &LastPageInsertCheck] {
-        let findings = {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            check.run_in(snapshot, crate::EngineAccess::admitted(owner), crate::CheckEngines::Admitted(&roster).plans())
-        };
+    let escalations = {
+        let snapshot: &crate::SnapshotDraft = &s;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::Check::run_in(
+            &LockEscalationsCheck,
+            snapshot,
+            crate::EngineAccess::admitted(owner),
+            crate::CheckEngines::Admitted(&roster).plans(),
+        )
+    };
+    let latch = crate::analysis::checks::test_kit_run(&LastPageInsertCheck, &s);
+    for findings in [escalations, latch] {
         assert!(!findings.is_empty());
         assert!(findings.iter().all(|f| f.severity == Severity::Low && !f.is_actionable()));
     }

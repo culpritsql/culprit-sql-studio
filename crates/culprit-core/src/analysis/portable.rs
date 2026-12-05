@@ -225,7 +225,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
             mssql::log_reuse_blocked::LogReuseBlockedCheck,
             mssql::hot_rows::HotRowsCheck,
             mssql::lock_escalations::LockEscalationsCheck,
-            mssql::last_page_insert::LastPageInsertCheck,
         );
     } else if owner == engine_ids::POSTGRES {
         result.push(Box::new(postgres::table_bloat::TableBloatDiagnosis::from_snapshot(snapshot, access)?));

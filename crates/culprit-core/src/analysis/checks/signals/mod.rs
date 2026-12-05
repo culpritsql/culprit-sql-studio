@@ -66,7 +66,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&BigResultCheck),
         Legacy(&HotRowsCheck),
         Legacy(&LockEscalationsCheck),
-        Legacy(&LastPageInsertCheck),
+        Kit(&LastPageInsertCheck),
         Kit(&UntrustedConstraintCheck),
         Legacy(&MissingHistogramCheck),
         Kit(&HotUpdatesCheck),

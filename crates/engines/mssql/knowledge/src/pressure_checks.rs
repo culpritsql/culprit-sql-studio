@@ -81,3 +81,5 @@ pub fn uptime(engine: &str, hours: Option<f64>, opening: bool) -> String {
         (None, true) => t!("common.since_started.unknown_opening", engine = engine),
     }
 }
+
+pub mod page_latch;
