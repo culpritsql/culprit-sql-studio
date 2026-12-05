@@ -1,50 +1,41 @@
-//! The `integrity-check-overdue` check: physical database consistency check (`DBCC CHECKDB` / checksum verification) is overdue.
+//! Register the portable posture rule in the prepared report pipeline.
 
-use super::*;
+use crate::Finding;
+use crate::analysis::evidence::{PostureMeasure, Requirement as Evidence};
+use culprit_check_kit::Scan;
+use culprit_checks::posture::integrity_check_overdue as portable;
+use culprit_model::{
+    CheckId,
+    finding::{Category, CheckInfo},
+    t,
+};
 
-posture_check!(IntegrityCheckOverdueCheck: integrity_check_overdue_info, "integrity-check-overdue", server_posture, IntegrityCheck, decide = decide);
+const ID: &str = "integrity-check-overdue";
 
 pub fn integrity_check_overdue_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    legacy_info(
-        &DECLARATION,
-        engines,
-        t!("check.integrity_check_overdue.info.title"),
-        t!("check.integrity_check_overdue.info.description"),
-    )
-}
-
-const MAX_INTEGRITY_AGE_DAYS: f64 = 14.0;
-
-pub struct Case {
-    production: bool,
-    days_since_check: f64,
-}
-
-fn decide(scan: &Scan<'_>, evidence: &Measurements) -> Option<Case> {
-    let days_since_check =
-        evidence.last_integrity_check_days.filter(|days| days.is_finite() && *days > MAX_INTEGRITY_AGE_DAYS)?;
-    Some(Case { production: scan.environment().is_production(), days_since_check })
-}
-
-fn metrics(case: &Case) -> Result<Vec<MetricEvidence>> {
-    Ok(vec![number("check.integrity_check_overdue.metric.days", case.days_since_check, Unit::Days)?])
-}
-
-fn judge(case: &Case) -> Verdict {
-    let severity = if case.production && case.days_since_check > 30.0 { Severity::High } else { Severity::Medium };
-    verdict(severity, Actionability::NeedsAttention)
-}
-
-fn word(wording: &Wording<'_>, case: &Case) -> Words {
-    let db = &wording.server().database;
-    let days = format::count(case.days_since_check.round());
-    Words {
-        title: t!("check.integrity_check_overdue.title", database = db, days = &days),
-        summary: t!("check.integrity_check_overdue.summary", database = db, days = &days),
-        metric_labels: vec![t!("check.integrity_check_overdue.metric.days")],
-        impact_label: t!("check.integrity_check_overdue.impact", days = &days),
-        fix: Some(Fix { summary: t!("check.integrity_check_overdue.fix"), sql: None, cost: None }),
-        verify: vec![t!("check.integrity_check_overdue.verify")],
-        ..Default::default()
+    let declaration = portable::declaration(CheckId::parse(ID).expect("declared check ID"));
+    CheckInfo {
+        id: CheckId::parse(ID).expect("declared check ID"),
+        category: Category::Posture,
+        title: t!("check.integrity_check_overdue.info.title"),
+        description: t!("check.integrity_check_overdue.info.description"),
+        engines: engines
+            .roster()
+            .engines()
+            .filter(|owner| declaration.applies(*owner))
+            .map(|owner| owner.id())
+            .collect(),
+        requires: vec![],
     }
+}
+
+check!(IntegrityCheckOverdueCheck: integrity_check_overdue_info, kit = run, evidence = &[Evidence::Posture(PostureMeasure::IntegrityCheck)]);
+
+pub(super) fn bind(input: super::PostureInput<'_>) -> portable::PostureDiagnosis<'_> {
+    portable::bind(input, CheckId::parse(ID).expect("declared check ID"))
+}
+
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+    let binding = bind(super::project(source.wire(), scan.base()));
+    Ok(culprit_checks::analyze(scan, source.roster(), &[&binding])?.into_iter().map(Finding::from).collect())
 }

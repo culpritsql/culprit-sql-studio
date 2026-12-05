@@ -79,37 +79,62 @@ fn posture_checks_emit_actionable_posture_findings_with_zero_db_time_share() {
 }
 
 #[test]
-fn measured_zero_and_missing_posture_remain_distinct_through_the_kit_adapter() {
-    use crate::{Check, CheckEngines, EngineAccess};
-
+fn measured_zero_and_missing_posture_remain_distinct_in_the_registered_pipeline() {
     let mut snapshot = demo_mssql_snapshot();
     snapshot.environment = Environment::Production;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-    let access = EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
-    let plans = CheckEngines::Admitted(&roster).plans();
-    let retention = super::backup_retention_short::BackupRetentionShortCheck;
-    let tls = super::unencrypted_connections::UnencryptedConnectionsCheck;
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let slots = culprit_check_kit::Contributions::default();
+    let run = |snapshot| pipeline.run_with_contributions(snapshot, &roster, owner, &slots).unwrap();
+    let retained = |snapshot| {
+        use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+        culprit_protocol::assemble_report::<crate::synthesis_report::RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &slots },
+            |input| pipeline.build(input),
+        )
+        .unwrap()
+    };
+
     snapshot.set_posture(Some(Box::new(PostureSnapshot {
         unencrypted_sessions: Some(0),
         backup_retention_days: Some(0),
         ..Default::default()
     })));
-    assert!(matches!(tls.evidence_in(&snapshot, access), crate::CheckEvidence::Available));
-    assert!(tls.run_in(&snapshot, access, plans).is_empty());
-    let findings = retention.run_in(&snapshot, access, plans);
-    let [retention_finding] = findings.as_slice() else { panic!("expected one measured retention finding") };
-    assert_eq!(retention_finding.severity, Severity::High);
-    assert_eq!(retention_finding.metrics[0].value, 0.0);
+    let live = run(snapshot.clone());
+    let replay = retained(snapshot.clone());
+    let posture_findings = |report: &crate::Report| {
+        report
+            .findings
+            .iter()
+            .filter(|finding| finding.category == Category::Posture)
+            .map(|finding| serde_json::to_value(finding).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(posture_findings(&live), posture_findings(&replay));
+    assert!(!live.findings.iter().any(|finding| finding.check == "unencrypted-connections"));
+    let finding = live.findings.iter().find(|finding| finding.check == "backup-retention-short").unwrap();
+    assert_eq!(finding.severity, Severity::High);
+    assert_eq!(finding.metrics[0].value, 0.0);
+    assert_eq!(
+        live.assessments.iter().find(|assessment| assessment.check == "unencrypted-connections").unwrap().status,
+        CheckStatus::Assessed
+    );
 
     snapshot.set_posture(None);
-    assert!(matches!(tls.evidence_in(&snapshot, access), crate::CheckEvidence::Insufficient(_)));
-    assert!(tls.run_in(&snapshot, access, plans).is_empty());
-    assert!(retention.run_in(&snapshot, access, plans).is_empty());
+    let absent = run(snapshot.clone());
+    assert!(posture_findings(&absent).is_empty());
+    assert!(posture_findings(&retained(snapshot)).is_empty());
+    assert_eq!(
+        absent.assessments.iter().find(|assessment| assessment.check == "unencrypted-connections").unwrap().status,
+        CheckStatus::InsufficientEvidence
+    );
 }
 
 #[test]
 fn posture_input_from_one_acquisition_cannot_answer_another() {
-    use culprit_check_kit::{Contributions, Scan};
+    use culprit_check_kit::{Check as _, Contributions, Scan};
+    use culprit_checks::posture::{Measurements, PostureInput, public_endpoint};
 
     let original = demo_mssql_snapshot();
     let another = original.clone();
@@ -120,10 +145,11 @@ fn posture_input_from_one_acquisition_cannot_answer_another() {
     let slots = Contributions::default();
     let same = Scan::open(original.base(), owner, &slots).unwrap();
     let different = Scan::open(another.base(), owner, &slots).unwrap();
-    let input = super::Bound::new(
+    let input = PostureInput::bind(
         original.base(),
-        super::Measurements { public_network_access: Some(true), ..Default::default() },
+        Some(Measurements { public_network_access: Some(true), ..Default::default() }),
     );
-    assert_eq!(input.get(&same).and_then(|measurements| measurements.public_network_access), Some(true));
-    assert!(input.get(&different).is_none());
+    let bound = public_endpoint::bind(input, culprit_model::CheckId::parse("public-endpoint").unwrap());
+    assert_eq!(bound.run(&same).unwrap().len(), 1);
+    assert!(bound.run(&different).is_err());
 }

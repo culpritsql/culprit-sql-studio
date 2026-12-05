@@ -212,7 +212,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans, inputs.base())),
         Box::new(checks::tuning::query_family::prepare_query_families(snapshot, access, plans, inputs.base())),
     ];
-    result.extend(checks::posture::portable(snapshot, access, plans, inputs.base()));
+    result.extend(checks::posture::portable(snapshot, inputs.base()));
     result.extend(crate::native_spec(source.engine()).optimizer_checks(source, scan.base())?);
     use crate::engine_ids;
     let owner = source.engine().id();

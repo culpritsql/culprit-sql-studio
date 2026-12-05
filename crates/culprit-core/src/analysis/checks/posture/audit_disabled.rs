@@ -1,51 +1,41 @@
-//! The `audit-disabled` check: server or database audit logging is disabled.
+//! Register the portable posture rule in the prepared report pipeline.
 
-use super::*;
+use crate::Finding;
+use crate::analysis::evidence::{PostureMeasure, Requirement as Evidence};
+use culprit_check_kit::Scan;
+use culprit_checks::posture::audit_disabled as portable;
+use culprit_model::{
+    CheckId,
+    finding::{Category, CheckInfo},
+    t,
+};
 
-posture_check!(
-    AuditDisabledCheck: audit_disabled_info,
-    "audit-disabled",
-    server_posture, Auditing, decide = decide
-);
+const ID: &str = "audit-disabled";
 
 pub fn audit_disabled_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    legacy_info(
-        &DECLARATION,
-        engines,
-        t!("check.audit_disabled.info.title"),
-        t!("check.audit_disabled.info.description"),
-    )
-}
-
-pub struct Case {
-    production: bool,
-    product: &'static str,
-}
-
-fn decide(scan: &Scan<'_>, evidence: &Measurements) -> Option<Case> {
-    (evidence.auditing_enabled == Some(false)).then(|| Case {
-        production: scan.environment().is_production(),
-        product: product_label(scan.engine(), scan.server()),
-    })
-}
-
-fn metrics(_: &Case) -> Result<Vec<MetricEvidence>> {
-    Ok(Vec::new())
-}
-
-fn judge(case: &Case) -> Verdict {
-    let severity = if case.production { Severity::Medium } else { Severity::Low };
-    verdict(severity, if case.production { Actionability::NeedsAttention } else { Actionability::OptionalImprovement })
-}
-
-fn word(wording: &Wording<'_>, case: &Case) -> Words {
-    let db = &wording.server().database;
-    Words {
-        title: t!("check.audit_disabled.title", database = db),
-        summary: t!("check.audit_disabled.summary", database = db, product = case.product),
-        impact_label: t!("check.audit_disabled.impact"),
-        fix: Some(Fix { summary: t!("check.audit_disabled.fix"), sql: None, cost: None }),
-        verify: vec![t!("check.audit_disabled.verify")],
-        ..Default::default()
+    let declaration = portable::declaration(CheckId::parse(ID).expect("declared check ID"));
+    CheckInfo {
+        id: CheckId::parse(ID).expect("declared check ID"),
+        category: Category::Posture,
+        title: t!("check.audit_disabled.info.title"),
+        description: t!("check.audit_disabled.info.description"),
+        engines: engines
+            .roster()
+            .engines()
+            .filter(|owner| declaration.applies(*owner))
+            .map(|owner| owner.id())
+            .collect(),
+        requires: vec![],
     }
+}
+
+check!(AuditDisabledCheck: audit_disabled_info, kit = run, evidence = &[Evidence::Posture(PostureMeasure::Auditing)]);
+
+pub(super) fn bind(input: super::PostureInput<'_>) -> portable::PostureDiagnosis<'_> {
+    portable::bind(input, CheckId::parse(ID).expect("declared check ID"))
+}
+
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+    let binding = bind(super::project(source.wire(), scan.base()));
+    Ok(culprit_checks::analyze(scan, source.roster(), &[&binding])?.into_iter().map(Finding::from).collect())
 }

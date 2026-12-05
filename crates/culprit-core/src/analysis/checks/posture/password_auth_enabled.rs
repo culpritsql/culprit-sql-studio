@@ -1,51 +1,41 @@
-//! The `password-auth-enabled` check: local/SQL password authentication remains enabled where managed identity (Entra / IAM) is available.
+//! Register the portable posture rule in the prepared report pipeline.
 
-use super::*;
+use crate::Finding;
+use crate::analysis::evidence::{PostureMeasure, Requirement as Evidence};
+use culprit_check_kit::Scan;
+use culprit_checks::posture::password_auth_enabled as portable;
+use culprit_model::{
+    CheckId,
+    finding::{Category, CheckInfo},
+    t,
+};
 
-posture_check!(
-    PasswordAuthEnabledCheck: password_auth_enabled_info,
-    "password-auth-enabled",
-    server_posture, PasswordAuth, decide = decide
-);
+const ID: &str = "password-auth-enabled";
 
 pub fn password_auth_enabled_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    legacy_info(
-        &DECLARATION,
-        engines,
-        t!("check.password_auth_enabled.info.title"),
-        t!("check.password_auth_enabled.info.description"),
-    )
-}
-
-pub struct Case {
-    production: bool,
-    product: &'static str,
-}
-
-fn decide(scan: &Scan<'_>, evidence: &Measurements) -> Option<Case> {
-    (evidence.password_auth_enabled == Some(true)).then(|| Case {
-        production: scan.environment().is_production(),
-        product: product_label(scan.engine(), scan.server()),
-    })
-}
-
-fn metrics(_: &Case) -> Result<Vec<MetricEvidence>> {
-    Ok(Vec::new())
-}
-
-fn judge(case: &Case) -> Verdict {
-    let severity = if case.production { Severity::Medium } else { Severity::Low };
-    verdict(severity, Actionability::OptionalImprovement)
-}
-
-fn word(wording: &Wording<'_>, case: &Case) -> Words {
-    let db = &wording.server().database;
-    Words {
-        title: t!("check.password_auth_enabled.title", database = db),
-        summary: t!("check.password_auth_enabled.summary", database = db, product = case.product),
-        impact_label: t!("check.password_auth_enabled.impact"),
-        fix: Some(Fix { summary: t!("check.password_auth_enabled.fix"), sql: None, cost: None }),
-        verify: vec![t!("check.password_auth_enabled.verify")],
-        ..Default::default()
+    let declaration = portable::declaration(CheckId::parse(ID).expect("declared check ID"));
+    CheckInfo {
+        id: CheckId::parse(ID).expect("declared check ID"),
+        category: Category::Posture,
+        title: t!("check.password_auth_enabled.info.title"),
+        description: t!("check.password_auth_enabled.info.description"),
+        engines: engines
+            .roster()
+            .engines()
+            .filter(|owner| declaration.applies(*owner))
+            .map(|owner| owner.id())
+            .collect(),
+        requires: vec![],
     }
+}
+
+check!(PasswordAuthEnabledCheck: password_auth_enabled_info, kit = run, evidence = &[Evidence::Posture(PostureMeasure::PasswordAuth)]);
+
+pub(super) fn bind(input: super::PostureInput<'_>) -> portable::PostureDiagnosis<'_> {
+    portable::bind(input, CheckId::parse(ID).expect("declared check ID"))
+}
+
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+    let binding = bind(super::project(source.wire(), scan.base()));
+    Ok(culprit_checks::analyze(scan, source.roster(), &[&binding])?.into_iter().map(Finding::from).collect())
 }
