@@ -292,7 +292,7 @@ fn row_lock_waits_words() {
         ),
         1.2,
     );
-    pin(vec![("here", said(&RowLockWaitsCheck, &here)), ("server", said(&RowLockWaitsCheck, &server))], ROW_LOCK_WAITS);
+    pin(vec![("here", said_kit(row_lock_waits(&here))), ("server", said_kit(row_lock_waits(&server)))], ROW_LOCK_WAITS);
 }
 
 /// The demo's waits with `ms` of memory waits in place of its own.

@@ -7,15 +7,15 @@ use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, SnapshotBase, t};
 use culprit_mysql_knowledge::checks::RowLockWaitsDiagnosis;
 
-pub fn row_lock_waits_info(_engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
+pub fn row_lock_waits_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
+    engines.restrict(CheckInfo {
         id: CheckId::parse("row-lock-waits").expect("declared check ID"),
         title: t!("check.row_lock_waits.info.title"),
         category: Category::Queries,
         engines: vec![crate::engine_ids::MYSQL],
         requires: vec![],
         description: t!("check.row_lock_waits.info.description"),
-    }
+    })
 }
 
 check!(

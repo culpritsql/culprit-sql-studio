@@ -10,15 +10,15 @@ use culprit_mssql::pressure_checks::page_latch::{PageLatchDiagnosis, PageLatchRe
 
 const ID: &str = "last-page-insert";
 
-pub fn last_page_insert_info(_engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
+pub fn last_page_insert_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
+    engines.restrict(CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.last_page_insert.info.title"),
         category: Category::Indexes,
         engines: vec![crate::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.last_page_insert.info.description"),
-    }
+    })
 }
 
 check!(

@@ -52,7 +52,7 @@ pub(crate) use culprit_check_kit::workload_finding::{share_words, workload_at_le
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     use super::BuiltinCheck::{Kit, Legacy};
     [
-        Legacy(&crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck),
+        Kit(&crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck),
         Kit(&crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck),
         Legacy(&sequence_capacity::SequenceCapacityCheck),
         Kit(&operational_errors::OperationalErrorsCheck),

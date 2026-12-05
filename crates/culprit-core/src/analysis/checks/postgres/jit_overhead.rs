@@ -7,15 +7,15 @@ use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, SnapshotBase, t};
 use culprit_postgres_knowledge::jit_overhead::JitOverheadDiagnosis;
 
-pub fn jit_overhead_info(_engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
+pub fn jit_overhead_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
+    engines.restrict(CheckInfo {
         id: CheckId::parse("jit-overhead").expect("declared check ID"),
         title: t!("check.jit_overhead.info.title"),
         category: Category::Queries,
         engines: vec![crate::engine_ids::POSTGRES],
         requires: vec![],
         description: t!("check.jit_overhead.info.description"),
-    }
+    })
 }
 
 check!(JitOverheadCheck: jit_overhead_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::Jit)]);

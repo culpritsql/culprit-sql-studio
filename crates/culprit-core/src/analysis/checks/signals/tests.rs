@@ -120,17 +120,7 @@ fn planning_share_preserves_measured_work_without_inventing_plan_reuse() {
     q.total_time_ms = 20_000.0;
     q.mean_time_ms = 2.0;
     q.costs = Some(QueryCosts { plan_ms: Some(30_000.0), plans: Some(10_000.0), ..Default::default() });
-    let f = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &PlanningTimeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let f = crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].title, "Planning takes 60% of the time of a read from orders");
     assert!(f[0].summary.contains("recorded planning events average 3 ms"));
@@ -160,18 +150,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
         ..Default::default()
     });
     let query_id = query.id.clone();
-    let finding = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &PlanningTimeCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    }
-    .remove(0);
+    let finding = crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &snapshot).remove(0);
     assert!(finding.queries.iter().any(|query| query.id == query_id));
     let memories: Vec<_> = finding.metrics.iter().filter(|metric| metric.unit == Unit::Bytes).collect();
     assert_eq!(memories.len(), 3);

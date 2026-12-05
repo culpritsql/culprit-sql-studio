@@ -7,15 +7,15 @@ use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, SnapshotBase, t};
 use culprit_postgres_knowledge::hot_updates::HotUpdatesDiagnosis;
 
-pub fn hot_updates_info(_engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
+pub fn hot_updates_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
+    engines.restrict(CheckInfo {
         id: CheckId::parse("hot-updates").expect("declared check ID"),
         title: t!("check.hot_updates.info.title"),
         category: Category::Maintenance,
         engines: vec![crate::engine_ids::POSTGRES],
         requires: vec![],
         description: t!("check.hot_updates.info.description"),
-    }
+    })
 }
 
 check!(

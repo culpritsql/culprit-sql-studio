@@ -87,3 +87,6 @@ pub mod page_latch;
 pub mod log_reuse;
 
 pub mod compilation_queue;
+
+pub mod allocation;
+pub mod storage_capacity;

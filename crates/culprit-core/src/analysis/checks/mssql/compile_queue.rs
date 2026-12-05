@@ -1,9 +1,9 @@
 //! Project qualified original compilation rows from the same acquisition as the observed queue.
 
-use crate::analysis::checks::pressure::{Snapshot, signal_id, t};
 use crate::analysis::support::is_monitoring_query_for_check;
 use crate::analysis::{evidence::Requirement as Evidence, views::compilation};
 use crate::{EngineAccess, Finding, ResolvedSnapshot, SourceState};
+use crate::{signal_id, t};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_model::SnapshotBase;
 use culprit_model::finding::{Category, CheckInfo};
@@ -12,15 +12,15 @@ use culprit_mssql::pressure_checks::compilation_queue::{CompilationQueueDiagnosi
 
 const ID: &str = "compile-queue";
 
-pub fn compile_queue_info(_engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
+pub fn compile_queue_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
+    engines.restrict(CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.compile_queue.info.title"),
         category: Category::Queries,
         engines: vec![crate::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.compile_queue.info.description"),
-    }
+    })
 }
 
 check!(

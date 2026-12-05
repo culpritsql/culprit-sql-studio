@@ -1,23 +1,23 @@
 //! Select log allocation evidence for the owner diagnosis; native exact counts take precedence.
 
+use crate::Finding;
 use crate::analysis::evidence::{Observation, Requirement as Evidence};
-use crate::{FileKind, FileScope, Finding};
-use culprit_check_kit::{Contributed, Scan};
+use culprit_check_kit::Scan;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{SnapshotBase, t};
-use culprit_mssql::pressure_checks::log_reuse::{LogBytes, LogOccupancyReading, LogReading, LogReuseDiagnosis};
+use culprit_mssql::pressure_checks::log_reuse::LogReuseDiagnosis;
 
 const ID: &str = "log-reuse-blocked";
 
-pub fn log_reuse_blocked_info(_engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
+pub fn log_reuse_blocked_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
+    engines.restrict(CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.log_reuse_blocked.info.title"),
         category: Category::Configuration,
         engines: vec![crate::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.log_reuse_blocked.info.description"),
-    }
+    })
 }
 
 check!(
@@ -27,45 +27,7 @@ check!(
 );
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> LogReuseDiagnosis {
-    let snapshot = source.wire();
-    let readings = crate::analysis::storage::AllocationEvidence::from_snapshot(snapshot)
-        .map(|admitted| {
-            snapshot
-                .spaces()
-                .filter(|space| space.kind == FileKind::Log && space.scope != FileScope::Server)
-                .filter_map(|space| {
-                    let (reading, reuse_wait) = if let Some(native) = admitted.space(space) {
-                        (
-                            LogOccupancyReading::Exact(LogBytes {
-                                total_bytes: native.total_bytes.clone()?,
-                                used_bytes: native.used_bytes.clone()?,
-                                limit_bytes: native.limit_bytes.clone(),
-                                growth_enabled: native.growth_enabled,
-                            }),
-                            native.reuse_wait.clone(),
-                        )
-                    } else {
-                        (
-                            LogOccupancyReading::Chart(LogBytes {
-                                total_bytes: space.total_bytes,
-                                used_bytes: space.used_bytes,
-                                limit_bytes: space.limit_bytes,
-                                growth_enabled: space.growth_enabled,
-                            }),
-                            space.reuse_wait.clone(),
-                        )
-                    };
-                    Some(LogReading {
-                        name: space.name.clone(),
-                        subject_key: crate::redact::shareable_name(&space.name),
-                        reading,
-                        reuse_wait,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    LogReuseDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), readings))
+    LogReuseDiagnosis::bind(super::storage_capacity::allocation_readings(source, base))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
@@ -75,7 +37,7 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Severity, SnapshotDraft as Snapshot, operations::SpaceUsage};
+    use crate::{FileKind, FileScope, Severity, SnapshotDraft as Snapshot, operations::SpaceUsage};
 
     fn log_snapshot(used: f64, total: f64, growth_enabled: bool, reuse_wait: Option<&str>) -> Snapshot {
         let mut s: Snapshot =

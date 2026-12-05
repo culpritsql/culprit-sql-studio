@@ -1,51 +1,28 @@
 //! Diagnose a filling transaction log from its selected capacity evidence and reuse reason.
 
+use super::allocation::{AllocationReading, LOG_CAPACITY_SOURCE};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
     evidence::Requirement, workload_finding::number,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
-use culprit_model::{CheckId, EngineOwners, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{file_kind::FileKind, resources::FileScope};
 
 const LOG_REUSE_WARNING_PERCENT: u32 = 75;
 const LOG_REUSE_HIGH_PERCENT: u32 = 85;
 
-#[derive(Clone, EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct LogReading {
-    pub name: String,
-    pub subject_key: String,
-    pub reading: LogOccupancyReading,
-    pub reuse_wait: Option<String>,
-}
-
-#[derive(Clone, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum LogOccupancyReading {
-    Exact(LogBytes<String>),
-    Chart(LogBytes<f64>),
-}
-
-#[derive(Clone, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct LogBytes<N> {
-    pub total_bytes: N,
-    pub used_bytes: N,
-    pub limit_bytes: Option<N>,
-    pub growth_enabled: Option<bool>,
-}
-
 pub struct LogReuseDiagnosis {
     declaration: CheckDecl,
-    readings: Contributed<Vec<LogReading>>,
+    readings: Contributed<Vec<AllocationReading>>,
 }
 
 impl LogReuseDiagnosis {
-    pub fn bind(readings: Contributed<Vec<LogReading>>) -> Self {
+    pub fn bind(readings: Contributed<Vec<AllocationReading>>) -> Self {
         let mut declaration =
             CheckDecl::new(CheckId::parse("log-reuse-blocked").expect("declared check ID"), Category::Configuration);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        declaration.requires = &[Requirement::Source("log_capacity")];
+        declaration.requires = &[Requirement::Source(LOG_CAPACITY_SOURCE)];
         Self { declaration, readings }
     }
 }
@@ -62,10 +39,10 @@ impl Diagnosis for LogReuseDiagnosis {
         Ok(readings
             .iter()
             .filter_map(|reading| {
-                let occupancy = match &reading.reading {
-                    LogOccupancyReading::Exact(bytes) => exact_log_occupancy(bytes),
-                    LogOccupancyReading::Chart(bytes) => chart_log_occupancy(bytes),
-                }?;
+                if reading.kind != FileKind::Log || reading.scope == FileScope::Server {
+                    return None;
+                }
+                let occupancy = reading.reading.qualify(LOG_REUSE_WARNING_PERCENT, LOG_REUSE_HIGH_PERCENT)?;
                 let reason = reading.reuse_wait.as_deref()?;
                 let blocker = LogReuseBlocker::from_native(reason)?;
                 // Routine log backups under 85% with autogrowth headroom are normal full-recovery cycling.
@@ -81,7 +58,7 @@ impl Diagnosis for LogReuseDiagnosis {
                     free: occupancy.free,
                     share: occupancy.share,
                     constrained: occupancy.constrained,
-                    high: occupancy.high,
+                    high: occupancy.constrained && occupancy.attention,
                 };
                 Some(decision(case, reading.subject_key.clone()))
             })
@@ -134,69 +111,6 @@ pub struct BlockedLog {
     high: bool,
     reason: String,
     blocker: LogReuseBlocker,
-}
-
-struct LogOccupancy {
-    used: f64,
-    capacity: f64,
-    free: f64,
-    share: f64,
-    constrained: bool,
-    high: bool,
-}
-
-fn exact_log_occupancy(space: &LogBytes<String>) -> Option<LogOccupancy> {
-    let total = space.total_bytes.parse::<u64>().ok()?;
-    let used = space.used_bytes.parse::<u64>().ok()?;
-    if total == 0 || used > total {
-        return None;
-    }
-    let limit = space.limit_bytes.as_deref().map(str::parse::<u64>).transpose().ok()?;
-    let hard = space.growth_enabled == Some(false);
-    let capacity = if hard { total } else { limit.filter(|limit| *limit >= total).unwrap_or(total) };
-    let at_least = |percent: u32| u128::from(used) * 100 >= u128::from(capacity) * u128::from(percent);
-    if !at_least(LOG_REUSE_WARNING_PERCENT) {
-        return None;
-    }
-    let constrained = hard || limit.is_some_and(|limit| limit <= total);
-    Some(LogOccupancy {
-        used: used as f64,
-        capacity: capacity as f64,
-        free: (capacity - used) as f64,
-        share: used as f64 / capacity as f64,
-        constrained,
-        high: constrained && at_least(LOG_REUSE_HIGH_PERCENT),
-    })
-}
-
-fn chart_log_occupancy(space: &LogBytes<f64>) -> Option<LogOccupancy> {
-    if !space.total_bytes.is_finite()
-        || !space.used_bytes.is_finite()
-        || space.total_bytes <= 0.0
-        || space.used_bytes < 0.0
-        || space.used_bytes > space.total_bytes
-    {
-        return None;
-    }
-    let hard = space.growth_enabled == Some(false);
-    let capacity = if hard {
-        space.total_bytes
-    } else {
-        space.limit_bytes.filter(|limit| *limit >= space.total_bytes).unwrap_or(space.total_bytes)
-    };
-    let share = space.used_bytes / capacity;
-    if share < f64::from(LOG_REUSE_WARNING_PERCENT) / 100.0 {
-        return None;
-    }
-    let constrained = hard || space.limit_bytes.is_some_and(|limit| limit <= space.total_bytes);
-    Some(LogOccupancy {
-        used: space.used_bytes,
-        capacity,
-        free: (capacity - space.used_bytes).max(0.0),
-        share,
-        constrained,
-        high: constrained && share >= f64::from(LOG_REUSE_HIGH_PERCENT) / 100.0,
-    })
 }
 
 fn verdict(case: &BlockedLog) -> Verdict {
