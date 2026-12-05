@@ -74,16 +74,40 @@ fn selected<T>(original: Result<Option<T>>, previously_present: bool, unavailabl
     }
 }
 
-impl Fragment<'_> {
-    pub fn key(&self) -> &'static str {
+pub struct FragmentClocks<'a> {
+    pub window: Option<(&'a str, &'a str)>,
+    pub collected_from: Option<&'a str>,
+    pub collected_until: Option<&'a str>,
+}
+
+impl<'a> Fragment<'a> {
+    fn key(&self) -> &'static str {
         match self {
             Self::Runtime(_) => "runtime_fragments",
             Self::Waits(_) => "query_wait_fragments",
         }
     }
 
+    pub fn clocks(&self) -> FragmentClocks<'a> {
+        let (description, collected_from, collected_until) = match *self {
+            Self::Runtime(report) => (&report.description, &report.collected_from, &report.collected_until),
+            Self::Waits(report) => (&report.description, &report.collected_from, &report.collected_until),
+        };
+        let window = description
+            .as_deref()
+            .and_then(|description| description.query_history())
+            .map(|history| (history.interval.from.as_str(), history.interval.until.as_str()));
+        FragmentClocks {
+            window,
+            collected_from: collected_from.as_deref(),
+            collected_until: collected_until.as_deref(),
+        }
+    }
+
     /// Keep exact values and both original clocks. Acquisition and row identities remain opaque.
     pub fn public_json(&self) -> Result<Value> {
+        let clocks = self.clocks();
+        let window = clocks.window.map(|(from, until)| json!({"from": from, "until": until}));
         match self {
             Self::Runtime(report) => {
                 let entries = entries(&report.entries, report.read.as_deref(), |read, entry| {
@@ -95,15 +119,14 @@ impl Fragment<'_> {
                         "page_server_reads": entry.page_server_reads, "page_server_explanation": entry.page_server_explanation,
                     }))
                 })?;
-                let window = report.description.as_deref().and_then(|description| description.query_history());
                 Ok(json!({
                     "title": report.title, "summary": report.summary, "source_state": report.source_state,
                     "source_reason": report.source_reason, "read_complete": report.read_complete,
                     "references_complete": report.references_complete, "selected_rows": report.selected_rows,
                     "observed_rows": report.observed_rows, "entries_presented": entries.len(),
                     "entries_limited": report.presentation_limited || report.entries.len() > entries.len(),
-                    "entries": entries, "limitations": report.limitations, "history_window": window.map(|history| json!({"from": history.interval.from, "until": history.interval.until})),
-                    "collected_from": report.collected_from, "collected_until": report.collected_until,
+                    "entries": entries, "limitations": report.limitations, "history_window": window,
+                    "collected_from": clocks.collected_from, "collected_until": clocks.collected_until,
                     "historical_context": true,
                 }))
             }
@@ -116,7 +139,6 @@ impl Fragment<'_> {
                         "outcome_description": entry.outcome_description, "unit": entry.unit, "metrics": entry.metrics,
                     }))
                 })?;
-                let window = report.description.as_deref().and_then(|description| description.query_history());
                 Ok(json!({
                     "title": report.title, "summary": report.summary, "source_state": report.source_state,
                     "source_reason": report.source_reason, "selected_rows": report.selected_rows, "observed_rows": report.observed_rows,
@@ -124,8 +146,8 @@ impl Fragment<'_> {
                     "references_complete": report.references_complete, "read_complete": report.read_complete,
                     "entries_available": report.observed_rows, "entries_presented": entries.len(),
                     "entries_limited": report.presentation_limited || report.entries.len() > entries.len(),
-                    "entries": entries, "limitations": report.limitations, "history_window": window.map(|history| json!({"from": history.interval.from, "until": history.interval.until})),
-                    "collected_from": report.collected_from, "collected_until": report.collected_until,
+                    "entries": entries, "limitations": report.limitations, "history_window": window,
+                    "collected_from": clocks.collected_from, "collected_until": clocks.collected_until,
                     "historical_context": true,
                 }))
             }

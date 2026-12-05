@@ -742,6 +742,13 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
     let query_reply = server.handle("contract", "waits", args).await;
     assert_ne!(query_reply.is_error, Some(true));
     let query: Value = serde_json::from_str(&query_reply.content[0].as_text().unwrap().text).unwrap();
+    let human = execute(&h, &["--format", "md", "waits", name], None);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let markdown = String::from_utf8(human.stdout).unwrap();
+    assert!(markdown.contains("2020-01-02T00:00:01Z"));
+    assert!(markdown.contains(runtime_window.from.as_str()));
+    assert!(markdown.contains(wait_window.until.as_str()));
+    assert!(!markdown.contains("fixture-outbox"));
     for (key, window) in [("runtime_fragments", runtime_window), ("query_wait_fragments", wait_window)] {
         let section = &cli[key];
         assert_eq!(&mcp[key], section);

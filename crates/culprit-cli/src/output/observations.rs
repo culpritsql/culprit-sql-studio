@@ -27,11 +27,22 @@ mod runtime_fragments;
 pub(crate) use page_server_reads::collected_page_server_reads;
 pub(crate) fn query_history_fragment(fragment: culprit_workspace::presentation::query_history::Fragment<'_>) -> String {
     use culprit_workspace::presentation::query_history::Fragment;
-    match fragment {
+    let clocks = fragment.clocks();
+    let mut text = match fragment {
         Fragment::Runtime(report) => runtime_fragments::runtime_fragments(report),
         Fragment::Waits(report) => query_wait_fragments::query_wait_fragments(report),
+    };
+    if let Some((from, until)) = clocks.window {
+        text.push('\n');
+        text.push_str(&t!("view.query_wait_fragments.window", from = from, until = until));
     }
+    if let Some((from, until)) = clocks.collected_from.zip(clocks.collected_until) {
+        text.push('\n');
+        text.push_str(&t!("ui.memory_failures.read_between", from = from, until = until));
+    }
+    text
 }
+
 mod incident_history;
 pub(crate) use incident_history::incident_history;
 mod source_overhead;
