@@ -602,6 +602,7 @@ fn declaration() -> CheckDecl {
         ),
     ];
     declaration.refine_role = Some(crate::FindingRole::FilteredScan);
+    declaration.index_advice = Some(crate::IndexAdviceRole::Add);
     declaration.explains_elapsed_time = Some(crate::ElapsedTimeExplanation::Direct);
     declaration
 }

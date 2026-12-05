@@ -151,6 +151,7 @@ fn declaration() -> CheckDecl {
         Category::Indexes,
     );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
+    declaration.index_advice = Some(crate::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::IndexUsage];
     declaration.requires = &[
         culprit_check_kit::evidence::Requirement::Observed(

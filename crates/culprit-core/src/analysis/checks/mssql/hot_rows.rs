@@ -199,6 +199,7 @@ fn decision(case: ContendedTable<'_>) -> Decision<ContendedTable<'_>> {
     let top = case.indexes[0];
     let index = format!("{}.{}", index_label(top), top.name);
     let mut decided = kit::decision(case, &key, SubjectKind::Index, index);
+    decided.facts.cause = Some(crate::FindingCause::RowLockContention);
     decided.facts.table = Some(key);
     decided.facts.workload_dependency = Some(crate::WorkloadDependency::Independent);
     decided.evidence.verification_basis = crate::VerificationBasis::CounterChange;

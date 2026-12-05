@@ -51,7 +51,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource QueryTrend Spread
     StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind PeriodStats
-    CheckInfo LockedCheck DashboardSignalSlot PortableFinding PortableFindingFacts
+    CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts
     LocalizedText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
     SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState
     FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting

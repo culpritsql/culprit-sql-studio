@@ -192,6 +192,7 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
     let findings = unindexed_fk(&s);
     let mismatch = findings.iter().find(|f| f.id.starts_with("unindexed-fk:type-mismatch:")).expect("int vs bigint");
     assert!(mismatch.title.contains("(integer)") && mismatch.title.contains("(bigint)"), "{}", mismatch.title);
+    assert_eq!(mismatch.facts.index_advice, None);
 
     // ON DELETE CASCADE on an unindexed FK elevates severity and calls out cascade amplification.
     s.foreign_keys[0].delete_rule = Some("CASCADE".into());
@@ -201,6 +202,7 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
         .find(|f| f.id.starts_with("unindexed-fk:") && !f.id.contains("type-mismatch:") && !f.id.contains("uuid-text:"))
         .expect("unindexed fk finding");
     assert!(cascade_fk.summary.contains("ON DELETE CASCADE"), "{}", cascade_fk.summary);
+    assert_eq!(cascade_fk.facts.index_advice, Some(crate::IndexAdviceRole::Add));
 
     // UUID stored as varchar(36) on an indexed column of a large table is flagged.
     let tbl_schema = s.tables[0].schema.clone();
