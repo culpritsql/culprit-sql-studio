@@ -104,13 +104,21 @@ async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denia
 
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&description.target.engine()).unwrap();
-        let capture = CaptureIdentity { observation_id: "typed-selected-original".into(), revision: None };
+        let capture = CaptureIdentity {
+            observation_id: "typed-selected-original".into(),
+            revision: Some(CaptureRevision {
+                outbox_id: "suspect-pages-outbox".into(),
+                owner_epoch: "1".into(),
+                sequence: "1".into(),
+            }),
+        };
+        let manifest_sha256 = digest(b"suspect-pages-manifest");
         let originals: Vec<_> = pages
             .into_iter()
             .map(|record| {
                 let exported = ExportedRecord::new_in(&description, &capture, record, owner).unwrap();
                 let reference =
-                    DiagnosticEvidenceRef::from_export(&description, &"1".repeat(64), &exported, 0).unwrap();
+                    DiagnosticEvidenceRef::from_export(&description, &manifest_sha256, &exported, 0).unwrap();
                 let encoded = serde_json::to_vec(&exported).unwrap();
                 let original = ExportedRecord::decode_current(&encoded).unwrap();
                 reference.validate_canonical_record(&description, &original.record).unwrap();
