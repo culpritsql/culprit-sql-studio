@@ -277,7 +277,7 @@ async fn actual_original_queue_commits_classified_facts_once_and_preserves_resol
     assert_eq!(harness.work(1).await, 0);
     let original_evidence = harness.outbox.diagnostic_evidence(&first.first).await.unwrap();
     drop(harness.outbox);
-    let mut reopened = Outbox::open(crate::capture::test_capture_admission(), &harness.path).unwrap();
+    let mut reopened = Outbox::open(capture_admission(), &harness.path).unwrap();
     assert_eq!(reopened.recover().await.unwrap().source_debts, 0);
     assert_eq!(reopened.diagnostic_evidence(&first.first).await.unwrap(), original_evidence);
     assert_eq!(
@@ -374,7 +374,7 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
 #[tokio::test]
 async fn original_source_reports_and_the_complete_cleanup_negative_use_the_existing_archive_authentication_and_recovery_owner()
  {
-    use crate::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    use culprit_collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
     let (mut cleanup_source, cleanup_records) = diagnostic_original_evidence(Case::CleanupEmpty);
     source_at(&mut cleanup_source, 2);
     for (initial, recovered) in [
@@ -423,7 +423,9 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
         assert_eq!(heads.heads.len(), 1);
         let restored =
-            crate::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0]).await.unwrap();
+            culprit_collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0])
+                .await
+                .unwrap();
         assert_eq!(restored.checkpoint(), &harness.checkpoint().await);
         assert_eq!(harness.calls.counts(), expected_calls);
         assert!(store.pending_diagnostic_inputs(None, 10).await.unwrap().ranges.is_empty());
@@ -466,7 +468,10 @@ fn shared_failures_require_the_exact_original_instance_member_and_epoch_while_po
         let qualification = diagnostic_original_input_qualification(Some(&changed));
         assert!(matches!(qualification, DiagnosticInputQualification::Ineligible { .. }), "{case}");
         assert!(!qualification.explanation().is_empty());
-        assert!(crate::outbox::diagnostic_source_eligible(&changed, None).is_ok_and(|eligible| !eligible));
+        assert!(
+            culprit_core::telemetry::diagnostic_custody::eligible_source(&changed, None)
+                .is_ok_and(|eligible| !eligible)
+        );
     }
     let (pool, pool_rows) = diagnostic_original_evidence(Case::MemoryAmbiguousPool);
     assert_eq!(pool_rows.len(), 2);
@@ -474,7 +479,7 @@ fn shared_failures_require_the_exact_original_instance_member_and_epoch_while_po
         diagnostic_original_input_qualification(Some(&pool)),
         DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::SharedOwnershipUnavailable }
     );
-    assert!(crate::outbox::diagnostic_source_eligible(&pool, None).is_ok_and(|eligible| !eligible));
+    assert!(culprit_core::telemetry::diagnostic_custody::eligible_source(&pool, None).is_ok_and(|eligible| !eligible));
     let mut partial = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut partial.observation else { unreachable!() };
     snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 2, false);
@@ -524,7 +529,7 @@ fn a_shared_process_reset_or_changed_retained_slot_never_establishes_event_conti
 
 #[tokio::test]
 async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_archived_incident_work() {
-    use crate::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    use culprit_collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
     let (source, records) = diagnostic_original_evidence(Case::HistoryUnresolved);
     let archive = tempfile::tempdir().unwrap();
     let contract = Contract::new(
@@ -547,7 +552,7 @@ async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_
     assert!(!original.manifest().reference_coverage.complete);
     assert!(store.pending_diagnostic_inputs(None, 10).await.unwrap().ranges.is_empty());
     assert!(
-        crate::delivery::diagnostic_recovery::load_diagnostic_input(&store, &committed.manifest().range_id)
+        culprit_collector::delivery::diagnostic_recovery::load_diagnostic_input(&store, &committed.manifest().range_id)
             .await
             .is_err()
     );
@@ -574,7 +579,7 @@ fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_mis
     assert!(complete.complete);
     assert!(rows.iter().any(|row| matches!(row, TelemetryRecord::PlanDefinition(plan)
         if matches!(plan.plan, DefinitionPayload::Unavailable { .. }))));
-    assert!(crate::outbox::diagnostic_manifest_eligible(&source, None, &complete).unwrap());
+    assert!(culprit_core::telemetry::diagnostic_custody::eligible_manifest(&source, None, &complete).unwrap());
     let (unresolved, rows) = diagnostic_original_evidence(Case::HistoryUnresolved);
     let mut references = culprit_core::telemetry::ObservationReferences::default();
     for row in &rows {
@@ -582,9 +587,9 @@ fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_mis
     }
     let mut incomplete = references.coverage(true, Some(&unresolved));
     assert!(incomplete.integrity_complete && !incomplete.complete);
-    assert!(!crate::outbox::diagnostic_manifest_eligible(&unresolved, None, &incomplete).unwrap());
+    assert!(!culprit_core::telemetry::diagnostic_custody::eligible_manifest(&unresolved, None, &incomplete).unwrap());
     incomplete.complete = true;
-    assert!(!crate::outbox::diagnostic_manifest_eligible(&unresolved, None, &incomplete).unwrap());
+    assert!(!culprit_core::telemetry::diagnostic_custody::eligible_manifest(&unresolved, None, &incomplete).unwrap());
 }
 
 mod history_reconciliation;

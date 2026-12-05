@@ -61,9 +61,9 @@ impl DiagnosticReferenceRows {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 std::thread_local! { static REFERENCE_BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn count_reference_body_reads<T>(read: impl FnOnce() -> Result<T>) -> Result<(T, usize)> {
     let previous = REFERENCE_BODY_READS.replace(0);
     let result = read();
@@ -360,7 +360,7 @@ impl Files {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (parent, source, investigation, rows) =
             if let Some(stored) = restored.filter(|stored| stored.restored.is_some()) {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     REFERENCE_BODY_READS.set(REFERENCE_BODY_READS.get() + 1);
                 }
@@ -383,7 +383,7 @@ impl Files {
     }
 
     pub(super) fn canonical_diagnostic_reference_rows(&mut self, id: &str) -> Result<DiagnosticReferenceRows> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             REFERENCE_BODY_READS.set(REFERENCE_BODY_READS.get() + 1);
         }

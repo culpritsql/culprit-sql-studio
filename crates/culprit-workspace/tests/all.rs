@@ -8,6 +8,8 @@ use culprit_workspace::plan_io;
 
 mod observed;
 
+mod collector_diagnostics_native;
+
 #[cfg(feature = "adapter-conformance")]
 mod adapter_conformance;
 #[cfg(feature = "collector")]

@@ -1,9 +1,6 @@
 use super::*;
-use crate::delivery::diagnostic_recovery::authenticate_original_capture;
-use crate::delivery::evidence::PreparedRange;
-use crate::delivery::object_store::ObjectRecoveryStore;
-use crate::delivery::object_store::tests::MemoryBlobs;
-use crate::delivery::recovery::stage_and_commit;
+use culprit_collector::delivery::object_store::ObjectRecoveryStore;
+use culprit_collector::delivery::object_store::memory_fixture::MemoryBlobs;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::PayloadObject;
@@ -43,7 +40,7 @@ async fn selected_file_lookup_reads_one_index_and_authenticates_one_body_for_all
         );
     }
     for pointer in &groups[0] {
-        let row = input.record(&pointer.reference).unwrap();
+        let row = verified_row(&input, &pointer.reference).unwrap();
         let revision = original_revision(&row.record).unwrap();
         let expected = revisions.iter().find(|original| original.id == revision.id).unwrap();
         assert_eq!(revision, expected);
@@ -71,7 +68,7 @@ async fn local_selected_groups_authenticate_the_same_sealed_capture_once_without
     );
     let revisions = fixture.harness.revisions(&native).await;
     let keys = group_keys(&revisions);
-    let (references, reads) = fixture.harness.outbox.local_original_groups_with_read_count(&keys).await.unwrap();
+    let (references, reads) = local_original_groups_with_read_count(&fixture.harness.outbox, &keys).await.unwrap();
     assert_eq!(reads, 1, "one actual complete body verifier for sibling local native-group hints");
     assert_eq!(references.len(), revisions.len());
     for (key, revision) in keys.iter().zip(&revisions) {
@@ -176,8 +173,7 @@ async fn mirror_archive(
         assert_eq!(bytes.len() as u64, batch.bytes);
         std::fs::write(root.path().join(batch.stream.file_name()), bytes).unwrap();
     }
-    let prepared = PreparedRange { manifest: Arc::new(range.manifest().clone()), directory: root.path().into() };
-    let mirrored = stage_and_commit(store, fence, previous, &prepared).await.unwrap();
+    let mirrored = stage_mirror(store, fence, previous, range, root.path()).await.unwrap();
     assert_eq!(mirrored.manifest(), range.manifest());
 }
 
@@ -202,7 +198,7 @@ async fn object_selected_lookup_uses_one_authoritative_root_and_keeps_genuine_po
     let input = authenticate_original_capture(&store, &pointers[0]).await.unwrap();
     for pointer in &pointers[0] {
         assert_eq!(
-            original_revision(&input.record(&pointer.reference).unwrap().record)
+            original_revision(&verified_row(&input, &pointer.reference).unwrap().record)
                 .unwrap()
                 .episode
                 .original_group_key()
@@ -218,7 +214,7 @@ async fn object_selected_lookup_uses_one_authoritative_root_and_keeps_genuine_po
 
 #[tokio::test]
 async fn cancellation_at_real_sibling_body_eof_keeps_the_input_pending_without_caching_or_native_work() {
-    use crate::diagnostics::tests::recovery::{reach_stalled_eof, stalling_recovery_probe};
+    use crate::collector_diagnostics_native::recovery::{reach_stalled_eof, stalling_recovery_probe};
     let mut fixture = History::new().await;
     let (_, original, _) = fixture.process(frame(0, 4)).await;
     let mut repeated = frame(0, 4);
@@ -249,7 +245,7 @@ async fn cancellation_at_real_sibling_body_eof_keeps_the_input_pending_without_c
     assert_eq!(harness.calls.counts(), before);
     let pending = harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     assert_eq!(pending.parent.capture, capture);
-    assert!(pending.original_history.is_none());
+    assert!(!has_original_history(&pending));
     assert!(!harness.outbox.status(20, None).await.unwrap().entries.iter().any(|entry|
         matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent, .. } if parent.capture == capture)));
 }

@@ -154,8 +154,7 @@ async fn writer_eligibility_uses_the_same_native_page_contract_before_explaining
         let policy = policies(catalog);
         let mut update = analyze(&input, &ActivityPolicy::default(), &clock(3)).unwrap();
         let native_calls = harness.calls.counts();
-        crate::diagnostics::planning::qualify_questions(&input, policy.assignment(&input).unwrap(), &mut update)
-            .unwrap();
+        qualify_questions(&input, &policy, &mut update).unwrap();
         let episode = update
             .checkpoint
             .episodes
@@ -179,8 +178,7 @@ async fn outside_database_io_and_allocation_results_do_not_acquire_writer_stage_
         let mut update = analyze(&input, &ActivityPolicy::default(), &clock(3)).unwrap();
         let expected = update.clone();
         let native_calls = harness.calls.counts();
-        crate::diagnostics::planning::qualify_questions(&input, policy.assignment(&input).unwrap(), &mut update)
-            .unwrap();
+        qualify_questions(&input, &policy, &mut update).unwrap();
         assert_eq!(update.step_id, expected.step_id, "{kind}");
         assert_eq!(update.checkpoint, expected.checkpoint, "{kind}");
         assert_eq!(update.revisions, expected.revisions, "{kind}");

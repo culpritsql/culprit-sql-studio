@@ -36,9 +36,9 @@ struct RecoveryFiles {
     id: String,
     contract: Contract,
     journal: Connection,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     original_index_reads: usize,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     object_reads: std::collections::BTreeMap<String, usize>,
 }
 pub struct FileOwnership {
@@ -93,9 +93,9 @@ impl RecoveryFiles {
             id,
             contract,
             journal,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             original_index_reads: 0,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             object_reads: Default::default(),
         })
     }
@@ -118,9 +118,9 @@ impl RecoveryFiles {
             id,
             contract,
             journal,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             original_index_reads: 0,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             object_reads: Default::default(),
         })
     }
@@ -561,11 +561,10 @@ impl FileRecoveryStore {
             .await
     }
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl FileRecoveryStore {
-    pub(crate) async fn original_history_read_counts(
-        &self,
-    ) -> Result<(usize, std::collections::BTreeMap<String, usize>)> {
+    #[doc(hidden)]
+    pub async fn original_history_read_counts(&self) -> Result<(usize, std::collections::BTreeMap<String, usize>)> {
         self.files.run(|| |files| Ok((files.original_index_reads, files.object_reads.clone()))).await
     }
 }
@@ -580,7 +579,7 @@ impl RecoveryStore for FileRecoveryStore {
             .run(|| {
                 let keys = keys.to_vec();
                 move |files| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     {
                         files.original_index_reads += 1;
                     }
@@ -858,7 +857,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for FileRec
             .run(|| {
                 let batch = batch.clone();
                 move |files: &mut RecoveryFiles| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     {
                         *files.object_reads.entry(batch.object.clone()).or_default() += 1;
                     }

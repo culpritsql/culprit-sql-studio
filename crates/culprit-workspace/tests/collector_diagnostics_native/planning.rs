@@ -67,7 +67,7 @@ async fn recovery_and_restart_keep_deferred_analysis_and_the_original_native_rec
     let calls = harness.calls.counts();
     let count = harness.outbox.status(50, None).await.unwrap().captures;
     drop(harness.outbox);
-    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &harness.path).unwrap();
+    let mut outbox = Outbox::open(capture_admission(), &harness.path).unwrap();
     outbox.recover().await.unwrap();
     assert_eq!(
         analyze_pending(&mut outbox, &harness.policies, &CollectionCancellation::default(), 10, None).await.unwrap(),
@@ -111,19 +111,16 @@ async fn recipe_policy_is_part_of_the_durable_step_identity() {
     let at = clock(1);
     let mut unqualified = analyze(&input, &ActivityPolicy::default(), &at).unwrap();
     let available = policies(vec![recipe()]);
-    crate::diagnostics::planning::qualify_questions(&input, available.assignment(&input).unwrap(), &mut unqualified)
-        .unwrap();
+    qualify_questions(&input, &available, &mut unqualified).unwrap();
     let mut unsupported = analyze(&input, &ActivityPolicy::default(), &at).unwrap();
     let absent = policies(vec![]);
-    crate::diagnostics::planning::qualify_questions(&input, absent.assignment(&input).unwrap(), &mut unsupported)
-        .unwrap();
+    qualify_questions(&input, &absent, &mut unsupported).unwrap();
     assert_ne!(unqualified.step_id, unsupported.step_id);
     assert_ne!(unqualified.checkpoint, unsupported.checkpoint);
     assert_eq!(unqualified.revisions[0].episode.revision, "1");
     assert_eq!(unsupported.revisions[0].episode.revision, "1");
     let mut replay = analyze(&input, &ActivityPolicy::default(), &clock(2)).unwrap();
-    crate::diagnostics::planning::qualify_questions(&input, available.assignment(&input).unwrap(), &mut replay)
-        .unwrap();
+    qualify_questions(&input, &available, &mut replay).unwrap();
     assert_eq!(replay.step_id, unqualified.step_id);
     assert_eq!(replay.revisions[0].id, unqualified.revisions[0].id);
     harness.outbox.commit_diagnostics(input, unqualified).await.unwrap();
@@ -147,8 +144,7 @@ async fn equivalent_catalog_permutations_replay_the_same_step_but_changed_envelo
     let qualified = |catalog| {
         let policy = policies(catalog);
         let mut update = analyze(&input, &ActivityPolicy::default(), &clock(1)).unwrap();
-        crate::diagnostics::planning::qualify_questions(&input, policy.assignment(&input).unwrap(), &mut update)
-            .unwrap();
+        qualify_questions(&input, &policy, &mut update).unwrap();
         update
     };
     let expected = qualified(original.clone());

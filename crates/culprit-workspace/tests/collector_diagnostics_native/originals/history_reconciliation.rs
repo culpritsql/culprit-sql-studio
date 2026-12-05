@@ -1,11 +1,12 @@
 use super::*;
-use crate::delivery::diagnostic_recovery::authenticate_original_history;
-use crate::delivery::file_store::FileOwnership;
-use crate::delivery::file_store::FileRecoveryStore;
-use crate::delivery::recovery::RecoveryStore;
+use culprit_collector::delivery::diagnostic_recovery::authenticate_original_history;
+use culprit_collector::delivery::file_store::FileOwnership;
+use culprit_collector::delivery::file_store::FileRecoveryStore;
+use culprit_collector::delivery::recovery::RecoveryStore;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::original_revision;
+use culprit_core::telemetry::protocol::ArchiveOutbox;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_read::cancellation::CollectionCancellation;
@@ -119,7 +120,7 @@ impl History {
             capture,
         )
         .await;
-        self.harness.outbox.delivery().mark_archived(&range).await.unwrap();
+        ArchiveOutbox::mark_archived(&self.harness.outbox.delivery(), &range).await.unwrap();
         range
     }
     async fn process(&mut self, frame: Frame) -> (CommittedRange, CommittedRange, Vec<DiagnosticRevision>) {
@@ -182,7 +183,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     drop(harness.outbox);
     drop(owner);
     let owner = store.acquire().await.unwrap();
-    harness.outbox = Outbox::open(crate::capture::test_capture_admission(), &harness.path).unwrap();
+    harness.outbox = Outbox::open(capture_admission(), &harness.path).unwrap();
     assert_eq!(harness.outbox.recover().await.unwrap().source_debts, 0);
     let high = store.recover(None, 1).await.unwrap().high_sequence;
     harness.outbox.begin_remote_epoch(owner.fence(), high).await.unwrap();
@@ -395,20 +396,20 @@ async fn archive_acknowledgement_between_absence_snapshot_and_commit_defers_then
     source_at(&mut repeated.source, 6);
     let capture = fixture.harness.capture_with_budget(repeated, budget()).await;
     let before = fixture.harness.calls.counts();
-    let witness = fixture.harness.outbox.original_history_witness().await.unwrap();
+    let witness = original_history_witness(&fixture.harness.outbox).await.unwrap();
     assert!(witness.is_complete());
 
     // These are separate serialized owner operations in precisely the formerly unsafe order:
     // complete roster observed, archived local hint removed, then the selected key appears absent.
     fixture.archive(&derived).await;
-    assert!(fixture.harness.outbox.local_original_group(&key).await.unwrap().is_none());
+    assert!(local_original_group(&fixture.harness.outbox, &key).await.unwrap().is_none());
     let absent = [(key, None)].into_iter().collect();
     let error =
-        fixture.harness.outbox.complete_original_history(&capture.observation_id, absent, witness).await.unwrap_err();
+        complete_original_history(&fixture.harness.outbox, &capture.observation_id, absent, witness).await.unwrap_err();
     assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict))));
     let pending = fixture.harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     assert_eq!(pending.parent.capture, capture);
-    assert!(pending.original_history.is_none());
+    assert!(!has_original_history(&pending));
     assert!(!fixture.harness.outbox.status(20, None).await.unwrap().entries.iter().any(|entry|
         matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent, .. } if parent.capture == capture)));
 
@@ -440,7 +441,7 @@ async fn archive_acknowledgement_between_absence_snapshot_and_commit_defers_then
 async fn a_new_committed_group_invalidates_older_absence_even_while_local_history_is_complete() {
     let mut fixture = History::new().await;
     let native = fixture.harness.capture_with_budget(frame(0, 1), budget()).await;
-    let witness = fixture.harness.outbox.original_history_witness().await.unwrap();
+    let witness = original_history_witness(&fixture.harness.outbox).await.unwrap();
     assert!(witness.is_complete());
     assert_eq!(
         analyze_pending(
@@ -454,7 +455,7 @@ async fn a_new_committed_group_invalidates_older_absence_even_while_local_histor
         .unwrap(),
         1
     );
-    let current = fixture.harness.outbox.original_history_witness().await.unwrap();
+    let current = original_history_witness(&fixture.harness.outbox).await.unwrap();
     assert!(current.is_complete());
     assert_ne!(current, witness, "the actual new group commit must invalidate prior absence");
     let original = fixture.harness.revisions(&native).await.remove(0).episode;
@@ -465,11 +466,11 @@ async fn a_new_committed_group_invalidates_older_absence_even_while_local_histor
     let before = fixture.harness.calls.counts();
     let absent = [(key, None)].into_iter().collect();
     let error =
-        fixture.harness.outbox.complete_original_history(&capture.observation_id, absent, witness).await.unwrap_err();
+        complete_original_history(&fixture.harness.outbox, &capture.observation_id, absent, witness).await.unwrap_err();
     assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict))));
     let pending = fixture.harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     assert_eq!(pending.parent.capture, capture);
-    assert!(pending.original_history.is_none());
+    assert!(!has_original_history(&pending));
     assert_eq!(fixture.harness.calls.counts(), before);
 }
 
@@ -480,7 +481,7 @@ async fn actual_reconciliation_caller_has_bounded_inline_storage_and_starts_no_n
     let input = Box::new(harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap());
     let cancellation = CollectionCancellation::default();
     let before = harness.calls.counts();
-    let future = crate::diagnostics::original_history::reconcile(&mut harness.outbox, input, None, &cancellation);
+    let future = reconcile(&mut harness.outbox, input, None, &cancellation);
     assert!(
         std::mem::size_of_val(&future) <= 4096,
         "the actual owned reconciliation future must fit the standard stack"
@@ -500,37 +501,28 @@ async fn only_authenticated_retired_priors_supply_old_first_identity_to_a_new_re
     let before = fixture.harness.calls.counts();
     let queued =
         Box::new(fixture.harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap());
-    let input = crate::diagnostics::original_history::reconcile(
-        &mut fixture.harness.outbox,
-        queued,
-        Some(&fixture.store),
-        &CollectionCancellation::default(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let input =
+        reconcile(&mut fixture.harness.outbox, queued, Some(&fixture.store), &CollectionCancellation::default())
+            .await
+            .unwrap()
+            .unwrap();
     assert!(input.checkpoint.as_ref().unwrap().episodes.is_empty());
-    assert_eq!(input.historical_episodes.len(), 1);
-    assert_eq!(input.historical_episodes[0].first, original.first);
+    assert_eq!(historical_episodes(&input).len(), 1);
+    assert_eq!(historical_episodes(&input)[0].first, original.first);
     assert!(
         input.rows.iter().all(|row| row.reference != original.first),
         "the old first reference is admitted by its authenticated prior, not a later capture row"
     );
-    let mut update =
-        crate::diagnostics::analyze(&input, &ActivityPolicy::default(), &chrono::Utc::now().to_rfc3339()).unwrap();
-    crate::diagnostics::planning::qualify_questions(
-        &input,
-        fixture.harness.policies.assignment(&input).unwrap(),
-        &mut update,
-    )
-    .unwrap();
-    crate::diagnostics::planning::settle_original_observations(&input, &mut update).unwrap();
+    let mut update = analyze(&input, &ActivityPolicy::default(), &chrono::Utc::now().to_rfc3339()).unwrap();
+    qualify_questions(&input, &fixture.harness.policies, &mut update).unwrap();
+    settle_original_observations(&input, &mut update).unwrap();
 
     // A caller cannot manufacture the historical inventory that admission now reuses.
     let mut edited = (*input).clone();
-    edited.historical_episodes[0].first = edited.rows[0].reference.clone();
+    let substituted = edited.rows[0].reference.clone();
+    historical_episodes_mut(&mut edited)[0].first = substituted;
     let mut edited_update = update.clone();
-    edited_update.historical_episodes = edited.historical_episodes.clone();
+    edited_update.historical_episodes = historical_episodes(&edited).to_vec();
     let captures = fixture.harness.outbox.status(20, None).await.unwrap().captures;
     let error = fixture.harness.outbox.commit_diagnostics(edited, edited_update).await.unwrap_err();
     assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict))));

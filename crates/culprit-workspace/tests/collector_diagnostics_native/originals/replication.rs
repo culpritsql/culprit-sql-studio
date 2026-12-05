@@ -261,7 +261,7 @@ fn delayed_channel(second: u32, lag: u64, upstream: &str) -> Frame {
 
 #[tokio::test]
 async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_recovery() {
-    use crate::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    use culprit_collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
     let directory = tempfile::tempdir().unwrap();
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "file:replication-pressure".into(), digest(b"schema"))
@@ -297,7 +297,7 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
             1,
             "missing channel measurement at {index}"
         );
-        assert_eq!(input.replication_predecessors.len(), index.min(2), "missing pinned measurements at {index}");
+        assert_eq!(replication_predecessor_count(&input), index.min(2), "missing pinned measurements at {index}");
         if index == 6 {
             let result = analyze(&input, &ActivityPolicy::default(), "2020-01-01T12:01:00Z").unwrap();
             let [revision] = result.revisions.as_slice() else { panic!("expected one recovery") };
@@ -335,7 +335,9 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
         }
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
         let restored =
-            crate::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0]).await.unwrap();
+            culprit_collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0])
+                .await
+                .unwrap();
         assert_eq!(restored.checkpoint(), &checkpoint);
     }
     assert_eq!(harness.calls.counts(), [captures.len() as u32; 4]);

@@ -1,15 +1,16 @@
 use super::*;
-use crate::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
-use crate::delivery::diagnostic_recovery::load_diagnostic_input;
-use crate::delivery::evidence::PreparedRange;
-use crate::delivery::file_store::FileOwnership;
-use crate::delivery::file_store::FileRecoveryStore;
-use crate::delivery::recovery::*;
-use crate::delivery::sink::PublishedRange;
-use crate::outbox::DiagnosticInputState;
+use culprit_collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
+use culprit_collector::delivery::diagnostic_recovery::load_diagnostic_input;
+use culprit_collector::delivery::evidence::PreparedRange;
+use culprit_collector::delivery::file_store::FileOwnership;
+use culprit_collector::delivery::file_store::FileRecoveryStore;
+use culprit_collector::delivery::recovery::*;
+use culprit_collector::delivery::sink::PublishedRange;
+use culprit_collector::outbox::DiagnosticInputState;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::{CommittedRange, RecoveryPage};
+use culprit_core::telemetry::protocol::ArchiveOutbox;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
@@ -287,7 +288,7 @@ async fn an_archived_already_analyzed_parent_is_hydrated_exactly_without_requeue
     );
     let path = cold.harness.path.clone();
     drop(cold.harness.outbox);
-    let mut reopened = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
+    let mut reopened = Outbox::open(capture_admission(), &path).unwrap();
     assert_eq!(reopened.recover().await.unwrap().source_debts, 0);
     assert_eq!(reopened.diagnostic_evidence(&cold.focus.participant().parent).await.unwrap(), cold.original);
     assert!(reopened.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());
@@ -344,7 +345,7 @@ async fn the_cold_parent_read_deadline_preserves_pending_input_and_drops_its_own
     });
     reach_stalled_eof(&reads).await;
     tokio::time::pause();
-    tokio::time::advance(RECOVERY_READ_TIMEOUT).await;
+    tokio::time::advance(recovery_read_timeout()).await;
     let (cold, result) = processing.await.unwrap();
     tokio::time::resume();
     let error = result.unwrap_err();
@@ -400,7 +401,7 @@ impl ArchivedCost {
     }
     async fn evict(&self) {
         let delivery = self.harness.outbox.delivery();
-        delivery.mark_archived(&self.committed).await.unwrap();
+        ArchiveOutbox::mark_archived(&delivery, &self.committed).await.unwrap();
         assert!(delivery.evict(&self.committed).await.unwrap());
         assert_missing_parent(&self.harness.outbox, &self.reference).await;
     }

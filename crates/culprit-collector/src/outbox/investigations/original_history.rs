@@ -28,7 +28,7 @@ impl Files {
         Ok(self.original_history_selection(keys, None)?.references)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::outbox) fn original_group_references_with_read_count(
         &mut self,
         keys: &[String],

@@ -8,8 +8,9 @@ mod transition;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;
 pub(crate) use transition::{record_investigation, set_question_analysis, set_source_read_issue};
-#[cfg(test)]
-mod tests;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod test_support;
 use crate::delivery::diagnostic_recovery;
 use crate::delivery::recovery::RecoveryStore;
 use crate::outbox::DiagnosticInput;

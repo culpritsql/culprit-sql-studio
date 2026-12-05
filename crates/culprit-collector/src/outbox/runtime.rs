@@ -128,7 +128,7 @@ impl Outbox {
             })
             .await
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) async fn local_original_group(&self, key: &str) -> Result<Option<DiagnosticEvidenceRef>> {
         let keys = [key.to_owned()];
         self.local_original_groups(&keys)
@@ -136,7 +136,7 @@ impl Outbox {
             .remove(key)
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) async fn local_original_groups_with_read_count(
         &self,
         keys: &[String],

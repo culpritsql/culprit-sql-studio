@@ -1,0 +1,94 @@
+//! In-memory transport with the same conditional writes and read counts as the recovery tests.
+use super::*;
+use async_trait::async_trait;
+use std::{collections::BTreeMap, sync::Mutex};
+
+#[derive(Clone)]
+pub(super) struct Object {
+    etag: String,
+    pub(super) bytes: Vec<u8>,
+}
+struct Fault {
+    key: String,
+    after_write: bool,
+}
+#[derive(Default)]
+pub(super) struct Memory {
+    pub(super) objects: BTreeMap<String, Object>,
+    sequence: u64,
+    fault: Option<Fault>,
+    pub(super) reads: BTreeMap<String, usize>,
+}
+#[derive(Default)]
+pub struct MemoryBlobs(pub(super) Mutex<Memory>, pub(super) Mutex<Option<Arc<Pause>>>);
+#[derive(Default)]
+pub(super) struct Pause {
+    pub(super) entered: tokio::sync::Notify,
+    pub(super) release: tokio::sync::Notify,
+}
+impl MemoryBlobs {
+    pub fn root_reads(&self) -> usize {
+        self.0.lock().unwrap().reads.get(ROOT_KEY).copied().unwrap_or(0)
+    }
+    pub fn corrupt_original_pointer(&self, hash: &str) {
+        self.0.lock().unwrap().objects.get_mut(&format!("diagnostic-originals/{hash}.json")).unwrap().bytes =
+            b"{}".to_vec();
+    }
+    #[cfg(test)]
+    pub(super) fn fail(&self, key: &str, after_write: bool) {
+        self.0.lock().unwrap().fault = Some(Fault { key: key.into(), after_write });
+    }
+    fn write(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
+        let mut state = self.0.lock().unwrap();
+        let allowed = match condition {
+            WriteCondition::Absent => !state.objects.contains_key(key),
+            WriteCondition::Matches(etag) => state.objects.get(key).is_some_and(|object| object.etag == etag),
+        };
+        if !allowed {
+            return Ok(ObjectWrite::ConditionNotMet);
+        }
+        let fault = if state.fault.as_ref().is_some_and(|fault| fault.key == key) { state.fault.take() } else { None };
+        if fault.as_ref().is_some_and(|fault| !fault.after_write) {
+            return Err(transport_error());
+        }
+        state.sequence += 1;
+        let etag = format!("\"{}\"", state.sequence);
+        state.objects.insert(key.into(), Object { etag, bytes });
+        if fault.is_some() {
+            return Err(transport_error());
+        }
+        Ok(ObjectWrite::Written)
+    }
+}
+#[async_trait]
+impl ObjectTransport for MemoryBlobs {
+    async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
+        let pause = if key == ROOT_KEY { self.1.lock().unwrap().take() } else { None };
+        if let Some(pause) = pause {
+            pause.entered.notify_one();
+            pause.release.notified().await;
+        }
+        self.write(key, bytes, condition)
+    }
+    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+        let file = tokio::fs::File::open(path).await.map_err(|_| transport_error())?;
+        let mut contents = Vec::new();
+        file.take(bytes + 1).read_to_end(&mut contents).await.map_err(|_| transport_error())?;
+        if contents.len() as u64 != bytes {
+            return Err(integrity());
+        }
+        self.write(key, contents, WriteCondition::Absent)
+    }
+}
+#[async_trait]
+impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport for MemoryBlobs {
+    async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        let mut state = self.0.lock().unwrap();
+        *state.reads.entry(key.into()).or_default() += 1;
+        Ok(state.objects.get(key).cloned().map(|object| ObjectRead {
+            etag: object.etag,
+            bytes: object.bytes.len() as u64,
+            body: Box::pin(std::io::Cursor::new(object.bytes)),
+        }))
+    }
+}

@@ -206,7 +206,7 @@ async fn a_real_sealed_qualified_parent_defers_cost_then_a_single_explicit_closu
     let calls = harness.calls.counts();
     assert_eq!(harness.work(10).await, 0);
     drop(harness.outbox);
-    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &harness.path).unwrap();
+    let mut outbox = Outbox::open(capture_admission(), &harness.path).unwrap();
     outbox.recover().await.unwrap();
     assert_eq!(
         analyze_pending(&mut outbox, &harness.policies, &CollectionCancellation::default(), 10, None).await.unwrap(),
