@@ -6,3 +6,11 @@ pub mod sections;
 pub mod statement;
 pub mod text;
 pub mod waits;
+
+/// An opaque reference to a qualified original. The serialized identity stays private.
+pub fn reference(identity: impl serde::Serialize) -> Result<String> {
+    serde_json::to_vec(&identity)
+        .map(|bytes| culprit_core::telemetry::digest(&bytes))
+        .map_err(|_| culprit_core::telemetry::DeliveryProblem::Integrity.error())
+        .inspect_err(|_| crate::RequestOperation::presentation_failed())
+}
