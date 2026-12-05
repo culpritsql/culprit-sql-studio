@@ -90,7 +90,7 @@ fn an_exact_affected_request_is_retained_with_partial_source_coverage_and_never_
     });
     raw.observations.insert(0, waiter());
     let source = SourceOutcome {
-        source: raw.source.clone(),
+        source: culprit_model::SourceId::parse(&raw.source).unwrap(),
         state: SourceState::Partial,
         reason: Some(crate::LocalizedText::raw("synthetic partial native read")),
     };
@@ -110,7 +110,8 @@ fn an_exact_affected_request_is_retained_with_partial_source_coverage_and_never_
 fn invalid_schema_or_source_outcomes_withhold_the_explanation_but_not_the_original_facts() {
     let original = snapshot();
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
-        let source = SourceOutcome { source: original.source.clone(), state, reason: None };
+        let source =
+            SourceOutcome { source: culprit_model::SourceId::parse(&original.source).unwrap(), state, reason: None };
         assert!(explain(&original, Some(&source)).is_err());
     }
     let mut invalid = original.clone();

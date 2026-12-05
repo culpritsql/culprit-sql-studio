@@ -205,7 +205,10 @@ fn duplicate_or_invalid_tail_rows_are_rejected_before_the_presentation_cap() {
 fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_withdraws_private_native_details() {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.pressure = Some(Pressure { resource_counters: Some(vec![sample(0)]), ..Default::default() });
+    snapshot.pressure = Some(Pressure {
+        native: crate::waits::PressureNative { resource_counters: Some(vec![sample(0)]), ..Default::default() },
+        ..Default::default()
+    });
     snapshot.sources.retain(|source| source.source != crate::source_id::SCHEDULERS);
     snapshot.sources.push(SourceOutcome {
         source: crate::coverage::SourceId::parse(crate::source_id::SCHEDULERS).expect("a valid source identifier"),

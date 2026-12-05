@@ -13,7 +13,7 @@ fn snapshot() -> Snapshot {
 }
 
 fn outcome(source: &str, state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: source.into(), state, reason: None }
+    SourceOutcome { source: culprit_model::SourceId::parse(source).unwrap(), state, reason: None }
 }
 
 fn native_read(source: &str, fact: crate::ObservationBody) -> CleanupSnapshot {
@@ -111,7 +111,7 @@ fn holder(snapshot: &Snapshot, id: &str) -> RetentionObservation {
 
 fn install_retention(snapshot: &mut Snapshot, holders: Vec<RetentionObservation>) {
     let source = holders[0].source.clone();
-    snapshot.pressure.get_or_insert_default().retention = Some(RetentionSnapshot {
+    snapshot.pressure.get_or_insert_default().native.retention = Some(RetentionSnapshot {
         sources: vec![RetentionSourceCoverage { source: source.clone(), state: SourceState::Collected }],
         coverage: RetentionCoverage {
             native_sources: vec![source.clone()],
@@ -135,7 +135,7 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
     let unrelated = outcome("unrelated-native-cpu", SourceState::Unavailable);
     let expected = cleanup::explain(
         CleanupEvidence {
-            retention: snapshot.pressure.as_ref().unwrap().retention.as_ref(),
+            retention: snapshot.pressure.as_ref().unwrap().native.retention.as_ref(),
             native: &crate::facts::mssql::cleanups(&snapshot).flat_map(|read| &read.observations).collect::<Vec<_>>(),
         },
         &snapshot.sources,
@@ -143,7 +143,7 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
     .unwrap();
     snapshot.sources.push(unrelated.clone());
     let raw: Vec<_> = crate::facts::mssql::cleanups(&snapshot).cloned().collect();
-    let retained = snapshot.pressure.as_ref().unwrap().retention.clone();
+    let retained = snapshot.pressure.as_ref().unwrap().native.retention.clone();
     let mysql_only = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
     assert_eq!(
         crate::ResolvedSnapshot::resolve(&snapshot, &mysql_only).err(),
@@ -160,7 +160,7 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
     assert_eq!(serde_json::to_value(explained).unwrap(), serde_json::to_value(expected).unwrap());
     assert!(!explained.sources.iter().any(|source| source.source == unrelated.source));
     assert_eq!(crate::facts::mssql::cleanups(&report.snapshot).cloned().collect::<Vec<_>>(), raw);
-    assert_eq!(report.snapshot.pressure.as_ref().unwrap().retention, retained);
+    assert_eq!(report.snapshot.pressure.as_ref().unwrap().native.retention, retained);
     assert_eq!(explained.entries.len(), 4);
     let data = explained.boundaries.iter().find(|boundary| boundary.horizon == CleanupHorizon::Data).unwrap();
     assert!(data.complete);
@@ -249,8 +249,8 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
     let mut snapshot = snapshot();
     let original = holder(&snapshot, "42");
     install_retention(&mut snapshot, vec![original.clone()]);
-    snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().coverage.native_sources.clear();
-    let raw = snapshot.pressure.as_ref().unwrap().retention.clone();
+    snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().coverage.native_sources.clear();
+    let raw = snapshot.pressure.as_ref().unwrap().native.retention.clone();
     let report = {
         let snapshot = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -263,7 +263,7 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
     assert_eq!(explained.entries[0].mechanisms, [CleanupMechanism::SessionHorizon]);
     assert!(explained.boundaries.iter().all(|boundary| !boundary.complete));
     assert!(explained.limitations.contains(&crate::t!("view.cleanup.invalid")));
-    assert_eq!(report.snapshot.pressure.as_ref().unwrap().retention, raw);
+    assert_eq!(report.snapshot.pressure.as_ref().unwrap().native.retention, raw);
 }
 
 #[test]
@@ -287,7 +287,7 @@ fn invalid_retention_rows_do_not_erase_other_positive_holders_or_independent_pvs
         install_retention(&mut snapshot, vec![good.clone(), bad]);
         crate::facts::mssql::set_cleanups(&mut snapshot, vec![persistent()]);
         snapshot.sources.push(outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Collected));
-        let original = snapshot.pressure.as_ref().unwrap().retention.clone();
+        let original = snapshot.pressure.as_ref().unwrap().native.retention.clone();
         let report = {
             let snapshot = snapshot;
             let roster =
@@ -302,9 +302,12 @@ fn invalid_retention_rows_do_not_erase_other_positive_holders_or_independent_pvs
             explained.entries.iter().any(|entry| entry.mechanisms.contains(&CleanupMechanism::PersistentVersionStore))
         );
         assert!(explained.boundaries.iter().all(|boundary| !boundary.complete));
-        assert_eq!(report.snapshot.pressure.as_ref().unwrap().retention, original);
+        assert_eq!(report.snapshot.pressure.as_ref().unwrap().native.retention, original);
         assert!(
-            explained.sources.iter().any(|source| source.source == good.source && source.state == SourceState::Partial)
+            explained
+                .sources
+                .iter()
+                .any(|source| *source.source == *good.source && source.state == SourceState::Partial)
         );
     }
 }
@@ -331,7 +334,7 @@ fn server_scoped_slot_or_walsender_context_can_name_another_database_without_bec
         assert!(
             explained.boundaries.iter().any(|boundary| boundary.horizon == CleanupHorizon::Data && boundary.complete)
         );
-        assert_eq!(report.snapshot.pressure.unwrap().retention.unwrap().holders, vec![global]);
+        assert_eq!(report.snapshot.pressure.unwrap().native.retention.unwrap().holders, vec![global]);
     }
 }
 
@@ -364,7 +367,7 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
     crate::facts::mssql::set_cleanups(
         &mut snapshot,
         vec![CleanupSnapshot {
-            source: source.source.clone(),
+            source: source.source.to_string(),
             observed_from: "2026-11-13T10:00:00Z".into(),
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: vec![],

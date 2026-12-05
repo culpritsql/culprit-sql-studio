@@ -2,7 +2,6 @@
 
 use std::sync::LazyLock;
 
-use crate::Workload;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::Requirement,
@@ -218,11 +217,11 @@ fn evidence(case: Case<'_>) -> Decision<Case<'_>> {
     decision
 }
 
-fn words(
+fn words<P, C, V, W, T>(
     case: &Case<'_>,
     server: &ServerInfo,
     profile: &Profile,
-    workload: Option<&Workload>,
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
     taken_at: &str,
     clock: kit::CounterClock,
 ) -> Words {
@@ -471,10 +470,10 @@ fn recent_rounds(since: Option<(&str, f64, f64)>) -> Option<(&str, f64, f64)> {
 }
 
 /// The finding about pg_stat_statements' evictions.
-fn statements_evicted_words(
+fn statements_evicted_words<P, C, V, W, T>(
     server: &ServerInfo,
     profile: &Profile,
-    workload: Option<&Workload>,
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
     taken_at: &str,
     evicted: &Evictions,
     since: Option<(&str, f64, f64)>,
@@ -663,7 +662,7 @@ pub struct PostgresConfigCase<'a, 's> {
     case: Case<'a>,
     clock: kit::CounterClock,
     profile: &'static Profile,
-    workload: Option<&'s Workload>,
+    workload: Option<&'s culprit_model::workload::Workload>,
 }
 
 pub struct PostgresConfigDiagnosis<'a>(kit::Bound<Vec<Case<'a>>>, kit::CounterClock);

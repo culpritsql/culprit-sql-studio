@@ -3,7 +3,8 @@ use crate::{Comparison, ComparisonReason, ConfiguredLogRateReport, telemetry::Co
 use culprit_model::{Result, locate_error, t};
 
 pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<ConfiguredLogRateReport>> {
-    let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.configured_log_rates.as_deref()) else {
+    let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.configured_log_rates.as_deref())
+    else {
         return Ok(None);
     };
     match read.context.target.snapshot_namespace_comparison(snapshot) {

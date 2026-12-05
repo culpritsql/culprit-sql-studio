@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::Plan;
-use crate::{QueryStat, SnapshotDraft as Snapshot, format, t};
+use crate::{QueryStat, SnapshotDraft as Snapshot};
 
 /// Estimated bytes per row a plan returns: SQL Server's AvgRowSize or PostgreSQL's width on the top operator.
 pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
@@ -171,9 +171,6 @@ mod telemetry_signals {
     }
 
     pub use culprit_model::resources::{FileIo, FileReference, FileScope, FileWriteOperation, merged_from};
-    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-    #[serde(rename_all = "kebab-case")]
-    #[ts(export)]
     pub use culprit_model::resources::{FileSize as PortableFileSize, FileSizeLimit as PortableFileSizeLimit};
 
     /// Stable within the source namespace only when workspace ingress bound the file label.
@@ -211,151 +208,7 @@ mod telemetry_signals {
         out
     }
 
-    #[derive(crate::EngineOwners)]
-    pub enum ReplicaRole {
-        /// A copy this server sends changes to (PostgreSQL pg_stat_replication, SQL Server availability replicas).
-        Replica,
-        /// This server is the copy; the lag is its own (PostgreSQL standby, MySQL/MariaDB replica).
-        ThisServer,
-        /// A replication slot that keeps WAL for a consumer (PostgreSQL).
-        Slot,
-    }
-
-    /// How a replica, this server or a slot stands, as its provider establishes it from the engine's own fields: what
-    /// replica-lag decides on, said from the catalog ([`Replica::state_words`]). `Reported` leaves the engine's own word in
-    /// [`Replica::state`].
-    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
-    #[serde(rename_all = "snake_case")]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub enum ReplicaCondition {
-        /// Running as the engine reports it: `state` holds its word (streaming, catchup, SYNCHRONIZED, a WAL receiver's
-        /// status).
-        #[default]
-        Reported,
-        /// Both MySQL replication threads run.
-        Replicating,
-        /// MySQL's I/O thread is off (`state` keeps the thread's own value: No, Connecting).
-        ReceivingStopped,
-        /// MySQL's SQL thread is off.
-        ApplyingStopped,
-        /// Replication stopped: both MySQL threads off with an error, a PostgreSQL WAL receiver that says it stopped, or
-        /// SQL Server's NOT SYNCHRONIZING. `state` keeps the engine's word when it has one.
-        Stopped,
-        /// Both MySQL threads report No without a recorded error. Intent and promotion history remain unknown.
-        ThreadsStopped,
-        /// A PostgreSQL standby meant to stream (primary_conninfo set) without a WAL receiver.
-        NotReceiving,
-        /// A PostgreSQL standby without a WAL receiver that restores WAL from an archive.
-        RestoringFromArchive,
-        /// A PostgreSQL standby neither streaming nor set up to (whether it would is unknown).
-        NotStreaming,
-        /// A replication slot with a consumer attached.
-        SlotActive,
-        /// A replication slot without a consumer.
-        SlotInactive,
-    }
-
-    impl ReplicaCondition {
-        /// Whether replication has stopped: a thread off, a receiver missing or stopped, the engine's own stop.
-        pub fn is_stopped(self) -> bool {
-            matches!(self, Self::ReceivingStopped | Self::ApplyingStopped | Self::Stopped | Self::NotReceiving)
-        }
-    }
-
-    /// How far a copy of the data is behind, as the engine reports it.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct Replica {
-        /// Replica, application or slot name (database text).
-        pub name: String,
-        pub role: ReplicaRole,
-        /// How it stands, as a fact: what replica-lag decides on, and what [`Replica::state_words`] says.
-        #[serde(default)]
-        pub condition: ReplicaCondition,
-        /// The engine's own word for what it's doing (streaming, catchup, SYNCHRONIZED, NOT SYNCHRONIZING, MySQL's I/O
-        /// thread state), shown as data; `None` where the condition says it all.
-        pub state: Option<String>,
-        /// Synchronous or asynchronous, when known.
-        pub sync: Option<String>,
-        /// Native replication timing beyond an explicitly applicable configured delay. A last-replayed-commit age
-        /// does not become replication latency merely because received WAL remains to be replayed.
-        pub lag_seconds: Option<f64>,
-        /// Bytes not yet applied (PostgreSQL replay lag, SQL Server redo queue) or kept for a slot.
-        pub lag_bytes: Option<f64>,
-        /// Bytes the primary hasn't sent yet (SQL Server log send queue).
-        pub unsent_bytes: Option<f64>,
-        /// The last replication error, as the engine reports it (database text).
-        pub error: Option<String>,
-        /// A delay it is configured to apply changes with, on purpose (MySQL SQL_Delay, PostgreSQL
-        /// recovery_min_apply_delay); already taken out of `lag_seconds`.
-        pub delay_seconds: Option<f64>,
-        /// A logical consumer (a subscription, a CDC tool such as Debezium or Fivetran) rather than a copy of the server.
-        pub logical: Option<bool>,
-        /// How long a replication slot has been without a consumer (PostgreSQL 17+ `inactive_since`).
-        pub inactive_seconds: Option<f64>,
-        /// Whether a slot's WAL is still kept for it: reserved, extended, unreserved (about to be given up) or lost
-        /// (PostgreSQL 13+).
-        pub wal_status: Option<String>,
-        /// WAL that can still be written before the slot is given up under max_slot_wal_keep_size; `None` when nothing
-        /// caps what slots keep (PostgreSQL 13+ `safe_wal_size`).
-        pub safe_wal_bytes: Option<f64>,
-        /// The database a logical walsender or slot decodes (PostgreSQL); `None` for a physical one, which carries every
-        /// database. Another database's consumer is that database's lag, though its slot keeps WAL for the whole server.
-        pub database: Option<String>,
-    }
-
-    impl Replica {
-        /// A replica, slot or this server by name, with nothing measured yet.
-        pub fn new(name: impl Into<String>, role: ReplicaRole) -> Replica {
-            Replica {
-                name: name.into(),
-                role,
-                condition: ReplicaCondition::Reported,
-                state: None,
-                sync: None,
-                lag_seconds: None,
-                lag_bytes: None,
-                unsent_bytes: None,
-                error: None,
-                delay_seconds: None,
-                logical: None,
-                inactive_seconds: None,
-                wal_status: None,
-                safe_wal_bytes: None,
-                database: None,
-            }
-        }
-
-        /// How it stands, in the reader's language: the condition said from the catalog, with the engine's own word where
-        /// it gives one ("not receiving", "receiving stopped (I/O thread: Connecting)", "streaming").
-        pub fn state_words(&self) -> Option<String> {
-            let own = || self.state.clone();
-            Some(match self.condition {
-                ReplicaCondition::Reported => return own(),
-                ReplicaCondition::Stopped => own().unwrap_or_else(|| t!("model.replica.state.stopped")),
-                ReplicaCondition::Replicating => t!("model.replica.state.replicating"),
-                ReplicaCondition::ReceivingStopped => match own() {
-                    Some(thread) => t!("model.replica.state.receiving_stopped", thread = thread),
-                    None => t!("model.replica.state.receiving_stopped_unknown"),
-                },
-                ReplicaCondition::ApplyingStopped => t!("model.replica.state.applying_stopped"),
-                ReplicaCondition::ThreadsStopped => t!("model.replica.state.stopped"),
-                ReplicaCondition::NotReceiving => t!("model.replica.state.not_receiving"),
-                ReplicaCondition::RestoringFromArchive => t!("model.replica.state.restoring_from_archive"),
-                ReplicaCondition::NotStreaming => t!("model.replica.state.not_streaming"),
-                ReplicaCondition::SlotActive => t!("model.replica.state.slot_active"),
-                ReplicaCondition::SlotInactive => t!("model.replica.state.slot_inactive"),
-            })
-        }
-
-        /// A logical consumer: a walsender or slot that decodes changes for a subscription or a CDC tool. Slots said so
-        /// in `sync` (their type) before `logical` existed.
-        pub fn is_logical(&self) -> bool {
-            self.logical.unwrap_or(self.role == ReplicaRole::Slot && self.sync.as_deref() == Some("logical"))
-        }
-    }
+    pub use culprit_model::resources::{Replica, ReplicaCondition, ReplicaRole};
 
     /// Lock and latch waits on one index since its metadata was last loaded (SQL Server sys.dm_db_index_operational_stats).
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
@@ -1083,17 +936,16 @@ mod telemetry_signals {
 
         #[test]
         fn merged_logs_keep_exact_governance_totals_and_withhold_independent_file_capacities() {
-            use crate::telemetry::{FileSize, FileSizeLimit};
             let mut first = file("log-a", FileKind::Log, 1000.0, 50_000.0);
             first.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
             first.queued_write_ms = Some(culprit_model::Counter::new(0));
-            first.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(8192) });
-            first.maximum_size = Some(FileSizeLimit::NoGrowth);
+            first.logical_size = Some(PortableFileSize::Bytes { bytes: culprit_model::Counter::new(8192).into() });
+            first.maximum_size = Some(PortableFileSizeLimit::NoGrowth);
             assert_eq!(merge_logs(&[first.clone()]), [first.clone()], "one file retains its own settings");
             let mut second = first.clone();
             second.name = "log-b".into();
             second.queued_read_ms = Some(culprit_model::Counter::new(2));
-            second.maximum_size = Some(FileSizeLimit::Unlimited);
+            second.maximum_size = Some(PortableFileSizeLimit::Unlimited);
             let merged = merge_logs(&[first.clone(), second.clone()]);
             assert_eq!(merged[0].queued_read_ms, Some(culprit_model::Counter::new(9007199254740995)));
             assert_eq!(merged[0].queued_write_ms, Some(culprit_model::Counter::new(0)));
@@ -1111,13 +963,12 @@ mod telemetry_signals {
 
         #[test]
         fn native_file_gauges_and_queued_stalls_do_not_change_source_identity() {
-            use crate::telemetry::{FileSize, FileSizeLimit};
             let file = file("native-data", FileKind::Data, 1000.0, 50_000.0);
             let mut changed = file.clone();
             changed.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
             changed.queued_write_ms = Some(culprit_model::Counter::new(0));
-            changed.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(0) });
-            changed.maximum_size = Some(FileSizeLimit::Unlimited);
+            changed.logical_size = Some(PortableFileSize::Bytes { bytes: culprit_model::Counter::new(0).into() });
+            changed.maximum_size = Some(PortableFileSizeLimit::Unlimited);
             assert_eq!(
                 file_reference_key(&changed.reference()).unwrap(),
                 file_reference_key(&file.reference()).unwrap()

@@ -75,9 +75,9 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
         }
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-        snapshot.pressure.get_or_insert_with(Default::default).wait_counters = Some(read);
+        snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(read);
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-        assert!(shared.pressure.as_ref().unwrap().wait_counters.is_none());
+        assert!(shared.pressure.as_ref().unwrap().native.wait_counters.is_none());
         let gap = shared.sources.iter().find(|source| source.source == crate::source_id::WAITS).unwrap();
         assert_eq!(gap.state, SourceState::Unavailable);
         assert_eq!(
@@ -129,11 +129,11 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
         state: SourceState::Collected,
         reason: None,
     });
-    snapshot.pressure.get_or_insert_with(Default::default).wait_counters = Some(read);
+    snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let read = shared.pressure.as_ref().unwrap().wait_counters.as_ref().unwrap();
+    let read = shared.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap();
     assert!(read.is_valid_for(crate::engine_ids::MSSQL));
-    assert!(shared.sources.iter().any(|source| source.source == read.sources[0].source));
+    assert!(shared.sources.iter().any(|source| *source.source == *read.sources[0].source));
     let encoded = serde_json::to_string(&shared).unwrap();
     assert!(!encoded.contains("private-host-canary"));
     assert!(!encoded.contains("private-incarnation-canary"));

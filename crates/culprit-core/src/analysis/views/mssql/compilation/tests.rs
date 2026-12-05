@@ -155,7 +155,7 @@ fn empty_unavailable_partial_and_unknown_sources_never_become_healthy_compilatio
     let row = observation("2");
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
         let source = SourceOutcome {
-            source: row.source.to_string(),
+            source: culprit_model::SourceId::parse(&row.source.to_string()).unwrap(),
             state,
             reason: Some(crate::LocalizedText::raw("qualification")),
         };
@@ -165,7 +165,11 @@ fn empty_unavailable_partial_and_unknown_sources_never_become_healthy_compilatio
         assert!(report.entries.is_empty());
         assert!(explain_native(&[&row], Some(&source)).is_err());
     }
-    let source = SourceOutcome { source: row.source.to_string(), state: SourceState::Partial, reason: None };
+    let source = SourceOutcome {
+        source: culprit_model::SourceId::parse(&row.source.to_string()).unwrap(),
+        state: SourceState::Partial,
+        reason: None,
+    };
     let partial = explain_native(&[&row], Some(&source)).unwrap();
     assert_eq!(partial.source_state, Some(SourceState::Partial));
     assert!(partial.limitations.contains(&t!("view.compilation.limit.source_partial")));

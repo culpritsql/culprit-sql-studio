@@ -492,11 +492,10 @@ pub fn pool_history() -> (CollectionDescription, TelemetryRecord) {
 }
 
 use async_trait::async_trait;
-use culprit_evidence::delivery::{object_store::transport::*, recovery::*};
+use culprit_evidence::delivery::recovery::*;
 use culprit_model::Result;
 use std::{
     collections::BTreeMap,
-    path::Path,
     pin::Pin,
     sync::{
         Mutex,

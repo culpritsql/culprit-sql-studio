@@ -10,9 +10,10 @@ use culprit_model::{CheckId, EngineRefusal, OwnerVisitor, Result, finding::Dashb
 use std::sync::LazyLock;
 
 const ID: &str = "clickhouse-health";
+static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[crate::engine_ids::CLICKHOUSE];
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("a valid check id"), Category::Maintenance);
-    declaration.applicability = Applicability::Engines(&[crate::engine_ids::CLICKHOUSE]);
+    declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ColumnarHealth);
     // Negative assessment still requires the upper observation-source coverage contract.
     declaration.requires = &[Requirement::Observed(|_| false)];

@@ -354,6 +354,15 @@ pub fn activity_sql(
     )
 }
 
+pub fn termination_permission(visibility: Visibility) -> String {
+    match visibility {
+        Visibility::OwnRole(id) => format!(
+            "NOT {ALL_STATS} AND EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND oid={id})"
+        ),
+        Visibility::AllStatistics => ALL_STATS.into(),
+    }
+}
+
 pub fn terminations_sql(
     population: Population<'_>,
     visibility: Visibility,
@@ -365,12 +374,7 @@ pub fn terminations_sql(
         (Population::Cluster, _) => ("pg_catalog.\"gv$yb_terminated_queries\"", "server_uuid::text".into()),
         (Population::Local(node), _) => ("pg_catalog.yb_terminated_queries", local_node(node)),
     };
-    let role = match visibility {
-        Visibility::OwnRole(id) => format!(
-            "NOT {ALL_STATS} AND EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND oid={id})"
-        ),
-        Visibility::AllStatistics => ALL_STATS.into(),
-    };
+    let role = termination_permission(visibility);
     let Window { start, end } = window;
     let limit = limit.clamp(1, MAX_HISTORY) + 1;
     Ok(format!("SELECT query_id::text AS query,{node} AS node,{} AS started,{} AS ended,

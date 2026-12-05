@@ -12,10 +12,10 @@ pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: cra
     let unused = super::unused_index::unused_indexes_in(snapshot, engine);
     let covered = redundant_indexes_in(snapshot, engine);
     let since = crate::analysis::support::since_phrase_in(snapshot, engine);
-    let finding_id = |id: String| findings.iter().any(|f| f.id == id).then_some(id);
+    let finding_id = |id: String| findings.iter().find(|f| f.id == id.as_str()).map(|f| f.id.clone());
     let mut out = Vec::new();
     for i in &snapshot.indexes {
-        let mut note = |tone: Severity, text: String, finding: Option<String>| {
+        let mut note = |tone: Severity, text: String, finding: Option<culprit_model::FindingId>| {
             out.push(IndexNote {
                 schema: i.schema.clone(),
                 table: i.table.clone(),
@@ -211,7 +211,7 @@ mod tests {
         .summary
         .index_notes
         .into_iter()
-        .map(|n| (n.tone, n.text, n.finding))
+        .map(|n| (n.tone, n.text, n.finding.map(culprit_model::FindingId::into_string)))
         .collect()
     }
 

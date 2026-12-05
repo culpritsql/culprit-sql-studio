@@ -110,7 +110,7 @@ fn unknown_or_short_native_period_does_not_turn_a_large_network_total_into_a_hig
         let workload = snapshot.workload.as_mut().unwrap();
         workload.window_start = None;
         workload.window_end = None;
-        workload.window_hours = Some(hours);
+        workload.window_hours = hours;
         assert_eq!(
             network_waits_in(&snapshot, crate::analysis::test_engine_access(&snapshot))[0].severity,
             Severity::Low

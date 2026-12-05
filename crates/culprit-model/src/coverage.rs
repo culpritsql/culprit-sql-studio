@@ -450,6 +450,10 @@ pub struct StateSourceCoverage {
     pub stopped: Option<CollectionStop>,
 }
 impl StateSourceCoverage {
+    pub fn source_id(&self) -> crate::Result<SourceId> {
+        SourceId::parse(&self.source)
+    }
+
     pub fn collected(source: String, records: u32) -> Self {
         Self::observed(source, records, true)
     }

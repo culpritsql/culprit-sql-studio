@@ -51,8 +51,11 @@ pub(crate) fn explain_snapshot_for(
     engine: crate::ResolvedEngine,
 ) -> Result<Option<PerformanceCounterReport>> {
     let profile = crate::native_spec(engine).performance_counters();
-    let samples =
-        snapshot.pressure.as_ref().and_then(|pressure| pressure.resource_counters.as_deref()).unwrap_or_default();
+    let samples = snapshot
+        .pressure
+        .as_ref()
+        .and_then(|pressure| pressure.native.resource_counters.as_deref())
+        .unwrap_or_default();
     let samples =
         samples.iter().filter(|sample| profile.is_some_and(|profile| profile.candidate(sample))).collect::<Vec<_>>();
     let source = snapshot.sources.iter().find(|source| source.source == crate::source_id::PERFORMANCE_COUNTERS);
@@ -234,7 +237,7 @@ fn captured(
     let missing =
         !read_complete && matches!(coverage.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
     let source = SourceOutcome {
-        source: coverage.source.clone(),
+        source: coverage.source_id()?,
         state: if missing { SourceState::Partial } else { coverage.state },
         reason: (if missing {
             Some(t!("view.performance_counters.limit.read"))

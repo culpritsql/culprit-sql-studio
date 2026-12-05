@@ -45,7 +45,7 @@ pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {
 /// What the unindexed-fk check concludes about one subject.
 pub enum UnindexedFk<'s> {
     /// A foreign key on a table large enough for a finding of its own, that no index serves.
-    Key(UnindexedKey<'s>),
+    Key(Box<UnindexedKey<'s>>),
     /// Many foreign keys without an index, mostly on small tables: the habit, not the table.
     Pattern(UnindexedPattern<'s>),
     /// A foreign key whose column's type differs from its parent's.
@@ -64,7 +64,7 @@ fn unindexed_fk_cases<'s>(
         .iter()
         .filter_map(|(fk, rows)| {
             rows.filter(|r| *r >= FK_OWN_FINDING_ROWS)
-                .map(|r| UnindexedFk::Key(unindexed_key(snapshot, fk, r, engine, plans)))
+                .map(|r| UnindexedFk::Key(Box::new(unindexed_key(snapshot, fk, r, engine, plans))))
         })
         .collect();
     out.extend(unindexed_fk_pattern(snapshot, &unindexed, engine).map(UnindexedFk::Pattern));
@@ -489,7 +489,6 @@ fn fk_type_mismatches(snapshot: &Snapshot, engine: crate::EngineAccess) -> Vec<T
 fn type_mismatch_finding_decision(m: &TypeMismatch<'_>) -> IndexDecision {
     let (fk, c_col, p_col) = (m.fk, m.child, m.parent);
     let child = format!("{}.{}", fk.schema, fk.table);
-    let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
     let id_key = format!("type-mismatch:{child}({})", c_col.name);
     let mut decision = IndexDecision::new(&id_key, subject(SubjectKind::Table, &child));
     decision.facts.catalog_refs = vec![
@@ -530,17 +529,19 @@ fn word_type_mismatch(m: &TypeMismatch<'_>) -> Words {
     let (fk, c_col, p_col) = (m.fk, m.child, m.parent);
     let child = format!("{}.{}", fk.schema, fk.table);
     let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
-    let mut words = Words::default();
-    words.title = t!(
-        "check.unindexed_fk.title.type_mismatch",
-        table = &fk.table,
-        column = &c_col.name,
-        column_type = &c_col.data_type,
-        parent_table = &fk.ref_table,
-        parent_column = &p_col.name,
-        parent_type = &p_col.data_type,
-        foreign_key = &fk.name
-    );
+    let mut words = Words {
+        title: t!(
+            "check.unindexed_fk.title.type_mismatch",
+            table = &fk.table,
+            column = &c_col.name,
+            column_type = &c_col.data_type,
+            parent_table = &fk.ref_table,
+            parent_column = &p_col.name,
+            parent_type = &p_col.data_type,
+            foreign_key = &fk.name
+        ),
+        ..Words::default()
+    };
     words.summary = [
         t!(
             "check.unindexed_fk.summary.type_mismatch",
@@ -834,7 +835,7 @@ fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
     let fk = k.fk;
     let child = format!("{}.{}", fk.schema, fk.table);
     let mut decision =
-        IndexDecision::new(&format!("{child}({})", fk.columns.join(",")), subject(SubjectKind::Table, &child));
+        IndexDecision::new(format!("{child}({})", fk.columns.join(",")), subject(SubjectKind::Table, &child));
     decision.facts.index_keys = fk.columns.clone();
     decision.facts.catalog_refs = vec![
         crate::CatalogObjectRef::Table { schema: fk.schema.clone(), table: fk.table.clone() },
@@ -893,8 +894,10 @@ fn word_key(k: &UnindexedKey<'_>, wording: Option<&Wording<'_>>) -> Words {
     let child = format!("{}.{}", fk.schema, fk.table);
     let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
     let cols = format::list(&fk.columns);
-    let mut words = Words::default();
-    words.title = t!("check.unindexed_fk.title", table = &fk.table, columns = &cols, parent_table = &fk.ref_table);
+    let mut words = Words {
+        title: t!("check.unindexed_fk.title", table = &fk.table, columns = &cols, parent_table = &fk.ref_table),
+        ..Words::default()
+    };
     let mut summary = vec![
         t!("check.unindexed_fk.summary.check", parent = &parent, child = &child, rows = format::count(k.rows)),
         t!("check.unindexed_fk.summary.joins", table = &fk.table, parent_table = &fk.ref_table),
@@ -1174,11 +1177,13 @@ fn pattern_decision(p: &UnindexedPattern<'_>) -> IndexDecision {
 fn word_pattern(p: &UnindexedPattern<'_>, wording: Option<&Wording<'_>>) -> Words {
     let under = format::count(FK_OWN_FINDING_ROWS);
     let (total, unindexed) = (p.total.to_string(), p.unindexed.to_string());
-    let mut words = Words::default();
-    words.title = if p.unindexed == p.total {
-        t!("check.unindexed_fk.title.pattern_all", total = &total)
-    } else {
-        t!("check.unindexed_fk.title.pattern", unindexed = &unindexed, total = &total)
+    let mut words = Words {
+        title: if p.unindexed == p.total {
+            t!("check.unindexed_fk.title.pattern_all", total = &total)
+        } else {
+            t!("check.unindexed_fk.title.pattern", unindexed = &unindexed, total = &total)
+        },
+        ..Words::default()
     };
     let names = p
         .small
@@ -1300,8 +1305,18 @@ mod admitted_policy_tests {
         let slowed = [&snapshot.queries()[0]];
         let (mssql, sqlite) = crate::i18n::scope("en", || {
             (
-                fk_verify(&snapshot, &fk, &slowed, access(crate::engine_ids::MSSQL).profile()),
-                fk_verify(&snapshot, &fk, &slowed, access(crate::engine_ids::SQLITE).profile()),
+                fk_verify(
+                    &super::wording::BetweenScans::for_snapshot(&snapshot),
+                    &fk,
+                    &slowed,
+                    access(crate::engine_ids::MSSQL).profile(),
+                ),
+                fk_verify(
+                    &super::wording::BetweenScans::for_snapshot(&snapshot),
+                    &fk,
+                    &slowed,
+                    access(crate::engine_ids::SQLITE).profile(),
+                ),
             )
         });
         assert!(mssql[0].contains("IX_Orders_CustomerId"), "{}", mssql[0]);
@@ -1326,7 +1341,7 @@ mod admitted_policy_tests {
         assert!(!postgres.caveats.contains(&caveat));
         assert!(sqlite.caveats.contains(&caveat));
         let online = t!("check.unindexed_fk.fix.pattern_postgres");
-        assert!(postgres.fix.unwrap().summary.contains(&online));
-        assert!(!sqlite.fix.unwrap().summary.contains(&online));
+        assert!(postgres.fix.as_ref().unwrap().summary.contains(&online));
+        assert!(!sqlite.fix.as_ref().unwrap().summary.contains(&online));
     }
 }

@@ -116,12 +116,6 @@ pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
     EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap())
 }
 
-/// "in the last 7 days" for windowed sources, "since its statistics began 1277 days ago" otherwise: spans in the words
-/// every window is said in ([`culprit_core::last_span`]), never "1277.0 days".
-pub(crate) fn window_phrase(snapshot: &Snapshot) -> String {
-    workload_window_phrase(snapshot.workload.as_ref())
-}
-
 fn workload_window_phrase<P, C, V, W, T>(
     workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
 ) -> String {
@@ -225,12 +219,7 @@ pub(crate) fn returns_rows(q: &QueryStat) -> bool {
     true
 }
 
-/// A read that copies a whole table out: mysqldump's `SELECT SQL_NO_CACHE * FROM t`, or an export or ETL job reading
-/// without a filter a few times a day. Its rows are the point; paging them only spreads the same rows over more runs.
-pub(crate) fn looks_like_export(snapshot: &Snapshot, q: &QueryStat) -> bool {
-    workload_export(snapshot.workload.as_ref(), q)
-}
-
+/// Identify reads that copy out a whole table, including infrequent unfiltered exports.
 fn workload_export<P, C, V, W, T>(
     workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
     q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
@@ -359,21 +348,6 @@ pub(crate) fn runs_at_least(
     let rate: Option<f64> = queries.iter().map(|q| w.rate_per_day_of(q, q.executions)).sum();
     rate.is_some_and(|r| r >= per_day)
         || (w.measurement_hours().is_some_and(|hours| hours > 0.0 && hours <= 24.0) && runs >= per_day)
-}
-
-/// [`rate_per_day_of`] statement `q`'s `value` for a threshold (a burst's own total, never extrapolated to a day),
-/// `None` where the window's start is unknown (see [`window_start_unknown`]): a window that may be days too short
-/// would make the rate days too high.
-pub(crate) fn window_rate_per_day(
-    snapshot: &Snapshot,
-    profile: &crate::Profile,
-    q: &QueryStat,
-    value: f64,
-) -> Option<f64> {
-    if window_start_unknown(snapshot, profile) {
-        return None;
-    }
-    rate_per_day_of(snapshot, &[q], value)
 }
 
 /// The grade of a count kept since the server started (or its statistics were reset), the one way every check here

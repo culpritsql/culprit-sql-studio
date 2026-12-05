@@ -162,7 +162,7 @@ fn sequence_capacity_finding(s: &Snapshot, case: NearLimit<'_>) -> Finding {
         NearLimit::Partition(partition) => {
             use crate::analysis::checks::postgres::table_bloat::ExpiringPartitionFinding;
             let mut f = partition.into_finding();
-            f.check = "sequence-capacity".into();
+            f.check = culprit_model::CheckId::parse("sequence-capacity").expect("valid fixture identifier");
             f
         }
         NearLimit::Int32Key { table: t, column: col, rows, severity } => {

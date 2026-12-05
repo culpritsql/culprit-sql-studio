@@ -66,7 +66,7 @@ fn snapshot(points: Vec<NativeCounterSet>) -> Snapshot {
         state: SourceState::Collected,
         reason: None,
     }];
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(points);
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(points);
     snapshot
 }
 
@@ -75,10 +75,19 @@ fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap(
     let roster = culprit_portable_roster::builtin_roster();
     let original = snapshot(vec![clerk(), other()]);
     assert!(
-        original.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap().iter().all(NativeCounterSet::is_valid)
+        original
+            .pressure
+            .as_ref()
+            .unwrap()
+            .native
+            .resource_counters
+            .as_ref()
+            .unwrap()
+            .iter()
+            .all(NativeCounterSet::is_valid)
     );
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let rows = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
+    let rows = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].is_valid());
     assert_eq!(rows[0].counters[0].value.integer(), Some(9_007_199_254_740_993));
@@ -99,8 +108,8 @@ fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap(
     );
     assert_eq!(source_again.state, SourceState::Unavailable);
     assert_eq!(
-        serde_json::to_value(&again.pressure.as_ref().unwrap().resource_counters).unwrap(),
-        serde_json::to_value(&shared.pressure.as_ref().unwrap().resource_counters).unwrap()
+        serde_json::to_value(&again.pressure.as_ref().unwrap().native.resource_counters).unwrap(),
+        serde_json::to_value(&shared.pressure.as_ref().unwrap().native.resource_counters).unwrap()
     );
     assert!(serde_json::to_string(&original).unwrap().contains("clerk_private_name_canary"));
 }
@@ -116,7 +125,7 @@ fn malformed_clerk_keys_are_withheld_before_masking_without_poisoning_unrelated_
         crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot(vec![malformed, other()])))
             .unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("_canary"));
-    let rows = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
+    let rows = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].is_valid());
     assert!(

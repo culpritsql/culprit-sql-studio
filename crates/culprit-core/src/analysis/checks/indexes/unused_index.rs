@@ -41,7 +41,7 @@ pub(crate) fn unused_index(snapshot: &Snapshot) -> Vec<Finding> {
 /// What the unused-index check concludes about one subject.
 pub enum UnusedIndex<'s> {
     /// A table's indexes that no query read.
-    Unread(UnreadIndexes<'s>),
+    Unread(Box<UnreadIndexes<'s>>),
     /// A PostgreSQL index an unfinished build left invalid.
     Invalid(InvalidIndex<'s>),
 }
@@ -131,7 +131,7 @@ fn unused_index_cases<'s>(
                 .iter()
                 .map(|index| crate::analysis::index_health::cleanup_sql(snapshot, index, access))
                 .collect();
-            UnusedIndex::Unread(UnreadIndexes {
+            UnusedIndex::Unread(Box::new(UnreadIndexes {
                 period: CounterPeriod::from_snapshot(snapshot, access),
                 taken_at: snapshot.taken_at.as_str(),
                 cleanup,
@@ -154,7 +154,7 @@ fn unused_index_cases<'s>(
                     _ => Confidence::Low,
                 },
                 indexes,
-            })
+            }))
         })
         .chain(
             invalid_postgres_indexes(snapshot, &covered(snapshot, access), access, plans)
@@ -402,7 +402,7 @@ fn invalid_decision(v: &InvalidIndex<'_>) -> IndexDecision {
     let i = v.index;
     let table_name = format!("{}.{}", i.schema, i.table);
     let index_name = format!("{table_name}.{}", i.name);
-    let mut decision = IndexDecision::new(&format!("invalid:{index_name}"), subject(SubjectKind::Index, &index_name));
+    let mut decision = IndexDecision::new(format!("invalid:{index_name}"), subject(SubjectKind::Index, &index_name));
     decision.facts.table = Some(table_name.clone());
     decision.facts.catalog_refs = vec![
         crate::CatalogObjectRef::Index { schema: i.schema.clone(), table: i.table.clone(), index: i.name.clone() },
@@ -425,8 +425,8 @@ fn word_invalid(v: &InvalidIndex<'_>) -> Words {
     let i = v.index;
     let table_name = format!("{}.{}", i.schema, i.table);
     let size = format::bytes(v.size);
-    let mut words = Words::default();
-    words.title = t!("check.unused_index.title.invalid", index = &i.name, table = &i.table);
+    let mut words =
+        Words { title: t!("check.unused_index.title.invalid", index = &i.name, table = &i.table), ..Words::default() };
     words.summary = [
         t!("check.unused_index.summary.invalid", index = &i.name),
         t!(

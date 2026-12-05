@@ -67,7 +67,7 @@ fn original_shared_capture_reanalysis_preserves_scope_clocks_and_unrelated_rows(
     let raw = captured();
     let original_bytes = serde_json::to_vec(&raw).unwrap();
     let mut snapshot = snapshot();
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = None;
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = None;
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(raw.clone())));
     let decoded: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let report = explain_snapshot(&decoded).unwrap().unwrap();
@@ -86,7 +86,7 @@ fn original_shared_capture_reanalysis_preserves_scope_clocks_and_unrelated_rows(
     assert_eq!(retained.observations.len(), 3);
     assert_eq!(retained.origin.positions[2].row_ordinal, 2);
     assert_eq!(serde_json::to_vec(retained).unwrap(), original_bytes);
-    assert!(decoded.pressure.as_ref().unwrap().resource_counters.is_none());
+    assert!(decoded.pressure.as_ref().unwrap().native.resource_counters.is_none());
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn missing_original_clerk_bodies_retain_native_counts_and_other_source_positions
 fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overwritten() {
     let mut snapshot = snapshot();
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured())));
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample(8)]);
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(8)]);
     assert!(explain_snapshot(&snapshot).is_err());
     let report = {
         let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
@@ -125,7 +125,7 @@ fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overw
             .any(|source| source.source == crate::source_id::MEMORY_CLERKS && source.state == SourceState::Unavailable)
     );
     assert_eq!(crate::facts::mssql::memory_clerks(&report.snapshot).unwrap().observations.len(), 3);
-    assert_eq!(report.snapshot.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap().len(), 1);
+    assert_eq!(report.snapshot.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap().len(), 1);
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
 #[test]
 fn sharing_original_capture_keeps_a_repeatable_unavailable_view_without_proof_inputs() {
     let mut snapshot = snapshot();
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = None;
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = None;
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured())));
     let before = serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap();
     let shared = {

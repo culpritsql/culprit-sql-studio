@@ -63,7 +63,7 @@ pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
         None
     };
     let source = SourceOutcome {
-        source: coverage.source.clone(),
+        source: coverage.source_id()?,
         state: if !evidence.read_complete && matches!(coverage.state, SourceState::Collected | SourceState::Empty) {
             SourceState::Partial
         } else {

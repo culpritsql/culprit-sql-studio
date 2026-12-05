@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::ConnectionOutcomeReport>> {
-    snapshot.pressure.as_ref()?.connection_outcomes.as_ref()?;
+    snapshot.pressure.as_ref()?.native.connection_outcomes.as_ref()?;
     let result = crate::analysis::connection_outcomes::explain_snapshot(snapshot).and_then(|report| {
         report.map(Box::new).ok_or_else(|| crate::Error::invalid(t!("view.connection_outcomes.invalid")))
     });

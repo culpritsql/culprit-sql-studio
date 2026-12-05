@@ -305,7 +305,8 @@ pub(crate) fn write_cost_in(
     IndexWriteCost::from_snapshot(snapshot, access, schema, table).as_ref().map(IndexWriteCost::for_new_index)
 }
 
-pub(crate) fn write_cost_of_in(
+#[cfg(test)]
+fn write_cost_of_in(
     snapshot: &Snapshot,
     access: crate::EngineAccess,
     schema: &str,

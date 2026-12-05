@@ -78,6 +78,22 @@ pub enum OutboxProblem {
     Storage,
     InvalidLimits,
 }
+impl OutboxProblem {
+    pub fn error(self) -> Error {
+        let message = match self {
+            Self::Locked => t!("outbox.locked"),
+            Self::Capacity => t!("outbox.capacity"),
+            Self::RecoveryRequired => t!("outbox.recovery_required"),
+            Self::SourceUnconfirmed => t!("outbox.source_unconfirmed"),
+            Self::Integrity => t!("outbox.integrity"),
+            Self::UnsupportedFormat => t!("outbox.unsupported_format"),
+            Self::MissingCapture => t!("outbox.missing_capture"),
+            Self::Storage => t!("outbox.storage"),
+            Self::InvalidLimits => t!("outbox.invalid_limits"),
+        };
+        Error::new(ErrorCode::QueryFailed, message).with_detail(ErrorDetail::Outbox(self))
+    }
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

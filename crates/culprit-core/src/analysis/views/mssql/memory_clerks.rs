@@ -27,8 +27,11 @@ pub enum MemoryClerkEvidence<'a> {
 }
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<MemoryClerkReport>> {
-    let samples =
-        snapshot.pressure.as_ref().and_then(|pressure| pressure.resource_counters.as_deref()).unwrap_or_default();
+    let samples = snapshot
+        .pressure
+        .as_ref()
+        .and_then(|pressure| pressure.native.resource_counters.as_deref())
+        .unwrap_or_default();
     let samples = samples.iter().filter(|sample| memory_clerk_candidate(sample)).collect::<Vec<_>>();
     if let Some(captured) = crate::facts::mssql::memory_clerks(snapshot) {
         if !samples.is_empty() {
@@ -99,7 +102,7 @@ pub fn explain(evidence: MemoryClerkEvidence<'_>) -> Result<MemoryClerkReport> {
             let missing = !read_complete
                 && matches!(coverage.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
             let source = SourceOutcome {
-                source: coverage.source.clone(),
+                source: coverage.source_id()?,
                 state: if missing { SourceState::Partial } else { coverage.state },
                 reason: (if missing {
                     Some(t!("collected.memory_clerks.limit.read"))

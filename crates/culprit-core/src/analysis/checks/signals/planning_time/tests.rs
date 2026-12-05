@@ -97,7 +97,7 @@ fn only_an_observed_statement_recompile_directive_selects_the_conditional_hint_i
         let snapshot = measured(crate::engine_ids::MSSQL, Some(100.0), text);
         let case = planning_times(&snapshot).remove(0);
         assert!(matches!(case.investigation, PlanningInvestigation::CompilationCauseUnknown));
-        assert!(diagnose(&snapshot).fix.unwrap().sql.is_none());
+        assert!(diagnose(&snapshot).fix.as_ref().unwrap().sql.is_none());
     }
 }
 
@@ -110,7 +110,7 @@ fn missing_zero_or_invalid_event_counts_do_not_become_a_synthetic_one_compile_av
         let finding = diagnose(&snapshot);
         assert!(finding.metrics.iter().all(|metric| metric.unit != Unit::Ms));
         assert!(!finding.summary.contains("recorded compilations average"));
-        assert!(finding.fix.unwrap().sql.is_none());
+        assert!(finding.fix.as_ref().unwrap().sql.is_none());
     }
 }
 
@@ -130,7 +130,7 @@ fn a_native_variant_family_does_not_turn_compilation_work_into_a_fragmented_cach
     let case = planning_times(&snapshot).remove(0);
     assert!(matches!(case.investigation, PlanningInvestigation::CompilationCauseUnknown));
     let finding = diagnose(&snapshot);
-    assert!(finding.fix.unwrap().sql.is_none());
+    assert!(finding.fix.as_ref().unwrap().sql.is_none());
     assert!(!finding.summary.contains("fragment"));
 }
 

@@ -36,6 +36,7 @@ struct Prose<'a> {
 }
 impl<'a> From<&'a mut Finding> for Prose<'a> {
     fn from(f: &'a mut Finding) -> Self {
+        let f = &mut f.base;
         Self {
             title: &mut f.title,
             summary: &mut f.summary,
@@ -217,7 +218,7 @@ impl Rule {
             .iter()
             .map(|d| RefinementDecision {
                 rule: self.0.id().into(),
-                finding: Some(findings[d.at].id.clone()),
+                finding: Some(findings[d.at].id.to_string()),
                 outcome: RefinementOutcome::Presentation { aspect: d.change.aspect() },
                 queries: findings[d.at].queries.iter().map(|r| r.id.clone()).collect(),
                 tables: Vec::new(),

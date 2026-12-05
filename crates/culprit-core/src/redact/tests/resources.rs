@@ -1,4 +1,5 @@
 use super::*;
+use crate::SnapshotDraft;
 use crate::{MeasurementScope, ResourceSample, SourceState, source_id, telemetry::*};
 
 fn measurement() -> ResourceMeasurement {

@@ -79,7 +79,7 @@ impl CaptureExport for FixtureRow {
         record: Self,
         owner: Engine,
     ) -> Result<ExportedRecord<Self>> {
-        if owner.id() != &source.owner {
+        if owner.id() != source.owner {
             return Err(invalid());
         }
         Self::export(source, capture, record)

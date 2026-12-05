@@ -29,24 +29,15 @@ impl culprit_mssql::operational_sections::OperationalSections for ReportPreparat
     }
 
     fn page_waits(&mut self) {
-        self.project(
-            |reports| &mut reports.page_waits,
-            |snapshot, access| super::explained_page_waits(snapshot, access),
-        );
+        self.project(|reports| &mut reports.page_waits, super::explained_page_waits);
     }
 
     fn task_space(&mut self) {
-        self.project(
-            |reports| &mut reports.task_space,
-            |snapshot, access| super::explained_task_space(snapshot, access),
-        );
+        self.project(|reports| &mut reports.task_space, super::explained_task_space);
     }
 
     fn query_compilation(&mut self) {
-        self.project(
-            |reports| &mut reports.query_compilation,
-            |snapshot, access| super::compilation::explain(snapshot, access),
-        );
+        self.project(|reports| &mut reports.query_compilation, super::compilation::explain);
     }
 
     fn compiler_admission(&mut self) {
@@ -57,10 +48,7 @@ impl culprit_mssql::operational_sections::OperationalSections for ReportPreparat
     }
 
     fn performance_counters(&mut self) {
-        self.project(
-            |reports| &mut reports.performance_counters,
-            |snapshot, access| super::performance_counters::explain(snapshot, access),
-        );
+        self.project(|reports| &mut reports.performance_counters, super::performance_counters::explain);
     }
 
     fn hyperscale_log_components(&mut self) {
@@ -107,10 +95,7 @@ impl culprit_mssql::operational_sections::OperationalSections for ReportPreparat
     }
 
     fn database_properties(&mut self) {
-        self.project(
-            |reports| &mut reports.database_properties,
-            |snapshot, access| super::database_properties::explain(snapshot, access),
-        );
+        self.project(|reports| &mut reports.database_properties, super::database_properties::explain);
     }
 
     fn pool_settings(&mut self) {
@@ -194,8 +179,8 @@ fn explained_request_memory(
     snapshot: &mut super::Snapshot,
     access: crate::EngineAccess,
 ) -> Option<crate::MemoryParticipantsReport> {
-    let captured = snapshot.pressure.as_ref()?.request_memory.as_ref()?;
-    let source = snapshot.sources.iter().find(|source| source.source == captured.source);
+    let captured = snapshot.pressure.as_ref()?.native.request_memory.as_ref()?;
+    let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid()
         && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
     {

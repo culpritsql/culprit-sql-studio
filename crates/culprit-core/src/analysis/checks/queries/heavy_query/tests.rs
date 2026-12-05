@@ -171,7 +171,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     assert!(insight.fix.contains("permission checks") && insight.verify.contains("selectivity"));
     let f = render(&s, &q, &decide(&s, &q));
     assert_eq!(f.actionability, crate::Actionability::Information);
-    assert!(f.fix.unwrap().sql.is_none());
+    assert!(f.fix.as_ref().unwrap().sql.is_none());
     assert_eq!(f.queries[0].plan_node, insight.nodes.first().copied());
     for text in [format!("{APPS_QUERY} FOR UPDATE"), "UPDATE apps SET name = $1".into()] {
         let mut writes = q.clone();
@@ -413,7 +413,7 @@ fn a_whole_table_read_under_the_cost_bar_gets_the_scan_steps_advice() {
     q.plan = Some(plan);
     let id = q.id.clone();
     let f = heavy_query(&snapshot).into_iter().find(|f| f.queries[0].id == id).expect("the heavy query");
-    let fix = f.fix.expect("a fix");
+    let fix = f.fix.as_ref().expect("a fix");
     assert!(fix.summary.contains("UNION rewrite"), "{}", fix.summary);
     assert!(!fix.summary.contains("kept up to date"), "{}", fix.summary);
     assert!(!f.summary.contains("of its estimated cost"), "no share under the bar: {}", f.summary);

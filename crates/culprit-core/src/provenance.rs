@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{ChangeEvent, SnapshotDraft as Snapshot};
-use crate::{DatabaseIdentity, MeasurementContext};
 
 pub use culprit_model::ComponentVersion;
 

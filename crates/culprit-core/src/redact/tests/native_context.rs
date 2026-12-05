@@ -1,4 +1,5 @@
 use super::*;
+use crate::SnapshotDraft;
 use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, PlanVariant, ResetMarker, source_id, telemetry::*};
 
@@ -191,8 +192,8 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         captured_plan: Some(plan.clone()),
     });
     let pressure = snapshot.pressure.get_or_insert_default();
-    pressure.grants = vec![read.clone()];
-    pressure.request_memory = Some(requests.clone());
+    pressure.native.grants = vec![read.clone()];
+    pressure.native.request_memory = Some(requests.clone());
     assert!(
         serde_json::to_string(&snapshot).unwrap().contains("NEW-PRIVATE"),
         "the fixture must exercise the new leak surfaces"
@@ -211,7 +212,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         assert_eq!(plan.facts.memory_max_used_kb, Some(1024.0));
     }
     let pressure = shared.pressure.as_ref().unwrap();
-    let shared_read = &pressure.grants[0];
+    let shared_read = &pressure.native.grants[0];
     assert!(shared_read.is_valid());
     assert!(shared_read.capture.revision.is_none());
     assert!(shared_read.capture.observation_id.starts_with("redacted-"));
@@ -219,7 +220,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     assert_eq!(shared_read.observations[0].total_grant_kibibytes.as_deref(), Some("9007199254740993"));
     assert_eq!(shared_read.observations[1].statement, read.observations[1].statement);
     assert!(shared_read.observations[0].statement.is_valid());
-    let shared_requests = pressure.request_memory.as_ref().unwrap();
+    let shared_requests = pressure.native.request_memory.as_ref().unwrap();
     assert!(shared_requests.is_valid());
     assert_eq!(shared_requests.observations, requests.observations);
     assert_eq!(shared_requests.context.target, shared_read.description.target);
@@ -244,20 +245,23 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
     let requests = current_grant(&context);
     assert!(read.is_valid() && requests.is_valid());
     let pressure = snapshot.pressure.get_or_insert_default();
-    pressure.grants = vec![read.clone()];
-    pressure.request_memory = Some(requests);
+    pressure.native.grants = vec![read.clone()];
+    pressure.native.request_memory = Some(requests);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let pressure = shared.pressure.as_ref().unwrap();
     assert!(matches!(
-        pressure.grants[0].description.partition,
+        pressure.native.grants[0].description.partition,
         SourcePartition::InstanceLocal { member: None, epoch: None }
     ));
-    assert_eq!(pressure.grants[0].observations[0].total_used_kibibytes, read.observations[0].total_used_kibibytes);
-    let current = pressure.request_memory.as_ref().unwrap();
+    assert_eq!(
+        pressure.native.grants[0].observations[0].total_used_kibibytes,
+        read.observations[0].total_used_kibibytes
+    );
+    let current = pressure.native.request_memory.as_ref().unwrap();
     assert!(!current.context.has_qualified_local_owner());
     assert_eq!(current.observations[0].granted_kibibytes.as_deref(), Some("4096"));
     assert_eq!(current.observations[0].scope, None);
-    assert!(pressure.grants[0].is_valid() && current.is_valid());
+    assert!(pressure.native.grants[0].is_valid() && current.is_valid());
 }
 
 #[test]

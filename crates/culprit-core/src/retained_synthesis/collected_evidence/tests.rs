@@ -35,7 +35,7 @@ async fn the_cache_archive_reports_the_recorded_child_source() {
     let replay = crate::retained_synthesis::collected_resources::completed_spills(&archive, None).unwrap();
     let [original] = native_sources.as_slice() else { panic!("expected one native read") };
     let [outcome] = replay.report.sources.as_slice() else { panic!("expected the native read's coverage") };
-    assert_eq!(outcome.source, original.source);
+    assert_eq!(outcome.source, original.source.as_str());
     assert_eq!(outcome.state, SourceState::Collected);
     assert_eq!(replay.report.observed_rows, 1);
 }

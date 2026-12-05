@@ -15,16 +15,12 @@ fn observed(snapshot: &mut Snapshot) {
     workload.population_catalog = Some(RuntimePopulationCatalog {
         source: workload.evidence_source().into(),
         membership: RuntimePopulationMembership::ObservedWindow {
-            from: workload.window_start.clone().unwrap(),
-            until: workload.window_end.clone().unwrap(),
+            from: culprit_model::UtcInstant::parse(workload.window_start.as_deref().unwrap()).unwrap(),
+            until: culprit_model::UtcInstant::parse(workload.window_end.as_deref().unwrap()).unwrap(),
         },
         partitioned: true,
         requires_selection: false,
-        populations: vec![RuntimePopulation {
-            identity,
-            label: Message::from("7"),
-            native_properties: Default::default(),
-        }],
+        populations: vec![RuntimePopulation { identity, label: Message::from("7") }],
     });
 }
 

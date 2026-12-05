@@ -115,6 +115,8 @@ fn posture_input_from_one_acquisition_cannot_answer_another() {
     let another = original.clone();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&original.server.engine)).unwrap();
     let owner = roster.require(&original.server.engine).unwrap();
+    let original = original.checked_pair().unwrap();
+    let another = another.checked_pair().unwrap();
     let slots = Contributions::default();
     let same = Scan::open(original.base(), owner, &slots).unwrap();
     let different = Scan::open(another.base(), owner, &slots).unwrap();

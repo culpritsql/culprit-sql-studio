@@ -103,11 +103,7 @@ pub fn explain(evidence: TableMemoryEvidence<'_>) -> Result<TableMemoryReport> {
             target: target.as_ref().clone(),
             metadata: metadata.as_ref().clone(),
         }),
-        source: SourceOutcome {
-            source: coverage.source.clone(),
-            state,
-            reason: (reason).map(crate::LocalizedText::raw),
-        },
+        source: SourceOutcome { source: coverage.source_id()?, state, reason: (reason).map(crate::LocalizedText::raw) },
         read_complete: evidence.read_complete,
         native_rows: Some(coverage.records),
         observed_rows: observed,

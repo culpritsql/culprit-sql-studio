@@ -97,7 +97,7 @@ pub(crate) fn kit_check<'s>(
     } else if owner == engine_ids::MYSQL {
         Box::new(mysql::MysqlConfigDiagnosis::from_snapshot(snapshot, access)?)
     } else if owner == engine_ids::SQLITE {
-        Box::new(sqlite::SqliteConfigDiagnosis)
+        Box::new(sqlite::SqliteConfigDiagnosis::from_snapshot(snapshot)?)
     } else {
         return Ok(None);
     };

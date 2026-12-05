@@ -40,7 +40,7 @@ fn index_keys_are_not_parsed_from_ids_or_display_labels() {
     let mut findings = vec![scan, request];
     let trace = indexes::Rule(indexes::Policy::MissingScan).refine_fixture_traced(&s, &mut findings);
     assert_eq!(findings.len(), 1);
-    assert!(matches!(&trace[0].outcome,RefinementOutcome::Absorbed {into} if into==&findings[0].id));
+    assert!(matches!(&trace[0].outcome,RefinementOutcome::Absorbed {into} if **into==*findings[0].id));
 }
 
 #[test]
@@ -339,7 +339,10 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
             .iter_mut()
             .enumerate()
             .map(|(at, f)| {
-                let old = std::mem::replace(&mut f.id, format!("opaque:spill:force:{at}"));
+                let old = std::mem::replace(
+                    &mut f.id,
+                    culprit_model::FindingId::try_from(format!("opaque:spill:force:{at}")).unwrap(),
+                );
                 (f.id.clone(), old)
             })
             .collect();

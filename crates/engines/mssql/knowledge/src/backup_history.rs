@@ -342,7 +342,6 @@ pub struct MssqlMsdbBackup {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
 #[engine_owners(api = culprit_model, fixed = ID)]
 pub enum MssqlBackupRecord {
     AzureSqlDatabase(Box<MssqlAzureSqlBackup>),

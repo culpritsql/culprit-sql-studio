@@ -22,7 +22,7 @@ enum Shortfall {
     FullBackup(f64),
 }
 
-struct Case {
+pub struct Case {
     production: bool,
     shortfall: Shortfall,
     stale_full: Option<f64>,

@@ -224,8 +224,8 @@ fn required_bindings_round_trip_and_are_not_invented_for_older_metadata() {
 fn observed_native_population_membership_cannot_be_transferred_to_another_history_interval() {
     let mut history = history();
     history.population_catalog.as_mut().unwrap().membership = crate::RuntimePopulationMembership::ObservedWindow {
-        from: history.interval.from.clone(),
-        until: history.interval.until.clone(),
+        from: culprit_model::UtcInstant::parse(&history.interval.from.clone()).unwrap(),
+        until: culprit_model::UtcInstant::parse(&history.interval.until.clone()).unwrap(),
     };
     assert!(history.is_valid());
     history.interval.until = "2026-11-01T02:00:00Z".into();

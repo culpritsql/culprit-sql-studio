@@ -395,12 +395,12 @@ mod tests {
                 stale_products(&[("is_auto_update_stats_on", "1"), ("is_auto_update_stats_async_on", asynchronous)]);
             assert_eq!(f.actionability, crate::Actionability::Information);
             assert!(f.summary.contains("captured compilation"));
-            assert!(f.fix.unwrap().sql.is_none());
+            assert!(f.fix.as_ref().unwrap().sql.is_none());
             assert!(f.verify[0].contains("newly compiled plan"));
         }
         let f = stale_products(&[("is_auto_update_stats_on", "0")]);
         assert!(f.is_actionable());
-        assert!(f.fix.unwrap().sql.is_some());
+        assert!(f.fix.as_ref().unwrap().sql.is_some());
         assert!(f.summary.contains("Check current estimates against actual rows"));
     }
 
@@ -434,7 +434,7 @@ mod tests {
         assert!(f.summary.contains("captured compilation"), "{}", f.summary);
         assert!(f.queries.iter().any(|r| r.id == "6"));
         assert_eq!(f.actionability, crate::Actionability::Information);
-        assert!(f.fix.unwrap().sql.is_none());
+        assert!(f.fix.as_ref().unwrap().sql.is_none());
         // A unique equality lookup's cardinality doesn't depend on the statistic named in its stored XML.
         let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").unwrap();
         let plan = q.plan.as_mut().unwrap();
@@ -451,7 +451,7 @@ mod tests {
         index.is_unique = true;
         let f = stale_stats(&s).into_iter().find(|f| f.id == "stale-stats:shop.products").unwrap();
         assert!(f.queries.is_empty());
-        assert!(f.fix.unwrap().sql.is_none());
+        assert!(f.fix.as_ref().unwrap().sql.is_none());
     }
 
     // A staging SQL Server reading: "26K rows changed (2026-09-08)" for two statistics, the count and the date of one of

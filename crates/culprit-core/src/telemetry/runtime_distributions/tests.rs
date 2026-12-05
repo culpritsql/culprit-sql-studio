@@ -10,9 +10,9 @@ fn sample() -> StatementRuntimeDistribution {
         distribution: RuntimeDistribution::native_histogram(
             "native-histogram",
             vec![RuntimeHistogramBucket {
-                lower: RuntimeDuration::Picoseconds { value: "0".into() },
-                upper: RuntimeDuration::Picoseconds { value: u64::MAX.to_string() },
-                samples: "9007199254740993".into(),
+                lower: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(0) },
+                upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(u64::MAX) },
+                samples: culprit_model::Counter::new(9007199254740993),
             }],
         ),
     }
@@ -26,7 +26,7 @@ fn a_distribution_point_preserves_exact_native_units_counts_identity_and_unknown
     let restored: StatementRuntimeDistribution = serde_json::from_str(&json).unwrap();
     assert_eq!(restored, point);
     assert_eq!(restored.reset, ResetMarker::Unknown);
-    assert_eq!(restored.distribution.histogram[0].samples, "9007199254740993");
+    assert_eq!(restored.distribution.histogram[0].samples.get(), 9_007_199_254_740_993);
     assert_eq!(restored.distribution.origin, RuntimeDistributionOrigin::NativeHistogram);
 }
 
@@ -78,9 +78,12 @@ fn invalid_clocks_identities_and_populations_cannot_authorize_export() {
             "reset" => point.reset = ResetMarker::At("unknown".into()),
             "population" => {
                 point.distribution.population =
-                    crate::DistributionPopulation::NativeCounters { sample_count: Some("1".into()) }
+                    crate::DistributionPopulation::NativeCounters { sample_count: Some(culprit_model::Counter::new(1)) }
             }
-            "bounds" => point.distribution.histogram[0].upper = RuntimeDuration::Picoseconds { value: "0".into() },
+            "bounds" => {
+                point.distribution.histogram[0].upper =
+                    RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(0) }
+            }
             _ => unreachable!(),
         }
         assert!(!point.is_valid(), "{field}");

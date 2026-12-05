@@ -287,7 +287,7 @@ mod tests {
                 assert!(f.fix.is_some() && f.verify.len() == 2 && !f.queries.is_empty(), "{name}: {}", f.id);
                 assert!(f.impact.db_time_share.is_some());
             }
-            let mut ids: Vec<&String> = found.iter().map(|f| &f.id).collect();
+            let mut ids: Vec<&str> = found.iter().map(|f| f.id.as_str()).collect();
             ids.sort();
             ids.dedup();
             assert_eq!(ids.len(), found.len(), "{name}: one finding per problem and table");

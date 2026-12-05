@@ -35,8 +35,8 @@ pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
         .map(|source| {
             let count = counts.get(source.source.as_str()).copied().unwrap_or(0);
             let missing = !read_complete || count != source.records as usize;
-            SourceOutcome {
-                source: source.source.clone(),
+            Ok(SourceOutcome {
+                source: source.source_id()?,
                 state: if missing
                     && matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial)
                 {
@@ -45,9 +45,9 @@ pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
                     source.state
                 },
                 reason: (missing.then(|| t!("view.completed_spills.limit.partial"))).map(crate::LocalizedText::raw),
-            }
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>>>()?;
     explain(
         CompletedSpillEvidence {
             read_id: &read_id,

@@ -369,11 +369,13 @@ fn replica_words(r: &Replica, status: ReplicaStatus, lag_kind: crate::engines::R
 /// An inactive replication slot that keeps WAL.
 fn slot_words(slot: &InactiveSlot<'_>) -> Words {
     let InactiveSlot { slot: r, kept, logical, capped, cap_known, can_cap, .. } = *slot;
-    let mut words = Words::default();
-    words.title = if logical {
-        t!("check.replica_lag.title.logical_slot", name = &r.name, kept = format::bytes(kept))
-    } else {
-        t!("check.replica_lag.title.physical_slot", name = &r.name, kept = format::bytes(kept))
+    let mut words = Words {
+        title: if logical {
+            t!("check.replica_lag.title.logical_slot", name = &r.name, kept = format::bytes(kept))
+        } else {
+            t!("check.replica_lag.title.physical_slot", name = &r.name, kept = format::bytes(kept))
+        },
+        ..Words::default()
     };
     let mut summary = vec![match r.inactive_seconds {
         Some(s) => t!("check.replica_lag.summary.slot_idle_for", name = &r.name, idle = format::duration(s * 1000.0)),
@@ -411,8 +413,7 @@ fn slot_words(slot: &InactiveSlot<'_>) -> Words {
 }
 
 fn lost_slot_words(slot: &Replica) -> Words {
-    let mut words = Words::default();
-    words.title = t!("check.replica_lag.title.lost_slot", name = &slot.name);
+    let mut words = Words { title: t!("check.replica_lag.title.lost_slot", name = &slot.name), ..Words::default() };
     words.summary = t!("check.replica_lag.summary.lost_slot");
     words.impact_label = t!("check.replica_lag.impact.lost_slot");
 

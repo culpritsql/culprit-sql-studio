@@ -172,7 +172,7 @@ pub(super) fn heads<'a>(
             continue;
         }
         let index = index.try_into().map_err(|_| locate_error!(invalid()))?;
-        heads.offer(CatalogCandidate { dataset: dataset, original, input: index, until });
+        heads.offer(CatalogCandidate { dataset, original, input: index, until });
     }
     let mut selected = Vec::new();
     for (head, ambiguous) in heads.finish() {

@@ -380,7 +380,7 @@ fn force_plan_words(p: &ForcePlan<'_>, sql: Option<String>, undo: Option<String>
     // SQL Server's gain compares the two plans' average CPU per run, not their duration.
     f.title = t!(
         "check.tuning_advice.force.title",
-        plan = plan_id,
+        plan = *plan_id,
         statement = statement(*query, query_id),
         gained = if r.estimated_gain.is_some() { "yes" } else { "no" },
         gain = r.estimated_gain.map(format::percent).unwrap_or_default()
@@ -388,9 +388,9 @@ fn force_plan_words(p: &ForcePlan<'_>, sql: Option<String>, undo: Option<String>
     f.summary = [
         t!(
             "check.tuning_advice.force.summary",
-            query = query_id,
+            query = *query_id,
             from = r.regressed_plan_id.as_deref().unwrap_or("?"),
-            plan = plan_id,
+            plan = *plan_id,
             dated = if r.valid_since.is_some() { "yes" } else { "no" },
             since = r
                 .valid_since
@@ -419,7 +419,7 @@ fn force_plan_words(p: &ForcePlan<'_>, sql: Option<String>, undo: Option<String>
         false => t!("check.tuning_advice.force.fix_turn_on_correction"),
     };
     f.fix = Some(Fix { summary: [t!("check.tuning_advice.force.fix"), automatic].join(" "), sql, cost: None });
-    f.verify = vec![t!("check.tuning_advice.force.verify", query = query_id, plan = plan_id)];
+    f.verify = vec![t!("check.tuning_advice.force.verify", query = *query_id, plan = *plan_id)];
     if let Some(sql) = undo {
         f.verify.push(t!("check.tuning_advice.force.verify_undo", sql = sql));
     }

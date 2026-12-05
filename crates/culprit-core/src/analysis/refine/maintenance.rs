@@ -53,7 +53,8 @@ struct SlotHold {
 
 fn retention_proofs(snapshot: &Snapshot, findings: &[Finding]) -> Vec<SlotHold> {
     use crate::telemetry::CleanupHorizon::Catalog;
-    let Some(retention) = snapshot.pressure.as_ref().and_then(|p| p.retention.as_ref()).filter(|r| r.is_valid()) else {
+    let Some(retention) = snapshot.pressure.as_ref().and_then(|p| p.native.retention.as_ref()).filter(|r| r.is_valid())
+    else {
         return Vec::new();
     };
     findings
@@ -206,8 +207,8 @@ impl Rule {
             .iter()
             .map(|d| RefinementDecision {
                 rule: self.0.id().into(),
-                finding: Some(findings[d.from].id.clone()),
-                outcome: RefinementOutcome::Absorbed { into: findings[d.into].id.clone() },
+                finding: Some(findings[d.from].id.to_string()),
+                outcome: RefinementOutcome::Absorbed { into: findings[d.into].id.to_string() },
                 queries: findings[d.from].queries.iter().map(|r| r.id.clone()).collect(),
                 tables: if findings[d.from].subject.kind == SubjectKind::Table {
                     vec![findings[d.from].subject.name.clone()]
@@ -296,7 +297,7 @@ mod tests {
                 support::subject(SubjectKind::Database, "consumer_a"),
             );
             f.facts.cleanup_holder = Some("consumer_a".into());
-            let holder = &s.pressure.as_ref().unwrap().retention.as_ref().unwrap().holders[0];
+            let holder = &s.pressure.as_ref().unwrap().native.retention.as_ref().unwrap().holders[0];
             f.facts.cleanup_horizon = Some(crate::telemetry::CleanupHorizon::Data);
             f.facts.cleanup_retention_key = Some(holder.key().unwrap());
             f
@@ -308,7 +309,7 @@ mod tests {
     fn cleanup_relationship_uses_the_holder_instead_of_the_title() {
         let (s, mut findings) = slot();
         findings[0].title = "A translated observation without the original prefix".into();
-        let decisions = decide(Policy::Slot, &s, &findings, {
+        let decisions = decide(Policy::Slot, &s.tables, &retention_proofs(&s, &findings), &findings, {
             let engine_id = s.server.engine.clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
@@ -319,15 +320,15 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].id, "replica-lag:consumer_a");
         assert!(findings[0].summary.contains("holds VACUUM back by 2.0M transactions"));
-        assert!(matches!(&trace[0].outcome,RefinementOutcome::Absorbed {into} if into==&findings[0].id));
+        assert!(matches!(&trace[0].outcome,RefinementOutcome::Absorbed {into} if **into==*findings[0].id));
     }
     #[test]
     fn a_title_alone_cannot_turn_a_session_into_a_replication_slot() {
         let (mut s, mut findings) = slot();
-        s.pressure.as_mut().unwrap().retention.as_mut().unwrap().holders[0].holder = CleanupHolder::Session;
+        s.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders[0].holder = CleanupHolder::Session;
         findings[0].title = "Replication slot consumer_a holds VACUUM back".into();
         assert!(
-            decide(Policy::Slot, &s, &findings, {
+            decide(Policy::Slot, &s.tables, &retention_proofs(&s, &findings), &findings, {
                 let engine_id = s.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
@@ -341,7 +342,7 @@ mod tests {
     #[test]
     fn catalog_only_horizons_do_not_claim_to_hold_back_every_application_table() {
         let (mut s, mut findings) = slot();
-        s.pressure.as_mut().unwrap().retention.as_mut().unwrap().holders[0].horizons[0].protects =
+        s.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders[0].horizons[0].protects =
             vec![crate::telemetry::CleanupHorizon::Catalog, crate::telemetry::CleanupHorizon::SharedCatalog];
         findings[0].facts.cleanup_horizon = Some(crate::telemetry::CleanupHorizon::Catalog);
         Rule(Policy::Slot).refine_fixture(&s, &mut findings);
@@ -353,9 +354,10 @@ mod tests {
     #[test]
     fn partial_retention_or_tied_observations_cannot_be_folded_into_an_exclusive_cause() {
         let (mut snapshot, findings) = slot();
-        snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().sources[0].state = crate::SourceState::Partial;
+        snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =
+            crate::SourceState::Partial;
         assert!(
-            decide(Policy::Slot, &snapshot, &findings, {
+            decide(Policy::Slot, &snapshot.tables, &retention_proofs(&snapshot, &findings), &findings, {
                 let engine_id = snapshot.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
@@ -363,14 +365,14 @@ mod tests {
             })
             .is_empty()
         );
-        snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().sources[0].state =
+        snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =
             crate::SourceState::Collected;
-        let mut tied = snapshot.pressure.as_ref().unwrap().retention.as_ref().unwrap().holders[0].clone();
+        let mut tied = snapshot.pressure.as_ref().unwrap().native.retention.as_ref().unwrap().holders[0].clone();
         tied.identity = crate::telemetry::NativeIdentity::new("another-slot");
         tied.name = "another-slot".into();
-        snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().holders.push(tied);
+        snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders.push(tied);
         assert!(
-            decide(Policy::Slot, &snapshot, &findings, {
+            decide(Policy::Slot, &snapshot.tables, &retention_proofs(&snapshot, &findings), &findings, {
                 let engine_id = snapshot.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
@@ -426,7 +428,7 @@ mod tests {
                 vec![Metric::said(crate::analysis::checks::maintenance::CHANGES_SINCE_UPDATE, 1234.0, Unit::Count)];
             let mut dead = support::finding("dead-rows", "public.orders", Category::Maintenance, table);
             dead.facts.cause = Some(FindingCause::DeadRows);
-            let decided = decide(Policy::Statistics, &s, &[stats, dead], {
+            let decided = decide(Policy::Statistics, &s.tables, &[], &[stats, dead], {
                 let engine_id = s.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
@@ -544,12 +546,12 @@ mod tests {
 
         base_stats.facts.cause = Some(FindingCause::TableStatistics);
         base_dead.facts.cause = Some(FindingCause::DeadRows);
-        base_stats.id = "opaque-statistics".into();
-        base_dead.id = "opaque-cleanup".into();
+        base_stats.id = culprit_model::FindingId::parse("opaque-statistics").expect("valid fixture identifier");
+        base_dead.id = culprit_model::FindingId::parse("opaque-cleanup").expect("valid fixture identifier");
 
         // Sub-findings (correlated stats, scale-factor tuning) are never absorbed into or by each other.
         assert!(
-            decide(Policy::Statistics, &s, &[correlated.clone(), base_dead.clone()], {
+            decide(Policy::Statistics, &s.tables, &[], &[correlated.clone(), base_dead.clone()], {
                 let engine_id = s.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
@@ -558,7 +560,7 @@ mod tests {
             .is_empty()
         );
         assert!(
-            decide(Policy::Statistics, &s, &[base_stats.clone(), scale_factor], {
+            decide(Policy::Statistics, &s.tables, &[], &[base_stats.clone(), scale_factor], {
                 let engine_id = s.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();

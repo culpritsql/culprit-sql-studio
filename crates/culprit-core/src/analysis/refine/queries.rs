@@ -180,14 +180,14 @@ impl Rule {
                         target.summary = format!("{} {sentence}", target.summary.trim_end());
                     }
                     add_metrics(target, &source);
-                    for line in source.verify {
-                        if !target.verify.contains(&line) {
-                            target.verify.push(line);
+                    for line in &source.verify {
+                        if !target.verify.contains(line) {
+                            target.verify.push(line.clone());
                         }
                     }
-                    for line in source.caveats {
-                        if !target.caveats.contains(&line) {
-                            target.caveats.push(line);
+                    for line in &source.caveats {
+                        if !target.caveats.contains(line) {
+                            target.caveats.push(line.clone());
                         }
                     }
                 }
@@ -289,13 +289,13 @@ mod scope_tests {
         native.impact.db_time_share = Some(0.9);
         native.severity = Severity::Medium;
         let mut timeline = native.clone();
-        timeline.id = "regression:original".into();
-        timeline.check = "regression".into();
+        timeline.id = culprit_model::FindingId::parse("regression:original").expect("valid fixture identifier");
+        timeline.check = culprit_model::CheckId::parse("regression").expect("valid fixture identifier");
         timeline.facts.refine_role = Some(FindingRole::Regression);
         timeline.facts.recommended_plan = None;
         let mut heavy = timeline.clone();
-        heavy.id = "heavy-query:original".into();
-        heavy.check = "heavy-query".into();
+        heavy.id = culprit_model::FindingId::parse("heavy-query:original").expect("valid fixture identifier");
+        heavy.check = culprit_model::CheckId::parse("heavy-query").expect("valid fixture identifier");
         heavy.facts.refine_role = Some(FindingRole::HeavyQuery);
         heavy.facts.explains_elapsed_time = None;
         heavy.impact.db_time_share = Some(0.1);

@@ -1,6 +1,7 @@
 //! Indexed, authenticated endpoints yield replayable replication changes. No source connection is involved.
 use super::*;
 use crate::evidence::NativeProjection;
+use crate::t;
 use culprit_model::locate_error;
 
 pub(super) struct ReplicationComparison<'a> {

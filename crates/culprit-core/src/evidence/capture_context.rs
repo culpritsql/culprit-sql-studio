@@ -1,4 +1,4 @@
-use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
+use culprit_model::Result;
 use culprit_protocol::TelemetryRange;
 use serde_json::{Value, json};
 
@@ -44,7 +44,4 @@ pub fn capture_context(manifest: &super::RangeManifest, manifest_digest: &str) -
     }
     crate::telemetry::publication::describe_capture(source, &mut context)?;
     Ok(context)
-}
-fn invalid() -> culprit_model::Error {
-    DeliveryProblem::Integrity.error()
 }

@@ -130,3 +130,47 @@ fn statement(context_columns: &str, layout_columns: &str, wait_capture: bool, ca
 fn unavailable(field: &Field) -> String {
     format!("CAST(NULL AS {}) AS [{}]", field.native_type, field.name)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_optional_cohorts_are_independently_visible_and_absence_is_typed_null() {
+        assert_eq!(FIELDS.len(), 21);
+        let unique = FIELDS.iter().map(|field| field.name).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(unique.len(), FIELDS.len());
+        let batch = query("", "", "layout", str::to_owned);
+        for field in FIELDS {
+            if field.availability == Availability::Base {
+                continue;
+            }
+            assert!(
+                batch.contains(&format!(
+                    "COL_LENGTH(N'sys.database_query_store_options',N'{}') IS NOT NULL",
+                    field.name
+                ))
+            );
+        }
+        for (waits, policy, available) in [(false, false, 15), (true, false, 17), (false, true, 19), (true, true, 21)] {
+            let sql = statement("", "layout", waits, policy);
+            assert_eq!(sql.matches("o.[").count(), available);
+            for field in FIELDS {
+                let present = match field.availability {
+                    Availability::Base => true,
+                    Availability::WaitCapture => waits,
+                    Availability::CapturePolicy => policy,
+                };
+                assert_eq!(sql.contains(&format!("o.[{}]", field.name)), present, "{}", field.name);
+                assert_eq!(sql.contains(&unavailable(field)), !present, "{}", field.name);
+            }
+        }
+        assert!(!batch.contains("o.*"));
+        assert!(!batch.contains("actual_state_additional_info"), "the documented unused field has no setting meaning");
+        assert_eq!(batch.matches("EXEC /* culprit */ sys.sp_executesql").count(), 1);
+        assert!(
+            !batch.contains("BEGIN CATCH"),
+            "native errors stay source failures without retries or fallback defaults"
+        );
+    }
+}

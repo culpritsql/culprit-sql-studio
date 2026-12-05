@@ -68,7 +68,10 @@ pub(crate) fn pin(scenarios: Vec<(&str, String)>, expected: &[(&str, &str)]) {
 
 fn with_signals(engine: crate::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
-    s.pressure = Some(Pressure { uptime_hours: Some(72.0), signals, ..Pressure::default() });
+    s.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), signals, ..Default::default() },
+        ..Default::default()
+    });
     s
 }
 
@@ -210,19 +213,19 @@ fn memory_grant_words() {
     let mut named = with_signals(crate::engine_ids::MSSQL, vec![sig("memory-grants-pending", 6.0)]);
     crate::analysis::statement_grant_fixture::install(&mut named);
     let mut last_balanced = named.clone();
-    let row = &mut last_balanced.pressure.as_mut().unwrap().grants[0].observations[0];
+    let row = &mut last_balanced.pressure.as_mut().unwrap().native.grants[0].observations[0];
     row.last_grant_kibibytes = Some("102400".into());
     row.last_used_kibibytes = Some("61440".into());
     row.min_grant_kibibytes = Some("102400".into());
     let mut unknown = named.clone();
-    let read = &mut unknown.pressure.as_mut().unwrap().grants[0];
+    let read = &mut unknown.pressure.as_mut().unwrap().native.grants[0];
     read.description.partition = crate::telemetry::SourcePartition::InstanceLocal { member: None, epoch: None };
     read.observations[0].statement =
         crate::telemetry::DefinitionPayload::Unavailable { reason: crate::telemetry::PayloadUnavailable::Restricted };
     let words = |snapshot: &Snapshot| {
         let finding = memory_grant(snapshot).remove(0);
         // Exact native identity and read isolation are asserted in scope_tests; these pins isolate user wording.
-        words(&finding).replacen(&finding.id, "memory-grant:<native-entry>", 1)
+        words(&finding).replacen(&*finding.id, "memory-grant:<native-entry>", 1)
     };
     pin(
         vec![("named", words(&named)), ("last-balanced", words(&last_balanced)), ("unknown-owner", words(&unknown))],
@@ -289,7 +292,9 @@ fn row_lock_waits_words() {
 
 /// The demo's waits with `ms` of memory waits in place of its own.
 fn memory_waits(mut s: Snapshot, ms: f64) -> Snapshot {
-    s.waits.retain(|w| w.category != Some(culprit_model::waits::WaitClass::Memory));
+    s.waits.retain(|w| {
+        crate::waits::known_category_key(&w.category) != Some(culprit_model::waits::WaitClass::Memory.key())
+    });
     s.waits.push(WaitStat {
         mechanism: None,
         category: culprit_model::waits::WaitClass::Memory.category().into(),
@@ -411,8 +416,11 @@ fn held_cleanup_words() {
     let mut sqlite: Snapshot =
         serde_json::from_str(include_str!("../../../../../../fixtures/sqlite-demo.json")).unwrap();
     sqlite.pressure = Some(Pressure {
-        oldest_transaction: Some(OpenTransaction { program: None, ..session("1", 3600.0) }),
-        ..Pressure::default()
+        base: culprit_model::resources::Pressure {
+            oldest_transaction: Some(OpenTransaction { program: None, ..session("1", 3600.0) }),
+            ..Default::default()
+        },
+        ..Default::default()
     });
     pin(
         vec![

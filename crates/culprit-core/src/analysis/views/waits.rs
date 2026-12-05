@@ -448,10 +448,7 @@ mod tests {
                 ]
                 .into_iter()
                 .map(|(category, component, event, weight)| crate::ActivityEvent {
-                    category: WaitClass::ALL
-                        .iter()
-                        .copied()
-                        .find(|class| Some(class.key()) == crate::waits::known_category_key(category)),
+                    category: category.into(),
                     component: component.into(),
                     wait_event: event.into(),
                     query_id: Some(query.clone()),

@@ -14,6 +14,7 @@ const FREE_BYTES_AT_LEAST: f64 = 16.0 * 1024.0 * 1024.0;
 const FREE_SHARE_AT_LEAST: f64 = 0.25;
 
 /// What the file establishes, one finding each.
+#[derive(Clone)]
 pub enum Case<'s> {
     /// No planner statistics while there are this many secondary indexes to choose between; `rows_known`: every
     /// table's size is.
@@ -259,25 +260,22 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
-pub struct SqliteConfigDiagnosis;
+pub(crate) struct SqliteConfigDiagnosis<'a>(kit::Bound<Vec<Case<'a>>>);
+impl<'a> SqliteConfigDiagnosis<'a> {
+    pub(crate) fn from_snapshot(source: &'a Snapshot) -> culprit_model::Result<Self> {
+        kit::Bound::from_snapshot(source, decide(source)).map(Self)
+    }
+}
 
-impl Diagnosis for SqliteConfigDiagnosis {
-    type Case<'s> = Case<'s>;
+impl<'a> Diagnosis for SqliteConfigDiagnosis<'a> {
+    type Case<'s> = Case<'a>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Self::Case<'s>>>> {
-        let fields = scan.base().fields();
-        let catalog = Catalog {
-            server: scan.server(),
-            settings: &fields.settings,
-            tables: &fields.tables,
-            indexes: &fields.indexes,
-            foreign_keys: &fields.foreign_keys,
-        };
-        Ok(catalog.decide().into_iter().map(|case| evidence(case, &scan.server().database)).collect())
+        Ok(self.0.read(scan)?.iter().cloned().map(|case| evidence(case, &scan.server().database)).collect())
     }
 
     fn verdict(&self, _case: &Self::Case<'_>) -> Verdict {
@@ -289,7 +287,7 @@ impl Diagnosis for SqliteConfigDiagnosis {
     }
 }
 
-culprit_check_kit::diagnose!(SqliteConfigDiagnosis);
+culprit_check_kit::diagnose!(SqliteConfigDiagnosis<'_>);
 
 /// The findings this file makes of `snapshot`.
 #[cfg(test)]

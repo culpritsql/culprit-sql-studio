@@ -179,7 +179,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
     assert_eq!(memories[1].value, 16777216.0);
     assert_eq!(memories[2].value, 67108864.0);
     assert!(finding.caveats.iter().any(|caveat| caveat.contains("simultaneous memory")));
-    assert_eq!(snapshot.pressure.as_ref().map_or(0, |pressure| pressure.grants.len()), 0);
+    assert_eq!(snapshot.pressure.as_ref().map_or(0, |pressure| pressure.native.grants.len()), 0);
 }
 
 #[test]
@@ -456,7 +456,10 @@ fn big_results_with_bytes_from_the_plan_width() {
 
 fn with_pressure(engine: crate::EngineId, f: impl FnOnce(&mut Pressure)) -> Snapshot {
     let mut s = snapshot_with(engine);
-    let mut p = Pressure { uptime_hours: Some(72.0), ..Pressure::default() };
+    let mut p = Pressure {
+        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), ..Default::default() },
+        ..Default::default()
+    };
     f(&mut p);
     s.pressure = Some(p);
     s
@@ -465,6 +468,7 @@ fn with_pressure(engine: crate::EngineId, f: impl FnOnce(&mut Pressure)) -> Snap
 #[test]
 fn slow_tempdb_and_log() {
     let file = |name: &str, db: &str, kind, reads: f64, read_ms: f64, writes: f64, write_ms: f64| FileIo {
+        name_token: None,
         context: crate::FileIoContext::STORAGE,
         name: name.into(),
         kind,
@@ -502,7 +506,7 @@ fn slow_tempdb_and_log() {
         )
     }
     .into_iter()
-    .map(|f| f.title)
+    .map(|f| f.base.title)
     .collect();
     assert_eq!(
         titles,
@@ -1683,7 +1687,7 @@ fn large_rows_of(s: &Snapshot) -> Option<Finding> {
         )
     }
     .into_iter()
-    .find(|f| f.id == format!("large-rows:{name}"))
+    .find(|f| f.id.as_str() == format!("large-rows:{name}"))
 }
 
 /// A statement loading one whole support ticket by id, `runs` times over a 24-hour window, 280 pages a run.
@@ -1955,7 +1959,7 @@ fn replicas_lagging_stopped_and_slots() {
         )
     }
     .into_iter()
-    .map(|f| f.title)
+    .map(|f| f.base.title)
     .collect();
     assert_eq!(
         titles,
@@ -1979,7 +1983,7 @@ fn replicas_lagging_stopped_and_slots() {
             )
         }
         .into_iter()
-        .map(|f| f.id)
+        .map(|f| f.base.id)
         .collect::<Vec<_>>()
     };
     assert_eq!(crate::i18n::scope("fr", || ids(&s)), ids(&s));
@@ -2101,7 +2105,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     };
     let f = out
         .iter()
-        .find(|f| f.id == format!("table-bloat:expiring-partition:{qual}"))
+        .find(|f| f.id.as_str() == format!("table-bloat:expiring-partition:{qual}"))
         .expect("mysql expiring partition");
     assert!(f.title.contains("(p202610) ends on 2026-11-01"), "{}", f.title);
 
@@ -2141,7 +2145,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
             )
         }
         .iter()
-        .any(|f| f.id == format!("table-bloat:expiring-partition:{qual}"))
+        .any(|f| f.id.as_str() == format!("table-bloat:expiring-partition:{qual}"))
     );
 }
 
@@ -2174,7 +2178,7 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
     };
     let f = out
         .iter()
-        .find(|f| f.id == format!("large-rows:json-column:{schema}.{table}.raw_event"))
+        .find(|f| f.id.as_str() == format!("large-rows:json-column:{schema}.{table}.raw_event"))
         .expect("json column finding");
     assert!(f.title.contains("uses legacy json instead of jsonb"), "{}", f.title);
     assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("TYPE jsonb USING raw_event::jsonb"));
@@ -2193,7 +2197,7 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
     let maint = crate::analysis::checks::maintenance::dead_rows(&s);
     let sf = maint
         .iter()
-        .find(|f| f.id == format!("dead-rows:scale-factor:{qual}"))
+        .find(|f| f.id.as_str() == format!("dead-rows:scale-factor:{qual}"))
         .expect("autovacuum scale factor finding");
     assert!(sf.title.contains("waits for") && sf.title.contains("dead rows before autovacuum starts"), "{}", sf.title);
     assert!(sf.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("autovacuum_vacuum_scale_factor = 0.01"));
@@ -2212,7 +2216,7 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
     let maint = crate::analysis::checks::maintenance::dead_rows(&s);
     let disabled = maint
         .iter()
-        .find(|f| f.id == format!("dead-rows:autovacuum-disabled:{qual}"))
+        .find(|f| f.id.as_str() == format!("dead-rows:autovacuum-disabled:{qual}"))
         .expect("autovacuum disabled finding");
     assert!(disabled.title.contains("Autovacuum is disabled"), "{}", disabled.title);
     assert!(disabled.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("RESET (autovacuum_enabled)"));
@@ -2306,7 +2310,10 @@ fn sequence_capacity_flags_32bit_int_primary_keys_on_hundred_million_row_tables(
             crate::CheckEngines::Admitted(&roster).plans(),
         )
     };
-    let f = out.iter().find(|f| f.id == format!("sequence-capacity:int32-pk:{qual}.id")).expect("int32 pk finding");
+    let f = out
+        .iter()
+        .find(|f| f.id.as_str() == format!("sequence-capacity:int32-pk:{qual}.id"))
+        .expect("int32 pk finding");
     assert_eq!(f.severity, Severity::High);
     assert!(f.title.contains("32-bit integer primary key"), "{}", f.title);
 }

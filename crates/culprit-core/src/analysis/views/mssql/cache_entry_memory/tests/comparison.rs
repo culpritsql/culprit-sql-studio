@@ -144,9 +144,10 @@ fn unknown_or_unavailable_native_source_and_reversed_or_same_clocks_are_not_a_ze
     assert!(before.run(&after).comparison.is_none());
     assert!(before.run(&before).comparison.is_none());
     let mut unknown = before.clone();
-    unknown.source.source = "different-native-source".into();
+    unknown.source.source =
+        culprit_model::SourceId::parse("different-native-source").expect("valid fixture identifier");
     for row in &mut unknown.rows {
-        row.source = unknown.source.source.clone().into();
+        row.source = unknown.source.source.to_string().into();
     }
     assert!(after.run(&unknown).comparison.is_none());
 }

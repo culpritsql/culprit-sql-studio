@@ -3,7 +3,6 @@ use crate::analysis::postgres_settings_fixture::record_settings_acquisition;
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, Setting, Signal, SignalUnit, TableStorage, WaitStat};
 use culprit_model::SignalScope;
-use culprit_model::waits::WaitClass;
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| !x.name.eq_ignore_ascii_case(name));
@@ -54,7 +53,7 @@ fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
     let mut general = fixture("mssql-demo.json");
     set(&mut general, "snapshot_isolation_state_desc", "ON");
     let advice = found(&mssql::check(&general), "config:read-committed-snapshot").cloned().unwrap();
-    assert!(advice.fix.unwrap().cost.unwrap().contains("ALLOW_SNAPSHOT_ISOLATION is already on"));
+    assert!(advice.fix.as_ref().unwrap().cost.as_deref().unwrap().contains("ALLOW_SNAPSHOT_ISOLATION is already on"));
 }
 
 #[test]
@@ -113,7 +112,7 @@ fn schema_and_unknown_aggregate_lock_waits_require_resource_investigation_before
         assert!(candidate.title.contains("investigate the blocking resource"));
         assert!(candidate.summary.contains("do not establish that row versioning would remove"));
         assert!(!candidate.summary.contains("held by writes"));
-        assert!(candidate.fix.unwrap().sql.is_none());
+        assert!(candidate.fix.as_ref().unwrap().sql.is_none());
         assert!(candidate.verify[0].contains("ordinary READ COMMITTED"));
         assert_eq!(candidate.metrics[0].value, 300_000.0);
     }
@@ -180,7 +179,7 @@ fn cost_threshold_only_where_plans_can_go_parallel() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(crate::Platform::AmazonRds), owner).unwrap()
     };
-    let fix = found(&mssql::check(&s), "config:cost-threshold-for-parallelism").cloned().unwrap().fix.unwrap();
+    let fix = found(&mssql::check(&s), "config:cost-threshold-for-parallelism").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
 }
 
@@ -199,7 +198,7 @@ fn azure_compatibility_level_is_not_read_from_the_version() {
     assert!(found(&mssql::check(&s), "config:compatibility-level").is_none(), "150 is one step behind 160");
     set(&mut s, "compatibility_level", "130");
     let f = found(&mssql::check(&s), "config:compatibility-level").cloned().unwrap();
-    assert!(f.fix.unwrap().sql.unwrap().contains("COMPATIBILITY_LEVEL = 160"));
+    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("COMPATIBILITY_LEVEL = 160"));
     assert!(f.summary.starts_with("Azure SQL Database supports level 160"), "{}", f.summary);
 }
 
@@ -224,10 +223,10 @@ fn query_store_read_only_says_why() {
     set(&mut s, "query_store_options.max_storage_size_mb", "4096");
     let f = found(&mssql::check(&s), "config:query-store").cloned().unwrap();
     assert!(f.summary.contains("reached its size limit"), "{}", f.summary);
-    assert!(f.fix.unwrap().sql.unwrap().contains("MAX_STORAGE_SIZE_MB = 8192"));
+    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("MAX_STORAGE_SIZE_MB = 8192"));
     set(&mut s, "query_store_options.readonly_reason", "131072");
     let f = found(&mssql::check(&s), "config:query-store").cloned().unwrap();
-    assert!(f.fix.unwrap().sql.unwrap().contains("QUERY_CAPTURE_MODE = AUTO"));
+    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("QUERY_CAPTURE_MODE = AUTO"));
 }
 
 #[test]
@@ -256,7 +255,7 @@ fn secondary_capture_is_readable_without_borrowing_primary_store_capacity() {
 fn settings_on_managed_services_name_the_platform_control() {
     let mut pg = snapshot_with(crate::engine_ids::POSTGRES);
     set(&mut pg, "track_io_timing", "off");
-    let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().fix.unwrap();
+    let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.unwrap().starts_with("ALTER SYSTEM SET track_io_timing"));
     {
         let server = &mut pg.server;
@@ -264,13 +263,13 @@ fn settings_on_managed_services_name_the_platform_control() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(crate::Platform::AmazonRds), owner).unwrap()
     };
-    let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().fix.unwrap();
+    let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
 
     let mut my = snapshot_with(crate::engine_ids::MYSQL);
     set(&mut my, "slow_query_log", "OFF");
     set(&mut my, "log_output", "FILE");
-    let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().fix.unwrap();
+    let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.as_deref().unwrap().contains("slow_query_log = 'ON'"), "{:?}", fix.sql);
     {
         let server = &mut my.server;
@@ -278,7 +277,7 @@ fn settings_on_managed_services_name_the_platform_control() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(crate::Platform::GoogleCloudSql), owner).unwrap()
     };
-    let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().fix.unwrap();
+    let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.is_none());
     assert!(
         fix.summary.contains("Set slow_query_log to ON, long_query_time to 1 and log_output to FILE,TABLE in the instance's database flags"),
@@ -294,7 +293,7 @@ fn settings_on_managed_services_name_the_platform_control() {
         server.set_platform_in(None, owner).unwrap()
     };
     my.server.product = "MariaDB".into();
-    let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().fix.unwrap();
+    let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
     let cost = fix.cost.unwrap_or_default();
     assert!(
         cost.starts_with("Written to a table (TABLE in log_output), MariaDB counts the whole run of each statement it logs as that statement's lock time"),
@@ -310,12 +309,15 @@ fn buffer_pool_snapshot(hit: f64, reads: f64) -> Snapshot {
     }
     set(&mut s, "innodb_buffer_pool_size", &(8u64 * 1024 * 1024 * 1024).to_string());
     s.pressure = Some(Pressure {
-        uptime_hours: Some(72.0),
-        signals: vec![
-            Signal::new("buffer-pool-hit", "hit", hit, SignalUnit::Percent, SignalScope::SinceStartup),
-            Signal::new("buffer-pool-reads", "reads", reads, SignalUnit::PerSecond, SignalScope::SinceStartup),
-        ],
-        ..Pressure::default()
+        base: culprit_model::resources::Pressure {
+            uptime_hours: Some(72.0),
+            signals: vec![
+                Signal::new("buffer-pool-hit", "hit", hit, SignalUnit::Percent, SignalScope::SinceStartup),
+                Signal::new("buffer-pool-reads", "reads", reads, SignalUnit::PerSecond, SignalScope::SinceStartup),
+            ],
+            ..Default::default()
+        },
+        ..Default::default()
     });
     s
 }
@@ -360,15 +362,32 @@ fn maxdop_zero_matters_only_on_a_bigger_server() {
     set(&mut s, "MAXDOP", "0");
     s.pressure = None;
     assert!(found(&mssql::check(&s), "config:maxdop").is_none(), "unknown processor count: nothing to judge");
-    s.pressure = Some(Pressure { cpus: Some(4.0), numa_nodes: Some(1.0), ..Pressure::default() });
+    s.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure { cpus: Some(4.0), numa_nodes: Some(1.0), ..Default::default() },
+        ..Default::default()
+    });
     assert!(found(&mssql::check(&s), "config:maxdop").is_none(), "4 processors: MAXDOP 0 is fine");
-    s.pressure = Some(Pressure { cpus: Some(24.0), numa_nodes: Some(2.0), ..Pressure::default() });
+    s.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure { cpus: Some(24.0), numa_nodes: Some(2.0), ..Default::default() },
+        ..Default::default()
+    });
     let f = found(&mssql::check(&s), "config:maxdop").cloned().unwrap();
     assert!(f.title.contains("all 24 processors"), "{}", f.title);
-    assert!(f.fix.unwrap().sql.unwrap().contains("MAXDOP = 8"));
-    s.pressure = Some(Pressure { cpus: Some(12.0), numa_nodes: Some(2.0), ..Pressure::default() });
+    assert!(f.base.fix.unwrap().sql.unwrap().contains("MAXDOP = 8"));
+    s.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure { cpus: Some(12.0), numa_nodes: Some(2.0), ..Default::default() },
+        ..Default::default()
+    });
     assert!(
-        found(&mssql::check(&s), "config:maxdop").cloned().unwrap().fix.unwrap().sql.unwrap().contains("MAXDOP = 6")
+        found(&mssql::check(&s), "config:maxdop")
+            .cloned()
+            .unwrap()
+            .base
+            .fix
+            .unwrap()
+            .sql
+            .unwrap()
+            .contains("MAXDOP = 6")
     );
 }
 

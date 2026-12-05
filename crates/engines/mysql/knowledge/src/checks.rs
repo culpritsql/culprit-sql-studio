@@ -3,10 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use culprit_check_kit::Words;
+use culprit_check_kit::{Finding, Words};
 
 use culprit_model::{
-    CheckId, Finding, FindingId, Fix, HistogramStrategy, Metric, Result, ServerInfo, SettingChange, Severity, Unit,
+    CheckId, FindingId, Fix, HistogramStrategy, Metric, Result, ServerInfo, SettingChange, Severity, Unit,
     catalog::{IndexStat, TableStat},
     catalog_key,
     finding::{Actionability, Category, Confidence, Impact, QueryRef, Subject, SubjectKind},

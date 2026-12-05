@@ -384,12 +384,12 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
         ratio_gaps: vec![],
         properties: Default::default(),
     };
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![live]);
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![live]);
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(read())));
     let before = serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(crate::facts::mssql::memory_clerks(&shared).is_none());
-    let live = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
+    let live = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
     assert_eq!(live.len(), 1);
     assert_eq!(live[0].counters[0].value.integer(), Some(17));
     let text = serde_json::to_string(&shared).unwrap();

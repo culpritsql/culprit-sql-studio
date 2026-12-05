@@ -1,5 +1,5 @@
 //! A native interval, retained samples and event/counter semantics are different contracts.
-pub use culprit_protocol::{TelemetryRange, TelemetrySemantics};
+pub use culprit_protocol::TelemetryRange;
 
 use super::*;
 

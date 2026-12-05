@@ -1,7 +1,7 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::*;
 use crate::{
-    DerivedQuery, Finding, WindowClickHouseCapture, WindowTelemetry, locate_error,
+    Capability, DerivedQuery, Finding, Result, WindowClickHouseCapture, WindowTelemetry, locate_error,
     synthesis_operational::OperationalFacts,
 };
 use culprit_model::error_detail::DeliveryProblem;

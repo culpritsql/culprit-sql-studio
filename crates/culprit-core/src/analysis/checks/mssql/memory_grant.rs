@@ -74,6 +74,7 @@ const MAX_RECORDED_IMBALANCES: usize = 5;
 fn recorded_imbalances(snapshot: &Snapshot) -> Vec<RecordedImbalance<'_>> {
     let Some(pressure) = pressure(snapshot) else { return Vec::new() };
     let mut cases: Vec<_> = pressure
+        .native
         .grants
         .iter()
         .filter_map(|read| statement_grants::read_cases(read, true).ok())

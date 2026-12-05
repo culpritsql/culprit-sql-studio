@@ -19,7 +19,8 @@ fn blocking_completeness_uses_the_native_wait_fact() {
 
 #[test]
 fn a_scan_without_query_history_says_why() {
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     assert_eq!(snapshot.no_workload_reason(), None);
     snapshot.workload = None;
     snapshot.server.missing.retain(|m| m.capability != Capability::QueryStore);
@@ -46,7 +47,7 @@ fn independent_quantile_bounds_are_not_rewritten_by_statement_extrema() {
         p95: None,
         p99: Some(RuntimeQuantile::HistogramUpperBound {
             lower: None,
-            upper: RuntimeDuration::Picoseconds { value: "43700000000".into() },
+            upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(43700000000) },
         }),
         histogram: Vec::new(),
         issue: None,
@@ -483,7 +484,7 @@ fn server_versions_compare_by_number() {
 }
 #[test]
 fn cached_plan_statistics_never_substitute_for_workload_variants() {
-    let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut s: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| !q.plans.is_empty()).unwrap();
     q.plan_id = Some(q.plans[0].id.clone());
     assert!(q.captured_plan_variant().is_some());
@@ -571,7 +572,7 @@ fn the_workload_s_phrases_read_as_english_writes_them() {
 }
 #[test]
 fn source_labels_follow_the_reader_without_changing_counter_identity() {
-    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let mut workload = snapshot.workload.unwrap();
     workload.kind = Some(WorkloadKind::PlanCache);
     workload.source = "Plan cache".into();
@@ -597,7 +598,7 @@ fn source_labels_follow_the_reader_without_changing_counter_identity() {
 
 #[test]
 fn source_labels_preserve_explicit_provider_authority_and_counter_identity_through_serde_and_reader_languages() {
-    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let mut workload = snapshot.workload.unwrap();
     workload.source = "native-plugin-counter-series".into();
     workload.kind = Some(WorkloadKind::PlanCache);
@@ -630,7 +631,7 @@ fn source_labels_preserve_explicit_provider_authority_and_counter_identity_throu
 
 #[test]
 fn source_labels_keep_literal_plugin_words_and_only_explicit_clearing_restores_derived_presentation() {
-    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let mut workload = snapshot.workload.unwrap();
     workload.source = "native-plugin-counter-series".into();
     workload.kind = Some(WorkloadKind::PlanCache);

@@ -102,7 +102,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
         let native = snapshot
             .sources
             .iter()
-            .find(|source| source.source == outcome.source)
+            .find(|source| *source.source == *outcome.source)
             .ok_or_else(|| locate_error!(invalid()))?;
         let rows = counts.get(outcome.source.as_str()).copied().unwrap_or(0);
         if rows > native.records as usize

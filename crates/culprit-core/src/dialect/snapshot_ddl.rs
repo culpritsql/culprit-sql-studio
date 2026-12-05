@@ -1,75 +1,9 @@
 //! Captured and reconstructed table definitions from snapshot catalogs.
 
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-use crate::i18n::Message;
+pub use culprit_model::catalog::{TableDdl, TableDdlItem};
 
 use super::strip_asc_desc;
 use crate::model::{ColumnInfo, ForeignKey, IndexStat, SnapshotDraft as Snapshot, TableStat};
-
-/// One SQL block or localized comment note in a rebuilt table DDL script.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct TableDdlItem {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub sql: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub note: Option<Message>,
-}
-
-impl TableDdlItem {
-    fn sql(sql: String) -> Self {
-        Self { sql: Some(sql), note: None }
-    }
-
-    fn note(note: Message) -> Self {
-        Self { sql: None, note: Some(note) }
-    }
-
-    fn render(&self) -> String {
-        if let Some(sql) = &self.sql {
-            sql.clone()
-        } else if let Some(note) = &self.note {
-            sql_note(&note.render())
-        } else {
-            String::new()
-        }
-    }
-}
-
-/// Rebuilt or captured DDL for one catalog table ([`crate::Summary::table_ddls`]).
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct TableDdl {
-    pub schema: String,
-    pub table: String,
-    pub original: bool,
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub items: Vec<TableDdlItem>,
-}
-
-impl TableDdl {
-    fn from_items(schema: &str, table: &str, original: bool, items: Vec<TableDdlItem>) -> Self {
-        let text = items.iter().map(TableDdlItem::render).collect::<Vec<_>>().join("\n\n");
-        Self { schema: schema.into(), table: table.into(), original, text, items }
-    }
-
-    pub fn render_recorded_messages(&mut self) {
-        if !self.items.is_empty() {
-            self.text = self.items.iter().map(TableDdlItem::render).collect::<Vec<_>>().join("\n\n");
-        }
-    }
-}
-
-fn sql_note(note: &str) -> String {
-    note.lines().map(|line| format!("-- {line}")).collect::<Vec<_>>().join("\n")
-}
 
 pub fn snapshot_table_ddls_for(snapshot: &Snapshot, engine: crate::EngineAccess) -> Vec<TableDdl> {
     snapshot

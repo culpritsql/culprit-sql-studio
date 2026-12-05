@@ -75,7 +75,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<InstanceResourceRe
         Ok(report) => report,
         Err(_) => Some(schedulers::invalid_report()),
     };
-    if let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.instance_resources.as_deref()) {
+    if let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.instance_resources.as_deref()) {
         let mut report = explain(read)?;
         report.process_cpu = cpu.map(Box::new);
         report.schedulers = schedulers.map(Box::new);

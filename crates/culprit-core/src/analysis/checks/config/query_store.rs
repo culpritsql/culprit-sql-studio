@@ -1,7 +1,7 @@
 //! Query Store reads produce bound, typed cases before either finding presenter runs.
 
 use crate::{Workload, engine_ids};
-use culprit_check_kit::{CaptureModeRemedy, CheckDecl, ConfigCase, Contributed, Decision, Verdict, Words};
+use culprit_check_kit::{CaptureModeRemedy, ConfigCase, Contributed, Decision, Verdict, Words};
 use culprit_mssql::agent_jobs::query_store as native;
 
 use crate::analysis::checks::config::*;
@@ -17,7 +17,7 @@ pub struct CaptureCase<'a> {
 }
 
 impl CaptureCase<'_> {
-    pub(super) fn is_operation_mode(&self) -> bool {
+    pub(in crate::analysis::checks) fn is_operation_mode(&self) -> bool {
         matches!(self.kind, ConfigCase::WorkloadCaptureOff | ConfigCase::WorkloadCaptureReadOnly { .. })
     }
 }
@@ -73,7 +73,7 @@ pub fn query_store_contribution(
         .transpose()
 }
 
-pub(super) fn cases(snapshot: &Snapshot) -> Vec<CaptureCase<'_>> {
+pub(in crate::analysis::checks) fn cases(snapshot: &Snapshot) -> Vec<CaptureCase<'_>> {
     selected(
         evaluated(snapshot).into_iter().flatten(),
         snapshot.workload.as_ref(),
@@ -82,7 +82,7 @@ pub(super) fn cases(snapshot: &Snapshot) -> Vec<CaptureCase<'_>> {
     .collect()
 }
 
-pub(super) fn selected<'a>(
+pub(in crate::analysis::checks) fn selected<'a>(
     cases: impl Iterator<Item = ConfigCase> + 'a,
     workload: Option<&'a Workload>,
     state: Option<&str>,
@@ -95,7 +95,7 @@ pub(super) fn selected<'a>(
     })
 }
 
-pub(super) fn verdict(case: &CaptureCase<'_>) -> Verdict {
+pub(in crate::analysis::checks) fn verdict(case: &CaptureCase<'_>) -> Verdict {
     let (severity, confidence) = match case.kind {
         ConfigCase::WorkloadCaptureNearlyFull { .. } => (Severity::Medium, Confidence::High),
         ConfigCase::WorkloadCaptureOff
@@ -109,7 +109,7 @@ pub(super) fn verdict(case: &CaptureCase<'_>) -> Verdict {
     Verdict { category: Category::Configuration, severity, confidence, actionability: Default::default() }
 }
 
-pub(super) fn evidence(case: CaptureCase<'_>) -> Decision<CaptureCase<'_>> {
+pub(in crate::analysis::checks) fn evidence(case: CaptureCase<'_>) -> Decision<CaptureCase<'_>> {
     let key = match case.kind {
         ConfigCase::WorkloadCaptureOff | ConfigCase::WorkloadCaptureReadOnly { .. } => "query-store",
         ConfigCase::WorkloadCaptureNearlyFull { .. } => "query-store-size",
@@ -131,7 +131,7 @@ pub(super) fn evidence(case: CaptureCase<'_>) -> Decision<CaptureCase<'_>> {
     decision
 }
 
-pub(super) fn words(case: &CaptureCase<'_>, db: &str) -> Words {
+pub(in crate::analysis::checks) fn words(case: &CaptureCase<'_>, db: &str) -> Words {
     let mut words = match case.kind {
         ConfigCase::WorkloadCaptureOff => kit::setting_words(
             t!("check.config.query_store.title"),
@@ -214,7 +214,7 @@ fn read_only_words(db: &str, reason: u64, fix: CaptureModeRemedy, max: Option<f6
     let reasons: Vec<String> = native::REASONS
         .iter()
         .filter(|(code, _)| reason & code != 0)
-        .map(|(_, why)| culprit_model::i18n::t(*why, &[]))
+        .map(|(_, why)| culprit_model::i18n::t(why, &[]))
         .collect();
     let why = if reasons.is_empty() {
         t!("check.config.query_store_read_only.reason.code", code = reason.to_string())

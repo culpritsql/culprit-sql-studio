@@ -10,7 +10,7 @@ pub(super) fn qualify(snapshot: &mut Snapshot) {
     let Some(catalog) = catalog.filter(|catalog| catalog.is_valid() && !catalog.has_complete_membership()) else {
         return;
     };
-    let source = catalog.source.clone();
+    let Ok(source) = culprit_model::SourceId::parse(&catalog.source) else { return };
     let reason = crate::message!("pipeline.note.runtime_population_observed");
     if let Some(outcome) = snapshot.sources.iter_mut().find(|outcome| outcome.source == source) {
         if matches!(outcome.state, SourceState::Collected | SourceState::Empty) {

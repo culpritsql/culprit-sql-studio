@@ -3,6 +3,7 @@ use super::{EvidenceReadBudget, EvidenceReadMetrics};
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{
+    error_detail::DeliveryProblem,
     plan::digest,
     time::{ObservationBounds, TelemetryInterval},
     valid_digest,

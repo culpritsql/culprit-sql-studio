@@ -510,7 +510,7 @@ pub fn capture_observation(source: &str, point: ClickHouseObservation) -> crate:
     Ok(Observation::engine_sample(
         source,
         identity_key(&point.identity())?,
-        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(point)))),
+        EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(point))),
     ))
 }
 

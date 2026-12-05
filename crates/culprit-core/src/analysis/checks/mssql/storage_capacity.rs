@@ -245,8 +245,7 @@ fn storage_capacity_finding(_: &Snapshot, full: FullSpace<'_>) -> Finding {
 
 fn words(full: &FullSpace<'_>) -> Words {
     let space = full.space;
-    let mut f = Words::default();
-    f.metric_labels = kit::metric_labels(&metrics(full));
+    let mut f = Words { metric_labels: kit::metric_labels(&metrics(full)), ..Words::default() };
     f.metric_labels.extend(
         space.parts.iter().filter(|part| part.bytes.is_finite() && part.bytes >= 0.0).map(|part| part.name.clone()),
     );

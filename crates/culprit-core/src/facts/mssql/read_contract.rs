@@ -1,4 +1,5 @@
 //! Field projections between the authenticated Core envelope and the lower read contracts.
+use crate::telemetry::NativeIdentityExt;
 use culprit_model::identity as model;
 use culprit_protocol as protocol;
 

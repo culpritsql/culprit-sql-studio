@@ -22,7 +22,7 @@ impl MssqlCatalogEvidence<'_> {
             || context.target.database().is_none()
             || !matches!(context.partition, SourcePartition::Target)
             || coverage.source != expected_source
-            || self.source.source != coverage.source
+            || *self.source.source != *coverage.source
             || self.observations.len() > coverage.records as usize
             || self.read_complete && self.observations.len() != coverage.records as usize
             || !super::source_coverage::consistent_source(
@@ -96,7 +96,7 @@ pub(super) fn original_outcome(
     let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
     let missing = !read.read_complete || read.observations.len() != coverage.records as usize;
     Ok(SourceOutcome {
-        source: coverage.source.clone(),
+        source: coverage.source_id()?,
         state: if missing { crate::SourceState::Partial } else { coverage.state },
         reason: (if missing {
             Some(partial.render())

@@ -1,7 +1,7 @@
 //! Source-owned reconstruction services. Evidence owns the receipt and budget checks.
 use crate::analytical::publication::{PublicationContent, PublicationRow};
 use crate::delivery::range::{RangeDomain, RangeManifest};
-use culprit_model::Result;
+use culprit_model::{EngineId, EngineOwners, Result};
 use culprit_protocol::{DecodedProjection, DefinitionContentKind, ExportedRecord, RetainedRecord, TelemetryStream};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -15,7 +15,7 @@ pub struct DefinitionRequest<Binding> {
 }
 
 /// This is a contract for reconstructing native values, independent of the store that transports them.
-pub trait EvidenceDomain: RangeDomain {
+pub trait EvidenceDomain: RangeDomain<Source: EngineOwners<EngineId>> {
     type Row: RetainedRecord<Source = Self::Source> + DeserializeOwned + Debug + Send + Sync;
     type DefinitionBinding: Clone + Debug + Send + Sync;
     type MetricsSummary: serde::Serialize;

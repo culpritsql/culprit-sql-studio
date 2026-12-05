@@ -228,13 +228,15 @@ fn word_over_indexed(o: &OverIndexed<'_>) -> Words {
     let writes = total / days;
     let count = o.secondary.to_string();
     let table_name = t.qualified();
-    let mut words = Words::default();
-    words.title = t!(
-        "check.over_indexed.title",
-        table = &t.name,
-        count = &count,
-        how_many = o.period.how_many(total, days, w.unit(), o.measured)
-    );
+    let mut words = Words {
+        title: t!(
+            "check.over_indexed.title",
+            table = &t.name,
+            count = &count,
+            how_many = o.period.how_many(total, days, w.unit(), o.measured)
+        ),
+        ..Words::default()
+    };
     let index_writes = |noun: &str| o.period.how_many(total * o.secondary as f64, days, noun, o.measured);
     let upkeep = match o.upkeep {
         IndexWriteAccounting::Statements => t!(

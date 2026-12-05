@@ -24,7 +24,18 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
                             && plans.iter().all(|plan| {
                                 plan.executions >= PLAN_MIN_RUNS
                                     && plan.mean_time_ms.is_finite()
-                                    && plan_span(plan).is_some()
+                                    && culprit_mssql::plan_replacement::plan_span(
+                                        culprit_mssql::plan_replacement::PlanRun {
+                                            executions: plan.executions,
+                                            cpu_time_ms: plan.cpu_time_ms,
+                                            logical_reads: plan.logical_reads,
+                                            first_seen: plan.first_seen.as_deref(),
+                                            last_seen: plan.last_seen.as_deref(),
+                                            is_forced: plan.is_forced,
+                                            mean_time_ms: plan.mean_time_ms,
+                                        },
+                                    )
+                                    .is_some()
                             })
                     })
             })
@@ -72,14 +83,6 @@ fn run(plan: &PlanVariant) -> culprit_mssql::plan_replacement::PlanRun<'_> {
         is_forced: plan.is_forced,
         mean_time_ms: plan.mean_time_ms,
     }
-}
-
-pub(super) fn does_more_work(best: &PlanVariant, latest: &PlanVariant) -> Option<bool> {
-    culprit_mssql::plan_replacement::does_more_work(run(best), run(latest))
-}
-
-pub(super) fn plan_span(plan: &PlanVariant) -> Option<(f64, f64)> {
-    culprit_mssql::plan_replacement::plan_span(run(plan))
 }
 
 pub(super) fn replaced_plan(query: &QueryStat) -> Option<(&PlanVariant, &PlanVariant)> {

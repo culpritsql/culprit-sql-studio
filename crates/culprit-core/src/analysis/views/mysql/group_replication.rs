@@ -74,7 +74,7 @@ pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicatio
         }
         let missing = !evidence.read_complete || count != source.records;
         sources.push(SourceOutcome {
-            source: source.source.clone(),
+            source: source.source_id()?,
             state: if missing { SourceState::Partial } else { source.state },
             reason: (if missing || source.state == SourceState::Partial {
                 Some(t!("view.group_replication.partial"))
@@ -278,7 +278,7 @@ pub fn unavailable(reason: &crate::i18n::Message) -> GroupReplicationReport {
         sources: [MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE]
             .into_iter()
             .map(|source| SourceOutcome {
-                source: source.into(),
+                source: culprit_model::SourceId::parse(source).expect("declared replication source"),
                 state: SourceState::Unavailable,
                 reason: Some(crate::LocalizedText::new(reason.clone())),
             })

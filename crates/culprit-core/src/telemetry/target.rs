@@ -1,5 +1,6 @@
 //! The subject of a collection is independent of the connection used to reach it.
 use super::{NativeIdentity, digest};
+use crate::telemetry::DatabaseIdentityExt;
 use crate::{DatabaseIdentity, EngineId, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

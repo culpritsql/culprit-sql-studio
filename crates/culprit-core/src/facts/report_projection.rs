@@ -10,7 +10,7 @@ pub(crate) enum CleanupObservation<'a> {
 }
 
 impl CleanupObservation<'_> {
-    pub(crate) fn is_empty_horizon(self) -> bool {
+    pub(crate) fn is_empty_horizon(&self) -> bool {
         matches!(self, Self::Horizon(row)
             if row.oldest_confirmed.is_none() && row.oldest_unattributed_versioning.is_none())
     }

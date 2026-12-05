@@ -11,7 +11,8 @@ pub use culprit_postgres_knowledge::maintenance_progress::{
     PostgresVacuumProgress,
 };
 
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[ts(export)]
 pub struct PostgresMaintenanceProgressObservation {
     pub observed_at: String,
     pub actor: ActivityKey,

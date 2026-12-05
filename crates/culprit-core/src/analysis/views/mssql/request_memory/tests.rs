@@ -157,7 +157,7 @@ fn conflicting_sources_duplicate_grants_and_invalid_native_values_are_rejected()
     changed.used_kibibytes = Some("-1".into());
     assert!(explain_read(&[&changed], None).is_err());
     let mut source = coverage(SourceState::Collected);
-    source.source = "wrong source".into();
+    source.source = culprit_model::SourceId::parse("wrong source").expect("valid fixture identifier");
     assert!(explain_read(&[&row], Some(&source)).is_err());
 }
 

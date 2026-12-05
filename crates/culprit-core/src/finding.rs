@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Capability, EngineId};
 use crate::{SnapshotDraft, t};
 
 pub use culprit_model::finding::{

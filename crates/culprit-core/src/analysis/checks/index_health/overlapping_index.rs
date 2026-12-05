@@ -184,7 +184,7 @@ fn overlapping_index_finding_decision<'s>(
     let (a, b) = (o.index, o.wider);
     let table_name = format!("{}.{}", a.schema, a.table);
     let mut decision = IndexDecision::new(
-        &format!("{}.{}", table_name, a.name),
+        format!("{}.{}", table_name, a.name),
         subject(SubjectKind::Index, format!("{}.{}", table_name, a.name)),
     );
     decision.severity = o.severity;
@@ -221,8 +221,10 @@ fn overlapping_index_finding_decision<'s>(
 fn word_overlapping(o: &OverlappingIndex<'_>) -> Words {
     let (a, b) = (o.index, o.wider);
     let table_name = format!("{}.{}", a.schema, a.table);
-    let mut words = Words::default();
-    words.title = t!("check.overlapping_index.title", index = &a.name, wider = &b.name, lead = o.lead);
+    let mut words = Words {
+        title: t!("check.overlapping_index.title", index = &a.name, wider = &b.name, lead = o.lead),
+        ..Words::default()
+    };
     words.summary = [
         t!(
             "check.overlapping_index.summary.keys",

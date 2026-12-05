@@ -9,7 +9,7 @@ pub(crate) use crate::{
     SnapshotDraft as Snapshot, TransactionActivity,
 };
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
-pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format, key, t};
+pub(crate) use culprit_model::{Fix, Severity, Unit, format, key, t};
 
 pub(crate) mod health;
 pub(crate) mod held_cleanup;
@@ -94,25 +94,6 @@ pub(crate) fn seen_once() -> String {
     )
 }
 
-/// How long the counters kept since the server started have counted, as a sentence says it mid-way: "since SQL Server
-/// started 3 days ago".
-pub(crate) fn uptime_phrase(snapshot: &Snapshot, access: EngineAccess) -> String {
-    uptime(snapshot, access, false)
-}
-
-/// [`uptime_phrase`] opening a sentence: "Since SQL Server started 3 days ago".
-pub(crate) fn uptime_opening(snapshot: &Snapshot, access: EngineAccess) -> String {
-    uptime(snapshot, access, true)
-}
-
-fn uptime(snapshot: &Snapshot, access: EngineAccess, opening: bool) -> String {
-    uptime_words(
-        pressure(snapshot).and_then(|pressure| pressure.uptime_hours),
-        crate::analysis::signals::engine_name(snapshot, access),
-        opening,
-    )
-}
-
 fn uptime_words(hours: Option<f64>, engine: &str, opening: bool) -> String {
     match (hours, opening) {
         (Some(h), opening) if h >= 47.0 => {
@@ -147,12 +128,6 @@ fn uptime_words(hours: Option<f64>, engine: &str, opening: bool) -> String {
 pub(crate) fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-}
-
-/// Server-level findings key on `server`, never the connection's name: finding ids travel into exports, PR comments
-/// and agent briefs, which must not name the connection. They only need to be stable within one connection's reports.
-pub(crate) fn server_key(_: &Snapshot) -> String {
-    "server".to_string()
 }
 
 /// A PostgreSQL size setting ("1GB", "512MB", "64kB", or a bare number of MB as `max_wal_size` reports it) in MB.

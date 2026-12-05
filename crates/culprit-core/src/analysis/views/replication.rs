@@ -48,7 +48,7 @@ pub fn explain_bounded(
         .sources
         .iter()
         .map(|source| outcome(source, counts.get(source.source.as_str()).copied().unwrap_or(0), read_complete))
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     let mut limitations = vec![
         t!("view.replication.limit.point"),
         t!("view.replication.limit.owner"),
@@ -166,7 +166,7 @@ fn render(row: &ReplicationObservation) -> ReplicationEntry {
     })
 }
 
-fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> SourceOutcome {
+fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Result<SourceOutcome> {
     let readable = matches!(source.state, SourceState::Collected | SourceState::Partial | SourceState::Empty);
     let incomplete = readable && (!read_complete || rows != source.records as usize);
     let reason = if incomplete {
@@ -176,11 +176,11 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> So
     } else {
         None
     };
-    SourceOutcome {
-        source: source.source.clone(),
+    Ok(SourceOutcome {
+        source: source.source_id()?,
         state: if incomplete { SourceState::Partial } else { source.state },
         reason: reason.map(crate::LocalizedText::raw),
-    }
+    })
 }
 
 #[cfg(test)]

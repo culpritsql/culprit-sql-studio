@@ -4,14 +4,14 @@ use crate::{CatalogObjectRef, Finding, SnapshotDraft as Snapshot, SubjectKind, d
 
 pub(super) fn redact_display_names(finding: &mut Finding, snapshot: Option<&Snapshot>, grammars: &[&GrammarProfile]) {
     let kind = finding.subject.kind;
-    let subject_name = finding.subject.name.as_str();
+    let subject_name = finding.base.subject.name.as_str();
     let evidence = snapshot.map(|snapshot| NameEvidence {
         snapshot,
-        refs: &finding.facts.catalog_refs,
-        table_name: finding.facts.table.as_deref().or((kind == SubjectKind::Table).then_some(subject_name)),
+        refs: &finding.base.facts.base.catalog_refs,
+        table_name: finding.base.facts.base.table.as_deref().or((kind == SubjectKind::Table).then_some(subject_name)),
         index_name: (kind == SubjectKind::Index).then_some(subject_name),
     });
-    for name in finding.facts.histogram_columns.iter_mut().chain(&mut finding.facts.index_keys) {
+    for name in finding.base.facts.base.histogram_columns.iter_mut().chain(&mut finding.base.facts.base.index_keys) {
         mask(name, grammars, |name| evidence.as_ref().is_some_and(|evidence| evidence.column(name)));
     }
     let mask_subject = needs_mask(subject_name, grammars)

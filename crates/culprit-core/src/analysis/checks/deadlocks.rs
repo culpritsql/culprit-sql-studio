@@ -313,7 +313,7 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
         Participants::TwoQueries => t!("check.deadlocks.who.two_queries"),
         Participants::Transactions(n) => t!("check.deadlocks.who.transactions", n = n, count = n.to_string()),
     };
-    let tables = if objects.is_empty() { t!("check.deadlocks.tables.unknown") } else { format::list(&objects) };
+    let tables = if objects.is_empty() { t!("check.deadlocks.tables.unknown") } else { format::list(objects) };
     let label = pattern.label();
     words.title = if dated > 0 && latest_only {
         t!(

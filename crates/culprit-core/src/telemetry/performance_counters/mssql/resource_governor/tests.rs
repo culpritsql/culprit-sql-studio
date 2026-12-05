@@ -108,9 +108,9 @@ fn sharing_withdraws_native_governor_identity_labels_and_statistics_clock_withou
         state: crate::SourceState::Collected,
         reason: None,
     }];
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample]);
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample]);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let samples = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
+    let samples = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
     assert_eq!(samples.len(), 1);
     assert_eq!(samples[0].counters[0].value, exact);
     assert_eq!(samples[0].properties.get(PERFORMANCE_COUNTER_WITHHELD_PROPERTY).map(String::as_str), Some("true"));

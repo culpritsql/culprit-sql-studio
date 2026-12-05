@@ -27,7 +27,7 @@ macro_rules! reads {
         pub enum FamilyRead { $($kind),+ }
 
         #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+        #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
         #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
         pub enum FamilyRow { $($kind($row)),+ }
 
@@ -76,7 +76,7 @@ reads! {
     Partitions(catalog::CatalogRow) => ("partitions", culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
     Triggers(catalog::CatalogRow) => ("triggers", culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
     Objects(catalog::CatalogRow) => ("objects", culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
-    CurrentRequestWork(activity::ActivityRow) => ("current-request-work", culprit_model::catalog_key!("provider.postgres.source.open_transactions"), &[]),
+    CurrentRequestWork(Box<activity::ActivityRow>) => ("current-request-work", culprit_model::catalog_key!("provider.postgres.source.open_transactions"), &[]),
     Settings(settings::SettingRow) => ("settings", culprit_model::catalog_key!("provider.postgres.source.settings"), &[]),
 }
 

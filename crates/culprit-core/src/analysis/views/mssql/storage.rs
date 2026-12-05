@@ -68,8 +68,8 @@ pub fn explain(read: &StorageRead) -> Result<StorageReport> {
                 let missing =
                     matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial)
                         && (!read.read_complete || rows != source.records);
-                SourceOutcome {
-                    source: source.source.clone(),
+                Ok(SourceOutcome {
+                    source: source.source_id()?,
                     state: if missing { SourceState::Partial } else { source.state },
                     reason: (if missing {
                         Some(t!("view.storage.limit.read"))
@@ -81,9 +81,9 @@ pub fn explain(read: &StorageRead) -> Result<StorageReport> {
                         None
                     })
                     .map(crate::LocalizedText::raw),
-                }
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>>>()?,
         source_state: state,
         read_complete: read.read_complete,
         native_rows,

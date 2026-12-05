@@ -10,9 +10,10 @@ fn invalid() -> crate::Error {
 pub(crate) fn protocol_partition(partition: &SourcePartition) -> culprit_protocol::SourcePartition {
     match partition {
         SourcePartition::Target => culprit_protocol::SourcePartition::Target,
-        SourcePartition::InstanceLocal { member, epoch } => {
-            culprit_protocol::SourcePartition::InstanceLocal { member: member.clone(), epoch: epoch.clone() }
-        }
+        SourcePartition::InstanceLocal { member, epoch } => culprit_protocol::SourcePartition::InstanceLocal {
+            member: member.clone().map(Into::into),
+            epoch: epoch.clone(),
+        },
     }
 }
 
@@ -25,7 +26,7 @@ fn description(source: &CollectionDescription) -> Result<CollectionDescriptionFi
     }
     let (target, scope) = match (&source.target, scope.as_ref(), source.source.as_str()) {
         (CollectionTarget::Shared(node), None, CLICKHOUSE_NODE_SOURCE) => {
-            (culprit_protocol::CollectionTarget::Shared(node.clone()), ReadScope::Node)
+            (culprit_protocol::CollectionTarget::Shared(node.clone().into()), ReadScope::Node)
         }
         (CollectionTarget::Database(target), None, CLICKHOUSE_OPERATIONAL_SOURCE) => {
             (culprit_protocol::CollectionTarget::Database(target.clone()), ReadScope::Database)

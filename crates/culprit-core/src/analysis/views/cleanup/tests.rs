@@ -4,7 +4,7 @@ use crate::{CleanupHolder, CleanupMechanism, TransactionActivity, telemetry::Pay
 use culprit_model::MeasurementScope;
 
 fn source(name: &str, state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: name.into(), state, reason: None }
+    SourceOutcome { source: culprit_model::SourceId::parse(name).unwrap(), state, reason: None }
 }
 
 fn persistent() -> crate::Observation {

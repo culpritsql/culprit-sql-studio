@@ -17,7 +17,7 @@ pub fn public_endpoint_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     )
 }
 
-struct Case {
+pub struct Case {
     production: bool,
     product: &'static str,
 }

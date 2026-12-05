@@ -9,6 +9,7 @@ pub mod commit_evidence;
 pub mod configured_log_rates;
 pub mod declared_read;
 pub mod included_columns;
+pub mod index_widening;
 pub mod last_actual_plans;
 pub mod native_failures;
 pub mod operational_sections;

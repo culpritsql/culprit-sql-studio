@@ -1,4 +1,5 @@
 use super::*;
+use crate::SnapshotDraft;
 use crate::telemetry::*;
 
 fn private_instance_read() -> InstanceResourceRead {
@@ -36,7 +37,7 @@ fn private_instance_read() -> InstanceResourceRead {
 
 fn snapshot_with_instance_read(read: InstanceResourceRead) -> SnapshotDraft {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.pressure.get_or_insert_with(crate::Pressure::default).instance_resources = Some(Box::new(read));
+    snapshot.pressure.get_or_insert_with(crate::Pressure::default).native.instance_resources = Some(Box::new(read));
     snapshot
 }
 
@@ -48,7 +49,7 @@ fn shared_instance_points_keep_exact_measurements_and_original_clocks_while_mask
     let snapshot = snapshot_with_instance_read(read.clone());
     let original = serde_json::to_value(&snapshot).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let retained = shared.pressure.as_ref().unwrap().instance_resources.as_ref().unwrap();
+    let retained = shared.pressure.as_ref().unwrap().native.instance_resources.as_ref().unwrap();
     assert!(retained.is_valid());
     assert_eq!(retained.observation, read.observation);
     assert_eq!(retained.source, read.source);
@@ -77,7 +78,7 @@ fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavail
     assert!(!read.is_valid(), "a non-singleton memory population cannot retain representative flags or values");
     let original = snapshot_with_instance_read(read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert!(shared.pressure.as_ref().unwrap().instance_resources.is_none());
+    assert!(shared.pressure.as_ref().unwrap().native.instance_resources.is_none());
     let gap = shared.sources.iter().find(|source| source.source == INSTANCE_RESOURCES_SOURCE).unwrap();
     assert_eq!(gap.state, crate::SourceState::Unavailable);
     assert_eq!(gap.reason_text(), Some(crate::t!("view.instance_resources.invalid").as_str()));
@@ -88,5 +89,5 @@ fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavail
         .unwrap(),
         serde_json::to_value(&shared).unwrap()
     );
-    assert!(original.pressure.as_ref().unwrap().instance_resources.is_some());
+    assert!(original.pressure.as_ref().unwrap().native.instance_resources.is_some());
 }

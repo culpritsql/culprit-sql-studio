@@ -56,7 +56,7 @@ pub fn explain_frame(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusR
     if limited {
         limitations.push(t!("view.session_census.limit.presentation"));
     }
-    let clients = client_groups::explain(frame);
+    let clients = client_groups::explain(frame)?;
     Ok(SessionCensusReport {
         context: frame.context(),
         observed_at: native.at.clone(),
@@ -64,7 +64,7 @@ pub fn explain_frame(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusR
         population: native.population,
         native_source: native.coverage.clone(),
         sources: vec![SourceOutcome {
-            source: native.coverage.source.clone(),
+            source: native.coverage.source_id()?,
             state: source_state,
             reason: (if gap {
                 Some(t!("view.session_census.limit.read"))

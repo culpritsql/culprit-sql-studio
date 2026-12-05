@@ -128,3 +128,11 @@ impl LockWaitRow {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn only_declared_native_lock_states_receive_a_positive() {
+    for state in LOCK_WAIT_STATES {
+        assert_eq!(waiting_on_lock(Some(state), false), Some(true), "{state}");
+    }
+}

@@ -368,7 +368,7 @@ fn malformed_rows_conflicting_coverage_and_duplicate_request_resources_cannot_en
         .is_err()
     );
     let mut wrong = source(SourceState::Partial);
-    wrong.source = "a different native source".into();
+    wrong.source = culprit_model::SourceId::parse("a different native source").expect("valid fixture identifier");
     assert!(explain(&[&row], Some(&wrong), None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).is_err());
     let mut changed = row.clone();
     changed.request.wait = None;

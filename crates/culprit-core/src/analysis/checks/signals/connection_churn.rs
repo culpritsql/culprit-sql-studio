@@ -116,7 +116,7 @@ fn new_connections(snapshot: &Snapshot, access: EngineAccess) -> Vec<ConnectionC
 }
 
 pub(crate) fn connection_period(snapshot: &Snapshot, engine: Engine) -> Option<Option<crate::ConnectionOutcomeRate>> {
-    snapshot.pressure.as_ref()?.connection_outcomes.as_ref().map(|read| {
+    snapshot.pressure.as_ref()?.native.connection_outcomes.as_ref().map(|read| {
         if !read.target.snapshot_namespace_comparison(snapshot).allows_comparison() {
             return None;
         }
@@ -293,16 +293,18 @@ mod native_period_tests {
         snapshot.server.database = "fixture".into();
         snapshot.bind_identity(read.target.database().unwrap().clone());
         snapshot.pressure = Some(Pressure {
-            uptime_hours: Some(10000.0),
-            signals: vec![Signal::new(
-                crate::signal_id::NEW_CONNECTIONS,
-                "controlled-legacy-rate",
-                999.0,
-                SignalUnit::PerSecond,
-                SignalScope::SinceStartup,
-            )],
-            connection_outcomes: Some(Box::new(read)),
-            ..Default::default()
+            base: culprit_model::resources::Pressure {
+                uptime_hours: Some(10000.0),
+                signals: vec![Signal::new(
+                    crate::signal_id::NEW_CONNECTIONS,
+                    "controlled-legacy-rate",
+                    999.0,
+                    SignalUnit::PerSecond,
+                    SignalScope::SinceStartup,
+                )],
+                ..Default::default()
+            },
+            native: crate::waits::PressureNative { connection_outcomes: Some(Box::new(read)), ..Default::default() },
         });
         snapshot
     }
@@ -332,7 +334,7 @@ mod native_period_tests {
     fn unknown_or_invalid_native_evidence_never_borrows_legacy_rate_age_or_another_database() {
         for change in ["reset", "clock", "header", "identity", "database", "engine", "incarnation"] {
             let mut snapshot = snapshot();
-            let read = snapshot.pressure.as_mut().unwrap().connection_outcomes.as_mut().unwrap();
+            let read = snapshot.pressure.as_mut().unwrap().native.connection_outcomes.as_mut().unwrap();
             match change {
                 "reset" => {
                     for counter in &mut read.observations[0].counters.counters {

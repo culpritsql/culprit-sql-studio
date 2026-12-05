@@ -358,8 +358,10 @@ fn words(case: &DeadRows<'_>, qualified: impl Fn(&str, &str) -> String) -> Words
 fn backlog_words(b: &Backlog<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
     let t = b.table;
     let table_name = t.qualified();
-    let mut words = Words::default();
-    words.title = t!("check.dead_rows.title", share = format::percent(b.ratio), table = &t.name);
+    let mut words = Words {
+        title: t!("check.dead_rows.title", share = format::percent(b.ratio), table = &t.name),
+        ..Words::default()
+    };
     let mut summary = vec![t!(
         "check.dead_rows.summary.dead",
         table = &table_name,
@@ -417,8 +419,10 @@ fn backlog_words(b: &Backlog<'_>, qualified: impl Fn(&str, &str) -> String) -> W
 fn scale_words(s: &ScaleFactor<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
     let t = s.table;
     let table_name = t.qualified();
-    let mut words = Words::default();
-    words.impact_label = t!("check.dead_rows.scale_factor.impact", trigger = format::count(s.trigger));
+    let mut words = Words {
+        impact_label: t!("check.dead_rows.scale_factor.impact", trigger = format::count(s.trigger)),
+        ..Words::default()
+    };
     words.title = t!(
         "check.dead_rows.scale_factor.title",
         table = &t.name,
@@ -454,8 +458,7 @@ fn disabled_words(d: &Disabled<'_>, qualified: impl Fn(&str, &str) -> String) ->
     let t = d.table;
     let table_name = t.qualified();
     let param = if d.toast { "toast.autovacuum_enabled" } else { "autovacuum_enabled" };
-    let mut words = Words::default();
-    words.impact_label = t!("check.dead_rows.disabled.impact", param = param);
+    let mut words = Words { impact_label: t!("check.dead_rows.disabled.impact", param = param), ..Words::default() };
     words.title = t!("check.dead_rows.disabled.title", table = &t.name, param = param);
     words.summary = if d.toast {
         t!("check.dead_rows.disabled.summary_toast", table = &table_name, option = d.option, param = param)

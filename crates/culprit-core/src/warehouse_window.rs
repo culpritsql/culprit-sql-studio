@@ -4,7 +4,7 @@ use crate::{
     WarehouseAnalysisLimitations,
     telemetry::{DiagnosticCaptureRef, TelemetryCollection},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use ts_rs::TS;
 
 pub use culprit_protocol::{

@@ -124,7 +124,7 @@ fn storage_item(report: &Report, file: &FileIo, profile: &Profile) -> Option<(f6
         name
     };
     let reference = file.reference();
-    let mut item = TileItem::new(ItemKind::Signal, reference.key().ok()?, label);
+    let mut item = TileItem::new(ItemKind::Signal, crate::signals::file_reference_key(&reference).ok()?, label);
     let latency = format::storage_latency(average);
     item.value = Some(if accounting(file) == IoAccounting::StorageOperation {
         match operation {
@@ -449,7 +449,7 @@ pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
             .take(4)
             .map(|f| {
                 let mut item = TileItem::new(ItemKind::Finding, f.id.clone(), f.title.clone());
-                item.finding_id = Some(f.id.clone());
+                item.finding_id = Some(f.id.to_string());
                 item.status = Some(if f.is_actionable() { severity_status(f.severity) } else { TileStatus::Info });
                 item
             })
@@ -524,7 +524,7 @@ pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
             let finding = report.findings.iter().find(|f| {
                 f.facts.signal_slot == Some(DashboardSignalSlot::FailingQuery) && f.queries.iter().any(|r| r.id == q.id)
             });
-            item.finding_id = finding.map(|f| f.id.clone());
+            item.finding_id = finding.map(|f| f.id.to_string());
             item.status = Some(
                 finding.filter(|f| f.is_actionable()).map(|f| severity_status(f.severity)).unwrap_or(TileStatus::Info),
             );
@@ -656,7 +656,7 @@ pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<crate
                 .map(|f| {
                     let mut item = TileItem::new(ItemKind::Finding, f.id.clone(), f.title.clone());
                     item.status = Some(severity_status(f.severity));
-                    item.finding_id = Some(f.id.clone());
+                    item.finding_id = Some(f.id.to_string());
                     item
                 })
                 .collect();

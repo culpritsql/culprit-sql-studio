@@ -1,15 +1,16 @@
 //! Material recorded network waits without exclusive elapsed-time or slow-client inference.
 
 use super::*;
+use crate::Workload;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, Scan, ScoreBasis, Tense, Verdict,
     Wording, Words,
-    evidence::{RateBasis, Requirement, query_stopped},
+    evidence::{RateBasis, Requirement},
 };
 use culprit_model::t;
 use culprit_model::waits::WaitClass;
-use culprit_model::{CheckId, Result, UtcInstant, finding::Actionability, workload::Workload};
+use culprit_model::{CheckId, Result, UtcInstant, finding::Actionability};
 use std::sync::LazyLock;
 
 const ID: &str = "network-wait";
@@ -26,25 +27,21 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
-pub(crate) struct NetworkWaitDiagnosis;
+pub(crate) struct NetworkWaitDiagnosis<'e> {
+    pub snapshot: &'e kit::ScanEvidence<&'e Snapshot>,
+}
 
-impl Diagnosis for NetworkWaitDiagnosis {
-    type Case<'s> = NetworkWait<'s>;
+impl<'e> Diagnosis for NetworkWaitDiagnosis<'e> {
+    type Case<'s> = NetworkWait<'e>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let fields = scan.base().fields();
-        let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
-        let complete = kit::complete_workload(workload, &fields.sources);
-        Ok(cases(workload, kit::app_queries(workload, scan.engine()), |q| {
-            query_stopped(workload, q, complete).is_some()
-        })
-        .into_iter()
-        .map(decision)
-        .collect())
+        let snapshot = *self.snapshot.open(scan)?;
+        let access = crate::EngineAccess::admitted(scan.engine());
+        Ok(network_waits_in(snapshot, access).into_iter().map(decision).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -56,7 +53,7 @@ impl Diagnosis for NetworkWaitDiagnosis {
     }
 }
 
-culprit_check_kit::diagnose!(NetworkWaitDiagnosis);
+culprit_check_kit::diagnose!(NetworkWaitDiagnosis<'_>);
 
 pub fn network_wait_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {

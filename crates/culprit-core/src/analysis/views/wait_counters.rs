@@ -9,7 +9,7 @@ use culprit_model::{EngineId, Error, MeasurementScope, Metric, Result, format, l
 pub const MAX_WAIT_COUNTER_ENTRIES: usize = 256;
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>> {
-    let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.wait_counters.as_deref()) else {
+    let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.wait_counters.as_deref()) else {
         return Ok(None);
     };
     // The original pool authority remains shared history. A later database scan cannot rebind it.
@@ -46,7 +46,7 @@ pub fn explain(read: &WaitCounterSnapshot, engine: EngineId) -> Result<WaitCount
         .sources
         .iter()
         .map(|source| outcome(source, counts.get(source.source.as_str()).copied().unwrap_or(0), read.read_complete))
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>>>()?;
     let partial = !read.read_complete
         || sources.iter().any(|source| {
             matches!(source.state, SourceState::Partial | SourceState::Unavailable | SourceState::NotApplicable)
@@ -169,7 +169,7 @@ fn scope(scope: MeasurementScope) -> String {
         MeasurementScope::Unknown => t!("view.wait_counters.unknown"),
     }
 }
-fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> SourceOutcome {
+fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Result<SourceOutcome> {
     let readable = matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
     let missing = readable && (!read_complete || rows != source.records as usize);
     let reason = if missing {
@@ -183,11 +183,11 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> So
     } else {
         None
     };
-    SourceOutcome {
-        source: source.source.clone(),
+    Ok(SourceOutcome {
+        source: source.source_id()?,
         state: if missing { SourceState::Partial } else { source.state },
         reason: (reason).map(crate::LocalizedText::raw),
-    }
+    })
 }
 fn invalid() -> Error {
     Error::invalid(t!("view.wait_counters.invalid"))

@@ -37,7 +37,6 @@ pub struct PlanAttachment {
 
 impl PlanAttachment {
     fn owner(&self) -> Option<crate::EngineId> {
-        use culprit_model::plan::NativePlanFacts;
         Some(self.facts.owner().clone())
     }
 }

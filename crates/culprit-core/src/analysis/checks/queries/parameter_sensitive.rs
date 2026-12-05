@@ -7,11 +7,12 @@ use culprit_model::finding::{Actionability, Category, CheckInfo, Confidence, Fin
 use culprit_model::{Fix, Metric, Unit, format, t};
 use std::{collections::BTreeSet, sync::LazyLock};
 
+use crate::Workload;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Verdict, Wording, Words, evidence::Requirement,
 };
-use culprit_model::{CheckId, MetricKey, Result, Roster, workload::Workload};
+use culprit_model::{CheckId, MetricKey, Result, Roster};
 
 const ID: &str = "parameter-sensitive";
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
@@ -101,7 +102,7 @@ fn histogram_tail(distribution: &RuntimeDistribution, lower_bound_ms: f64) -> Op
     let mut slow_samples = 0u64;
     for bucket in &distribution.histogram {
         if bucket.lower.milliseconds()? >= lower_bound_ms {
-            slow_samples = slow_samples.checked_add(bucket.samples.parse::<u64>().ok()?)?;
+            slow_samples = slow_samples.checked_add(bucket.samples.get())?;
         }
     }
     (samples as f64 >= MIN_RUNS && slow_samples as f64 >= MIN_TAIL_RUNS).then_some(HistogramTail {
@@ -160,30 +161,27 @@ enum TailSource {
 
 pub(crate) struct ParameterSensitiveDiagnosis<'a> {
     pub roster: &'a Roster,
+    pub snapshot: &'a super::super::pressure::kit::ScanEvidence<&'a Snapshot>,
 }
 
-impl Diagnosis for ParameterSensitiveDiagnosis<'_> {
-    type Case<'s> = ParameterSensitive<'s>;
+impl<'a> Diagnosis for ParameterSensitiveDiagnosis<'a> {
+    type Case<'s> = ParameterSensitive<'a>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let fields = scan.base().fields();
-        let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
+        let snapshot = *self.snapshot.open(scan)?;
+        let Some(workload) = snapshot.workload.as_ref() else { return Ok(Vec::new()) };
         let profile = scan.engine().spec();
         let candidates = workload.queries.iter().filter(|query| is_application_query(query, profile));
-        let threshold = fields
-            .settings
-            .iter()
-            .find(|setting| setting.name.eq_ignore_ascii_case("long_query_time"))
-            .and_then(|setting| threshold_ms(&setting.value));
+        let threshold = snapshot.setting("long_query_time").and_then(|setting| threshold_ms(&setting.value));
         selected_cases(workload, candidates, threshold, |query| {
             let Some(plan) = &query.plan else { return Ok(None) };
             self.roster.admit_value(plan).map_err(culprit_model::EngineRefusal::from)?;
             self.roster.require(&plan.engine)?;
-            Ok(plan.facts.compiled_parameters.clone())
+            Ok(plan.facts().compiled_parameters.clone())
         })?
         .into_iter()
         .map(|case| {

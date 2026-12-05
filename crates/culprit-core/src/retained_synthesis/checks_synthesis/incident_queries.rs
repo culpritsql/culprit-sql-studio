@@ -1,6 +1,8 @@
 //! One saved incident has one shared detail budget across affected, causal and candidate query roles.
 //! Omitting presentation detail never changes the original capture, native evidence or established role.
 use super::*;
+use crate::format;
+use crate::t;
 use culprit_model::locate_error;
 
 pub(super) fn limit_details(

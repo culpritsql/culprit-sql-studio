@@ -10,9 +10,9 @@ fn row(source: &str, histogram: bool) -> crate::Observation {
         RuntimeDistribution::native_histogram(
             source,
             vec![RuntimeHistogramBucket {
-                lower: RuntimeDuration::Picoseconds { value: "0".into() },
-                upper: RuntimeDuration::Picoseconds { value: u64::MAX.to_string() },
-                samples: "9007199254740993".into(),
+                lower: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(0) },
+                upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(u64::MAX) },
+                samples: culprit_model::Counter::new(9007199254740993),
             }],
         )
     } else {
@@ -24,7 +24,7 @@ fn row(source: &str, histogram: bool) -> crate::Observation {
             p95: None,
             p99: Some(RuntimeQuantile::HistogramUpperBound {
                 lower: None,
-                upper: RuntimeDuration::Picoseconds { value: "1".into() },
+                upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(1) },
             }),
             histogram: vec![],
             issue: None,
@@ -44,7 +44,7 @@ fn row(source: &str, histogram: bool) -> crate::Observation {
     )
 }
 fn outcome(source: &str, state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: source.into(), state, reason: None }
+    SourceOutcome { source: culprit_model::SourceId::parse(source).unwrap(), state, reason: None }
 }
 
 #[test]

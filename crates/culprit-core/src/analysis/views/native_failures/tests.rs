@@ -49,7 +49,11 @@ fn mssql_evidence(rows: Vec<MssqlExtendedEventObservation>) -> EngineFact {
 }
 
 fn source(evidence: &EngineFact, state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: primary_source(evidence).unwrap().to_owned(), state, reason: None }
+    SourceOutcome {
+        source: culprit_model::SourceId::parse(&primary_source(evidence).unwrap().to_owned()).unwrap(),
+        state,
+        reason: None,
+    }
 }
 
 #[test]

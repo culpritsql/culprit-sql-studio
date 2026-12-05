@@ -1,5 +1,8 @@
 //! Shared SQL for scan and retained catalog readers.
 
+use crate::{row::invalid_data, sql_time::utc_local_iso};
+use culprit_model::Result;
+
 pub fn foreign_keys() -> String {
     format!(
         r#"
@@ -367,7 +370,7 @@ OPTION(MAXDOP 1)
 "#;
 
 /// The DMV returns delimited identifiers. The shared lexer owns bracket escaping and quote boundaries.
-fn bracket_list(value: Option<String>) -> Result<Vec<String>> {
+pub fn bracket_list(value: Option<String>) -> Result<Vec<String>> {
     let Some(value) = value else {
         return Ok(Vec::new());
     };

@@ -7,11 +7,13 @@ use culprit_model::finding::Actionability;
 fn with_signals(engine: crate::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
     s.pressure = Some(Pressure {
-        uptime_hours: Some(72.0),
-        signals,
-        grants: vec![],
-        oldest_transaction: None,
-        ..Pressure::default()
+        base: culprit_model::resources::Pressure {
+            uptime_hours: Some(72.0),
+            signals,
+            oldest_transaction: None,
+            ..Default::default()
+        },
+        native: crate::waits::PressureNative { grants: vec![], ..Default::default() },
     });
     s
 }
@@ -111,7 +113,9 @@ fn memory_waits_need_an_amount_not_only_a_share() {
     let hours = s.workload.as_ref().unwrap().window_hours.unwrap();
     let other: f64 = s.waits.iter().filter(|w| w.category != "Memory").filter_map(|w| w.measured_wait_ms()).sum();
     let planted = (20.0 * MINUTE_MS * hours).max(other / 3.0);
-    s.waits.retain(|w| w.category != Some(culprit_model::waits::WaitClass::Memory));
+    s.waits.retain(|w| {
+        crate::waits::known_category_key(&w.category) != Some(culprit_model::waits::WaitClass::Memory.key())
+    });
     s.waits.push(WaitStat {
         mechanism: None,
         category: culprit_model::waits::WaitClass::Memory.category().into(),
@@ -514,7 +518,7 @@ fn mixed_retention_horizons_produce_separate_data_and_catalog_evidence() {
             ..Default::default()
         },
     );
-    let retention = snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap();
+    let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
     retention.holders[0].horizons.push(RetentionHorizon {
         protects: vec![CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
         native_name: "catalog_xmin".into(),
@@ -543,7 +547,7 @@ fn tied_and_partial_retainers_remain_explicit_without_pid_termination_sql() {
         &snapshot,
         &OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("43", 3600.0) },
     );
-    let retention = snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap();
+    let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
     retention.holders.push(second);
     retention.sources[0].state = SourceState::Partial;
     let findings = held_cleanup(&snapshot);
@@ -553,7 +557,7 @@ fn tied_and_partial_retainers_remain_explicit_without_pid_termination_sql() {
     assert!(findings.iter().all(|finding| finding.fix.as_ref().unwrap().sql.is_none()));
     assert!(findings.iter().all(|finding| finding.summary.contains("other retainers may be missing")
         && finding.summary.contains("this horizon: 2")));
-    snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().sources[0].state = SourceState::Unavailable;
+    snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state = SourceState::Unavailable;
     assert!(
         held_cleanup(&snapshot).is_empty(),
         "contradictory unavailable-source rows cannot establish a native diagnosis"
@@ -567,7 +571,8 @@ fn a_partial_recovery_horizon_remains_observed_context_without_exclusive_cleanup
         &mut snapshot,
         OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("42", 7200.0) },
     );
-    snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().sources[0].state = crate::SourceState::Partial;
+    snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =
+        crate::SourceState::Partial;
     let findings = held_cleanup(&snapshot);
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].facts.cleanup_visibility_complete, Some(false));

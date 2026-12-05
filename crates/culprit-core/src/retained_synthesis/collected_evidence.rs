@@ -26,6 +26,7 @@ pub use catalog_findings::{
     CatalogProvenance, RetainedCatalogAnalysis, analyze_catalog_originals_in, record_provenance,
     supports_catalog_findings,
 };
+pub(crate) use operational::analyze_operational_original_registered;
 pub use operational::{RetainedOperationalAnalysis, analyze_operational_original_in, supports_operational};
 pub(crate) use settings::analyze_settings_original_impl;
 pub use settings::{RetainedSettingsAnalysis, settings_read};
@@ -433,6 +434,7 @@ fn snapshot(
             .collect(),
     };
     Ok(Snapshot {
+        suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: policy.analysis_key.into(),
         connection: String::new(),

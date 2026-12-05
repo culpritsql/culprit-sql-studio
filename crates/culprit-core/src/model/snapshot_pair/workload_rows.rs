@@ -35,7 +35,7 @@ fn split_workload(row: Workload, native: &mut WorkloadNative) -> Result<portable
         total_cpu_ms: row.total_cpu_ms,
         total_executions: row.total_executions,
         query_count: row.query_count,
-        queries: queries,
+        queries,
         timeline: row.timeline,
         untracked_time_ms: row.untracked_time_ms,
         hourly_time_ms: row.hourly_time_ms,
@@ -71,7 +71,7 @@ fn join_workload(row: portable_workload::Workload, mut native: WorkloadNative) -
         total_cpu_ms: row.total_cpu_ms,
         total_executions: row.total_executions,
         query_count: row.query_count,
-        queries: queries,
+        queries,
         timeline: row.timeline,
         untracked_time_ms: row.untracked_time_ms,
         hourly_time_ms: row.hourly_time_ms,
@@ -179,17 +179,17 @@ fn split_query(row: QueryStat) -> Result<(portable_workload::QueryStat, Option<Q
             temporary_work: row.temporary_work.map(portable_temporary).transpose()?,
             first_seen: row.first_seen,
             last_seen: row.last_seen,
-            plans: plans,
+            plans,
             variant_family: row.variant_family,
-            plan: plan,
-            waits: waits,
+            plan,
+            waits,
             waits_coverage: row.waits_coverage,
             trend: row.trend,
             spread: row.spread,
-            costs: costs,
+            costs,
             rows_affected: row.rows_affected,
             plan_id: row.plan_id,
-            plan_history: plan_history,
+            plan_history,
         },
         has_native.then_some(native),
     ))
@@ -199,7 +199,7 @@ fn join_query(row: portable_workload::QueryStat, mut native: QueryNative) -> Res
     let plan = join_plan(row.plan, native.direct_plan)?;
     let plan_history = row
         .plan_history
-        .map(|history| {
+        .map(|history| -> Result<_> {
             Ok(crate::PlanHistory {
                 source: history.source,
                 kind: history.kind,
@@ -255,17 +255,17 @@ fn join_query(row: portable_workload::QueryStat, mut native: QueryNative) -> Res
         temporary_work: row.temporary_work.map(wire_temporary),
         first_seen: row.first_seen,
         last_seen: row.last_seen,
-        plans: plans,
+        plans,
         variant_family: row.variant_family,
-        plan: plan,
-        waits: waits,
+        plan,
+        waits,
         waits_coverage: row.waits_coverage,
         trend: row.trend,
         spread: row.spread,
-        costs: costs,
+        costs,
         rows_affected: row.rows_affected,
         plan_id: row.plan_id,
-        plan_history: plan_history,
+        plan_history,
     })
 }
 

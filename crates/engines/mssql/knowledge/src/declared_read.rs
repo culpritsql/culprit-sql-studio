@@ -54,6 +54,8 @@ impl<E: EngineTypes<Target = ()>> CaptureRecipe<E> {
     }
 }
 
+type ReadMeaning<E, Section> = fn(Option<&CapturedRead<E>>, &Coverage) -> Result<Option<Section>>;
+
 pub struct DeclaredRead<E: EngineTypes, Section> {
     pub source: Source,
     pub query: &'static str,
@@ -62,7 +64,7 @@ pub struct DeclaredRead<E: EngineTypes, Section> {
     pub available: fn(SqlServerVersion, ReadRoute) -> bool,
     pub recipe: CaptureRecipe<E>,
     pub admit: fn(&CollectionDescription<E>) -> Result<()>,
-    pub meaning: fn(Option<&CapturedRead<E>>, &Coverage) -> Result<Option<Section>>,
+    pub meaning: ReadMeaning<E, Section>,
     pub share: fn(Section) -> Section,
 }
 

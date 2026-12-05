@@ -16,9 +16,10 @@ use culprit_yugabyte_knowledge::retries::{
 use std::sync::LazyLock;
 
 const ID: &str = "internal-retries";
+static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[crate::engine_ids::YUGABYTE];
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("a valid check id"), Category::Queries);
-    declaration.applicability = Applicability::Engines(&[crate::engine_ids::YUGABYTE]);
+    declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
     // The upper evidence assessment verifies per-query native coverage. Absence of the local payload is not a clean result.
     declaration.requires = &[Requirement::Observed(|_| false)];
     declaration
@@ -73,7 +74,10 @@ impl Diagnosis for InternalRetriesDiagnosis<'_> {
                 || !row.identity.is_valid()
                 || query.native_identity.as_ref() != Some(&row.identity)
                 || query.id != row.identity.query_id
-                || crate::native_spec(scan.engine()).statement_counter_member(&row.identity).as_ref()
+                || crate::native_spec(scan.engine())
+                    .statement_counter_member(&row.identity)
+                    .map(SharedResourceIdentity::from)
+                    .as_ref()
                     != Some(&row.member)
             {
                 return Err(EngineRefusal::InvalidSource.into());
@@ -142,7 +146,7 @@ fn frequent_retries(snapshot: &Snapshot, access: crate::EngineAccess) -> Vec<Ret
             qualify(
                 query,
                 &crate::analysis::portable::query_retry_counts(counts),
-                &member,
+                &member.into(),
                 workload,
                 crate::analysis::all_stopped(snapshot, &[query]),
             )

@@ -1,5 +1,6 @@
 use super::*;
 use crate::facts::PostgresFact;
+use crate::format;
 
 fn copy() -> CurrentRequestWorkSnapshot {
     let mut input = snapshot();

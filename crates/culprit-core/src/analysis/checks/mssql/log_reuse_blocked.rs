@@ -215,8 +215,7 @@ fn log_reuse_blocked_finding(_: &Snapshot, case: BlockedLog<'_>) -> Finding {
 
 fn words(case: &BlockedLog<'_>) -> Words {
     let space = case.space;
-    let mut f = Words::default();
-    f.metric_labels = kit::metric_labels(&metrics(case));
+    let mut f = Words { metric_labels: kit::metric_labels(&metrics(case)), ..Words::default() };
 
     let share = format::percent(case.share);
     f.title = t!("check.log_reuse_blocked.title", name = &space.name, share = &share, reason = case.reason);

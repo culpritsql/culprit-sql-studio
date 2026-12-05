@@ -60,7 +60,9 @@ impl OtherWait {
             .waits
             .iter()
             .filter(|wait| crate::waits::known_category_key(&wait.category) == Some(class.key()))
-            .max_by(|a, b| a.wait_ms.total_cmp(&b.wait_ms))
+            .filter_map(|row| row.wait_ms.map(|duration| (row, duration)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(row, _)| row)
             .and_then(|wait| wait.wait_type.clone());
         Some(Self { native_name, ms, meaning })
     }

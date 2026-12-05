@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::CounterRatioReport>> {
-    let samples = snapshot.pressure.as_ref()?.resource_counters.as_ref()?;
+    let samples = snapshot.pressure.as_ref()?.native.resource_counters.as_ref()?;
     let samples = samples.iter().filter(|sample| !sample.ratios.is_empty()).cloned().collect::<Vec<_>>();
     if samples.is_empty() {
         return None;

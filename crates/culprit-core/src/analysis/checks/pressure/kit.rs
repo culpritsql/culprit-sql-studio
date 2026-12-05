@@ -55,7 +55,10 @@ pub(crate) fn text(key: &str, value: String) -> MetricEvidence {
     }
 }
 
-pub(crate) fn complete_workload(workload: &Workload, sources: &[SourceOutcome]) -> bool {
+pub(crate) fn complete_workload<P, C, V, W, T>(
+    workload: &culprit_model::workload::Workload<P, C, V, W, T>,
+    sources: &[SourceOutcome],
+) -> bool {
     !source_outcome(sources, workload.evidence_source())
         .is_some_and(|outcome| matches!(outcome.state, SourceState::Partial | SourceState::Unavailable))
         && !workload
@@ -161,8 +164,8 @@ pub(crate) fn app_queries(
 }
 
 pub(crate) fn statement_evidence(
-    workload: &Workload,
-    query: &culprit_model::workload::QueryStat,
+    workload: &crate::Workload,
+    query: &crate::QueryStat,
     severity: culprit_model::Severity,
 ) -> culprit_check_kit::Evidence {
     let share = workload.statement_share(query).min(1.0);

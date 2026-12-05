@@ -20,7 +20,6 @@ fn batch() -> PopulationSnapshots {
             .map(|id| RuntimePopulation {
                 identity: NativeIdentity::new(id),
                 label: Message::from("fixture population"),
-                native_properties: Default::default(),
             })
             .into(),
     };
@@ -127,8 +126,8 @@ fn the_requested_native_window_must_match_its_other_population_inputs() {
 fn observed_membership_is_bound_to_each_original_workload_window() {
     let mut input = batch();
     let membership = RuntimePopulationMembership::ObservedWindow {
-        from: "2026-10-11T11:00:00Z".into(),
-        until: "2026-10-11T12:00:00Z".into(),
+        from: culprit_model::UtcInstant::parse("2026-10-11T11:00:00Z").unwrap(),
+        until: culprit_model::UtcInstant::parse("2026-10-11T12:00:00Z").unwrap(),
     };
     input.catalog.as_mut().unwrap().membership = membership;
     for snapshot in std::iter::once(&mut input.requested).chain(&mut input.populations) {

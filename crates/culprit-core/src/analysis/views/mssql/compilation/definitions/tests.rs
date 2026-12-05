@@ -133,7 +133,11 @@ fn explained(
     selected_rows: u32,
     read_complete: bool,
 ) -> Result<CompilationReport> {
-    let outcome = SourceOutcome { source: row.source.to_string(), state: SourceState::Collected, reason: None };
+    let outcome = SourceOutcome {
+        source: culprit_model::SourceId::parse(&row.source.to_string()).unwrap(),
+        state: SourceState::Collected,
+        reason: None,
+    };
     let read = CapturedReadRef::new(
         source,
         CaptureIdentity {

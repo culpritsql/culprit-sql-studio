@@ -165,9 +165,9 @@ fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_label
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![point]);
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![point]);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let sets = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
+    let sets = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
     assert!(sets[0].is_valid());
     assert_eq!(sets[0].ratios[0].percent(&sets[0]).as_deref(), Some("99.99"));
     assert_eq!(sets[0].counters[0].value.integer(), Some(9_007_199_254_740_993));
@@ -186,7 +186,7 @@ fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_label
     let twice = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(
         serde_json::to_value(sets).unwrap(),
-        serde_json::to_value(&twice.pressure.as_ref().unwrap().resource_counters).unwrap()
+        serde_json::to_value(&twice.pressure.as_ref().unwrap().native.resource_counters).unwrap()
     );
 }
 
@@ -198,9 +198,9 @@ fn sharing_does_not_repair_a_malformed_original_pair_or_hide_its_failure_as_empt
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![point]);
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![point]);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert!(shared.pressure.as_ref().unwrap().resource_counters.is_none());
+    assert!(shared.pressure.as_ref().unwrap().native.resource_counters.is_none());
     assert!(shared.source_problem(&[crate::source_id::PERFORMANCE_COUNTERS]).is_some());
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-forged-input"));
 }

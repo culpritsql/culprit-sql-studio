@@ -44,7 +44,7 @@ fn brief_with_profile(
             product = &s.server.product,
             database = &s.server.database,
             environment = format!("{:?}", s.environment).to_lowercase(),
-            id = &finding.id,
+            id = finding.id.as_str(),
             actionability = finding.actionability.label(),
             severity = format!("{:?}", finding.severity).to_lowercase(),
             confidence = format!("{:?}", finding.confidence).to_lowercase(),

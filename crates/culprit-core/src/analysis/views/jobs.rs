@@ -124,7 +124,7 @@ pub fn execution_events_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Vec<
     execution_projection(read).map(|projection| projection.events)
 }
 
-pub(crate) fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> SourceOutcome {
+pub(crate) fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Result<SourceOutcome> {
     let readable = matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
     let missing = readable && (!read_complete || rows != source.records as usize);
     let reason = if missing {
@@ -138,11 +138,11 @@ pub(crate) fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: 
     } else {
         None
     };
-    SourceOutcome {
-        source: source.source.clone(),
+    Ok(SourceOutcome {
+        source: source.source_id()?,
         state: if missing { SourceState::Partial } else { source.state },
-        reason: (reason).map(crate::LocalizedText::raw),
-    }
+        reason: reason.map(crate::LocalizedText::raw),
+    })
 }
 pub(crate) fn entry(
     row: &crate::Observation,

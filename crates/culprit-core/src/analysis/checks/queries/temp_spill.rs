@@ -4,13 +4,13 @@ use crate::analysis::{
     evidence::{QueryMeasure, Requirement as Evidence},
     views::temporary_work::{self, TemporaryWorkEvidence},
 };
+use crate::{StatementTemporaryWork, Workload};
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Tense, Verdict, Wording, Words,
     evidence::RateBasis,
 };
 use culprit_model::finding::Actionability;
 use culprit_model::t;
-use culprit_model::workload::{StatementTemporaryWork, Workload};
 use culprit_model::{CheckId, MetricKey, Result};
 use std::sync::LazyLock;
 
@@ -77,16 +77,18 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(CheckId::parse("temp-spill").unwrap(), Category::Queries);
     declaration.requires = &[Requirement::Observed(|scan| {
         kit::assesses_all(scan, None, |query| {
-            query.temporary_work.as_ref().is_some_and(StatementTemporaryWork::has_measurements)
+            query.temporary_work.as_ref().is_some_and(culprit_model::workload::StatementTemporaryWork::has_measurements)
         })
     })];
     declaration
 });
 
-pub(crate) struct TempSpillDiagnosis;
+pub(crate) struct TempSpillDiagnosis<'e> {
+    pub snapshot: &'e crate::analysis::checks::pressure::kit::ScanEvidence<&'e Snapshot>,
+}
 
-impl Diagnosis for TempSpillDiagnosis {
-    type Case<'s> = TemporaryWork<'s>;
+impl<'e> Diagnosis for TempSpillDiagnosis<'e> {
+    type Case<'s> = TemporaryWork<'e>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
@@ -97,10 +99,10 @@ impl Diagnosis for TempSpillDiagnosis {
         use culprit_check_kit::evidence::query_stopped;
         use temporary_work::Measurement;
 
-        let fields = scan.base().fields();
-        let Some(workload) = fields.workload.as_ref() else { return Ok(vec![]) };
-        let complete = kit::complete_workload(workload, &fields.sources);
-        cases(workload, kit::app_queries(workload, scan.engine()), |query| {
+        let snapshot = *self.snapshot.open(scan)?;
+        let Some(workload) = snapshot.workload.as_ref() else { return Ok(vec![]) };
+        let complete = kit::complete_workload(workload, &snapshot.sources);
+        cases(workload, app_queries_in(snapshot, crate::EngineAccess::admitted(scan.engine())), |query| {
             query_stopped(workload, query, complete).is_some()
         })
         .into_iter()
@@ -152,7 +154,7 @@ impl Diagnosis for TempSpillDiagnosis {
     }
 }
 
-culprit_check_kit::diagnose!(TempSpillDiagnosis);
+culprit_check_kit::diagnose!(TempSpillDiagnosis<'_>);
 
 fn relevant_work(work: &StatementTemporaryWork) -> bool {
     match work {

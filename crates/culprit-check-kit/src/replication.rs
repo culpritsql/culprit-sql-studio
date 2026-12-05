@@ -6,7 +6,8 @@ use culprit_model::{MeasurementScope, format, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
 #[engine_owners(api = culprit_model)]
 pub enum ReplicationCondition {
     MovementSuspended,
@@ -60,7 +61,6 @@ pub struct ReplicationFieldGroup {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-
 pub struct Details {
     pub scope: MeasurementScope,
     pub conditions: Vec<ReplicationCondition>,

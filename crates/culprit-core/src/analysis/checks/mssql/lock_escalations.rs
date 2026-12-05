@@ -470,14 +470,14 @@ fn words(e: &EscalatedTable<'_>) -> Words {
         Some((b, n)) if n > 0.0 => {
             f.title = t!(
                 "check.lock_escalations.title.new",
-                table = &table,
+                table = table.as_str(),
                 n = n,
                 count = format::count(n),
                 since = crate::analysis::queries::short_when(&b.taken_at)
             );
             summary.push(t!(
                 "check.lock_escalations.summary.new",
-                table = &table,
+                table = table.as_str(),
                 n = n,
                 count = format::count(n),
                 when = crate::analysis::queries::when_phrase(&b.taken_at)
@@ -491,7 +491,7 @@ fn words(e: &EscalatedTable<'_>) -> Words {
         Some((b, _)) => {
             f.title = t!(
                 "check.lock_escalations.title.none_since",
-                table = &table,
+                table = table.as_str(),
                 n = total_n,
                 count = &total,
                 since_start = &since_start,
@@ -500,15 +500,20 @@ fn words(e: &EscalatedTable<'_>) -> Words {
             let when = crate::analysis::queries::when_phrase(&b.taken_at);
             summary.push(match started_on.as_deref() {
                 Some(on) => {
-                    t!("check.lock_escalations.summary.history_started_on", on = on, table = &table, when = when)
+                    t!(
+                        "check.lock_escalations.summary.history_started_on",
+                        on = on,
+                        table = table.as_str(),
+                        when = when
+                    )
                 }
-                None => t!("check.lock_escalations.summary.history", table = &table, when = when),
+                None => t!("check.lock_escalations.summary.history", table = table.as_str(), when = when),
             });
         }
         None => {
             f.title = t!(
                 "check.lock_escalations.title.first",
-                table = &table,
+                table = table.as_str(),
                 n = total_n,
                 count = &total,
                 since = &since_start
@@ -526,7 +531,7 @@ fn words(e: &EscalatedTable<'_>) -> Words {
                     };
                     t!(
                         "check.lock_escalations.summary.first_recent",
-                        table = &table,
+                        table = table.as_str(),
                         n = total_n,
                         count = &total,
                         since = &since,
@@ -536,7 +541,7 @@ fn words(e: &EscalatedTable<'_>) -> Words {
                 None => {
                     t!(
                         "check.lock_escalations.summary.first",
-                        table = &table,
+                        table = table.as_str(),
                         n = total_n,
                         count = &total,
                         since = &since
@@ -574,7 +579,7 @@ fn words(e: &EscalatedTable<'_>) -> Words {
             },
             None if !reads.is_empty() => {
                 let mut said = vec![
-                    t!("check.lock_escalations.suspects.no_writes", table = &table),
+                    t!("check.lock_escalations.suspects.no_writes", table = table.as_str()),
                     if e.rcsi {
                         t!("check.lock_escalations.suspects.reads_rcsi")
                     } else {
@@ -607,7 +612,7 @@ fn words(e: &EscalatedTable<'_>) -> Words {
                 let fk = e.unindexed_fk.as_ref().unwrap();
                 t!(
                     "check.lock_escalations.suspects.unindexed_fk",
-                    table = &table,
+                    table = table.as_str(),
                     fk_columns = &fk.fk_columns,
                     parent = &fk.parent
                 )
@@ -641,7 +646,7 @@ fn words(e: &EscalatedTable<'_>) -> Words {
         Some(_) => t!("check.lock_escalations.impact.none_new", n = total_n, count = &total),
         None => t!("check.lock_escalations.impact.total", n = total_n, count = &total),
     };
-    let target = e.access.profile().dialect().qualified(&[&schema, &table]);
+    let target = e.access.profile().dialect().qualified(&[schema, table]);
     let session = escalation_session_sql(&e.server.database, azure);
     // The loop in the likeliest statement's own verb: a delete or an update; anything else is the reader's to batch.
     let lp = match e.bulk {
@@ -661,12 +666,12 @@ fn words(e: &EscalatedTable<'_>) -> Words {
                 hint = if *keeps == Some(KeepsLocks::Hint) { "yes" } else { "no" }
             ),
             None if historical => {
-                t!("check.lock_escalations.fix.loop_history", table = &table, session = ESCALATION_SESSION)
+                t!("check.lock_escalations.fix.loop_history", table = table.as_str(), session = ESCALATION_SESSION)
             }
             None if e.bulk.is_some() => {
-                t!("check.lock_escalations.fix.loop_bulk", table = &table, session = ESCALATION_SESSION)
+                t!("check.lock_escalations.fix.loop_bulk", table = table.as_str(), session = ESCALATION_SESSION)
             }
-            None => t!("check.lock_escalations.fix.loop_unknown", table = &table, session = ESCALATION_SESSION),
+            None => t!("check.lock_escalations.fix.loop_unknown", table = table.as_str(), session = ESCALATION_SESSION),
         },
         sql: Some(match lp {
             Some(statement) => format!(
@@ -683,7 +688,7 @@ fn words(e: &EscalatedTable<'_>) -> Words {
         }),
         cost: None,
     });
-    f.verify = vec![t!("check.lock_escalations.verify", table = &table)];
+    f.verify = vec![t!("check.lock_escalations.verify", table = table.as_str())];
     f.caveats.push(t!("check.lock_escalations.caveat.counted_since_loaded"));
     f
 }

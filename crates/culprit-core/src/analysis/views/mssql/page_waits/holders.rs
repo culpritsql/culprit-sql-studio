@@ -18,7 +18,7 @@ pub fn explain_task_holders(
         || context.database_writable != focus.participant.database_writable
         || source.is_some_and(|source| {
             !matches!(&focus.page.native_key,
-            NativeRecordIdentity::Operational { source: expected, .. } if expected == &source.source)
+            NativeRecordIdentity::Operational { source: expected, .. } if **expected == *source.source)
         })
         || observation.is_some_and(|row| !focus.accepts_observation(context, row))
         || observation.is_some()

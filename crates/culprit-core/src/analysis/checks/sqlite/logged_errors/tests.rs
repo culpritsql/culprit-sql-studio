@@ -41,7 +41,7 @@ fn native_allocation_failure_codes_identify_an_affected_operation_without_naming
         assert_eq!(finding.subject.name, "affected-statement");
         assert!(finding.summary.contains("required to complete this operation"));
         assert!(finding.summary.contains("does not identify the memory consumer"));
-        assert!(finding.fix.expect("bounded next investigation").sql.is_none());
+        assert!(finding.fix.as_ref().expect("bounded next investigation").sql.is_none());
         let report = {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

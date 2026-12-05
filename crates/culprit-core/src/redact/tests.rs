@@ -1,5 +1,6 @@
 use super::plan::is_measurement;
 use super::*;
+use crate::SnapshotDraft;
 
 mod jobs;
 mod native_context;
@@ -869,16 +870,11 @@ fn population_selection_remains_correlated_without_sharing_native_replica_metada
         populations: vec![RuntimePopulation {
             identity: selected,
             label: crate::i18n::Message::from("private-replica-canary"),
-            native_properties: [("native-name".into(), "private-endpoint-canary".into())].into(),
         }],
     });
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let encoded = serde_json::to_string(&shared).unwrap();
-    assert!(
-        !encoded.contains("private-group-canary")
-            && !encoded.contains("private-replica-canary")
-            && !encoded.contains("private-endpoint-canary")
-    );
+    assert!(!encoded.contains("private-group-canary") && !encoded.contains("private-replica-canary"));
     assert_eq!(shared.options.as_ref().unwrap().workload_population, shared.workload.as_ref().unwrap().population);
     let mut measurement = snapshot.workload_measurement().unwrap();
     redact_measurement(&mut measurement);
@@ -930,7 +926,6 @@ fn top_level_population_discovery_never_shares_private_catalog_names_or_invents_
     catalog.populations.push(crate::RuntimePopulation {
         identity: crate::telemetry::NativeIdentity::new("private-top-level-group"),
         label: crate::i18n::Message::from("private-top-level-member"),
-        native_properties: [("replica_name".into(), "private-top-level-endpoint".into())].into(),
     });
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(shared.runtime_populations.is_none());
@@ -1249,7 +1244,7 @@ fn f67_explicit_plan_references_resolve_independently() {
 
     let observed = [missing_previous, missing_recommendation, missing_node].map(|finding| {
         let redacted = redact_finding_in(&finding, &checked).unwrap();
-        (redacted.summary, serde_json::to_string(&redacted.fix).unwrap())
+        (redacted.summary.clone(), serde_json::to_string(&redacted.fix).unwrap())
     });
     for (summary, fix) in observed {
         assert_eq!(summary, "Observed `SELECT '?'` during sampling.");
@@ -1260,7 +1255,7 @@ fn f67_explicit_plan_references_resolve_independently() {
         Some(crate::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
     let redacted = redact_finding_in(&original, &checked).unwrap();
     assert_eq!(redacted.summary, original.summary);
-    assert_eq!(redacted.fix.unwrap().sql.as_deref(), Some(sql));
+    assert_eq!(redacted.fix.as_ref().unwrap().sql.as_deref(), Some(sql));
 }
 
 #[test]
@@ -1278,7 +1273,7 @@ fn f67_conflicting_masks_withhold_executable_sql() {
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let redacted = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(redacted.summary, "…");
-    let fix = redacted.fix.unwrap();
+    let fix = redacted.fix.as_ref().unwrap();
     assert_eq!(fix.summary, "Compare `SELECT '?'` before deployment.");
     assert_eq!(fix.sql, None);
 }
@@ -1422,7 +1417,7 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let bound = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(bound.summary, "Observed `SELECT $body$foreign-finding-marker$body$` during sampling.");
-    assert_eq!(bound.fix.unwrap().sql.as_deref(), Some(sql));
+    assert_eq!(bound.fix.as_ref().unwrap().sql.as_deref(), Some(sql));
 
     let index = snapshot.queries().iter().position(|query| query.id == finding.queries[0].id).unwrap();
     let mut baseline = snapshot.queries()[index].clone();
@@ -1505,7 +1500,7 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
-    assert_eq!(shared.fix.unwrap().sql.as_deref(), Some(mysql_literal));
+    assert_eq!(shared.fix.as_ref().unwrap().sql.as_deref(), Some(mysql_literal));
     let restricted = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     assert!(matches!(
         crate::ResolvedSnapshot::resolve(&snapshot, &restricted),
@@ -1644,7 +1639,7 @@ fn f83_column_and_index_names_must_match_their_catalog_binding() {
         let mut finding = report.findings[0].clone();
         finding.queries.clear();
         finding.subject = Subject { kind: SubjectKind::Index, name: name.into() };
-        finding.facts = crate::FindingFacts {
+        finding.facts.base = culprit_model::FindingFacts {
             table: Some("shop.orders".into()),
             histogram_columns: vec![name.into()],
             index_keys: vec![name.into()],

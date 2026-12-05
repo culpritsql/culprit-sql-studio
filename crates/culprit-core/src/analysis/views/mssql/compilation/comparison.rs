@@ -21,7 +21,7 @@ pub fn compare(input: CompilationEvidence<'_>, previous: &CompilationBaseline) -
     let Some(source) = input.source else {
         return Ok(unavailable(report, Issue::SourceUnavailable));
     };
-    if source.source != previous.source {
+    if *source.source != *previous.source {
         return Ok(unavailable(report, Issue::DifferentSource));
     }
     let (Some(before), Some(after)) = (&previous.context, input.context) else {

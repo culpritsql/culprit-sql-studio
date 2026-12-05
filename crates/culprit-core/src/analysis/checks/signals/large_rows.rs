@@ -298,7 +298,7 @@ pub(crate) fn restate_large_rows_in(
     let facts = f.facts.large_rows.as_ref()?;
     let table = snapshot.tables.iter().find(|t| t.qualified().eq_ignore_ascii_case(&f.subject.name))?;
     let case = large_table(snapshot, profile, table, facts.rows, facts.size, facts.large, listed.to_vec());
-    Some(large_table_finding(snapshot, case).summary)
+    Some(large_table_finding(snapshot, case).summary.clone())
 }
 
 fn large_rows_finding(snapshot: &Snapshot, case: LargeRows<'_>) -> Finding {

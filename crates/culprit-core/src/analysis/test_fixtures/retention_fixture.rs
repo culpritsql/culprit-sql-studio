@@ -48,7 +48,7 @@ pub(crate) fn install(snapshot: &mut Snapshot, display: OpenTransaction) {
     let holder = observation(snapshot, &display);
     let sources = vec![RetentionSourceCoverage { source: holder.source.clone(), state: SourceState::Collected }];
     let pressure = snapshot.pressure.get_or_insert_with(Default::default);
-    pressure.retention = Some(RetentionSnapshot {
+    pressure.native.retention = Some(RetentionSnapshot {
         coverage: RetentionCoverage {
             native_sources: vec![holder.source.clone()],
             qualified_horizons: vec![CleanupHorizon::Data, CleanupHorizon::Catalog],

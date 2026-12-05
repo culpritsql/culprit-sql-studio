@@ -24,10 +24,6 @@ impl YsqlIndexBuildProgress {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-
 pub fn limitation() -> String {
     t!("view.maintenance_progress.limit.ysql")
 }

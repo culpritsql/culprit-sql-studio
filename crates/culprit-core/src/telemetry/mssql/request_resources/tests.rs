@@ -218,7 +218,7 @@ fn sharing_request_memory_removes_client_identity_and_literals_without_changing_
         user: Some("private-user-canary".into()),
         host: Some("private-host-canary".into()),
     });
-    snapshot.pressure.get_or_insert_default().request_memory = Some(RequestMemorySnapshot {
+    snapshot.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
         context: context(&value.observed_at),
         source: value.source.clone(),
         observed_at: value.observed_at.clone(),
@@ -228,13 +228,13 @@ fn sharing_request_memory_removes_client_identity_and_literals_without_changing_
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));
-    let shared_grant = &shared.pressure.as_ref().unwrap().request_memory.as_ref().unwrap().observations[0];
+    let shared_grant = &shared.pressure.as_ref().unwrap().native.request_memory.as_ref().unwrap().observations[0];
     assert!(shared_grant.request.as_ref().unwrap().client.is_none());
     assert_eq!(shared_grant.identity, value.identity);
     assert_eq!(shared_grant.scope, value.scope);
     assert_eq!(shared_grant.requested_kibibytes, value.requested_kibibytes);
     assert_eq!(shared_grant.resource_observation, value.resource_observation);
-    assert_eq!(snapshot.pressure.as_ref().unwrap().request_memory.as_ref().unwrap().observations[0], value);
+    assert_eq!(snapshot.pressure.as_ref().unwrap().native.request_memory.as_ref().unwrap().observations[0], value);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(

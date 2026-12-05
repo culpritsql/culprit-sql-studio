@@ -94,7 +94,7 @@ pub fn compare_terminal_plans(
         return Err(invalid_response());
     }
     let max_bytes = MAX_SAMPLE_PLAN_BYTES.min(byte_budget / 2);
-    let shape = |focus| {
+    let shape = |focus| -> Result<_> {
         let Some(row) = selected_row(rows, focus)? else { return Ok(None) };
         let Some(raw) = row.payload(max_bytes)? else { return Ok(None) };
         let parsed = parse_recorded(raw).map_err(|_| invalid_response())?;

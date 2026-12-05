@@ -1,5 +1,6 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, and Cleanup captures.
 use crate::evidence::NativeProjection;
+use crate::source_id;
 mod mssql;
 use super::*;
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;

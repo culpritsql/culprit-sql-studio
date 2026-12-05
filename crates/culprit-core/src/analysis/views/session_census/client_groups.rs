@@ -93,7 +93,7 @@ enum GroupDetails {
     Recent,
 }
 
-pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> ClientReports {
+pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> crate::Result<ClientReports> {
     let identities = frame.rows().map(|row| &row.observation.key.session).collect::<BTreeSet<_>>();
     let verified = frame.is_qualified() && frame.read_complete();
     let sessions = if verified {
@@ -101,10 +101,10 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> ClientReports {
     } else {
         Vec::new()
     };
-    ClientReports {
+    Ok(ClientReports {
         captured: captured(frame, &sessions, identities.len() as u32),
-        recent: recent::explain(frame, &sessions, identities.len() as u32),
-    }
+        recent: recent::explain(frame, &sessions, identities.len() as u32)?,
+    })
 }
 fn groups<'source: 'session, 'session>(
     sessions: impl IntoIterator<Item = &'session ClientSession<'source>>,

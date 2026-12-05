@@ -998,7 +998,7 @@ pub struct QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = Wait
     /// plan per statement.
     pub plan_id: Option<String>,
     // Where retained plan statistics come from when they have a different lifetime from statement statistics.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plan_history: Option<PlanHistory<P>>,
 }
@@ -1245,7 +1245,7 @@ pub struct PlanHistory<P = PortablePlan> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub captured_plan_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub captured_plan: Option<P>,
 }

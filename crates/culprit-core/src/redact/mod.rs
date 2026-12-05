@@ -350,7 +350,7 @@ fn redact_snapshot_with<E>(
         resources::redact(resources),
     )
     .unwrap_or_default();
-    if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.wait_counters.take()) {
+    if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.native.wait_counters.take()) {
         // The raw carrier is validated before masking. Sharing never repairs an invalid original population.
         let names = read.sources.iter().map(|source| source.source.clone()).collect::<Vec<_>>();
         let result = wait_counters::redact(read, &snapshot.server);
@@ -361,11 +361,12 @@ fn redact_snapshot_with<E>(
             result,
         );
         if let Some(pressure) = &mut s.pressure {
-            pressure.wait_counters = redacted;
+            pressure.native.wait_counters = redacted;
         }
         for source in &mut s.sources {
-            if names.contains(&source.source) {
-                source.source = wait_counters::source_name(&source.source);
+            if names.iter().any(|name| source.source == name.as_str()) {
+                source.source = culprit_model::SourceId::try_from(wait_counters::source_name(&source.source))
+                    .expect("a redacted source name keeps a valid ID");
             }
         }
     }
@@ -396,7 +397,7 @@ fn redact_snapshot_with<E>(
     for (_, source, message) in withheld_before_scrub {
         s.record_unavailable_evidence(source, message);
     }
-    if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.instance_resources.take()) {
+    if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.native.instance_resources.take()) {
         let retained = admit_shared_evidence(
             &mut s,
             crate::telemetry::INSTANCE_RESOURCES_SOURCE,
@@ -404,10 +405,10 @@ fn redact_snapshot_with<E>(
             instance_resources::redact(read),
         );
         if let Some(pressure) = &mut s.pressure {
-            pressure.instance_resources = retained;
+            pressure.native.instance_resources = retained;
         }
     }
-    let counters = s.pressure.as_mut().and_then(|pressure| pressure.resource_counters.take());
+    let counters = s.pressure.as_mut().and_then(|pressure| pressure.native.resource_counters.take());
     if let Some(counters) = counters {
         let (clerks, counters): (Vec<_>, Vec<_>) =
             counters.into_iter().partition(crate::telemetry::memory_clerk_candidate);
@@ -428,7 +429,7 @@ fn redact_snapshot_with<E>(
             result,
         );
         if let Some(pressure) = &mut s.pressure {
-            pressure.resource_counters = redacted;
+            pressure.native.resource_counters = redacted;
         }
     }
     if let Some(identity) = &mut s.identity {
@@ -487,7 +488,7 @@ fn redact_snapshot_with<E>(
     for (_, source, message) in withheld_after_scrub {
         s.record_unavailable_evidence(source, message);
     }
-    let configured = s.pressure.as_mut().and_then(|pressure| pressure.configured_log_rates.take());
+    let configured = s.pressure.as_mut().and_then(|pressure| pressure.native.configured_log_rates.take());
     if let Some(evidence) = configured {
         let redacted = admit_shared_evidence(
             &mut s,
@@ -496,10 +497,10 @@ fn redact_snapshot_with<E>(
             mssql::configured_log_rates::redact(evidence),
         );
         if let Some(pressure) = &mut s.pressure {
-            pressure.configured_log_rates = redacted;
+            pressure.native.configured_log_rates = redacted;
         }
     }
-    let connections = s.pressure.as_mut().and_then(|pressure| pressure.connection_outcomes.take());
+    let connections = s.pressure.as_mut().and_then(|pressure| pressure.native.connection_outcomes.take());
     if let Some(evidence) = connections {
         let redacted = admit_shared_evidence(
             &mut s,
@@ -508,7 +509,7 @@ fn redact_snapshot_with<E>(
             connection_outcomes::redact(evidence),
         );
         if let Some(pressure) = &mut s.pressure {
-            pressure.connection_outcomes = redacted;
+            pressure.native.connection_outcomes = redacted;
         }
     }
     let redacted_statement_work = s.take_statement_work().map(|read| {

@@ -7,16 +7,26 @@ use culprit_model::{Result, Roster, SnapshotBase, finding::Finding};
 use crate::analysis::{checks, plugin_scan};
 
 /// Run a previously opened scan. A caller may supply owner-bound diagnoses and extension checks.
-fn analyze_builtins(scan: &Scan<'_>, roster: &Roster, extra: &[&dyn Check]) -> Result<Vec<Finding>> {
-    let parameter = checks::queries::parameter_sensitive::ParameterSensitiveDiagnosis { roster };
-    let big_result = checks::signals::big_result::BigResultDiagnosis { roster };
+fn analyze_builtins(
+    scan: &Scan<'_>,
+    roster: &Roster,
+    evidence: &checks::pressure::kit::ScanEvidence<&crate::SnapshotDraft>,
+    extra: &[&dyn Check],
+) -> Result<Vec<Finding>> {
+    let parameter = checks::queries::parameter_sensitive::ParameterSensitiveDiagnosis { roster, snapshot: evidence };
+    let big_result = checks::signals::big_result::BigResultDiagnosis {
+        snapshot: evidence,
+        plans: CheckEngines::Admitted(roster).plans(),
+    };
     let portable: &[&dyn Check] = &[
         &parameter,
         &big_result,
+        &checks::queries::RegressionDiagnosis { snapshot: evidence },
+        &checks::queries::TempSpillDiagnosis { snapshot: evidence },
         &checks::deadlocks::DeadlocksDiagnosis,
         &checks::signals::replica_lag::ReplicaLagDiagnosis,
         &checks::signals::untrusted_constraint::UntrustedConstraintDiagnosis,
-        &checks::pressure::network_wait::NetworkWaitDiagnosis,
+        &checks::pressure::network_wait::NetworkWaitDiagnosis { snapshot: evidence },
         &checks::postgres::checkpoint_pressure::CheckpointPressureDiagnosis,
         &checks::mssql::actual::PortableLastActualPlans,
     ];
@@ -123,12 +133,12 @@ fn analyze_with_native_signals(
     let retention = snapshot
         .pressure
         .as_ref()
-        .and_then(|pressure| pressure.retention.clone())
+        .and_then(|pressure| pressure.native.retention.clone())
         .map(|value| ScanEvidence::new(origin.clone(), value));
     let threadpool = ScanEvidence::new(origin.clone(), pressure::worker_pressure::worker_queue(snapshot, access));
     let clickhouse = ScanEvidence::new(origin.clone(), snapshot.clickhouse_observations().cloned().collect());
     let retries = ScanEvidence::new(
-        origin,
+        origin.clone(),
         workload
             .iter()
             .enumerate()
@@ -137,15 +147,16 @@ fn analyze_with_native_signals(
                 Some(yugabyte::internal_retries::RetryReading {
                     query_position,
                     identity: query.native_identity.clone()?,
-                    member,
+                    member: member.into(),
                     counts: query_retry_counts(counts),
                 })
             })
             .collect(),
     );
+    let snapshot_evidence = ScanEvidence::new(origin, snapshot);
     let signals: &[&dyn Check] = &[
-        &signals::planning_time::PlanningTimeDiagnosis { memory: Some(&memory) },
-        &signals::log_volume::LogVolumeDiagnosis { targets: Some(&targets) },
+        &signals::planning_time::PlanningTimeDiagnosis { snapshot: &snapshot_evidence, memory: Some(&memory) },
+        &signals::log_volume::LogVolumeDiagnosis { snapshot: &snapshot_evidence, targets: Some(&targets) },
         &signals::connection_churn::ConnectionChurnDiagnosis { period: period.as_ref() },
         &signals::operational_errors::OperationalErrorsDiagnosis { counters: &counters },
         &pressure::held_cleanup::HeldCleanupDiagnosis { retention: retention.as_ref() },
@@ -154,7 +165,7 @@ fn analyze_with_native_signals(
         &yugabyte::internal_retries::InternalRetriesDiagnosis { evidence: &retries },
     ];
     let checks = signals.iter().chain(extra).copied().collect::<Vec<_>>();
-    analyze_builtins(scan, source.roster(), &checks)
+    analyze_builtins(scan, source.roster(), &snapshot_evidence, &checks)
 }
 
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'_>) -> Result<Vec<Box<dyn Check + 'a>>> {

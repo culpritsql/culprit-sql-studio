@@ -45,7 +45,7 @@ pub(crate) fn explain(
     }
     Ok(JobsReport {
         context: read.context.clone(),
-        sources: vec![outcome(coverage, row_count, read_complete)],
+        sources: vec![outcome(coverage, row_count, read_complete)?],
         read_complete,
         native_rows: coverage.records,
         observed_rows: row_count as u32,

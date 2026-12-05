@@ -52,7 +52,7 @@ fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_
     assert_eq!(finding.actionability, Actionability::Information);
     assert!(finding.queries.is_empty());
     assert!(finding.metrics.iter().all(|metric| metric.unit != Unit::Ratio));
-    assert!(finding.fix.unwrap().sql.is_none());
+    assert!(finding.fix.as_ref().unwrap().sql.is_none());
     assert_eq!(finding.facts.workload_dependency, Some(WorkloadDependency::Independent));
     assert!(finding.title.contains("OPTION (RECOMPILE)"));
     assert!(finding.caveats.contains(&t!("view.compilation.limit.lifetime")));
@@ -124,7 +124,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     .remove(0);
     assert_eq!(finding.severity, Severity::Medium);
     assert!(finding.metrics.iter().any(|metric| metric.unit == Unit::Ratio && metric.value > 0.9));
-    assert!(finding.fix.unwrap().summary.contains("keep the hint if"));
+    assert!(finding.fix.as_ref().unwrap().summary.contains("keep the hint if"));
     snapshot.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap().plan_ms = None;
     let historical = {
         let snapshot: &crate::SnapshotDraft = &snapshot;

@@ -3,6 +3,7 @@ use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::telemetry::MssqlDataset;
+use crate::{key, t};
 use culprit_model::locate_error;
 pub(super) mod agent_steps;
 
@@ -439,7 +440,6 @@ mod dataset_tests {
         assert!(!task_dataset.accepts_retained_observation(memory));
         assert!(!memory_dataset.accepts_retained_observation(task));
         assert!(!task_dataset.accepts_retained_observation(None));
-        assert!(accepts_dataset_observation(SnapshotDataset::Settings, None));
     }
 }
 

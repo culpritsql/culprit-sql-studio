@@ -11,7 +11,8 @@ pub const MAX_CONNECTION_OUTCOME_REPORT_ENTRIES: usize = 256;
 /// An ordinary scan may display independently retained facts when its own namespace is unknown. It never gains
 /// attribution from that display; known contradictions are rejected by the same comparison used for findings.
 pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<ConnectionOutcomeReport>> {
-    let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.connection_outcomes.as_deref()) else {
+    let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.connection_outcomes.as_deref())
+    else {
         return Ok(None);
     };
     match read.target.snapshot_namespace_comparison(snapshot) {
@@ -129,8 +130,8 @@ pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Res
             let observed = counts.get(source.source.as_str()).copied().unwrap_or_default();
             let gap = matches!(source.state, SourceState::Collected | SourceState::Partial | SourceState::Empty)
                 && (!read_complete || observed != source.records as usize);
-            SourceOutcome {
-                source: source.source.clone(),
+            Ok(SourceOutcome {
+                source: source.source_id()?,
                 state: if gap { SourceState::Partial } else { source.state },
                 reason: (if gap {
                     Some(t!("view.connection_outcomes.limit.read"))
@@ -140,9 +141,9 @@ pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Res
                     None
                 })
                 .map(crate::LocalizedText::raw),
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     Ok(ConnectionOutcomeReport {
         target: snapshot.target.clone(),
         context: snapshot.context.clone(),

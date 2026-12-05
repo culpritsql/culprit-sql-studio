@@ -896,7 +896,7 @@ fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
                 forwarded_per_day: None,
                 sql: None,
                 queries: listed.iter().map(|q| advice_query(s, q)).collect(),
-                finding_id: Some(f.id.clone()),
+                finding_id: Some(f.id.to_string()),
             });
         }
         // Listed where the heap-table check found it worth a finding (its size and rate bars), so the two agree.
@@ -923,7 +923,7 @@ fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
                 forwarded_per_day: per_day,
                 sql: None,
                 queries: Vec::new(),
-                finding_id: Some(f.id.clone()),
+                finding_id: Some(f.id.to_string()),
             });
         }
         let secondary = s
@@ -960,7 +960,7 @@ fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
                 forwarded_per_day: None,
                 sql: None,
                 queries: Vec::new(),
-                finding_id: Some(f.id.clone()),
+                finding_id: Some(f.id.to_string()),
             });
         }
     }
@@ -1277,7 +1277,7 @@ mod tests {
         let with_finding =
             advice.candidates.iter().find(|c| c.finding_id.is_some()).expect("a linked candidate").clone();
         let id = with_finding.finding_id.clone().unwrap();
-        for f in r.findings.iter_mut().filter(|f| f.id == id) {
+        for f in r.findings.iter_mut().filter(|f| *f.id == *id) {
             f.inactive = true;
         }
         let after = {

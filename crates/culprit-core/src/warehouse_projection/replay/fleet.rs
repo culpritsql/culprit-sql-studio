@@ -148,7 +148,7 @@ async fn evaluate_fleet(
             }
             Err(error) => return Err(error.into()),
         };
-        if !crate::evidence::matches_resource_hint(&hint, &range)? {
+        if !crate::evidence::matches_resource_hint(hint, &range)? {
             return Err(DeliveryProblem::Integrity.error().into());
         }
         if !selection.accepts_acquisition(&range.manifest().collected_from, &range.manifest().collected_until) {
@@ -312,7 +312,7 @@ fn project_derived(
                     Some(DerivedQueryIdentity::SharedActivity { member_id, member_kind, .. }) => {
                         Some(WarehouseFleetSharedGroup {
                             member_id: member_id.clone(),
-                            member_kind: *member_kind,
+                            member_kind: (*member_kind).into(),
                             label: shared_group_label(*member_kind, &member_id[..member_id.len().min(12)]),
                         })
                     }
@@ -413,7 +413,7 @@ fn partition_shared_group(partition: &SourcePartition) -> Result<Option<Warehous
         .unwrap_or_else(|| member_id[..member_id.len().min(12)].to_string());
     Ok(Some(WarehouseFleetSharedGroup {
         member_id,
-        member_kind: member.kind,
+        member_kind: member.kind.into(),
         label: shared_group_label(member.kind, &short_name),
     }))
 }

@@ -1,7 +1,6 @@
 //! SQL Server and Azure SQL.
 
 use super::*;
-use crate::Fix;
 mod execution_profile;
 mod performance_counters;
 use culprit_mssql_portable as portable;
@@ -209,7 +208,9 @@ impl NativeEngineSpec for Mssql {
     fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
         use crate::{SnapshotOptIn::*, facts::mssql};
         match opt_in {
-            RequestMemory => snapshot.pressure.as_ref().is_some_and(|pressure| pressure.request_memory.is_some()),
+            RequestMemory => {
+                snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.request_memory.is_some())
+            }
             PageWaitTargets => mssql::page_waits(snapshot).is_some(),
             TaskSpace => mssql::task_space(snapshot).is_some(),
             MemoryFailures => mssql::memory_failures(snapshot).is_some(),
@@ -219,7 +220,7 @@ impl NativeEngineSpec for Mssql {
                 snapshot
                     .pressure
                     .as_ref()
-                    .and_then(|pressure| pressure.instance_resources.as_deref())
+                    .and_then(|pressure| pressure.native.instance_resources.as_deref())
                     .is_some_and(|read| answers(&read.source.source) && read.is_valid())
                     || mssql::memory_clerks(snapshot).is_some_and(|read| {
                         read.description.target.engine() == snapshot.server.engine

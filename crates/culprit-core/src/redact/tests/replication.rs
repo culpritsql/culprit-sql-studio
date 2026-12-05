@@ -1,4 +1,5 @@
 use super::*;
+use crate::SnapshotDraft;
 use crate::{DatabaseIdentity, ErrorCode, MeasurementScope, ResetMarker, telemetry::*};
 use std::collections::BTreeMap;
 
@@ -17,7 +18,7 @@ fn snapshot(engine: crate::EngineId, read: ReplicationSnapshot) -> SnapshotDraft
         _ => panic!("the test has no fixture for this engine"),
     };
     let mut snapshot: Snapshot = serde_json::from_str(text).unwrap();
-    snapshot.pressure.get_or_insert_default().replication = Some(Box::new(read));
+    snapshot.pressure.get_or_insert_default().native.replication = Some(Box::new(read));
     snapshot
 }
 
@@ -164,7 +165,7 @@ fn geo() -> GeoReplicationSample {
 }
 
 fn shared_read(snapshot: &SnapshotDraft) -> &ReplicationSnapshot {
-    snapshot.pressure.as_ref().unwrap().replication.as_ref().unwrap()
+    snapshot.pressure.as_ref().unwrap().native.replication.as_ref().unwrap()
 }
 
 fn assert_private_and_idempotent(original: &SnapshotDraft, shared: &SnapshotDraft) {
@@ -585,7 +586,7 @@ fn an_invalid_original_native_key_is_withheld_instead_of_becoming_valid_through_
     assert!(!read.is_valid_read(false));
     let original = snapshot(crate::engine_ids::POSTGRES, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert!(shared.pressure.as_ref().unwrap().replication.is_none());
+    assert!(shared.pressure.as_ref().unwrap().native.replication.is_none());
     assert_private_and_idempotent(&original, &shared);
     assert!(!shared_read(&original).is_valid_read(false), "sharing does not repair the original receipt/key mismatch");
 }

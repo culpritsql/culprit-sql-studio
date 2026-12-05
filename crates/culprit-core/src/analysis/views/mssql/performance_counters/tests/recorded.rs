@@ -25,7 +25,7 @@ fn snapshot(recorded: RecordedPerformanceCounters) -> Snapshot {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample()]);
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample()]);
     crate::facts::mssql::set_database_performance_counters(&mut snapshot, Some(recorded));
     snapshot
 }
@@ -226,7 +226,7 @@ fn unavailable_marker_roundtrips_without_acquiring_original_identity_or_shared_s
 #[test]
 fn malformed_shared_counter_rows_cannot_withdraw_or_relabel_an_authenticated_selected_population() {
     let mut scan = snapshot(captured(original()));
-    scan.pressure.as_mut().unwrap().resource_counters.as_mut().unwrap()[0].scope = MeasurementScope::Database;
+    scan.pressure.as_mut().unwrap().native.resource_counters.as_mut().unwrap()[0].scope = MeasurementScope::Database;
     let report = {
         let snapshot = scan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

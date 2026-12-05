@@ -284,7 +284,7 @@ fn unavailable_plan_or_contemporary_maintenance_does_not_become_a_proven_writer(
 fn wrong_source_changed_request_and_injected_payload_are_rejected() {
     let (focus, context, row) = fixture();
     let mut wrong = source(SourceState::Partial);
-    wrong.source = "unrelated native source".into();
+    wrong.source = culprit_model::SourceId::parse("unrelated native source").expect("valid fixture identifier");
     assert!(
         explain_writers(
             &focus,

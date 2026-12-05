@@ -51,7 +51,7 @@ fn captured_distribution(p50: f64, p99: f64, bins: &[[f64; 3]]) -> RuntimeDistri
         source: "test.retained-runs".into(),
         origin: RuntimeDistributionOrigin::CapturedRuns,
         population: DistributionPopulation::CapturedSamples {
-            sample_count: bins.iter().map(|b| b[2] as u64).sum::<u64>().to_string(),
+            sample_count: culprit_model::Counter::new(bins.iter().map(|b| b[2] as u64).sum()),
         },
         p50: Some(RuntimeQuantile::sample(p50)),
         p95: None,
@@ -61,7 +61,7 @@ fn captured_distribution(p50: f64, p99: f64, bins: &[[f64; 3]]) -> RuntimeDistri
             .map(|[lower, upper, samples]| RuntimeHistogramBucket {
                 lower: RuntimeDuration::Milliseconds { value: *lower },
                 upper: RuntimeDuration::Milliseconds { value: *upper },
-                samples: (*samples as u64).to_string(),
+                samples: culprit_model::Counter::new(*samples as u64),
             })
             .collect(),
         issue: None,
@@ -224,12 +224,12 @@ fn missing_median_and_malformed_native_bins_do_not_manufacture_a_distribution() 
     query.spread.as_mut().unwrap().distributions[0].p50 = None;
     query.spread.as_mut().unwrap().distributions[0].p95 = Some(RuntimeQuantile::sample(2.0));
     assert!(tail_shape(&query).is_none(), "p95 or mean is not a median");
-    for malformed in ["negative-bound", "negative-count", "reversed", "infinite"] {
+    assert!(serde_json::from_str::<culprit_model::Counter>(r#""-1""#).is_err());
+    for malformed in ["negative-bound", "reversed", "infinite"] {
         let mut query = histogram();
         let bucket = &mut query.spread.as_mut().unwrap().distributions[0].histogram[2];
         match malformed {
             "negative-bound" => bucket.lower = RuntimeDuration::Milliseconds { value: -1.0 },
-            "negative-count" => bucket.samples = "-1".into(),
             "reversed" => bucket.upper = RuntimeDuration::Milliseconds { value: 4.0 },
             "infinite" => bucket.upper = RuntimeDuration::Milliseconds { value: f64::INFINITY },
             _ => unreachable!(),
@@ -338,7 +338,7 @@ fn quantiles_from_separate_reads_or_without_a_lower_bound_never_prove_a_tail() {
     let summary = |source: &str, p50, p99| RuntimeDistribution {
         source: source.into(),
         origin: RuntimeDistributionOrigin::StatementSummary,
-        population: DistributionPopulation::NativeCounters { sample_count: Some("1000".into()) },
+        population: DistributionPopulation::NativeCounters { sample_count: Some(culprit_model::Counter::new(1000)) },
         p50,
         p95: None,
         p99,
@@ -381,7 +381,17 @@ fn the_kit_and_legacy_entries_word_the_same_observed_runtime_variation() {
         let contributions = culprit_check_kit::Contributions::default();
         let paired = snapshot.checked_pair().unwrap();
         let scan = Scan::open(paired.base(), engine, &contributions).unwrap();
-        let check = ParameterSensitiveDiagnosis { roster: &roster };
+        let fields = paired.base().fields();
+        let evidence = crate::analysis::checks::pressure::kit::ScanEvidence::new(
+            culprit_model::SectionProvenance {
+                engine: engine.id(),
+                scan_id: Some(fields.id.clone()),
+                database: fields.identity.clone(),
+                taken_at: fields.taken_at.clone(),
+            },
+            &snapshot,
+        );
+        let check = ParameterSensitiveDiagnosis { roster: &roster, snapshot: &evidence };
         let found = culprit_check_kit::Check::run(&check, &scan).unwrap();
         let [portable] = found.as_slice() else { panic!("expected one observation") };
         assert_eq!(portable.id.as_str(), legacy.id.as_str());

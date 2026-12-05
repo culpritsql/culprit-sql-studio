@@ -72,7 +72,7 @@ fn the_finding_reuses_qualified_native_spill_guidance_size_and_verification() {
     assert_eq!(finding.summary, native.detail);
     assert_eq!(finding.fix.as_ref().unwrap().summary, native.fix);
     assert_eq!(finding.verify, [native.verify]);
-    assert!(finding.fix.unwrap().sql.is_none());
+    assert!(finding.fix.as_ref().unwrap().sql.is_none());
     assert_eq!(finding.queries[0].plan_node, Some(41));
     assert_eq!(plan.facts.memory_granted_kb, Some(512.0));
 }
@@ -103,7 +103,7 @@ fn hash_spills_above_native_tvp_and_local_inputs_cannot_get_statistics_or_sort_c
         crate::analysis::plan_fixture::edit(plan, |plan| plan.root.children.push(rows));
         let finding = spill(&snapshot);
         assert!(finding.summary.contains("mismatch alone does not establish"));
-        let fix = finding.fix.unwrap();
+        let fix = finding.fix.as_ref().unwrap();
         assert!(fix.sql.is_none());
         assert!(!fix.summary.contains("statistics") && !fix.summary.contains("required order"));
         assert!(!fix.summary.contains("150") && !fix.summary.contains("2019"));
@@ -128,7 +128,7 @@ fn a_plan_only_warning_preserves_the_symptom_without_inventing_operator_cause_or
         assert!(finding.summary.contains("does not establish its size, elapsed cost or cause"));
         assert_eq!(finding.queries[0].plan_node, None);
         assert!(finding.fix.as_ref().unwrap().sql.is_none());
-        assert!(finding.fix.unwrap().summary.contains("Establish the mechanism before changing"));
+        assert!(finding.fix.as_ref().unwrap().summary.contains("Establish the mechanism before changing"));
         assert!(finding.verify[0].contains("owned test environment"));
         assert!(!finding.verify[0].contains("should be gone"));
     }
@@ -146,7 +146,7 @@ fn the_selected_native_operator_cannot_borrow_another_spills_sort_advice() {
     let finding = spill(&snapshot);
     assert_eq!(finding.queries[0].plan_node, Some(41));
     assert!(finding.title.contains("Hash Match"));
-    assert!(!finding.fix.unwrap().summary.contains("required order"));
+    assert!(!finding.fix.as_ref().unwrap().summary.contains("required order"));
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn a_native_disabled_feedback_verdict_adds_context_without_replacing_the_spill_o
         finding.summary,
         t!(
             "check.plan_warnings.summary.spill_with_feedback",
-            spill = baseline.summary,
+            spill = baseline.summary.clone(),
             feedback = t!("insight.memory_grant_feedback.detail")
         )
     );

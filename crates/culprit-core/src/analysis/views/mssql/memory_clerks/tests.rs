@@ -337,7 +337,7 @@ fn snapshot() -> Snapshot {
 #[test]
 fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipeline_gap() {
     let mut snapshot = snapshot();
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample(0)]);
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(0)]);
     let report = explain_snapshot(&snapshot).unwrap().unwrap();
     assert!(report.context.is_none());
     assert!(report.native_source.is_none());
@@ -345,7 +345,7 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
     assert!(report.read_complete.is_none());
     assert_eq!(report.entries.len(), 1);
     let pressure = snapshot.pressure.as_mut().unwrap();
-    pressure.resource_counters.as_mut().unwrap()[0].counters[1].unit = CounterUnit::Bytes;
+    pressure.native.resource_counters.as_mut().unwrap()[0].counters[1].unit = CounterUnit::Bytes;
     let report = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -364,7 +364,7 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
 #[test]
 fn sharing_withholds_clerk_labels_but_keeps_an_explicit_repeatable_gap() {
     let mut original = snapshot();
-    original.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample(0)]);
+    original.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(0)]);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &original;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -384,7 +384,7 @@ fn sharing_withholds_clerk_labels_but_keeps_an_explicit_repeatable_gap() {
     assert_eq!(report.source_state, Some(SourceState::Unavailable));
     assert!(report.source_reason.is_some());
     assert_eq!(
-        original.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap()[0].properties["name"],
+        original.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap()[0].properties["name"],
         "private clerk name"
     );
 }

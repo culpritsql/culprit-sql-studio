@@ -18,10 +18,11 @@ const LAST_STATS: &str = "LAST_QUERY_PLAN_STATS";
 const LIVE_PROFILING: &str = "LIGHTWEIGHT_QUERY_PROFILING";
 
 const SETTING_SCORE: f64 = 4.8;
+static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_mssql_portable::ID];
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl =
         CheckDecl::new(culprit_model::CheckId::parse(ID).expect("declared check ID"), Category::Configuration);
-    decl.applicability = Applicability::Engines(&[culprit_mssql_portable::ID]);
+    decl.applicability = Applicability::Engines(APPLICABLE_ENGINES);
     decl.requires = &[Requirement::Observed(|scan| {
         let fields = scan.base().fields();
         !fields.settings.is_empty() && fields.workload.as_ref().is_some_and(|w| !w.queries.is_empty())

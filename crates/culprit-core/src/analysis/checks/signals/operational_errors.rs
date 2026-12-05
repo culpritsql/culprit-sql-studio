@@ -233,10 +233,12 @@ fn words(e: &ErrorCounter) -> Words {
         ),
     };
     let delta = e.recent.as_ref().map(|(_, delta)| *delta);
-    let mut words = Words::default();
-    words.title = match delta {
-        Some(delta) => t!("check.operational_errors.title.new", label = &label, count = format::count(delta)),
-        None => t!("check.operational_errors.title.history", label = &label, count = format::count(c.count)),
+    let mut words = Words {
+        title: match delta {
+            Some(delta) => t!("check.operational_errors.title.new", label = &label, count = format::count(delta)),
+            None => t!("check.operational_errors.title.history", label = &label, count = format::count(c.count)),
+        },
+        ..Words::default()
     };
     let mut summary = vec![why];
     summary.push(match c.since.as_deref() {

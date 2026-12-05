@@ -85,7 +85,8 @@ fn outer_namespace_uses_shared_incarnation_comparison_and_keeps_unknown_display_
             .unwrap();
     snapshot.server.database = "app".into();
     snapshot.bind_identity(original.context.target.database().unwrap().clone());
-    snapshot.pressure.get_or_insert_with(Default::default).configured_log_rates = Some(Box::new(original.clone()));
+    snapshot.pressure.get_or_insert_with(Default::default).native.configured_log_rates =
+        Some(Box::new(original.clone()));
     assert!(explain_snapshot(&snapshot).unwrap().is_some());
     let mut alias = DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "FIXTURE.INVALID.", 1433, None);
     alias.incarnation = original.context.target.database().unwrap().incarnation.clone();

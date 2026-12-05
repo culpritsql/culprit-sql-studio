@@ -56,8 +56,8 @@ fn observed(before: &CollectionDescription) -> QueryHistoryDescription {
     after.population_catalog = Some(crate::NativeRuntimePopulationCatalog {
         source: crate::source_id::QUERY_STORE.into(),
         membership: RuntimePopulationMembership::ObservedWindow {
-            from: after.interval.from.clone(),
-            until: after.interval.until.clone(),
+            from: culprit_model::UtcInstant::parse(&after.interval.from.clone()).unwrap(),
+            until: culprit_model::UtcInstant::parse(&after.interval.until).unwrap(),
         },
         partitioned: true,
         requires_selection: false,
@@ -214,8 +214,8 @@ fn observed_membership_cannot_change_original_interval_waits_properties_or_nativ
             }
             "membership-window" => {
                 after.population_catalog.as_mut().unwrap().membership = RuntimePopulationMembership::ObservedWindow {
-                    from: "2026-11-19T13:00:01Z".into(),
-                    until: after.interval.until.clone(),
+                    from: culprit_model::UtcInstant::parse("2026-11-19T13:00:01Z").unwrap(),
+                    until: culprit_model::UtcInstant::parse(&after.interval.until).unwrap(),
                 }
             }
             _ => unreachable!(),
