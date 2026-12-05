@@ -23,12 +23,14 @@ pub async fn mi_interval_projection_preserves_original_scope_wide_values_and_par
         assert_eq!(capture.source(), &source);
         assert_eq!(capture.captured_rows(TelemetryStream::ResourceSamples), Some(records.len() as u32));
         if let Some(row) = capture.records().first() {
-            let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::ManagedInstance(native)) =
-                &row.row().record
-            else {
-                panic!()
+            let TelemetryRecord::ResourceSample(record) = &row.row().record else {
+                panic!("expected a resource sample");
             };
-            assert!(native.replica_id.is_none() && native.replica_role.is_none());
+            assert_eq!(record.replica_id(), None);
+            let culprit_core::telemetry::ResourceSampleRecord::ManagedInstance(native) = record else {
+                panic!("expected the original managed-instance interval");
+            };
+            assert_eq!(record.at(), native.ended_at);
             assert_eq!(native.io_bytes_read.as_deref(), Some("9223372036854775807"));
         }
     }
