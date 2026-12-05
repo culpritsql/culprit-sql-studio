@@ -63,8 +63,8 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&LogVolumeCheck),
         Kit(&LockTimeCheck),
         Kit(&BigResultCheck),
-        Legacy(&HotRowsCheck),
-        Legacy(&LockEscalationsCheck),
+        Kit(&HotRowsCheck),
+        Kit(&LockEscalationsCheck),
         Kit(&LastPageInsertCheck),
         Kit(&UntrustedConstraintCheck),
         Kit(&MissingHistogramCheck),
@@ -161,16 +161,7 @@ pub(crate) fn lock_ms(q: &QueryStat) -> f64 {
     q.observed_wait_ms(crate::telemetry::WaitClass::Lock).unwrap_or(0.0)
 }
 
-/// A total wait to the second under an hour: "1 min 29 s", where `format::duration` would round 88,960 ms down to
-/// "1 min" next to an average that says otherwise, and 152 s up to "3 min".
-pub(crate) fn total_wait(ms: f64) -> String {
-    let seconds = (ms / 1_000.0).round();
-    if !(60.0..3_600.0).contains(&seconds) {
-        return format::duration(ms);
-    }
-    let (minutes, rest) = ((seconds / 60.0).floor(), seconds % 60.0);
-    if rest == 0.0 { format!("{minutes:.0} min") } else { format!("{minutes:.0} min {rest:.0} s") }
-}
+pub(crate) use culprit_check_kit::workload_finding::total_wait;
 
 pub(crate) fn severity_score(f: &mut Finding) {
     f.impact.score = f.impact.score.max(base_score(f.severity));

@@ -252,3 +252,14 @@ pub fn runs_of<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, q: &Qu
         _ => runs_phrase(workload, q.executions),
     }
 }
+
+/// A total wait to the second under an hour: "1 min 29 s", where `format::duration` would round 88,960 ms down to
+/// "1 min" next to an average that says otherwise, and 152 s up to "3 min".
+pub fn total_wait(ms: f64) -> String {
+    let seconds = (ms / 1_000.0).round();
+    if !(60.0..3_600.0).contains(&seconds) {
+        return format::duration(ms);
+    }
+    let (minutes, rest) = ((seconds / 60.0).floor(), seconds % 60.0);
+    if rest == 0.0 { format!("{minutes:.0} min") } else { format!("{minutes:.0} min {rest:.0} s") }
+}

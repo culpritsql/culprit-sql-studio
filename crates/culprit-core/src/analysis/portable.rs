@@ -157,7 +157,7 @@ fn analyze_with_native_signals(
 
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
-    use checks::{index_health, indexes, maintenance, mssql};
+    use checks::{index_health, indexes, maintenance};
     let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
     let snapshot = source.wire();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
@@ -189,17 +189,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
     result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan.base())?);
-    use crate::engine_ids;
-    let owner = source.engine().id();
-    if owner == engine_ids::MSSQL {
-        let evidence = mssql::kit::MssqlCheckEvidence::open(scan, inputs)?;
-        macro_rules! bound {
-            ($($marker:path),+ $(,)?) => {
-                $(result.push(Box::new(evidence.bind($marker)));)+
-            };
-        }
-        bound!(mssql::hot_rows::HotRowsCheck, mssql::lock_escalations::LockEscalationsCheck,);
-    }
     Ok(result)
 }
 
