@@ -13,7 +13,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
-use culprit_protocol::collector_fleet::{DiscoveryPartition, IntervalDiscoveryRequest};
+use culprit_protocol::collector_fleet::IntervalDiscoveryRequest;
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;

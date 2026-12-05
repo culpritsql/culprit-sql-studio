@@ -112,6 +112,12 @@ impl CollectionTarget {
     }
 
     /// The canonical target key used in immutable records and checkpoint indexes.
+    pub fn scoped_id(&self, domain: &str, source: &str, identity: &impl Serialize) -> Result<String> {
+        let bytes = serde_json::to_vec(&(domain, self.telemetry_id()?, source, identity))
+            .map_err(|_| culprit_model::locate_error!(invalid_page()))?;
+        Ok(culprit_model::plan::digest(&bytes))
+    }
+
     pub fn telemetry_id(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(invalid_page());
@@ -153,6 +159,40 @@ pub enum SourcePartition {
 }
 
 impl SourcePartition {
+    pub fn scoped_id(
+        &self,
+        domain: &str,
+        target: &CollectionTarget,
+        source: &str,
+        identity: &impl Serialize,
+    ) -> Result<String> {
+        match self {
+            Self::Target => target.scoped_id(domain, source, identity),
+            partition => target.scoped_id(domain, source, &(partition, identity)),
+        }
+    }
+
+    pub fn qualifies_database(&self, database: &DatabaseIdentity) -> bool {
+        self.is_valid_for(&CollectionTarget::Database(database.clone())) && self.is_qualified()
+    }
+
+    /// Native interval discovery uses the same database, source and partition namespace as the retained capture.
+    pub fn captured_interval(
+        &self,
+        database: &DatabaseIdentity,
+        source: &str,
+        interval: &culprit_model::TelemetryInterval,
+    ) -> Result<crate::CapturedRange> {
+        let target = CollectionTarget::Database(database.clone());
+        if !self.is_valid_for(&target) || !self.is_qualified() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(crate::CapturedRange {
+            scope_id: self.scoped_id("outbox-source-v1", &target, source, &())?,
+            range: crate::TelemetryRange::NativeInterval { interval: interval.clone() }.canonical()?,
+        })
+    }
+
     pub fn is_valid_for(&self, target: &CollectionTarget) -> bool {
         target.is_valid()
             && self.has_valid_shape()

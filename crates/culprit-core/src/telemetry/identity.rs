@@ -16,9 +16,9 @@ impl CollectionDescription {
             return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
         match &self.partition {
-            SourcePartition::Target => target_scoped_id("logical-source-v1", &self.target, &self.source, &()),
+            SourcePartition::Target => self.target.scoped_id("logical-source-v1", &self.source, &()),
             SourcePartition::InstanceLocal { member, .. } => {
-                target_scoped_id("logical-source-v1", &self.target, &self.source, &("instance-local", member))
+                self.target.scoped_id("logical-source-v1", &self.source, &("instance-local", member))
             }
         }
     }
@@ -60,14 +60,15 @@ impl CollectionDescription {
 /// Plain Activity receipts include the epoch, activity population and measurement scope.
 pub(super) fn activity_receipt_scope_id(scope: &super::DiagnosticScope) -> Option<String> {
     let super::DiagnosticPopulation::Activity { population } = scope.population else { return None };
-    partition_scoped_id(
-        "outbox-source-v1",
-        &scope.target,
-        &scope.source,
-        &scope.partition,
-        &activity_identity(&scope.native_epoch, population, scope.measurement_scope, &()),
-    )
-    .ok()
+    scope
+        .partition
+        .scoped_id(
+            "outbox-source-v1",
+            &scope.target,
+            &scope.source,
+            &activity_identity(&scope.native_epoch, population, scope.measurement_scope, &()),
+        )
+        .ok()
 }
 
 fn activity_identity<'a>(
@@ -80,47 +81,8 @@ fn activity_identity<'a>(
 }
 
 fn source_scoped_id(domain: &str, source: &CollectionDescription, identity: &impl Serialize) -> Result<String> {
-    partition_scoped_id(domain, &source.target, &source.source, &source.partition, identity)
+    source.partition.scoped_id(domain, &source.target, &source.source, identity)
 }
-fn partition_scoped_id(
-    domain: &str,
-    target: &super::CollectionTarget,
-    source: &str,
-    partition: &SourcePartition,
-    identity: &impl Serialize,
-) -> Result<String> {
-    match partition {
-        SourcePartition::Target => target_scoped_id(domain, target, source, identity),
-        partition => target_scoped_id(domain, target, source, &(partition, identity)),
-    }
-}
-/// Native interval discovery and capture must use the same database/source namespace.
-pub fn captured_native_interval(
-    database: &DatabaseIdentity,
-    source: &str,
-    partition: &SourcePartition,
-    interval: &super::TelemetryInterval,
-) -> Result<super::CapturedRange> {
-    let target = super::CollectionTarget::Database(database.clone());
-    if !partition.is_valid_for(&target) || !partition.is_qualified() {
-        return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
-    }
-    Ok(super::CapturedRange {
-        scope_id: partition_scoped_id("outbox-source-v1", &target, source, partition, &())?,
-        range: super::TelemetryRange::NativeInterval { interval: interval.clone() }.canonical()?,
-    })
-}
-fn target_scoped_id(
-    domain: &str,
-    target: &super::CollectionTarget,
-    source: &str,
-    identity: &impl Serialize,
-) -> Result<String> {
-    let bytes = serde_json::to_vec(&(domain, target.telemetry_id()?, source, identity))
-        .map_err(|_| crate::locate_error!(super::CollectionStop::InvalidPage.error()))?;
-    Ok(digest(&bytes))
-}
-
 pub type ExportedRecord = culprit_protocol::ExportedRecord<TelemetryRecord>;
 
 impl culprit_protocol::CaptureExport for TelemetryRecord {

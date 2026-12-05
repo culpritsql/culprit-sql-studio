@@ -1,9 +1,7 @@
 //! Field projections between the authenticated Core envelope and the lower read contracts.
 use crate::Result;
 use crate::telemetry::NativeIdentityExt;
-use crate::telemetry::{
-    CollectionStop, CollectionSubject, CollectionTarget, NativeIdentity, NativeReadContext, SourcePartition,
-};
+use crate::telemetry::{CollectionStop, CollectionSubject, CollectionTarget, NativeIdentity, NativeReadContext};
 use culprit_protocol as protocol;
 
 pub fn target(target: &CollectionTarget) -> Result<protocol::CollectionTarget> {
@@ -20,19 +18,10 @@ pub fn subject(subject: &CollectionSubject) -> Result<protocol::CollectionSubjec
     }
 }
 
-pub fn partition(partition: &SourcePartition) -> protocol::SourcePartition {
-    match partition {
-        SourcePartition::Target => protocol::SourcePartition::Target,
-        SourcePartition::InstanceLocal { member, epoch } => {
-            protocol::SourcePartition::InstanceLocal { member: member.clone(), epoch: epoch.clone() }
-        }
-    }
-}
-
 pub fn context(context: &NativeReadContext) -> Result<protocol::NativeReadContext> {
     Ok(protocol::NativeReadContext {
         target: target(&context.target)?,
-        partition: partition(&context.partition),
+        partition: context.partition.clone(),
         observed_from: context.observed_from.clone(),
         observed_until: context.observed_until.clone(),
         database_writable: context.database_writable,
