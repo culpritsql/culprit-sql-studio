@@ -222,7 +222,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
             mssql::compile_queue::CompileQueueCheck,
             mssql::compilation_policy::CompilationPolicyCheck,
             mssql::storage_capacity::StorageCapacityCheck,
-            mssql::log_reuse_blocked::LogReuseBlockedCheck,
             mssql::hot_rows::HotRowsCheck,
             mssql::lock_escalations::LockEscalationsCheck,
         );

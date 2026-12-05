@@ -123,7 +123,8 @@ impl NativeEngineSpec for Mssql {
         base: &'a crate::SnapshotBase,
     ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         use crate::analysis::checks::mssql::{
-            compile_pressure, heap_table, last_page_insert, optimizer_checks, sync_stats_refresh, tier_limit,
+            compile_pressure, heap_table, last_page_insert, log_reuse_blocked, optimizer_checks, sync_stats_refresh,
+            tier_limit,
         };
         let mut checks: Vec<_> = optimizer_checks(source, base)?.into();
         checks.extend([
@@ -132,6 +133,7 @@ impl NativeEngineSpec for Mssql {
             Box::new(sync_stats_refresh::bind(source, base)),
             Box::new(tier_limit::bind()),
             Box::new(last_page_insert::bind(source, base)),
+            Box::new(log_reuse_blocked::bind(source, base)),
         ]);
         Ok(checks)
     }

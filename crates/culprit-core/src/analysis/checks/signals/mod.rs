@@ -53,7 +53,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     use super::BuiltinCheck::{Kit, Legacy};
     [
         Legacy(&crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck),
-        Legacy(&crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck),
+        Kit(&crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck),
         Legacy(&sequence_capacity::SequenceCapacityCheck),
         Kit(&operational_errors::OperationalErrorsCheck),
         Kit(&crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck),
