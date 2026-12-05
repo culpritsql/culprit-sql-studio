@@ -2652,8 +2652,8 @@ def cli_store_sites(root):
 
 
 # Include inline tests, integration fixtures under src, and include!-only files in the namespace contract.
-CORE_PUBLIC_GLOB_CEILING = 322
-CORE_PARENT_GLOB_CEILING = 1246
+CORE_PUBLIC_GLOB_CEILING = 302
+CORE_PARENT_GLOB_CEILING = 1214
 
 
 def core_namespace_ceilings(root):
