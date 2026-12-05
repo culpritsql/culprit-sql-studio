@@ -22,7 +22,7 @@ pub(crate) mod log_volume;
 pub(crate) mod operational_errors;
 pub(crate) mod planning_time;
 pub(crate) mod replica_lag;
-mod sequence_capacity;
+pub(crate) mod sequence_capacity;
 mod slow_storage;
 #[cfg(test)]
 mod tests;
@@ -54,7 +54,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     [
         Kit(&crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck),
         Kit(&crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck),
-        Legacy(&sequence_capacity::SequenceCapacityCheck),
+        Kit(&sequence_capacity::SequenceCapacityCheck),
         Kit(&operational_errors::OperationalErrorsCheck),
         Kit(&crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck),
         Kit(&crate::engines::sqlite::WAL_CHECK),

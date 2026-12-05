@@ -286,7 +286,7 @@ RuntimeDistributionReport.ts RuntimeDuration.ts RuntimeHistogramBucket.ts Runtim
 RuntimeMetricKey.ts RuntimeMetricUnit.ts RuntimePopulation.ts RuntimePopulationCatalog.ts
 RuntimePopulationMembership.ts RuntimeQuantile.ts SampleHistoryDescription.ts SampleHistoryHeader.ts
 SaveWarehouseConnection.ts SchedulerEntry.ts SchedulerField.ts SchedulerFieldAvailability.ts SchedulerReport.ts
-SchedulerUnqualifiedValue.ts SequenceCapacity.ts Session.ts SessionActionOutcome.ts SessionActionRequest.ts
+SchedulerUnqualifiedValue.ts Session.ts SessionActionOutcome.ts SessionActionRequest.ts
 SessionActionRoute.ts SessionActionTarget.ts SessionCensusClientGroup.ts SessionCensusClientGroups.ts
 SessionCensusEntry.ts SessionCensusField.ts SessionCensusRecentClients.ts SessionCensusReport.ts
 SessionClientDatabase.ts SessionClientGroupKey.ts SessionLifecycle.ts SessionMemoryContext.ts

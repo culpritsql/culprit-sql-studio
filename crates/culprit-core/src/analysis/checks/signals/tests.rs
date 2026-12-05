@@ -337,6 +337,81 @@ fn result_volume_requires_observed_positive_rows_returned_to_the_client() {
     }
 }
 
+#[test]
+fn registered_result_volume_and_jit_checks_keep_live_and_retained_evidence_in_agreement() {
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+
+    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    let sample = crate::analysis::support::tests::sample();
+    let result_query = QueryStat {
+        id: "result-volume-example".into(),
+        text: "SELECT id, note FROM orders WHERE status = $1".into(),
+        executions: 100.0,
+        total_time_ms: 10_000.0,
+        mean_time_ms: 100.0,
+        rows: Some(2_000_000.0),
+        ..sample.clone()
+    };
+    let jit_query = QueryStat {
+        id: "jit-example".into(),
+        text: "SELECT count(*) FROM orders WHERE status = $1".into(),
+        executions: 100.0,
+        total_time_ms: 4_000.0,
+        mean_time_ms: 40.0,
+        costs: Some(QueryCosts { jit_ms: Some(2_500.0), ..Default::default() }),
+        ..sample
+    };
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.queries = vec![result_query, jit_query];
+    workload.total_time_ms = 14_000.0;
+    snapshot.sources.retain(|source| source.source != crate::source_id::QUERY_COSTS);
+    snapshot.sources.push(crate::SourceOutcome {
+        source: culprit_model::SourceId::parse(crate::source_id::QUERY_COSTS).unwrap(),
+        state: crate::SourceState::Partial,
+        reason: None,
+    });
+
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let contributions = culprit_check_kit::Contributions::default();
+    let replay = |snapshot| {
+        culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &contributions },
+            |input| pipeline.build(input),
+        )
+        .unwrap()
+    };
+    let selected = |report: &crate::Report| {
+        report
+            .findings
+            .iter()
+            .filter(|finding| matches!(finding.check.as_str(), "big-result" | "jit-overhead"))
+            .map(|finding| serde_json::to_value(finding).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let live = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &contributions).unwrap();
+    assert_eq!(selected(&live).len(), 2);
+    assert_eq!(selected(&live), selected(&replay(snapshot.clone())));
+    assert!(live.findings.iter().any(|finding| {
+        finding.check == "big-result" && finding.facts.cause == Some(crate::FindingCause::ResultVolume)
+    }));
+    assert!(live.findings.iter().any(|finding| {
+        finding.check == "jit-overhead" && finding.facts.cause == Some(crate::FindingCause::JitCompilation)
+    }));
+
+    let costs = snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::QUERY_COSTS).unwrap();
+    costs.state = crate::SourceState::Unavailable;
+    snapshot.workload.as_mut().unwrap().queries[1].costs = None;
+    let denied = replay(snapshot);
+    assert!(!denied.findings.iter().any(|finding| finding.check == "jit-overhead"));
+    assert!(denied.assessments.iter().any(|assessment| {
+        assessment.check == "jit-overhead" && assessment.status == crate::CheckStatus::Unavailable
+    }));
+    assert!(denied.findings.iter().any(|finding| finding.check == "big-result"));
+}
+
 fn with_pressure(engine: crate::EngineId, f: impl FnOnce(&mut Pressure)) -> Snapshot {
     let mut s = snapshot_with(engine);
     let mut p = Pressure {
@@ -1791,17 +1866,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
         ..Default::default()
     });
     let qual = mysql.tables[0].qualified();
-    let out = {
-        let snapshot: &crate::SnapshotDraft = &mysql;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &sequence_capacity::SequenceCapacityCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let out = crate::analysis::checks::test_kit_run(&sequence_capacity::SequenceCapacityCheck, &mysql);
     let f = out
         .iter()
         .find(|f| f.id.as_str() == format!("table-bloat:expiring-partition:{qual}"))
@@ -1812,39 +1877,17 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     let mut mssql = mysql.clone();
     mssql.server.engine = crate::engine_ids::MSSQL;
     assert!(
-        !{
-            let snapshot: &crate::SnapshotDraft = &mssql;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &sequence_capacity::SequenceCapacityCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .iter()
-        .any(|finding| finding.id.starts_with("table-bloat:expiring-partition:"))
+        !crate::analysis::checks::test_kit_run(&sequence_capacity::SequenceCapacityCheck, &mssql)
+            .iter()
+            .any(|finding| finding.id.starts_with("table-bloat:expiring-partition:"))
     );
 
     // Adding an explicit MAXVALUE catch-all partition suppresses the warning on MySQL.
     mysql.tables[0].storage.as_mut().unwrap().options.push("partition_bound=VALUES LESS THAN (MAXVALUE):pmax".into());
     assert!(
-        !{
-            let snapshot: &crate::SnapshotDraft = &mysql;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &sequence_capacity::SequenceCapacityCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        }
-        .iter()
-        .any(|f| f.id.as_str() == format!("table-bloat:expiring-partition:{qual}"))
+        !crate::analysis::checks::test_kit_run(&sequence_capacity::SequenceCapacityCheck, &mysql)
+            .iter()
+            .any(|f| f.id.as_str() == format!("table-bloat:expiring-partition:{qual}"))
     );
 }
 
@@ -1988,17 +2031,7 @@ fn sequence_capacity_flags_32bit_int_primary_keys_on_hundred_million_row_tables(
         generated: false,
         ordinal: 1,
     });
-    let out = {
-        let snapshot: &crate::SnapshotDraft = &s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &sequence_capacity::SequenceCapacityCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let out = crate::analysis::checks::test_kit_run(&sequence_capacity::SequenceCapacityCheck, &s);
     let f = out
         .iter()
         .find(|f| f.id.as_str() == format!("sequence-capacity:int32-pk:{qual}.id"))
