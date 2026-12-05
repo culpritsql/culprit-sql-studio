@@ -337,6 +337,81 @@ fn result_volume_requires_observed_positive_rows_returned_to_the_client() {
     }
 }
 
+#[test]
+fn registered_result_volume_and_jit_checks_keep_live_and_retained_evidence_in_agreement() {
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+
+    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    let sample = crate::analysis::support::tests::sample();
+    let result_query = QueryStat {
+        id: "result-volume-example".into(),
+        text: "SELECT id, note FROM orders WHERE status = $1".into(),
+        executions: 100.0,
+        total_time_ms: 10_000.0,
+        mean_time_ms: 100.0,
+        rows: Some(2_000_000.0),
+        ..sample.clone()
+    };
+    let jit_query = QueryStat {
+        id: "jit-example".into(),
+        text: "SELECT count(*) FROM orders WHERE status = $1".into(),
+        executions: 100.0,
+        total_time_ms: 4_000.0,
+        mean_time_ms: 40.0,
+        costs: Some(QueryCosts { jit_ms: Some(2_500.0), ..Default::default() }),
+        ..sample
+    };
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.queries = vec![result_query, jit_query];
+    workload.total_time_ms = 14_000.0;
+    snapshot.sources.retain(|source| source.source != crate::source_id::QUERY_COSTS);
+    snapshot.sources.push(crate::SourceOutcome {
+        source: culprit_model::SourceId::parse(crate::source_id::QUERY_COSTS).unwrap(),
+        state: crate::SourceState::Partial,
+        reason: None,
+    });
+
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let contributions = culprit_check_kit::Contributions::default();
+    let replay = |snapshot| {
+        culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &contributions },
+            |input| pipeline.build(input),
+        )
+        .unwrap()
+    };
+    let selected = |report: &crate::Report| {
+        report
+            .findings
+            .iter()
+            .filter(|finding| matches!(finding.check.as_str(), "big-result" | "jit-overhead"))
+            .map(|finding| serde_json::to_value(finding).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let live = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &contributions).unwrap();
+    assert_eq!(selected(&live).len(), 2);
+    assert_eq!(selected(&live), selected(&replay(snapshot.clone())));
+    assert!(live.findings.iter().any(|finding| {
+        finding.check == "big-result" && finding.facts.cause == Some(crate::FindingCause::ResultVolume)
+    }));
+    assert!(live.findings.iter().any(|finding| {
+        finding.check == "jit-overhead" && finding.facts.cause == Some(crate::FindingCause::JitCompilation)
+    }));
+
+    let costs = snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::QUERY_COSTS).unwrap();
+    costs.state = crate::SourceState::Unavailable;
+    snapshot.workload.as_mut().unwrap().queries[1].costs = None;
+    let denied = replay(snapshot);
+    assert!(!denied.findings.iter().any(|finding| finding.check == "jit-overhead"));
+    assert!(denied.assessments.iter().any(|assessment| {
+        assessment.check == "jit-overhead" && assessment.status == crate::CheckStatus::Unavailable
+    }));
+    assert!(denied.findings.iter().any(|finding| finding.check == "big-result"));
+}
+
 fn with_pressure(engine: crate::EngineId, f: impl FnOnce(&mut Pressure)) -> Snapshot {
     let mut s = snapshot_with(engine);
     let mut p = Pressure {
