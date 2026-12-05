@@ -222,6 +222,24 @@ fn event_scheduler_projects_a_job_control_without_inventing_a_run() {
 }
 
 #[test]
+fn scheduled_event_bounds_native_display_text_and_keeps_evidence_keys_strict() {
+    let mut read = event_read();
+    let budget = CollectionBudget::default();
+    read.rows[0].row.name = format!("{}\n", "夜".repeat(85));
+    read.rows[0].row.interval_field = Some("\t".into());
+    assert!(jobs::validate_frame(&read, &budget).is_ok());
+
+    for name in [String::new(), "a\0b".into(), "夜".repeat(86)] {
+        read.rows[0].row.name = name;
+        assert!(jobs::validate_frame(&read, &budget).is_err());
+    }
+
+    read.rows[0].row.name = "event\n".into();
+    read.rows[0].key = "receipt\n".into();
+    assert!(jobs::validate_frame(&read, &budget).is_err());
+}
+
+#[test]
 fn native_distribution_bounds_and_population_remain_exact_and_independent() {
     let summary = workload::SummaryRow {
         schema: "orders".into(),
