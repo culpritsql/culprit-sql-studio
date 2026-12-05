@@ -387,11 +387,17 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
         })
         .await
         .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
-            "{change}"
-        );
+        if matches!(change, "engine" | "identity-database") {
+            let expected = culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source"));
+            assert_eq!(error.code, expected.code, "{change}");
+            assert_eq!(error.message, expected.message, "{change}");
+        } else {
+            assert_eq!(
+                error.detail,
+                Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
+                "{change}"
+            );
+        }
         assert!(workspace.report_history("shop").unwrap().is_empty(), "{change}");
         assert_eq!(state.active.load(Ordering::SeqCst), 0, "the original scan owner is settled before refusal");
     }
