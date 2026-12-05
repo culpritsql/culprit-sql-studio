@@ -87,3 +87,5 @@ CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'ReplicaID')) AS replica_id{
 {relation} OPTION(MAXDOP 1)"
     )
 }
+
+pub mod hyperscale_log_components;

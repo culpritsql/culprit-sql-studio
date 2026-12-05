@@ -41,13 +41,36 @@ async fn exact_supported_layout_requires_positive_same_read_native_profile_and_c
         ("database_id", Val::Int(0)),
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&layout_row(), &[(field, value)])])]);
-        assert!(Layout::read(&mut reader).await.is_err(), "{field}");
+        assert!(read_layout(&mut reader).await.is_err(), "{field}");
         assert_eq!(reader.calls.len(), 1);
         assert!(!reader.calls[0].sql.contains("FROM sys.dm_hs_database_log_rate("));
     }
     let mut reader = FakeRead::new(vec![Ok(vec![layout_row()])]);
-    assert_eq!(Layout::read(&mut reader).await.unwrap().database_id, 5);
+    assert_eq!(read_layout(&mut reader).await.unwrap().database_id(), 5);
 }
+#[test]
+fn the_admitted_native_layout_rejects_late_database_and_value_mutations() {
+    let layout = Layout::decode(&layout_row()).unwrap();
+    let mut database =
+        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
+    database.incarnation = Some("original-database".into());
+    let original = layout.component(&native_row(), &database).unwrap();
+    assert_eq!(original.current_max_log_rate_bps, "9007199254740993");
+    assert_eq!(original.catchup_rate_bps, "0");
+    assert!(original.replica_id.is_none());
+    for (field, value) in [
+        ("database_id", Val::Int(6)),
+        ("current_max_log_rate_bps", Val::Null),
+        ("catchup_rate_bps", Val::Int(-1)),
+        ("last_reported_time_without_offset", Val::Text("2026-11-18T12:00:00Z".into())),
+    ] {
+        let changed = replace(&native_row(), &[(field, value)]);
+        assert!(layout.component(&changed, &database).is_err(), "{field}");
+    }
+    database.engine = culprit_core::engine_ids::POSTGRES;
+    assert!(layout.component(&native_row(), &database).is_err());
+}
+
 #[test]
 fn source_query_is_fixed_database_filtered_and_does_not_guess_documentation_aliases() {
     assert!(COMPONENTS.contains("TOP (@P1)"));
@@ -57,7 +80,7 @@ fn source_query_is_fixed_database_filtered_and_does_not_guess_documentation_alia
     assert!(!COMPONENTS.contains("SELECT *"));
     assert!(LAYOUT.contains("c.system_type_id=48"));
     let budget = bounded_budget(&CollectionBudget::upper_limits());
-    assert_eq!(budget.max_queries, SOURCE_READ_QUERY_COUNT + crate::read::ReadSession::SESSION_SETUP_QUERIES);
+    assert_eq!(budget.max_queries, 10 + crate::read::ReadSession::SESSION_SETUP_QUERIES);
     assert_eq!(STANDALONE_QUERY_COUNT, 8);
     assert_eq!(budget.max_snapshot_rows, 1024);
     let strict =

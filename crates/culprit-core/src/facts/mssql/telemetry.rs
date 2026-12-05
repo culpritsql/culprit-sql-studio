@@ -936,7 +936,7 @@ impl MssqlFact {
             Self::MssqlChangeFeed(point) => point.fits_source(source),
             Self::MssqlBackupHistory(point) => point.fits_source(source),
             Self::ConfiguredLogRateLimits(point) => point.fits_source(source),
-            Self::HyperscaleLogComponent(point) => point.fits_source(source),
+            Self::HyperscaleLogComponent(point) => crate::telemetry::component_fits_source(point, source),
             Self::DatabaseProperties(point) => point.fits_source(source),
             Self::MssqlDatabaseFile(point) => point.fits_source(source),
             Self::MssqlInstanceResources(point) => point.fits_source(source),

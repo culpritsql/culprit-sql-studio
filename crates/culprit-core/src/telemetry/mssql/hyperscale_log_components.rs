@@ -1,68 +1,15 @@
 //! Native component reports are separate limits, rates and unapplied-log distances, never throughput or cause.
 use super::*;
 use crate::telemetry::MssqlDataset;
-use std::collections::BTreeSet;
+use culprit_mssql::resources::hyperscale_log_components::{ComponentPoint, ComponentRead};
+pub use culprit_mssql::resources::hyperscale_log_components::{
+    HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, MAX_HYPERSCALE_LOG_COMPONENT_ROWS,
+};
 
-pub const HYPERSCALE_LOG_COMPONENTS_SOURCE: &str = "hyperscale-log-components";
-pub const MAX_HYPERSCALE_LOG_COMPONENT_ROWS: u32 = 1024;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct HyperscaleLogComponent {
-    pub database_id: String,
-    pub database_incarnation: String,
-    pub replica_id: Option<String>,
-    pub file_id: Option<String>,
-    pub component_id: String,
-    /// Native tinyint; future/unknown roles stay numeric and never establish membership.
-    pub role: u8,
-    pub role_desc: Option<String>,
-    pub current_max_log_rate_bps: String,
-    pub catchup_rate_bps: String,
-    pub catchup_distance_bytes: String,
-    /// Native datetime has no offset. It is not compared with acquisition UTC or a wait incident.
-    pub last_reported_time_without_offset: Option<String>,
-}
-impl HyperscaleLogComponent {
-    pub fn is_valid(&self) -> bool {
-        integer(&self.database_id, i32::MAX as u64).is_some_and(|id| id > 0)
-            && valid_key(&self.database_incarnation)
-            && guid(&self.component_id)
-            && self.replica_id.as_deref().is_none_or(guid)
-            && self.file_id.as_deref().is_none_or(|id| integer(id, i32::MAX as u64).is_some_and(|id| id > 0))
-            && self
-                .role_desc
-                .as_deref()
-                .is_none_or(|name| name.encode_utf16().count() <= 60 && !name.chars().any(char::is_control))
-            && [&self.current_max_log_rate_bps, &self.catchup_rate_bps, &self.catchup_distance_bytes]
-                .into_iter()
-                .all(|value| integer(value, i64::MAX as u64).is_some())
-            && self.last_reported_time_without_offset.as_deref().is_none_or(|at| {
-                at.len() <= 23
-                    && crate::telemetry::catalog::local_time(at)
-                    && chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f")
-                        .is_ok_and(|at| (1753..=9999).contains(&chrono::Datelike::year(&at)))
-            })
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        serde_json::to_vec(&(&self.database_incarnation, &self.database_id, &self.component_id.to_ascii_lowercase()))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(invalid()))
-    }
-    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        self.is_valid()
-            && source.target.engine() == crate::engine_ids::MSSQL
-            && source.observation.collection()
-                == TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
-            && source
-                .target
-                .database()
-                .is_some_and(|database| database.incarnation.as_deref() == Some(self.database_incarnation.as_str()))
-    }
+pub(crate) fn component_fits_source(point: &HyperscaleLogComponent, source: &CollectionDescription) -> bool {
+    source.observation.collection()
+        == TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
+        && source.target.database().is_some_and(|database| point.fits_database(database))
 }
 
 /// Preserve the original logical namespace and its independently declared execution context once.
@@ -85,60 +32,45 @@ impl HyperscaleLogComponentRead {
     pub fn context(&self) -> Result<NativeReadContext> {
         self.description.snapshot_read_context()
     }
-    pub fn coverage(&self) -> Result<&StateSourceCoverage> {
-        let header = self
-            .description
-            .observation
-            .snapshot()
-            .filter(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
-            .ok_or_else(|| crate::locate_error!(invalid()))?;
-        let [coverage] = header.sources.as_slice() else {
-            return Err(crate::locate_error!(invalid()));
-        };
-        if coverage.source != HYPERSCALE_LOG_COMPONENTS_SOURCE {
-            return Err(crate::locate_error!(invalid()));
-        }
-        Ok(coverage)
-    }
     pub fn is_valid(&self) -> bool {
-        let mut keys = BTreeSet::new();
-        let Ok(context) = self.context() else {
-            return false;
-        };
-        let Ok(source) = self.coverage() else {
-            return false;
-        };
-        context.target.engine() == crate::engine_ids::MSSQL
-            && context.target.database().is_some()
-            && source.is_valid()
-            && source.records <= MAX_HYPERSCALE_LOG_COMPONENT_ROWS
-            && self.observations.len() <= source.records as usize
-            && (!self.read_complete || self.observations.len() == source.records as usize)
-            && self.observations.iter().all(|row| {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::HyperscaleLogComponent(point),
-                )) = &row.body
-                else {
-                    return false;
-                };
-                row.is_valid()
-                    && row.source == source.source
-                    && keys.insert(&row.key)
-                    && matches!(source.state, crate::SourceState::Collected | crate::SourceState::Partial)
-                    && point.fits_source(&self.description)
-            })
+        self.native().is_ok()
+    }
+
+    pub(crate) fn native(&self) -> Result<ComponentRead<'_>> {
+        component_read(&self.description, self.observations.iter(), self.read_complete)
     }
 }
-fn integer(value: &str, maximum: u64) -> Option<u64> {
-    value.parse::<u64>().ok().filter(|number| *number <= maximum && number.to_string() == value)
+
+pub(crate) fn component_read<'a>(
+    description: &'a CollectionDescription,
+    observations: impl IntoIterator<Item = &'a crate::Observation>,
+    read_complete: bool,
+) -> Result<ComponentRead<'a>> {
+    let context = description.snapshot_read_context()?;
+    let header = description
+        .observation
+        .snapshot()
+        .filter(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
+        .ok_or_else(|| crate::locate_error!(invalid()))?;
+    let [coverage] = header.sources.as_slice() else { return Err(crate::locate_error!(invalid())) };
+    let points = observations
+        .into_iter()
+        .map(|row| {
+            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::HyperscaleLogComponent(point),
+            )) = &row.body
+            else {
+                return Err(crate::locate_error!(invalid()));
+            };
+            if !row.is_valid() || row.source != coverage.source {
+                return Err(crate::locate_error!(invalid()));
+            }
+            Ok(ComponentPoint { key: &row.key, component: point })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    ComponentRead::from_original(context, description.observation.execution_context(), coverage, points, read_complete)
 }
-fn guid(value: &str) -> bool {
-    value.len() == 36
-        && value
-            .bytes()
-            .enumerate()
-            .all(|(at, byte)| if [8, 13, 18, 23].contains(&at) { byte == b'-' } else { byte.is_ascii_hexdigit() })
-}
+
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }

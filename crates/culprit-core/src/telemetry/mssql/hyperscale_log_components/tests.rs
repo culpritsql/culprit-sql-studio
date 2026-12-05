@@ -84,7 +84,7 @@ fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
     let mut foreign = source.clone();
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!() };
     database.incarnation = Some("foreign".into());
-    assert!(!point().fits_source(&foreign));
+    assert!(!component_fits_source(&point(), &foreign));
 }
 #[test]
 fn body_completion_native_partial_and_duplicate_component_identity_are_independent() {
