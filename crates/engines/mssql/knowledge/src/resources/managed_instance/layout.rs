@@ -107,7 +107,8 @@ impl Layout {
         }
     }
     pub fn decode<'a>(rows: impl ExactSizeIterator<Item = &'a NativeRow>, major: u32) -> Result<Self> {
-        if rows.len() > Field::ALL.len() {
+        let row_count = rows.len();
+        if row_count > Field::ALL.len() {
             return Err(invalid_data());
         }
         let mut rows = rows.peekable();
@@ -132,7 +133,7 @@ impl Layout {
                 return Err(CollectionStop::SourceChanged.error());
             }
             let Some(name) = optional_text(row, "native_column")? else {
-                if rows.len() != 1 {
+                if row_count != 1 {
                     return Err(invalid_data());
                 };
                 continue;

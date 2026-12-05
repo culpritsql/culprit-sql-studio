@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     Counter, DatabaseIdentity, ErrorCode, HistogramStrategy, NativeIdentity, Roster, Severity, SharedResourceIdentity,
-    SharedResourceKind, SourceContinuity, StateSourceCoverage, UtcInstant, finding::Actionability, message,
+    SharedResourceKind, SourceContinuity, StateSourceCoverage, UtcInstant, finding::Actionability,
     sections::JobRow,
 };
 use culprit_protocol::{
