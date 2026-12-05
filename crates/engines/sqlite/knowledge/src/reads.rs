@@ -278,3 +278,36 @@ pub const WAL_SOURCE: Source =
 
 pub const SOURCES: &[Source] =
     &[CATALOG_SOURCE, STATISTICS_SOURCE, SIZES_SOURCE, SETTINGS_SOURCE, Source::QUERY_LOG, WAL_SOURCE];
+
+const OWNED_COUNT: usize = SOURCES.len() - 1;
+
+pub const ARCHIVE_SOURCES: [&str; OWNED_COUNT] = {
+    let mut owned = [""; OWNED_COUNT];
+    let mut next = 0;
+    let mut index = 0;
+    while index < SOURCES.len() {
+        let name = SOURCES[index].name;
+        // The framework supplies query logs.
+        if !same_source_name(name.as_bytes(), QUERY_LOG.as_bytes()) {
+            owned[next] = name;
+            next += 1;
+        }
+        index += 1;
+    }
+    assert!(next == OWNED_COUNT);
+    owned
+};
+
+const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

@@ -11,7 +11,6 @@ use serde_json::Value;
 mod mssql;
 mod mysql;
 mod postgres;
-mod sqlite;
 mod yugabyte;
 
 #[derive(Serialize)]

@@ -22,7 +22,10 @@ impl EngineFact {
             Self::Mssql(fact) => fact.project_observation(source),
             Self::Mysql(fact) => fact.project_observation(source),
             Self::Postgres(fact) => fact.project_observation(source),
-            Self::Sqlite(fact) => fact.project_observation(source),
+            Self::Sqlite(_) => Err(crate::locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "evidence.publication_context.sqlite_fact"
+            )),
             Self::Yugabyte(fact) => fact.project_observation(source),
         }
     }

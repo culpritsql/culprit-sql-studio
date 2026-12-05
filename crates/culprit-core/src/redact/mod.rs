@@ -21,7 +21,6 @@ mod resource_counters;
 mod resources;
 mod sensitive;
 mod sql;
-pub(crate) mod sqlite;
 mod statement_work;
 mod wait_counters;
 pub(crate) mod yugabyte;
@@ -254,6 +253,15 @@ pub(in crate::redact) fn redact_reference(reference: &mut crate::ScanReference) 
     if let Some(database) = &mut reference.database {
         redact_identity(database);
     }
+}
+
+pub(crate) fn redact_counter_reference(
+    reading: &mut Option<culprit_model::measurement::CounterReading>,
+) -> FactShareDisposition {
+    if let Some(reference) = reading.as_mut().and_then(|reading| reading.reference.as_mut()) {
+        redact_reference(reference);
+    }
+    FactShareDisposition::Keep
 }
 
 pub fn redact_baseline(reference: &mut crate::BaselineReference) {

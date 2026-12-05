@@ -16,7 +16,7 @@ pub enum MeasurementScope {
     Unknown,
 }
 
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CounterReading {
     pub at: String,
