@@ -326,8 +326,7 @@ impl EngineFact {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }
             ref owner if *owner == crate::engine_ids::SQLITE => {
-                sqlite::native_failures_from_observations(source, observed_from, observed_until, resource, observations)
-                    .map(Self::Sqlite)
+                Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }
             _ => Err(crate::Error::invalid(crate::t!("collection.invalid_source"))),
         }

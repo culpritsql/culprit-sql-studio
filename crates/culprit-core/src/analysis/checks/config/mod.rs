@@ -14,9 +14,7 @@ pub(crate) mod query_store;
 mod tests;
 
 #[cfg(test)]
-use crate::analysis::checks::{
-    mssql::config as mssql, mysql::config as mysql, postgres::config as postgres, sqlite::config as sqlite,
-};
+use crate::analysis::checks::{mssql::config as mssql, mysql::config as mysql, postgres::config as postgres};
 
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[super::BuiltinCheck::Kit(&ConfigCheck)];
 

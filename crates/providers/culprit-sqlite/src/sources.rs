@@ -1,42 +1,7 @@
 //! Scan sources come from the engine’s knowledge declarations.
 
 pub use culprit_sqlite_knowledge::reads::SOURCES as ALL;
-
-use culprit_core::Source;
-use culprit_sqlite_knowledge::reads;
-
-const fn declared(name: &str) -> Source {
-    let mut index = 0;
-    while index < ALL.len() {
-        if same_name(ALL[index].name, name) {
-            return ALL[index];
-        }
-        index += 1;
-    }
-    panic!("SQLite scan source must be declared in knowledge");
-}
-
-const fn same_name(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut index = 0;
-    while index < a.len() {
-        if a[index] != b[index] {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
-pub const CATALOG: Source = declared(reads::CATALOG);
-pub const PLANNER_STATISTICS: Source = declared(reads::STATISTICS);
-pub const SIZES: Source = declared(reads::SIZES);
-pub const SETTINGS: Source = declared(reads::SETTINGS);
-pub const QUERY_LOG: Source = declared(reads::QUERY_LOG);
-pub const WAL_FILE: Source = declared(reads::WAL_FILE);
+pub const QUERY_LOG: culprit_model::Source = culprit_model::Source::QUERY_LOG;
 
 #[cfg(test)]
 mod archive_sources_tests {

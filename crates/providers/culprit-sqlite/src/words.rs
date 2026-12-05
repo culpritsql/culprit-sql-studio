@@ -7,6 +7,9 @@ use culprit_core::{ConnectionSpec, Coverage, Error, MissingCapability, SshConfig
 use rusqlite::{Connection, ffi};
 
 use crate::collect::*;
+use culprit_sqlite_knowledge::scan::{
+    columns_unavailable, journal_mode_unknown, pragmas_partial, record_capabilities, sizes_unknown, wal_unreadable,
+};
 
 fn said(error: &Error) -> String {
     match &error.hint {

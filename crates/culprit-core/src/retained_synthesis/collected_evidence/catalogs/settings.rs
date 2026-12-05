@@ -49,13 +49,8 @@ pub(super) fn project_for_checks(
         }
         return Ok(value.to_postgres_setting_for_role(writable));
     }
-    if engine == crate::engine_ids::SQLITE
-        && value.is_valid()
-        && value.namespace == "main.file"
-        && value.scope == MeasurementScope::Database
-        && matches!(value.nature, SettingNature::Measurement | SettingNature::State)
-    {
-        return Ok(None);
+    if let Some(setting) = declared_setting(original, value, &engine, true)? {
+        return Ok(setting);
     }
     project_with_owner(original, value, engine).map(Some)
 }
@@ -77,6 +72,9 @@ pub(crate) fn project_with_owner(
         }
         return context.project(value).ok_or(Issue::PartialCatalog);
     }
+    if let Some(setting) = declared_setting(original, value, &engine, false)? {
+        return setting.ok_or(Issue::PartialCatalog);
+    }
     match engine.as_str() {
         "mssql" => {
             if !matches!(
@@ -91,21 +89,20 @@ pub(crate) fn project_with_owner(
             value.to_mssql_setting().ok_or(Issue::PartialCatalog)
         }
         "yugabyte" => value.to_yugabyte_setting().ok_or(Issue::PartialCatalog),
-        "sqlite" => {
-            if value.namespace != "main.file" || value.scope != MeasurementScope::Database {
-                return Err(Issue::PartialCatalog);
-            }
-            if value.nature != SettingNature::Configuration {
-                return Err(Issue::PartialCatalog);
-            }
-            let raw = value.value.as_ref().ok_or(Issue::PartialCatalog)?;
-            Ok(Setting {
-                name: value.name.clone(),
-                value: raw.clone(),
-                default_value: value.default_value.clone(),
-                scope: "database".into(),
-            })
-        }
         _ => Err(Issue::UnqualifiedCatalogScope),
     }
+}
+
+fn declared_setting(
+    original: &dyn OriginalProjection<NativeProjection>,
+    setting: &SettingObservation,
+    owner: &EngineId,
+    for_checks: bool,
+) -> std::result::Result<Option<Option<Setting>>, Issue> {
+    let source = original.source();
+    if &source.target.engine() != owner || !setting.is_valid() {
+        return Err(Issue::PartialCatalog);
+    }
+    super::super::native_operations::project_declared_setting(source, setting, for_checks)
+        .map_err(|_| Issue::PartialCatalog)
 }

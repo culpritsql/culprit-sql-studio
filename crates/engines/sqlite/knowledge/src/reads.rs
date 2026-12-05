@@ -40,6 +40,12 @@ pub enum FileDataset {
     WalFile,
 }
 
+impl FileDataset {
+    pub fn is_baseline(self) -> bool {
+        matches!(self, Self::Settings | Self::Operational)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
@@ -206,6 +212,24 @@ pub const RECIPES: &[(FileDataset, &str)] = &[
     (FileDataset::Sequences, "sqlite.sequences"),
 ];
 
+pub fn selected_read(dataset: FileDataset) -> Option<&'static Read> {
+    RECIPES.iter().find(|(registered, _)| *registered == dataset)?;
+    READS.iter().find(|read| read.dataset == dataset)
+}
+
+pub fn reserves_selected_source(source: &str) -> bool {
+    RECIPES.iter().filter_map(|(dataset, _)| selected_read(*dataset)).any(|read| read.source == source)
+}
+
+pub fn validate_selected_scope(dataset: FileDataset, scope: &FileScope, source: &str, coverage: &[&str]) -> Result<()> {
+    let read = selected_read(dataset).ok_or_else(invalid)?;
+    if scope.is_valid() && scope.database.incarnation.is_some() && source == read.source && coverage == [read.source] {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+
 pub fn capture_dataset(
     subject: &CollectionSubject,
     selection: &SelectionFields<FileScope, FileDataset>,
@@ -235,19 +259,22 @@ pub fn capture_dataset(
     RECIPES.iter().any(|(registered, _)| *registered == dataset).then_some(dataset).ok_or_else(unsupported)
 }
 
-pub const SOURCES: &[Source] = &[
-    Source {
-        name: CATALOG,
-        reads: culprit_model::catalog_key!("provider.sqlite.source.catalog"),
-        delivers: &[culprit_model::Capability::TableStats],
-    },
-    Source {
-        name: STATISTICS,
-        reads: culprit_model::catalog_key!("provider.sqlite.source.planner_statistics"),
-        delivers: &[culprit_model::Capability::Statistics],
-    },
-    Source { name: SIZES, reads: culprit_model::catalog_key!("provider.sqlite.source.sizes"), delivers: &[] },
-    Source { name: SETTINGS, reads: culprit_model::catalog_key!("provider.sqlite.source.settings"), delivers: &[] },
-    Source::QUERY_LOG,
-    Source { name: WAL_FILE, reads: culprit_model::catalog_key!("provider.sqlite.source.wal_file"), delivers: &[] },
-];
+pub const CATALOG_SOURCE: Source = Source {
+    name: CATALOG,
+    reads: culprit_model::catalog_key!("provider.sqlite.source.catalog"),
+    delivers: &[culprit_model::Capability::TableStats],
+};
+pub const STATISTICS_SOURCE: Source = Source {
+    name: STATISTICS,
+    reads: culprit_model::catalog_key!("provider.sqlite.source.planner_statistics"),
+    delivers: &[culprit_model::Capability::Statistics],
+};
+pub const SIZES_SOURCE: Source =
+    Source { name: SIZES, reads: culprit_model::catalog_key!("provider.sqlite.source.sizes"), delivers: &[] };
+pub const SETTINGS_SOURCE: Source =
+    Source { name: SETTINGS, reads: culprit_model::catalog_key!("provider.sqlite.source.settings"), delivers: &[] };
+pub const WAL_SOURCE: Source =
+    Source { name: WAL_FILE, reads: culprit_model::catalog_key!("provider.sqlite.source.wal_file"), delivers: &[] };
+
+pub const SOURCES: &[Source] =
+    &[CATALOG_SOURCE, STATISTICS_SOURCE, SIZES_SOURCE, SETTINGS_SOURCE, Source::QUERY_LOG, WAL_SOURCE];

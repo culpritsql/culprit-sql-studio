@@ -2,10 +2,9 @@
 pub(crate) mod state;
 use culprit_core::{Result, telemetry::*};
 use rusqlite::{Connection, Params, types::ValueRef};
-use std::{collections::BTreeMap, sync::atomic::Ordering};
+use std::sync::atomic::Ordering;
 
-pub(crate) use culprit_sqlite_knowledge::catalog::{COLUMNS, FOREIGN_KEYS, INDEX_KEYS, INDEXES, SCHEMA, STATISTICS};
-pub(crate) type NativeRow = Vec<Option<String>>;
+use culprit_sqlite_knowledge::session::{NativeRow, Session};
 pub(crate) fn invalid() -> culprit_core::Error {
     CollectionStop::InvalidPage.error()
 }
@@ -71,11 +70,10 @@ impl<'a> CatalogReader<'a> {
         })
     }
 }
-pub(crate) fn properties(row: &NativeRow, fields: &[(usize, &str)]) -> BTreeMap<String, String> {
-    fields
-        .iter()
-        .filter_map(|(i, name)| row.get(*i).and_then(Clone::clone).map(|value| (name.to_string(), value)))
-        .collect()
+impl Session for CatalogReader<'_> {
+    fn query(&mut self, sql: &str, parameters: &[&str]) -> Result<Vec<NativeRow>> {
+        self.query(sql, rusqlite::params_from_iter(parameters.iter().copied()))
+    }
 }
 
 pub(crate) fn wal_bytes(path: &std::path::Path) -> Result<u64> {
@@ -84,7 +82,7 @@ pub(crate) fn wal_bytes(path: &std::path::Path) -> Result<u64> {
     match std::fs::metadata(std::path::PathBuf::from(wal)) {
         Ok(metadata) => Ok(metadata.len()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(_) => Err(culprit_core::Error::internal(crate::collect::wal_unreadable())),
+        Err(_) => Err(culprit_core::Error::internal(culprit_sqlite_knowledge::scan::wal_unreadable())),
     }
 }
 

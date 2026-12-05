@@ -6,6 +6,8 @@ use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod selected;
+
 /// Closed catalog of SQLite facts.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -401,16 +403,6 @@ impl SqliteFact {
     }
 
     pub(crate) fn redact_tuning(&mut self, _grammar: &crate::dialect::GrammarProfile) {}
-}
-
-pub(super) fn native_failures_from_observations(
-    _source: String,
-    _observed_from: String,
-    _observed_until: String,
-    _resource: Option<crate::telemetry::SharedResourceIdentity>,
-    _observations: &[Observation],
-) -> crate::Result<SqliteFact> {
-    Err(crate::telemetry::CollectionStop::InvalidPage.error())
 }
 
 pub fn file_health(snapshot: &Snapshot) -> Option<&SqliteFileHealth> {

@@ -1,0 +1,461 @@
+//! The selected file read owns its native row meaning. Core only binds these values into its envelopes.
+use std::collections::BTreeMap;
+
+use culprit_model::{Counter, DatabaseIdentity, NativeIdentity, Result, StateSourceCoverage, UtcInstant, plan::digest};
+use culprit_protocol::{
+    CapturedRead, CapturedReadFields, CollectionBudget, CollectionDescriptionFields, CollectionStop, ObservationFrame,
+    Sample, SourcePartition,
+};
+
+use crate::{
+    catalog::{
+        self, ColumnRow, ForeignKeyRow, IndexRow, SEQUENCES, SchemaRow, SequenceRow, Stat1Row, column_row, field,
+        foreign_key_row, index_row, schema_row, value,
+    },
+    file::{CLOCK_SQL, FileHealth, FilePragma, JournalMode, PragmaRow, PragmaValue},
+    invalid,
+    reads::{self, DeclaredRead, FILE_SOURCE, FileDataset, FileScope, SCHEMA_SOURCE, SEQUENCE_SOURCE, STAT_SOURCE},
+    scan::{self, scalar},
+    session::{NativeRow, Session},
+};
+
+pub struct Selection {
+    pub from: UtcInstant,
+    pub until: UtcInstant,
+    pub rows: Vec<SelectedRow>,
+    pub applicable: bool,
+}
+
+pub enum SelectedRow {
+    Setting(PragmaRow),
+    Counters { source: &'static str, identity: NativeIdentity, gauges: Vec<Gauge> },
+    Catalog { sample: CatalogPoint, with_counters: bool },
+}
+
+pub struct CatalogPoint {
+    pub identity: NativeIdentity,
+    pub object_type: String,
+    pub properties: BTreeMap<String, String>,
+    pub definition_digest: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GaugeUnit {
+    Bytes,
+    Count,
+}
+
+pub struct Gauge {
+    pub name: String,
+    pub count: Counter,
+    pub unit: GaugeUnit,
+    pub source: &'static str,
+    pub field: String,
+}
+
+impl Gauge {
+    fn new(name: &str, count: Counter, unit: GaugeUnit, source: &'static str, field: &str) -> Self {
+        Self { name: name.into(), count, unit, source, field: field.into() }
+    }
+}
+
+pub const SETTINGS_NAMESPACE: &str = "main.file";
+pub const SETTINGS_CONTEXT: &str = "file";
+
+pub fn setting_is_measurement(pragma: FilePragma) -> bool {
+    matches!(pragma, FilePragma::PageCount | FilePragma::FreelistCount)
+}
+
+pub fn project_setting(
+    name: &str,
+    value: &str,
+    namespace: &str,
+    context: Option<&str>,
+) -> Result<culprit_model::catalog::Setting> {
+    if namespace != SETTINGS_NAMESPACE || context != Some(SETTINGS_CONTEXT) {
+        return Err(invalid());
+    }
+    FilePragma::from_name(name).ok_or_else(invalid)?.setting(value.into())
+}
+
+pub fn accepts_catalog_kind(dataset: FileDataset, object_type: &str) -> bool {
+    match dataset {
+        FileDataset::Tables => object_type == "table",
+        FileDataset::Indexes => object_type == "index",
+        FileDataset::Columns => object_type == "column",
+        FileDataset::ForeignKeys => object_type == "foreign-key-column",
+        FileDataset::Objects => matches!(object_type, "table" | "index" | "view" | "trigger"),
+        FileDataset::Triggers => object_type == "trigger",
+        _ => false,
+    }
+}
+
+pub fn gauge_unit(dataset: FileDataset, identity: &str, name: &str, source: &str, field: &str) -> Option<GaugeUnit> {
+    match dataset {
+        FileDataset::Operational if name == identity && name == field && source == FILE_SOURCE => {
+            match FilePragma::from_name(name)? {
+                FilePragma::PageSize => Some(GaugeUnit::Bytes),
+                FilePragma::PageCount | FilePragma::FreelistCount => Some(GaugeUnit::Count),
+                _ => None,
+            }
+        }
+        FileDataset::Operational
+            if identity == "wal-file" && name == "wal-file-bytes" && source == "wal-file" && field == "bytes" =>
+        {
+            Some(GaugeUnit::Bytes)
+        }
+        FileDataset::Sequences if source == SEQUENCE_SOURCE && name == "last-rowid" && field == "seq" => {
+            Some(GaugeUnit::Count)
+        }
+        FileDataset::Statistics
+            if source == STAT_SOURCE
+                && field == "stat"
+                && name
+                    .strip_prefix("estimate-")
+                    .and_then(|index| index.parse::<u8>().ok().filter(|n| *n < 128 && n.to_string() == index))
+                    .is_some() =>
+        {
+            Some(GaugeUnit::Count)
+        }
+        _ => None,
+    }
+}
+
+pub fn read(
+    reader: &mut impl Session,
+    database: &DatabaseIdentity,
+    dataset: FileDataset,
+    budget: &CollectionBudget,
+    wal_bytes: impl FnOnce() -> Result<Counter>,
+) -> Result<Selection> {
+    let from = UtcInstant::parse(&scalar(reader, CLOCK_SQL)?)?;
+    let mut rows = Vec::new();
+    let sampled = match dataset {
+        FileDataset::Settings | FileDataset::Operational => settings(reader, wal_bytes, dataset, &mut rows)?,
+        FileDataset::Statistics => ReadRows::Statistics(statistics(reader, &mut rows)?),
+        FileDataset::Sequences => ReadRows::Sequences(sequences(reader, &mut rows)?),
+        _ => schema(reader, dataset, budget, &mut rows)?,
+    };
+    let until = UtcInstant::parse(&scalar(reader, CLOCK_SQL)?)?;
+    let applicable =
+        sampled.validate(FileObservation { database, start: from.as_str(), until: until.as_str(), budget })?;
+    Ok(Selection { from, until, rows, applicable })
+}
+
+fn counter(source: &'static str, identity: NativeIdentity, gauges: Vec<Gauge>) -> SelectedRow {
+    SelectedRow::Counters { source, identity, gauges }
+}
+
+fn properties(row: &NativeRow, fields: &[(usize, &str)]) -> BTreeMap<String, String> {
+    fields
+        .iter()
+        .filter_map(|(i, name)| row.get(*i).and_then(Clone::clone).map(|value| (name.to_string(), value)))
+        .collect()
+}
+
+fn definition(kind: &str, id: &str, row: &NativeRow, fields: &[(usize, &str)], ddl: Option<&str>) -> CatalogPoint {
+    CatalogPoint {
+        identity: NativeIdentity::new(id).qualified("schema", "main"),
+        object_type: kind.into(),
+        properties: properties(row, fields),
+        definition_digest: ddl.map(|raw| digest(raw.as_bytes())),
+    }
+}
+
+enum ReadRows {
+    Settings(Vec<PragmaRow>),
+    Operational(FileHealth),
+    Tables(Vec<SchemaRow>),
+    Indexes(Vec<IndexRow>),
+    Columns(Vec<ColumnRow>),
+    ForeignKeys(Vec<ForeignKeyRow>),
+    Objects(Vec<SchemaRow>),
+    Triggers(Vec<SchemaRow>),
+    Statistics(Option<Vec<Stat1Row>>),
+    Sequences(Option<Vec<SequenceRow>>),
+}
+
+struct FileObservation<'a> {
+    database: &'a DatabaseIdentity,
+    start: &'a str,
+    until: &'a str,
+    budget: &'a CollectionBudget,
+}
+
+impl FileObservation<'_> {
+    fn validate<E: DeclaredRead>(&self, rows: Option<Vec<E::Row>>) -> Result<()> {
+        let source = E::READ.source_id()?;
+        let observed_from = UtcInstant::parse(self.start)?;
+        let observed_until = UtcInstant::parse(self.until)?;
+        let (rows, coverage) = if let Some(rows) = rows {
+            let count = u32::try_from(rows.len()).map_err(|_| CollectionStop::RowLimit.error())?;
+            (rows, TypedCoverage::collected(E::READ.source.into(), count))
+        } else {
+            (Vec::new(), TypedCoverage::not_applicable(E::READ.source.into()))
+        };
+        let observed_at = observed_until.clone();
+        let database = self.database.clone();
+        let read: CapturedRead<E> = CapturedReadFields {
+            description: CollectionDescriptionFields {
+                source: source.clone(),
+                target: database.clone().into(),
+                scope: FileScope { database },
+                partition: culprit_protocol::SourcePartition::Target,
+                observation: ObservationFrame::Snapshot {
+                    observed_from,
+                    observed_until,
+                    records: coverage.records,
+                    sources: vec![coverage],
+                },
+                continuity: culprit_model::SourceContinuity::Unverified,
+            },
+            rows: rows
+                .into_iter()
+                .enumerate()
+                .map(|(position, row)| Sample {
+                    source: source.clone(),
+                    key: position.to_string(),
+                    observed_at: observed_at.clone(),
+                    row,
+                })
+                .collect(),
+            read_complete: true,
+        };
+        E::validate(&read, self.budget)
+    }
+}
+
+impl ReadRows {
+    fn validate(self, observation: FileObservation<'_>) -> Result<bool> {
+        match self {
+            Self::Settings(rows) => observation.validate::<reads::Settings>(Some(rows))?,
+            Self::Operational(row) => observation.validate::<reads::Operational>(Some(vec![row]))?,
+            Self::Tables(rows) => observation.validate::<reads::Tables>(Some(rows))?,
+            Self::Indexes(rows) => observation.validate::<reads::Indexes>(Some(rows))?,
+            Self::Columns(rows) => observation.validate::<reads::Columns>(Some(rows))?,
+            Self::ForeignKeys(rows) => observation.validate::<reads::ForeignKeys>(Some(rows))?,
+            Self::Objects(rows) => observation.validate::<reads::Objects>(Some(rows))?,
+            Self::Triggers(rows) => observation.validate::<reads::Triggers>(Some(rows))?,
+            Self::Statistics(rows) => {
+                let applicable = rows.is_some();
+                observation.validate::<reads::Statistics>(rows)?;
+                return Ok(applicable);
+            }
+            Self::Sequences(rows) => {
+                let applicable = rows.is_some();
+                observation.validate::<reads::Sequences>(rows)?;
+                return Ok(applicable);
+            }
+        }
+        Ok(true)
+    }
+}
+
+fn settings(
+    reader: &mut impl Session,
+    wal_bytes: impl FnOnce() -> Result<Counter>,
+    dataset: FileDataset,
+    out: &mut Vec<SelectedRow>,
+) -> Result<ReadRows> {
+    let rows = FilePragma::ALL
+        .into_iter()
+        .map(|pragma| Ok(PragmaRow { pragma, raw: scan::pragma(reader, pragma)? }))
+        .collect::<Result<Vec<_>>>()?;
+    if dataset == FileDataset::Settings {
+        out.extend(rows.iter().cloned().map(SelectedRow::Setting));
+        return Ok(ReadRows::Settings(rows));
+    }
+
+    let pragma_value = |key| rows.iter().find(|row| row.pragma == key).ok_or_else(invalid)?.value();
+    let PragmaValue::JournalMode(journal_mode) = pragma_value(FilePragma::JournalMode)? else { return Err(invalid()) };
+    let count = |key| match pragma_value(key)? {
+        PragmaValue::Count(count) => Ok(count),
+        _ => Err(invalid()),
+    };
+    let health = FileHealth {
+        journal_mode,
+        page_size: count(FilePragma::PageSize)?,
+        pages: count(FilePragma::PageCount)?,
+        free_pages: count(FilePragma::FreelistCount)?,
+        wal_bytes: (journal_mode == JournalMode::Wal).then(wal_bytes).transpose()?,
+    };
+    for (pragma, count, unit) in [
+        (FilePragma::PageSize, health.page_size, GaugeUnit::Bytes),
+        (FilePragma::PageCount, health.pages, GaugeUnit::Count),
+        (FilePragma::FreelistCount, health.free_pages, GaugeUnit::Count),
+    ] {
+        let name = pragma.name();
+        out.push(counter(
+            FILE_SOURCE,
+            NativeIdentity::new(name),
+            vec![Gauge::new(name, count, unit, FILE_SOURCE, name)],
+        ));
+    }
+    if let Some(bytes) = health.wal_bytes {
+        out.push(counter(
+            FILE_SOURCE,
+            NativeIdentity::new("wal-file"),
+            vec![Gauge::new("wal-file-bytes", bytes, GaugeUnit::Bytes, "wal-file", "bytes")],
+        ));
+    }
+    Ok(ReadRows::Operational(health))
+}
+fn schema(
+    reader: &mut impl Session,
+    dataset: FileDataset,
+    budget: &CollectionBudget,
+    out: &mut Vec<SelectedRow>,
+) -> Result<ReadRows> {
+    let objects = reader.query(catalog::SCHEMA, &[])?;
+    let mut schema_rows = Vec::new();
+    let mut index_rows = Vec::new();
+    let mut column_rows = Vec::new();
+    let mut foreign_keys = Vec::new();
+    for row in &objects {
+        let kind = value(row, 0)?;
+        let name = value(row, 1)?;
+        let table = kind == "table";
+        let selected = match dataset {
+            FileDataset::Tables => table,
+            FileDataset::Indexes => false,
+            FileDataset::Triggers => kind == "trigger",
+            FileDataset::Objects => true,
+            _ => false,
+        };
+        if selected {
+            schema_rows.push(schema_row(row)?);
+            // CHECK clauses stay in the hashed table definition; evaluating/deparsing SQL is never part of a poll.
+            let catalog = definition(
+                kind,
+                name,
+                row,
+                &[(1, "name"), (3, "table_kind"), (4, "without_rowid"), (5, "table_name"), (6, "root_page")],
+                row[2].as_deref(),
+            );
+            out.push(SelectedRow::Catalog { sample: catalog, with_counters: dataset == FileDataset::Tables });
+        }
+        if table && dataset == FileDataset::Indexes {
+            for index in reader.query(catalog::INDEXES, &[name])? {
+                let index_name = value(&index, 0)?;
+                let mut properties = properties(&index, &[(0, "name"), (1, "unique"), (2, "origin"), (3, "partial")]);
+                properties.insert("table_name".into(), name.into());
+                let keys = reader.query(catalog::INDEX_KEYS, &[index_name])?;
+                index_rows.push(index_row(name, &index, &keys)?);
+                properties.insert("keys".into(), serde_json::to_string(&keys).map_err(|_| invalid())?);
+                if let Some(sql) = objects
+                    .iter()
+                    .find(|row| row[0].as_deref() == Some("index") && row[1].as_deref() == Some(index_name))
+                    .and_then(|row| row[2].as_deref())
+                {
+                    properties.insert("definition_hash".into(), digest(sql.as_bytes()));
+                }
+                let catalog = CatalogPoint {
+                    identity: NativeIdentity::new(index_name).qualified("schema", "main"),
+                    object_type: "index".into(),
+                    properties,
+                    definition_digest: None,
+                };
+                out.push(SelectedRow::Catalog { sample: catalog, with_counters: true });
+            }
+        }
+        if table && matches!(dataset, FileDataset::Columns | FileDataset::ForeignKeys) {
+            if row[3].as_deref() == Some("virtual") {
+                return Err(CollectionStop::SourceUnavailable.error());
+            }
+            let (sql, fields, typ): (&str, &[(usize, &str)], &str) = if dataset == FileDataset::Columns {
+                (
+                    catalog::COLUMNS,
+                    &[
+                        (0, "ordinal"),
+                        (1, "name"),
+                        (2, "declared_type"),
+                        (3, "not_null"),
+                        (5, "primary_key_order"),
+                        (6, "hidden"),
+                    ],
+                    "column",
+                )
+            } else {
+                (
+                    catalog::FOREIGN_KEYS,
+                    &[
+                        (0, "id"),
+                        (1, "sequence"),
+                        (2, "parent_table"),
+                        (3, "column"),
+                        (4, "parent_column"),
+                        (5, "on_delete"),
+                        (6, "on_update"),
+                        (7, "match"),
+                    ],
+                    "foreign-key-column",
+                )
+            };
+            for item in reader.query(sql, &[name])? {
+                if dataset == FileDataset::Columns {
+                    column_rows.push(column_row(name, &item)?);
+                } else {
+                    foreign_keys.push(foreign_key_row(name, &item)?);
+                }
+                let id = serde_json::to_string(&(
+                    name,
+                    &item[0],
+                    if dataset == FileDataset::ForeignKeys { item.get(1) } else { None },
+                ))
+                .map_err(|_| invalid())?;
+                out.push(SelectedRow::Catalog {
+                    sample: definition(typ, &id, &item, fields, None),
+                    with_counters: false,
+                });
+            }
+        }
+        if out.len() > budget.max_snapshot_rows as usize {
+            return Err(CollectionStop::RowLimit.error());
+        }
+    }
+    Ok(match dataset {
+        FileDataset::Tables => ReadRows::Tables(schema_rows),
+        FileDataset::Objects => ReadRows::Objects(schema_rows),
+        FileDataset::Triggers => ReadRows::Triggers(schema_rows),
+        FileDataset::Indexes => ReadRows::Indexes(index_rows),
+        FileDataset::Columns => ReadRows::Columns(column_rows),
+        FileDataset::ForeignKeys => ReadRows::ForeignKeys(foreign_keys),
+        _ => return Err(invalid()),
+    })
+}
+fn statistics(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<Option<Vec<Stat1Row>>> {
+    if !catalog::exists(reader, STAT_SOURCE)? {
+        return Ok(None);
+    }
+    let mut rows = Vec::new();
+    for row in reader.query(catalog::STATISTICS, &[])? {
+        let stats = Stat1Row::decode(value(&row, 0)?.into(), row[1].clone(), value(&row, 2)?)?;
+        let id = serde_json::to_string(&(&row[0], &row[1])).map_err(|_| invalid())?;
+        let counters = stats
+            .estimates
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Gauge::new(&format!("estimate-{i}"), *n, GaugeUnit::Count, STAT_SOURCE, "stat"))
+            .collect();
+        out.push(counter(STAT_SOURCE, NativeIdentity::new(&id), counters));
+        rows.push(stats);
+    }
+    Ok(Some(rows))
+}
+fn sequences(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<Option<Vec<SequenceRow>>> {
+    if !catalog::exists(reader, SEQUENCE_SOURCE)? {
+        return Ok(None);
+    }
+    let mut rows = Vec::new();
+    for row in reader.query(SEQUENCES, &[])? {
+        let name = value(&row, 0)?;
+        let last = field::<u64>(&row, 1)?;
+        rows.push(SequenceRow { table: name.into(), last_rowid: Counter::new(last) });
+        out.push(counter(
+            SEQUENCE_SOURCE,
+            NativeIdentity::new(name),
+            vec![Gauge::new("last-rowid", Counter::new(last), GaugeUnit::Count, SEQUENCE_SOURCE, "seq")],
+        ));
+    }
+    Ok(Some(rows))
+}

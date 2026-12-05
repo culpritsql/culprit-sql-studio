@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::ConnectionSpec;
-use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_core::{Provider as _, TelemetryProvider};
 use rusqlite::Connection;
 
 #[test]
@@ -64,6 +64,58 @@ fn provider_source_caps_native_metadata_reads_at_250_ms() {
     let path = PathBuf::from("unused.sqlite");
     let source = source(FileReader::new(path.clone()), path, &request).unwrap();
     assert_eq!(source.reader().metadata_read_cap, Duration::from_millis(250));
+}
+
+#[tokio::test]
+async fn file_scan_and_retained_settings_keep_the_same_verified_owner() {
+    let fixture = Fixture::new("WAL");
+    let roster = culprit_portable_roster::builtin_subset(&[
+        culprit_core::engine_ids::SQLITE,
+        culprit_core::engine_ids::POSTGRES,
+    ])
+    .unwrap();
+    let sqlite = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+    let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+    let provider = crate::SqliteProvider::new(&ConnectionSpec {
+        engine: Some(sqlite.id()),
+        database: Some(fixture.0.to_string_lossy().into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let options = culprit_core::SnapshotOptions::default();
+    let wrong_owner = provider.acquire("file", &options).await.unwrap();
+    assert!(wrong_owner.compose(postgres, &roster).is_err());
+    let scan = provider.acquire("file", &options).await.unwrap().compose(sqlite, &roster).unwrap();
+    assert_eq!(scan.setting("journal_mode").unwrap().value, "wal");
+    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
+        budget: generous_metadata_budget(),
+    };
+    let mut source = fixture.source(&request);
+    let initial = source.describe().await.unwrap();
+    assert_eq!(initial.target.database(), scan.identity.as_ref());
+    let CollectionRead::Page { records, next_cursor: None } =
+        source.read_page(TelemetryStream::SettingObservations, None).await.unwrap()
+    else {
+        panic!("one declared settings page");
+    };
+    let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+    let capture = CaptureIdentity { observation_id: "declared-file-settings".into(), revision: None };
+    for record in records {
+        let expected = ExportedRecord::new_in(&completed, &capture, record, sqlite).unwrap();
+        let bytes = serde_json::to_vec(&expected).unwrap();
+        let replayed: ExportedRecord = serde_json::from_slice(&bytes).unwrap();
+        replayed.record.validate_retained_native_row(&completed).unwrap();
+        assert_eq!(serde_json::to_vec(&replayed).unwrap(), bytes);
+        let mut relabelled = completed.clone();
+        let CollectionTarget::Database(target) = &mut relabelled.target else { panic!("expected file target") };
+        target.engine = postgres.id();
+        assert!(replayed.record.validate_retained_native_row(&relabelled).is_err());
+    }
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]

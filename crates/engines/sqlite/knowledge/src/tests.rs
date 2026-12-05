@@ -162,8 +162,8 @@ fn file_checks_grade_large_supported_measurements_and_dated_failures() {
     };
     let cases = checks::decide_config(&input);
     assert_eq!(cases.len(), 1);
-    let finding = checks::word_config("orders", cases.into_iter().next().unwrap()).unwrap();
-    assert_eq!(finding.fix.unwrap().sql.as_deref(), Some("PRAGMA incremental_vacuum;"));
+    let words = checks::config_words(&cases[0], |schema, table| format!("{schema}.{table}"));
+    assert_eq!(words.fix.unwrap().sql.as_deref(), Some("PRAGMA incremental_vacuum;"));
     let failure = checks::LogFailure {
         query_id: "q".into(),
         code: "SQLITE_CORRUPT".into(),

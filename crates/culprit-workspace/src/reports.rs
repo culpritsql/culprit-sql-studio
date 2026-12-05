@@ -364,10 +364,7 @@ fn apply_counter_baselines_with(
     roster: Option<&Roster>,
     compare: impl FnOnce(&culprit_core::SnapshotDraft, &mut culprit_core::SnapshotDraft),
 ) {
-    if !snapshot.indexes.iter().any(|i| i.contention.is_some())
-        && (snapshot.counters().next().is_none())
-        && culprit_core::facts::sqlite::file_health(snapshot).is_none()
-    {
+    if !culprit_core::operations::has_baseline_inputs(snapshot) {
         return;
     }
     let now = trends::epoch(&snapshot.taken_at);

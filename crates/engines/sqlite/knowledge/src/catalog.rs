@@ -4,7 +4,28 @@ use culprit_model::{Counter, EngineOwners, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{invalid, label};
+use crate::{
+    invalid, label,
+    session::{NativeRow, Session},
+};
+
+pub const EDITOR_COLUMNS: &str =
+    "/* culprit */ SELECT 'main', m.name, CASE m.type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END, p.name, p.type
+               FROM main.sqlite_schema m
+               JOIN pragma_table_list t ON t.schema = 'main' AND t.name = m.name AND t.type <> 'shadow'
+               JOIN pragma_table_xinfo(CASE WHEN t.type = 'virtual' THEN NULL ELSE m.name END) p
+              WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND p.hidden <> 1
+              ORDER BY m.name, p.cid";
+pub const EDITOR_DATABASES: &str = "/* culprit */ SELECT name FROM pragma_database_list ORDER BY seq";
+pub const EDITOR_VIRTUAL_TABLES: &str =
+    "/* culprit */ SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'virtual' ORDER BY name";
+
+pub fn editor_virtual_columns(name: &str) -> String {
+    let quoted = format!("'{}'", name.replace('\'', "''"));
+    format!(
+        "/* culprit */ SELECT 'main', {quoted}, 'BASE TABLE', name, type FROM pragma_table_xinfo({quoted}) WHERE hidden <> 1 ORDER BY cid"
+    )
+}
 
 pub const SCHEMA: &str = "/* culprit */ SELECT s.type, s.name, s.sql, t.type, t.wr, s.tbl_name, s.rootpage
  FROM main.sqlite_schema s LEFT JOIN pragma_table_list t ON t.schema='main' AND t.name=s.name AND s.type='table'
@@ -248,4 +269,135 @@ pub struct SizeRow {
     pub object: String,
     pub bytes: Counter,
     pub rows: Option<Counter>,
+}
+
+pub(crate) fn optional(row: &NativeRow, index: usize) -> Result<Option<&str>> {
+    row.get(index).map(Option::as_deref).ok_or_else(invalid)
+}
+
+pub(crate) fn value(row: &NativeRow, index: usize) -> Result<&str> {
+    optional(row, index)?.ok_or_else(invalid)
+}
+pub(crate) fn field<T: std::str::FromStr>(row: &NativeRow, index: usize) -> Result<T> {
+    value(row, index)?.parse().map_err(|_| invalid())
+}
+
+fn flag(row: &NativeRow, index: usize) -> Result<bool> {
+    match value(row, index)? {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(invalid()),
+    }
+}
+
+pub(crate) fn schema_row(row: &NativeRow) -> Result<SchemaRow> {
+    let kind = match value(row, 0)? {
+        "table" => ObjectKind::Table,
+        "index" => ObjectKind::Index,
+        "view" => ObjectKind::View,
+        "trigger" => ObjectKind::Trigger,
+        _ => return Err(invalid()),
+    };
+    Ok(SchemaRow {
+        kind,
+        name: value(row, 1)?.into(),
+        table: value(row, 5)?.into(),
+        root_page: optional(row, 6)?.map(|_| field::<u64>(row, 6).map(Counter::new)).transpose()?,
+        without_rowid: optional(row, 4)?.map(|_| flag(row, 4)).transpose()?,
+        virtual_table: optional(row, 3)? == Some("virtual"),
+        definition: optional(row, 2)?.map(str::to_owned),
+    })
+}
+
+pub(crate) fn index_row(table: &str, row: &NativeRow, keys: &[NativeRow]) -> Result<IndexRow> {
+    let origin = match value(row, 2)? {
+        "c" => IndexOrigin::Create,
+        "u" => IndexOrigin::Unique,
+        "pk" => IndexOrigin::PrimaryKey,
+        _ => return Err(invalid()),
+    };
+    Ok(IndexRow {
+        table: table.into(),
+        name: value(row, 0)?.into(),
+        unique: flag(row, 1)?,
+        origin,
+        partial: flag(row, 3)?,
+        keys: keys
+            .iter()
+            .map(|key| {
+                Ok(IndexKey {
+                    ordinal: field(key, 0)?,
+                    column: optional(key, 1)?.map(str::to_owned),
+                    descending: flag(key, 2)?,
+                    collation: optional(key, 3)?.map(str::to_owned),
+                    column_id: field(key, 4)?,
+                })
+            })
+            .collect::<Result<_>>()?,
+    })
+}
+
+pub(crate) fn column_row(table: &str, row: &NativeRow) -> Result<ColumnRow> {
+    Ok(ColumnRow {
+        table: table.into(),
+        ordinal: field(row, 0)?,
+        name: value(row, 1)?.into(),
+        declared_type: value(row, 2)?.into(),
+        not_null: flag(row, 3)?,
+        default_expression: optional(row, 4)?.map(str::to_owned),
+        primary_key_position: field(row, 5)?,
+        hidden: field(row, 6)?,
+    })
+}
+
+pub(crate) fn foreign_key_row(table: &str, row: &NativeRow) -> Result<ForeignKeyRow> {
+    Ok(ForeignKeyRow {
+        table: table.into(),
+        id: field(row, 0)?,
+        ordinal: field(row, 1)?,
+        parent_table: value(row, 2)?.into(),
+        column: value(row, 3)?.into(),
+        parent_column: optional(row, 4)?.map(str::to_owned),
+        on_delete: value(row, 5)?.into(),
+        on_update: value(row, 6)?.into(),
+    })
+}
+
+pub(crate) fn objects(session: &mut impl Session) -> Result<Vec<SchemaRow>> {
+    session.query(SCHEMA, &[])?.iter().map(schema_row).collect()
+}
+
+pub(crate) fn columns(session: &mut impl Session, table: &str) -> Result<Vec<ColumnRow>> {
+    session.query(COLUMNS, &[table])?.iter().map(|row| column_row(table, row)).collect()
+}
+
+pub(crate) fn indexes(session: &mut impl Session, table: &str) -> Result<Vec<IndexRow>> {
+    session
+        .query(INDEXES, &[table])?
+        .into_iter()
+        .map(|row| {
+            let keys = session.query(INDEX_KEYS, &[value(&row, 0)?])?;
+            index_row(table, &row, &keys)
+        })
+        .collect()
+}
+
+pub(crate) fn foreign_keys(session: &mut impl Session, table: &str) -> Result<Vec<ForeignKeyRow>> {
+    session.query(FOREIGN_KEYS, &[table])?.iter().map(|row| foreign_key_row(table, row)).collect()
+}
+
+pub(crate) fn exists(session: &mut impl Session, name: &str) -> Result<bool> {
+    Ok(!session.query(SCHEMA_CONTAINS, &[name])?.is_empty())
+}
+
+pub(crate) fn statistics(session: &mut impl Session) -> Result<Option<Vec<Stat1Row>>> {
+    if !exists(session, crate::reads::STAT_SOURCE)? {
+        return Ok(None);
+    }
+    let rows = session
+        .query(STATISTICS, &[])?
+        .iter()
+        .map(|row| Stat1Row::decode(value(row, 0)?.into(), optional(row, 1)?.map(str::to_owned), value(row, 2)?))
+        .collect::<Result<_>>()?;
+    Ok(Some(rows))
 }

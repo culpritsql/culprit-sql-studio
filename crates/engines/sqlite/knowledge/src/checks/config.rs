@@ -1,0 +1,220 @@
+//! Words and evidence for the configuration check on an admitted portable scan.
+use std::sync::LazyLock;
+
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense, Verdict,
+    Wording, Words, evidence::Requirement,
+};
+use culprit_model::{
+    Capability, CheckId, Fix, MetricKey, Severity, Unit,
+    catalog::Setting,
+    finding::{Actionability, Category, Confidence, SubjectKind},
+    format, t,
+};
+
+use super::{ConfigCase, ConfigInput, decide_config, subject};
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("config").expect("registered check id"), Category::Configuration);
+    declaration.applicability = Applicability::Engines(&[crate::ID]);
+    declaration.requires = &[Requirement::Source(crate::reads::SETTINGS)];
+    declaration
+});
+
+pub struct ConfigDiagnosis;
+
+impl Diagnosis for ConfigDiagnosis {
+    type Case<'s> = ConfigCase<'s>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Self::Case<'s>>>> {
+        let fields = scan.base().fields();
+        let number = |name| {
+            fields
+                .settings
+                .iter()
+                .find(|setting| setting.name == name)
+                .and_then(|setting| setting.value.trim().parse::<f64>().ok())
+        };
+        let keys_enabled = Setting::named(&fields.settings, "foreign_keys")
+            .map(|setting| matches!(setting.value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"));
+        let input = ConfigInput {
+            has_statistics: scan.server().has(Capability::Statistics),
+            tables: &fields.tables,
+            indexes: &fields.indexes,
+            pages: number("page_count"),
+            free_pages: number("freelist_count"),
+            page_size: number("page_size"),
+            auto_vacuum: (number("auto_vacuum") == Some(2.0)).then_some(2),
+            foreign_keys: fields.foreign_keys.len(),
+            foreign_keys_enabled: keys_enabled,
+        };
+        Ok(decide_config(&input).into_iter().map(|case| evidence(case, &scan.server().database)).collect())
+    }
+
+    fn verdict(&self, _case: &Self::Case<'_>) -> Verdict {
+        VERDICT
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case, |schema, table| wording.qualified_name(&[schema, table]))
+    }
+}
+
+culprit_check_kit::diagnose!(ConfigDiagnosis);
+
+fn numeric(key: &str, value: f64, unit: Unit) -> MetricEvidence {
+    metric(key, MetricValue::Number { value, unit })
+}
+
+fn text(key: &str, value: String) -> MetricEvidence {
+    metric(key, MetricValue::Text(value))
+}
+
+fn metric(key: &str, value: MetricValue) -> MetricEvidence {
+    MetricEvidence { key: Some(MetricKey::parse(key).expect("registered metric key")), value }
+}
+
+const VERDICT: Verdict = Verdict {
+    category: Category::Maintenance,
+    severity: Severity::Low,
+    confidence: Confidence::High,
+    actionability: Actionability::OptionalImprovement,
+};
+
+fn evidence<'s>(case: ConfigCase<'s>, database: &str) -> Decision<ConfigCase<'s>> {
+    let (key, subject, metrics) = match &case {
+        ConfigCase::NoStatistics { secondary, .. } => (
+            "sqlite-statistics".into(),
+            subject(SubjectKind::Database, database),
+            vec![numeric("check.config.sqlite_statistics.metric.secondary", *secondary as f64, Unit::Count)],
+        ),
+        ConfigCase::FreePages { free_bytes, share, .. } => (
+            "sqlite-free-pages".into(),
+            subject(SubjectKind::Database, database),
+            vec![
+                numeric("check.config.sqlite_free_pages.metric.free_pages", *free_bytes, Unit::Bytes),
+                numeric("check.config.sqlite_free_pages.metric.share", *share, Unit::Ratio),
+            ],
+        ),
+        ConfigCase::ForeignKeysOff { count } => (
+            "sqlite-foreign-keys".into(),
+            subject(SubjectKind::Database, database),
+            vec![numeric("check.config.sqlite_foreign_keys.metric.foreign_keys", *count as f64, Unit::Count)],
+        ),
+        ConfigCase::IndexStatistics { table, missing } => (
+            format!("sqlite-statistics:{}", table.qualified()),
+            subject(SubjectKind::Table, table.qualified()),
+            vec![text(
+                "check.config.sqlite_index_statistics.metric.indexes",
+                missing.iter().map(|index| index.name.as_str()).collect::<Vec<_>>().join(", "),
+            )],
+        ),
+    };
+    let upkeep = matches!(case, ConfigCase::NoStatistics { .. });
+    let mut decision = Decision {
+        case,
+        subject_key: key,
+        subject,
+        evidence: Evidence::default(),
+        facts: Default::default(),
+        rate_basis: Default::default(),
+        tense: Tense::Current,
+    };
+    decision.facts.advice.upkeep_on_connection_close = upkeep;
+    decision.evidence.metrics = metrics;
+    decision
+}
+
+pub(crate) fn words(case: &ConfigCase<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
+    match *case {
+        ConfigCase::NoStatistics { secondary, rows_known } => {
+            let mut summary =
+                vec![t!("check.config.sqlite_statistics.summary", n = secondary, count = secondary.to_string())];
+            if !rows_known {
+                summary.push(t!("check.config.sqlite_statistics.sizes_unknown"));
+            }
+            Words {
+                title: t!("check.config.sqlite_statistics.title"),
+                summary: summary.join(" "),
+                impact_label: t!("check.config.sqlite_statistics.impact"),
+                metric_labels: vec![t!("check.config.sqlite_statistics.metric.secondary")],
+                fix: Some(Fix {
+                    summary: t!("check.config.sqlite_statistics.fix"),
+                    sql: Some("ANALYZE;".into()),
+                    cost: Some(t!("check.config.sqlite_statistics.fix_cost")),
+                }),
+                verify: vec![t!("check.config.sqlite_statistics.verify")],
+                ..Words::default()
+            }
+        }
+        ConfigCase::FreePages { free_bytes, share, incremental } => {
+            let size = format::bytes(free_bytes);
+            Words {
+                title: t!("check.config.sqlite_free_pages.title", size = &size, share = format::percent(share)),
+                summary: t!("check.config.sqlite_free_pages.summary"),
+                impact_label: t!("check.config.sqlite_free_pages.impact", size = &size),
+                metric_labels: vec![
+                    t!("check.config.sqlite_free_pages.metric.free_pages"),
+                    t!("check.config.sqlite_free_pages.metric.share"),
+                ],
+                fix: Some(if incremental {
+                    Fix {
+                        summary: t!("check.config.sqlite_free_pages.fix.incremental"),
+                        sql: Some("PRAGMA incremental_vacuum;".into()),
+                        cost: None,
+                    }
+                } else {
+                    Fix {
+                        summary: t!("check.config.sqlite_free_pages.fix.vacuum"),
+                        sql: Some("PRAGMA auto_vacuum = INCREMENTAL;\nVACUUM;".into()),
+                        cost: Some(t!("check.config.sqlite_free_pages.fix_cost.vacuum")),
+                    }
+                }),
+                verify: vec![t!("check.config.sqlite_free_pages.verify")],
+                ..Words::default()
+            }
+        }
+        ConfigCase::ForeignKeysOff { count } => {
+            let said = count.to_string();
+            Words {
+                title: t!("check.config.sqlite_foreign_keys.title"),
+                summary: t!("check.config.sqlite_foreign_keys.summary", n = count, count = &said),
+                impact_label: t!("check.config.sqlite_foreign_keys.impact", n = count, count = &said),
+                metric_labels: vec![t!("check.config.sqlite_foreign_keys.metric.foreign_keys")],
+                fix: Some(Fix {
+                    summary: t!("check.config.sqlite_foreign_keys.fix"),
+                    sql: Some("PRAGMA foreign_key_check;\nPRAGMA foreign_keys = ON;".into()),
+                    cost: None,
+                }),
+                verify: vec![t!("check.config.sqlite_foreign_keys.verify")],
+                ..Words::default()
+            }
+        }
+        ConfigCase::IndexStatistics { table, ref missing } => {
+            let count = missing.len().to_string();
+            Words {
+                title: t!(
+                    "check.config.sqlite_index_statistics.title",
+                    table = &table.name,
+                    n = missing.len(),
+                    count = &count
+                ),
+                summary: t!("check.config.sqlite_index_statistics.summary"),
+                impact_label: t!("check.config.sqlite_index_statistics.impact", n = missing.len(), count = &count),
+                metric_labels: vec![t!("check.config.sqlite_index_statistics.metric.indexes")],
+                fix: Some(Fix {
+                    summary: t!("check.config.sqlite_index_statistics.fix"),
+                    sql: Some(format!("ANALYZE {};", qualified(&table.schema, &table.name))),
+                    cost: Some(t!("check.config.sqlite_index_statistics.fix_cost")),
+                }),
+                verify: vec![t!("check.config.sqlite_index_statistics.verify")],
+                ..Words::default()
+            }
+        }
+    }
+}
