@@ -2960,6 +2960,23 @@ class TestWorkspaceBoundaries(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_collection_contracts_have_one_production_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in set(BOUNDARIES.CAPTURE_TYPE_OWNERS.values()) | {"culprit-core"}:
+                src = root / "crates" / name / "src"
+                src.mkdir(parents=True)
+                (src / "lib.rs").write_text("\n".join(f"pub struct {symbol};" for symbol, owner in
+                                                    BOUNDARIES.CAPTURE_TYPE_OWNERS.items() if owner == name))
+            core = root / "crates/culprit-core/src/lib.rs"
+            permitted = 'pub use culprit_protocol::CollectionTarget; #[cfg(test)] mod fixture { struct CaptureRevision; }'
+            core.write_text(permitted)
+            BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
+            for declaration in ("pub enum CollectionTarget {}", "pub type SharedResourceKind = u64;"):
+                core.write_text(permitted + "\n" + declaration)
+                with self.assertRaisesRegex(RuntimeError, "must be declared once"):
+                    BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_sqlite_provider_has_no_inline_read_or_draft_escape_hatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

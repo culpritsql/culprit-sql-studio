@@ -3225,10 +3225,40 @@ def verify_engine_fact_catalogs(root, rust):
         )
 
 
+# Current wire types have one declaration. Core and engine adapters may import the owners' types.
+CAPTURE_TYPE_OWNERS = {
+    "CaptureIdentity": "culprit-model",
+    "CaptureRevision": "culprit-model",
+    "SharedResourceIdentity": "culprit-model",
+    "SharedResourceKind": "culprit-model",
+    "CollectionTarget": "culprit-protocol",
+    "CollectionSubject": "culprit-protocol",
+}
+CAPTURE_DECLARATION = re.compile(r"\b(struct|enum|type|union)\s+(?:r#)?(" + "|".join(CAPTURE_TYPE_OWNERS) + r")\b")
+
+
+def verify_capture_type_ownership(root, rust):
+    crates = root / "crates"
+    declared = set()
+    for path, code in rust.under(crates):
+        if not CAPTURE_DECLARATION.search(code):
+            continue
+        for match in CAPTURE_DECLARATION.finditer(mask_tokens(code, literals=True)):
+            name = match[2]
+            owner = CAPTURE_TYPE_OWNERS[name]
+            if not path.is_relative_to(crates / owner / "src") or name in declared or match[1] not in {"struct", "enum"}:
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            f"{name} must be declared once in {owner}"))
+            declared.add(name)
+    if rust.strict and (missing := CAPTURE_TYPE_OWNERS.keys() - declared):
+        raise RuntimeError(f"missing production capture types: {', '.join(sorted(missing))}")
+
+
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
     verify_secret_holders(root, rust, report=print)
     verify_dataset_owners(root, rust)
+    verify_capture_type_ownership(root, rust)
     verify_declared_source_descriptors(root, rust)
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
