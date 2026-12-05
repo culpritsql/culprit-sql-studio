@@ -63,7 +63,7 @@ pub(crate) fn timescale_metadata_matches_source(
 pub type TimescaleJobsSnapshot =
     culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleJobsSnapshot<crate::Observation>;
 
-impl SchedulerRow for crate::Observation {
+impl culprit_postgres_knowledge::timescale::jobs::evidence::SchedulerRow for crate::Observation {
     fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)> {
         Some((self.source.as_str(), self.key.as_str(), timescale_row_point(self)?))
     }

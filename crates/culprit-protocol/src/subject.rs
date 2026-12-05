@@ -12,6 +12,10 @@ use ts_rs::TS;
 
 use crate::{invalid_page, valid_key};
 
+pub const MAX_FOCUSED_LOCK_SNAPSHOT_ROWS: u32 = 512;
+pub const MAX_NATIVE_RELATION_LOCK_MODES: usize = 16;
+pub const MAX_FOCUSED_REQUEST_OBSERVATIONS: usize = 1;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -58,10 +62,6 @@ impl CollectionSubject {
             }
         }
     }
-
-    pub const MAX_FOCUSED_LOCK_SNAPSHOT_ROWS: u32 = 512;
-    pub const MAX_NATIVE_RELATION_LOCK_MODES: usize = 16;
-    pub const MAX_FOCUSED_REQUEST_OBSERVATIONS: usize = 1;
 
     /// Shared ownership is independent of the chosen connection alias. A database route is resolved by its adapter.
     pub fn assignment_key(&self, connection: &str) -> Result<String> {
