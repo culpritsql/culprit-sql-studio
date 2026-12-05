@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    invalid, label,
+    invalid,
     reads::{AvailabilityRule, DeclaredRead, MysqlDataset, Population, Read, ReadScope, ReadWitness, Scope, Sharing},
 };
 
@@ -148,8 +148,8 @@ pub struct EventRow {
     pub altered_without_offset: Option<String>,
 }
 
-fn bounded(value: &str, max_bytes: usize) -> bool {
-    value.len() <= max_bytes && label(value)
+fn bounded_native_text(value: &str, max_bytes: usize) -> bool {
+    !value.is_empty() && value.len() <= max_bytes && !value.contains('\0')
 }
 
 fn native_local_time(value: &str) -> bool {
@@ -173,11 +173,11 @@ fn native_local_time(value: &str) -> bool {
 impl EventRow {
     pub fn valid_for(&self, database: &str) -> bool {
         self.schema == database
-            && bounded(&self.schema, 256)
-            && bounded(&self.name, 256)
+            && bounded_native_text(&self.schema, 256)
+            && bounded_native_text(&self.name, 256)
             && self.time_zone.as_ref().is_none_or(|zone| zone.len() <= 128 && valid_evidence_key(zone))
-            && self.interval_value.as_deref().is_none_or(|value| bounded(value, 256))
-            && self.interval_field.as_deref().is_none_or(|field| bounded(field, 64))
+            && self.interval_value.as_deref().is_none_or(|value| bounded_native_text(value, 256))
+            && self.interval_field.as_deref().is_none_or(|field| bounded_native_text(field, 64))
             && [
                 &self.execute_at_without_offset,
                 &self.starts_without_offset,

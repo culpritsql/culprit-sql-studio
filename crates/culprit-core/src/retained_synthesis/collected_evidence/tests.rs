@@ -161,13 +161,29 @@ async fn sql_server_archive_sections_keep_coverage_original_denial_and_measured_
         let (source, rows) =
             test_support::suspect_page_history_evidence(case.unwrap_or(SuspectPageHistoryCase::Denied));
         let archive = capture_selected(
-            source,
-            rows,
+            source.clone(),
+            rows.clone(),
             411 + index as u64,
             "2020-01-01T12:00:00Z",
             &[EvidenceFamily::OperationalSamples],
         )
         .await;
+        test_support::assert_suspect_page_history_capture(&archive, &source, &rows);
+        assert!(matches!(&source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
+        if let Some(case) = case {
+            let selected = crate::retained_synthesis::collected_resources::suspect_pages(&archive).unwrap();
+            assert_eq!(selected.context.source, source);
+            assert_eq!(&selected.context.capture, archive.capture());
+            assert_eq!(selected.context.records.len(), rows.len());
+            let provenance = &selected.report.header.provenance;
+            assert_eq!(provenance.engine, crate::engine_ids::MSSQL);
+            assert!(provenance.scan_id.is_none());
+            let native = source.observation.snapshot().unwrap();
+            assert_eq!(provenance.taken_at, culprit_model::UtcInstant::parse(&native.observed_until).unwrap());
+            case.assert_public_section(&serde_json::to_value(&*selected.report).unwrap(), archive.is_read_complete());
+            continue;
+        }
+
         let original = archive.verified_original().unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
@@ -181,32 +197,15 @@ async fn sql_server_archive_sections_keep_coverage_original_denial_and_measured_
         };
         let database = original.source().target.database().unwrap().clone();
         let engine = RetainedAccess::bind(&roster, owner, database.engine.clone()).unwrap();
-        let mut snapshot = snapshot(&original, database, None, false, &policy, engine).unwrap();
-        if case.is_some() {
-            let raw = crate::retained_synthesis::original_projection::operational_read(&original).unwrap();
-            let read = SuspectPageHistoryRead::from_source(
-                &raw.description,
-                &raw.observations.iter().collect::<Vec<_>>(),
-                raw.read_complete,
-            )
-            .unwrap();
-            let outcome =
-                snapshot.sources.iter_mut().find(|outcome| outcome.source == source_id::SUSPECT_PAGES).unwrap();
-            outcome.state = read.source.state;
-            outcome.reason = None;
-            snapshot.set_mssql_suspect_pages(Some(read.declared_scan().unwrap())).unwrap();
-        }
+        let snapshot = snapshot(&original, database, None, false, &policy, engine).unwrap();
+        assert!(snapshot.mssql_suspect_pages().is_none());
         let report = pipeline.run_admitted(snapshot, &roster, owner).unwrap();
         culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
         let section = report.section(source_id::SUSPECT_PAGES).unwrap();
         assert_eq!(section.header.provenance.scan_id.as_deref(), Some(report.snapshot.id.as_str()));
-        if let Some(case) = case {
-            case.assert_public_section(&serde_json::to_value(section).unwrap(), true);
-        } else {
-            assert_eq!(section.header.status, culprit_core::SectionStatus::Unavailable);
-            assert!(section.body.values.is_empty());
-            assert!(section.header.observed_rows.is_none());
-        }
+        assert_eq!(section.header.status, culprit_core::SectionStatus::Unavailable);
+        assert!(section.body.values.is_empty());
+        assert!(section.header.observed_rows.is_none());
     }
 }
 
