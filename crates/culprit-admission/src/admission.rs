@@ -2,7 +2,9 @@
 mod gate;
 use crate::durable_fs;
 use culprit_model::{Error, ErrorCode, Result, error_detail::CollectionStop, identity::CaptureIdentity};
-use culprit_protocol::{CollectionAdmissionRecord, CollectionAdmissionStatus, SourceAdmissionRoute};
+use culprit_protocol::{
+    CollectionAdmissionRecord, CollectionAdmissionStatus, SavedAdmissionTarget, SourceAdmissionStart,
+};
 pub use gate::{SourceGate, SourcePermit};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -18,7 +20,7 @@ pub fn observation_identity() -> Result<CaptureIdentity> {
     Ok(CaptureIdentity { observation_id: durable_fs::random_id()?, revision: None })
 }
 
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 const MAX_STATE_BYTES: usize = 16 * 1024;
 const STATE_FILE: &str = "state.json";
 const LOCK_FILE: &str = "owner.lock";
@@ -50,10 +52,12 @@ impl SourceAdmissionScope {
         Ok(Self(name))
     }
 
-    fn matches(&self, route: &SourceAdmissionRoute, observation_id: &str) -> bool {
+    fn matches(&self, start: &SourceAdmissionStart, observation_id: &str) -> bool {
         valid_observation(observation_id)
-            && route.matches_observation(observation_id)
-            && (self.0 == "unsaved") == route.saved_connection().is_none()
+            && start.matches_observation(observation_id)
+            && start
+                .saved_target()
+                .map_or_else(|| self.0 == "unsaved", |target| *self == Self::saved(&target.route.connection_id))
     }
 }
 
@@ -61,7 +65,7 @@ impl SourceAdmissionScope {
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 enum Work {
     Quiet {},
-    Started { observation_id: String, route: SourceAdmissionRoute },
+    Started { observation_id: String, start: SourceAdmissionStart },
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,16 +102,16 @@ impl SourceAdmission {
             tokio::task::spawn_blocking(move || Journal::open(&root, scope)).await.map_err(|_| storage())??;
         Ok(Self { journal: Arc::new(Mutex::new(journal)) })
     }
-    pub async fn started(&self, observation_id: String, route: SourceAdmissionRoute) -> Result<()> {
+    pub async fn started(&self, observation_id: String, start: SourceAdmissionStart) -> Result<()> {
         let mut journal = self.journal.clone().lock_owned().await;
-        if !journal.scope.matches(&route, &observation_id) {
+        if !journal.scope.matches(&start, &observation_id) {
             return Err(storage());
         }
         tokio::task::spawn_blocking(move || {
             if matches!(journal.work, Work::Started { .. }) {
                 return Err(unconfirmed());
             }
-            journal.write(Work::Started { observation_id, route })
+            journal.write(Work::Started { observation_id, start })
         })
         .await
         .map_err(|_| storage())?
@@ -155,47 +159,65 @@ impl SourceAdmission {
     pub async fn acknowledge(
         root: PathBuf,
         observation_id: &str,
-        gate_for_scope: impl FnOnce(&SourceAdmissionScope, &SourceAdmissionRoute) -> Option<Arc<SourceGate>>,
+        gate_for_scope: impl FnOnce(&SourceAdmissionScope) -> Option<Arc<SourceGate>>,
     ) -> Result<()> {
         if !valid_observation(observation_id) {
             return Err(wrong_observation());
         }
         let id = observation_id.to_owned();
         let root_for_search = root.clone();
-        let scope = tokio::task::spawn_blocking(move || {
-            let mut matching = pending(&root_for_search)?.into_iter().filter(
-                |(_, record)| matches!(&record.work, Work::Started { observation_id, .. } if observation_id == &id),
-            );
-            let (scope, _) = matching.next().ok_or_else(wrong_observation)?;
+        let (scope, start) = tokio::task::spawn_blocking(move || {
+            let mut matching = pending(&root_for_search)?.into_iter().filter_map(|(scope, record)| match record.work {
+                Work::Started { observation_id, start } if observation_id == id => Some((scope, start)),
+                _ => None,
+            });
+            let matched = matching.next().ok_or_else(wrong_observation)?;
             if matching.next().is_some() {
                 return Err(storage());
             }
-            Ok(scope)
+            Ok(matched)
         })
         .await
         .map_err(|_| storage())??;
-        Self::acknowledge_scope(root, scope, observation_id, gate_for_scope).await
+        Self::acknowledge_start(root, scope, observation_id, |pending| *pending == start, gate_for_scope).await
     }
 
     /// Only the selected route's owner lock can authorize clearing its observation.
-    pub async fn acknowledge_scope(
+    pub async fn acknowledge_saved_start(
+        root: PathBuf,
+        original: &SavedAdmissionTarget,
+        observation_id: &str,
+        gate_for_scope: impl FnOnce(&SourceAdmissionScope) -> Option<Arc<SourceGate>>,
+    ) -> Result<()> {
+        Self::acknowledge_start(
+            root,
+            SourceAdmissionScope::saved(&original.route.connection_id),
+            observation_id,
+            |start| start.saved_target() == Some(original),
+            gate_for_scope,
+        )
+        .await
+    }
+
+    async fn acknowledge_start(
         root: PathBuf,
         scope: SourceAdmissionScope,
         observation_id: &str,
-        gate_for_scope: impl FnOnce(&SourceAdmissionScope, &SourceAdmissionRoute) -> Option<Arc<SourceGate>>,
+        matches_start: impl FnOnce(&SourceAdmissionStart) -> bool,
+        gate_for_scope: impl FnOnce(&SourceAdmissionScope) -> Option<Arc<SourceGate>>,
     ) -> Result<()> {
         if !valid_observation(observation_id) {
             return Err(wrong_observation());
         }
         let owner = Self::open(root, scope).await?;
         let mut journal = owner.journal.lock_owned().await;
-        let Work::Started { observation_id: pending, route } = &journal.work else {
+        let Work::Started { observation_id: pending, start } = &journal.work else {
             return Err(wrong_observation());
         };
-        if pending != observation_id {
+        if pending != observation_id || !matches_start(start) {
             return Err(wrong_observation());
         }
-        let gate = gate_for_scope(&journal.scope, route);
+        let gate = gate_for_scope(&journal.scope);
         // One worker owns both transitions even if the command is dropped during publication.
         tokio::task::spawn_blocking(move || {
             journal.write(Work::Quiet {})?;
@@ -221,7 +243,11 @@ impl Record {
             .filter(|_| status.source_quiescence_required)
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_secs());
-        CollectionAdmissionRecord { status, recorded_at_unix_seconds }
+        let original_target = match self.work {
+            Work::Started { start: SourceAdmissionStart::Saved { target, .. }, .. } => Some(target),
+            _ => None,
+        };
+        CollectionAdmissionRecord { status, original_target, recorded_at_unix_seconds }
     }
 }
 
@@ -330,8 +356,8 @@ fn read(root: &Path, scope: &SourceAdmissionScope) -> Result<Record> {
     if format != FORMAT || bound != scope.0 {
         return Err(storage());
     }
-    if let Work::Started { observation_id, route } = &work
-        && !scope.matches(route, observation_id)
+    if let Work::Started { observation_id, start } = &work
+        && !scope.matches(start, observation_id)
     {
         return Err(storage());
     }
@@ -363,9 +389,9 @@ fn status(work: &Work) -> CollectionAdmissionStatus {
         Work::Quiet {} => {
             CollectionAdmissionStatus { observation_id: None, route: None, source_quiescence_required: false }
         }
-        Work::Started { observation_id, route } => CollectionAdmissionStatus {
+        Work::Started { observation_id, start } => CollectionAdmissionStatus {
             observation_id: Some(observation_id.clone()),
-            route: Some(route.clone()),
+            route: Some(start.association()),
             source_quiescence_required: true,
         },
     }

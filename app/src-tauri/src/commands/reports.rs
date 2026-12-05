@@ -96,14 +96,14 @@ pub(crate) async fn scan_recovery_status(
 #[tauri::command]
 pub(crate) async fn acknowledge_scan_quiescence(
     ws: Ws<'_>,
-    route: culprit_workspace::ScanRecoveryRoute,
+    original: culprit_workspace::SavedAdmissionTarget,
     observation_id: String,
     source_quiescent: bool,
 ) -> Result<()> {
     if !source_quiescent {
         return Err(Error::invalid(culprit_core::t!("outbox.cli.source_quiescent")));
     }
-    ws.acknowledge_scan_quiescence(&route, &observation_id).await
+    ws.acknowledge_scan_quiescence(&original, &observation_id).await
 }
 
 /// The brief a coding agent is given: in English whatever the app's language, report and all.

@@ -53,19 +53,25 @@ for (const saved of [false, true]) {
       const error = { code: "query_failed", message: "native failure", hint: "CLI-only hint", detail: { "collection-stopped": "cancellation-unconfirmed" as const } };
       const acquisition = currentAcquisition(0);
       const recoveryRoute = { name: "mssql-demo", connection_id: "captured-connection", revision: "captured-revision" };
+      const original = { route: recoveryRoute, engine: "mssql" as const, host: "original.fixture.invalid", port: 1433, database: "orders" };
       const unrelated = "f".repeat(32);
       let pending = "a".repeat(32);
       let acknowledged = false;
       const record = () => ({
-        status: { observation_id: pending, source_quiescence_required: true, route: { kind: "saved-connection" as const, name: "original-connection" } },
+        status: acknowledged
+          ? { observation_id: null, source_quiescence_required: false, route: null }
+          : { observation_id: pending, source_quiescence_required: true, route: { kind: "saved-connection" as const, name: recoveryRoute.name } },
+        original_target: acknowledged ? null : original,
         recorded_at_unix_seconds: 1795777200,
       });
       client.scanRecoveryStatus = async (route) => {
         if (route.connection_id !== recoveryRoute.connection_id) throw new Error(`unrelated observation ${unrelated}`);
         return { record: record(), current_name: "mssql-demo", can_retry: true };
       };
-      client.acknowledgeScanQuiescence = async (route, id, verified) => {
-        if (route.connection_id !== recoveryRoute.connection_id || id !== pending || !verified) throw new Error("wrong observation");
+      client.acknowledgeScanQuiescence = async (target, id, verified) => {
+        if (target.route.connection_id !== recoveryRoute.connection_id || target.route.revision !== recoveryRoute.revision
+          || target.host !== original.host
+          || id !== pending || !verified) throw new Error("wrong observation");
         if (pending.startsWith("a")) {
           pending = "b".repeat(32);
           throw new Error("The pending observation changed.");
@@ -86,7 +92,7 @@ for (const saved of [false, true]) {
       await page.locator(".saved-scan-notice > summary").click();
     }
     const panel = page.locator(".scan-failure");
-    await expect(panel).toContainText("original-connection");
+    await expect(panel).toContainText("original.fixture.invalid");
     await expect(panel).toContainText("a".repeat(32));
     await expect(panel).not.toContainText("f".repeat(32));
     await expect(panel).not.toContainText("CLI-only hint");
@@ -117,6 +123,7 @@ test("recovery shows the historical alias and acknowledges it without scanning i
     const { setState } = await import(storePath) as typeof import("../src/lib/store");
     const client = await api();
     const target = { name: "mssql-demo", connection_id: "saved-before-rename", revision: "original-revision" };
+    const original = { route: target, engine: "mssql" as const, host: "original.fixture.invalid", port: 1433, database: "orders" };
     const id = "e".repeat(32);
     let pending = true;
     client.scanRecoveryStatus = async (route) => {
@@ -128,12 +135,14 @@ test("recovery shows the historical alias and acknowledges it without scanning i
           status: pending
             ? { source_quiescence_required: true, observation_id: id, route: { kind: "saved-connection", name: target.name } }
             : { source_quiescence_required: false, observation_id: null, route: null },
+          original_target: pending ? original : null,
           recorded_at_unix_seconds: null,
         },
       };
     };
-    client.acknowledgeScanQuiescence = async (route, observation, verified) => {
-      if (route.connection_id !== target.connection_id || observation !== id || !verified) throw new Error("wrong observation");
+    client.acknowledgeScanQuiescence = async (witness, observation, verified) => {
+      if (witness.route.connection_id !== target.connection_id || witness.route.revision !== target.revision
+        || witness.host !== original.host || observation !== id || !verified) throw new Error("wrong observation");
       pending = false;
     };
     client.scan = async () => {
@@ -155,3 +164,87 @@ test("recovery shows the historical alias and acknowledges it without scanning i
   await expect(panel).toContainText(english["ui.scan_recovery.clear"]);
   await expect(panel.getByRole("button", { name: english["ui.common.try_again"] })).toHaveCount(0);
 });
+
+for (const retargetAt of ["before failure", "acknowledgement", "retry", "before inspection"] as const) {
+  test(`retargeting at ${retargetAt} requires a new selection before scanning`, async ({ page }) => {
+    await openConnection(page, "mssql-demo");
+    await waitForReport(page);
+    await page.evaluate(async (when) => {
+      const apiPath = "/src/lib/api.ts", storePath = "/src/lib/store.ts";
+      const { api } = await import(apiPath) as typeof import("../src/lib/api");
+      const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
+      const client = await api();
+      const ready = getState().report;
+      if (ready.status !== "ready") throw new Error("missing fixture report");
+      const first = { name: "mssql-demo", connection_id: "same-saved-id", revision: "first-revision" };
+      const second = { ...first, revision: "second-revision" };
+      const original = { route: first, engine: "mssql" as const, host: "original.fixture.invalid", port: 1433, database: "orders" };
+      const id = "c".repeat(32);
+      let pending = when !== "before inspection";
+      let current = when === "before failure" || when === "before inspection" ? second : first;
+      let attempts = 0;
+      let freshScans = 0;
+      document.body.dataset.recoveryRetryAttempts = "0";
+      document.body.dataset.recoveryFreshScans = "0";
+      client.scanRecoveryStatus = async (target) => ({
+        current_name: current.name,
+        can_retry: current.revision === target.revision && (!pending || first.revision === target.revision),
+        record: {
+          status: pending
+            ? { source_quiescence_required: true, observation_id: id, route: { kind: "saved-connection", name: first.name } }
+            : { source_quiescence_required: false, observation_id: null, route: null },
+          original_target: pending ? original : null,
+          recorded_at_unix_seconds: null,
+        },
+      });
+      client.acknowledgeScanQuiescence = async (verified, observation, quiescent) => {
+        if (verified.route.connection_id !== first.connection_id || verified.route.revision !== first.revision
+          || verified.host !== original.host
+          || observation !== id || !quiescent) throw new Error("the acknowledgement lost the original start");
+        if (when === "acknowledgement") current = second;
+        pending = false;
+      };
+      client.scan = async (name, _minutes, _population, _acquisition, _askedFor, recovery) => {
+        if (name !== second.name || pending) throw new Error("scan started before verification");
+        if (recovery?.retry) {
+          document.body.dataset.recoveryRetryAttempts = String(++attempts);
+          if (when === "retry") current = second;
+          if (recovery.retry.revision !== current.revision) {
+            throw { code: "query_failed", message: "The captured route changed", hint: null, detail: { "collection-stopped": "source-changed" } };
+          }
+          throw new Error("the replacement was adopted without reselecting it");
+        }
+        document.body.dataset.recoveryFreshScans = String(++freshScans);
+        return ready.report;
+      };
+      setState({
+        report: {
+          status: "error", scanRecovery: current,
+          error: { code: "query_failed", message: "native failure", hint: null, detail: { "collection-stopped": "cancellation-unconfirmed" } },
+        },
+      });
+    }, retargetAt);
+    const panel = page.locator(".scan-failure");
+    if (retargetAt === "before inspection") {
+      await expect(panel).toContainText(english["ui.scan_recovery.clear"]);
+      await expect(panel.getByRole("checkbox")).toHaveCount(0);
+    } else {
+      await expect(panel).toContainText("original.fixture.invalid");
+      await expect(panel).toContainText("c".repeat(32));
+      await panel.getByRole("checkbox").check();
+      const action = retargetAt === "before failure" ? english["ui.scan_recovery.acknowledge"] : english["ui.scan_recovery.resume"];
+      await panel.getByRole("button", { name: action }).click();
+    }
+    const reselect = panel.getByRole("button", { name: english["ui.scan_recovery.reselect"] });
+    await expect(reselect).toBeVisible();
+    await expect(panel.getByRole("button", { name: english["ui.common.try_again"] })).toHaveCount(0);
+    await expect(page.locator("body")).toHaveAttribute("data-recovery-retry-attempts", retargetAt === "retry" ? "1" : "0");
+    await expect(page.locator("body")).toHaveAttribute("data-recovery-fresh-scans", "0");
+    await reselect.click();
+    await expect(panel).toHaveCount(0);
+    await expect(page.locator("body")).toHaveAttribute("data-recovery-fresh-scans", "0");
+    await page.getByRole("complementary").getByRole("button", { name: / mssql-demo \d+$/ }).click();
+    await waitForReport(page);
+    await expect(page.locator("body")).toHaveAttribute("data-recovery-fresh-scans", "1");
+  });
+}
