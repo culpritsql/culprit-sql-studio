@@ -572,7 +572,7 @@ fn decide<'s>(
         access,
         server: &snapshot.server,
         catalog_rows: snapshot.table(&g.schema, &g.table).and_then(|table| table.rows),
-        between_scans: BetweenScans::for_snapshot(snapshot),
+        between_scans: crate::analysis::checks::indexes::wording::between_scans(snapshot),
         create_index,
         group: g,
         impact,

@@ -255,3 +255,24 @@ pub fn overlapping(
     }
     pairs
 }
+
+pub fn unused(
+    rows: &[SearchIndex<'_>],
+    usage: Usage,
+    taken_at: &str,
+    redundant: &[(usize, usize)],
+    required_by_constraint: impl Fn(usize) -> bool,
+) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(i, row)| {
+            usage.proves_unused(row, taken_at)
+                && !redundant.iter().any(|(position, _)| {
+                    let other = &rows[*position];
+                    (row.schema, row.table, row.name) == (other.schema, other.table, other.name)
+                })
+                && !required_by_constraint(*i)
+        })
+        .map(|(i, _)| i)
+        .collect()
+}

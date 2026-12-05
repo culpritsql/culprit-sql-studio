@@ -2,7 +2,7 @@
 
 use crate::analysis::support::{counter_days, counters_may_be_reset_in, days_between};
 use crate::{EngineAccess, SnapshotDraft as Snapshot};
-use culprit_model::i18n::{CatalogKey, Message};
+use culprit_model::i18n::CatalogKey;
 use culprit_model::{key, t};
 
 #[derive(Clone, Copy)]
@@ -56,36 +56,10 @@ impl CounterPeriod {
     }
 }
 
-pub(crate) struct BetweenScans(Option<Message>);
+pub(crate) use culprit_checks::indexes::wording::BetweenScans;
 
-impl BetweenScans {
-    pub fn for_snapshot(snapshot: &Snapshot) -> Self {
-        Self(snapshot.workload.as_ref().filter(|w| !w.is_windowed()).map(|w| w.source_message()))
-    }
-
-    pub fn applies(&self) -> bool {
-        self.0.is_some()
-    }
-
-    pub fn verify(&self, queries: &str, between: &str) -> Option<String> {
-        let source = self.0.as_ref()?.render();
-        Some(
-            [
-                t!("queries.verify.running_totals", source = source, queries = queries),
-                t!(
-                    "queries.verify.what_changed",
-                    command = crate::analysis::queries::WHAT_CHANGED_COMMAND,
-                    between = between
-                ),
-            ]
-            .join(" "),
-        )
-    }
-}
-
-pub(crate) fn counter_rate_basis(measured: bool, days: f64) -> culprit_check_kit::evidence::RateBasis {
-    use culprit_check_kit::evidence::RateBasis;
-    if measured { RateBasis::CounterHours(days * 24.0) } else { RateBasis::ObservedTotal }
+pub(crate) fn between_scans(snapshot: &Snapshot) -> BetweenScans {
+    BetweenScans::new(snapshot.workload.as_ref().filter(|w| !w.is_windowed()).map(|w| w.source_message()))
 }
 
 #[cfg(test)]

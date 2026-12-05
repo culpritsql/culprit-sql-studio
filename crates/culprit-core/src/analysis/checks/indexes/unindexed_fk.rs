@@ -815,7 +815,7 @@ fn unindexed_key<'s>(
     let listed = if slowed.is_empty() { touching } else { slowed.clone() };
     UnindexedKey {
         period: CounterPeriod::from_snapshot(snapshot, engine),
-        between_scans: BetweenScans::for_snapshot(snapshot),
+        between_scans: crate::analysis::checks::indexes::wording::between_scans(snapshot),
         create_index: NewIndexAdvice::for_catalog(snapshot, engine, &fk.schema, &fk.table, false),
         profile,
         deletes_per_day: counter_days(snapshot).is_some_and(|days| counters_measure_a_day_in(snapshot, days, profile)),
@@ -1313,13 +1313,13 @@ mod admitted_policy_tests {
         let (mssql, sqlite) = crate::i18n::scope("en", || {
             (
                 fk_verify(
-                    &super::wording::BetweenScans::for_snapshot(&snapshot),
+                    &crate::analysis::checks::indexes::wording::between_scans(&snapshot),
                     &fk,
                     &slowed,
                     access(crate::engine_ids::MSSQL).profile(),
                 ),
                 fk_verify(
-                    &super::wording::BetweenScans::for_snapshot(&snapshot),
+                    &crate::analysis::checks::indexes::wording::between_scans(&snapshot),
                     &fk,
                     &slowed,
                     access(crate::engine_ids::SQLITE).profile(),

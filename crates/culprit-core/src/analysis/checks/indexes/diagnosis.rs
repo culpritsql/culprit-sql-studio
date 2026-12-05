@@ -181,12 +181,6 @@ pub(crate) fn has_index_catalog(scan: &Scan<'_>) -> bool {
             || (source_established(scan, source_id::TABLES) && source_established(scan, source_id::INDEXES)))
 }
 
-pub(crate) fn has_index_history(_scan: &Scan<'_>) -> bool {
-    // All-read-member scope and per-member reset clocks live in the bound evidence today.
-    // The portable declaration cannot prove absence from base counters alone.
-    false
-}
-
 pub(crate) fn has_foreign_keys(scan: &Scan<'_>) -> bool {
     source_established(scan, crate::source_id::FOREIGN_KEYS) || source_established(scan, crate::source_id::CATALOG)
 }
@@ -197,11 +191,6 @@ pub(crate) fn has_plan_evidence(scan: &Scan<'_>) -> bool {
         .workload
         .as_ref()
         .is_some_and(|work| !work.queries.is_empty() && work.queries.iter().all(|query| query.plan.is_some()))
-}
-
-pub(crate) fn has_table_scans(scan: &Scan<'_>) -> bool {
-    let tables = &scan.base().fields().tables;
-    !tables.is_empty() && tables.iter().all(|table| table.rows.is_some() && table.seq_rows_read.is_some())
 }
 
 #[cfg(test)]
@@ -220,7 +209,7 @@ mod tests {
 
         let roster = culprit_portable_roster::builtin_roster();
         let engines = CheckEngines::Admitted(&roster);
-        let ids = ["duplicate-index", "overlapping-index", "over-indexed"];
+        let ids = ["unused-index", "duplicate-index", "overlapping-index", "over-indexed", "scan-heavy"];
         let ordered = builtins()
             .into_iter()
             .filter_map(|slot| {
@@ -273,7 +262,7 @@ mod tests {
             let live = pipeline.run_with_contributions(denied.clone(), &roster, owner, &slots).unwrap();
             let retained = replay(denied);
             for report in [&live, &retained] {
-                assert!(select(report).is_empty());
+                assert!(!report.findings.iter().any(|finding| ids[..4].contains(&finding.check.as_str())));
                 assert_eq!(
                     report.assessments.iter().find(|assessment| assessment.check == "duplicate-index").unwrap().status,
                     CheckStatus::Unavailable
@@ -300,15 +289,11 @@ mod tests {
 
         let [duplicate, overlap, over_indexed] = catalog_checks(resolved, inputs.base()).unwrap();
         let filtered = indexes::FilteredScanDiagnosis::bind(evidence);
-        let unused = indexes::UnusedIndexDiagnosis::bind(evidence);
+        let unused = indexes::bind_unused(resolved, inputs.base()).unwrap();
         let foreign_key = indexes::UnindexedFkDiagnosis::bind(evidence);
-        let scans = index_health::ScanHeavyDiagnosis::bind(evidence);
-        let checks: [(&dyn kit::Check, &dyn crate::Check); 4] = [
-            (&filtered, &indexes::FilteredScanCheck),
-            (&unused, &indexes::UnusedIndexCheck),
-            (&foreign_key, &indexes::UnindexedFkCheck),
-            (&scans, &index_health::ScanHeavyCheck),
-        ];
+        let scans = index_health::bind(resolved, inputs.base()).unwrap();
+        let checks: [(&dyn kit::Check, &dyn crate::Check); 2] =
+            [(&filtered, &indexes::FilteredScanCheck), (&foreign_key, &indexes::UnindexedFkCheck)];
         for (check, legacy) in checks {
             let findings = check.run(&scan).unwrap();
             let original = legacy.run_in(&snapshot, access, plans);
@@ -317,7 +302,7 @@ mod tests {
                 assert_eq!(serde_json::to_value(finding).unwrap(), serde_json::to_value(original).unwrap());
             }
         }
-        let catalog: [&dyn kit::Check; 3] = [&duplicate, &overlap, &over_indexed];
+        let catalog: [&dyn kit::Check; 5] = [&duplicate, &overlap, &over_indexed, &scans, &unused];
         for check in catalog {
             assert!(check.run(&another).is_err(), "catalog facts belong to the exact scan");
             let expected = run_registered(check.declaration().id.as_str(), &snapshot, access, plans);
@@ -397,7 +382,7 @@ pub(crate) fn usage(snapshot: &Snapshot, profile: &crate::Profile) -> Usage {
     }
 }
 
-fn catalog_contribution(
+pub(super) fn catalog_contribution(
     source: crate::ResolvedSnapshot<'_>,
 ) -> kit::Result<kit::Contributed<culprit_checks::indexes::CatalogFacts<'_>>> {
     let snapshot = source.wire();

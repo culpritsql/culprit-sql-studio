@@ -203,12 +203,12 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
     let plans = CheckEngines::Admitted(source.roster()).plans();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
         Box::new(indexes::FilteredScanDiagnosis::bind(index)),
-        Box::new(indexes::UnusedIndexDiagnosis::bind(index)),
+        Box::new(indexes::bind_unused(source, scan.base())?),
         Box::new(duplicate),
         Box::new(indexes::UnindexedFkDiagnosis::bind(index)),
         Box::new(overlap),
         Box::new(over_indexed),
-        Box::new(index_health::ScanHeavyDiagnosis::bind(index)),
+        Box::new(index_health::bind(source, scan.base())?),
         Box::new(maintenance::stale_stats::prepare_stale_stats(snapshot, access, plans, inputs.base())),
         Box::new(checks::tuning::query_family::prepare_query_families(snapshot, access, plans, inputs.base())),
     ];

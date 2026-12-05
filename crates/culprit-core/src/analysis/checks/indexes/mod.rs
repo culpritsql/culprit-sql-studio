@@ -30,7 +30,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     [
         Legacy(&MissingIndexCheck),
         Legacy(&FilteredScanCheck),
-        Legacy(&UnusedIndexCheck),
+        Kit(&UnusedIndexCheck),
         Kit(&DuplicateIndexCheck),
         Legacy(&UnindexedFkCheck),
     ]
@@ -238,7 +238,7 @@ impl<'a> NewIndexAdvice<'a> {
             kind: IndexCatalogRows::from_snapshot(snapshot).table(schema, table).and_then(|row| row.kind.as_deref()),
             profile,
             online: if supports_online_index_in(snapshot, profile) { crate::Online::Yes } else { crate::Online::No },
-            write_cost: if gone { None } else { IndexWriteCost::from_snapshot(snapshot, access, schema, table) },
+            write_cost: if gone { None } else { index_write_cost(snapshot, access, schema, table) },
             gone,
         }
     }
@@ -310,7 +310,7 @@ pub(crate) fn write_cost_in(
     schema: &str,
     table: &str,
 ) -> Option<String> {
-    IndexWriteCost::from_snapshot(snapshot, access, schema, table).as_ref().map(IndexWriteCost::for_new_index)
+    index_write_cost(snapshot, access, schema, table).as_ref().map(IndexWriteCost::for_new_index)
 }
 
 #[cfg(test)]
@@ -321,76 +321,28 @@ fn write_cost_of_in(
     table: &str,
     index: &str,
 ) -> Option<String> {
-    IndexWriteCost::from_snapshot(snapshot, access, schema, table).map(|cost| cost.word(index))
+    index_write_cost(snapshot, access, schema, table).map(|cost| cost.word(index))
 }
 
-/// The table writes behind an index's cost. The decision retains the measured period and
-/// distinguishes a complete zero, a possible reset, and a counter too young to infer absence.
-pub(crate) struct IndexWriteCost {
-    table: String,
-    period: wording::CounterPeriod,
-    observation: WriteCostObservation,
-}
+pub(crate) use culprit_checks::indexes::wording::IndexWriteCost;
 
-enum WriteCostObservation {
-    NoWrites,
-    PossiblyReset,
-    ShortWindow(f64),
-    Writes { total: f64, days: f64, measured_per_day: bool },
-}
-
-impl IndexWriteCost {
-    pub fn from_snapshot(snapshot: &Snapshot, access: crate::EngineAccess, schema: &str, table: &str) -> Option<Self> {
-        let (writes, days) = measured_writes(snapshot, schema, table)?;
-        let profile = access.profile();
-        let observation = if writes <= 0.0 && watched_long_enough_in(snapshot, profile) {
-            WriteCostObservation::NoWrites
-        } else if writes <= 0.0 && counters_may_be_reset_in(snapshot, profile) {
-            WriteCostObservation::PossiblyReset
-        } else if writes <= 0.0 {
-            WriteCostObservation::ShortWindow(days)
-        } else {
-            WriteCostObservation::Writes {
-                total: writes,
-                days,
-                measured_per_day: counters_measure_a_day_in(snapshot, days, profile),
-            }
-        };
-        Some(Self {
-            table: format!("{schema}.{table}"),
-            period: wording::CounterPeriod::from_snapshot(snapshot, access),
-            observation,
-        })
-    }
-
-    fn for_new_index(&self) -> String {
-        self.word(&t!("common.write_cost.this_index"))
-    }
-
-    pub fn word(&self, index: &str) -> String {
-        let name = &self.table;
-        match self.observation {
-            WriteCostObservation::NoWrites => {
-                let since = self.period.say();
-                t!("common.write_cost.none", table = name, since = since, index = index)
-            }
-            WriteCostObservation::PossiblyReset => {
-                t!("common.write_cost.none_maybe_reset", table = name, index = index)
-            }
-            WriteCostObservation::ShortWindow(days) => t!(
-                "common.write_cost.none_too_short",
-                table = name,
-                span = format::duration(days * 86_400_000.0),
-                index = index
-            ),
-            WriteCostObservation::Writes { total, days, measured_per_day } => t!(
-                "common.write_cost.some",
-                table = name,
-                how_many = self.period.how_many(total, days, crate::key!("common.noun.write"), measured_per_day),
-                index = index
-            ),
-        }
-    }
+pub(crate) fn index_write_cost(
+    snapshot: &Snapshot,
+    access: crate::EngineAccess,
+    schema: &str,
+    table: &str,
+) -> Option<IndexWriteCost> {
+    let (writes, days) = measured_writes(snapshot, schema, table)?;
+    let profile = access.profile();
+    Some(IndexWriteCost::observed(
+        format!("{schema}.{table}"),
+        wording::CounterPeriod::from_snapshot(snapshot, access).portable(),
+        writes,
+        days,
+        watched_long_enough_in(snapshot, profile),
+        counters_may_be_reset_in(snapshot, profile),
+        counters_measure_a_day_in(snapshot, days, profile),
+    ))
 }
 
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least half an

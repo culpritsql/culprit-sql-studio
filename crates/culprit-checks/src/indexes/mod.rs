@@ -17,6 +17,9 @@ pub mod catalog;
 mod duplicate;
 pub mod overindexed;
 mod overlap;
+pub mod scan_heavy;
+pub mod unused;
+pub mod wording;
 
 use catalog::{KeyLayout, SearchIndex, Usage};
 use duplicate::DuplicateIndex;
@@ -69,6 +72,7 @@ pub enum CatalogRule {
     Duplicate,
     Overlapping,
     OverIndexed,
+    Unused,
 }
 
 impl CatalogRule {
@@ -77,6 +81,7 @@ impl CatalogRule {
             Self::Duplicate => duplicate::declaration(id),
             Self::Overlapping => overlap::declaration(id),
             Self::OverIndexed => overindexed::declaration(id),
+            Self::Unused => unused::declaration(id),
         }
     }
 }
@@ -103,6 +108,7 @@ pub enum CatalogCase<'a> {
     Duplicate(IndexCase<DuplicateIndex<'a>>),
     Overlapping(IndexCase<OverlappingIndex<'a>>),
     OverIndexed(IndexCase<overindexed::OverIndexed<'a>>),
+    Unused(IndexCase<unused::UnreadIndexes<'a>>),
 }
 
 impl<'a> Diagnosis for CatalogCheck<'a> {
@@ -172,6 +178,10 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
                 .into_iter()
                 .map(|case| case.map_case(CatalogCase::OverIndexed))
                 .collect(),
+            CatalogRule::Unused => unused::cases(self.base, profile, facts, &rows, &redundant, cleanup)
+                .into_iter()
+                .map(|case| case.map_case(CatalogCase::Unused))
+                .collect(),
         })
     }
 
@@ -180,6 +190,7 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
             CatalogCase::Duplicate(case) => case.verdict,
             CatalogCase::Overlapping(case) => case.verdict,
             CatalogCase::OverIndexed(case) => case.verdict,
+            CatalogCase::Unused(case) => case.verdict,
         }
     }
 
@@ -188,6 +199,7 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
             CatalogCase::Duplicate(case) => case.words(duplicate::word_duplicate),
             CatalogCase::Overlapping(case) => case.words(overlap::word_overlapping),
             CatalogCase::OverIndexed(case) => case.words(overindexed::word_over_indexed),
+            CatalogCase::Unused(case) => case.words(unused::word_unread),
         }
     }
 }
@@ -267,4 +279,9 @@ fn counter_rate_basis(measured: bool, days: f64) -> culprit_check_kit::evidence:
 fn shared_cleanup_role<'a>(mut actions: impl Iterator<Item = &'a IndexCleanup>) -> Option<FixActionKind> {
     let role = actions.next()?.role;
     actions.all(|action| action.role == role).then_some(role)
+}
+
+fn definitions(list: &[&IndexStat]) -> Option<String> {
+    let statements: Vec<_> = list.iter().filter_map(|row| row.definition.as_deref()).collect();
+    (!statements.is_empty()).then(|| statements.join(";\n") + ";")
 }

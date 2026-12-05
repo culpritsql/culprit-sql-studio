@@ -194,7 +194,7 @@ fn literal_decision(l: &LiteralFilter<'_>) -> Decision<()> {
 pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) -> Finding {
     let sql = l.miss.remainder_sql_in(snapshot, &l.remainder, l.access).map(|(sql, _)| sql);
     let write_cost = if !matches!(l.remainder, Remainder::Nothing) && sql.is_some() {
-        IndexWriteCost::from_snapshot(snapshot, l.access, &l.c.schema, &l.c.table)
+        index_write_cost(snapshot, l.access, &l.c.schema, &l.c.table)
     } else {
         None
     };
