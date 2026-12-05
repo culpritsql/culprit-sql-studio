@@ -1,5 +1,7 @@
 //! SQLite checks over file facts and separately qualified application-log observations.
 
+const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[crate::ID];
+
 mod config;
 pub use config::ConfigDiagnosis;
 #[cfg(test)]

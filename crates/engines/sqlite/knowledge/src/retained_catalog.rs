@@ -221,8 +221,9 @@ mod tests {
             ("without_rowid".into(), "0".into()),
         ]
         .into();
-        let project_table =
-            |properties| project("tables", [Some(RecordedRow { identity: &identity, kind: "table", properties })]);
+        let project_table = |properties: &std::collections::BTreeMap<String, String>| {
+            project("tables", [Some(RecordedRow { identity: &identity, kind: "table", properties })])
+        };
         let missing = project_table(&properties).unwrap().unwrap();
         assert!(!missing.complete);
         assert!(missing.rows.is_empty());
