@@ -78,7 +78,9 @@ the evidence required for an attachment.
 | [`culprit-model`](../crates/culprit-model), [`culprit-engine-owners-derive`](../crates/culprit-model/engine-owners-derive) | Portable values and a typed ownership traversal. The derive runs on the build host. |
 | [`culprit-portable-roster`](../crates/culprit-portable-roster), [`crates/engines`](../crates/engines) | Shipped portable registrations and owner crates. PostgreSQL and YugabyteDB share a family crate for shared portable policy. |
 | [`culprit-plans`](../crates/culprit-plans), [`culprit-wasm`](../crates/culprit-wasm) | Registered plan, deadlock and event readers, generic plan analysis and explicit-clock exports. WASM exposes the plan operations to the browser. |
-| [`culprit-protocol`](../crates/culprit-protocol), [`culprit-read`](../crates/culprit-read), [`culprit-pgwire`](../crates/culprit-pgwire) | Typed capture contracts, bounded delivery and settlement, and shared PostgreSQL wire transport. |
+| [`culprit-protocol`](../crates/culprit-protocol), [`culprit-read`](../crates/culprit-read) | Typed capture contracts, bounded delivery and settlement. |
+| [`culprit-pgwire`](../crates/culprit-pgwire) | Shared wire transport for PostgreSQL and YugabyteDB. It owns the connection driver, route lease, notice count and read cancellation. Its workspace dependencies are Model, Protocol and Read. |
+| [`culprit-pgwire-host`](../crates/culprit-pgwire-host) | Adapts the admitted provider session to the transport. The selected provider supplies the statement suffix, planning policy and decoder. The host checks ownership before it sends planner work. |
 | [`culprit-admission`](../crates/culprit-admission), [`culprit-auth`](../crates/authentication/culprit-auth) | Typed admission at saved and live boundaries, and authentication services provided by a host. |
 | [`culprit-core`](../crates/culprit-core) | Native union, owner registry, native scan and replay composition, and concrete report assembly. |
 | [`Database providers`](../crates/providers), [`culprit-querylog`](../crates/culprit-querylog) | Source sessions and read-only acquisition. Query Log reads existing application logs and groups statements over the logs' own period. |
@@ -1169,6 +1171,8 @@ applicability, evidence requirements and presentation roles. A diagnosis takes a
 decides typed cases from the evidence, determines the verdict, then words each finding through
 `Wording` and the [language catalogs](localization.md). The host supplies the ordered check list to
 `culprit_checks::analyze`. It can register an external Check Kit check through the same entry point.
+
+Engine knowledge declares which sources and fields a section may publish. Check Kit applies that declaration to live or retained observations. The resulting `GenericSection` or `JobsSection<JobEntryRow>` carries its source status, limitations and qualified rows. CLI and MCP share Model’s public section projection, which withholds the original database address. Desktop Health reads the same typed sections and renders each source’s coverage alongside the observations.
 
 The shared evidence evaluator checks sources and measurements. An unavailable mandatory source
 blocks a complete assessment regardless of requirement order. Partial evidence may support a
