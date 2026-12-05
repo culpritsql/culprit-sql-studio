@@ -18,7 +18,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
     }
 }
 
-pub(super) fn value(ratios: &CounterRatioReport) -> Value {
+pub fn value(ratios: &CounterRatioReport) -> Value {
     json!({
         "title":ratios.title,"summary":ratios.summary,"source_state":ratios.source_state,
         "read_complete":ratios.read_complete,"declared_ratios":ratios.declared_ratios,

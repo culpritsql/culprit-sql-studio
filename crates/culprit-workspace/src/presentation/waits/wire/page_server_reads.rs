@@ -3,7 +3,7 @@ use super::reference;
 use culprit_core::{
     Report, Result, SourceState,
     i18n::Message,
-    page_server_read_report::{PageServerReadEntry, PageServerReadReport},
+    page_server_read_report::{CollectedPageServerReadsAnalysis, PageServerReadEntry, PageServerReadReport},
     telemetry::{CapturedReadRef, DeliveryProblem},
 };
 use serde_json::{Value, json};
@@ -60,13 +60,23 @@ pub fn captured(analysis: &crate::LocalPageServerReads) -> Result<Value> {
     }))
 }
 
+pub fn collected(analysis: &CollectedPageServerReadsAnalysis) -> Result<Value> {
+    let view = &analysis.report;
+    let read = view.runtime_read.as_deref().filter(|read| read.is_valid()).ok_or_else(invalid)?;
+    let mut reply = super::collected_section(&analysis.context, compact(view, Origin::Capture(read))?);
+    if let Some(context) = &analysis.definition_context {
+        reply["definition_context"] = super::collected_context(context);
+    }
+    Ok(reply)
+}
+
 fn compact(view: &PageServerReadReport, origin: Origin<'_>) -> Result<Value> {
     let source = origin.source_reference(&view.source)?;
     let entries =
         view.entries.iter().take(ENTRY_LIMIT).map(|entry| point(&origin, entry)).collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "title": view.title, "summary": view.summary, "availability": view.availability, "source_reference": source,
-        "source_state": view.source_state, "read_complete": view.read_complete,
+        "source_state": view.source_state, "source_reason": view.source_reason, "read_complete": view.read_complete,
         "partial": !view.read_complete || view.source_state == Some(SourceState::Partial),
         "selected_rows": view.selected_rows, "observed_rows": view.observed_rows,
         "references_complete": view.reference_coverage.as_ref().map(|coverage|coverage.complete),

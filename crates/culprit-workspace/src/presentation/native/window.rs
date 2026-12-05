@@ -78,7 +78,9 @@ pub fn window(report: &WarehouseWindowReport) -> Result<String> {
             paragraphs.push(culprit_model::presentation::section::Section::Jobs(&point.section).text());
         }
     }
-    for (index, choice) in crate::evidence::window_artifact_choices(report).iter().enumerate() {
+    for (index, choice) in
+        culprit_core::warehouse_projection::replay::window_artifact_choices(report).iter().enumerate()
+    {
         paragraphs.push(t!(
             "artifact.cli.choice",
             index = format::digits((index + 1).to_string()),

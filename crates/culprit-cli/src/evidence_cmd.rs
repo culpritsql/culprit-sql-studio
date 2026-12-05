@@ -4,7 +4,8 @@ use crate::{
     output::{Format, Out},
 };
 use clap::{Args, Subcommand, ValueEnum};
-use culprit_workspace::presentation::native;
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_workspace::presentation::{native, waits::wire};
 mod mssql;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::{
@@ -346,7 +347,11 @@ fn present_captures(
         Some(Analysis::PageWaits) => {
             let analysis =
                 culprit_workspace::collected_resources::page_waits_in(&capture, activity.as_ref(), service.roster())?;
-            output.emit(&analysis, || native::page_waits(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::page_waits_value(&analysis.report),
+                || native::page_waits(&analysis.report),
+            )?;
         }
         Some(Analysis::PageWaitWriters) => {
             let analysis = culprit_workspace::collected_resources::page_wait_writers(&capture, service.roster())?;
@@ -358,15 +363,32 @@ fn present_captures(
         }
         Some(Analysis::TaskSpace) => {
             let analysis = culprit_workspace::collected_resources::task_space_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::task_space(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::task_space_value(&analysis.report),
+                || native::task_space(&analysis.report),
+            )?;
         }
         Some(Analysis::StatementWork) => {
             let analysis = culprit_workspace::collected_resources::statement_work_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::statement_work(&analysis.report))?;
+            output.emit_projected(
+                || wire::statement_work::collected(&analysis),
+                || native::statement_work(&analysis.report),
+            )?;
         }
         Some(Analysis::CompletedSpills) => {
             let analysis = culprit_workspace::collected_resources::completed_spills(&capture, definitions.as_ref())?;
-            output.emit(&analysis, || native::completed_spills(&analysis.report))?;
+            output.emit_projected(
+                || {
+                    let report = wire::completed_spills::value(&analysis.report)?;
+                    let mut reply = wire::collected_section(&analysis.context, report);
+                    if let Some(context) = &analysis.definition_context {
+                        reply["definition_context"] = wire::collected_context(context);
+                    }
+                    Ok(reply)
+                },
+                || native::completed_spills(&analysis.report),
+            )?;
         }
         Some(Analysis::RuntimeFragments) => {
             let report = culprit_workspace::collected_resources::query_runtime_fragments(&capture)?;
@@ -380,7 +402,10 @@ fn present_captures(
         }
         Some(Analysis::PageServerReads) => {
             let analysis = culprit_workspace::collected_resources::page_server_reads(&capture, definitions.as_ref())?;
-            output.emit(&analysis, || native::collected_page_server_reads(&analysis))?;
+            output.emit_projected(
+                || wire::page_server_reads::collected(&analysis),
+                || native::collected_page_server_reads(&analysis),
+            )?;
         }
         Some(Analysis::StatementGrants) => {
             let analysis = culprit_workspace::collected_resources::statement_grants(&capture)?;
@@ -405,11 +430,29 @@ fn present_captures(
                 definitions.as_ref(),
                 service.roster(),
             )?;
-            output.emit(&analysis, || native::collected_compilation(&analysis))?;
+            output.emit_projected(
+                || {
+                    let owner = service.roster().require(&analysis.context.source.target.engine())?;
+                    let report = wire::compilation_value(&analysis.report, SqlDisclosure::redacted(owner.grammar()))?;
+                    let mut reply = wire::collected_section(&analysis.context, report);
+                    if let Some(context) = &analysis.baseline_context {
+                        reply["baseline_context"] = wire::collected_context(context);
+                    }
+                    if let Some(context) = &analysis.definition_context {
+                        reply["definition_context"] = wire::collected_context(context);
+                    }
+                    Ok(reply)
+                },
+                || native::collected_compilation(&analysis),
+            )?;
         }
         Some(Analysis::CompilerAdmission) => {
             let analysis = culprit_workspace::collected_resources::compiler_admission(&capture)?;
-            output.emit(&analysis, || native::compiler_admission(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::compiler_admission_value(&analysis.report),
+                || native::compiler_admission(&analysis.report),
+            )?;
         }
         Some(Analysis::Maintenance) => {
             let analysis = culprit_workspace::collected_resources::maintenance(&capture, service.roster())?;
@@ -451,11 +494,19 @@ fn present_captures(
         }
         Some(Analysis::Replication) => {
             let analysis = culprit_workspace::collected_resources::replication_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::replication(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::replication_value(&analysis.report),
+                || native::replication(&analysis.report),
+            )?;
         }
         Some(Analysis::WaitCounters) => {
             let analysis = culprit_workspace::collected_resources::wait_counters_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::wait_counters(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::wait_counters::value(&analysis.report),
+                || native::wait_counters(&analysis.report),
+            )?;
         }
         Some(Analysis::SessionCensus) => {
             let analysis = culprit_workspace::collected_resources::session_census(&capture)?;
@@ -467,19 +518,35 @@ fn present_captures(
         }
         Some(Analysis::ManagedInstanceResources) => {
             let analysis = culprit_workspace::collected_resources::managed_instance_resources(&capture)?;
-            output.emit(&analysis, || native::managed_instance_resources(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::managed_instance_resources::value(&analysis.report),
+                || native::managed_instance_resources(&analysis.report),
+            )?;
         }
         Some(Analysis::InstanceResources) => {
             let analysis = culprit_workspace::collected_resources::instance_resources(&capture)?;
-            output.emit(&analysis, || native::instance_resources(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::instance_resources::value(&analysis.report),
+                || native::instance_resources(&analysis.report),
+            )?;
         }
         Some(Analysis::IndexedViews) => {
             let analysis = culprit_workspace::collected_resources::indexed_views(&capture)?;
-            output.emit(&analysis, || native::indexed_views(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::indexed_views::value(&analysis.report),
+                || native::indexed_views(&analysis.report),
+            )?;
         }
         Some(Analysis::IndexConfiguration) => {
             let analysis = culprit_workspace::collected_resources::index_configuration(&capture)?;
-            output.emit(&analysis, || native::index_configuration(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::index_configuration::value(&analysis.report),
+                || native::index_configuration(&analysis.report),
+            )?;
         }
         Some(Analysis::TableTemporal) => {
             let analysis = culprit_workspace::collected_resources::table_temporal(&capture)?;
@@ -499,19 +566,35 @@ fn present_captures(
         }
         Some(Analysis::GroupReplication) => {
             let analysis = culprit_workspace::collected_resources::group_replication(&capture)?;
-            output.emit(&analysis, || native::group_replication(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::group_replication::value(&analysis.report),
+                || native::group_replication(&analysis.report),
+            )?;
         }
         Some(Analysis::PoolSettings) => {
             let analysis = culprit_workspace::collected_resources::pool_settings(&capture)?;
-            output.emit(&analysis, || native::pool_settings(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::pool_settings::value(&analysis.report),
+                || native::pool_settings(&analysis.report),
+            )?;
         }
         Some(Analysis::Galera) => {
             let analysis = culprit_workspace::collected_resources::galera(&capture)?;
-            output.emit(&analysis, || native::galera(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::galera::value(&analysis.report),
+                || native::galera(&analysis.report),
+            )?;
         }
         Some(Analysis::TableMemory) => {
             let analysis = culprit_workspace::collected_resources::table_memory(&capture)?;
-            output.emit(&analysis, || native::table_memory(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::table_memory::value(&analysis.report),
+                || native::table_memory(&analysis.report),
+            )?;
         }
         Some(Analysis::ColumnstoreRowgroups) => {
             let analysis = culprit_workspace::collected_resources::columnstore_rowgroups(&capture)?;
@@ -527,11 +610,19 @@ fn present_captures(
         }
         Some(Analysis::ChangeFeed) => {
             let analysis = culprit_workspace::collected_resources::change_feed(&capture)?;
-            output.emit(&analysis, || native::change_feed(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::change_capture::value(analysis.report.as_ref().into()),
+                || native::change_feed(&analysis.report),
+            )?;
         }
         Some(Analysis::Cdc) => {
             let analysis = culprit_workspace::collected_resources::cdc(&capture)?;
-            output.emit(&analysis, || native::cdc(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::change_capture::value(analysis.report.as_ref().into()),
+                || native::cdc(&analysis.report),
+            )?;
         }
         Some(Analysis::TempdbMetadataMemory) => {
             let analysis = culprit_workspace::collected_resources::tempdb_metadata_memory(&capture)?;
@@ -539,11 +630,19 @@ fn present_captures(
         }
         Some(Analysis::PerformanceCounters) => {
             let analysis = culprit_workspace::collected_resources::performance_counters_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::performance_counters(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::performance_counters::value(&analysis.report),
+                || native::performance_counters(&analysis.report),
+            )?;
         }
         Some(Analysis::CounterRatios) => {
             let analysis = culprit_workspace::collected_resources::counter_ratios(&capture)?;
-            output.emit(&analysis, || native::counter_ratios(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::counter_ratios::value(&analysis.report),
+                || native::counter_ratios(&analysis.report),
+            )?;
         }
         Some(Analysis::HyperscaleLogComponents) => {
             let analysis = culprit_workspace::collected_resources::hyperscale_log_components(&capture)?;
@@ -551,11 +650,21 @@ fn present_captures(
         }
         Some(Analysis::ConfiguredLogRates) => {
             let analysis = culprit_workspace::collected_resources::configured_log_rates(&capture)?;
-            output.emit(&analysis, || native::configured_log_rates(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::configured_log_rates::value(&analysis.report),
+                || native::configured_log_rates(&analysis.report),
+            )?;
         }
         Some(Analysis::ConnectionOutcomes) => {
             let analysis = culprit_workspace::collected_resources::connection_outcomes(&capture)?;
-            output.emit(&analysis, || native::connection_outcomes(&analysis.report))?;
+            output.emit_projected(
+                || {
+                    let report = wire::connection_outcomes::value(&analysis.report, &analysis.context.range_id)?;
+                    Ok(wire::collected_section(&analysis.context, report))
+                },
+                || native::connection_outcomes(&analysis.report),
+            )?;
         }
         Some(Analysis::Tuning) => {
             let analysis = culprit_workspace::collected_resources::tuning(&capture)?;
@@ -563,7 +672,11 @@ fn present_captures(
         }
         Some(Analysis::Cleanup) => {
             let analysis = culprit_workspace::collected_resources::cleanup(&capture)?;
-            output.emit(&analysis, || native::cleanup(&analysis.report))?;
+            output.emit_section(
+                &analysis.context,
+                || wire::cleanup_value(&analysis.report),
+                || native::cleanup(&analysis.report),
+            )?;
         }
     }
     if !complete && output.format == Format::Text {
@@ -692,6 +805,23 @@ struct EvidenceOutput<'a> {
 }
 
 impl EvidenceOutput<'_> {
+    fn emit_section(
+        &mut self,
+        context: &culprit_core::collected_analysis::CollectedEvidenceContext,
+        report: impl FnOnce() -> serde_json::Value,
+        human: impl FnOnce() -> String,
+    ) -> Result<()> {
+        self.emit_projected(|| Ok(wire::collected_section(context, report())), human)
+    }
+
+    fn emit_projected(
+        &mut self,
+        project: impl FnOnce() -> Result<serde_json::Value>,
+        human: impl FnOnce() -> String,
+    ) -> Result<()> {
+        if self.format == Format::Json { self.emit(&project()?, human) } else { self.line(&human()) }
+    }
+
     fn emit(&mut self, value: &impl Serialize, human: impl FnOnce() -> String) -> Result<()> {
         if self.format == Format::Json {
             let bytes = bounded_output::json(value, self.limit)?;

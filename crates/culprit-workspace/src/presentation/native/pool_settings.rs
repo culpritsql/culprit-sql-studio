@@ -68,5 +68,5 @@ pub fn pool_settings(report: &PoolSettingsReport) -> String {
     append_remaining_limitations(&mut result, &limitations);
     result
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "collector"))]
 mod tests;

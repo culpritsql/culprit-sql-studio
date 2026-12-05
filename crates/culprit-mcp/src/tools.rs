@@ -981,8 +981,9 @@ impl CulpritMcp {
                     let sample = source.wait_sample(a.seconds.unwrap_or(10).clamp(1, 30)).await;
                     let sample = self.authorized_result(&source, &a.connection, sample)?;
                     let engine = self.roster().require(&source.engine())?;
-                    culprit_core::EngineAccess::admitted(engine).require_owner(sample.engine.clone())?;
-                    return Ok(culprit_workspace::presentation::waits::wire::sample_in(&sample, engine.spec()));
+                    let sample = culprit_workspace::presentation::waits::wire::LiveSample::new(&sample, engine)?;
+                    let published = sample.compact_json();
+                    return Ok(self.authorized_result(&source, &a.connection, Ok(published))?);
                 }
                 let server = self.clone();
                 culprit_workspace::run_blocking(move || {

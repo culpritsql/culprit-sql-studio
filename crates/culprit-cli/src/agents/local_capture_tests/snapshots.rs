@@ -140,6 +140,15 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
                 assert_eq!(report["entries_omitted"], available - entries.len() as u64, "{}", case.analysis);
             }
         }
+        if matches!(kind, LocalCaptureAnalysisKind::StatementWork) {
+            assert_eq!(report["read_bounds"]["observed_from"], native.observed_from);
+            assert_eq!(report["read_bounds"]["observed_until"], native.observed_until);
+            for row in report["entries"].as_array().unwrap() {
+                assert!(row.get("query_id").is_none());
+                assert!(row.get("identity").is_none());
+                assert_eq!(row["reference"].as_str().unwrap().len(), 64);
+            }
+        }
         let text = value.to_string();
         for private in [
             "manifest_sha256",

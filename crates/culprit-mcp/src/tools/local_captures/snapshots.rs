@@ -52,7 +52,9 @@ fn report_value(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
         LocalSnapshotReport::ConnectionOutcomes(report) => connection_outcomes(analysis, report),
         LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section)?,
         LocalSnapshotReport::CurrentRequestWork(report) => current_request_work(analysis, report)?,
-        LocalSnapshotReport::StatementWork(report) => statement_work(analysis, report),
+        LocalSnapshotReport::StatementWork(report) => {
+            culprit_workspace::presentation::waits::wire::statement_work::captured(analysis, report)?
+        }
         LocalSnapshotReport::MaintenanceProgress(report) => maintenance_progress(analysis, report),
         LocalSnapshotReport::Storage(report) => storage(analysis, report),
     })
@@ -160,29 +162,6 @@ fn current_request_work(
     value["original_participant_context"] =
         json!(super::context::focused_original(&analysis.original().read().description));
     Ok(value)
-}
-
-fn statement_work(analysis: &LocalSnapshotAnalysis, report: &culprit_core::StatementWorkReport) -> Value {
-    summary(
-        &report.title,
-        &report.summary,
-        report.source_state,
-        &report.source_reason,
-        &report.limitations,
-        report.entries.len(),
-        report
-            .entries
-            .iter()
-            .take(ENTRY_LIMIT)
-            .map(|entry| {
-                json!({
-                    "reference":reference(analysis,&entry.observation_key),"query_id":entry.identity.query_id,
-                    "scope":entry.scope,"observed_at":entry.observed_at,"reset":entry.reset,
-                    "work":entry.work,"outcomes":entry.outcomes,"outcome_metrics":entry.outcome_metrics,
-                })
-            })
-            .collect(),
-    )
 }
 
 fn maintenance_progress(analysis: &LocalSnapshotAnalysis, report: &culprit_core::MaintenanceProgressReport) -> Value {

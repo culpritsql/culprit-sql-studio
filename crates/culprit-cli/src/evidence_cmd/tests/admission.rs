@@ -198,6 +198,20 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
             if mode == "wait-counters" {
                 let analysis = culprit_workspace::collected_resources::wait_counters(&capture).unwrap();
                 assert!(!analysis.report.entries.is_empty());
+                if format == Format::Json {
+                    let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+                    assert_eq!(json["context"]["collected_from"], analysis.context.collected_from);
+                    assert_eq!(json["context"]["collected_until"], analysis.context.collected_until);
+                    assert_eq!(json["report"]["native_rows"], analysis.report.native_rows);
+                    assert_eq!(
+                        json["report"]["entries"][0]["waiting_tasks_count"],
+                        analysis.report.entries[0].observation.waiting_tasks_count
+                    );
+                    for key in ["capture_manifest_sha256", "recovery_manifest_sha256", "native_payload_sha256"] {
+                        assert!(!json.to_string().contains(key), "{json}");
+                    }
+                    continue;
+                }
                 saved.emit(&analysis, || native::wait_counters(&analysis.report)).unwrap();
             } else {
                 let analysis =

@@ -1,6 +1,10 @@
 //! The shared report owns interpretation; MCP bounds presentation and withholds private native identities.
 use super::reference;
-use culprit_core::{Report, ResetMarker, Result, StatementWorkEntry};
+use culprit_core::{
+    Report, ResetMarker, Result, StatementWorkEntry, StatementWorkReport,
+    collected_resource_analysis::CollectedStatementWorkAnalysis,
+    telemetry::{DeliveryProblem, StateSourceCoverage},
+};
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;
@@ -14,24 +18,58 @@ pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
             return Ok(());
         }
     };
-    let (explained, native) = (read.view, read.original);
-    response["statement_work"] = json!({
+    response["statement_work"] =
+        value(read.view, &read.original.coverage, read.original.observations.len(), &report.snapshot.id)?;
+    Ok(())
+}
+
+pub fn collected(analysis: &CollectedStatementWorkAnalysis) -> Result<Value> {
+    let context = &analysis.context;
+    let coverage = coverage(&context.source)?;
+    let report = value(&analysis.report, coverage, context.records.len(), &context.range_id)?;
+    Ok(super::collected_section(context, report))
+}
+
+pub fn captured(analysis: &crate::LocalSnapshotAnalysis, report: &StatementWorkReport) -> Result<Value> {
+    let read = analysis.original().read();
+    let coverage = coverage(&read.description)?;
+    let acquisition = read.origin.capture.key()?;
+    value(report, coverage, read.observations.len(), &acquisition)
+}
+
+fn coverage(description: &culprit_core::telemetry::CollectionDescription) -> Result<&StateSourceCoverage> {
+    description
+        .observation
+        .snapshot()
+        .and_then(|frame| match frame.sources.as_slice() {
+            [coverage] => Some(coverage),
+            _ => None,
+        })
+        .ok_or_else(|| DeliveryProblem::Integrity.error())
+}
+
+fn value(
+    explained: &StatementWorkReport,
+    coverage: &StateSourceCoverage,
+    observations: usize,
+    acquisition_id: &str,
+) -> Result<Value> {
+    Ok(json!({
         "title": explained.title, "summary": explained.summary,
         "source_reference": reference(("statement-counter-source-v1", &explained.source))?,
         "source_state": explained.source_state, "source_reason": explained.source_reason,
-        "source_error_code": native.coverage.error_code, "collection_stopped": native.coverage.stopped,
-        "complete_scope": native.coverage.complete_scope,
-        "database": native.context.as_deref().and_then(|context| context.target.database()).map(|database| &database.database),
-        "read_bounds": native.context.as_deref().map(|context| json!({
+        "source_error_code": coverage.error_code, "collection_stopped": coverage.stopped,
+        "complete_scope": coverage.complete_scope,
+        "database": explained.context.as_deref().and_then(|context| context.target.database()).map(|database| &database.database),
+        "read_bounds": explained.context.as_deref().map(|context| json!({
             "observed_from": context.observed_from, "observed_until": context.observed_until,
         })),
-        "native_rows": native.coverage.records, "observed_rows": native.observations.len(),
+        "native_rows": coverage.records, "observed_rows": observations,
         "entries_retained": explained.entries.len(), "entries_presented": explained.entries.len().min(ENTRY_LIMIT),
         "entries_limited": explained.entries.len() > ENTRY_LIMIT,
-        "entries": explained.entries.iter().take(ENTRY_LIMIT).map(|entry| point(&report.snapshot.id, entry)).collect::<Result<Vec<_>>>()?,
+        "entries": explained.entries.iter().take(ENTRY_LIMIT).map(|entry| point(acquisition_id, entry)).collect::<Result<Vec<_>>>()?,
         "limitations": explained.limitations,
-    });
-    Ok(())
+    }))
 }
 
 fn point(snapshot_id: &str, entry: &StatementWorkEntry) -> Result<Value> {
