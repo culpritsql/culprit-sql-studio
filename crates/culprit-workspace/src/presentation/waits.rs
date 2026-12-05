@@ -1,4 +1,4 @@
-//! Select saved wait drill-downs. Each front door projects the selected data at its own disclosure boundary.
+//! Select retained wait drill-downs for the shared presentation boundary.
 
 use culprit_core::{
     CleanupReport, CompilationReport, CompilerAdmissionReport, CompletedSpillReport, ConnectionOutcomeReport,
@@ -8,7 +8,7 @@ use culprit_core::{
 };
 
 /// The precomputed drill-downs with the same authority on both saved routes.
-pub enum WaitDetail<'a> {
+enum WaitDetail<'a> {
     Compilation(&'a CompilationReport),
     CompilerAdmission(&'a CompilerAdmissionReport),
     PageWaits(&'a PageWaitReport),
@@ -17,7 +17,7 @@ pub enum WaitDetail<'a> {
 }
 
 impl WaitDetail<'_> {
-    pub fn key(&self) -> &'static str {
+    fn key(&self) -> &'static str {
         match self {
             Self::Compilation(_) => "query_compilation",
             Self::CompilerAdmission(_) => "compiler_admission",
@@ -28,7 +28,7 @@ impl WaitDetail<'_> {
     }
 }
 
-pub fn details<'a>(report: &ResolvedReport<'a>) -> impl Iterator<Item = WaitDetail<'a>> {
+fn details<'a>(report: &ResolvedReport<'a>) -> impl Iterator<Item = WaitDetail<'a>> {
     let report = &report.wire().operational;
     [
         report.query_compilation.as_ref().map(WaitDetail::Compilation),
@@ -41,13 +41,13 @@ pub fn details<'a>(report: &ResolvedReport<'a>) -> impl Iterator<Item = WaitDeta
     .flatten()
 }
 
-pub struct StatementWork<'a> {
-    pub view: &'a StatementWorkReport,
-    pub original: &'a StatementCounterSnapshot,
+struct StatementWork<'a> {
+    view: &'a StatementWorkReport,
+    original: &'a StatementCounterSnapshot,
 }
 
 /// A cached explanation may only accompany the same original, even when both owners are admitted.
-pub fn statement_work(report: &Report) -> Result<Option<StatementWork<'_>>, String> {
+fn statement_work(report: &Report) -> Result<Option<StatementWork<'_>>, String> {
     let Some(original) = report.snapshot.statement_work() else {
         return Ok(None);
     };
@@ -59,7 +59,7 @@ pub fn statement_work(report: &Report) -> Result<Option<StatementWork<'_>>, Stri
     Ok(Some(StatementWork { view, original }))
 }
 
-pub fn connection_outcomes(report: &Report) -> Result<Option<ConnectionOutcomeReport>, String> {
+fn connection_outcomes(report: &Report) -> Result<Option<ConnectionOutcomeReport>, String> {
     match crate::explain_connection_outcomes(&report.snapshot) {
         Ok(Some(view)) => Ok(Some(view)),
         Ok(None) => match report.snapshot.source_problem(&[source_id::SESSIONS]) {
@@ -70,12 +70,12 @@ pub fn connection_outcomes(report: &Report) -> Result<Option<ConnectionOutcomeRe
     }
 }
 
-pub struct CompletedSpillsUnavailable {
-    pub reason: String,
-    pub sources: Vec<SourceOutcome>,
+struct CompletedSpillsUnavailable {
+    reason: String,
+    sources: Vec<SourceOutcome>,
 }
 
-pub fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>, CompletedSpillsUnavailable> {
+fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>, CompletedSpillsUnavailable> {
     match crate::explain_completed_spills(&report.snapshot) {
         Ok(Some(view)) => Ok(Some(view)),
         Ok(None) | Err(_) => match completed_spills_unavailable(report) {
@@ -85,7 +85,7 @@ pub fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>,
     }
 }
 
-pub fn completed_spills_unavailable(report: &Report) -> Option<CompletedSpillsUnavailable> {
+fn completed_spills_unavailable(report: &Report) -> Option<CompletedSpillsUnavailable> {
     let sources: Vec<_> =
         report.snapshot.sources.iter().filter(|source| source.source == CACHED_RUNTIME_READ_SOURCE).cloned().collect();
     (facts::mssql::cached_runtime(&report.snapshot).is_some()
@@ -94,7 +94,7 @@ pub fn completed_spills_unavailable(report: &Report) -> Option<CompletedSpillsUn
     .then(|| CompletedSpillsUnavailable { reason: t!("view.completed_spills.invalid"), sources })
 }
 
-pub fn wait_counters(report: &Report) -> Result<Option<&WaitCounterReport>, String> {
+fn wait_counters(report: &Report) -> Result<Option<&WaitCounterReport>, String> {
     if let Some(view) = &report.wait_counters {
         Ok(Some(view))
     } else if report.snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.wait_counters.is_some())
@@ -106,7 +106,7 @@ pub fn wait_counters(report: &Report) -> Result<Option<&WaitCounterReport>, Stri
     }
 }
 
-pub fn performance_counters(report: &Report) -> Result<Option<&[PerformanceCounterReport]>, String> {
+fn performance_counters(report: &Report) -> Result<Option<&[PerformanceCounterReport]>, String> {
     if !report.performance_counters.is_empty() {
         Ok(Some(&report.performance_counters))
     } else if report.snapshot.sources.iter().any(|source| source.source == source_id::PERFORMANCE_COUNTERS) {
@@ -116,7 +116,7 @@ pub fn performance_counters(report: &Report) -> Result<Option<&[PerformanceCount
     }
 }
 
-pub fn instance_resources(report: &Report) -> Result<Option<&InstanceResourceReport>, String> {
+fn instance_resources(report: &Report) -> Result<Option<&InstanceResourceReport>, String> {
     if let Some(view) = &report.instance_resources {
         Ok(Some(view))
     } else if !facts::mssql::process_cpu_originals(&report.snapshot).is_empty()

@@ -8,13 +8,10 @@ use culprit_core::{
     Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit,
     SnapshotDraft as Snapshot, WaitSample, WaitsReport, format, t,
 };
+use culprit_model::disclosure::SqlDisclosure;
 use culprit_workspace::presentation::query_history::RetainedHistory;
 use culprit_workspace::presentation::waits::yugabyte::{ClusterWaits, Source, shown_nodes, shown_terminations};
-use culprit_workspace::{
-    Workspace,
-    presentation::sections::ReportSections,
-    presentation::waits::{self as wait_sections, WaitDetail},
-};
+use culprit_workspace::{Workspace, presentation::sections::ReportSections, presentation::waits::wire};
 use serde_json::json;
 
 use crate::output::{Format, Out};
@@ -88,7 +85,6 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
 }
 
 fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) -> Result<()> {
-    let report = admitted.wire();
     let snapshot = admitted.snapshot().wire();
     let waits = culprit_workspace::explain_waits_in(admitted.snapshot());
     let sections = ReportSections::retained(admitted)?;
@@ -96,49 +92,14 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
     let history = RetainedHistory::from_report(admitted);
     match out.format() {
         Format::Json => {
-            let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });
-            cluster.write_json(&mut value);
-            culprit_workspace::presentation::waits::wire::write_prepared(&mut value, &report.operational);
-            history.write_json(&mut value)?;
-            for detail in wait_sections::details(admitted) {
-                value[detail.key()] = match detail {
-                    WaitDetail::Compilation(view) => json!(view),
-                    WaitDetail::CompilerAdmission(view) => json!(view),
-                    WaitDetail::PageWaits(view) => json!(view),
-                    WaitDetail::TaskSpace(view) => json!(view),
-                    WaitDetail::Cleanup(view) => json!(view),
-                };
-            }
-            match wait_sections::connection_outcomes(report) {
-                Ok(Some(view)) => value["connection_outcomes"] = json!(view),
-                Ok(None) => {}
-                Err(reason) => value["connection_outcomes_unavailable"] = json!(reason),
-            }
-            match wait_sections::wait_counters(report) {
-                Ok(Some(view)) => value["wait_counters"] = json!(view),
-                Ok(None) => {}
-                Err(reason) => value["wait_counters_unavailable"] = json!(reason),
-            }
-            match wait_sections::performance_counters(report) {
-                Ok(Some(views)) => value["performance_counters"] = json!(views),
-                Ok(None) => {}
-                Err(reason) => value["performance_counters_unavailable"] = json!(reason),
-            }
-            match wait_sections::instance_resources(report) {
-                Ok(Some(view)) => value["instance_resources"] = json!(view),
-                Ok(None) => {}
-                Err(reason) => value["instance_resources"] = json!({ "available": false, "reason": reason }),
-            }
-            match wait_sections::completed_spills(report) {
-                Ok(Some(view)) => value["completed_spills"] = json!(view),
-                Ok(None) => {}
-                Err(gap) => value["completed_spills_unavailable"] = json!({ "reason": gap.reason }),
-            }
-            match wait_sections::statement_work(report) {
-                Ok(Some(read)) => value["statement_work"] = json!(read.view),
-                Ok(None) => {}
-                Err(reason) => value["statement_work_unavailable"] = json!(reason),
-            }
+            let mut value = json!({
+                "connection": name,
+                "waits": waits,
+                "pressure": snapshot.pressure.as_ref().map(|pressure| &pressure.base),
+                "operations": snapshot.counters_summary(),
+            });
+            let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
+            wire::write_retained(&mut value, admitted, policy)?;
             sections.write_json(&mut value, None);
             let mut notes = snapshot
                 .source_problem(&[culprit_core::source_id::DOCDB_ACTIVITY_HISTORY])

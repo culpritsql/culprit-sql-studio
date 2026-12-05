@@ -224,21 +224,38 @@ pub fn report_in(
             "session": t.session, "open_for": format::duration(t.seconds * 1000.0), "state": t.state_words(), "program": t.program,
         })),
     });
-    statement_work::attach(&mut response, report)?;
+    write_retained(&mut response, admitted, policy)?;
     ReportSections::retained(admitted)?.write_json(&mut response, Some(JOB_ENTRY_LIMIT));
-    completed_spills::attach(&mut response, report);
-    page_server_reads::attach(&mut response, report)?;
-    connection_outcomes::attach(&mut response, report)?;
-    counter_ratios::attach(&mut response, report);
-    wait_counters::attach(&mut response, report);
-    performance_counters::attach(&mut response, report);
-    write_prepared(&mut response, &report.operational);
+    if let Some(activity) = activity {
+        response["activity"] = activity;
+    }
+    Ok(response)
+}
+
+/// Publish the engine-qualified sections of a saved waits report, including coverage and original clocks.
+pub fn write_retained(
+    response: &mut Value,
+    admitted: &culprit_core::ResolvedReport<'_>,
+    policy: SqlDisclosure,
+) -> culprit_core::Result<()> {
+    let owner = admitted.snapshot().engine();
+    let policy = policy.for_owner(&owner.id(), owner.grammar());
+    let report = admitted.wire();
+    let snapshot = &report.snapshot;
+    statement_work::attach(response, report)?;
+    completed_spills::attach(response, report);
+    page_server_reads::attach(response, report)?;
+    connection_outcomes::attach(response, report)?;
+    counter_ratios::attach(response, report);
+    wait_counters::attach(response, report);
+    performance_counters::attach(response, report);
+    write_prepared(response, &report.operational);
     crate::presentation::query_history::RetainedHistory::from_report(admitted)
-        .write_json(&mut response)
+        .write_json(response)
         .inspect_err(|_| crate::RequestOperation::presentation_failed())?;
-    source_acquisitions::attach(&mut response, report);
-    configured_log_rates::attach(&mut response, report);
-    instance_resources::attach(&mut response, report);
+    source_acquisitions::attach(response, report);
+    configured_log_rates::attach(response, report);
+    instance_resources::attach(response, report);
     if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
         match crate::explain_replication(native, true, REPLICATION_ENTRIES) {
             Ok(evidence) => {
@@ -262,9 +279,6 @@ pub fn report_in(
             }
         }
     }
-    if let Some(activity) = activity {
-        response["activity"] = activity;
-    }
     for detail in waits::details(admitted) {
         let key = detail.key();
         match detail {
@@ -275,7 +289,9 @@ pub fn report_in(
                     "source_state": compilation.source_state,
                     "source_reason": compilation.source_reason,
                     "entries_retained": compilation.entries.len(),
-                    "entries": compilation.entries.iter().take(COMPILATION_ENTRIES).collect::<Vec<_>>(),
+                    "entries": compilation.entries.iter().take(COMPILATION_ENTRIES)
+                        .map(|entry| compilation_entry(entry, policy))
+                        .collect::<culprit_core::Result<Vec<_>>>()?,
                     "limitations": compilation.limitations,
                     "comparison": compilation.comparison.as_ref().map(|comparison| json!({
                         "title":comparison.title,"summary":comparison.summary,
@@ -344,8 +360,41 @@ pub fn report_in(
             }
         }
     }
-    waits::yugabyte::ClusterWaits::from_snapshot(admitted.snapshot()).write_json(&mut response);
-    Ok(response)
+    waits::yugabyte::ClusterWaits::from_snapshot(admitted.snapshot()).write_json(response);
+    Ok(())
+}
+
+fn compilation_entry(
+    entry: &culprit_core::CompilationExplanation,
+    policy: SqlDisclosure,
+) -> culprit_core::Result<Value> {
+    let mut value = json!({
+        "observation_key": entry.observation_key,
+        "identity": entry.identity,
+        "title": entry.title,
+        "explanation": entry.explanation,
+        "metrics": entry.metrics,
+        "investigation": entry.investigation,
+        "verify": entry.verify,
+    });
+    if let Some(statement) = &entry.statement {
+        value["statement"] = json!({
+            "binding": statement.binding,
+            "definition_reference": statement.definition.as_ref()
+                .map(|receipt| reference(("compilation-definition-v1", receipt)))
+                .transpose()?,
+            "origin": statement.origin,
+            "monitoring_template_id": statement.monitoring_template_id,
+            // A saved prefix can end inside a literal. Stats publishes only its typed availability.
+            "preview": statement.preview.as_ref().filter(|_| policy.allows_original())
+                .map(|preview| crate::presentation::statement::bounded_text(preview, 512)),
+            "preview_truncated": statement.preview_truncated,
+            "unavailable": statement.unavailable,
+            "unavailable_explanation": statement.unavailable_explanation,
+            "explanation": statement.explanation,
+        });
+    }
+    Ok(value)
 }
 
 pub fn sample_in(s: &WaitSample, profile: &culprit_core::Profile) -> Value {
@@ -700,6 +749,46 @@ mod tests {
         assert!(!body.contains("compilation_sql_body_canary"));
         assert!(!body.contains("average_duration_us") && !body.contains("seconds_since_first_compile"));
         assert!(body.len() < 20_000);
+    }
+
+    #[test]
+    fn native_compilation_preview_requires_its_query_grant() {
+        use culprit_core::query_store_statement_report::{QueryStoreStatementBinding, QueryStoreStatementExplanation};
+        use culprit_core::telemetry::StatementOrigin;
+        use culprit_model::disclosure::QueryAccess;
+
+        struct QueryGrant;
+        impl QueryAccess for QueryGrant {
+            fn allows_original_sql(&self, owner: &culprit_core::EngineId) -> bool {
+                owner == &culprit_core::engine_ids::MSSQL
+            }
+        }
+
+        let mut data = compilation_report_data(1);
+        let entry = &mut data.query_compilation.as_mut().unwrap().entries[0];
+        let sql_prefix = "SELECT * FROM orders WHERE token = 'private-compiled-value";
+        entry.statement = Some(Box::new(QueryStoreStatementExplanation {
+            binding: QueryStoreStatementBinding::Matched,
+            definition: None,
+            origin: StatementOrigin::Application,
+            monitoring_template_id: None,
+            preview: Some(sql_prefix.into()),
+            preview_truncated: true,
+            unavailable: None,
+            unavailable_explanation: None,
+            explanation: "Recorded definition".into(),
+        }));
+        let roster = culprit_portable_roster::builtin_roster();
+        let report = crate::resolve_report(&data, &roster).unwrap();
+        let engine = report.snapshot().engine();
+        let stats = report_in(&report, None, SqlDisclosure::redacted(engine.grammar())).unwrap();
+        let query = report_in(&report, None, SqlDisclosure::at_publication(engine, &QueryGrant)).unwrap();
+        let stats = &stats["query_compilation"]["entries"][0];
+        let mut query = query["query_compilation"]["entries"][0].clone();
+        assert_eq!(query["statement"]["preview"], sql_prefix);
+        assert!(stats["statement"]["preview"].is_null());
+        query["statement"]["preview"] = Value::Null;
+        assert_eq!(query, *stats);
     }
 
     #[test]

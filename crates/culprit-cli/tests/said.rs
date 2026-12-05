@@ -645,6 +645,79 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
 }
 
 #[tokio::test]
+async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_source() {
+    use culprit_core::evidence::test_support::statement_outcome_evidence_cases;
+    use culprit_core::telemetry::{StatementCounterSnapshot, TelemetryRecord};
+    use culprit_core::{AuthKind, ErrorCode, SnapshotDraft, engine_ids};
+    use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    let home = home("waits-shared-statement-counters");
+    let ws = Arc::new(Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster())));
+    let name = "saved-statement-counters";
+    ws.add_connection(NewConnection {
+        name: name.into(),
+        input: "mysql://reader@fixture.invalid:3306/app".into(),
+        engine: Some(engine_ids::MYSQL),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../fixtures/mysql-demo.json")).unwrap();
+    snapshot.identity = None;
+    snapshot.server.database = "app".into();
+    snapshot.workload = None;
+    snapshot.observations.clear();
+    let (source, records) = statement_outcome_evidence_cases().into_iter().next().unwrap();
+    let rows = records
+        .into_iter()
+        .map(|record| {
+            let TelemetryRecord::Operational(row) = record else { panic!("statement counter") };
+            row
+        })
+        .collect();
+    let measured = StatementCounterSnapshot::from_source(&source, rows).unwrap();
+    let denied = StatementCounterSnapshot::unavailable(&measured.source, ErrorCode::PermissionDenied, None);
+    let owner = ws.roster().require(&snapshot.server.engine).unwrap();
+    let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
+    for (available, counters) in [(true, measured), (false, denied)] {
+        snapshot.set_statement_work(Some(Box::new(counters)));
+        let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], ws.roster(), owner).unwrap();
+        reports::save_for_connection(&ws, name, &report).unwrap();
+
+        let cli = execute(&home, &["--format", "json", "waits", name], None);
+        assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
+        let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
+        let statement = &cli["statement_work"];
+        for grant in [AgentAccess::Stats, AgentAccess::Query] {
+            ws.set_agent_access(name, grant).unwrap();
+            let args = json!({ "connection": name, "report_id": report.snapshot.id }).as_object().unwrap().clone();
+            let reply = server.handle("contract", "waits", args).await;
+            let mcp: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+            assert_ne!(reply.is_error, Some(true), "{mcp}");
+            assert_eq!(mcp["statement_work"], *statement);
+        }
+
+        if available {
+            assert_eq!(statement["read_bounds"]["observed_until"], "2020-01-01T12:00:01Z");
+            assert_eq!(statement["entries"][0]["observed_at"], "2020-01-01T12:00:00.123456Z");
+            assert_eq!(statement["entries"][0]["outcomes"]["errors"], "9007199254740993");
+            assert_eq!(statement["entries"][0]["outcomes"]["warnings"], "0");
+        } else {
+            assert_eq!(statement["source_state"], "unavailable");
+            assert_eq!(statement["source_error_code"], "permission_denied");
+            assert_eq!(statement["entries"], json!([]));
+            assert!(statement["read_bounds"].is_null());
+        }
+        let public = statement.to_string();
+        for private in ["fixture.invalid", "0123456789abcdef0123456789abcdef", "manifest_sha256"] {
+            assert!(!public.contains(private), "{public}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native_receipt() {
     use culprit_core::evidence::test_support::{query_runtime_fragment_evidence, query_wait_fragment_evidence};
     use culprit_core::telemetry::*;
