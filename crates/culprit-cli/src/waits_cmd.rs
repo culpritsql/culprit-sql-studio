@@ -68,7 +68,7 @@ fn read_report(ws: &Workspace, args: &WaitsArgs, out: &Out) -> Result<u8> {
 
 fn from_file(ws: &Workspace, path: &Path, out: &Out) -> Result<u8> {
     let report = ws.analyze_file(path)?;
-    print_snapshot(&report.snapshot.connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out);
+    print_snapshot(&report.snapshot.connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out)?;
     Ok(0)
 }
 
@@ -77,14 +77,16 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
         Error::not_found(t!("engine.reporting.no_report_yet", name = connection))
             .with_hint(t!("engine.reporting.no_report_yet_hint"))
     })?;
-    print_snapshot(connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out);
+    print_snapshot(connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out)?;
     Ok(0)
 }
 
-fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) {
+fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) -> Result<()> {
+    use culprit_model::presentation::section::{Section, public_generic, public_jobs};
     let report = admitted.wire();
     let snapshot = admitted.snapshot().wire();
     let waits = culprit_workspace::explain_waits_in(admitted.snapshot());
+    let jobs = culprit_core::analysis::jobs::published_section(*admitted.snapshot())?;
     match out.format() {
         Format::Json => {
             let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });
@@ -127,8 +129,11 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
             if let Some(view) = &report.statement_work {
                 value["statement_work"] = json!(view);
             }
-            if let Some(view) = &report.jobs {
-                value["jobs"] = json!(view);
+            if let Some(sections) = &report.sections {
+                value["sections"] = json!(sections.iter().map(public_generic).collect::<Vec<_>>());
+            }
+            if let Some(section) = &jobs {
+                value["job_section"] = json!(public_jobs(section));
             }
             let mut notes = snapshot
                 .source_problem(&[
@@ -144,8 +149,20 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
             }
             println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
         }
-        _ => print_report(name, snapshot, waits.as_ref()),
+        format => {
+            print_report(name, snapshot, waits.as_ref());
+            for section in
+                report.sections.iter().flatten().map(Section::Generic).chain(jobs.as_ref().map(Section::Jobs))
+            {
+                if format == Format::Md {
+                    println!("\n{}", section.markdown());
+                } else {
+                    println!("\n{}", section.text());
+                }
+            }
+        }
     }
+    Ok(())
 }
 
 fn bar(share: f64) -> String {

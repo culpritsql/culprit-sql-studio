@@ -1,12 +1,13 @@
 use super::*;
 use culprit_core::evidence::test_support::{SuspectPageHistoryCase, suspect_page_history_section as original};
+use culprit_model::presentation::section::public_generic;
 
 #[test]
 fn compact_history_retains_repaired_only_and_unknown_states_without_source_proof() {
     for case in [SuspectPageHistoryCase::RepairedOnly, SuspectPageHistoryCase::Denied] {
         let report = original(case);
         assert!(report.header.provenance.database.is_some());
-        let shown = value(&report);
+        let shown = json!(public_generic(&report));
         case.assert_public_section(&shown, true);
         assert!(shown["header"]["provenance"]["database"].is_null());
         for private in [
@@ -37,17 +38,17 @@ fn health_drilldown_preserves_positive_retained_history_without_a_checksum_event
     history.header.provenance.database = scan.snapshot.identity.clone();
     scan.sections = Some(vec![history.clone()]);
     let shown = crate::waits_view::render_fixture_report(&scan).unwrap();
-    assert_eq!(shown[SECTION_ID], value(&history));
-    SuspectPageHistoryCase::Active.assert_public_section(&shown[SECTION_ID], true);
+    assert_eq!(shown["sections"][0], json!(public_generic(&history)));
+    SuspectPageHistoryCase::Active.assert_public_section(&shown["sections"][0], true);
 }
 
 #[test]
 fn waits_report_public_section_matches_the_mcp_golden() {
     let report: Report = serde_json::from_str(include_str!(
-        "../../../../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json"
+        "../../../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json"
     ))
     .unwrap();
     let response = crate::waits_view::render_fixture_report(&report).unwrap();
-    let expected: Value = serde_json::from_str(include_str!("publication.json")).unwrap();
-    assert_eq!(serde_json::json!({ "suspect_pages": response["suspect_pages"] }), expected);
+    let expected: Value = serde_json::from_str(include_str!("section-publication-before.json")).unwrap();
+    assert_eq!(response["sections"], json!([expected["suspect_pages"]]));
 }

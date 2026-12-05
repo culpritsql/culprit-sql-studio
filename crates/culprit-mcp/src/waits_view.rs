@@ -4,7 +4,7 @@ use crate::tools::response::reference;
 #[cfg(test)]
 use culprit_core::Report;
 use culprit_core::{FileIo, Signal, SnapshotDraft, WaitSample, WaitsReport, format};
-use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{disclosure::SqlDisclosure, presentation::section::public_generic};
 use serde_json::{Value, json};
 
 const COMPILATION_ENTRIES: usize = 5;
@@ -30,9 +30,10 @@ mod page_waits;
 pub(crate) mod performance_counters;
 pub(crate) mod query_wait_fragments;
 pub(crate) mod runtime_fragments;
+#[cfg(test)]
+mod section_tests;
 pub(crate) mod source_acquisitions;
 mod statement_work;
-pub(crate) mod suspect_pages;
 pub(crate) mod table_memory;
 pub(crate) mod task_space;
 pub(crate) mod wait_counters;
@@ -195,7 +196,7 @@ pub fn report_in(
         })),
     });
     statement_work::attach(&mut response, report)?;
-    jobs::attach(&mut response, admitted.snapshot());
+    jobs::attach(&mut response, admitted.snapshot())?;
     completed_spills::attach(&mut response, report);
     page_server_reads::attach(&mut response, report)?;
     connection_outcomes::attach(&mut response, report)?;
@@ -213,7 +214,9 @@ pub fn report_in(
     galera::attach(&mut response, report);
     pool_settings::attach(&mut response, report);
     managed_instance_resources::attach(&mut response, report);
-    suspect_pages::attach(&mut response, report);
+    if let Some(sections) = &report.sections {
+        response["sections"] = json!(sections.iter().map(public_generic).collect::<Vec<_>>());
+    }
     configured_log_rates::attach(&mut response, report);
     instance_resources::attach(&mut response, report);
     if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {

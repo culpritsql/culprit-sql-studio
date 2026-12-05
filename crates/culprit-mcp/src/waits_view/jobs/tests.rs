@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, Report, SourceOutcome, SourceState, telemetry::*};
+use culprit_core::{DatabaseIdentity, JobEntryRow, Metric, Report, SourceOutcome, SourceState, telemetry::*};
 const FROM: &str = "2026-11-15T12:00:00.123456Z";
 const UNTIL: &str = "2026-11-15T12:00:01.123456Z";
 fn resolved(report: &Report) -> ResolvedSnapshot<'_> {
@@ -151,14 +151,12 @@ fn report() -> Box<Report> {
 fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_physical_context() {
     let report = report();
     let mut output = json!({});
-    attach(&mut output, &resolved(&report));
-    assert_eq!(output["jobs"]["entries"].as_array().unwrap().len(), ENTRY_LIMIT);
-    assert_eq!(output["jobs"]["entries_presented"], ENTRY_LIMIT);
-    assert_eq!(output["jobs"]["entries_retained"], 9);
-    assert_eq!(output["jobs"]["entries_limited"], true);
-    assert_eq!(output["jobs"]["native_rows"], 9);
-    assert_eq!(output["jobs"]["observed_rows"], 9);
-    assert_eq!(output["jobs"]["read_complete"], true);
+    attach(&mut output, &resolved(&report)).unwrap();
+    assert_eq!(output["job_section"]["rows"].as_array().unwrap().len(), ENTRY_LIMIT);
+    assert_eq!(output["job_rows"], json!({"available": 9, "presented": ENTRY_LIMIT}));
+    assert_eq!(output["job_section"]["header"]["observed_rows"], 9);
+    assert_eq!(output["job_section"]["header"]["status"], "partial");
+    assert!(output["job_section"]["header"]["provenance"]["database"].is_null());
     let text = output.to_string();
     assert!(text.contains("9007199254740993"));
     assert!(text.contains(FROM));
@@ -178,7 +176,10 @@ fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_phy
 fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     let mut report = report();
     let mut expected = json!({});
-    attach(&mut expected, &resolved(&report));
+    attach(&mut expected, &resolved(&report)).unwrap();
+    let mut stale = culprit_core::analysis::jobs::published_section(resolved(&report)).unwrap().unwrap();
+    stale.rows[0].entry.explanation = "STALE-PRIVATE-EXPLANATION".into();
+    report.job_section = Some(Box::new(stale));
     report.jobs.as_mut().unwrap().title = "STALE-PRIVATE-TITLE".into();
     report.jobs.as_mut().unwrap().summary = "STALE-PRIVATE-SUMMARY".into();
     report.jobs.as_mut().unwrap().native_rows = 999;
@@ -187,11 +188,11 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
         .metrics
         .push(Metric::said_text("view.jobs.metric.total_runs", "STALE-PRIVATE-COUNT"));
     let mut actual = json!({});
-    attach(&mut actual, &resolved(&report));
+    attach(&mut actual, &resolved(&report)).unwrap();
     assert_eq!(actual, expected);
     report.jobs = None;
     let mut actual = json!({});
-    attach(&mut actual, &resolved(&report));
+    attach(&mut actual, &resolved(&report)).unwrap();
     assert_eq!(actual, expected);
 }
 #[test]
@@ -227,10 +228,9 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
         assert!(report.snapshot.jobs_fact().unwrap().is_valid_jobs_read());
         assert!(report.jobs.is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
-        attach(&mut output, &resolved(&report));
-        assert!(output.get("jobs").is_none(), "{changed}");
-        assert_eq!(output["jobs_unavailable"]["reason"], culprit_core::t!("view.jobs.invalid"));
-        assert!(!output["jobs_unavailable"].to_string().contains("native_rows"));
+        let refusal = attach(&mut output, &resolved(&report)).unwrap_err();
+        assert_eq!(refusal.code, culprit_core::ErrorCode::InvalidInput, "{changed}");
+        assert!(output.get("job_section").is_none(), "{changed}");
     }
 }
 #[test]
@@ -238,13 +238,14 @@ fn unknown_outer_identity_retains_independent_native_points_with_the_shared_name
     let mut report = report();
     report.snapshot.identity = None;
     let mut output = json!({});
-    attach(&mut output, &resolved(&report));
-    assert_eq!(output["jobs"]["native_rows"], 9);
+    attach(&mut output, &resolved(&report)).unwrap();
+    assert_eq!(output["job_section"]["header"]["observed_rows"], 9);
     assert!(
-        output["jobs"]["limitations"]
+        output["job_section"]["header"]["limitations"]
             .as_array()
             .unwrap()
-            .contains(&json!(culprit_core::t!("view.observations.limit.namespace")))
+            .iter()
+            .any(|limit| limit["text"] == culprit_core::t!("view.observations.limit.namespace"))
     );
 }
 #[test]
@@ -262,11 +263,12 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
     });
     assert!(report.jobs.is_some());
     let mut output = json!({});
-    attach(&mut output, &resolved(&report));
-    assert_eq!(output["jobs_unavailable"]["sources"][0]["state"], "unavailable");
-    assert_eq!(output["jobs_unavailable"]["sources"][0]["reason"]["text"], "Native permission denied.");
-    assert!(output.get("jobs").is_none());
-    assert!(!output["jobs_unavailable"].to_string().contains("native_rows"));
+    attach(&mut output, &resolved(&report)).unwrap();
+    let section = &output["job_section"];
+    assert_eq!(section["header"]["status"], "unavailable");
+    assert_eq!(section["header"]["unavailable_reasons"][0]["message"]["text"], "Native permission denied.");
+    assert!(section["header"]["observed_rows"].is_null());
+    assert_eq!(section["rows"], json!([]));
 }
 
 #[test]
@@ -391,13 +393,13 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
     )));
     report.jobs.as_mut().unwrap().summary = "PRIVATE-AGENT-CACHED-PROSE".into();
     let mut output = json!({});
-    attach(&mut output, &resolved(&report));
-    assert_eq!(output["jobs"]["native_rows"], 3);
-    assert_eq!(output["jobs"]["read_complete"], true);
+    attach(&mut output, &resolved(&report)).unwrap();
+    assert_eq!(output["job_section"]["header"]["observed_rows"], 3);
+    assert_eq!(output["job_section"]["header"]["status"], "partial");
     assert!(output.to_string().contains("250101"));
     assert!(!output.to_string().contains("PRIVATE-AGENT"));
-    let entries = output["jobs"]["entries"].as_array().unwrap();
-    let histories = entries.iter().filter(|entry| entry["kind"] == "retained-step").collect::<Vec<_>>();
+    let entries = output["job_section"]["rows"].as_array().unwrap();
+    let histories = entries.iter().filter(|entry| entry["source"] == MSSQL_AGENT_HISTORY_SOURCE).collect::<Vec<_>>();
     assert_eq!(histories.len(), 2);
     assert!(
         histories.iter().any(|entry| entry["job_id"] == job_id && entry.to_string().contains("original failed import"))
@@ -413,80 +415,79 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
             .iter()
             .any(|entry| entry["job_id"] == job_id && entry.to_string().contains("current import configuration"))
     );
-    let executions = output["jobs"]["execution_records"].as_array().unwrap();
-    assert!(executions.iter().any(|entry| entry["reference"]["native"]["history_id"] == "2147483647"));
-    assert!(executions.iter().all(|entry| entry["placement"] == "native-local"));
-    assert!(executions.iter().all(|entry| entry.get("session_id").is_none()));
+    assert!(histories.iter().all(|row| row["occurred_at"].is_null()));
+    assert!(histories.iter().all(|row| row["state"] == "failed"));
+    assert!(histories.iter().all(|row| row.get("session_id").is_none()));
 }
 
 #[test]
 fn agent_service_states_keep_their_native_labels_and_exclude_unselected_text() {
-    let entry = JobEntry {
-        kind: culprit_core::JobEntryKind::AgentContext,
-        row: culprit_core::JobEntryRow {
-            source: culprit_model::SourceId::parse(MSSQL_AGENT_CONTEXT_SOURCE).unwrap(),
-            observation_key: "original-agent-context".into(),
-            job_id: None,
-            state: None,
-            occurred_at: None,
-            metrics: vec![
-                Metric::said_text("view.mssql_agent_jobs.field.service_name", "SQL Server Agent (instance A)"),
-                Metric::said_text("view.mssql_agent_jobs.field.service_status", "4"),
-                Metric::said_text("view.mssql_agent_jobs.field.service_name", "SQL Server (instance A)"),
-                Metric::said_text("view.mssql_agent_jobs.field.service_status", "1"),
-                Metric::said_text("unselected-command", "PRIVATE-COMMAND-CANARY"),
-            ],
-            entry: culprit_model::SectionEntry {
-                title: "Agent context".into(),
-                explanation: "Original service observations".into(),
-                values: vec![],
-                investigation: vec!["Inspect the recorded service state.".into()],
-                verification: vec!["Compare a new bounded observation.".into()],
-            },
+    let row = JobEntryRow {
+        source: culprit_model::SourceId::parse(MSSQL_AGENT_CONTEXT_SOURCE).unwrap(),
+        observation_key: "original-agent-context".into(),
+        job_id: None,
+        state: None,
+        occurred_at: None,
+        metrics: vec![
+            Metric::said_text("view.mssql_agent_jobs.field.service_name", "SQL Server Agent (instance A)"),
+            Metric::said_text("view.mssql_agent_jobs.field.service_status", "4"),
+            Metric::said_text("view.mssql_agent_jobs.field.service_name", "SQL Server (instance A)"),
+            Metric::said_text("view.mssql_agent_jobs.field.service_status", "1"),
+            Metric::text("unselected command", "PRIVATE-COMMAND-CANARY").keyed("unselected-command"),
+            Metric::said_text("view.mysql_events.field.name", "FOREIGN-SCHEDULER-CANARY"),
+        ],
+        entry: culprit_model::SectionEntry {
+            title: "Agent context".into(),
+            explanation: "Original service observations".into(),
+            values: vec![],
+            investigation: vec!["Inspect the recorded service state.".into()],
+            verification: vec!["Compare a new bounded observation.".into()],
         },
     };
-    let output = point(&entry);
+    let mut history = row.clone();
+    history.source = culprit_model::SourceId::parse(MSSQL_AGENT_HISTORY_SOURCE).unwrap();
+    let history = publish_row(culprit_core::engine_ids::MSSQL, history);
+    assert_eq!(history["metrics"], json!([]));
+    let output = publish_row(culprit_core::engine_ids::MSSQL, row);
     let metrics = output["metrics"].as_array().unwrap();
     assert_eq!(metrics.len(), 4);
     assert!(metrics[0].to_string().contains("SQL Server Agent (instance A)"));
     assert!(metrics[2].to_string().contains("SQL Server (instance A)"));
     assert!(!output.to_string().contains("PRIVATE-COMMAND-CANARY"));
+    assert!(!output.to_string().contains("FOREIGN-SCHEDULER-CANARY"));
 }
 
 #[test]
 fn mysql_event_compact_output_uses_exact_original_reference_without_runtime_or_private_body_inference() {
     let unknown = culprit_core::t!("view.mysql_events.unknown");
     for last_started in ["2026-11-19T13:00:00", unknown.as_str()] {
-        let entry = JobEntry {
-            kind: culprit_core::JobEntryKind::State,
-            row: culprit_core::JobEntryRow {
-                source: culprit_model::SourceId::parse(MYSQL_SCHEDULED_EVENTS_SOURCE).unwrap(),
-                observation_key: "original-event-catalog-key".into(),
-                job_id: None,
-                state: None,
-                occurred_at: None,
-                metrics: vec![
-                    Metric::said_text("view.mysql_events.field.name", "nightly_event"),
-                    Metric::said_text("view.mysql_events.field.schema", "shop"),
-                    Metric::said_text("view.mysql_events.field.last_started", last_started),
-                    Metric::said_text("view.mysql_events.field.time_zone", "SYSTEM"),
-                    Metric::said_text("unselected-event-definition", "PRIVATE-EVENT-BODY-CANARY"),
-                    Metric::said_text("unselected-event-definer", "PRIVATE-DEFINER-CANARY"),
-                ],
-                entry: culprit_model::SectionEntry {
-                    title: culprit_core::t!("view.mysql_events.event.title").into(),
-                    explanation: culprit_core::t!("view.mysql_events.event.unknown").into(),
-                    values: vec![],
-                    investigation: vec![culprit_core::t!("view.mysql_events.investigate").into()],
-                    verification: vec![culprit_core::t!("view.mysql_events.verify").into()],
-                },
+        let row = JobEntryRow {
+            source: culprit_model::SourceId::parse(MYSQL_SCHEDULED_EVENTS_SOURCE).unwrap(),
+            observation_key: "original-event-catalog-key".into(),
+            job_id: None,
+            state: None,
+            occurred_at: None,
+            metrics: vec![
+                Metric::said_text("view.mysql_events.field.name", "nightly_event"),
+                Metric::said_text("view.mysql_events.field.schema", "shop"),
+                Metric::said_text("view.mysql_events.field.last_started", last_started),
+                Metric::said_text("view.mysql_events.field.time_zone", "SYSTEM"),
+                Metric::text("unselected definition", "PRIVATE-EVENT-BODY-CANARY").keyed("unselected-event-definition"),
+                Metric::text("unselected definer", "PRIVATE-DEFINER-CANARY").keyed("unselected-event-definer"),
+            ],
+            entry: culprit_model::SectionEntry {
+                title: culprit_core::t!("view.mysql_events.event.title").into(),
+                explanation: culprit_core::t!("view.mysql_events.event.unknown").into(),
+                values: vec![],
+                investigation: vec![culprit_core::t!("view.mysql_events.investigate").into()],
+                verification: vec![culprit_core::t!("view.mysql_events.verify").into()],
             },
         };
-        let output = point(&entry);
-        assert_eq!(output["kind"], "state");
+        let observation_key = row.observation_key.clone();
+        let output = publish_row(culprit_core::engine_ids::MYSQL, row);
         assert!(output["job_id"].is_null());
-        assert_eq!(output["reference"]["source"], MYSQL_SCHEDULED_EVENTS_SOURCE);
-        assert_eq!(output["reference"]["observation_key"], entry.row.observation_key);
+        assert_eq!(output["source"], MYSQL_SCHEDULED_EVENTS_SOURCE);
+        assert_eq!(output["observation_key"], observation_key);
         let metrics = output["metrics"].as_array().unwrap();
         assert_eq!(metrics.len(), 4);
         assert_eq!(metrics[2]["key"], "view.mysql_events.field.last_started");
@@ -508,4 +509,26 @@ fn mysql_event_compact_output_uses_exact_original_reference_without_runtime_or_p
         }
         assert!(text.len() <= 4096);
     }
+}
+
+fn publish_row(engine: culprit_core::EngineId, row: JobEntryRow) -> Value {
+    // Use the producer's declaration without a client-side copy of its field policy.
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&engine).unwrap();
+    let declaration = culprit_core::native_spec(owner).jobs_declaration().unwrap();
+    let origin = culprit_model::SectionProvenance {
+        engine,
+        scan_id: None,
+        database: None,
+        taken_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
+    };
+    let outcome = SourceOutcome { source: row.source.clone(), state: SourceState::Collected, reason: None };
+    let content = culprit_check_kit::sections::JobsContent {
+        title: row.entry.title.clone(),
+        observed_rows: 1,
+        limitations: vec![],
+        rows: vec![row],
+    };
+    let section = declaration.project(origin, &[outcome], Some(content)).unwrap().unwrap();
+    json!(public_jobs(&section).rows[0])
 }

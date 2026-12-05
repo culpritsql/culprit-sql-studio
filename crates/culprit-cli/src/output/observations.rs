@@ -67,10 +67,6 @@ pub(crate) use change_capture::compact as compact_change_capture;
 mod change_feed;
 pub(crate) use change_feed::change_feed;
 mod database_properties;
-mod suspect_pages;
-#[cfg(test)]
-pub(crate) use suspect_pages::compact as compact_suspect_pages;
-pub(crate) use suspect_pages::suspect_pages;
 mod hyperscale_log_components;
 mod memory_clerks;
 mod tempdb_metadata_memory;

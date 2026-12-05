@@ -35,13 +35,44 @@ pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_k
     &SOURCES,
     culprit_model::catalog_key!("view.mssql_agent_jobs.title"),
     &[
-        "view.mssql_agent_jobs.field.enabled",
+        "view.mssql_agent_jobs.field.name",
+        "view.mssql_agent_jobs.field.stored_step",
+        "view.mssql_agent_jobs.field.subsystem",
+        "view.mssql_agent_jobs.field.database",
         "view.mssql_agent_jobs.field.observed_at",
+        "view.mssql_agent_jobs.field.enabled",
+        "view.mssql_agent_jobs.field.version",
+        "view.mssql_agent_jobs.field.start_step",
+        "view.mssql_agent_jobs.field.created",
+        "view.mssql_agent_jobs.field.modified",
+        "view.mssql_agent_jobs.field.requested",
+        "view.mssql_agent_jobs.field.queued",
+        "view.mssql_agent_jobs.field.started",
+        "view.mssql_agent_jobs.field.stopped",
+        "view.mssql_agent_jobs.field.last_step",
+        "view.mssql_agent_jobs.field.last_step_time",
+        "view.mssql_agent_jobs.field.next_scheduled",
+        "view.mssql_agent_jobs.field.step_id",
         "view.mssql_agent_jobs.field.outcome",
+        "view.mssql_agent_jobs.field.run_date",
+        "view.mssql_agent_jobs.field.run_time",
         "view.mssql_agent_jobs.field.duration",
+        "view.mssql_agent_jobs.field.sql_message",
+        "view.mssql_agent_jobs.field.sql_severity",
         "view.mssql_agent_jobs.field.retries",
     ],
-);
+)
+.with_source_fields(&[(
+    CONTEXT,
+    &[
+        "view.mssql_agent_jobs.field.bound",
+        "view.mssql_agent_jobs.field.agent_start",
+        "view.mssql_agent_jobs.field.service_name",
+        "view.mssql_agent_jobs.field.service_status",
+        "view.mssql_agent_jobs.field.service_start",
+        "view.mssql_agent_jobs.field.service_limit",
+    ],
+)]);
 pub const MAX_ROWS: u32 = 1024;
 pub const SCAN: ScanPolicy = ScanPolicy::OptIn;
 

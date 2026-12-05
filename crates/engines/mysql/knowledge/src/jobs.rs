@@ -27,10 +27,19 @@ pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_k
     &[SOURCE],
     catalog_key!("view.mysql_events.title"),
     &[
-        "view.mysql_events.field.type",
+        "view.mysql_events.field.name",
+        "view.mysql_events.field.schema",
         "view.mysql_events.field.observed_at",
+        "view.mysql_events.field.type",
+        "view.mysql_events.field.time_zone",
         "view.mysql_events.field.interval_value",
         "view.mysql_events.field.interval_field",
+        "view.mysql_events.field.execute_at",
+        "view.mysql_events.field.starts",
+        "view.mysql_events.field.ends",
+        "view.mysql_events.field.last_started",
+        "view.mysql_events.field.created",
+        "view.mysql_events.field.altered",
     ],
 );
 pub const MAX_EVENTS: u32 = 128;
