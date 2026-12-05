@@ -1,6 +1,7 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
 use culprit_model::Counter;
+use culprit_mssql::suspect_pages::{SuspectPageRow, sample, valid_sample};
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")
         .qualified("kind", "sql-server-local-database-recovery-epoch")
@@ -40,10 +41,9 @@ fn fixture_source() -> CollectionDescription {
         ),
     }
 }
-fn point() -> SuspectPagePoint {
-    SuspectPagePoint {
-        observed_at: UtcInstant::parse("2020-01-01T00:00:00.5000000Z").unwrap(),
-        row: SuspectPageRow {
+fn point() -> SuspectPageSample {
+    sample(
+        SuspectPageRow {
             database: "shop".into(),
             native_database_id: 7,
             database_writable: Some(true),
@@ -51,16 +51,13 @@ fn point() -> SuspectPagePoint {
             retained_rows: Counter::new(3),
             last_reported_time_without_offset: None,
         },
-    }
-}
-fn row(point: SuspectPagePoint) -> crate::Observation {
-    crate::Observation::sample(
-        crate::source_id::SUSPECT_PAGES,
-        point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesSample(
-            Box::new(point),
-        ))),
+        UtcInstant::parse("2020-01-01T00:00:00.5000000Z").unwrap(),
     )
+    .unwrap()
+}
+fn row(point: SuspectPageSample) -> crate::Observation {
+    let point = sample(point.row, point.observed_at).unwrap();
+    suspect_page_observation(point)
 }
 #[test]
 fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_id() {
@@ -166,7 +163,7 @@ fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_reje
         let mut point = point();
         point.row.active_rows = Counter::new(active);
         point.row.retained_rows = Counter::new(retained);
-        assert!(!point.is_valid());
+        assert!(!valid_sample(&point));
     }
 }
 
@@ -175,20 +172,36 @@ fn retained_custody_preserves_the_typed_payload_and_original_key() {
     let source = fixture_source();
     let original = row(point());
     let json = serde_json::to_value(&original).unwrap();
-    let fact = &json["body"]["data"]["fact"];
+    let declared = &json["body"]["data"];
+    let sample = &declared["sample"];
     assert_eq!(original.key, digest(br#"["shop","7","2020-01-01T00:00:00.5000000Z"]"#));
-    assert_eq!(fact["kind"], "suspect-page-history");
-    assert_eq!(fact["data"]["row"]["native_database_id"], 7);
-    assert_eq!(fact["data"]["row"]["active_rows"], "0");
-    assert_eq!(fact["data"]["observed_at"], "2020-01-01T00:00:00.5000000Z");
+    assert_eq!(json["body"]["kind"], "declared-sample");
+    assert_eq!(declared["read"], "suspect-pages");
+    assert_eq!(sample["source"], crate::source_id::SUSPECT_PAGES);
+    assert_eq!(sample["row"]["native_database_id"], 7);
+    assert_eq!(sample["row"]["active_rows"], "0");
+    assert_eq!(sample["observed_at"], "2020-01-01T00:00:00.5000000Z");
     let stored: crate::Observation = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(serde_json::to_value(&stored).unwrap(), json);
     let read = retained_suspect_pages(&source, &[&stored], true).unwrap();
-    assert_eq!(read.rows[0].key, original.key);
-    assert_eq!(read.rows[0].row, point().row);
+    assert_eq!(read.rows, [point()]);
+    assert_eq!(suspect_page_sample(&stored).unwrap(), &point());
+    let mut obsolete = json.clone();
+    obsolete["body"] = serde_json::json!({
+        "kind": "engine",
+        "data": {"engine": "mssql", "fact": {
+            "kind": "suspect-page-history",
+            "data": {"row": sample["row"], "observed_at": sample["observed_at"]}
+        }}
+    });
+    assert!(serde_json::from_value::<crate::Observation>(obsolete).is_err());
     let mut wrong_key = stored;
     wrong_key.key = digest(b"another-original");
     assert!(retained_suspect_pages(&source, &[&wrong_key], true).is_err());
+    let mut wrong_sample_key = json;
+    wrong_sample_key["body"]["data"]["sample"]["key"] = serde_json::json!(digest(b"another-original"));
+    let wrong_sample_key = serde_json::from_value(wrong_sample_key).unwrap();
+    assert!(retained_suspect_pages(&source, &[&wrong_sample_key], true).is_err());
     let mut wrong_source = source;
     wrong_source.source = "another-capture".into();
     assert!(retained_suspect_pages(&wrong_source, &[&original], true).is_err());
@@ -197,6 +210,7 @@ fn retained_custody_preserves_the_typed_payload_and_original_key() {
 fn scan_read(target: crate::DatabaseIdentity) -> SuspectPagesRead {
     let mut point = point();
     point.row.database.clone_from(&target.database);
+    let point = sample(point.row, point.observed_at).unwrap();
     CapturedReadFields {
         description: CollectionDescriptionFields {
             target: read_contract::database(&target).into(),
@@ -211,7 +225,7 @@ fn scan_read(target: crate::DatabaseIdentity) -> SuspectPagesRead {
             },
             scope: SuspectPagesScope::Scan { database_writable: Some(true) },
         },
-        rows: vec![point.sample().unwrap()],
+        rows: vec![point],
         read_complete: true,
     }
 }
@@ -224,6 +238,9 @@ fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
             .unwrap();
     let read = scan_read(snapshot.identity.clone().unwrap());
     snapshot.set_mssql_suspect_pages(Some(read)).unwrap();
+    let mut loose_row = point();
+    loose_row.row.database = "private-copied-selected-database".into();
+    snapshot.observations.push(row(loose_row));
     snapshot.sources.clear();
     let redacted = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(redacted.mssql_suspect_pages().is_none());
@@ -238,6 +255,7 @@ fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
         .unwrap()
     );
     assert!(!json.to_string().contains("private-process"));
+    assert!(!json.to_string().contains("private-copied-selected-database"));
 }
 
 #[test]

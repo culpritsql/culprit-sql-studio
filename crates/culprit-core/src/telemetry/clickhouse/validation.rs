@@ -7,16 +7,6 @@ fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()
 }
 
-pub(crate) fn protocol_partition(partition: &SourcePartition) -> culprit_protocol::SourcePartition {
-    match partition {
-        SourcePartition::Target => culprit_protocol::SourcePartition::Target,
-        SourcePartition::InstanceLocal { member, epoch } => culprit_protocol::SourcePartition::InstanceLocal {
-            member: member.clone().map(Into::into),
-            epoch: epoch.clone(),
-        },
-    }
-}
-
 fn description(source: &CollectionDescription) -> Result<CollectionDescriptionFields<ReadScope>> {
     let SourceObservation::Snapshot { snapshot, header: None, scope } = &source.observation else {
         return Err(invalid());
@@ -45,7 +35,7 @@ fn description(source: &CollectionDescription) -> Result<CollectionDescriptionFi
     };
     let description = CollectionDescriptionFields {
         target,
-        partition: protocol_partition(&source.partition),
+        partition: source.partition.clone().into(),
         source: SourceId::parse(&source.source)?,
         observation: ObservationFrame::Snapshot {
             observed_from: UtcInstant::parse(&snapshot.observed_from)?,

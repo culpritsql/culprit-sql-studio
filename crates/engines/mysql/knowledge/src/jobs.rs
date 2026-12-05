@@ -22,6 +22,17 @@ mod sql;
 pub use sql::{COLUMNS, configuration_query, events_query, layout_query};
 
 pub const SOURCE: &str = "mysql-scheduled-events";
+pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_kit::sections::JobsDecl::new(
+    culprit_mysql_portable::ID,
+    &[SOURCE],
+    catalog_key!("view.mysql_events.title"),
+    &[
+        "view.mysql_events.field.type",
+        "view.mysql_events.field.observed_at",
+        "view.mysql_events.field.interval_value",
+        "view.mysql_events.field.interval_field",
+    ],
+);
 pub const MAX_EVENTS: u32 = 128;
 const MAX_ENTRIES: usize = 256;
 

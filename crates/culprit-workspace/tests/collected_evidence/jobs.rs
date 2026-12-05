@@ -6,16 +6,18 @@ use culprit_core::evidence::test_support::jobs_evidence_cases;
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::SectionStatus;
 use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 #[tokio::test]
 async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_pure_view_without_recovery() {
-    let roster = culprit_portable_roster::builtin_roster();
     for (source, records) in jobs_evidence_cases()
         .into_iter()
         .chain(culprit_core::evidence::test_support::mssql_agent_jobs_evidence_cases())
         .chain(culprit_core::evidence::test_support::mysql_events_evidence_cases())
     {
+        let engine = source.target.engine();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let rows = records
             .iter()
             .map(|record| {
@@ -27,6 +29,7 @@ async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_p
         let expected = culprit_core::analysis::jobs::explain(
             &snapshot,
             culprit_core::EngineAccess::admitted(roster.require(&source.target.engine()).unwrap()),
+            &roster,
         )
         .unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
@@ -35,6 +38,24 @@ async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_p
         assert_jobs_capture(&capture, &source, &records);
         let analysis = collected_resources::jobs_in(&capture, &roster).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
+        let section = &analysis.section;
+        assert_eq!(section.header.provenance.engine, engine);
+        assert_eq!(section.header.provenance.database.as_ref(), source.target.database());
+        assert_eq!(section.header.provenance.scan_id, None);
+        assert_eq!(section.header.provenance.taken_at.as_str(), analysis.report.context.observed_until);
+        assert_eq!(section.rows.len(), analysis.report.entries.len());
+        for (row, native) in section.rows.iter().zip(&analysis.report.entries) {
+            assert_eq!(row.entry, native.row.entry);
+            assert_eq!(row.source, native.row.source);
+            assert_eq!(row.observation_key, native.row.observation_key);
+            assert_eq!(row.occurred_at, native.row.occurred_at);
+            assert_eq!(row.state, native.row.state);
+            assert!(row.metrics.iter().all(|metric| native.row.metrics.contains(metric)));
+        }
+        let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+        let expected = excluded.require(&engine).unwrap_err();
+        let refused = collected_resources::jobs_in(&capture, &excluded).unwrap_err();
+        assert_eq!((refused.code, refused.hint), (expected.code, expected.hint));
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.context.records.len(), records.len());
         assert_eq!(analysis.report.native_rows as usize, records.len());
@@ -58,6 +79,8 @@ async fn missing_archive_rows_do_not_become_healthy_empty_history_and_original_n
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.report.native_rows as usize, records.len());
     assert_eq!(analysis.report.observed_rows as usize, records.len() - 1);
+    assert_eq!(analysis.section.header.status, SectionStatus::Partial);
+    assert_eq!(analysis.section.header.observed_rows, Some(records.len() as u32 - 1));
     assert!(analysis.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
     assert!(analysis.report.sources.iter().all(|source| source.state == SourceState::Partial));
     fixture.unpublish();
@@ -67,8 +90,37 @@ async fn missing_archive_rows_do_not_become_healthy_empty_history_and_original_n
     assert_eq!(analysis.report.observed_rows, 0);
     assert_eq!(analysis.report.native_rows as usize, records.len());
     assert!(analysis.report.entries.is_empty());
+    assert!(analysis.section.rows.is_empty());
+    assert_eq!(
+        (analysis.section.header.status, analysis.section.header.observed_rows),
+        (SectionStatus::Partial, Some(0))
+    );
     assert!(analysis.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::NotPublished));
     assert_eq!(fixture.recovery_object_reads(), opened);
+}
+#[tokio::test]
+async fn retained_jobs_distinguish_denial_bounded_history_measured_empty_and_absent_extension() {
+    use culprit_core::evidence::test_support::{MysqlEventsCase, mysql_events_evidence};
+
+    for (read, expected, rows) in [
+        (jobs_evidence(JobsCase::Unavailable), SectionStatus::Unavailable, None),
+        (jobs_evidence(JobsCase::Empty), SectionStatus::Partial, Some(0)),
+        (mysql_events_evidence(MysqlEventsCase::Empty), SectionStatus::Empty, Some(0)),
+        (jobs_evidence(JobsCase::ExtensionMissing), SectionStatus::NotApplicable, None),
+    ] {
+        let (source, records) = read;
+        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
+        assert!(records.is_empty());
+        let fixture = Fixture::new(source, records).await;
+        let capture = fixture.read_families(FAMILY).await;
+        let analysis = collected_resources::jobs_in(&capture, &roster).unwrap();
+        let section = analysis.section;
+        assert_eq!((section.header.status, section.header.observed_rows), (expected, rows));
+        assert!(section.rows.is_empty());
+        if expected == SectionStatus::Unavailable {
+            assert!(!section.header.unavailable_reasons.is_empty());
+        }
+    }
 }
 #[tokio::test]
 async fn native_nulls_and_duplicate_job_ids_never_gain_worker_current_definition_or_aggregate_proof() {

@@ -1,79 +1,51 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
 use super::*;
-use crate::SourceState;
 use crate::facts::mssql::read_contract;
 use crate::telemetry::MssqlDataset;
+use crate::{Observation, ObservationBody, SourceState, observation::DeclaredSample};
 use culprit_model::UtcInstant;
-use culprit_mssql::suspect_pages::{READ, SuspectPageRow, SuspectPagesRead, SuspectPagesScope, validate_read};
-use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame, Sample};
+use culprit_mssql::suspect_pages::{READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope, validate_read};
+use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
 
 pub const SUSPECT_PAGES_CAPTURE: &str = "suspect-page-history-state";
 
-/// The native aggregate and its acquisition clock, as used by both scan and selected capture.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct SuspectPagePoint {
-    pub row: SuspectPageRow,
-    pub observed_at: UtcInstant,
+pub fn suspect_page_observation(sample: SuspectPageSample) -> Observation {
+    Observation::declared_sample(DeclaredSample::SuspectPages(Box::new(sample)))
 }
 
-impl SuspectPagePoint {
-    pub fn is_valid(&self) -> bool {
-        self.row.is_valid()
+pub fn suspect_page_sample(observation: &Observation) -> Result<&SuspectPageSample> {
+    match &observation.body {
+        ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(sample)) if observation.is_valid() => Ok(sample),
+        _ => Err(invalid()),
     }
+}
 
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(invalid());
+impl Observation {
+    pub(crate) fn validate_declared_sample_source(&self, source: &CollectionDescription) -> Option<Result<()>> {
+        match &self.body {
+            ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(_)) => {
+                Some(retained_suspect_pages(source, &[self], true).map(drop))
+            }
+            _ => None,
         }
-        serde_json::to_vec(&(&self.row.database, self.row.native_database_id.to_string(), &self.observed_at))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
-    }
-
-    pub fn sample(&self) -> Result<Sample<SuspectPageRow>> {
-        Ok(Sample {
-            source: READ.source_id(),
-            key: self.key()?,
-            observed_at: self.observed_at.clone(),
-            row: self.row.clone(),
-        })
-    }
-
-    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        selected_description(source)
-            .and_then(|description| finish_read(description, vec![self.sample()?], true))
-            .is_ok()
     }
 }
 
 /// A selected read's custody envelope supplies the frame and scope, and its original rows supply the samples.
 pub fn retained_suspect_pages(
     source: &CollectionDescription,
-    rows: &[&crate::Observation],
+    rows: &[&Observation],
     read_complete: bool,
 ) -> Result<SuspectPagesRead> {
     let description = selected_description(source)?;
     let rows = match rows {
         [] => Vec::new(),
-        [row] if row.is_valid() && row.source == READ.source.name => {
-            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::SuspectPagesSample(point),
-            )) = &row.body
-            else {
-                return Err(invalid());
-            };
-            vec![Sample {
-                source: culprit_model::SourceId::parse(row.source.as_str())?,
-                key: row.key.clone(),
-                observed_at: point.observed_at.clone(),
-                row: point.row.clone(),
-            }]
-        }
+        [row] => vec![suspect_page_sample(row)?.clone()],
         _ => return Err(invalid()),
     };
-    finish_read(description, rows, read_complete)
+    let read = CapturedReadFields { description, rows, read_complete };
+    validate_read(&read)?;
+    Ok(read)
 }
 
 pub(crate) fn retained_suspect_pages_from_captured(read: &CapturedOperationalRead) -> Result<SuspectPagesRead> {
@@ -82,16 +54,6 @@ pub(crate) fn retained_suspect_pages_from_captured(read: &CapturedOperationalRea
     }
     let rows = read.observations.iter().collect::<Vec<_>>();
     retained_suspect_pages(&read.description, &rows, read.read_complete)
-}
-
-fn finish_read(
-    description: CollectionDescriptionFields<SuspectPagesScope>,
-    rows: Vec<Sample<SuspectPageRow>>,
-    read_complete: bool,
-) -> Result<SuspectPagesRead> {
-    let read = CapturedReadFields { description, rows, read_complete };
-    validate_read(&read)?;
-    Ok(read)
 }
 
 /// The current selected native ID and process are acquisition provenance, not the history row's incarnation.

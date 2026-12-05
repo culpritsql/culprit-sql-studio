@@ -61,6 +61,7 @@ fn report(snapshot: MysqlEventsSnapshot) -> JobsReport {
             read_complete: true,
         }),
         crate::analysis::test_access(&crate::engine_ids::MYSQL),
+        &culprit_portable_roster::builtin_roster(),
     )
     .unwrap()
 }
@@ -99,6 +100,7 @@ fn partial_visibility_and_missing_original_body_never_become_empty_success() {
             read_complete: false,
         }),
         crate::analysis::test_access(&crate::engine_ids::MYSQL),
+        &culprit_portable_roster::builtin_roster(),
     )
     .unwrap();
     assert_eq!(missing.native_rows, 1);
@@ -194,6 +196,13 @@ fn mysql_job_projection_requires_the_source_owner() {
     let access = crate::analysis::test_access(&crate::engine_ids::POSTGRES);
     let error = access.require_owner(source.context.target.engine()).unwrap_err();
     let executions = report(source.clone()).executions;
-    let projected = explain(&source, true, MAX_JOB_EXECUTION_ENTRIES, executions, access);
+    let projected = explain(
+        &source,
+        true,
+        MAX_JOB_EXECUTION_ENTRIES,
+        executions,
+        access,
+        &culprit_portable_roster::builtin_roster(),
+    );
     assert_eq!(projected.unwrap_err().message, error.message);
 }

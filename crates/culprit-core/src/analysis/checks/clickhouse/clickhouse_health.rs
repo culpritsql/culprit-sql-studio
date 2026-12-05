@@ -2,23 +2,12 @@ use crate::analysis::checks::maintenance::*;
 use crate::analysis::checks::pressure::kit::{self, ScanEvidence};
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::telemetry::ClickHouseObservation;
-use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement,
+use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words};
+use culprit_clickhouse_knowledge::health::{
+    self,
+    check::{Case, decision, declaration, select_cases, verdict, words},
 };
-use culprit_clickhouse_knowledge::health::check::{Case, decision, select_cases, verdict, words};
-use culprit_model::{CheckId, EngineRefusal, OwnerVisitor, Result, finding::DashboardSignalSlot};
-use std::sync::LazyLock;
-
-const ID: &str = "clickhouse-health";
-static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[crate::engine_ids::CLICKHOUSE];
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("a valid check id"), Category::Maintenance);
-    declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
-    declaration.dashboard_slot = Some(DashboardSignalSlot::ColumnarHealth);
-    // Negative assessment still requires the upper observation-source coverage contract.
-    declaration.requires = &[Requirement::Observed(|_| false)];
-    declaration
-});
+use culprit_model::{CheckId, EngineRefusal, OwnerVisitor, Result};
 
 fn has_clickhouse_observations(s: &Snapshot) -> bool {
     crate::facts::clickhouse::observations(s).next().is_some()
@@ -26,12 +15,12 @@ fn has_clickhouse_observations(s: &Snapshot) -> bool {
 
 pub fn clickhouse_health_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("provider.clickhouse.check"),
+        id: CheckId::parse("clickhouse-health").expect("declared check ID"),
+        title: health::title(),
         category: Category::Maintenance,
         engines: vec![crate::engine_ids::CLICKHOUSE],
         requires: vec![],
-        description: t!("provider.clickhouse.check_description"),
+        description: health::description(),
     }
 }
 check!(
@@ -50,7 +39,7 @@ impl Diagnosis for ClickHouseHealthDiagnosis<'_> {
     type Case<'s> = Case;
 
     fn declaration(&self) -> &CheckDecl {
-        &DECLARATION
+        declaration()
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -81,5 +70,5 @@ fn cases(snapshot: &Snapshot) -> Vec<Case> {
 fn render(_: &Snapshot, case: Case) -> Finding {
     let verdict = verdict(&case);
     let words = words(&case);
-    kit::legacy(&DECLARATION, decision(case, base_score), verdict, words)
+    kit::legacy(declaration(), decision(case, base_score), verdict, words)
 }

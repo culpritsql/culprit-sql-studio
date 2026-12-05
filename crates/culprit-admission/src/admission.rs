@@ -20,7 +20,7 @@ pub fn observation_identity() -> Result<CaptureIdentity> {
     Ok(CaptureIdentity { observation_id: durable_fs::random_id()?, revision: None })
 }
 
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 const MAX_STATE_BYTES: usize = 16 * 1024;
 const STATE_FILE: &str = "state.json";
 const LOCK_FILE: &str = "owner.lock";
@@ -65,7 +65,7 @@ impl SourceAdmissionScope {
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 enum Work {
     Quiet {},
-    Started { observation_id: String, start: SourceAdmissionStart },
+    Started { observation_id: String, start: Box<SourceAdmissionStart> },
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -111,7 +111,7 @@ impl SourceAdmission {
             if matches!(journal.work, Work::Started { .. }) {
                 return Err(unconfirmed());
             }
-            journal.write(Work::Started { observation_id, start })
+            journal.write(Work::Started { observation_id, start: Box::new(start) })
         })
         .await
         .map_err(|_| storage())?
@@ -179,7 +179,7 @@ impl SourceAdmission {
         })
         .await
         .map_err(|_| storage())??;
-        Self::acknowledge_start(root, scope, observation_id, |pending| *pending == start, gate_for_scope).await
+        Self::acknowledge_start(root, scope, observation_id, |pending| pending == start.as_ref(), gate_for_scope).await
     }
 
     /// Only the selected route's owner lock can authorize clearing its observation.
@@ -244,8 +244,11 @@ impl Record {
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_secs());
         let original_target = match self.work {
-            Work::Started { start: SourceAdmissionStart::Saved { target, .. }, .. } => Some(target),
-            _ => None,
+            Work::Quiet {} => None,
+            Work::Started { start, .. } => match *start {
+                SourceAdmissionStart::Saved { target, .. } => Some(target),
+                SourceAdmissionStart::Draft { .. } => None,
+            },
         };
         CollectionAdmissionRecord { status, original_target, recorded_at_unix_seconds }
     }

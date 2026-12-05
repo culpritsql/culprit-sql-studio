@@ -82,6 +82,7 @@ fn explain_agent(read: MssqlAgentJobsSnapshot, read_complete: bool) -> Result<Jo
             read_complete,
         }),
         crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        &culprit_portable_roster::builtin_roster(),
     )
 }
 #[test]
@@ -154,7 +155,13 @@ fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_origina
         snapshot: Box::new(read.clone()),
         read_complete: true,
     });
-    let report = explain_bounded(&wrapped, 5, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+    let report = explain_bounded(
+        &wrapped,
+        5,
+        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     assert_eq!(report.entries.len(), 5);
     assert_eq!(report.observed_rows, MAX_JOB_EXECUTION_ENTRIES as u32 + 1);
     assert!(report.entries_limited);
@@ -167,7 +174,8 @@ fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_origina
                 read_complete: true
             }),
             5,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL)
+            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            &culprit_portable_roster::builtin_roster(),
         )
         .is_err()
     );

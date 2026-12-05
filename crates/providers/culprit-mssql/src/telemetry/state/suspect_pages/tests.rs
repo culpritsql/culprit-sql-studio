@@ -55,14 +55,9 @@ async fn selected_history_uses_existing_one_native_aggregate_and_original_final_
     assert!(description.matches_request(&request()).is_ok());
     let rows = page(&mut source).await;
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::SuspectPagesSample(point),
-    )) = &row.body
-    else {
-        panic!()
-    };
+    let point = suspect_page_sample(row).unwrap();
     assert_eq!((point.row.active_rows.get(), point.row.retained_rows.get()), (0, 3));
-    assert!(point.fits_source(&description));
+    assert_eq!(retained_suspect_pages(&description, &[row], true).unwrap().rows, [point.clone()]);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -104,17 +99,23 @@ async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denia
         assert_eq!(session.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(session.close().await, SourceShutdown::Quiescent);
 
-        // Round-trip the production observation shape before attaching the selected custody envelope.
-        let encoded = serde_json::to_vec(&pages).unwrap();
-        let decoded: Vec<TelemetryRecord> = serde_json::from_slice(&encoded).unwrap();
-        assert_eq!(serde_json::to_vec(&decoded).unwrap(), encoded);
-        let observations = decoded
-            .iter()
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&description.target.engine()).unwrap();
+        let capture = CaptureIdentity { observation_id: "typed-selected-original".into(), revision: None };
+        let originals: Vec<_> = pages
+            .into_iter()
             .map(|record| {
-                let TelemetryRecord::Operational(point) = record else { panic!("expected an operational row") };
-                point
+                let exported = ExportedRecord::new_in(&description, &capture, record, owner).unwrap();
+                let reference =
+                    DiagnosticEvidenceRef::from_export(&description, &"1".repeat(64), &exported, 0).unwrap();
+                let encoded = serde_json::to_vec(&exported).unwrap();
+                let original = ExportedRecord::decode_current(&encoded).unwrap();
+                reference.validate_canonical_record(&description, &original.record).unwrap();
+                assert_eq!(serde_json::to_vec(&original).unwrap(), encoded);
+                original
             })
-            .collect::<Vec<_>>();
+            .collect();
+        let observations = originals.iter().map(|original| original.record.operational().unwrap()).collect::<Vec<_>>();
         let retained = retained_suspect_pages(&description, &observations, true).unwrap();
 
         let snapshot =
@@ -178,13 +179,8 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
             let [TelemetryRecord::Operational(row)] = records.as_slice() else {
                 panic!("{change}: exactly one original provisional fact must be retained");
             };
-            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::SuspectPagesSample(point),
-            )) = &row.body
-            else {
-                panic!("{change}: the original fact must retain its native kind");
-            };
-            assert!(point.fits_source(&description), "{change}: original scope must remain valid before recheck");
+            let point = suspect_page_sample(row).unwrap();
+            assert_eq!(retained_suspect_pages(&description, &[row], true).unwrap().rows, [point.clone()]);
             // A successful recheck can observe a different owner. Changed is the explicit nonverified
             // completion; the coordinator refuses publication of this provisional page.
             let completion = source.finish().await.unwrap_or_else(|error| {

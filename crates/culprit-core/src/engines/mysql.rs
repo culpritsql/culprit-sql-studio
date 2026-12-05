@@ -125,6 +125,10 @@ impl NativeEngineSpec for Mysql {
         Box::new(culprit_mysql_knowledge::catalog::TableEngines::default())
     }
 
+    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
+        Some(&culprit_mysql_knowledge::jobs::JOBS_SECTION)
+    }
+
     fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,

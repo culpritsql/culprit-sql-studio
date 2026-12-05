@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 pub(crate) mod executions;
 mod shared;
 
-pub(crate) use shared::section_from_report;
+pub(crate) use shared::{bind_contribution, retained_section};
 
 pub(crate) trait NativeSchedule {
     fn descriptor(&self, read_complete: bool) -> executions::JobsReadDescriptor<'_>;
@@ -18,10 +18,9 @@ pub(crate) trait NativeSchedule {
         maximum: usize,
         executions: JobExecutionProjection,
         engine: crate::EngineAccess,
+        roster: &crate::Roster,
     ) -> Result<JobsReport>;
 }
-
-pub use shared::section_snapshot;
 
 pub(crate) fn invalid() -> Error {
     Error::invalid(t!("view.jobs.invalid"))
@@ -33,10 +32,21 @@ pub(crate) fn primary_source(fact: &EngineFact) -> Option<&'static str> {
 
 /// Ordinary scans may display independent native positives under unknown identity only with an explicit limit.
 /// A known namespace conflict cannot borrow the scan's database; archive explanation remains source-owned.
-pub fn explain_snapshot(snapshot: &crate::SnapshotDraft, engine: crate::EngineAccess) -> Result<Option<JobsReport>> {
+pub fn explain_snapshot(
+    snapshot: &crate::SnapshotDraft,
+    engine: crate::EngineAccess,
+    roster: &crate::Roster,
+) -> Result<Option<JobsReport>> {
+    engine.require_owner(&snapshot.server.engine)?;
     let Some(read) = snapshot.jobs_fact() else {
         return Ok(None);
     };
+    engine.require_owner(read.engine())?;
+    if snapshot.observations.iter().filter(|row| row.body.engine_fact().is_some_and(EngineFact::is_jobs_fact)).count()
+        != 1
+    {
+        return Err(locate_error!(invalid()));
+    }
     let desc = executions::descriptor(read).ok_or_else(|| locate_error!(invalid()))?;
     let namespace_unknown = match desc.context.target.snapshot_namespace_comparison(snapshot) {
         crate::Comparison::Compatible => false,
@@ -45,7 +55,7 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft, engine: crate::EngineAc
     };
     validate(read)?;
     engine.require_owner(desc.context.target.engine())?;
-    let mut report = explain_validated(read, MAX_JOB_EXECUTION_ENTRIES, engine)?;
+    let mut report = explain_validated(read, MAX_JOB_EXECUTION_ENTRIES, engine, roster)?;
     if namespace_unknown {
         for entry in &mut report.entries {
             entry.row.occurred_at = None;
@@ -55,12 +65,17 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft, engine: crate::EngineAc
     Ok(Some(report))
 }
 
-pub fn explain(fact: &EngineFact, engine: crate::EngineAccess) -> Result<JobsReport> {
-    explain_bounded(fact, MAX_JOB_EXECUTION_ENTRIES, engine)
+pub fn explain(fact: &EngineFact, engine: crate::EngineAccess, roster: &crate::Roster) -> Result<JobsReport> {
+    explain_bounded(fact, MAX_JOB_EXECUTION_ENTRIES, engine, roster)
 }
-pub fn explain_bounded(fact: &EngineFact, max_entries: usize, engine: crate::EngineAccess) -> Result<JobsReport> {
+pub fn explain_bounded(
+    fact: &EngineFact,
+    max_entries: usize,
+    engine: crate::EngineAccess,
+    roster: &crate::Roster,
+) -> Result<JobsReport> {
     validate(fact)?;
-    explain_validated(fact, max_entries, engine)
+    explain_validated(fact, max_entries, engine, roster)
 }
 
 fn validate(fact: &EngineFact) -> Result<()> {
@@ -70,10 +85,21 @@ fn validate(fact: &EngineFact) -> Result<()> {
     Ok(())
 }
 
-fn explain_validated(fact: &EngineFact, max_entries: usize, engine: crate::EngineAccess) -> Result<JobsReport> {
+fn explain_validated(
+    fact: &EngineFact,
+    max_entries: usize,
+    engine: crate::EngineAccess,
+    roster: &crate::Roster,
+) -> Result<JobsReport> {
+    engine.require_owner(fact.engine())?;
+    let admitted = roster.require(&engine.id())?;
+    if !std::ptr::eq(admitted.spec(), engine.profile()) {
+        return Err(locate_error!(invalid()));
+    }
+    roster.admit_value(fact)?;
     let executions = executions::project(fact, max_entries)?;
     let (schedule, read_complete) = fact.native_schedule().ok_or_else(|| locate_error!(invalid()))?;
-    let mut report = schedule.explain(read_complete, max_entries, executions, engine)?;
+    let mut report = schedule.explain(read_complete, max_entries, executions, engine, roster)?;
     shared::place_executions(&mut report)?;
     report.limitations.push(t!("view.jobs.execution.limit.records"));
     report.limitations.push(t!("view.jobs.execution.limit.cause"));

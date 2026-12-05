@@ -195,18 +195,10 @@ fn validate(captured: &Captured, fixture: &OwnedSourceFixture, seed: &Seeded) ->
     }
     let record = &captured.records[0].record;
     captured.reference(0)?.validate_canonical_record(source, record)?;
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::SuspectPagesSample(point),
-            )),
-        ..
-    }) = record
-    else {
-        return Err(invalid_data());
-    };
-    if !point.fits_source(source)
-        || point.row.native_database_id != seed.database_id
+    let row = record.operational().ok_or_else(invalid_data)?;
+    let read = retained_suspect_pages(source, &[row], true)?;
+    let [point] = read.rows.as_slice() else { return Err(invalid_data()) };
+    if point.row.native_database_id != seed.database_id
         || point.row.active_rows.get() != 3
         || point.row.retained_rows.get() != 6
         || point.row.last_reported_time_without_offset.as_deref() != Some(seed.active_max.as_str())

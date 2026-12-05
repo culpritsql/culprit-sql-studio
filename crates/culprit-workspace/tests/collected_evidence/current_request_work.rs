@@ -64,6 +64,34 @@ async fn captured_native_work_reuses_the_same_pure_report_and_retains_raw_contex
 }
 
 #[tokio::test]
+async fn clickhouse_current_request_replay_keeps_exact_owner_metrics_and_the_original_read_gap() {
+    let (source, records) = culprit_core::evidence::test_support::clickhouse_current_request_work_evidence();
+    let fixture = Fixture::new(source.clone(), records.clone()).await;
+    let opens = fixture.recovery_object_reads();
+    let capture = fixture.read_families(FAMILY).await;
+    let analysis = collected_resources::current_request_work(&capture).unwrap();
+    let [entry] = analysis.report.entries.as_slice() else { panic!("one checked request observation") };
+    assert_eq!(analysis.report.binding, FocusedRequestBinding::Matched);
+    assert_eq!(analysis.report.membership, FocusedRequestMembership::Observed);
+    assert!(matches!(entry.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
+    let fields = entry.metrics.iter().map(|metric| (metric.key.as_str(), metric.text.as_deref())).collect::<Vec<_>>();
+    assert_eq!(
+        fields,
+        [
+            ("view.current_request_work.clickhouse.memory", Some("0")),
+            ("view.current_request_work.clickhouse.read_rows", Some("32")),
+            ("view.current_request_work.clickhouse.read_bytes", Some("9007199254740993")),
+            ("view.current_request_work.clickhouse.written_rows", Some("0")),
+            ("view.current_request_work.clickhouse.written_bytes", Some("0")),
+            ("view.current_request_work.clickhouse.elapsed", Some("30000000")),
+        ],
+    );
+    assert_eq!(analysis.context.source, source);
+    assert_eq!(analysis.context.records[0].row.record, records[0]);
+    assert_eq!(fixture.recovery_object_reads(), opens);
+}
+
+#[tokio::test]
 async fn absent_warehouse_rows_keep_original_positive_membership_without_promoting_complete_empty() {
     let (source, records) = current_request_work_evidence_cases().remove(0);
     let fixture = Fixture::new(source.clone(), records).await;

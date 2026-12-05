@@ -93,14 +93,20 @@ pub(crate) fn snapshot_evidence<'s>(
     checks::pressure::kit::ScanEvidence::new(scan_origin(source, base), source.wire())
 }
 
-/// Open an admitted Core snapshot, attaching the configuration contribution from its owning read.
+/// Open an admitted Core snapshot and attach its owner-qualified contributions.
 pub fn analyze_portable_snapshot(
     source: ResolvedSnapshot<'_>,
     contributions: Contributions,
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
     let inputs = ScanInputs::new(source)?;
-    let contributions = inputs.contributions(&contributions)?;
+    let mut contributions = inputs.contributions(&contributions)?;
+    let jobs = crate::analysis::jobs::explain_snapshot(
+        source.wire(),
+        EngineAccess::admitted(source.engine()),
+        source.roster(),
+    )?;
+    crate::analysis::jobs::bind_contribution(source, jobs.as_ref(), &mut contributions)?;
     let scan = inputs.scan(&contributions)?;
     let mut bound_checks = snapshot_checks(&inputs, &scan)?;
     if let Some(check) = checks::config::kit_check(source)? {

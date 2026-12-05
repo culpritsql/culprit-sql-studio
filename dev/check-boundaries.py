@@ -810,6 +810,7 @@ PORTABLE_OBSERVATION_BODIES = {
     "Counter",
     "CounterSample",
     "CounterSet",
+    "DeclaredSample",
     "DiagnosticRevision",
     "Engine",
     "IndexUsageScope",
@@ -3306,6 +3307,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
 
     for enum_rel, enum_name, allowed_variants in (
         ("crates/culprit-core/src/observation.rs", "ObservationBody", PORTABLE_OBSERVATION_BODIES),
+        # A declared sample is a typed owner read, not a second catalog for generic engine facts.
+        ("crates/culprit-core/src/observation.rs", "DeclaredSample", {"SuspectPages"}),
         ("crates/culprit-core/src/telemetry/observation.rs", "SourceObservation", STRUCTURAL_SOURCE_OBSERVATIONS),
         (
             "crates/culprit-core/src/telemetry/observation.rs",
@@ -3349,7 +3352,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
             if variants is not None and not (variants <= allowed_variants):
                 extra = sorted(variants - allowed_variants)
                 raise RuntimeError(
-                    f"{enum_rel} adds non-portable variant(s) to {enum_name}: {extra}; move engine specifics to EngineFact"
+                    f"{enum_rel} adds non-portable variant(s) to {enum_name}: {extra}; "
+                    "keep engine-specific facts in their owner"
                 )
 
     for tagged_rel in (

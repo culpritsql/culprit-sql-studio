@@ -78,7 +78,9 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert_eq!(context.reference.as_ref(), Some(&query.reference));
     assert_eq!(context.capture, original.reference(position).unwrap().capture_ref());
     let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
-    assert!(original_observation_in(&original, position, &excluded).is_err());
+    let refused = original_observation_in(&original, position, &excluded).err().unwrap();
+    let expected = excluded.require(&culprit_core::engine_ids::CLICKHOUSE).unwrap_err();
+    assert_eq!((refused.code, refused.message, refused.hint), (expected.code, expected.message, expected.hint));
 }
 
 #[tokio::test]
@@ -107,6 +109,60 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
         verified += 1;
     }
     assert_eq!(verified, ClickHousePressureEvent::ALL.len());
+}
+
+#[tokio::test]
+async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order() {
+    use culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in;
+    use culprit_evidence::original_projection::OriginalProjection;
+
+    let (mut source, failure) = culprit_core::evidence::test_support::clickhouse_failure();
+    let mut records = vec![failure];
+    let mut context_source = None;
+    // Collect one unrelated table first, then seven distinct observations of the affected table.
+    for partition in 0..8 {
+        let point = ClickHouseObservation::Parts(ClickHouseParts {
+            node: "node-a".into(),
+            database: "sales".into(),
+            table: if partition == 0 { "unrelated" } else { "orders" }.into(),
+            partition_id: partition.to_string(),
+            active_parts: 1,
+            total_rows: 1,
+            bytes_on_disk: 1024,
+        });
+        context_source = Some(point.source_name());
+        let row = culprit_core::facts::clickhouse::capture_observation(point.source_name(), point).unwrap();
+        records.push(TelemetryRecord::Operational(row));
+    }
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
+    header.sources.push(StateSourceCoverage::collected(context_source.unwrap().into(), 8));
+    header.records = 9;
+    let fixture = Fixture::new(source, records).await;
+    let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
+    let original = capture.verified_original().unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::CLICKHOUSE]).unwrap();
+    let selected = original
+        .records()
+        .iter()
+        .position(|row| matches!(row.row().record.clickhouse_observation(), Some(ClickHouseObservation::Failure(_))))
+        .unwrap();
+    let expected = original
+        .records()
+        .iter()
+        .enumerate()
+        .filter_map(|(position, row)| {
+            let Some(ClickHouseObservation::Parts(parts)) = row.row().record.clickhouse_observation() else {
+                return None;
+            };
+            (parts.table == "orders").then(|| original.reference(position).unwrap())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 7);
+    let explanation = original_observation_in(&original, selected, &roster).unwrap();
+    let references =
+        explanation.context_evidence.iter().map(|context| context.reference.as_ref().unwrap()).collect::<Vec<_>>();
+    assert_eq!(references, expected[..6].iter().collect::<Vec<_>>());
+    assert!(explanation.context_evidence.iter().all(|context| !context.label.contains("unrelated")));
 }
 
 fn synthesize(capture: &EvidenceCapture) -> culprit_core::DerivedDiagnosis {

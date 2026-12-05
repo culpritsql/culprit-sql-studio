@@ -41,11 +41,11 @@ async fn suspect_pages_page_one_replays_only_the_committed_range_and_ordinal() {
             assert_eq!(request.row_limit, 2);
             let schema = fixture.catalog.get(STREAM).unwrap();
             let row = &fixture.rows[0];
-            assert_eq!(row[column(schema, "FactKind")], json!("mssql:suspect-page-history"));
+            assert_eq!(row[column(schema, "FactKind")], json!("declared-sample"));
             assert_eq!(row[column(schema, "NativeSource")], json!("suspect_pages"));
             let projected = schema.logical_values(row).unwrap();
-            assert_eq!(projected["FormatVersion"], json!(93));
-            assert_eq!(projected["RepresentationVersion"], json!(5));
+            assert_eq!(projected["FormatVersion"], json!(94));
+            assert_eq!(projected["RepresentationVersion"], json!(6));
             assert_eq!(row[column(schema, "RangeId")], json!(manifest.range_id));
             assert_eq!(row[column(schema, "Dataset")], json!("mssql.suspect-pages"));
             assert_eq!(row[column(schema, "NativePayloadDigest")], json!(capture.records()[0].native_payload_sha256()));
@@ -69,9 +69,9 @@ async fn suspect_pages_with_an_unrecognized_preparation_header_refuses_before_cl
 async fn suspect_pages_rejects_forged_details_under_original_custody() {
     let fixture = active_fixture().await;
     for (field, forged) in [
-        ("/row/retained_rows", json!("9007199254740994")),
-        ("/row/native_database_id", json!(8)),
-        ("/observed_at", json!("2020-01-01T12:00:00.500000002Z")),
+        ("/sample/row/retained_rows", json!("9007199254740994")),
+        ("/sample/row/native_database_id", json!(8)),
+        ("/sample/observed_at", json!("2020-01-01T12:00:00.500000002Z")),
     ] {
         let original = fixture.rows[0].clone();
         let details_column = column(fixture.catalog.get(STREAM).unwrap(), "Details");

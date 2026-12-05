@@ -615,7 +615,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     journal
         .started(
             original.observation_id.clone(),
-            saved_start(&workspace.connection_service().saved_route("pilot").unwrap(), None),
+            OperationRoute::saved(&workspace.connection_service().saved_route("pilot").unwrap()).start(),
         )
         .await
         .unwrap();
@@ -946,8 +946,12 @@ async fn admission_preserves_the_original_route_of_each_probe_kind() {
         let connections = ws.connection_service();
         let saved = connections.saved_route("pilot").unwrap();
         let route = match &association {
-            SourceAdmissionRoute::SavedConnection { .. } => OperationRoute::Saved(&saved, None),
-            SourceAdmissionRoute::SavedConnectionTest { test, .. } => OperationRoute::Saved(&saved, Some(*test)),
+            SourceAdmissionRoute::SavedConnection { .. } => OperationRoute::saved(&saved),
+            SourceAdmissionRoute::SavedConnectionTest { test, .. } => OperationRoute::Saved {
+                route: &saved,
+                test: Some(*test),
+                transport: RecoveryTransport::Direct { draft: *test == ConnectionTestKind::Ssh },
+            },
             SourceAdmissionRoute::UnsavedConnectionTest { invocation_id } => {
                 OperationRoute::Draft { invocation_id: invocation_id.clone() }
             }
@@ -1944,7 +1948,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     drop(ws);
     let ws = workspace(home.path(), &state);
     let status = ws.scan_recovery_status(&target).await.unwrap();
-    assert_eq!(status.current_name.as_deref(), Some("moved"));
+    assert_eq!(status.current_target, CurrentRecoveryTarget::Known { name: "moved".into(), matches_original: false });
     assert!(!status.can_retry);
     assert_eq!(status.record.status.route.as_ref().and_then(SourceAdmissionRoute::saved_connection), Some("orders"));
     assert_eq!(status.record.status.observation_id.as_deref(), Some(second_id.as_str()));
@@ -2024,18 +2028,18 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
     assert_eq!(latest.name, first_binding.name);
     assert_ne!(latest.revision, first_binding.revision);
     let status = ws.scan_recovery_status(&latest).await.unwrap();
-    assert_eq!(status.current_name.as_deref(), Some("pilot"));
+    assert_eq!(status.current_target, CurrentRecoveryTarget::Known { name: "pilot".into(), matches_original: false });
     assert!(!status.can_retry);
     let original = status.record.original_target.unwrap();
     assert_eq!(original.route, first_binding);
-    assert_eq!(original.host.as_deref(), Some("original.fixture.invalid"));
+    assert_eq!(original.host, RecoveryLabel::from_configured("original.fixture.invalid"));
     assert_eq!(original.port, Some(5432));
-    assert_eq!(original.database.as_deref(), Some("demo"));
+    assert_eq!(original.database, RecoveryLabel::from_configured("demo"));
     let id = status.record.status.observation_id.unwrap();
     assert_eq!(inspected.record.status.observation_id.as_deref(), Some(id.as_str()));
     let mut replacement = original.clone();
     replacement.route = latest.clone();
-    replacement.host = Some("replacement.fixture.invalid".into());
+    replacement.host = RecoveryLabel::from_configured("replacement.fixture.invalid");
     replacement.port = Some(5433);
     assert!(ws.acknowledge_scan_quiescence(&replacement, &id).await.is_err());
     assert_eq!(std::fs::read(ws.route_admission_path("pilot").join("state.json")).unwrap(), original_bytes);
@@ -2079,7 +2083,120 @@ async fn file_route_recovery_records_the_database_without_inventing_a_host() {
     assert_eq!(target.engine, engine_ids::SQLITE);
     assert!(target.host.is_none());
     assert!(target.port.is_none());
-    assert!(target.database.as_deref().is_some_and(|path| path.ends_with("orders.db")));
+    assert!(matches!(target.database, Some(RecoveryLabel::Named { label }) if label.ends_with("orders.db")));
+}
+
+#[tokio::test]
+async fn opaque_database_names_reach_the_provider_and_stay_masked_on_reopen() {
+    let home = tempfile::tempdir().unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = seen.clone();
+    let ws = workspace(home.path(), &Arc::new(State::default())).with_provider(
+        engine_ids::POSTGRES,
+        crate::ProviderRegistration::new(
+            Arc::new(move |spec, _| {
+                captured.lock().unwrap().push(spec.database.clone());
+                Err(CollectionStop::CancellationUnconfirmed.error())
+            }),
+            crate::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    let databases = ["lab://archive", "postgres://reader:fixture-private@other.invalid/orders?sslmode=verify-full"];
+    for (name, database) in ["opaque", "masked"].into_iter().zip(databases) {
+        ws.add_connection(NewConnection {
+            name: name.into(),
+            input: "postgres://reader@fixture.invalid:5432".into(),
+            database: Some(database.into()),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        let (_, probe) = ws.observed_connection_probe(name).await.unwrap();
+        assert!(matches!(probe.outcome, culprit_core::ProbeOutcome::NativeWorkUnconfirmed { .. }));
+        let bytes = std::fs::read_to_string(ws.route_admission_path(name).join("state.json")).unwrap();
+        assert!(!bytes.contains(database));
+        assert!(!bytes.contains("fixture-private"));
+    }
+    assert_eq!(*seen.lock().unwrap(), databases.map(|database| Some(database.to_owned())));
+    drop(ws);
+    let restarted = workspace(home.path(), &Arc::new(State::default()));
+    let records = restarted.collection_admission_summary().await.unwrap();
+    assert_eq!(records.len(), 2);
+    for record in records {
+        let original = record.original_target.unwrap();
+        assert_eq!(original.database, Some(RecoveryLabel::Masked));
+        assert_eq!(original.host, RecoveryLabel::from_configured("fixture.invalid"));
+        restarted.acknowledge_scan_quiescence(&original, &record.status.observation_id.unwrap()).await.unwrap();
+    }
+    assert!(restarted.collection_admission_summary().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn recovery_keeps_the_journal_visible_and_owned_when_current_declarations_fail() {
+    for unreadable in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let state = Arc::new(State::default());
+        let ws = configured(home.path(), &state);
+        let connections = ws.connection_service();
+        let route = connections.saved_route("pilot").unwrap();
+        let binding = scan_recovery_route(&route);
+        let owner = connections.source_operation_on(&route, ProviderOperationObservation::unobserved()).await.unwrap();
+        let valid = ws.scan_recovery_status(&binding).await.unwrap();
+        assert_eq!(valid.current_target, CurrentRecoveryTarget::Known { name: "pilot".into(), matches_original: true });
+        let original = valid.record.original_target.unwrap();
+        let id = valid.record.status.observation_id.unwrap();
+
+        let store = ws.paths().connections_file();
+        let prior = std::fs::read(&store).unwrap();
+        if unreadable {
+            std::fs::remove_file(&store).unwrap();
+            std::fs::create_dir(&store).unwrap();
+        } else {
+            std::fs::write(&store, "[malformed declaration").unwrap();
+        }
+        let blocked = ws.scan_recovery_status(&binding).await.unwrap();
+        assert_eq!(blocked.current_target, CurrentRecoveryTarget::Unknown);
+        assert!(!blocked.can_retry);
+        assert_eq!(blocked.record.original_target.as_ref(), Some(&original));
+        assert_eq!(blocked.record.status.observation_id.as_deref(), Some(id.as_str()));
+        assert_eq!(
+            ws.acknowledge_scan_quiescence(&original, &id).await.unwrap_err().detail,
+            Some(culprit_core::ErrorDetail::SourceAdmissionBusy)
+        );
+        drop(owner);
+        drop(ws);
+
+        let ws = workspace(home.path(), &state);
+        let blocked = ws.scan_recovery_status(&binding).await.unwrap();
+        assert_eq!(blocked.current_target, CurrentRecoveryTarget::Unknown);
+        assert!(!blocked.can_retry);
+        assert_eq!(blocked.record.original_target.as_ref(), Some(&original));
+        let other_operator = workspace(home.path(), &state);
+        let (first, second) = tokio::join!(
+            ws.acknowledge_scan_quiescence(&original, &id),
+            other_operator.acknowledge_scan_quiescence(&original, &id)
+        );
+        assert_ne!(first.is_ok(), second.is_ok(), "an intact journal permits exactly one acknowledgement");
+        let quiet = ws.scan_recovery_status(&binding).await.unwrap();
+        assert!(!quiet.record.status.source_quiescence_required);
+        assert!(!quiet.can_retry);
+        assert_eq!(quiet.current_target, CurrentRecoveryTarget::Unknown);
+        assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+
+        if unreadable {
+            std::fs::remove_dir(&store).unwrap();
+        }
+        std::fs::write(&store, prior).unwrap();
+        assert!(ws.scan_recovery_status(&binding).await.unwrap().can_retry);
+        let removed = ws.remove_connection("pilot").unwrap();
+        assert!(removed.warning.is_none());
+        removed.report_retirement.unwrap();
+        let absent = ws.scan_recovery_status(&binding).await.unwrap();
+        assert_eq!(absent.current_target, CurrentRecoveryTarget::Absent);
+        assert!(!absent.can_retry);
+    }
 }
 
 #[tokio::test]

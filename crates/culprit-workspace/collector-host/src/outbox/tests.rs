@@ -951,8 +951,8 @@ async fn the_previous_journal_format_is_refused_before_any_capture_read() {
 fn an_unsupported_capture_manifest_never_decodes_the_capture_body() {
     let directory = tempfile::tempdir().unwrap();
     for (header, expected) in [
-        (br#"{"format_version":92}"#.as_slice(), OutboxProblem::UnsupportedFormat),
-        (br#"{"format_version":93}"#.as_slice(), OutboxProblem::Integrity),
+        (br#"{"format_version":93}"#.as_slice(), OutboxProblem::UnsupportedFormat),
+        (br#"{"format_version":94}"#.as_slice(), OutboxProblem::Integrity),
     ] {
         fs::write(directory.path().join("manifest.json"), header).unwrap();
         let error = artifacts::manifest_observed(directory.path(), &mut artifacts::NoObservation)

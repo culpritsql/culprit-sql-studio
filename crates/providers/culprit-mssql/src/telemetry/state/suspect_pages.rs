@@ -54,11 +54,7 @@ pub(in crate::telemetry) async fn read<R: NativeRead>(
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(point::ReadOutcome::Observed(point::Records {
-        values: vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
-            READ.source.name,
-            point.key()?,
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::SuspectPagesSample(Box::new(point))),
-        ))],
+        values: vec![TelemetryRecord::Operational(suspect_page_observation(point))],
         // Complete native table snapshot only. The pure view separately withholds historical completeness.
         complete_scope: true,
         error_code: None,

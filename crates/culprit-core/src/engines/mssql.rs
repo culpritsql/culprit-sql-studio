@@ -121,6 +121,10 @@ impl NativeEngineSpec for Mssql {
         Box::new(catalogs::SqlServerRelations::default())
     }
 
+    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
+        Some(&culprit_mssql::agent_jobs::JOBS_SECTION)
+    }
+
     fn read_committed_snapshot_off(&self, snapshot: &crate::SnapshotDraft) -> bool {
         culprit_mssql::optimizer_requests::read_committed_snapshot_off(crate::analysis::config::value(
             snapshot,

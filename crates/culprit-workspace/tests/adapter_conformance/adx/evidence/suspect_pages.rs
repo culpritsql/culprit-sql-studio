@@ -142,9 +142,9 @@ fn assert_physical_contract(fixture: &Fixture, capture: &EvidenceCapture) {
         assert_eq!(row["Engine"], "mssql");
         assert_eq!(row["Dataset"], "mssql.suspect-pages");
         assert_eq!(row["NativeSource"], "suspect_pages");
-        assert_eq!(row["FactKind"], "mssql:suspect-page-history");
-        assert_eq!(row["FormatVersion"], json!(93));
-        assert_eq!(row["RepresentationVersion"], json!(5));
+        assert_eq!(row["FactKind"], "declared-sample");
+        assert_eq!(row["FormatVersion"], json!(94));
+        assert_eq!(row["RepresentationVersion"], json!(6));
         assert_eq!(row["RowOrdinal"], json!(1));
         assert_eq!(row["NativePayloadDigest"], batch.rows[0].payload_digest);
         let TelemetryRecord::Operational(record) = &capture.records()[0].row().record else {
@@ -180,7 +180,7 @@ async fn suspect_pages_prepared_row_refuses_an_unsupported_header_before_native_
     let schema = fixture.catalog.get(OPERATIONS).unwrap();
     let values = schema.logical_values(point).unwrap();
     let [batch] = fixture.range.manifest().batches.as_slice() else { panic!("one operational batch") };
-    for (column, old) in [("FormatVersion", 92), ("RepresentationVersion", 4)] {
+    for (column, old) in [("FormatVersion", 93), ("RepresentationVersion", 5)] {
         let mut obsolete = values.clone();
         obsolete.insert(column.into(), json!(old));
         obsolete.insert("Details".into(), json!({}));
@@ -271,7 +271,7 @@ async fn suspect_page_fact_tags_and_conflicting_ordinals_fail_integrity() {
         let details = column(fixture.catalog.get(OPERATIONS).unwrap(), "Details");
         let mut changed = original.clone();
         let mut body: Value = serde_json::from_str(changed[details].as_str().unwrap()).unwrap();
-        body["row"]["retained_rows"] = json!("5");
+        body["sample"]["row"]["retained_rows"] = json!("5");
         changed[details] = json!(serde_json::to_string(&body).unwrap());
         let mut variants = vec![original.clone(), changed];
         if !original_first {

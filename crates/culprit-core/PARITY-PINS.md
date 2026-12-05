@@ -41,3 +41,5 @@ mixed-engine plans. In each output, restoring only the serialized snapshot
 format number reproduced the previous SHA-256. The replay report contains two
 such fields because it retains its analysis input. The Jobs tests exercise
 the row payload on scans that actually contain scheduler observations.
+
+The full PostgreSQL replay now includes typed finding roles. Its current output adds five index-advice roles, propagates five fix kinds and records three causes. Replacing only those changed finding facts with their prior bytes reproduces the previous full report digest, `37934f17e346c147a04f6a38f096283c89ad55c4e03f63e91ba24b3f2ccf14d8`. The tests that consume these roles cover index additions, cleanup advice and guidance when executable SQL is absent.

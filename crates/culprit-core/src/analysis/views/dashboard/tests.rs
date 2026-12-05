@@ -255,6 +255,31 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
 }
 
 #[test]
+fn admitted_clickhouse_dashboard_distinguishes_empty_replication_from_unreadable() {
+    let snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
+    let engine = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap();
+    let access = crate::EngineAccess::admitted(engine);
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+    let dashboard = dashboard_in(&report, access, plans).unwrap();
+    let replication = dashboard.tiles.iter().find(|tile| tile.key == TileKey::Replication).unwrap();
+    assert_eq!(replication.status, TileStatus::Info);
+    assert_eq!(replication.takeaway, t!("provider.clickhouse.replication.empty"));
+
+    report.snapshot.sources.iter_mut().find(|source| source.source == "system.replicas").unwrap().state =
+        crate::SourceState::Unavailable;
+    let dashboard = dashboard_in(&report, access, plans).unwrap();
+    let replication = dashboard.tiles.iter().find(|tile| tile.key == TileKey::Replication).unwrap();
+    assert_eq!(replication.status, TileStatus::Unavailable);
+    assert_eq!(
+        replication.takeaway,
+        t!("view.dashboard.replication.unreadable", family = family_in(&report.snapshot.server, access.profile()))
+    );
+}
+
+#[test]
 fn refused_plan_dashboard_tile_matches_missing_plan() {
     let mut r = {
         let snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);

@@ -7,8 +7,8 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const EXPORT_FORMAT_VERSION: u32 = 93;
-pub const REPRESENTATION_VERSION: u32 = 5;
+pub const EXPORT_FORMAT_VERSION: u32 = 94;
+pub const REPRESENTATION_VERSION: u32 = 6;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", content = "reason", rename_all = "kebab-case")]

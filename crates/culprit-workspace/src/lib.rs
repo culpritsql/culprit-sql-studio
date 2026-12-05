@@ -89,7 +89,10 @@ mod scan;
 pub mod secrets;
 mod share;
 mod source_operation;
-pub use culprit_protocol::{SavedAdmissionTarget, ScanRecoveryRoute, ScanRecoveryStatus};
+pub use culprit_protocol::{
+    CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, ScanRecoveryRoute,
+    ScanRecoveryStatus,
+};
 mod ssh;
 pub mod store;
 pub mod trends;
@@ -1223,6 +1226,7 @@ pub fn explain_jobs(snapshot: &culprit_core::ResolvedSnapshot<'_>) -> Result<Opt
     culprit_core::analysis::jobs::explain_snapshot(
         snapshot.wire(),
         culprit_core::EngineAccess::admitted(snapshot.engine()),
+        snapshot.roster(),
     )
 }
 

@@ -7,7 +7,7 @@ use culprit_model::{
 use culprit_mssql_portable::ID;
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescription, CollectionStop, DatasetFields, EngineTypes,
-    NativeReadContext, ObservationFrame, SourcePartition, TelemetryStream,
+    NativeReadContext, ObservationFrame, Sample, SourcePartition, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -17,6 +17,9 @@ use crate::{
     authority::{invalid, native_datetime, native_id},
     declared_read::{CaptureRecipe, DatabaseRole, DeclaredRead, ReadRoute, ScanPolicy, own},
 };
+
+mod section;
+pub use section::build_section;
 
 pub const SOURCE: &str = "suspect_pages";
 pub const MAX_ROWS: u32 = 1;
@@ -41,6 +44,26 @@ impl EngineTypes for SuspectPages {
 }
 
 pub type SuspectPagesRead = CapturedRead<SuspectPages>;
+pub type SuspectPageSample = Sample<SuspectPageRow>;
+
+/// Keep the native acquisition timestamp in the same witness that goes to storage and meaning.
+pub fn sample(row: SuspectPageRow, observed_at: UtcInstant) -> Result<SuspectPageSample> {
+    let key = sample_key(&row, &observed_at)?;
+    Ok(Sample { source: READ.source_id(), key, observed_at, row })
+}
+
+fn sample_key(row: &SuspectPageRow, observed_at: &UtcInstant) -> Result<String> {
+    if !row.is_valid() {
+        return invalid();
+    }
+    let bytes = serde_json::to_vec(&(&row.database, row.native_database_id.to_string(), observed_at))
+        .map_err(|_| CollectionStop::InvalidPage.error())?;
+    Ok(culprit_model::plan::digest(&bytes))
+}
+
+pub fn valid_sample(sample: &SuspectPageSample) -> bool {
+    sample.source.as_str() == SOURCE && sample_key(&sample.row, &sample.observed_at).is_ok_and(|key| key == sample.key)
+}
 
 pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
     source: Source {
@@ -237,7 +260,7 @@ pub fn validate_read(read: &SuspectPagesRead) -> Result<()> {
             native_database.id == row.native_database_id.to_string() && row.database_writable == Some(true)
         }
     };
-    if !row.is_valid()
+    if !valid_sample(sample)
         || !matches_scope
         || read.description.target.database().is_none_or(|database| database.database != row.database)
     {

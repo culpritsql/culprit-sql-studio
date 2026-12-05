@@ -6,6 +6,7 @@ fn explain_native(snapshot: &TimescaleJobsSnapshot, read_complete: bool) -> Resu
             read_complete,
         }),
         crate::analysis::test_access(&crate::engine_ids::POSTGRES),
+        &culprit_portable_roster::builtin_roster(),
     )
 }
 fn input() -> TimescaleJobsSnapshot {

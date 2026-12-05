@@ -97,6 +97,10 @@ impl NativeEngineSpec for Postgres {
         Box::new(catalogs::PgFamilyCatalog::postgres())
     }
 
+    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
+        Some(&culprit_postgres_knowledge::timescale::jobs::JOBS_SECTION)
+    }
+
     fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,

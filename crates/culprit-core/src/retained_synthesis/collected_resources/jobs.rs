@@ -13,10 +13,15 @@ pub fn jobs_in(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<Coll
         original.records().iter().map(|row| row.row()),
         roster,
     )?;
-    let engine = crate::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_core::analysis::jobs::explain(&snapshot, engine)
+    let owner = roster.require(&capture.source().target.engine())?;
+    let report = culprit_core::analysis::jobs::explain(&snapshot, crate::EngineAccess::admitted(owner), roster)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    Ok(CollectedJobsAnalysis { context: crate::retained_synthesis::collected_context::from_capture(capture), report })
+    let section = culprit_core::analysis::jobs::retained_section(owner, &report)?;
+    Ok(CollectedJobsAnalysis {
+        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        report,
+        section,
+    })
 }
 /// Recover a typed read from its authenticated original for structural validation.
 pub fn from_original(original: &dyn OriginalProjection<NativeProjection>) -> Result<EngineFact> {

@@ -20,6 +20,19 @@ pub const CONTINUOUS_AGGREGATES: Source = Source {
     reads: catalog_key!("provider.postgres.source.continuous_aggregates"),
     delivers: &[],
 };
+pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_kit::sections::JobsDecl::new(
+    culprit_postgres_portable::ID,
+    &[JOBS.name, JOB_RUNS.name, CONTINUOUS_AGGREGATES.name],
+    catalog_key!("view.jobs.title"),
+    &[
+        "view.jobs.metric.observed_at",
+        "view.jobs.metric.scheduled",
+        "view.jobs.metric.total_runs",
+        "view.jobs.metric.total_successes",
+        "view.jobs.metric.total_failures",
+        "view.jobs.metric.succeeded",
+    ],
+);
 
 pub const MATERIALIZATION_CATALOG: &str = include_str!("materialization_catalog.sql");
 

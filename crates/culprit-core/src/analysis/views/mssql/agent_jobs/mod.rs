@@ -42,6 +42,7 @@ impl crate::analysis::views::jobs::NativeSchedule for MssqlAgentJobsSnapshot {
         maximum: usize,
         executions: JobExecutionProjection,
         _engine: crate::EngineAccess,
+        _roster: &crate::Roster,
     ) -> Result<JobsReport> {
         agent::explain(self, read_complete, maximum, executions)
     }

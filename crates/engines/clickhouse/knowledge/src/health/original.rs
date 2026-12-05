@@ -1,6 +1,31 @@
 //! Incident wording from the owner's authenticated native rows.
-use crate::evidence::{ClickHouseIncident, ClickHouseObservation};
-use culprit_model::t;
+use crate::{
+    evidence::{CLICKHOUSE_NODE_SOURCE, ClickHouseIncident, ClickHouseObservation},
+    health::CHECK_ID,
+};
+use culprit_model::{
+    CheckId, DatabaseLocation, FindingId, MeasurementScope, NativeQueryIdentity, SharedResourceKind, finding::QueryRef,
+    ids::valid_evidence_key, plan::DefinitionPayload, t,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
+
+const MAX_CONTEXT_REFERENCES: usize = 6;
+
+pub struct OriginalMeaning {
+    pub words: IncidentWords,
+    pub context: Vec<Context>,
+}
+
+pub struct Context {
+    pub position: usize,
+    pub label: String,
+}
+
+pub struct Representative<'a> {
+    pub position: usize,
+    pub identity: NativeQueryIdentity,
+    pub sql: &'a DefinitionPayload,
+}
 
 pub struct IncidentWords {
     pub title: String,
@@ -21,11 +46,90 @@ pub(super) fn words(point: &ClickHouseObservation, incident: ClickHouseIncident)
     }
 }
 
-pub fn explain(point: &ClickHouseObservation) -> Option<IncidentWords> {
-    Some(words(point, point.incident()?))
+fn diagnostic_measurement(
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+    source: &str,
+) -> Option<MeasurementScope> {
+    if target.engine() != culprit_clickhouse_portable::ID {
+        return None;
+    }
+    match (target, partition) {
+        (CollectionTarget::Shared(node), SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) })
+            if member == node && node.kind == SharedResourceKind::Node && source == CLICKHOUSE_NODE_SOURCE =>
+        {
+            Some(MeasurementScope::Node)
+        }
+        (CollectionTarget::Database(database), SourcePartition::Target) if database.incarnation.is_some() => {
+            Some(MeasurementScope::Database)
+        }
+        _ => None,
+    }
 }
 
-pub fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation) -> Option<String> {
+pub fn qualifies_diagnostic_target(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> bool {
+    match diagnostic_measurement(target, partition, source) {
+        Some(MeasurementScope::Node) => true,
+        Some(MeasurementScope::Database) => {
+            source != CLICKHOUSE_NODE_SOURCE
+                && target.database().is_some_and(|db| {
+                    matches!(&db.location, DatabaseLocation::Server {instance:Some(node),..} if valid_evidence_key(node))
+                })
+        }
+        _ => false,
+    }
+}
+
+pub fn matches_diagnostic_incident(
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+    source: &str,
+    scope: MeasurementScope,
+    incident: ClickHouseIncident,
+) -> bool {
+    diagnostic_measurement(target, partition, source) == Some(scope)
+        && scope == if incident.is_shared_node() { MeasurementScope::Node } else { MeasurementScope::Database }
+}
+
+/// Interpret the selected original and the qualified rows from that same capture.
+/// Positions are carried back to the host so it can issue references to the original receipts.
+pub fn explain_original<'a>(
+    point: &ClickHouseObservation,
+    context: impl IntoIterator<Item = (usize, &'a ClickHouseObservation)>,
+) -> Option<OriginalMeaning> {
+    let words = words(point, point.incident()?);
+    let context = context
+        .into_iter()
+        .filter_map(|(position, sibling)| Some(Context { position, label: context_label(point, sibling)? }))
+        .take(MAX_CONTEXT_REFERENCES)
+        .collect();
+    Some(OriginalMeaning { words, context })
+}
+
+pub fn supports_finding(point: &ClickHouseObservation, check: &CheckId, id: &FindingId) -> bool {
+    check.as_str() == CHECK_ID
+        && point
+            .incident_subject()
+            .is_some_and(|subject| id.as_str().split_once(':') == Some((CHECK_ID, subject.as_str())))
+}
+
+/// Open the one recorded family that represents the finding within its own qualified capture.
+pub fn representative<'a>(
+    queries: &[QueryRef],
+    rows: impl IntoIterator<Item = (usize, &'a ClickHouseObservation)>,
+) -> Option<Representative<'a>> {
+    let [query] = queries else { return None };
+    rows.into_iter().find_map(|(position, point)| {
+        let ClickHouseObservation::QueryFamily(family) = point else { return None };
+        (family.family == query.id).then(|| Representative {
+            position,
+            identity: NativeQueryIdentity { query_id: family.family.clone(), qualifiers: point.identity().qualifiers },
+            sql: &family.sample,
+        })
+    })
+}
+
+fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation) -> Option<String> {
     if let Some(summary) = point.resource_context(context) {
         return Some(summary);
     }

@@ -565,7 +565,7 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
         ObservationBody::CounterSet(sample) => mssql::counter_set_fits_source(sample, row, source)?,
         ObservationBody::OperationalSpace(point) => point.fits_source(source),
         ObservationBody::StatementCounters(point) => point.fits_source_scope(source),
-        ObservationBody::DiagnosticRevision(_) => false,
+        ObservationBody::DiagnosticRevision(_) | ObservationBody::DeclaredSample(_) => false,
         ObservationBody::Engine(fact) => fact.fits_unscoped_operational_source(source),
         _ => true,
     })

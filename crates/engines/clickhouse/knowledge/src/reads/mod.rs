@@ -5,6 +5,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use std::future::Future;
 
 mod health;
+mod live;
 mod parameters;
 mod query_log;
 mod recipes;
@@ -13,6 +14,7 @@ mod rows;
 pub mod source_id;
 mod validation;
 pub use health::{CapturedRows, WorkerPoolRead};
+pub use live::{LiveProcess, LiveProcessesRead};
 pub use parameters::*;
 pub use query_log::{ComparedPeriods, FamilyPeriods};
 pub use recipes::*;

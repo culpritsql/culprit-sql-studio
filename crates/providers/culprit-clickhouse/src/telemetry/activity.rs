@@ -53,7 +53,7 @@ pub(super) fn observed_partition(before: &Identity, after: &Identity) -> Result<
 }
 
 pub(super) fn verifies_partition(identity: &Identity, original: &SourcePartition) -> Result<bool> {
-    evidence::verifies_partition(identity, &culprit_core::facts::clickhouse::declared_partition(original))
+    evidence::verifies_partition(identity, &original.clone().into())
 }
 
 impl Reader {

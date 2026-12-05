@@ -4,6 +4,7 @@
 //! Portable observations use engine-free [`ObservationBody`] variants (`Space`, `Counter`, `Sequence`, `Posture`, …)
 //! so shared checks, views, synthesis, and UI never name an engine. Engine-specific records sit inside
 //! [`ObservationBody::Engine`] ([`crate::facts::EngineFact`]), which only `<engine>` modules may open.
+//! Samples produced by an owner-declared read retain their typed witness in [`ObservationBody::DeclaredSample`].
 
 use std::borrow::Borrow;
 use std::fmt;
@@ -182,6 +183,11 @@ impl Observation {
         Self::sample(source, key, ObservationBody::Engine(fact))
     }
 
+    pub fn declared_sample(sample: DeclaredSample) -> Self {
+        let (source, key) = sample.coordinates();
+        Self::sample(source.to_owned(), key.to_owned(), ObservationBody::DeclaredSample(sample))
+    }
+
     pub fn from_counters(source: impl Into<SourceId>, counters: NativeCounterSet) -> Result<Self> {
         let key = counters.key()?;
         let scope = counters.scope;
@@ -246,8 +252,16 @@ impl Observation {
                 .as_ref()
                 .is_none_or(|w| crate::telemetry::ObservationBounds::new(&w.observed_from, &w.observed_until).is_some())
             && self.body.is_valid_sample()
-            && self.body.matches_sample_key(&self.key)
-            && self.body.matches_sample_source(&self.source)
+            && match &self.body {
+                ObservationBody::DeclaredSample(sample) => {
+                    sample.coordinates() == (self.source.as_str(), self.key.as_str())
+                        && self.scope == MeasurementScope::Database
+                        && self.identity.is_none()
+                        && self.window.is_none()
+                        && self.coverage.is_none()
+                }
+                body => body.matches_sample_key(&self.key) && body.matches_sample_source(&self.source),
+            }
     }
 }
 
@@ -277,9 +291,32 @@ pub enum ObservationBody {
     StatementCounters(Box<StatementCounterSample>),
     RuntimeDistribution(Box<StatementRuntimeDistribution>),
     DiagnosticRevision(Box<DiagnosticRevision>),
+    DeclaredSample(DeclaredSample),
 
     // Engine-owned fact catalog
     Engine(EngineFact),
+}
+
+/// Native samples already typed by their owner declaration before entering the custody envelope.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(tag = "read", content = "sample", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum DeclaredSample {
+    SuspectPages(Box<culprit_mssql::suspect_pages::SuspectPageSample>),
+}
+
+impl DeclaredSample {
+    fn coordinates(&self) -> (&str, &str) {
+        match self {
+            Self::SuspectPages(sample) => (sample.source.as_str(), &sample.key),
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::SuspectPages(sample) => culprit_mssql::suspect_pages::valid_sample(sample),
+        }
+    }
 }
 
 impl ObservationBody {
@@ -353,6 +390,7 @@ impl ObservationBody {
             Self::StatementCounters(counters) => counters.is_valid(),
             Self::RuntimeDistribution(obs) => obs.is_valid(),
             Self::DiagnosticRevision(revision) => revision.is_valid(),
+            Self::DeclaredSample(sample) => sample.is_valid(),
             Self::CounterSet(counters) => counters.is_valid_sample_payload(),
             Self::CatalogCounters(counters) => counters.is_valid(),
             Self::Engine(fact) => fact.is_valid_sample(),

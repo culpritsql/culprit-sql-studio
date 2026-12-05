@@ -15,6 +15,7 @@ use culprit_core::{
     ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, EngineId, Error, ErrorCode, Result,
     SshConfig, t,
 };
+use culprit_protocol::{RecoveryLabel, RecoveryTransport};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::Command;
@@ -23,6 +24,18 @@ use tokio::task::JoinHandle;
 
 use crate::process::OwnedChild;
 use config::{Target, normalize_in};
+
+/// Show the selected jump or OpenSSH alias without retaining its login or identity file.
+pub(crate) fn recovery_transport(ssh: Option<&SshConfig>, draft: bool) -> RecoveryTransport {
+    let Some(ssh) = ssh else { return RecoveryTransport::Direct { draft } };
+    let parsed = config::jump(&ssh.destination, ssh.port).ok();
+    let jump = parsed.as_ref().and_then(|jump| RecoveryLabel::from_configured(jump.host));
+    RecoveryTransport::Ssh {
+        draft,
+        jump: jump.unwrap_or(RecoveryLabel::Masked),
+        port: parsed.and_then(|jump| jump.port),
+    }
+}
 
 /// SSH routes one workspace keeps; a dial past it fails before creating a listener or task.
 const MAX_ROUTES: usize = 16;

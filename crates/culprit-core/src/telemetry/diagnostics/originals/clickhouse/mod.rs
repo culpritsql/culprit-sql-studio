@@ -1,5 +1,6 @@
 //! ClickHouse original diagnostic conditions and input qualification.
 use super::*;
+use culprit_clickhouse_knowledge::health::original as meaning;
 
 pub(super) fn condition_from_record(
     source_kind: DiagnosticSourceKind,
@@ -20,23 +21,22 @@ pub(super) fn operational_point_is_consistent(
     scope: &DiagnosticScope,
     condition: &DiagnosticOriginalCondition,
 ) -> bool {
-    match (&scope.target, &scope.partition) {
-        (CollectionTarget::Shared(node), SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }) => {
-            node == member
-                && node.engine == crate::engine_ids::CLICKHOUSE
-                && node.kind == SharedResourceKind::Node
-                && scope.source == CLICKHOUSE_NODE_SOURCE
-                && scope.measurement_scope == crate::MeasurementScope::Node
-                && matches!(condition, DiagnosticOriginalCondition::ClickHouse { incident, .. } if incident.is_shared_node())
-        }
-        (CollectionTarget::Database(db), SourcePartition::Target) => {
-            db.engine == crate::engine_ids::CLICKHOUSE
-                && matches!(condition, DiagnosticOriginalCondition::ClickHouse { incident, .. } if !incident.is_shared_node())
-                && db.incarnation.is_some()
-                && scope.measurement_scope == crate::MeasurementScope::Database
-        }
-        _ => false,
-    }
+    let DiagnosticOriginalCondition::ClickHouse { incident, .. } = condition else { return false };
+    meaning::matches_diagnostic_incident(
+        &scope.target.clone().into(),
+        &scope.partition.clone().into(),
+        &scope.source,
+        scope.measurement_scope,
+        *incident,
+    )
+}
+
+pub(super) fn qualifies_diagnostic_target(source: &CollectionDescription) -> bool {
+    meaning::qualifies_diagnostic_target(
+        &source.target.clone().into(),
+        &source.partition.clone().into(),
+        &source.source,
+    )
 }
 
 pub(super) fn is_operational_snapshot(source: &CollectionDescription, dataset: SnapshotDataset) -> bool {

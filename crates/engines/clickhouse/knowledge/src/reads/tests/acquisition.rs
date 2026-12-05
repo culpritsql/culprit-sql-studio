@@ -6,7 +6,10 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use culprit_model::period::{Period, PeriodStats};
+use culprit_model::{
+    period::{Period, PeriodStats},
+    t,
+};
 use serde::Serialize;
 
 use super::*;
@@ -79,6 +82,53 @@ fn scan_checks_every_row_before_dropping_the_truncation_sentinel() {
     accepted.assert_drained();
 }
 
+#[test]
+fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
+    let owner = fixture();
+    let rows = (0..=200)
+        .map(|position| LiveProcessRow {
+            node: owner.node.clone(),
+            query_id: format!("request-{position}"),
+            user: "reader".into(),
+            current_database: owner.database.clone(),
+            elapsed: 1.25,
+            cpu_ms: None,
+            read_rows: 17,
+            read_bytes: 4096,
+            written_bytes: 0,
+            memory_usage: 512,
+            sql_text: "SELECT 1".into(),
+        })
+        .collect::<Vec<_>>();
+    let reply = |rows| {
+        ExpectedQuery::new(
+            include_str!("../sql/live.sql"),
+            vec![("row_limit", "201".into()), ("text_bytes", "4096".into())],
+            rows,
+        )
+    };
+    let accepted = Script::new([reply(rows.clone())]);
+    let result = complete(LiveProcesses::capture(&accepted, &owner)).unwrap();
+    assert_eq!(result.taken_at, "2026-01-02T03:04:00.000000Z");
+    assert_eq!(result.notes, [t!("provider.clickhouse.live"), t!("provider.clickhouse.truncated")]);
+    assert_eq!(result.processes.len(), 200);
+    assert_eq!(result.processes[199].id, "request-199");
+    let process = &result.processes[0];
+    assert_eq!(process.id, "request-0");
+    assert_eq!(process.database, owner.database);
+    assert_eq!(process.sql, "SELECT 1");
+    assert_eq!((process.elapsed_ms, process.cpu_ms, process.rows_read), (1250.0, None, 17.0));
+    assert_eq!((process.read_bytes, process.written_bytes, process.memory_bytes), (4096, 0, 512));
+    accepted.assert_drained();
+
+    let mut foreign = rows;
+    foreign[200].current_database = "another".into();
+    let rejected = Script::new([reply(foreign)]);
+    let error = complete(LiveProcesses::capture(&rejected, &owner)).err().unwrap();
+    assert_eq!(error.message_source(), invalid_response().message_source());
+    rejected.assert_drained();
+}
+
 const SINCE: &str = "2026-01-02 03:03:00.000000";
 const CLOCK: &str = "2026-01-02 03:04:00.000000";
 const SQL: &str = "SELECT * FROM events WHERE category = 'private-one'";
@@ -120,7 +170,8 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
     assert_eq!(captured.rows, [ClickHouseObservation::Failure(failure)]);
     let point = &captured.rows[0];
     assert_eq!(point.incident(), Some(ClickHouseIncident::PartsLimit));
-    assert!(crate::health::original::explain(point).unwrap().mechanism.contains("TOO_MANY_PARTS"));
+    let meaning = crate::health::original::explain_original(point, []).unwrap();
+    assert!(meaning.words.mechanism.contains("TOO_MANY_PARTS"));
     script.assert_drained();
 }
 

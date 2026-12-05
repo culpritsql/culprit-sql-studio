@@ -324,7 +324,6 @@ impl Pipeline {
     }
 
     /// Run checks over the admitted snapshot and contributions from its original acquisition.
-    /// The Jobs and dashboard publishers still own their respective slots.
     pub fn run_with_contributions(
         &self,
         snapshot: Snapshot,
@@ -390,6 +389,7 @@ impl Pipeline {
         provenance.pipeline.checks = check_ids();
         let provenance = Some(provenance);
         let mut operational = operational_reports::explain(&mut snapshot, engine);
+        let jobs_report = jobs::explain(&mut snapshot, engine, roster)?;
         let source = crate::ResolvedSnapshot::open(&snapshot, roster, engine.resolved())?;
         // A prepare step may correct evidence, but it cannot transfer supplied evidence to a different acquisition.
         if supplied != &Contributions::default()
@@ -401,11 +401,14 @@ impl Pipeline {
             return Err(crate::EngineRefusal::InvalidSource.into());
         }
         let inputs = ScanInputs::new(source)?;
-        let contributions = inputs.contributions(supplied)?;
+        let mut contributions = inputs.contributions(supplied)?;
+        crate::analysis::jobs::bind_contribution(source, jobs_report.as_ref(), &mut contributions)?;
         let scan = inputs.scan(&contributions)?;
-        if scan.jobs().is_some() || scan.dashboard_signals().is_some() {
+        if scan.dashboard_signals().is_some() {
             return Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error());
         }
+        operational.jobs = jobs_report.map(Box::new);
+        operational.job_section = scan.jobs().cloned().map(Box::new);
         for section in scan.sections() {
             let sections = operational.sections.get_or_insert_with(Vec::new);
             match sections.iter().find(|existing| existing.header.id == section.header.id) {

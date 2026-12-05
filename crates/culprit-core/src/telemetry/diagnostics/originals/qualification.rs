@@ -130,17 +130,7 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
         return Err(Issue::InvalidSource);
     }
     match (&source.target, kind) {
-        (CollectionTarget::Shared(owner), DiagnosticSourceKind::ClickHouseOperational)
-            if source.source == CLICKHOUSE_NODE_SOURCE
-                && owner.kind == SharedResourceKind::Node
-                && matches!(&source.partition, SourcePartition::InstanceLocal {member:Some(member),epoch:Some(_)} if member==owner) =>
-            {}
-        (CollectionTarget::Database(db), DiagnosticSourceKind::ClickHouseOperational)
-            if source.source != CLICKHOUSE_NODE_SOURCE
-                && source.partition == SourcePartition::Target
-                && db.incarnation.is_some()
-                && matches!(&db.location,crate::DatabaseLocation::Server {instance:Some(node),..} if valid_key(node)) =>
-            {}
+        (_, DiagnosticSourceKind::ClickHouseOperational) if super::clickhouse::qualifies_diagnostic_target(source) => {}
         (
             CollectionTarget::Shared(owner),
             DiagnosticSourceKind::MemoryFailures

@@ -1,14 +1,13 @@
 use super::*;
 use culprit_model::t;
 use culprit_model::{Counter, UtcInstant};
-use culprit_mssql::suspect_pages::{READ, SuspectPageRow, SuspectPagesRead, SuspectPagesScope};
+use culprit_mssql::suspect_pages::{READ, SuspectPageRow, SuspectPagesRead, SuspectPagesScope, sample};
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
 
 fn read(active: &str, total: &str) -> SuspectPagesRead {
     let identity = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None);
-    let point = SuspectPagePoint {
-        observed_at: UtcInstant::parse("2020-01-01T00:00:00.5000000Z").unwrap(),
-        row: SuspectPageRow {
+    let point = sample(
+        SuspectPageRow {
             database: identity.database.clone(),
             native_database_id: 7,
             database_writable: Some(true),
@@ -16,7 +15,9 @@ fn read(active: &str, total: &str) -> SuspectPagesRead {
             retained_rows: Counter::parse(total).unwrap(),
             last_reported_time_without_offset: None,
         },
-    };
+        UtcInstant::parse("2020-01-01T00:00:00.5000000Z").unwrap(),
+    )
+    .unwrap();
     CapturedReadFields {
         description: CollectionDescriptionFields {
             target: crate::facts::mssql::read_contract::database(&identity).into(),
@@ -32,7 +33,7 @@ fn read(active: &str, total: &str) -> SuspectPagesRead {
             },
         },
         read_complete: true,
-        rows: vec![point.sample().unwrap()],
+        rows: vec![point],
     }
 }
 

@@ -5,7 +5,7 @@ use crate::{
     JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
     JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, SourceState, telemetry::*,
 };
-use culprit_model::{Error, Result, locate_error, t};
+use culprit_model::{Result, locate_error, t};
 
 pub(crate) mod executions;
 pub(crate) mod mysql_events;
@@ -41,7 +41,8 @@ impl crate::analysis::views::jobs::NativeSchedule for MysqlEventsSnapshot {
         maximum: usize,
         executions: JobExecutionProjection,
         engine: crate::EngineAccess,
+        roster: &crate::Roster,
     ) -> Result<JobsReport> {
-        mysql_events::explain(self, read_complete, maximum, executions, engine)
+        mysql_events::explain(self, read_complete, maximum, executions, engine, roster)
     }
 }

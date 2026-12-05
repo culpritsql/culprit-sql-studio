@@ -1,11 +1,16 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::*;
 use crate::{
-    Capability, DerivedQuery, Finding, Result, WindowClickHouseCapture,
+    Capability, DerivedQuery, Finding, IncidentHistoryEvidence, Result, WindowClickHouseCapture,
     evidence::{EvidenceCapture, NativeProjection},
     locate_error,
-    retained_synthesis::collected_evidence::native_operations::{OperationalProjection, QualifiedWindowProjection},
+    retained_synthesis::{
+        checks_synthesis::explanations::Explanation,
+        collected_evidence::native_operations::{OperationalProjection, QualifiedWindowProjection},
+    },
+    t,
 };
+use culprit_clickhouse_knowledge::health::original as meaning;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{Roster, error_detail::DeliveryProblem};
 
@@ -25,11 +30,7 @@ impl OperationalProjection for Projection {
     }
 
     fn includes(&self, row: &TelemetryRecord, finding: &Finding) -> bool {
-        finding.check == "clickhouse-health"
-            && row
-                .clickhouse_observation()
-                .and_then(ClickHouseObservation::incident_subject)
-                .is_some_and(|subject| finding.id.strip_prefix("clickhouse-health:") == Some(subject.as_str()))
+        row.clickhouse_observation().is_some_and(|point| meaning::supports_finding(point, &finding.check, &finding.id))
     }
 
     /// A representative belongs to a single recorded family and its own capture interval.
@@ -38,24 +39,68 @@ impl OperationalProjection for Projection {
         original: &dyn OriginalProjection<NativeProjection>,
         finding: &Finding,
     ) -> Result<Option<DerivedQuery>> {
-        let [query] = finding.queries.as_slice() else {
-            return Ok(None);
-        };
-        for (position, row) in original.records().iter().map(|row| &row.row().record).enumerate() {
-            if let Some(point @ ClickHouseObservation::QueryFamily(family)) = row.clickhouse_observation()
-                && family.family == query.id
-            {
-                return Ok(Some(DerivedQuery {
-                    identity: NativeQueryIdentity {
-                        query_id: family.family.clone(),
-                        qualifiers: point.identity().qualifiers,
-                    },
-                    reference: original.reference(position)?,
-                    sql: family.sample.clone(),
-                }));
-            }
+        let rows = original.records().iter().enumerate().filter_map(|(position, row)| {
+            let point = row.row().record.clickhouse_observation()?;
+            Some((position, point))
+        });
+        meaning::representative(&finding.queries, rows)
+            .map(|witness| {
+                Ok(DerivedQuery {
+                    identity: witness.identity,
+                    reference: original.reference(witness.position)?,
+                    sql: witness.sql.clone(),
+                })
+            })
+            .transpose()
+    }
+
+    fn accepts_original(&self, source: &CollectionDescription, record: &TelemetryRecord) -> bool {
+        checked(source, record).is_some()
+    }
+
+    fn explain_original(
+        &self,
+        original: &dyn OriginalProjection<NativeProjection>,
+        position: usize,
+    ) -> Result<Option<Explanation>> {
+        let source = original.source();
+        let invalid = || locate_error!(DeliveryProblem::Integrity.error());
+        let record = &original.records().get(position).ok_or_else(invalid)?.row().record;
+        if !matches!(
+            DiagnosticOriginalCondition::from_record(source, record),
+            Some(DiagnosticOriginalCondition::ClickHouse { .. })
+        ) {
+            return Err(invalid());
         }
-        Ok(None)
+        let point = record.clickhouse_observation().ok_or_else(invalid)?;
+        let contexts = original.records().iter().enumerate().filter_map(|(sibling, row)| {
+            if sibling == position {
+                return None;
+            }
+            Some((sibling, checked(source, &row.row().record)?))
+        });
+        let incident = meaning::explain_original(point, contexts).ok_or_else(invalid)?;
+        let context_evidence = incident
+            .context
+            .into_iter()
+            .map(|context| {
+                let reference = original.reference(context.position)?;
+                Ok(IncidentHistoryEvidence {
+                    label: context.label,
+                    capture: reference.capture_ref(),
+                    reference: Some(reference),
+                    availability: t!("view.incident_history.evidence.referenced"),
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Some(Explanation {
+            victim_summary: Some(incident.words.title),
+            mechanism: Some(incident.words.mechanism),
+            action: Some(incident.words.action),
+            verify: Some(incident.words.verify),
+            context_evidence,
+            ..Default::default()
+        }))
     }
 
     fn qualify_window(
@@ -92,4 +137,8 @@ impl OperationalProjection for Projection {
             });
         })))
     }
+}
+
+fn checked<'a>(source: &CollectionDescription, record: &'a TelemetryRecord) -> Option<&'a ClickHouseObservation> {
+    checked_observation(source, record.operational()?).ok()
 }
