@@ -39,7 +39,7 @@ pub use unstable_query::*;
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
     use super::BuiltinCheck::{Kit, Legacy};
     [
-        Legacy(&crate::analysis::checks::sqlite::logged_errors::LoggedErrorsCheck),
+        Legacy(&crate::engines::sqlite::LOGGED_ERRORS_CHECK),
         Legacy(&repeated_request::RepeatedRequestCheck),
         Legacy(&HeavyQueryCheck),
         Legacy(&crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck),

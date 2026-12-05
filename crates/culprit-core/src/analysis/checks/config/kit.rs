@@ -14,7 +14,6 @@ use culprit_model::{Metric, finding::Impact};
 pub(crate) static MSSQL: &[EngineId] = &[crate::engine_ids::MSSQL];
 pub(crate) static MYSQL: &[EngineId] = &[crate::engine_ids::MYSQL];
 pub(crate) static POSTGRES: &[EngineId] = &[crate::engine_ids::POSTGRES];
-pub(crate) static SQLITE: &[EngineId] = &[crate::engine_ids::SQLITE];
 
 pub(crate) struct Bound<T> {
     origin: SectionProvenance,

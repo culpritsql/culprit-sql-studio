@@ -5,16 +5,18 @@ pub use config::ConfigDiagnosis;
 #[cfg(test)]
 pub(crate) use config::words as config_words;
 
-use culprit_check_kit::{Finding, Words};
+mod diagnoses;
+pub use diagnoses::*;
+
+use culprit_check_kit::Words;
 use culprit_model::{
-    CheckId, EngineOwners, FindingId, Fix, Metric, Result, Severity, Unit, UtcInstant,
+    CheckId, EngineOwners, Fix, Severity, UtcInstant,
     catalog::{IndexStat, TableStat},
-    catalog_key,
-    finding::{Actionability, Category, Confidence, Impact, QueryRef, Subject, SubjectKind},
-    format, t,
+    finding::{Actionability, Subject, SubjectKind},
+    format,
+    measurement::CounterReading,
+    t,
 };
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 const FREE_BYTES_AT_LEAST: f64 = 16.0 * 1024.0 * 1024.0;
 const FREE_SHARE_AT_LEAST: f64 = 0.25;
@@ -33,47 +35,6 @@ fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
     Subject { kind, name: name.into() }
 }
 
-fn base_score(severity: Severity) -> f64 {
-    match severity {
-        Severity::Low => 8.0,
-        Severity::Medium => 22.0,
-        Severity::High => 45.0,
-    }
-}
-
-fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Result<Finding> {
-    let check = CheckId::parse(check)?;
-    Ok(Finding {
-        id: FindingId::new(&check, key)?,
-        check,
-        category,
-        subject,
-        severity: Severity::Low,
-        confidence: Confidence::Medium,
-        actionability: Actionability::default(),
-        impact: Impact::default(),
-        title: String::new(),
-        summary: String::new(),
-        fix: None,
-        metrics: Vec::new(),
-        queries: Vec::new(),
-        verify: Vec::new(),
-        verification_basis: Default::default(),
-        caveats: Vec::new(),
-        last_seen: None,
-        inactive: false,
-        facts: Default::default(),
-    })
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct WalPoint {
-    pub at: UtcInstant,
-    pub count: f64,
-}
-
 pub struct LargeWal<'s> {
     pub bytes: f64,
     before: Option<(&'s str, f64)>,
@@ -90,31 +51,17 @@ pub fn assess_wal<'s>(bytes: Option<f64>, earlier: Option<(&'s str, f64)>) -> Op
 pub fn decide_wal<'s>(
     bytes: Option<f64>,
     current: &UtcInstant,
-    comparable_before: Option<&'s WalPoint>,
+    comparable_before: Option<&'s CounterReading>,
 ) -> Option<LargeWal<'s>> {
-    let now = culprit_model::parse_utc_instant(current.as_str()).ok()?;
+    let now = format::epoch_seconds(current.as_str())?;
     let earlier = comparable_before
-        .filter(|point| {
-            point.count.is_finite()
-                && point.count >= 0.0
-                && culprit_model::parse_utc_instant(point.at.as_str()).is_ok_and(|at| at < now)
-        })
+        .filter(|point| format::epoch_seconds(&point.at).is_some_and(|at| at < now))
         .map(|point| (point.at.as_str(), point.count));
     assess_wal(bytes, earlier)
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct LogFailure {
-    pub query_id: String,
-    pub code: String,
-    pub statement: String,
-    pub count: f64,
-    pub last_at: Option<UtcInstant>,
-}
-
-#[derive(Clone, Copy)]
 pub struct LogFailureReading<'s> {
     pub query_id: &'s str,
     pub code: &'s str,
@@ -127,7 +74,6 @@ pub struct LoggedError<'s> {
     pub failure: LogFailureReading<'s>,
     code: ErrorCode,
     critical: bool,
-    workload_reference: bool,
 }
 
 impl LoggedError<'_> {
@@ -144,31 +90,10 @@ impl LoggedError<'_> {
     }
 }
 
-pub fn decide_logged_error<'s>(
-    failure: &'s LogFailure,
-    current: &UtcInstant,
-    window_minutes: u32,
-    workload_reference: bool,
-) -> Option<LoggedError<'s>> {
-    assess_log_failure(
-        LogFailureReading {
-            query_id: &failure.query_id,
-            code: &failure.code,
-            statement: &failure.statement,
-            count: failure.count,
-            last_at: failure.last_at.as_ref().map(UtcInstant::as_str),
-        },
-        format::epoch_seconds(current.as_str()),
-        f64::from(window_minutes) * 60.0,
-        workload_reference,
-    )
-}
-
 pub fn assess_log_failure(
     failure: LogFailureReading<'_>,
     now: Option<f64>,
     window_seconds: f64,
-    workload_reference: bool,
 ) -> Option<LoggedError<'_>> {
     if !failure.count.is_finite() || failure.count <= 0.0 {
         return None;
@@ -177,7 +102,7 @@ pub fn assess_log_failure(
     let recent = now.zip(last).is_some_and(|(now, at)| at <= now && at >= now - window_seconds);
     let code = ErrorCode::of(failure.code);
     let critical = recent && matches!(code, ErrorCode::Full | ErrorCode::Storage | ErrorCode::Allocation);
-    Some(LoggedError { failure, code, critical, workload_reference })
+    Some(LoggedError { failure, code, critical })
 }
 
 /// What the file establishes, one finding each.
@@ -251,22 +176,6 @@ pub fn decide_config<'a>(input: &ConfigInput<'a>) -> Vec<ConfigCase<'a>> {
         }
     }
     cases
-}
-
-pub fn word_wal(database: &str, wal: LargeWal<'_>) -> Result<Finding> {
-    let mut f = finding("sqlite-wal", database, Category::Maintenance, subject(SubjectKind::Database, database))?;
-    let words = wal_words(&wal);
-    f.title = words.title;
-    f.summary = words.summary;
-    f.severity = Severity::Low;
-    f.actionability = Actionability::Information;
-    f.confidence = Confidence::High;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(words.impact_label);
-    f.metrics = vec![Metric::said(catalog_key!("check.sqlite_wal.metric.length"), wal.bytes, Unit::Bytes)];
-    f.fix = words.fix;
-    f.verify = words.verify;
-    Ok(f)
 }
 
 pub fn wal_words(wal: &LargeWal<'_>) -> Words {
@@ -354,36 +263,6 @@ impl ErrorCode {
             ErrorCode::Unrecognized => t!("check.logged_errors.fix.unrecognized"),
         }
     }
-}
-
-pub fn word_logged_error(error: LoggedError<'_>) -> Result<Finding> {
-    let (severity, actionability) = error.verdict();
-    let words = logged_error_words(&error);
-    let LoggedError { failure: e, workload_reference, .. } = error;
-    let mut f = finding(
-        "logged-errors",
-        &format!("{}:{}", e.query_id, e.code),
-        Category::Queries,
-        subject(SubjectKind::Query, e.query_id),
-    )?;
-    f.facts.workload_dependency = Some(culprit_model::finding::WorkloadDependency::Independent);
-    f.title = words.title;
-    f.summary = words.summary;
-    (f.severity, f.actionability) = (severity, actionability);
-    f.confidence = Confidence::High;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(words.impact_label);
-    f.metrics = vec![
-        Metric::said_text(catalog_key!("check.logged_errors.metric.code"), e.code),
-        Metric::said_text(catalog_key!("check.logged_errors.metric.statement"), e.statement),
-        Metric::said(catalog_key!("check.logged_errors.metric.records"), e.count, Unit::Count),
-    ];
-    if workload_reference {
-        f.queries.push(QueryRef { id: e.query_id.to_owned(), plan_node: None, note: None });
-    }
-    f.fix = words.fix;
-    f.verify = words.verify;
-    Ok(f)
 }
 
 pub fn logged_error_words(error: &LoggedError<'_>) -> Words {

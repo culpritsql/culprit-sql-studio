@@ -8,7 +8,6 @@ use culprit_model::t;
 /// Facts a source can contribute, independent of any check's identifier.
 #[derive(Clone, Copy, Debug)]
 pub enum Observation {
-    LogFailures,
     RequestCounts,
     Spaces,
     Sequences,
@@ -259,7 +258,6 @@ impl Requirement<'_> {
         match self {
             Self::Observed(observation, sources) => {
                 let known = match observation {
-                    Observation::LogFailures => s.log_failures().next().is_some(),
                     Observation::RequestCounts => s.queries().iter().any(|q| q.requests.is_some()),
                     Observation::Spaces => s.spaces().next().is_some(),
                     Observation::Sequences => s.sequences().next().is_some(),
