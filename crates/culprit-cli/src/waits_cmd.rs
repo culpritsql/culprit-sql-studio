@@ -49,12 +49,10 @@ async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     }
     let sample = ws.wait_sample(&connection, seconds).await?;
     let engine = ws.roster().require(&sample.engine)?;
+    let publication = wire::LiveSample::new(&sample, engine)?;
     match out.format() {
-        Format::Json => println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({ "connection": connection, "sample": sample })).unwrap_or_default()
-        ),
-        _ => print_sample(&connection, &sample, engine.spec()),
+        Format::Json => println!("{:#}", publication.local_json(&connection)),
+        _ => print_sample(&connection, &sample, &publication),
     }
     Ok(0)
 }
@@ -392,14 +390,14 @@ fn flag_label(value: Option<bool>) -> String {
     }
 }
 
-fn print_sample(name: &str, s: &WaitSample, profile: &culprit_core::Profile) {
+fn print_sample(name: &str, s: &WaitSample, publication: &wire::LiveSample<'_>) {
     let title = t!("cli.waits.now_title", name = name, seconds = s.seconds.round().to_string());
     println!("{title} · {}", s.method);
     println!();
     if s.categories.is_empty() {
         println!("{}", t!("cli.waits.nothing_waited"));
     }
-    for category in s.categories_in(profile) {
+    for category in publication.categories() {
         println!(
             "{:>5}  {:<20}  {:<22} {:>9}   {}",
             category.share.map(format::percent).unwrap_or_else(|| t!("cli.unknown")),

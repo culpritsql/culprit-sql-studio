@@ -16,3 +16,7 @@ pub fn value(report: &ManagedInstanceResourceReport) -> Value {
 }
 #[cfg(test)]
 mod tests;
+
+pub fn captured(analysis: &crate::LocalManagedInstanceResources) -> Value {
+    json!({"analysis":"managed_instance_resources","historical_context":true,"collected_from":analysis.collected_from(),"collected_until":analysis.collected_until(),"local_verification_bytes":analysis.bytes_read(),"managed_instance_resources":value(analysis.report())})
+}

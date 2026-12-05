@@ -397,22 +397,45 @@ fn compilation_entry(
     Ok(value)
 }
 
-pub fn sample_in(s: &WaitSample, profile: &culprit_core::Profile) -> Value {
-    json!({
-        "taken_at": s.taken_at,
-        "seconds": s.seconds.round(),
-        "method": s.method,
-        "categories": s.categories_in(profile).map(|category| json!({
-            "category": category.label,
-            "share": category.share.map(format::percent),
-            "time": category.duration_ms.map(format::duration),
-            "top_wait": category.top_wait,
-        })).collect::<Vec<_>>(),
-        // An empty sum is -0.0; a count of sessions is never negative.
-        "busy_sessions_on_average": s.active_sessions.map(|v| v.max(0.0)),
-        "signals": s.signals.iter().map(signal).collect::<Vec<_>>(),
-        "notes": s.notes,
-    })
+/// A live sample qualified against the route's admitted owner before publication.
+pub struct LiveSample<'a> {
+    sample: &'a WaitSample,
+    owner: culprit_core::ResolvedEngine,
+}
+
+impl<'a> LiveSample<'a> {
+    pub fn new(sample: &'a WaitSample, owner: culprit_core::ResolvedEngine) -> culprit_core::Result<Self> {
+        culprit_core::EngineAccess::admitted(owner).require_owner(sample.engine.clone())?;
+        Ok(Self { sample, owner })
+    }
+
+    pub fn categories(&self) -> impl Iterator<Item = culprit_core::waits::WaitSampleCategory<'a>> {
+        self.sample.categories_in(self.owner.spec())
+    }
+
+    /// The local CLI keeps exact native amounts alongside the presentation used by the tool.
+    pub fn local_json(&self, connection: &str) -> Value {
+        json!({ "connection": connection, "sample": self.sample })
+    }
+
+    pub fn compact_json(&self) -> Value {
+        let s = self.sample;
+        json!({
+            "taken_at": s.taken_at,
+            "seconds": s.seconds.round(),
+            "method": s.method,
+            "categories": self.categories().map(|category| json!({
+                "category": category.label,
+                "share": category.share.map(format::percent),
+                "time": category.duration_ms.map(format::duration),
+                "top_wait": category.top_wait,
+            })).collect::<Vec<_>>(),
+            // An empty sum is -0.0; a count of sessions is never negative.
+            "busy_sessions_on_average": s.active_sessions.map(|v| v.max(0.0)),
+            "signals": s.signals.iter().map(signal).collect::<Vec<_>>(),
+            "notes": s.notes,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -424,7 +447,7 @@ mod tests {
     fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
         let engine = culprit_core::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_roster();
-        let profile = roster.require(&engine).unwrap().spec();
+        let owner = roster.require(&engine).unwrap();
         let sample = WaitSample {
             engine,
             taken_at: "2026-03-01T10:00:00Z".into(),
@@ -445,7 +468,14 @@ mod tests {
             active_sessions: None,
             notes: vec![],
         };
-        let reply = sample_in(&sample, profile);
+        let live = LiveSample::new(&sample, owner).unwrap();
+        let reply = live.compact_json();
+        let local = live.local_json("sampled");
+        assert_eq!(local["sample"]["taken_at"], reply["taken_at"]);
+        assert!(local["sample"]["categories"][0]["wait_ms"].is_null());
+        assert_eq!(local["sample"]["categories"][1]["wait_ms"], 0.0);
+        let foreign = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+        assert!(LiveSample::new(&sample, foreign).is_err());
         assert_eq!(reply["taken_at"], sample.taken_at);
         let categories = reply["categories"].as_array().unwrap();
         assert_eq!(categories.len(), 3);
@@ -1259,7 +1289,10 @@ mod tests {
                 notes: vec![],
             };
             let engine = culprit_portable_roster::builtin_roster().require(&sampled.engine).unwrap();
-            for response in [render_fixture_report(&report_data).unwrap(), sample_in(&sampled, engine.spec())] {
+            for response in [
+                render_fixture_report(&report_data).unwrap(),
+                LiveSample::new(&sampled, engine).unwrap().compact_json(),
+            ] {
                 assert_eq!(response["signals"][0]["value"].as_f64(), Some(value));
                 assert_eq!(response["signals"][0]["unit"], serde_json::to_value(unit).unwrap());
             }

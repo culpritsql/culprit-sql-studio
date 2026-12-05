@@ -11,11 +11,9 @@ mod context;
 mod hyperscale_log_components;
 mod incident_history;
 mod memory_clerks;
-mod pool_settings;
 mod replication;
 mod session_census;
 mod snapshots;
-mod wait_counters;
 
 pub(crate) const LOCAL_CAPTURE_TOOL: &str = "analyze_capture";
 
@@ -119,7 +117,5 @@ pub(crate) fn check_operation(operation: &OperationHandle) -> Result<()> {
 
 #[cfg(test)]
 pub(super) mod tests;
-
-mod managed_instance_resources;
 
 mod mssql;
