@@ -30,40 +30,26 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         "regression" => Some(FindingRole::Regression),
         "missing-histogram" => Some(FindingRole::MissingHistogram),
         "stale-stats" => Some(FindingRole::StaleStats),
-        "plan-insights" => Some(FindingRole::PlanInsights),
-        "compile-pressure" => Some(FindingRole::CompilePressure),
         "held-cleanup" => Some(FindingRole::HeldCleanup),
-        "replica-lag" => Some(FindingRole::ReplicaLag),
-        "table-bloat" => Some(FindingRole::TableBloat),
-        "log-volume" => Some(FindingRole::LogVolume),
-        "tier-limit" => Some(FindingRole::TierLimit),
         _ => None,
     };
     let signal_slot = match check {
         "deadlocks" => Some(DashboardSignalSlot::Deadlocks),
         "slow-storage" => Some(DashboardSignalSlot::SlowStorage),
         "held-cleanup" => Some(DashboardSignalSlot::HeldCleanup),
-        "connection-churn" => Some(DashboardSignalSlot::ConnectionChurn),
-        "replica-lag" => Some(DashboardSignalSlot::ReplicaLag),
-        "logged-errors" => Some(DashboardSignalSlot::LoggedErrors),
         "failing-query" => Some(DashboardSignalSlot::FailingQuery),
-        "storage-capacity" | "sequence-capacity" | "multixact-age" | "operational-errors" | "cluster-health"
-        | "sqlite-wal" => Some(DashboardSignalSlot::OperationalHealth),
+        "multixact-age" => Some(DashboardSignalSlot::OperationalHealth),
         _ => None,
     };
     let explains_elapsed_time = match check {
-        "plan-insights" | "plan-warnings" => Some(ElapsedTimeExplanation::AtOwnSeverity),
+        "plan-warnings" => Some(ElapsedTimeExplanation::AtOwnSeverity),
         "scan-heavy"
         | "filtered-scan"
         | "missing-index"
         | "unindexed-fk"
         | "parameter-sensitive"
         | "regression"
-        | "big-result"
         | "failing-query"
-        | "jit-overhead"
-        | "log-volume"
-        | "planning-time"
         | "chatty-query"
         | "large-rows"
         | "query-family" => Some(ElapsedTimeExplanation::Direct),

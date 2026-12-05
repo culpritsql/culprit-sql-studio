@@ -163,7 +163,7 @@ fn analyze_with_native_signals(
 
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
-    use checks::{index_health, indexes, maintenance, mssql, mysql, postgres};
+    use checks::{index_health, indexes, maintenance, mssql, mysql};
     let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
@@ -209,8 +209,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
             mssql::hot_rows::HotRowsCheck,
             mssql::lock_escalations::LockEscalationsCheck,
         );
-    } else if owner == engine_ids::POSTGRES {
-        result.push(Box::new(postgres::table_bloat::TableBloatDiagnosis::from_snapshot(snapshot, access)?));
     } else if owner == engine_ids::MYSQL {
         result.push(Box::new(mysql::missing_histogram::MissingHistogramDiagnosis::from_snapshot(
             snapshot, access, plans,

@@ -70,7 +70,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&UntrustedConstraintCheck),
         Legacy(&MissingHistogramCheck),
         Kit(&HotUpdatesCheck),
-        Legacy(&TableBloatCheck),
+        Kit(&TableBloatCheck),
         Legacy(&LargeRowsCheck),
         Legacy(&SlowStorageCheck),
         Kit(&ConnectionChurnCheck),
@@ -295,6 +295,5 @@ pub(crate) const ESCALATIONS_METRIC: &str = crate::key!("check.lock_escalations.
 
 /// The share of a table's row versions that are dead (not yet vacuumed), when the engine counts them.
 pub(crate) fn dead_share(t: &TableStat) -> Option<f64> {
-    let dead = t.dead_rows.filter(|d| *d > 0.0)?;
-    Some(dead / (dead + t.rows.unwrap_or(0.0).max(0.0)))
+    culprit_postgres_knowledge::table_bloat::dead_share(t.dead_rows, t.rows)
 }

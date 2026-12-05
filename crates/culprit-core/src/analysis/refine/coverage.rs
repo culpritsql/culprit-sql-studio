@@ -319,6 +319,10 @@ mod tests {
     }
     fn finding(check: &str, key: &str, query: &str) -> Finding {
         let mut f = support::finding(check, key, Category::Queries, support::subject(SubjectKind::Query, key));
+        if check == "plan-insights" {
+            f.facts.refine_role = Some(FindingRole::PlanInsights);
+            f.facts.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
+        }
         f.queries = vec![QueryRef { id: query.into(), plan_node: None, note: None }];
         f.impact.db_time_share = Some(1.0);
         f.severity = Severity::High;
