@@ -1,6 +1,13 @@
 //! End-of-range policy for engines that declare catalog partition bounds.
 use crate::Words;
-use culprit_model::{Fix, Severity, format, t};
+use culprit_model::{CheckId, Fix, Severity, format, t};
+
+/// The stable family for catalog space and partition findings, shared by checks that identify an expiring tail.
+pub const TABLE_CAPACITY_FAMILY: &str = "table-bloat";
+
+pub fn table_capacity_family() -> CheckId {
+    CheckId::parse(TABLE_CAPACITY_FAMILY).expect("declared table capacity finding family")
+}
 
 /// A range-partitioned table whose last partition ends within a week, or ended within one, with no DEFAULT or MAXVALUE
 /// partition to catch what comes after.

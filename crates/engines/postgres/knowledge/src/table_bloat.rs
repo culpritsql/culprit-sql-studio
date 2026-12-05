@@ -7,7 +7,7 @@ use culprit_check_kit::{
 use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::finding::{Category, Confidence, FindingBloat, FindingFacts, FindingRole, Subject, SubjectKind};
 use culprit_model::snapshot::SnapshotBaseFields;
-use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
 
 const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
@@ -20,7 +20,7 @@ pub struct TableBloatDiagnosis {
 impl TableBloatDiagnosis {
     pub fn bind(partitions: Contributed<Vec<ExpiringPartition>>) -> Self {
         let mut declaration =
-            CheckDecl::new(CheckId::parse("table-bloat").expect("declared check ID"), Category::Maintenance);
+            CheckDecl::new(culprit_check_kit::partition_tail::table_capacity_family(), Category::Maintenance);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
         declaration.refine_role = Some(FindingRole::TableBloat);
         declaration.requires = &[Requirement::Observed(|scan| {

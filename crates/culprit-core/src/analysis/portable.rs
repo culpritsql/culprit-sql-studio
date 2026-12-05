@@ -67,7 +67,7 @@ impl<'s> ScanInputs<'s> {
     }
 }
 
-pub(super) fn scan_origin(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> SectionProvenance {
+pub(crate) fn scan_origin(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> SectionProvenance {
     let fields = base.fields();
     SectionProvenance {
         engine: source.engine().id(),
@@ -135,7 +135,7 @@ fn analyze_with_native_signals(
     scan: &Scan<'_>,
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
-    use checks::{pressure, yugabyte};
+    use checks::pressure;
     use pressure::kit::ScanEvidence;
 
     let snapshot = source.wire();
@@ -143,9 +143,8 @@ fn analyze_with_native_signals(
     let origin = scan_origin(source, scan.base());
     let workers = pressure::worker_pressure::bind(source)?;
     let native = crate::native_spec(engine).bind_scan_checks(snapshot)?;
-    let retries = yugabyte::internal_retries::bind(source)?;
     let snapshot_evidence = ScanEvidence::new(origin, snapshot);
-    let signals: &[&dyn Check] = &[&workers, &retries];
+    let signals: &[&dyn Check] = &[&workers];
     let checks = signals
         .iter()
         .copied()
@@ -206,15 +205,4 @@ pub fn grade_portable_dashboard(
     use checks::pressure::health;
     let declarations = health::graded_declarations().into_iter().chain(checks.iter().copied()).collect::<Vec<_>>();
     health::grade_portable_findings(pressure, findings, &declarations);
-}
-
-pub(super) fn query_retry_counts(
-    counts: crate::statement_work_report::StatementRetryCounts,
-) -> culprit_yugabyte_knowledge::retries::RetryCounts {
-    let count = |value: Option<String>| value.as_deref().and_then(|value| culprit_model::Counter::parse(value).ok());
-    culprit_yugabyte_knowledge::retries::RetryCounts {
-        total: count(counts.total),
-        conflicts: count(counts.conflicts),
-        read_restarts: count(counts.read_restarts),
-    }
 }

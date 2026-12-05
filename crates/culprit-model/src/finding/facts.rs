@@ -322,6 +322,10 @@ pub struct FindingLargeRows {
 pub struct AdviceFacts {
     pub disposition: AdviceDisposition,
     pub application: ApplicationAdvice,
+    /// The workload change that must precede an increase in allocated capacity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub batch_writes_before_capacity_change: Option<bool>,
     pub diagnostic_cleanup: bool,
     pub upkeep_on_connection_close: bool,
     pub statement_quote: Option<StatementQuote>,

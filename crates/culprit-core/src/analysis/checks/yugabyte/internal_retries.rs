@@ -2,10 +2,10 @@
 
 use crate::Finding;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_check_kit::{Contributed, Scan};
+use culprit_check_kit::Scan;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{SectionProvenance, UtcInstant, t};
-use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
+use culprit_model::t;
+use culprit_yugabyte_knowledge::retry_check::InternalRetriesDiagnosis;
 
 pub fn internal_retries_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     InternalRetriesDiagnosis::declaration().info(
@@ -17,40 +17,12 @@ pub fn internal_retries_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(InternalRetriesCheck: internal_retries_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::InternalRetries)]);
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> crate::Result<InternalRetriesDiagnosis> {
-    let snapshot = source.wire();
-    let access = crate::EngineAccess::admitted(source.engine());
-    let owner = crate::native_spec(source.engine());
-    let mut admitted = crate::analysis::support::app_queries_in(snapshot, access).peekable();
-    let rows = snapshot
-        .queries()
-        .iter()
-        .enumerate()
-        .filter_map(|(query_position, query)| {
-            if !std::ptr::eq(*admitted.peek()?, query) {
-                return None;
-            }
-            admitted.next();
-            let (member, counts) = owner.query_retries(query)?;
-            Some(RetryReading {
-                query_position,
-                identity: query.native_identity.clone()?,
-                member,
-                counts: crate::analysis::portable::query_retry_counts(counts),
-            })
-        })
-        .collect();
-    let origin = SectionProvenance {
-        engine: source.engine().id(),
-        scan_id: Some(snapshot.id.clone()),
-        database: snapshot.identity.clone(),
-        taken_at: UtcInstant::parse(&snapshot.taken_at)?,
-    };
-    Ok(InternalRetriesDiagnosis::bind(Contributed::new(origin, rows), crate::analysis::support::query_handle_of))
-}
-
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source)?])?.into_iter().map(Finding::from).collect())
+    if source.engine().id() != crate::engine_ids::YUGABYTE {
+        return Ok(Vec::new());
+    }
+    let diagnosis = crate::engines::yugabyte::retry_diagnosis(source, scan.base());
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &diagnosis)
 }
 
 #[cfg(test)]
@@ -84,7 +56,19 @@ mod tests {
             });
             let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::YUGABYTE);
             snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
-            assert_eq!(!evaluate_retries(&snapshot).is_empty(), expected, "{calls} / {total:?}");
+            let live = evaluate_retries(&snapshot);
+            assert_eq!(!live.is_empty(), expected, "{calls} / {total:?}");
+            let roster = culprit_portable_roster::builtin_roster();
+            let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+            let retained = crate::analysis::portable::analyze_portable_snapshot(
+                source,
+                culprit_check_kit::Contributions::default(),
+                &[],
+            )
+            .unwrap();
+            let owner = InternalRetriesDiagnosis::declaration();
+            let retained = retained.into_iter().filter(|finding| finding.check == owner.id).collect::<Vec<_>>();
+            assert_eq!(serde_json::to_value(live).unwrap(), serde_json::to_value(retained).unwrap());
             snapshot.workload.as_mut().unwrap().queries[0].native_identity = None;
             assert!(evaluate_retries(&snapshot).is_empty());
             snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
