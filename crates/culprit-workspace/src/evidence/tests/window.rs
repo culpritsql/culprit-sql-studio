@@ -586,8 +586,9 @@ mod artifacts;
 async fn open_clickhouse_window(
     source: CollectionDescription,
     rows: Vec<TelemetryRecord>,
+    roster: Roster,
 ) -> Result<WarehouseWindowReport> {
-    let fixture = Fixture::capture(source, rows).await;
+    let mut fixture = Fixture::capture(source, rows).await;
     let budget = EvidenceReadBudget::default();
     let cancel = CollectionCancellation::default();
     let resources = fixture.service.resources(&PublishedResourceRequest::default(), budget, &cancel).await.unwrap();
@@ -599,13 +600,15 @@ async fn open_clickhouse_window(
         after: None,
         page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
     };
+    fixture.service.set_test_roster(std::sync::Arc::new(roster));
     fixture.service.window(&request, budget, &cancel).await
 }
 
 #[tokio::test]
 async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family() {
     let (source, rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
-    let report = open_clickhouse_window(source, rows).await.unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let report = open_clickhouse_window(source, rows, roster).await.unwrap();
     let captures = report.telemetry.unwrap().clickhouse;
     assert_eq!(captures.len(), 1);
     let sample = captures[0]
@@ -633,7 +636,8 @@ async fn clickhouse_window_requires_the_declared_observation_from_every_original
         "jobs",
         "pending",
     ));
-    let error = open_clickhouse_window(source, rows).await.unwrap_err();
+    let roster = culprit_portable_roster::builtin_roster();
+    let error = open_clickhouse_window(source, rows, roster).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
@@ -656,6 +660,19 @@ async fn clickhouse_window_refuses_families_that_disagree_on_the_captured_popula
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records += 1;
     snapshot.sources.iter_mut().find(|row| row.source == declared_source).unwrap().records += 1;
-    let error = open_clickhouse_window(source, rows).await.unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    let full = culprit_portable_roster::builtin_roster();
+    let excluding = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+    let full_error = open_clickhouse_window(source.clone(), rows.clone(), full).await.unwrap_err();
+    let excluded_error = open_clickhouse_window(source, rows, excluding).await.unwrap_err();
+    assert_eq!(full_error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(serde_json::to_value(excluded_error).unwrap(), serde_json::to_value(full_error).unwrap());
+}
+
+#[tokio::test]
+async fn clickhouse_window_refuses_a_qualified_capture_under_an_excluding_roster() {
+    let (source, rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+    let expected = roster.require(&source.target.engine()).unwrap_err();
+    let refused = open_clickhouse_window(source, rows, roster).await.unwrap_err();
+    assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(expected).unwrap());
 }

@@ -112,7 +112,7 @@ pub(super) fn fixture_until(at: &str) -> String {
     (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339()
 }
 
-pub(super) async fn read_selected_fixture(
+pub(in crate::retained_synthesis) async fn read_selected_fixture(
     fixture: ReadOnlyFixture,
     families: &[EvidenceFamily],
     budget: EvidenceReadBudget,

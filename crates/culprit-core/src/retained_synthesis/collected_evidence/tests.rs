@@ -1455,15 +1455,6 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
         ) -> Result<Option<crate::DerivedQuery>> {
             Ok(None)
         }
-        fn append_window(
-            &self,
-            _: &EvidenceCapture,
-            _: DiagnosticCaptureRef,
-            _: &mut crate::WindowTelemetry,
-            _: &crate::Roster,
-        ) -> Result<()> {
-            Ok(())
-        }
     }
 
     let full = culprit_portable_roster::builtin_roster();

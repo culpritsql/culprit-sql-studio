@@ -14,6 +14,9 @@ pub use culprit_protocol::MeaningKey;
 
 mod clickhouse;
 
+/// An authenticated, structurally qualified contribution, applied only after roster admission.
+pub type QualifiedWindowProjection = Box<dyn FnOnce(&mut WindowTelemetry) + Send>;
+
 pub trait OperationalProjection: Send + Sync {
     fn contributions(&self, _read: &CapturedOperationalRead) -> Result<Contributions> {
         Ok(Contributions::default())
@@ -33,13 +36,13 @@ pub trait OperationalProjection: Send + Sync {
         original: &dyn OriginalProjection<NativeProjection>,
         finding: &Finding,
     ) -> Result<Option<DerivedQuery>>;
-    fn append_window(
+    fn qualify_window(
         &self,
-        capture: &EvidenceCapture,
-        original: DiagnosticCaptureRef,
-        window: &mut WindowTelemetry,
-        roster: &Roster,
-    ) -> Result<()>;
+        _capture: &EvidenceCapture,
+        _original: DiagnosticCaptureRef,
+    ) -> Result<Option<QualifiedWindowProjection>> {
+        Ok(None)
+    }
 }
 
 fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
