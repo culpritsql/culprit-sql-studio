@@ -86,7 +86,7 @@ impl NativeEngineSpec for Yugabyte {
     }
 
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
-        super::postgres::postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
+        culprit_yugabyte_knowledge::family::activity::wait_class(self.native_wait_mechanism(native_type), native_type)
     }
 
     fn shares_cluster_catalog_across_nodes(&self) -> bool {

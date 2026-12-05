@@ -49,6 +49,7 @@ pub use primitives::*;
 
 mod activity;
 mod activity_census;
+pub mod family_activity;
 pub use activity_census::ActivityCensusRead;
 pub(crate) mod activity_frame;
 mod admission;

@@ -1,8 +1,9 @@
 use super::{literal, text};
 use crate::{native, probe, read};
 use culprit_core::engine_ids;
+use culprit_core::telemetry::family_activity as activity;
 use culprit_core::{Result, SessionAction, SessionActionOutcome, SessionActionTarget, telemetry::*};
-use culprit_pgwire_host::{Connector, QueryRead, activity};
+use culprit_pgwire_host::{Connector, QueryRead};
 use serde_json::Value;
 
 const ACTION_QUERIES: u32 = 9; // Setup, three identity reads at each bound, one exact backend and one signal.
@@ -56,14 +57,13 @@ async fn interrupt_from<R: QueryRead>(
     if node != after.node {
         return Err(SessionActionTarget::changed());
     }
-    let frame = activity::observe_rows(
-        reader,
-        &culprit_yugabyte_knowledge::family::activity::target_query(false, pid, "'client backend'", ""),
-        &after.probe.oid.to_string(),
-        budget,
-        culprit_yugabyte_knowledge::family::activity::statement_identity,
-    )
-    .await?;
+    let sql = culprit_yugabyte_knowledge::family::activity::target_query(false, pid, "'client backend'", "");
+    let read_session = &mut *reader;
+    let frame =
+        activity::observe_complete(&after.probe.oid.to_string(), budget.max_snapshot_rows as usize, |cap| async move {
+            read_session.query(&sql, cap).await
+        })
+        .await?;
     let record = frame.records.first().ok_or_else(SessionActionTarget::changed)?;
     let mut original = record.facts.clone().ok_or_else(SessionActionTarget::changed)?;
     if original.client.as_ref().and_then(|client| client.application.as_deref()) == Some("culprit") {
@@ -141,15 +141,13 @@ pub(super) fn original(row: &Value, p: &probe::Probe, node: &str) -> Option<Acti
     for (alias, key) in
         [("backend_start", "backend_start"), ("query_start", "query_start"), ("transaction_start", "xact_start")]
     {
-        let value = text(row, key).map(|value| activity::generation_timestamp(&value)).transpose().ok()?;
+        let value = text(row, key)
+            .map(|value| culprit_yugabyte_knowledge::family::activity::generation_timestamp(&value))
+            .transpose()
+            .ok()?;
         fields.push((alias.into(), value));
     }
-    let record = activity::decode_row(
-        culprit_pgwire::rows::Row::from_fields(fields),
-        &p.oid.to_string(),
-        culprit_yugabyte_knowledge::family::activity::statement_identity,
-    )
-    .ok()?;
+    let record = activity::decode_row(culprit_pgwire::rows::Row::from_fields(fields), &p.oid.to_string()).ok()?;
     let mut original = record.facts?;
     qualify(&mut original, node);
     Some(original)

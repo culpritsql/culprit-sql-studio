@@ -1,6 +1,9 @@
 //! The bounded statement definition and its native row identity.
 
-use culprit_model::{Counter, Result};
+use culprit_model::{
+    Counter, GrammarProfile, Result,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
 use culprit_protocol::{CollectionStop, NativeRow};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
@@ -18,6 +21,50 @@ pub struct StatementDefinition {
     pub identity: StatementIdentity,
     pub text: Option<String>,
     pub text_bytes: Option<Counter>,
+}
+
+/// Native text can be observed independently of a statement's identity or counters.
+pub enum NativeStatementText {
+    Present(String),
+    Unavailable(PayloadUnavailable),
+}
+
+impl NativeStatementText {
+    pub(crate) fn bounded(text: Option<String>, bytes: Option<Counter>, max_bytes: usize) -> Result<Self> {
+        Ok(match text {
+            Some(text) if text.len() <= max_bytes => Self::Present(text),
+            Some(_) => return Err(invalid()),
+            None if bytes.is_some_and(|value| value.get() > max_bytes as u64) => {
+                Self::Unavailable(PayloadUnavailable::Oversized)
+            }
+            None => Self::Unavailable(PayloadUnavailable::Missing),
+        })
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Present(text) => Some(text),
+            Self::Unavailable(_) => None,
+        }
+    }
+
+    pub fn payload(&self, grammar: &GrammarProfile) -> DefinitionPayload {
+        match self {
+            Self::Present(text) => DefinitionPayload::sql_with_grammar(text, grammar),
+            Self::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
+        }
+    }
+}
+
+impl StatementDefinition {
+    pub fn bounded_text(self, limit: usize) -> Result<NativeStatementText> {
+        match self.text.as_deref() {
+            Some("<insufficient privilege>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Restricted)),
+            Some("<command string not enabled>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Missing)),
+            Some(text) if text.trim().is_empty() => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Missing)),
+            _ => NativeStatementText::bounded(self.text, self.text_bytes, limit),
+        }
+    }
 }
 
 fn invalid() -> culprit_model::Error {

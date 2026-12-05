@@ -64,7 +64,7 @@ fn template_fingerprint() -> String {
         include_str!("builtin_safety.rs"),
         include_str!("native/mod.rs"),
         include_str!("native/activity.rs"),
-        include_str!("../../../../culprit-pgwire-host/src/activity.rs"),
+        include_str!("../../../../culprit-core/src/telemetry/family_activity.rs"),
         include_str!("native/activity/transaction_metadata.rs"),
         include_str!("native/activity/blocking.rs"),
         include_str!("native/activity/blocking/relation_locks.rs"),

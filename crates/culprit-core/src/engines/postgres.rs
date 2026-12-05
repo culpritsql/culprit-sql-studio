@@ -7,43 +7,9 @@ use culprit_postgres_portable as portable;
 pub use culprit_postgres_portable::ID;
 pub(super) use portable::PRIMARY_PRODUCT;
 
-/// Source-owned token bytes shared by PostgreSQL Activity and selected current-request readers.
-/// The caller validates native PID and generation facts; no SQL text or query hash establishes this token.
-pub fn activity_statement_identity(
-    pid: &str,
-    backend_start: &str,
-    query_start: &str,
-) -> crate::telemetry::NativeIdentity {
-    culprit_postgres_knowledge::family::activity::statement_identity(pid, backend_start, query_start)
-}
+pub use culprit_postgres_knowledge::family::activity::statement_identity as activity_statement_identity;
 
 pub(super) struct Postgres;
-
-pub(super) fn postgres_wait_class(
-    mechanism: Option<crate::telemetry::WaitMechanism>,
-    native_type: &str,
-) -> Option<crate::telemetry::WaitClass> {
-    use crate::telemetry::WaitClass;
-    if let Some(mechanism) = mechanism {
-        return Some(mechanism.class());
-    }
-    let upper = native_type.to_ascii_uppercase();
-    if upper.starts_with("LOCK:") {
-        Some(WaitClass::Lock)
-    } else if upper.starts_with("IO:") {
-        if upper.contains("WAL") { Some(WaitClass::Log) } else { Some(WaitClass::Io) }
-    } else if upper.starts_with("LWLOCK:") {
-        if upper.contains("WAL") { Some(WaitClass::Log) } else { Some(WaitClass::Latch) }
-    } else if upper.starts_with("BUFFERPIN:") {
-        Some(WaitClass::Latch)
-    } else if upper.starts_with("CLIENT:") {
-        Some(WaitClass::Network)
-    } else if upper.starts_with("IPC:") {
-        Some(WaitClass::Parallelism)
-    } else {
-        None
-    }
-}
 
 pub(super) const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     columns: "/* culprit */ SELECT c.table_schema, c.table_name, t.table_type, c.column_name, c.data_type
@@ -190,7 +156,7 @@ impl NativeEngineSpec for Postgres {
     }
 
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
-        postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
+        culprit_postgres_knowledge::family::activity::wait_class(self.native_wait_mechanism(native_type), native_type)
     }
 
     fn operational_dashboard(&self) -> OperationalDashboard {
