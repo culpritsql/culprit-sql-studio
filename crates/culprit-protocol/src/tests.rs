@@ -290,6 +290,7 @@ fn export_protocol_declarations() {
     OutboxCaptureState::export(&config).unwrap();
     CollectionTarget::export(&config).unwrap();
     CollectionSubject::export(&config).unwrap();
+    SourcePartition::export(&config).unwrap();
     OutboxLimits::export(&config).unwrap();
     OutboxRecovery::export(&config).unwrap();
     OutboxReplay::export(&config).unwrap();
@@ -361,7 +362,7 @@ fn export_protocol_declarations() {
     FleetInventory::<(), ()>::export(&config).unwrap();
     FleetSchedule::<()>::export(&config).unwrap();
     FleetTarget::<(), ()>::export(&config).unwrap();
-    IntervalDiscoveryPage::<()>::export(&config).unwrap();
+    IntervalDiscoveryPage::export(&config).unwrap();
     IntervalDiscoveryRequest::export(&config).unwrap();
     MonitoringPolicy::export(&config).unwrap();
     ScheduledCollection::<()>::export(&config).unwrap();

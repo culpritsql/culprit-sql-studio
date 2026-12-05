@@ -83,7 +83,7 @@ fn selected_description(source: &CollectionDescription) -> Result<CollectionDesc
     }
     Ok(CollectionDescriptionFields {
         target: read_contract::target(&source.target)?,
-        partition: read_contract::partition(&source.partition),
+        partition: source.partition.clone(),
         source: READ.source_id(),
         continuity: source.continuity.clone(),
         observation: ObservationFrame::Snapshot {

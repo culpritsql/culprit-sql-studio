@@ -135,10 +135,6 @@ fn export_composed_reply_types() {
     #[allow(dead_code)]
     #[ts(rename = "ScheduledCollection")]
     struct Collection(crate::telemetry::ScheduledCollection);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "IntervalDiscoveryPage")]
-    struct IntervalPage(crate::telemetry::IntervalDiscoveryPage);
 
     let config = Config::from_env();
     Resource::export(&config).unwrap();
@@ -149,7 +145,6 @@ fn export_composed_reply_types() {
     Target::export(&config).unwrap();
     Schedule::export(&config).unwrap();
     Collection::export(&config).unwrap();
-    IntervalPage::export(&config).unwrap();
 }
 
 #[test]

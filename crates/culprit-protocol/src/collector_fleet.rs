@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CapturedRange, CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, FleetHealthInventory,
-    FleetHealthSchedule, MAX_CURSOR_BYTES, MAX_HISTORY_WINDOW_SECONDS,
+    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, FleetHealthInventory, FleetHealthSchedule,
+    MAX_CURSOR_BYTES, MAX_HISTORY_WINDOW_SECONDS, SourcePartition,
 };
 
 pub const MIN_ACTIVITY_POLL_SECONDS: u32 = 60;
@@ -96,10 +96,9 @@ impl IntervalDiscoveryRequest {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(rename = "IntervalDiscoveryPageFields", export_to = "protocol/")]
-pub struct IntervalDiscoveryPage<P> {
+pub struct IntervalDiscoveryPage {
     pub database: DatabaseIdentity,
-    pub partition: P,
+    pub partition: SourcePartition,
     pub source: String,
     /// Fixed at the first page; intervals closing during pagination belong to a subsequent discovery.
     pub observed_at: String,
@@ -108,9 +107,9 @@ pub struct IntervalDiscoveryPage<P> {
     pub intervals: Vec<TelemetryInterval>,
     pub next_cursor: Option<String>,
 }
-impl<P: DiscoveryPartition + Serialize> IntervalDiscoveryPage<P> {
+impl IntervalDiscoveryPage {
     pub fn matches_request(&self, request: &IntervalDiscoveryRequest) -> bool {
-        if request.validate().is_err() || !self.partition.qualifies(&self.database) {
+        if request.validate().is_err() || !self.partition.qualifies_database(&self.database) {
             return false;
         }
         let Ok((from, until)) = request.bounds() else { return false };
@@ -164,18 +163,6 @@ pub fn bounded_history_bounds(
         return Err(invalid());
     }
     Ok((from, until))
-}
-
-/// Bind a discovered interval to the same qualified scope used by its retained capture.
-pub trait DiscoveryPartition {
-    fn qualifies(&self, database: &DatabaseIdentity) -> bool;
-
-    fn captured_interval(
-        &self,
-        database: &DatabaseIdentity,
-        source: &str,
-        interval: &TelemetryInterval,
-    ) -> Result<CapturedRange>;
 }
 
 pub const MAX_FLEET_TARGETS: usize = 1_024;

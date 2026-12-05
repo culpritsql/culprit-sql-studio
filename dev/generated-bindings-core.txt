@@ -298,7 +298,7 @@ SettingObservation.ts SeverityCount.ts SharedResourceReadScope.ts Signal.ts Sign
 SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts SnapshotOptions.ts
 SnapshotSelectionFocus.ts SortDirection.ts SourceAcquisitionSeal.ts SourceConnectionExplanation.ts
 SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
-SourcePartition.ts SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
+SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
 SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts SqliteFact.ts
 SshConfig.ts StateSnapshotDescription.ts StatementCheck.ts StatementCounter.ts StatementCounterSample.ts

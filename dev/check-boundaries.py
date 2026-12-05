@@ -3231,6 +3231,8 @@ CAPTURE_TYPE_OWNERS = {
     "CaptureRevision": "culprit-model",
     "SharedResourceIdentity": "culprit-model",
     "SharedResourceKind": "culprit-model",
+    "SourcePartition": "culprit-protocol",
+    "IntervalDiscoveryPage": "culprit-protocol",
     "CollectionTarget": "culprit-protocol",
     "CollectionSubject": "culprit-protocol",
 }

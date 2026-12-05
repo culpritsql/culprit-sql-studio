@@ -69,7 +69,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
-    CollectionTarget CollectionSubject DeliveryBacklog DeliveryEntry DeliveryPhase QuarantineCounts
+    CollectionTarget CollectionSubject SourcePartition DeliveryBacklog DeliveryEntry DeliveryPhase QuarantineCounts
     OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
@@ -89,7 +89,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
     ActivityPolicy IntervalDiscoveryRequest MonitoringPolicy protocol/FleetInventoryFields protocol/FleetScheduleFields
-    protocol/FleetTargetFields protocol/IntervalDiscoveryPageFields protocol/ScheduledCollectionFields
+    protocol/FleetTargetFields IntervalDiscoveryPage protocol/ScheduledCollectionFields
 """.split())
 
 
@@ -103,7 +103,7 @@ AUTH = frozenset({"DeviceCodePrompt.ts", "SignInEvent.ts"})
 CLOUD = frozenset({"Cloud.ts", "DiscoveredDatabase.ts", "DiscoveryResult.ts", "discovery.json"})
 CORE_REPLIES = frozenset({
     "PublishedDatabaseResource.ts", "PublishedResources.ts", "WarehouseArtifactReport.ts", "WarehouseWindowReport.ts",
-    "FleetInventory.ts", "FleetSchedule.ts", "FleetTarget.ts", "IntervalDiscoveryPage.ts", "ScheduledCollection.ts",
+    "FleetInventory.ts", "FleetSchedule.ts", "FleetTarget.ts", "ScheduledCollection.ts",
 })
 
 # Concrete Rust reply instantiations reached by recursive Core exports. Protocol owns the public
