@@ -199,7 +199,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
-    result.extend(crate::native_spec(source.engine()).optimizer_checks(source, scan.base())?);
+    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan.base())?);
     use crate::engine_ids;
     let owner = source.engine().id();
     if owner == engine_ids::MSSQL {
@@ -227,8 +227,6 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
     } else if owner == engine_ids::POSTGRES {
         result.extend([
             Box::new(postgres::dead_rows::DeadRowsDiagnosis::from_snapshot(snapshot, access)?) as Box<dyn Check + 'a>,
-            Box::new(postgres::xid_age::bind(source, scan.base())),
-            Box::new(postgres::multixact_age::bind(source, scan.base())),
             Box::new(postgres::jit_overhead::JitOverheadDiagnosis::from_snapshot(snapshot, access)?),
             Box::new(postgres::hot_updates::HotUpdatesDiagnosis::from_snapshot(snapshot, access)?),
             Box::new(postgres::table_bloat::TableBloatDiagnosis::from_snapshot(snapshot, access)?),

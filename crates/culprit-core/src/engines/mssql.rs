@@ -117,7 +117,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mssql {
-    fn optimizer_checks<'a>(
+    fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
         base: &'a crate::SnapshotBase,

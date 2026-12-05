@@ -110,7 +110,8 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Optimizer diagnoses supplied by the owner of the prepared scan.
-    fn optimizer_checks<'a>(
+    /// Owner diagnoses whose witnesses borrow from the prepared scan and its admitted base.
+    fn prepared_owner_checks<'a>(
         &self,
         _source: crate::ResolvedSnapshot<'a>,
         _base: &'a crate::SnapshotBase,

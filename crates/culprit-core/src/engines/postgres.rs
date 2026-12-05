@@ -90,6 +90,15 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn prepared_owner_checks<'a>(
+        &self,
+        source: crate::ResolvedSnapshot<'a>,
+        base: &'a crate::SnapshotBase,
+    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        use crate::analysis::checks::postgres::{multixact_age, xid_age};
+        Ok(vec![Box::new(xid_age::bind(source, base)), Box::new(multixact_age::bind(source, base))])
+    }
+
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(catalogs::PgFamilyCatalog::postgres())
     }
