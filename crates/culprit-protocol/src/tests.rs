@@ -277,4 +277,14 @@ fn export_protocol_declarations() {
     SourceAdmissionRoute::export(&config).unwrap();
     CollectionAdmissionRecord::export(&config).unwrap();
     CollectionAdmissionStatus::export(&config).unwrap();
+    DeliveryBacklog::export(&config).unwrap();
+    DeliveryEntry::export(&config).unwrap();
+    DeliveryPhase::export(&config).unwrap();
+    QuarantineCounts::export(&config).unwrap();
+    OutboxCaptureState::export(&config).unwrap();
+    OutboxLimits::export(&config).unwrap();
+    OutboxRecovery::export(&config).unwrap();
+    OutboxReplay::export(&config).unwrap();
+    RecoveredQuarantine::export(&config).unwrap();
+    SourceWorkState::export(&config).unwrap();
 }

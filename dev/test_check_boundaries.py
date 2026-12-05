@@ -310,6 +310,16 @@ class GeneratedBindingsTests(unittest.TestCase):
             (stages["core"] / "MssqlPlanFacts.ts").write_text("recursive shadow")
             self.assertEqual(staged_bindings(reference, stages)["PortablePlan.ts"], b"model")
             self.assertEqual(staged_bindings(reference, stages)["MssqlPlanFacts.ts"], b"mssql")
+            (reference / "GenericSection.ts").unlink()
+            (reference / "JobsSection.ts").unlink()
+            shared = {
+                "GenericSection.ts": b"model", "JobsSection.ts": b"model",
+                "PeriodStats.ts": b"model", "OutboxRecovery.ts": b"protocol",
+            }
+            for name in shared:
+                (stages["core"] / name).write_text("recursive shadow")
+            assembled = staged_bindings(reference, stages)
+            self.assertEqual({name: assembled[name] for name in shared}, shared)
             (stages["yugabyte"] / "MssqlPlanFacts.ts").write_text("foreign output")
             with self.assertRaisesRegex(ValueError, "yugabyte: unexpected bindings: MssqlPlanFacts.ts"):
                 staged_bindings(reference, stages)
