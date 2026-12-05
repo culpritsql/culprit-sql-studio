@@ -1,5 +1,8 @@
 //! Point-only native queue proof. Display names, current SQL and wait durations authorize no edge.
-use super::*;
+use super::{
+    Deserialize, MAX_NATIVE_RELATION_LOCK_MODES, MssqlObjectLockResource, MysqlMetadataLockResource,
+    NativeRelationLockEdge, PostgresRelationLockTag, Serialize, TS,
+};
 use crate::{Result, telemetry::*};
 use std::collections::{BTreeMap, BTreeSet};
 mod candidates;

@@ -1,5 +1,7 @@
 //! Native OBJECT lock identity and transaction-owned queue evidence. SQL labels establish no lock or cause.
-use super::*;
+use super::{
+    ActivityKey, BTreeSet, CollectionDescription, Deserialize, MAX_BLOCKING_LOOKUPS, ObservationBounds, Serialize, TS,
+};
 use crate::blocking::NativeBlockingOwnerContext;
 mod modes;
 pub use modes::MssqlObjectLockMode;

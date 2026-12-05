@@ -1,5 +1,8 @@
 //! Native blocker session plus its qualified same-point output request. No acquiring statement or client/network cause.
-use super::*;
+use super::{
+    BTreeSet, Deserialize, NativeBlockingOwnerContext, NativeLockEvidence, NativeRelationLockEdge,
+    PostgresRelationLockTag, Serialize, TS,
+};
 use crate::{Result, telemetry::*};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

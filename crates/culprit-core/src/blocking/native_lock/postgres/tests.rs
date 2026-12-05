@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ActivityKey, ActivityWaitOwner, NativeRelationLockEdge, PostgresLockBlocker, PostgresLockPoint,
+    PostgresRelationLockMode, PostgresRelationLockTag, TransactionWaitOwner,
+};
 fn key(pid: &str) -> ActivityKey {
     ActivityKey {
         session: NativeActivityIdentity { id: pid.into(), generation: "2020-01-01T11:00:00Z".into() },

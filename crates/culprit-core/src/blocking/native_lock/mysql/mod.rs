@@ -1,5 +1,5 @@
 //! Bind the owner lock point to an authenticated activity collection.
-use super::*;
+use super::CollectionDescription;
 
 pub use culprit_mysql_knowledge::metadata_locks::{
     MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint, MysqlMetadataLockResource,

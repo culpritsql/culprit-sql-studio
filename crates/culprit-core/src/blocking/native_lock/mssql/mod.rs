@@ -1,5 +1,8 @@
 //! SQL Server reports a blocking SESSION, not its acquiring request or exact locked object/mode.
-use super::*;
+use super::{
+    ActivityKey, BTreeSet, CollectionDescription, Deserialize, MAX_BLOCKING_LOOKUPS, ObservationBounds, Serialize, TS,
+    canonical_time,
+};
 use crate::blocking::NativeBlockingOwnerContext;
 
 mod object;

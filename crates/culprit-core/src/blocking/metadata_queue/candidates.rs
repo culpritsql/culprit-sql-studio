@@ -1,5 +1,10 @@
 //! Ticket presence is useful context; no native pending-blocker pointer is exposed by these tables.
-use super::*;
+use super::{
+    ActivityFrameEvidence, ActivityKey, BTreeMap, BTreeSet, BlockingRequestState, MetadataLockContextDescription,
+    MetadataLockContextReceipt, MetadataQueueCandidate, MetadataQueueCandidateActor, MetadataQueueEvidence,
+    MetadataQueueIssue, MetadataQueueStatus, MysqlMetadataLockAvailability, MysqlMetadataLockPoint,
+    MysqlMetadataLockTicket, Result, digest, invalid,
+};
 
 pub(super) fn explain(
     frame: &ActivityFrameEvidence<'_>,
