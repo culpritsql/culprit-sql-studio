@@ -22,10 +22,10 @@ const JOB_ENTRY_LIMIT: usize = 5;
 const RECORDED_QUERY_TEXT: usize = 140;
 const ACTIVITY_QUERY_TEXT: usize = 200;
 
-mod completed_spills;
-mod configured_log_rates;
-mod connection_outcomes;
-mod counter_ratios;
+pub mod completed_spills;
+pub mod configured_log_rates;
+pub mod connection_outcomes;
+pub mod counter_ratios;
 pub mod index_configuration;
 pub mod indexed_views;
 pub mod instance_resources;
@@ -37,7 +37,7 @@ pub mod performance_counters;
 #[cfg(test)]
 mod section_tests;
 pub mod source_acquisitions;
-mod statement_work;
+pub mod statement_work;
 pub mod table_memory;
 pub mod task_space;
 pub mod wait_counters;
@@ -91,6 +91,25 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::OperationalRe
         }
     }
     response["change_capture"] = changes;
+}
+
+/// Acquisition bounds and coverage accompanying a verified selected archive view.
+pub fn collected_context(context: &culprit_core::collected_analysis::CollectedEvidenceContext) -> Value {
+    json!({
+        "range_id": context.range_id,
+        "collected_from": context.collected_from,
+        "collected_until": context.collected_until,
+        "selected_streams": context.selected_streams,
+        "read_gaps": context.read_gaps.iter().map(|gap| json!({
+            "stream": gap.stream,
+            "reason": gap.reason,
+        })).collect::<Vec<_>>(),
+        "metrics": context.metrics,
+    })
+}
+
+pub fn collected_section(context: &culprit_core::collected_analysis::CollectedEvidenceContext, report: Value) -> Value {
+    json!({"context": collected_context(context), "report": report})
 }
 
 fn signal(s: &Signal) -> Value {
@@ -259,19 +278,7 @@ pub fn write_retained(
     if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
         match crate::explain_replication(native, true, REPLICATION_ENTRIES) {
             Ok(evidence) => {
-                let (from, until) = evidence.context.bounds();
-                response["replication_evidence"] = json!({
-                    "title": evidence.title, "summary": evidence.summary,
-                    "sources": evidence.sources, "read_complete": evidence.read_complete,
-                    "read_context": {
-                        "native": evidence.context.native().is_some(),
-                        "observed_from": from, "observed_until": until,
-                    },
-                    "native_rows": evidence.native_rows, "observed_rows": evidence.observed_rows,
-                    "state_rows": evidence.state_rows, "presented_rows": evidence.presented_rows,
-                    "entries_limited": evidence.entries_limited,
-                    "entries": evidence.entries, "limitations": evidence.limitations,
-                });
+                response["replication_evidence"] = replication_value(&evidence);
             }
             Err(_) => {
                 response["replication_evidence_unavailable"] =
@@ -282,86 +289,120 @@ pub fn write_retained(
     for detail in waits::details(admitted) {
         let key = detail.key();
         match detail {
-            WaitDetail::Compilation(compilation) => {
-                response[key] = json!({
-                    "title": compilation.title,
-                    "summary": compilation.summary,
-                    "source_state": compilation.source_state,
-                    "source_reason": compilation.source_reason,
-                    "entries_retained": compilation.entries.len(),
-                    "entries": compilation.entries.iter().take(COMPILATION_ENTRIES)
-                        .map(|entry| compilation_entry(entry, policy))
-                        .collect::<culprit_core::Result<Vec<_>>>()?,
-                    "limitations": compilation.limitations,
-                    "comparison": compilation.comparison.as_ref().map(|comparison| json!({
-                        "title":comparison.title,"summary":comparison.summary,
-                        "observed_from":comparison.observed_from,"observed_until":comparison.observed_until,
-                        "baseline":comparison.baseline.as_ref().map(|reference|json!({"id":reference.id,"taken_at":reference.taken_at})),
-                        "missing_before":comparison.missing_before,"missing_after":comparison.missing_after,
-                        "issues":comparison.issues,"entries_retained":comparison.entries.len(),
-                        "entries":comparison.entries.iter().take(COMPILATION_ENTRIES).collect::<Vec<_>>(),
-                        "limitations":comparison.limitations,
-                    })),
-                });
-            }
-            WaitDetail::CompilerAdmission(admission) => {
-                response[key] = json!({
-                    "title": admission.title, "summary": admission.summary,
-                    "source_state": admission.source_state, "source_reason": admission.source_reason,
-                    "waiters_retained": admission.waiters.len(), "gateways_retained": admission.gateways.len(),
-                    "waiters": admission.waiters.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
-                        "observation_key": entry.observation_key, "title": entry.title, "explanation": entry.explanation,
-                        "investigation": entry.investigation, "verify": entry.verify,
-                    })).collect::<Vec<_>>(),
-                    "gateways": admission.gateways.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
-                        "observation_key": entry.observation_key, "title": entry.title, "explanation": entry.explanation,
-                    })).collect::<Vec<_>>(),
-                    "limitations": admission.limitations,
-                });
-            }
-            WaitDetail::PageWaits(pages) => {
-                response[key] = json!({
-                    "title": pages.title,
-                    "summary": pages.summary,
-                    "source_state": pages.source_state,
-                    "source_reason": pages.source_reason,
-                    "recorded_incident": pages.recorded_incident.as_ref().map(page_waits::recorded_incident),
-                    "entries_retained": pages.entries.len(),
-                    "entries": pages.entries.iter().take(PARTICIPANT_ENTRIES).map(page_waits::entry).collect::<Vec<_>>(),
-                    "limitations": pages.limitations,
-                });
-            }
-            WaitDetail::TaskSpace(tasks) => {
-                response[key] = json!({
-                    "title": tasks.title,
-                    "summary": tasks.summary,
-                    "source_state": tasks.source_state,
-                    "source_reason": tasks.source_reason,
-                    "entries_retained": tasks.entries.len(),
-                    "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(task_space::entry).collect::<Vec<_>>(),
-                    "limitations": tasks.limitations,
-                });
-            }
-            WaitDetail::Cleanup(cleanup) => {
-                response[key] = json!({
-                    "title": cleanup.title,
-                    "summary": cleanup.summary,
-                    "sources": cleanup.sources,
-                    "entries_retained": cleanup.entries.len(),
-                    "entries": cleanup.entries.iter().take(CLEANUP_ENTRIES).collect::<Vec<_>>(),
-                    "boundaries": cleanup.boundaries.iter().map(|boundary| json!({
-                        "horizon": boundary.horizon,
-                        "complete": boundary.complete,
-                        "oldest_observed_retained": boundary.oldest_observed.len(),
-                        "oldest_observed": boundary.oldest_observed.iter().take(CLEANUP_BOUNDARY_REFERENCES).collect::<Vec<_>>(),
-                    })).collect::<Vec<_>>(),
-                    "limitations": cleanup.limitations,
-                });
-            }
+            WaitDetail::Compilation(compilation) => response[key] = compilation_value(compilation, policy)?,
+            WaitDetail::CompilerAdmission(admission) => response[key] = compiler_admission_value(admission),
+            WaitDetail::PageWaits(pages) => response[key] = page_waits_value(pages),
+            WaitDetail::TaskSpace(tasks) => response[key] = task_space_value(tasks),
+            WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value(cleanup),
         }
     }
     waits::yugabyte::ClusterWaits::from_snapshot(admitted.snapshot()).write_json(response);
     Ok(())
+}
+
+pub fn compilation_value(
+    compilation: &culprit_core::CompilationReport,
+    policy: SqlDisclosure,
+) -> culprit_core::Result<Value> {
+    let mut value = json!({
+        "title": compilation.title,
+        "summary": compilation.summary,
+        "source_state": compilation.source_state,
+        "source_reason": compilation.source_reason,
+        "entries_retained": compilation.entries.len(),
+        "entries": compilation.entries.iter().take(COMPILATION_ENTRIES)
+            .map(|entry| compilation_entry(entry, policy))
+            .collect::<culprit_core::Result<Vec<_>>>()?,
+        "limitations": compilation.limitations,
+        "comparison": compilation.comparison.as_ref().map(|comparison| json!({
+            "title":comparison.title,"summary":comparison.summary,
+            "observed_from":comparison.observed_from,"observed_until":comparison.observed_until,
+            "baseline":comparison.baseline.as_ref().map(|reference|json!({"id":reference.id,"taken_at":reference.taken_at})),
+            "missing_before":comparison.missing_before,"missing_after":comparison.missing_after,
+            "issues":comparison.issues,"entries_retained":comparison.entries.len(),
+            "entries":comparison.entries.iter().take(COMPILATION_ENTRIES).collect::<Vec<_>>(),
+            "limitations":comparison.limitations,
+        })),
+    });
+    if let Some(definitions) = &compilation.definition_read {
+        value["definition_read"] = json!(definitions);
+    }
+    Ok(value)
+}
+
+pub fn compiler_admission_value(admission: &culprit_core::CompilerAdmissionReport) -> Value {
+    json!({
+        "title": admission.title, "summary": admission.summary,
+        "source_state": admission.source_state, "source_reason": admission.source_reason,
+        "waiters_retained": admission.waiters.len(), "gateways_retained": admission.gateways.len(),
+        "waiters": admission.waiters.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
+            "observation_key": entry.observation_key, "title": entry.title, "explanation": entry.explanation,
+            "investigation": entry.investigation, "verify": entry.verify,
+        })).collect::<Vec<_>>(),
+        "gateways": admission.gateways.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
+            "observation_key": entry.observation_key, "title": entry.title, "explanation": entry.explanation,
+        })).collect::<Vec<_>>(),
+        "limitations": admission.limitations,
+    })
+}
+
+pub fn page_waits_value(pages: &culprit_core::PageWaitReport) -> Value {
+    json!({
+        "title": pages.title,
+        "summary": pages.summary,
+        "source_state": pages.source_state,
+        "source_reason": pages.source_reason,
+        "recorded_incident": pages.recorded_incident.as_ref().map(page_waits::recorded_incident),
+        "entries_retained": pages.entries.len(),
+        "entries": pages.entries.iter().take(PARTICIPANT_ENTRIES).map(page_waits::entry).collect::<Vec<_>>(),
+        "limitations": pages.limitations,
+    })
+}
+
+pub fn task_space_value(tasks: &culprit_core::TaskSpaceReport) -> Value {
+    json!({
+        "title": tasks.title,
+        "summary": tasks.summary,
+        "source_state": tasks.source_state,
+        "source_reason": tasks.source_reason,
+        "entries_retained": tasks.entries.len(),
+        "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(task_space::entry).collect::<Vec<_>>(),
+        "limitations": tasks.limitations,
+    })
+}
+
+pub fn cleanup_value(cleanup: &culprit_core::CleanupReport) -> Value {
+    json!({
+        "title": cleanup.title,
+        "summary": cleanup.summary,
+        "sources": cleanup.sources,
+        "entries_retained": cleanup.entries.len(),
+        "entries": cleanup.entries.iter().take(CLEANUP_ENTRIES).collect::<Vec<_>>(),
+        "boundaries": cleanup.boundaries.iter().map(|boundary| json!({
+            "horizon": boundary.horizon,
+            "complete": boundary.complete,
+            "oldest_observed_retained": boundary.oldest_observed.len(),
+            "oldest_observed": boundary.oldest_observed.iter().take(CLEANUP_BOUNDARY_REFERENCES).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "limitations": cleanup.limitations,
+    })
+}
+
+pub fn replication_value(evidence: &culprit_core::ReplicationReport) -> Value {
+    let (from, until) = evidence.context.bounds();
+    json!({
+        "title": evidence.title, "summary": evidence.summary,
+        "sources": evidence.sources, "read_complete": evidence.read_complete,
+        "read_context": {
+            "native": evidence.context.native().is_some(),
+            "observed_from": from, "observed_until": until,
+        },
+        "native_rows": evidence.native_rows, "observed_rows": evidence.observed_rows,
+        "state_rows": evidence.state_rows, "presented_rows": evidence.presented_rows,
+        "entries_limited": evidence.entries_limited || evidence.entries.len() > REPLICATION_ENTRIES,
+        "entries": evidence.entries.iter().take(REPLICATION_ENTRIES).collect::<Vec<_>>(),
+        "limitations": evidence.limitations,
+    })
 }
 
 fn compilation_entry(
@@ -1308,4 +1349,4 @@ pub mod pool_settings;
 
 pub mod managed_instance_resources;
 
-mod change_capture;
+pub mod change_capture;

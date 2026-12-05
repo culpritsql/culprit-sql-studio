@@ -9,30 +9,32 @@ pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
     match crate::presentation::waits::connection_outcomes(report) {
         Ok(None) => {}
         Err(reason) => response["connection_outcomes_unavailable"] = json!(reason),
-        Ok(Some(explained)) => {
-            let (from, until) = explained.context.bounds();
-            response["connection_outcomes"] = json!({
-                "title":explained.title,"summary":explained.summary,"sources":explained.sources,
-                "read_complete":explained.read_complete,"native_rows":explained.native_rows,"observed_rows":explained.observed_rows,
-                "mapped_rows":explained.mapped_rows,"entries_retained":explained.entries.len(),
-                "entries_presented":explained.entries.len().min(ENTRY_LIMIT),
-                "entries_limited":explained.entries_limited || explained.entries.len()>ENTRY_LIMIT,
-                "read_context":{"native":explained.context.native().is_some(),"observed_from":from,"observed_until":until},
-                "entries":explained.entries.iter().take(ENTRY_LIMIT).map(|entry|Ok(json!({
-                    "reference":reference(("connection-outcome-point-v1",(&report.snapshot.id,&entry.reference.source,&entry.reference.observation_key)))?,
-                    "scope":entry.scope,"title":entry.title,"explanation":entry.explanation,
-                    "metrics":entry.metrics.iter().map(|metric|Ok(json!({
-                        "kind":metric.kind,"native_key":metric.native_key,"label":metric.label,"availability":metric.availability,
-                        "value":metric.value,"display_value":metric.display_value,"unit":metric.unit,"nature":metric.nature,
-                        "reset":reset(&metric.reset)?,"rate":metric.rate,"explanation":metric.explanation,
-                    }))).collect::<Result<Vec<_>>>()?,
-                    "investigation":entry.investigation,"verify":entry.verify,
-                }))).collect::<Result<Vec<_>>>()?,
-                "limitations":explained.limitations,
-            });
-        }
+        Ok(Some(explained)) => response["connection_outcomes"] = value(&explained, &report.snapshot.id)?,
     }
     Ok(())
+}
+
+pub fn value(explained: &culprit_core::ConnectionOutcomeReport, acquisition_id: &str) -> Result<Value> {
+    let (from, until) = explained.context.bounds();
+    Ok(json!({
+        "title":explained.title,"summary":explained.summary,"sources":explained.sources,
+        "read_complete":explained.read_complete,"native_rows":explained.native_rows,"observed_rows":explained.observed_rows,
+        "mapped_rows":explained.mapped_rows,"entries_retained":explained.entries.len(),
+        "entries_presented":explained.entries.len().min(ENTRY_LIMIT),
+        "entries_limited":explained.entries_limited || explained.entries.len()>ENTRY_LIMIT,
+        "read_context":{"native":explained.context.native().is_some(),"observed_from":from,"observed_until":until},
+        "entries":explained.entries.iter().take(ENTRY_LIMIT).map(|entry|Ok(json!({
+            "reference":reference(("connection-outcome-point-v1",(acquisition_id,&entry.reference.source,&entry.reference.observation_key)))?,
+            "scope":entry.scope,"title":entry.title,"explanation":entry.explanation,
+            "metrics":entry.metrics.iter().map(|metric|Ok(json!({
+                "kind":metric.kind,"native_key":metric.native_key,"label":metric.label,"availability":metric.availability,
+                "value":metric.value,"display_value":metric.display_value,"unit":metric.unit,"nature":metric.nature,
+                "reset":reset(&metric.reset)?,"rate":metric.rate,"explanation":metric.explanation,
+            }))).collect::<Result<Vec<_>>>()?,
+            "investigation":entry.investigation,"verify":entry.verify,
+        }))).collect::<Result<Vec<_>>>()?,
+        "limitations":explained.limitations,
+    }))
 }
 
 fn reset(reset: &ResetMarker) -> Result<Value> {

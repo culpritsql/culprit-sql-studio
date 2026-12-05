@@ -14,13 +14,19 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
             return;
         }
     };
-    let Ok(entries) = view.entries.iter().take(ENTRY_LIMIT).map(point).collect::<Result<Vec<_>>>() else {
-        if let Some(gap) = waits::completed_spills_unavailable(report) {
-            unavailable(response, gap);
+    match value(&view) {
+        Ok(value) => response["completed_spills"] = value,
+        Err(_) => {
+            if let Some(gap) = waits::completed_spills_unavailable(report) {
+                unavailable(response, gap);
+            }
         }
-        return;
-    };
-    response["completed_spills"] = json!({
+    }
+}
+
+pub fn value(view: &culprit_core::CompletedSpillReport) -> Result<Value> {
+    let entries = view.entries.iter().take(ENTRY_LIMIT).map(point).collect::<Result<Vec<_>>>()?;
+    Ok(json!({
         "title": view.title, "summary": view.summary,
         "sources": sources(&view.sources), "read_complete": view.read_complete,
         "read_bounds": { "observed_from": view.context.observed_from, "observed_until": view.context.observed_until },
@@ -33,7 +39,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
         "entries_retained": view.entries.len(), "entries_presented": entries.len(),
         "entries_limited": view.entries.len() > ENTRY_LIMIT,
         "entries": entries, "limitations": view.limitations,
-    });
+    }))
 }
 
 fn unavailable(response: &mut Value, gap: CompletedSpillsUnavailable) {
