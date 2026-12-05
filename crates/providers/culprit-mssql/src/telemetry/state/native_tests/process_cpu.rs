@@ -8,6 +8,10 @@ use culprit_read::cancellation::CollectionCancellation;
 struct Factory<'a>(&'a MssqlProvider);
 #[async_trait::async_trait]
 impl SourceFactory for Factory<'_> {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.0.telemetry_source(request)
     }

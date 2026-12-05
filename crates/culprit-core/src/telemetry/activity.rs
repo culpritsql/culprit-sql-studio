@@ -33,36 +33,7 @@ impl ActivityPolicy {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct NativeActivityIdentity {
-    pub id: String,
-    pub generation: String,
-}
-impl NativeActivityIdentity {
-    pub fn is_valid(&self) -> bool {
-        identifier(&self.id) && identifier(&self.generation)
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ActivityKey {
-    pub session: NativeActivityIdentity,
-    pub request: Option<NativeActivityIdentity>,
-    /// Idle transactions need their own generation; a session can begin another transaction between polls.
-    pub transaction: Option<String>,
-}
-impl ActivityKey {
-    pub fn is_valid(&self) -> bool {
-        self.session.is_valid()
-            && self.request.as_ref().is_none_or(NativeActivityIdentity::is_valid)
-            && self.transaction.as_deref().is_none_or(identifier)
-            && (self.request.is_none() || self.transaction.is_none())
-    }
-}
+pub use culprit_model::{ActivityKey, NativeActivityIdentity};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]

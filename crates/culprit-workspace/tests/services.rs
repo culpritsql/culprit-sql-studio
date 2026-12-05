@@ -26,7 +26,7 @@ fn home(tag: &str) -> PathBuf {
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_native_workspace_session_progress_and_cancel() {
     use culprit_core::{ConnectionSpec, SessionAction};
-    use culprit_postgres_provider::wire::{Connector, INTERACTIVE, query_one, tagged};
+    use culprit_postgres_provider::wire::{INTERACTIVE, query_one, tagged};
     let dir = home("native-session-routing");
     let port: u16 = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
@@ -51,7 +51,9 @@ async fn live_native_workspace_session_progress_and_cancel() {
     assert!(wrong.hint.as_deref().unwrap().contains("--engine yugabyte"));
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-    let connector = Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap()).unwrap();
+    let connector =
+        culprit_yugabyte_provider::native_test_connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+            .unwrap();
     let client = connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     client.batch_execute(&tagged("SET application_name='culprit_native_workspace_test'")).await.unwrap();
     let row = query_one(

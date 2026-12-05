@@ -189,7 +189,7 @@ async fn one_selected_request_uses_native_generations_handles_offsets_and_the_gu
     assert_eq!(progress.running, Some(true));
     assert!(progress.plan.is_some());
     assert_eq!(progress.nodes.len(), 1);
-    assert_eq!(progress.nodes[0].rows, 10.0);
+    assert_eq!(progress.nodes[0].rows, Some(10.0));
     assert!(progress.request_key.is_none());
     assert_eq!(io.calls.len(), 3);
     let sql = &io.calls[1].sql;

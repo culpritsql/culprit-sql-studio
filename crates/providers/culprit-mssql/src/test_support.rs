@@ -177,3 +177,8 @@ fn metadata_plan_presence_cannot_hide_a_positive_execution_grant() {
         r#"<ShowPlanXML><QueryPlan><MemoryGrantInfo GrantedMemory="1" /></QueryPlan></ShowPlanXML>"#.into(),
     ]);
 }
+
+#[cfg(test)]
+pub(crate) fn capture_admission() -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+    std::sync::Arc::new(crate::native_roster())
+}

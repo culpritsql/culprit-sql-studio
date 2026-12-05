@@ -168,7 +168,8 @@ async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_a
     let waiter_pid = waiter.identity.id.parse().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox =
+        Outbox::create(std::sync::Arc::new(crate::native_roster()), &path, OutboxLimits::default()).unwrap();
     let before = capture_reserved(&mut outbox, &spec, activity(), &cancellation).await;
     let baseline = observe(&before, None).checkpoint;
     holder.hold_gate(gate).await.unwrap();
@@ -195,7 +196,7 @@ async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_a
             .unwrap();
     assert_eq!(analyze_pending(&mut outbox, &policy, &cancellation, 3, None).await.unwrap(), 3);
     drop(outbox);
-    let mut restored = Outbox::open(&path).unwrap();
+    let mut restored = Outbox::open(std::sync::Arc::new(crate::native_roster()), &path).unwrap();
     let checkpoints = restored.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 16).await.unwrap();
     let episode = checkpoints
         .checkpoints

@@ -53,7 +53,7 @@ pub(crate) fn settle(snapshot: &mut Snapshot, reading: Result<Reading>, shutdown
     // This replaces one complete acquisition, rather than adding an independently read source part. Previous
     // notes remain history, but its current outcome must describe the same read as the replacement carrier.
     snapshot.sources.retain(|source| !culprit_core::same_source(&source.source, sources::CONNECTIONS.name));
-    snapshot.pressure.get_or_insert_default().connection_outcomes = None;
+    snapshot.pressure.get_or_insert_default().native.connection_outcomes = None;
     match reading {
         Ok(mut reading) => {
             if let Some(error) = &reading.error {
@@ -73,7 +73,7 @@ pub(crate) fn settle(snapshot: &mut Snapshot, reading: Result<Reading>, shutdown
             } else if reading.error.is_none() {
                 coverage.completed(&sources::CONNECTIONS, reading.snapshot.observations.len());
             }
-            snapshot.pressure.get_or_insert_default().connection_outcomes = Some(reading.snapshot);
+            snapshot.pressure.get_or_insert_default().native.connection_outcomes = Some(reading.snapshot);
         }
         Err(error) => {
             coverage.source_failed(&sources::CONNECTIONS, &error);

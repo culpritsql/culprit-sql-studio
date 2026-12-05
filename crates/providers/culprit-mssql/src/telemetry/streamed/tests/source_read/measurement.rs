@@ -54,6 +54,10 @@ type MeasurementSource = StreamedSnapshot<QueryCompilation, RecordedStream>;
 struct OwnedSource<R: NativeStreamRead>(Mutex<Option<StreamedSnapshot<QueryCompilation, R>>>);
 #[async_trait::async_trait]
 impl<R: NativeStreamRead + 'static> SourceFactory for OwnedSource<R> {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         assert_eq!(
             request.selection,

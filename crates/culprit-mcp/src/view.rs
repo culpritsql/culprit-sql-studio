@@ -510,7 +510,7 @@ pub fn progress_at_publication(
             "operator": label(n.node_id),
             "state": n.state,
             "rows": n.rows,
-            "estimated_rows": round(n.est_rows, 0),
+            "estimated_rows": n.est_rows.map(|rows| round(rows, 0)),
         })).collect::<Vec<_>>(),
         "plan": tree,
         "note": progress.note.as_deref().map(|text| policy.opaque(text)),
@@ -835,8 +835,8 @@ pub fn changes(c: &Changes, policy: SqlDisclosure) -> Value {
         s.as_ref().map(|s| {
             json!({
                 "runs": s.executions,
-                "avg_ms": round(s.mean_ms, 3),
-                "total_ms": round(s.total_ms, 1),
+                "avg_ms": s.mean_ms.map(|mean| round(mean, 3)),
+                "total_ms": s.total_ms.map(|total| round(total, 1)),
             })
         })
     };
@@ -1106,7 +1106,9 @@ mod tests {
             )
             .detail("native <detail>")
         });
-        let value = event(&recorded);
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let value = event(&recorded, test_policy(engine, AgentAccess::Query));
         assert_eq!(value["id"], recorded.id);
         assert_eq!(value["at"], recorded.at);
         assert_eq!(value["source"], "database");

@@ -1,5 +1,6 @@
 //! One controlled plugin check serves both authenticated intake adapters.
 use super::*;
+use culprit_core::SnapshotDraft;
 use culprit_model::finding::Finding as PortableFinding;
 
 const CAPTURE_CHECK: &str = "controlled-capture";
@@ -20,7 +21,7 @@ impl Check for CaptureFinding {
     }
     fn run_in(
         &self,
-        _: &Snapshot,
+        _: &SnapshotDraft,
         _engine: culprit_core::EngineAccess,
         _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {

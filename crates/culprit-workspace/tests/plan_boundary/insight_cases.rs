@@ -1,3 +1,5 @@
+use culprit_core::analysis::plan_catalog::CatalogColumn;
+use culprit_plans::insights::CHANGED_SINCE_CAPTURE;
 mod compilation;
 mod conversions;
 mod grants;
@@ -620,14 +622,12 @@ fn conversions_the_query_asks_for_are_not_a_type_mismatch() {
     let mut p = plan(ids::MSSQL, scan);
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.warnings = vec![PlanWarning::ImplicitConversion];
-        {
-            p.props.insert(
-                "PlanAffectingConvert".into(),
-                "Cardinality Estimate: CONVERT(varchar(36),[o].[id],0)\n\
+        p.props.insert(
+            "PlanAffectingConvert".into(),
+            "Cardinality Estimate: CONVERT(varchar(36),[o].[id],0)\n\
          Cardinality Estimate: CONVERT(varchar(30),[o].[created_at],126)"
-                    .into(),
-            )
-        };
+                .into(),
+        );
     });
     assert!(!rules(&p).contains(&"implicit-conversion".to_string()));
     crate::plan_boundary::fixture::edit(&mut p, |p| {
@@ -2313,7 +2313,7 @@ fn said_words() -> String {
     let roster = culprit_portable_roster::builtin_roster();
     for (rule, engines, line) in RULES {
         let owners = engines.iter().map(|id| roster.require(id).unwrap()).collect::<Vec<_>>();
-        let _ = writeln!(out, "rule {rule} {owners:?}: {}", culprit_core::i18n::t(*line, &[]));
+        let _ = writeln!(out, "rule {rule} {owners:?}: {}", culprit_core::i18n::t(line, &[]));
     }
     let mut notes: Vec<(&str, Plan)> = Vec::new();
     let mut generic = noted(ids::POSTGRES, false);
@@ -2615,7 +2615,7 @@ fn rarely_said() -> Vec<(&'static str, Plan)> {
     group.est_rows = 50_000.0;
     let mut p = plan(ids::MYSQL, group);
     crate::plan_boundary::fixture::edit(&mut p, |p| {
-        super::edit(&mut p, |plan| plan.statement = Some("SELECT status, count(*) FROM orders GROUP BY status".into()));
+        p.statement = Some("SELECT status, count(*) FROM orders GROUP BY status".into());
     });
     out.push(("temporary table, grouping", p));
     let mut ordered = node(1, "Sort", NodeKind::Sort);
@@ -2625,9 +2625,7 @@ fn rarely_said() -> Vec<(&'static str, Plan)> {
     ordered.est_rows = 50_000.0;
     let mut p = plan(ids::MYSQL, ordered);
     crate::plan_boundary::fixture::edit(&mut p, |p| {
-        super::edit(&mut p, |plan| {
-            plan.statement = Some("SELECT * FROM a JOIN b ON a.id = b.a_id ORDER BY b.created_at".into())
-        });
+        p.statement = Some("SELECT * FROM a JOIN b ON a.id = b.a_id ORDER BY b.created_at".into());
     });
     out.push(("temporary table, order by", p));
 
@@ -3064,9 +3062,7 @@ fn nested_loop_cartesian_estimate_requires_the_original_plan_policy() {
         assert!(cross_join_nodes(&plan).is_empty(), "{engine:?}: below the threshold");
         crate::plan_boundary::fixture::edit(&mut plan, |plan| {
             plan.root.est_rows = 50.0;
-            {
-                plan.root.children[1].children[0].seek_predicate = Some("customer_id = outer.id".into())
-            };
+            plan.root.children[1].children[0].seek_predicate = Some("customer_id = outer.id".into());
         });
         assert!(cross_join_nodes(&plan).is_empty(), "{engine:?}: condition below the inner root");
     }
@@ -3157,12 +3153,6 @@ fn is_system_object(object: &str) -> bool {
 
 fn rows_text(rows: f64) -> String {
     if rows >= 10.0 { format::count(rows.round()) } else { format::count((rows * 10.0).round() / 10.0) }
-}
-
-fn feedback_disabled(plan: &Plan) -> Option<&culprit_core::plan_facts::PlanMemoryGrantFeedback> {
-    culprit_core::plan_facts::PlanMemoryGrantFeedback::disabled_for(plan.portable(), || {
-        crate::fixture_admission::admit_plan(plan).policy().supports_memory_grant_feedback()
-    })
 }
 
 fn fixture_table_catalog(tables: &[CatalogTable], owner: &EngineId) -> culprit_core::SnapshotDraft {

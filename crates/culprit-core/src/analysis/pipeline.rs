@@ -277,7 +277,7 @@ impl Pipeline {
         if !self.checks.iter().any(|c| c.info_in(engines).id == id) {
             self.extensions.push(crate::AnalysisExtension {
                 stage: crate::AnalysisStage::Check,
-                id,
+                id: id.into_string(),
                 version: check.version().map(str::to_string),
             });
             self.checks.push(check);
@@ -347,7 +347,7 @@ impl Pipeline {
             collected: None,
             recorded_changes: Vec::new(),
         });
-        let check_ids = || self.checks.iter().map(|c| c.info_in(engines).id).collect();
+        let check_ids = || self.checks.iter().map(|c| c.info_in(engines).id.into_string()).collect();
         let mut provenance = crate::AnalysisProvenance {
             analyzer: crate::ComponentVersion::package(
                 "culprit-checks",
@@ -383,7 +383,7 @@ impl Pipeline {
             }
             let missing = crate::analysis::missing_for(&info, &snapshot.server);
             let mut assessment = crate::CheckAssessment {
-                check: info.id.clone(),
+                check: info.id.to_string(),
                 title: info.title.clone(),
                 status: crate::CheckStatus::Assessed,
                 reason: None,
@@ -466,7 +466,7 @@ impl Pipeline {
         let summary = crate::analysis::summary::summarize_in(&snapshot, &findings, engine);
         crate::analysis::views::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?;
         for assessment in &mut assessments {
-            if findings.iter().any(|f| f.check == assessment.check) {
+            if findings.iter().any(|f| *f.check == *assessment.check) {
                 assessment.status = crate::CheckStatus::Findings;
             }
         }
@@ -479,7 +479,7 @@ impl Pipeline {
 fn explained_native_failures(snapshot: &mut Snapshot) -> Option<crate::RetainedFailureReport> {
     let captured = snapshot.native_failures_fact()?;
     let source_id = crate::analysis::views::native_failures::primary_source(captured)?.to_string();
-    let source = snapshot.sources.iter().find(|source| source.source == source_id);
+    let source = snapshot.sources.iter().find(|source| *source.source == *source_id);
     let result = crate::analysis::native_failures::explain(captured, source);
     if result.is_err() && captured.engine() != snapshot.server.engine.clone() {
         return None;
@@ -561,7 +561,7 @@ mod tests {
             }),
         );
         snapshot.sources.push(SourceOutcome {
-            source: source.into(),
+            source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Collected,
             reason: Some(crate::LocalizedText::raw("independently retained database compilation totals")),
         });
@@ -573,7 +573,7 @@ mod tests {
         use crate::telemetry::ObservationBounds;
         let snapshot = compilation_snapshot();
         let native = crate::facts::mssql::query_compilation(&snapshot).unwrap();
-        let source = snapshot.sources.iter().find(|source| source.source == native.source).unwrap();
+        let source = snapshot.sources.iter().find(|source| *source.source == *native.source).unwrap();
         assert!(native.is_valid());
         let point = ObservationBounds::new(&native.observed_from, &native.observed_until).unwrap();
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
@@ -619,7 +619,7 @@ mod tests {
         let mut snapshot = compilation_snapshot();
         crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap().observations.clear();
         let native = crate::facts::mssql::query_compilation(&snapshot).cloned().unwrap();
-        let original_source = snapshot.sources.iter().find(|source| source.source == native.source).cloned().unwrap();
+        let original_source = snapshot.sources.iter().find(|source| *source.source == *native.source).cloned().unwrap();
         let report = {
             let snapshot = snapshot;
             let roster =
@@ -632,7 +632,7 @@ mod tests {
         assert!(explanation.entries.is_empty());
         assert_eq!(explanation.source_reason.as_deref(), original_source.reason_text());
         assert_eq!(
-            report.snapshot.sources.iter().find(|source| source.source == native.source),
+            report.snapshot.sources.iter().find(|source| *source.source == *native.source),
             Some(&original_source)
         );
         assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), Some(&native));
@@ -654,9 +654,9 @@ mod tests {
             }
             let source_name = native.source.clone();
             if let Some(state) = state {
-                snapshot.sources.iter_mut().find(|source| source.source == source_name).unwrap().state = state;
+                snapshot.sources.iter_mut().find(|source| *source.source == *source_name).unwrap().state = state;
             } else {
-                snapshot.sources.retain(|source| source.source != source_name);
+                snapshot.sources.retain(|source| *source.source != *source_name);
             }
             let original = crate::facts::mssql::query_compilation(&snapshot).cloned();
             let report = {
@@ -670,7 +670,7 @@ mod tests {
             assert_eq!(explanation.source_state, state);
             assert_eq!(explanation.entries.is_empty(), empty);
             assert_eq!(
-                report.snapshot.sources.iter().find(|source| source.source == source_name).map(|source| source.state),
+                report.snapshot.sources.iter().find(|source| *source.source == *source_name).map(|source| source.state),
                 state
             );
             assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), original.as_ref());
@@ -785,7 +785,7 @@ mod tests {
             };
             assert!(report.query_compilation.is_none(), "{defect}");
             assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), Some(&original), "{defect}");
-            let failed = report.snapshot.sources.iter().find(|source| source.source == original.source).unwrap();
+            let failed = report.snapshot.sources.iter().find(|source| *source.source == *original.source).unwrap();
             assert_eq!(failed.state, SourceState::Unavailable);
             assert_eq!(failed.reason_text(), Some(t!("view.compilation.invalid").as_str()));
             assert!(report.snapshot.notes.iter().any(|note| note.collector == original.source));
@@ -806,7 +806,7 @@ mod tests {
         };
         crate::facts::mssql::set_task_space(&mut snapshot, Some(capture.clone()));
         snapshot.sources.push(SourceOutcome {
-            source: source.into(),
+            source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Empty,
             reason: Some(crate::LocalizedText::raw("native task read was empty")),
         });
@@ -887,7 +887,7 @@ mod tests {
         };
         crate::facts::mssql::set_page_waits(&mut snapshot, Some(capture.clone()));
         snapshot.sources.push(SourceOutcome {
-            source: source.into(),
+            source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Partial,
             reason: Some(crate::LocalizedText::raw("bounded coordinator observations")),
         });
@@ -931,7 +931,7 @@ mod tests {
         let mut grant = crate::analysis::views::request_memory::tests::observation("61", ExecutionGrantState::Granted);
         crate::analysis::views::request_memory::tests::associated(&mut grant);
         grant.request.as_mut().unwrap().database = Some(snapshot.server.database.clone());
-        snapshot.pressure.get_or_insert_default().request_memory = Some(RequestMemorySnapshot {
+        snapshot.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
             context: NativeReadContext {
                 target: crate::DatabaseIdentity::server(
                     snapshot.server.engine.clone(),
@@ -962,7 +962,11 @@ mod tests {
             }),
         );
         for source in [&grant.source, &page.source] {
-            snapshot.sources.push(SourceOutcome { source: source.clone(), state: SourceState::Partial, reason: None });
+            snapshot.sources.push(SourceOutcome {
+                source: culprit_model::SourceId::parse(source).unwrap(),
+                state: SourceState::Partial,
+                reason: None,
+            });
         }
         let valid = {
             let snapshot = snapshot.clone();
@@ -974,7 +978,7 @@ mod tests {
         assert!(valid.request_memory.is_some() && valid.page_waits.is_some());
 
         let mut foreign = snapshot.clone();
-        foreign.pressure.as_mut().unwrap().request_memory.as_mut().unwrap().observations[0]
+        foreign.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap().observations[0]
             .request
             .as_mut()
             .unwrap()
@@ -991,7 +995,7 @@ mod tests {
         assert!(rejected.request_memory.is_none() && rejected.page_waits.is_none());
         for source in [&grant.source, &page.source] {
             assert_eq!(
-                rejected.snapshot.sources.iter().find(|outcome| &outcome.source == source).unwrap().state,
+                rejected.snapshot.sources.iter().find(|outcome| *outcome.source == **source).unwrap().state,
                 SourceState::Unavailable
             );
         }
@@ -1000,7 +1004,7 @@ mod tests {
             Some("foreign-database-canary")
         );
 
-        let grant = &mut snapshot.pressure.as_mut().unwrap().request_memory.as_mut().unwrap().observations[0];
+        let grant = &mut snapshot.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap().observations[0];
         grant.request = None;
         grant.scope = None;
         grant.request_association = RequestGrantAssociation::InsufficientEvidence;

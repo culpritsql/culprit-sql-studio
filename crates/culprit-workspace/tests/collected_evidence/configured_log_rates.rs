@@ -78,7 +78,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database.clone());
-    snapshot.pressure.get_or_insert_with(Default::default).configured_log_rates = None;
+    snapshot.pressure.get_or_insert_with(Default::default).native.configured_log_rates = None;
     let absent = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -94,7 +94,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
             .is_none()
     );
 
-    snapshot.pressure.as_mut().unwrap().configured_log_rates = Some(Box::new(read));
+    snapshot.pressure.as_mut().unwrap().native.configured_log_rates = Some(Box::new(read));
     let present = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();

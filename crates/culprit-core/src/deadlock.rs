@@ -25,7 +25,7 @@ pub fn classify_postgres(deadlock: &mut Deadlock) {
 }
 
 pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
-    portable::classify_for(
+    classify_for(
         DeadlockPolicy {
             key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
             write_lock_hint_sql: profile.deadlock_write_lock_hint_sql(),

@@ -1,8 +1,6 @@
 //! One declaration drives typed projection, deployment mappings and exact verification columns.
 use super::projection;
-#[cfg(feature = "write")]
-use super::projection::KustoType;
-use super::projection::ScalarType;
+use super::projection::{KustoType, ScalarType};
 use super::response::Column;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::Value;

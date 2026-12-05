@@ -12,6 +12,10 @@ pub(in crate::telemetry::native_tests) struct Factory(pub(in crate::telemetry::n
 
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        std::sync::Arc::new(crate::native_roster())
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.0.telemetry_source(request)
     }
@@ -28,7 +32,14 @@ pub(in crate::telemetry::native_tests) async fn original(
     binding: &str,
 ) -> Box<Capture> {
     let temporary = tempfile::tempdir().unwrap();
-    let mut outbox = Box::new(Outbox::create(&temporary.path().join("outbox"), OutboxLimits::default()).unwrap());
+    let mut outbox = Box::new(
+        Outbox::create(
+            std::sync::Arc::new(crate::native_roster()),
+            &temporary.path().join("outbox"),
+            OutboxLimits::default(),
+        )
+        .unwrap(),
+    );
     acquire(&mut outbox, provider, request, binding).await
 }
 

@@ -28,6 +28,10 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 struct Factory(MssqlProvider);
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.selector.matches(request)).unwrap();
         let expected_admission =

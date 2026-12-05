@@ -775,7 +775,8 @@ mod tests {
     use culprit_core::engine_ids;
 
     fn admitted_connector(connection: ResolvedConnection<'_>) -> Result<Connector> {
-        Connector::new_in(connection, crate::policy::fixture(connection.engine().id()))
+        let policy = crate::policy::fixture(connection.engine().id());
+        Connector::new_in(connection, policy)
     }
 
     use super::*;

@@ -87,7 +87,7 @@ mod tests {
 }
 
 use culprit_core::{Error, ErrorCode, Plan, PlanKind, ResolvedConnection, ResolvedEngine, Result, t};
-use culprit_pgwire::{GenericPlan, PlanPolicy, WirePolicy, executor::VirtualIndexes};
+use culprit_pgwire::executor::VirtualIndexes;
 use culprit_postgres_portable::ID;
 
 pub(crate) static POLICY: WirePolicy = WirePolicy {

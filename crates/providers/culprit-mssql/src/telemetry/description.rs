@@ -106,9 +106,9 @@ pub(super) async fn read<R: NativeRead>(
     };
     let replica_group_ids = replicas.as_ref().map_or_else(Vec::new, |catalog| catalog.ids());
     let population_catalog = match replicas {
-        Some(replicas) => Some(replicas.population_catalog()?.native_facts()),
+        Some(replicas) => Some(replicas.native_population_catalog()?),
         None if !settings.layout.partitioned => {
-            Some(crate::query_store::replicas::unpartitioned_catalog().native_facts())
+            Some(crate::query_store::replicas::native_catalog(&crate::query_store::replicas::unpartitioned_catalog())?)
         }
         None => None,
     };

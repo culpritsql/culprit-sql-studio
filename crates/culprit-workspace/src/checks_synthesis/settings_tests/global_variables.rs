@@ -1,5 +1,6 @@
 //! The same physical original and installed pure Settings handler, with explicit native formats.
 use super::*;
+use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use test_support::{GlobalSettingsFindingCase as GlobalCase, global_settings_finding_evidence};
 const FORMATS: [NativeSettingsFormat; 2] =
@@ -119,7 +120,7 @@ impl culprit_core::analysis::pipeline::Prepare for GlobalWitness {
     }
     fn prepare_in_roster(
         &self,
-        snapshot: &mut Snapshot,
+        snapshot: &mut SnapshotDraft,
         _engine: culprit_core::EngineAccess,
         _: &culprit_core::Roster,
     ) -> culprit_core::Result<()> {

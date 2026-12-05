@@ -27,7 +27,10 @@ fn of<'a>(report: &'a Report, check: &str) -> Vec<&'a Finding> {
 }
 
 fn pressure(s: &mut Snapshot) -> &mut Pressure {
-    s.pressure.get_or_insert_with(|| Pressure { uptime_hours: Some(72.0), ..Pressure::default() })
+    s.pressure.get_or_insert_with(|| Pressure {
+        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), ..Default::default() },
+        ..Default::default()
+    })
 }
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
@@ -927,7 +930,7 @@ fn an_explicit_recompile_hint_is_the_planning_time_fix() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let f = r.findings.iter().find(|f| f.id == id).expect("demo's explicit RECOMPILE");
+    let f = r.findings.iter().find(|f| f.id.as_str() == id).expect("demo's explicit RECOMPILE");
     assert!(f.summary.contains("hint explicitly asks SQL Server for a new plan"), "{}", f.summary);
     let fix = f.fix.as_ref().unwrap();
     assert!(fix.summary.contains("Test removing OPTION (RECOMPILE)"), "{}", fix.summary);
@@ -942,7 +945,7 @@ fn an_explicit_recompile_hint_is_the_planning_time_fix() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let f = r.findings.iter().find(|f| f.id == id).unwrap();
+    let f = r.findings.iter().find(|f| f.id.as_str() == id).unwrap();
     let fix = f.fix.as_ref().unwrap();
     assert!(fix.sql.is_none());
     assert!(fix.summary.contains("schema or statistics changes"), "{}", fix.summary);
@@ -1151,7 +1154,7 @@ fn aggregate_read_lock_waits_require_resource_proof_before_row_versioning() {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let f = r.findings.iter().find(|f| f.id == id).expect("the measured lock wait remains a finding");
+        let f = r.findings.iter().find(|f| f.id.as_str() == id).expect("the measured lock wait remains a finding");
         let fix = f.fix.as_ref().expect("investigation guidance");
         assert!(fix.sql.as_deref().is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT")));
         fix.summary.clone()
@@ -1240,7 +1243,7 @@ fn overlapping_lock_totals_keep_each_query_without_a_native_episode() {
     let locks: Vec<&Finding> = report.findings.iter().filter(|f| f.check == "lock-time").collect();
     for (id, ms) in [("7", 115_000.0), ("9", 72_000.0), ("10", 20_000.0)] {
         let finding =
-            locks.iter().find(|f| f.id == format!("lock-time:{id}")).expect("each query retains its evidence");
+            locks.iter().find(|f| f.id.as_str() == format!("lock-time:{id}")).expect("each query retains its evidence");
         assert_eq!(finding.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), vec![id]);
         assert_eq!(finding.facts.lock_wait.as_ref().unwrap().ms, ms);
         assert!(finding.metrics.iter().all(|metric| metric.unit != culprit_core::Unit::Ratio));
@@ -1278,7 +1281,7 @@ fn jit_finding(setup: impl FnOnce(&mut Snapshot)) -> Finding {
 }
 
 fn jit(setup: impl FnOnce(&mut Snapshot)) -> culprit_core::Fix {
-    jit_finding(setup).fix.unwrap()
+    jit_finding(setup).base.fix.unwrap()
 }
 
 #[test]
@@ -1329,7 +1332,7 @@ fn jit_counters_do_not_prove_the_current_plan_or_a_bad_row_estimate_enabled_it()
     assert!(f.summary.contains("jit_above_cost is 100000 in Culprit's session"), "{}", f.summary);
     assert!(f.summary.contains("chosen at plan time"), "{}", f.summary);
     assert!(f.summary.contains("another setting") && f.summary.contains("cached plan"), "{}", f.summary);
-    let fix = f.fix.unwrap();
+    let fix = f.fix.as_ref().unwrap();
     assert!(fix.summary.contains("first check the application's effective threshold"), "{}", fix.summary);
     assert!(!fix.summary.contains("row estimate that inflates"), "{}", fix.summary);
     assert!(!f.summary.contains("usually because"), "{}", f.summary);

@@ -48,6 +48,10 @@ fn spec() -> ConnectionSpec {
 struct Factory(crate::PostgresProvider);
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        std::sync::Arc::new(crate::native_roster())
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.0.telemetry_source(request)
     }

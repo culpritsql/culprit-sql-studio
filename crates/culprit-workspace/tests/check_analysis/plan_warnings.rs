@@ -14,7 +14,7 @@ fn conversion_findings(snapshot: Snapshot) -> Vec<String> {
     }
     .findings
     .into_iter()
-    .map(|f| f.id)
+    .map(|f| f.base.id.into_string())
     .filter(|id| id.starts_with("plan-warnings:") && id.contains("implicit-conversion"))
     .collect()
 }

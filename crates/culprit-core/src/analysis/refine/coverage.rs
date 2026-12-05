@@ -61,8 +61,10 @@ impl Rule {
             .iter()
             .map(|d| RefinementDecision {
                 rule: self.0.id().into(),
-                finding: Some(findings[d.at].id.clone()),
-                outcome: RefinementOutcome::Covered { by: d.by.iter().map(|&at| findings[at].id.clone()).collect() },
+                finding: Some(findings[d.at].id.to_string()),
+                outcome: RefinementOutcome::Covered {
+                    by: d.by.iter().map(|&at| findings[at].id.to_string()).collect(),
+                },
                 queries: findings[d.at].queries.iter().map(|r| r.id.clone()).collect(),
                 tables: if findings[d.at].subject.kind == SubjectKind::Table {
                     vec![findings[d.at].subject.name.clone()]
@@ -375,7 +377,7 @@ mod tests {
         let mut findings = vec![finding("heavy-query", id, id), finding("regression", id, id)];
         let trace = Rule(Policy::Heavy).refine_fixture_traced(&s, &mut findings);
         assert_eq!(findings.len(), 1);
-        assert!(matches!(&trace[0].outcome,RefinementOutcome::Covered {by} if by==&vec![findings[0].id.clone()]));
+        assert!(matches!(&trace[0].outcome,RefinementOutcome::Covered {by} if by==&vec![findings[0].id.to_string()]));
         assert_eq!(trace[0].finding, Some(format!("heavy-query:{id}")));
     }
 
@@ -460,7 +462,9 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].facts.cause, Some(FindingCause::Spill));
         assert_eq!(trace.len(), 1);
-        assert!(matches!(&trace[0].outcome, RefinementOutcome::Covered { by } if by == &vec![findings[0].id.clone()]));
+        assert!(
+            matches!(&trace[0].outcome, RefinementOutcome::Covered { by } if by == &vec![findings[0].id.to_string()])
+        );
     }
 
     #[test]
@@ -558,7 +562,7 @@ mod tests {
         let mut findings = index_pair(&material);
         let trace = Rule(Policy::ForeignKey).refine_fixture_traced(&material, &mut findings);
         assert_eq!(findings.len(), 1);
-        assert!(matches!(&trace[0].outcome,RefinementOutcome::Covered {by} if by==&vec![findings[0].id.clone()]));
+        assert!(matches!(&trace[0].outcome,RefinementOutcome::Covered {by} if by==&vec![findings[0].id.to_string()]));
     }
 
     #[test]
@@ -597,7 +601,8 @@ mod tests {
             let expected = decide(policy, &s, &findings);
             assert!(!expected.is_empty());
             for f in &mut findings {
-                f.id = "opaque:spill:force:unrelated".into();
+                f.id =
+                    culprit_model::FindingId::parse("opaque:spill:force:unrelated").expect("valid fixture identifier");
                 f.title = "Other title".into();
                 f.summary = "Different wording".into();
                 f.caveats = vec!["Other caveat".into()];

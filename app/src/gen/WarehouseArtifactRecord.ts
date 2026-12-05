@@ -5,11 +5,11 @@ import type { WarehouseArtifactScope } from "./WarehouseArtifactScope";
 import type { WarehouseDefinitionArtifact } from "./WarehouseDefinitionArtifact";
 import type { WindowNativeClock } from "./WindowNativeClock";
 
-export type WarehouseArtifactRecord = { reference: DiagnosticEvidenceRef, engine: Engine, scope: WarehouseArtifactScope, source: string, native_clock: WindowNativeClock, collected_from: string, collected_until: string, 
+export type WarehouseArtifactRecord<Plan> = { reference: DiagnosticEvidenceRef, engine: Engine, scope: WarehouseArtifactScope, source: string, native_clock: WindowNativeClock, collected_from: string, collected_until: string, 
 /**
  * Every artifact belongs to this original record; no census participant is guessed from its position.
  */
-artifacts: Array<WarehouseDefinitionArtifact>, 
+artifacts: Array<WarehouseDefinitionArtifact<Plan>>, 
 /**
  * Exact source-owned native definition references, not a time/name/handle join.
  */

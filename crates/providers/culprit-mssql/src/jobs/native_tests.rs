@@ -142,6 +142,10 @@ struct Factory {
 }
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         source(self.pool.clone(), request, "127.0.0.1".into(), self.port)
     }
@@ -169,7 +173,11 @@ async fn capture_original(
         budget: collection_budget(&caller),
     };
     let temporary = tempfile::tempdir().map_err(|_| invalid_data())?;
-    let mut outbox = Outbox::create(&temporary.path().join("outbox"), OutboxLimits::default())?;
+    let mut outbox = Outbox::create(
+        crate::test_support::capture_admission(),
+        &temporary.path().join("outbox"),
+        OutboxLimits::default(),
+    )?;
     let mut lease = outbox.reserve("owned-agent-fixture", &request).await?;
     let identity = lease.identity().clone();
     let output = lease.directory().to_owned();

@@ -118,7 +118,7 @@ pub(crate) async fn read_from(
                 "SELECT {} AS start,{} AS end,{} AS allowed",
                 crate::probe::timestamp(&format!("to_timestamp({start})")),
                 crate::probe::timestamp(&format!("to_timestamp({end})")),
-                privilege
+                culprit_yugabyte_knowledge::docdb::termination_permission(visibility)
             ),
             2,
         )

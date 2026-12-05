@@ -301,14 +301,15 @@ fn apply_hypertables(snapshot: &mut Snapshot, rows: &BTreeMap<(&str, &str), Hype
         table.total_bytes = bytes(row.total_bytes);
         table.index_bytes = bytes(row.index_bytes);
         table.data_bytes = bytes(row.table_bytes).zip(bytes(row.toast_bytes)).map(|(data, toast)| data + toast);
-        clear_parent_counters(table);
-        table.storage.get_or_insert_with(TableStorage::default).hypertable = Some(HypertableStorage {
+        let hypertable = HypertableStorage {
             chunks: row.num_chunks.and_then(|count| count.get().try_into().ok()),
             compressed_chunks: row.compressed_chunks.and_then(|count| count.get().try_into().ok()),
             dimensions: row.dimensions.clone(),
             compression_enabled: row.compression_enabled,
             chunk_details: None,
-        });
+        };
+        clear_parent_counters(table);
+        table.storage.get_or_insert_with(TableStorage::default).hypertable = Some(hypertable);
     }
 }
 

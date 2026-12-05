@@ -11,8 +11,8 @@ fn snapshot() -> Snapshot {
     workload.population_catalog = Some(RuntimePopulationCatalog {
         source: crate::source_id::QUERY_STORE.into(),
         membership: RuntimePopulationMembership::ObservedWindow {
-            from: workload.window_start.clone().unwrap(),
-            until: workload.window_end.clone().unwrap(),
+            from: culprit_model::UtcInstant::parse(&workload.window_start.clone().unwrap()).unwrap(),
+            until: culprit_model::UtcInstant::parse(&workload.window_end.clone().unwrap()).unwrap(),
         },
         partitioned: true,
         requires_selection: false,

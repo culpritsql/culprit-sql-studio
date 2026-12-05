@@ -31,7 +31,14 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     let factory = Factory(required(crate::MysqlProvider::new(&specification), "owned provider"));
     let limited = Factory(required(crate::MysqlProvider::new(&fixture::limited(&specification)), "limited provider"));
     let directory = tempfile::tempdir().expect("private native original receipts");
-    let mut outbox = required(Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()), "outbox");
+    let mut outbox = required(
+        Outbox::create(
+            std::sync::Arc::new(crate::native_roster()),
+            &directory.path().join("outbox"),
+            OutboxLimits::default(),
+        ),
+        "outbox",
+    );
     let gate = SourceGate::default();
     let cancellation = CollectionCancellation::default();
     let mut control = Control::new(

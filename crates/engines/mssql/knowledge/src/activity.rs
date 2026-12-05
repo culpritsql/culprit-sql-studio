@@ -121,24 +121,6 @@ pub fn supports_workload_group(edition: i64, major: u32) -> bool {
     major >= WORKLOAD_GROUP_MIN_MAJOR && WORKLOAD_GROUP_EDITIONS.contains(&edition)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{SqlServerVersion, agent_jobs, backup_history, declared_read::ReadRoute};
-
-    #[test]
-    fn permission_to_inspect_workload_groups_is_distinct_from_role_and_scan_opt_in() {
-        assert!(supports_workload_group(3, 17));
-        assert!(!supports_workload_group(3, 16));
-        assert!(!supports_workload_group(5, 17));
-        let boxed = SqlServerVersion { edition: 3, major: 16 };
-        assert!(!agent_jobs::available(boxed, ReadRoute::Scan));
-        assert!(agent_jobs::available(boxed, ReadRoute::OptInScan));
-        assert!(!backup_history::available(boxed, ReadRoute::OptInScan));
-        assert!(backup_history::available(boxed, ReadRoute::Selected));
-    }
-}
-
 /// Probe only the named system columns. COL_LENGTH also returns NULL for invisible metadata.
 pub fn inventory_columns(object: &str, prefix: &str, names: impl Iterator<Item = &'static str>) -> String {
     let values = names.map(|name| format!("(N'{name}')")).collect::<Vec<_>>().join(",");
@@ -210,4 +192,22 @@ LEFT JOIN sys.dm_os_waiting_tasks w ON w.waiting_task_address=task.task_address
  AND w.session_id=task.session_id AND w.exec_context_id=task.exec_context_id
 OPTION(MAXDOP 1,LOOP JOIN)"#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{SqlServerVersion, agent_jobs, backup_history, declared_read::ReadRoute};
+
+    #[test]
+    fn permission_to_inspect_workload_groups_is_distinct_from_role_and_scan_opt_in() {
+        assert!(supports_workload_group(3, 17));
+        assert!(!supports_workload_group(3, 16));
+        assert!(!supports_workload_group(5, 17));
+        let boxed = SqlServerVersion { edition: 3, major: 16 };
+        assert!(!agent_jobs::available(boxed, ReadRoute::Scan));
+        assert!(agent_jobs::available(boxed, ReadRoute::OptInScan));
+        assert!(!backup_history::available(boxed, ReadRoute::OptInScan));
+        assert!(backup_history::available(boxed, ReadRoute::Selected));
+    }
 }

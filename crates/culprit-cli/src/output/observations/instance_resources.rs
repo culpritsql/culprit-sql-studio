@@ -199,6 +199,7 @@ fn scheduler_text(report: &SchedulerReport) -> String {
     text
 }
 
+#[cfg(test)]
 pub(crate) fn compact_numa_nodes(report: &InstanceResourceReport) -> serde_json::Value {
     let nodes = report.numa_nodes.as_deref();
     serde_json::json!({"title":report.title,"summary":report.summary,"source_state":report.source_state,"limitations":report.limitations,

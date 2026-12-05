@@ -1,4 +1,5 @@
 use super::*;
+use crate::format;
 use crate::{
     SourceState,
     facts::{EngineFact, PostgresFact},

@@ -47,7 +47,10 @@ pub(crate) fn decide<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: cr
 
 fn settings<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: crate::CheckPlans<'_>) -> Vec<Case<'s>> {
     let mut out = Vec::new();
-    if read_committed_snapshot_off(snapshot, access.id()) {
+    if culprit_mssql::optimizer_requests::read_committed_snapshot_off(value(
+        snapshot,
+        &["is_read_committed_snapshot_on"],
+    )) {
         out.push(Case::ReadCommittedSnapshot(read_committed_snapshot(snapshot, access, plans)));
     }
 
@@ -517,12 +520,13 @@ pub(crate) fn check(snapshot: &Snapshot) -> Vec<Finding> {
         .collect()
 }
 
-pub enum MssqlConfigCase<'a, 's> {
-    QueryStore(query_store::CaptureCase<'s>),
-    Setting { case: Case<'a>, workload: Option<&'s Workload>, profile: &'static Profile },
+pub enum MssqlConfigCase<'a> {
+    QueryStore(query_store::CaptureCase<'a>),
+    Setting { case: Case<'a>, workload: Option<&'a Workload>, profile: &'static Profile },
 }
 
 struct SettingsCases<'a> {
+    workload: Option<&'a Workload>,
     configuration: Vec<Case<'a>>,
     health: Vec<Case<'a>>,
 }
@@ -539,7 +543,11 @@ impl<'a> MssqlConfigDiagnosis<'a> {
         access.require_owner(crate::engine_ids::MSSQL)?;
         kit::Bound::from_snapshot(
             snapshot,
-            SettingsCases { configuration: settings(snapshot, access, plans), health: health(snapshot) },
+            SettingsCases {
+                workload: snapshot.workload.as_ref(),
+                configuration: settings(snapshot, access, plans),
+                health: health(snapshot),
+            },
         )
         .map(Self)
     }
@@ -552,25 +560,24 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 });
 
 impl<'a> Diagnosis for MssqlConfigDiagnosis<'a> {
-    type Case<'s> = MssqlConfigCase<'a, 's>;
+    type Case<'s> = MssqlConfigCase<'a>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
 
-    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<MssqlConfigCase<'a, 's>>>> {
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<MssqlConfigCase<'a>>>> {
         let fields = scan.base().fields();
-        let workload = fields.workload.as_ref();
+        let cases = self.0.read(scan)?;
+        let workload = cases.workload;
         let state = culprit_model::catalog::Setting::named(
             &fields.settings,
             culprit_mssql::agent_jobs::query_store::ACTUAL_STATE,
         )
         .map(|setting| setting.value.as_str());
-        let (leading, trailing): (Vec<_>, Vec<_>) =
-            query_store::selected(scan.config_cases().unwrap_or_default().iter().cloned(), workload, state)
-                .partition(|case| case.is_operation_mode());
-        // The lifetime of the retained setting cases is independent of the portable scan.
-        let cases = self.0.read(scan)?;
+        let capture_cases = scan.config_cases().unwrap_or_default().to_vec();
+        let (leading, trailing): (Vec<_>, Vec<_>) = query_store::selected(capture_cases.into_iter(), workload, state)
+            .partition(|case| case.is_operation_mode());
         let capture = |case| kit::map_case(query_store::evidence(case), MssqlConfigCase::QueryStore);
         let settings = |case| {
             kit::map_case(evidence(case), |case| MssqlConfigCase::Setting {

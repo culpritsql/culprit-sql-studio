@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(test)]
 use culprit_core::engine_ids;
+use culprit_core::telemetry::DatabaseIdentityExt;
 use culprit_core::{SnapshotOptions, telemetry::NativeIdentity};
 use std::path::{Path, PathBuf};
 

@@ -59,8 +59,8 @@ fn observed_window_keeps_positive_runtime_but_cannot_mark_a_statement_quiet_or_s
     let mut observed = native.clone();
     let workload = observed.workload.as_mut().unwrap();
     workload.population_catalog.as_mut().unwrap().membership = RuntimePopulationMembership::ObservedWindow {
-        from: workload.window_start.clone().unwrap(),
-        until: workload.window_end.clone().unwrap(),
+        from: culprit_model::UtcInstant::parse(workload.window_start.as_deref().unwrap()).unwrap(),
+        until: culprit_model::UtcInstant::parse(workload.window_end.as_deref().unwrap()).unwrap(),
     };
     let query = &observed.workload.as_ref().unwrap().queries[0];
     assert_eq!(query.executions, 1000.0);

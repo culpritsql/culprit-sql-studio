@@ -13,7 +13,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
     if let Some(point) = report.instance_resources.as_deref() {
         response["instance_resources"] = value(point);
     } else if !culprit_core::facts::mssql::process_cpu_originals(&report.snapshot).is_empty()
-        || report.snapshot.pressure.as_ref().is_some_and(|pressure| pressure.instance_resources.is_some())
+        || report.snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.instance_resources.is_some())
         || report.snapshot.sources.iter().any(|source| {
             matches!(source.source.as_str(), INSTANCE_RESOURCES_SOURCE | culprit_core::source_id::SCHEDULERS)
         })

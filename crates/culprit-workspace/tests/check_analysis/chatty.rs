@@ -44,8 +44,8 @@ fn chatty_title(s: Snapshot) -> Option<String> {
     }
     .findings
     .into_iter()
-    .find(|f| f.id == format!("chatty-query:{id}"))
-    .map(|f| f.title)
+    .find(|f| f.id.as_str() == format!("chatty-query:{id}"))
+    .map(|f| f.base.title)
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn a_read_in_a_loop_costs_round_trips_and_is_verified_over_the_window_it_was_cou
     }
     .findings
     .into_iter()
-    .find(|f| f.id == format!("chatty-query:{id}"))
+    .find(|f| f.id.as_str() == format!("chatty-query:{id}"))
     .expect("a chatty read");
     assert!(f.title.ends_with("runs 30K times in 2 minutes, one key at a time"), "{}", f.title);
     assert!(f.summary.contains("Its runs are "), "{}", f.summary);
@@ -135,7 +135,7 @@ fn a_chatty_title_says_one_key_a_call_and_the_rows_each_run_handles() {
     }
     .findings
     .into_iter()
-    .find(|f| f.id == format!("chatty-query:{id}"))
+    .find(|f| f.id.as_str() == format!("chatty-query:{id}"))
     .expect("a chatty read");
     assert!(f.title.ends_with(", one key at a time"), "{}", f.title);
     // In the tense the statement's history says (it may have stopped in the fixture's window).
@@ -177,7 +177,7 @@ fn chatty_write(mut s: Snapshot, id: &str, text: &str, rows_affected: Option<f64
     }
     .findings
     .into_iter()
-    .find(|f| f.id == id)
+    .find(|f| f.id.as_str() == id)
     .expect("a chatty write")
 }
 
@@ -215,7 +215,7 @@ fn a_compound_counter_preserves_its_other_work_and_results() {
         "UPDATE `shop` . `counters` SET `n` = LAST_INSERT_ID ( `n` + ? ) WHERE `name` = ?",
         Some(30_000.0),
     );
-    let fix = f.fix.unwrap().summary;
+    let fix = f.base.fix.unwrap().summary;
     assert!(fix.contains("an AUTO_INCREMENT column") && !fix.contains("SEQUENCE"), "{fix}");
 }
 
@@ -244,7 +244,7 @@ fn a_single_row_update_is_batched_by_its_keys_not_by_a_bulk_insert() {
         "INSERT INTO `shop` . `events` ( `kind` ) VALUES ( ? )",
         Some(30_000.0),
     );
-    let fix = f.fix.unwrap().summary;
+    let fix = f.base.fix.unwrap().summary;
     assert!(fix.contains("a multi-row VALUES, or LOAD DATA") && !fix.contains("table-valued"), "{fix}");
 }
 
@@ -374,7 +374,7 @@ fn said(
     workload.total_executions = workload.queries.iter().map(|q| q.executions).sum();
     let found = crate::check_analysis::run("chatty-query", &s);
     crate::check_analysis::words(
-        found.iter().find(|f| f.id == format!("chatty-query:{id}")).expect("a chatty statement"),
+        found.iter().find(|f| f.id.as_str() == format!("chatty-query:{id}")).expect("a chatty statement"),
     )
 }
 

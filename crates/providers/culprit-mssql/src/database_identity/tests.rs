@@ -7,6 +7,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::telemetry::DatabaseIdentityExt;
 
 #[test]
 fn logical_database_identity_survives_aliases_without_promoting_physical_or_boxed_generations() {

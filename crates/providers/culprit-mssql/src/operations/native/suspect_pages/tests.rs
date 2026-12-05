@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::ErrorCode;
 pub(crate) fn row(active: i64, retained: i64) -> Rec {
     Rec::of(&[
         ("native_error", Val::Int(0)),

@@ -75,9 +75,11 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
 }
 
 pub(crate) fn native_source_is_consistent(source: Option<&SourceOutcome>, rows: &[&crate::Observation]) -> bool {
-    if source
-        .is_some_and(|source| source.state == SourceState::Empty && rows.iter().all(|row| row.source == source.source))
-        && rows.iter().all(|row| row.body.cleanup_observation().is_some_and(CleanupObservation::is_empty_horizon))
+    if source.is_some_and(|source| {
+        source.state == SourceState::Empty && rows.iter().all(|row| *row.source == *source.source)
+    }) && rows
+        .iter()
+        .all(|row| row.body.cleanup_observation().is_some_and(|observation| observation.is_empty_horizon()))
     {
         return source_coverage::consistent_source(source, std::iter::empty());
     }
@@ -107,8 +109,10 @@ fn source_outcomes(evidence: &CleanupEvidence<'_>, sources: &[SourceOutcome]) ->
     let mut selected = sources.to_vec();
     if let Some(population) = evidence.retention {
         for source in &population.sources {
-            if !selected.iter().any(|outcome| outcome.source == source.source) {
-                selected.push(SourceOutcome { source: source.source.clone(), state: source.state, reason: None });
+            if !selected.iter().any(|outcome| outcome.source == source.source.as_str())
+                && let Ok(id) = culprit_model::SourceId::parse(&source.source)
+            {
+                selected.push(SourceOutcome { source: id, state: source.state, reason: None });
             }
         }
     }
@@ -186,16 +190,17 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
         return Err(locate_error!(invalid()));
     }
     for source in sources {
-        let native = evidence.native.iter().copied().filter(|row| row.source == source.source).collect::<Vec<_>>();
+        let native = evidence.native.iter().copied().filter(|row| *row.source == *source.source).collect::<Vec<_>>();
         if !native.is_empty() {
             if !native_source_is_consistent(Some(source), &native) {
                 return Err(locate_error!(invalid()));
             }
         } else if evidence
             .retention
-            .is_some_and(|population| population.sources.iter().any(|native| native.source == source.source))
+            .is_some_and(|population| population.sources.iter().any(|native| *native.source == *source.source))
         {
-            let selected = holders.iter().copied().filter(|holder| holder.source == source.source).collect::<Vec<_>>();
+            let selected =
+                holders.iter().copied().filter(|holder| *holder.source == *source.source).collect::<Vec<_>>();
             if !retention_source_is_consistent(Some(source), &selected) {
                 return Err(locate_error!(invalid()));
             }

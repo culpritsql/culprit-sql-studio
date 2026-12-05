@@ -25,7 +25,7 @@ pub(crate) fn explain(
         .sources
         .iter()
         .map(|source| outcome(source, counts.get(source.source.as_str()).copied().unwrap_or(0), read_complete))
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     let mut limitations = if read.metadata.availability == MssqlAgentAvailability::NotApplicable {
         Vec::new()
     } else {

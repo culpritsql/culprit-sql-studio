@@ -258,7 +258,7 @@ fn original_scope(
             Ok(WarehouseArtifactScope::Database { database: selector, label: database.database.clone() })
         }
         CollectionTarget::Shared(shared) => {
-            Ok(WarehouseArtifactScope::Shared { member_id: shared.telemetry_id()?, member_kind: shared.kind })
+            Ok(WarehouseArtifactScope::Shared { member_id: shared.telemetry_id()?, member_kind: shared.kind.into() })
         }
     }
 }

@@ -48,7 +48,8 @@ pub struct QueryRequest {
     pub byte_limit: usize,
 }
 impl QueryRequest {
-    fn encode(&self, database: &str, request_id: &str) -> Result<Vec<u8>> {
+    /// Encode a request after checking the adapter's query and response budgets.
+    pub fn encode(&self, database: &str, request_id: &str) -> Result<Vec<u8>> {
         if self.text.is_empty()
             || self.text.len() > MAX_QUERY_BYTES
             || self.parameters.len() > MAX_PARAMETERS

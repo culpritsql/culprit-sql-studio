@@ -1,5 +1,7 @@
 use super::{SourceQualification, Summary, append_remaining_limitations, render_summary, statement::preview};
-use culprit_core::{GenericSection, format, reports::suspect_pages::public_section, t};
+#[cfg(test)]
+use culprit_core::reports::suspect_pages::public_section;
+use culprit_core::{GenericSection, format, t};
 
 pub(crate) fn suspect_pages(report: &GenericSection) -> String {
     let title = report.header.title.to_string();
@@ -48,6 +50,7 @@ pub(crate) fn suspect_pages(report: &GenericSection) -> String {
     text
 }
 
+#[cfg(test)]
 pub(crate) fn compact(report: &GenericSection) -> serde_json::Value {
     serde_json::to_value(public_section(report)).expect("suspect pages section is serializable")
 }

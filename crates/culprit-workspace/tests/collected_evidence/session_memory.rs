@@ -33,7 +33,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
         panic!("native read bounds")
     };
     let coverage = &native.sources[0];
-    scan.sources.retain(|source| source.source != coverage.source);
+    scan.sources.retain(|source| source.source.as_str() != coverage.source);
     scan.sources.push(SourceOutcome {
         source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,

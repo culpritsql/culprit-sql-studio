@@ -6,7 +6,7 @@ use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_read::cancellation::CollectionCancellation;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 async fn read_capture(
     source: culprit_core::telemetry::CollectionDescription,

@@ -95,7 +95,11 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
         CheckEvidence::Insufficient(_)
     ));
     let configured_source = String::from("configured.policy");
-    s.sources.push(SourceOutcome { source: configured_source.clone(), state: SourceState::Collected, reason: None });
+    s.sources.push(SourceOutcome {
+        source: culprit_model::SourceId::parse(&configured_source).unwrap(),
+        state: SourceState::Collected,
+        reason: None,
+    });
     assert!(matches!(
         {
             let snapshot: &culprit_core::SnapshotDraft = &s;
@@ -129,7 +133,7 @@ struct Policy {
 impl Check for Policy {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: self.id.into(),
+            id: culprit_model::CheckId::parse(self.id).unwrap(),
             title: "Team policy".into(),
             category: Category::Maintenance,
             engines: vec![culprit_core::engine_ids::POSTGRES],
@@ -571,8 +575,8 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(!after.locked.iter().any(|l| l.check.id == finding.check));
-    assert!(!after.findings.iter().any(|f| f.id == finding.id));
-    let verification = culprit_core::verification::compare_reports(&before, &after, std::slice::from_ref(&finding.id));
+    assert!(!after.findings.iter().any(|f| f.id == finding.id.as_str()));
+    let verification = culprit_core::verification::compare_reports(&before, &after, &[finding.id.to_string()]);
     assert_eq!(verification.findings[0].status, culprit_core::VerifyStatus::Unknown);
     assert!(verification.findings[0].note.as_deref().unwrap().contains("timed out"));
     for changes in [
@@ -611,7 +615,7 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
         .since
         .unwrap(),
     ] {
-        assert!(!changes.fixed.iter().any(|f| f.id == finding.id));
+        assert!(!changes.fixed.iter().any(|f| f.id == finding.id.as_str()));
     }
 }
 
@@ -642,8 +646,8 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
         .unwrap()
     };
     for outcome in [
-        RefinementOutcome::Absorbed { into: retained.id.clone() },
-        RefinementOutcome::Covered { by: vec![retained.id.clone()] },
+        RefinementOutcome::Absorbed { into: retained.id.to_string() },
+        RefinementOutcome::Covered { by: vec![retained.id.to_string()] },
     ] {
         let mut after = {
             let snapshot = later(snapshot());
@@ -653,14 +657,14 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         after.findings.retain(|f| f.id != finding.id);
-        let assessment = after.assessments.iter_mut().find(|a| a.check == finding.check).unwrap();
+        let assessment = after.assessments.iter_mut().find(|a| a.check == finding.check.as_str()).unwrap();
         assessment.status = CheckStatus::Findings;
         assessment.reason = None;
-        let ids = std::slice::from_ref(&finding.id);
+        let ids = &[finding.id.to_string()];
         assert_eq!(compare_reports(&before, &after, ids).findings[0].status, VerifyStatus::Fixed);
         after.refinement.push(RefinementDecision {
             rule: "a more specific cause explains this observation".into(),
-            finding: Some(finding.id.clone()),
+            finding: Some(finding.id.to_string()),
             outcome,
             queries: Vec::new(),
             tables: Vec::new(),
@@ -706,7 +710,7 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
             .since
             .unwrap(),
         ] {
-            assert!(!changes.fixed.iter().any(|f| f.id == finding.id));
+            assert!(!changes.fixed.iter().any(|f| f.id == finding.id.as_str()));
         }
     }
 }
@@ -743,10 +747,9 @@ fn removing_a_duplicate_is_verified_by_the_real_catalog_assessment() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(after.assessments.iter().find(|a| a.check == finding.check).unwrap().reason.is_none());
+    assert!(after.assessments.iter().find(|a| a.check == finding.check.as_str()).unwrap().reason.is_none());
     assert_eq!(
-        culprit_core::verification::compare_reports(&before, &after, std::slice::from_ref(&finding.id)).findings[0]
-            .status,
+        culprit_core::verification::compare_reports(&before, &after, &[finding.id.to_string()]).findings[0].status,
         culprit_core::VerifyStatus::Fixed
     );
     assert!(
@@ -769,7 +772,7 @@ fn removing_a_duplicate_is_verified_by_the_real_catalog_assessment() {
         .unwrap()
         .fixed
         .iter()
-        .any(|f| f.id == finding.id)
+        .any(|f| f.id == finding.id.as_str())
     );
 }
 
@@ -820,8 +823,7 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let verify = |after: &culprit_core::Report| {
-        culprit_core::verification::compare_reports(&before, after, std::slice::from_ref(&finding.id)).findings[0]
-            .status
+        culprit_core::verification::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
     };
     assert_eq!(verify(&after), culprit_core::VerifyStatus::Fixed);
     assert!(
@@ -844,7 +846,7 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
         .unwrap()
         .fixed
         .iter()
-        .any(|f| f.id == finding.id)
+        .any(|f| f.id == finding.id.as_str())
     );
     // A known unrelated query must never stand in for the affected statement's missing measurements.
     s.workload.as_mut().unwrap().queries[0].stddev_time_ms = None;
@@ -877,7 +879,7 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
         .unwrap()
         .fixed
         .iter()
-        .any(|f| f.id == finding.id)
+        .any(|f| f.id == finding.id.as_str())
     );
     s.workload.as_mut().unwrap().queries[0].stddev_time_ms = Some(1.0);
     crate::check_analysis::record(&mut s, "workload", SourceState::Partial, Some("Not every role was visible"));
@@ -935,7 +937,7 @@ fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let targets = [format!("regression:{affected}"), format!("regression:{measured}")];
-    assert!(targets.iter().all(|id| before.findings.iter().any(|finding| finding.id == *id)));
+    assert!(targets.iter().all(|id| before.findings.iter().any(|finding| finding.id.as_str() == id)));
 
     for missing in [Missing::Duration, Missing::Executions, Missing::Trend, Missing::Statement] {
         let mut next = later(snapshot.clone());
@@ -956,7 +958,7 @@ fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(targets.iter().all(|id| after.findings.iter().all(|finding| finding.id != *id)));
+        assert!(targets.iter().all(|id| after.findings.iter().all(|finding| finding.id.as_str() != id)));
         let verification = compare_reports(&before, &after, &targets);
         assert_eq!(verification.findings[0].status, VerifyStatus::Unknown, "{missing:?}");
         assert_eq!(verification.findings[1].status, VerifyStatus::Fixed);
@@ -1051,8 +1053,7 @@ fn schema_and_setting_changes_really_verify_with_natural_assessments() {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let verification =
-            culprit_core::verification::compare_reports(&before, &after, std::slice::from_ref(&finding.id));
+        let verification = culprit_core::verification::compare_reports(&before, &after, &[finding.id.to_string()]);
         assert_eq!(
             verification.findings[0].status,
             culprit_core::VerifyStatus::Fixed,
@@ -1104,8 +1105,11 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let linked =
-        shared.findings.iter().find(|f| f.id == finding.id).expect("shared links still open the original finding");
+    let linked = shared
+        .findings
+        .iter()
+        .find(|f| f.id == finding.id.as_str())
+        .expect("shared links still open the original finding");
     let reference = shared.snapshot.pressure.as_ref().unwrap().files[0].reference();
     assert!(
         linked.facts.storage_files.contains(&reference),
@@ -1129,7 +1133,7 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(shared_again.findings.iter().any(|f| f.id == finding.id), "repeated sharing preserves the link");
+    assert!(shared_again.findings.iter().any(|f| f.id == finding.id.as_str()), "repeated sharing preserves the link");
     assert!(!serde_json::to_string(&shared).unwrap().contains("file-path-canary"));
     assert!(!serde_json::to_string(&shared_again).unwrap().contains("file-path-canary"));
 }
@@ -1189,8 +1193,7 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let verify = |after: &culprit_core::Report| {
-            culprit_core::verification::compare_reports(&before, after, std::slice::from_ref(&finding.id)).findings[0]
-                .status
+            culprit_core::verification::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
         };
         assert_eq!(verify(&after), culprit_core::VerifyStatus::Fixed, "{check}");
         assert!(
@@ -1214,7 +1217,7 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
             .unwrap()
             .fixed
             .iter()
-            .any(|f| f.id == finding.id),
+            .any(|f| f.id == finding.id.as_str()),
             "{check}"
         );
         s.workload.as_mut().unwrap().queries[0].costs = None;
@@ -1279,7 +1282,7 @@ fn zero_waits_verify_only_the_category_actually_measured() {
             .unwrap()
         };
         let verify = |after: &culprit_core::Report| {
-            culprit_core::compare_reports(&before, after, std::slice::from_ref(&finding.id)).findings[0].status
+            culprit_core::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
         };
         s.workload.as_mut().unwrap().queries[0].waits[0].wait_ms = Some(0.0);
         assert_eq!(
@@ -1324,7 +1327,7 @@ fn zero_waits_verify_only_the_category_actually_measured() {
             .unwrap()
             .fixed
             .iter()
-            .any(|f| f.id == finding.id)
+            .any(|f| f.id == finding.id.as_str())
         );
         s.workload.as_mut().unwrap().queries[0].waits[0].category = "IO".into();
         s.workload.as_mut().unwrap().queries[0].waits_coverage =
@@ -1385,9 +1388,9 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         .unwrap()
     };
     let verify = |after: &culprit_core::Report| {
-        culprit_core::compare_reports(&before, after, std::slice::from_ref(&finding.id)).findings[0].status
+        culprit_core::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
     };
-    let row = &mut snapshot.pressure.as_mut().unwrap().grants[0].observations[0];
+    let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
     row.last_grant_kibibytes = Some("0".into());
     row.last_used_kibibytes = Some("0".into());
     row.min_grant_kibibytes = Some("0".into());
@@ -1403,7 +1406,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         culprit_core::VerifyStatus::StillPresent,
         "one balanced last execution cannot erase native lifetime imbalance"
     );
-    let row = &mut snapshot.pressure.as_mut().unwrap().grants[0].observations[0];
+    let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
     row.total_grant_kibibytes = Some("0".into());
     row.total_used_kibibytes = Some("0".into());
     row.max_grant_kibibytes = Some("0".into());
@@ -1439,9 +1442,9 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         .unwrap()
         .fixed
         .iter()
-        .any(|entry| entry.id == finding.id)
+        .any(|entry| entry.id == finding.id.as_str())
     );
-    snapshot.pressure.as_mut().unwrap().grants.clear();
+    snapshot.pressure.as_mut().unwrap().native.grants.clear();
     let after = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1468,7 +1471,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         .unwrap()
         .fixed
         .iter()
-        .any(|entry| entry.id == finding.id)
+        .any(|entry| entry.id == finding.id.as_str())
     );
 }
 
@@ -1771,7 +1774,7 @@ fn missing_unavailable_and_independent_quantile_populations_never_become_clean_v
     let observed = RuntimeDistribution {
         source: "retained.runs".into(),
         origin: RuntimeDistributionOrigin::CapturedRuns,
-        population: DistributionPopulation::CapturedSamples { sample_count: "100".into() },
+        population: DistributionPopulation::CapturedSamples { sample_count: culprit_model::Counter::new(100) },
         p50: Some(RuntimeQuantile::sample(1.0)),
         p95: None,
         p99: Some(RuntimeQuantile::sample(2.0)),

@@ -52,7 +52,7 @@ async fn uncertain_shutdown_discards_staged_positives_and_preserves_explicit_una
     collect_with(&mut io, &probe, target(), &mut snapshot).await;
     assert_eq!(io.closed, 1);
     assert!((snapshot.spaces().next().is_none()));
-    let history = snapshot.native().suspect_pages.as_ref().unwrap();
+    let history = snapshot.mssql_suspect_pages().unwrap();
     assert!(history.rows.is_empty());
     assert!(!history.read_complete);
     let read = culprit_core::facts::mssql::storage_read(&snapshot).unwrap();
@@ -103,7 +103,7 @@ async fn retained_history_statuses_stay_visible_without_becoming_cumulative_chec
         let mut snapshot = fresh_snapshot();
         let probe = crate::probe::tests::probe(3, false);
         collect_with(&mut io, &probe, target(), &mut snapshot).await;
-        let point = &snapshot.native().suspect_pages.as_ref().unwrap().rows[0].row;
+        let point = &snapshot.mssql_suspect_pages().unwrap().rows[0].row;
         assert_eq!(point.retained_rows.get(), total as u64);
         assert_eq!(point.active_rows.get(), active as u64);
         assert!((snapshot.counters().next().is_none()));
@@ -140,9 +140,9 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
         let previous = scan_retained_history(old_active, old_retained, "2026-11-20T06:00:00Z").await;
         let mut current = scan_retained_history(active, retained, "2026-11-20T07:00:00Z").await;
         assert!(previous.same_database(&current));
-        let original = serde_json::to_value(current.native().suspect_pages.as_ref()).unwrap();
+        let original = serde_json::to_value(current.mssql_suspect_pages()).unwrap();
         culprit_core::operations::compare(&previous, &mut current);
-        assert_eq!(serde_json::to_value(current.native().suspect_pages.as_ref()).unwrap(), original);
+        assert_eq!(serde_json::to_value(current.mssql_suspect_pages()).unwrap(), original);
         assert!((previous.counters().next().is_none()));
         assert!((current.counters().next().is_none()));
         assert!(
@@ -187,7 +187,7 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
                 active = culprit_core::format::digits(active.to_string())
             )
         );
-        let read = current.native().suspect_pages.as_ref().unwrap();
+        let read = current.mssql_suspect_pages().unwrap();
         let culprit_protocol::ObservationFrame::Snapshot { observed_from, observed_until, .. } =
             &read.description.observation
         else {

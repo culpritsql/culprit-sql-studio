@@ -88,3 +88,16 @@ pub fn limitations(changes: &[RecoveryConflictChange]) -> Vec<String> {
     }));
     limitations
 }
+
+impl PostgresRecoveryConflictKind {
+    pub fn description(self) -> String {
+        match self {
+            Self::Tablespace => t!("incident.pg_recovery.reason.tablespace"),
+            Self::Lock => t!("incident.pg_recovery.reason.lock"),
+            Self::Snapshot => t!("incident.pg_recovery.reason.snapshot"),
+            Self::BufferPin => t!("incident.pg_recovery.reason.bufferpin"),
+            Self::Deadlock => t!("incident.pg_recovery.reason.deadlock"),
+            Self::LogicalSlot => t!("incident.pg_recovery.reason.logicalslot"),
+        }
+    }
+}

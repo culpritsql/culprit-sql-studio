@@ -4,9 +4,7 @@ use super::{
     evidence::{BatchManifest, RowReceipt, StreamAdvance, range_id_for},
 };
 use culprit_model::{CaptureIdentity, Result, error_detail::DeliveryProblem, locate_error, plan::digest, valid_digest};
-use culprit_protocol::{
-    MAX_CURSOR_BYTES, NativeRecordIdentity, REPRESENTATION_VERSION, ReferenceCoverage, TelemetryStream, batch_id,
-};
+use culprit_protocol::{MAX_CURSOR_BYTES, NativeRecordIdentity, REPRESENTATION_VERSION, ReferenceCoverage, batch_id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 

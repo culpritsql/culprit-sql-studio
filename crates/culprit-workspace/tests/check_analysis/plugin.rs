@@ -31,26 +31,29 @@ impl Check for BigTables {
             .tables
             .iter()
             .filter(|t| t.rows.unwrap_or(0.0) >= 1_000_000.0)
-            .map(|t| Finding {
-                id: format!("acme.big-table:{}", t.qualified()),
-                check: "acme.big-table".into(),
-                category: Category::Maintenance,
-                severity: Severity::Medium,
-                actionability: Default::default(),
-                confidence: Confidence::High,
-                title: format!("{} has no retention plan", t.name),
-                summary: "Our policy asks for one above a million rows.".into(),
-                subject: Subject { kind: SubjectKind::Table, name: t.qualified() },
-                impact: Impact { score: 99.0, label: "Policy".into(), ..Default::default() },
-                metrics: vec![Metric::new("Rows", t.rows.unwrap_or(0.0), Unit::Rows)],
-                queries: Vec::new(),
-                fix: Some(Fix { summary: "Add a purge job.".into(), sql: None, cost: None }),
-                verify: Vec::new(),
-                verification_basis: Default::default(),
-                caveats: Vec::new(),
-                last_seen: None,
-                inactive: false,
-                facts: Default::default(),
+            .map(|t| {
+                culprit_model::finding::Finding {
+                    id: culprit_model::FindingId::try_from(format!("acme.big-table:{}", t.qualified())).unwrap(),
+                    check: culprit_model::CheckId::parse("acme.big-table").unwrap(),
+                    category: Category::Maintenance,
+                    severity: Severity::Medium,
+                    actionability: Default::default(),
+                    confidence: Confidence::High,
+                    title: format!("{} has no retention plan", t.name),
+                    summary: "Our policy asks for one above a million rows.".into(),
+                    subject: Subject { kind: SubjectKind::Table, name: t.qualified() },
+                    impact: Impact { score: 99.0, label: "Policy".into(), ..Default::default() },
+                    metrics: vec![Metric::new("Rows", t.rows.unwrap_or(0.0), Unit::Rows)],
+                    queries: Vec::new(),
+                    fix: Some(Fix { summary: "Add a purge job.".into(), sql: None, cost: None }),
+                    verify: Vec::new(),
+                    verification_basis: Default::default(),
+                    caveats: Vec::new(),
+                    last_seen: None,
+                    inactive: false,
+                    facts: Default::default(),
+                }
+                .into()
             })
             .collect()
     }
@@ -218,31 +221,34 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
             snapshot
                 .queries()
                 .iter()
-                .map(|q| Finding {
-                    id: format!("acme.query-tag-audit:{}", q.id),
-                    check: "acme.query-tag-audit".into(),
-                    category: Category::Queries,
-                    severity: Severity::Low,
-                    actionability: Default::default(),
-                    confidence: Confidence::High,
-                    title: format!("Query {} lacks caller tag", q.id),
-                    summary: "Caller tag comment is missing.".into(),
-                    subject: Subject { kind: SubjectKind::Query, name: q.id.clone() },
-                    impact: Impact {
-                        score: 10.0,
-                        label: "Policy".into(),
-                        db_time_share: Some(1.0),
-                        ..Default::default()
-                    },
-                    metrics: Vec::new(),
-                    queries: vec![culprit_core::QueryRef { id: q.id.clone(), plan_node: None, note: None }],
-                    fix: None,
-                    verify: Vec::new(),
-                    verification_basis: Default::default(),
-                    caveats: Vec::new(),
-                    last_seen: None,
-                    inactive: false,
-                    facts: Default::default(),
+                .map(|q| {
+                    culprit_model::finding::Finding {
+                        id: culprit_model::FindingId::try_from(format!("acme.query-tag-audit:{}", q.id)).unwrap(),
+                        check: culprit_model::CheckId::parse("acme.query-tag-audit").unwrap(),
+                        category: Category::Queries,
+                        severity: Severity::Low,
+                        actionability: Default::default(),
+                        confidence: Confidence::High,
+                        title: format!("Query {} lacks caller tag", q.id),
+                        summary: "Caller tag comment is missing.".into(),
+                        subject: Subject { kind: SubjectKind::Query, name: q.id.clone() },
+                        impact: Impact {
+                            score: 10.0,
+                            label: "Policy".into(),
+                            db_time_share: Some(1.0),
+                            ..Default::default()
+                        },
+                        metrics: Vec::new(),
+                        queries: vec![culprit_core::QueryRef { id: q.id.clone(), plan_node: None, note: None }],
+                        fix: None,
+                        verify: Vec::new(),
+                        verification_basis: Default::default(),
+                        caveats: Vec::new(),
+                        last_seen: None,
+                        inactive: false,
+                        facts: Default::default(),
+                    }
+                    .into()
                 })
                 .collect()
         }
@@ -260,7 +266,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let heavy_ids: Vec<String> =
-        baseline.findings.iter().filter(|f| f.check == "heavy-query").map(|f| f.id.clone()).collect();
+        baseline.findings.iter().filter(|f| f.check == "heavy-query").map(|f| f.id.to_string()).collect();
     assert!(!heavy_ids.is_empty(), "fixture without plans must emit heavy-query");
 
     let extra: Vec<Arc<dyn Check>> = vec![Arc::new(ObservationalQueryPolicy)];
@@ -271,7 +277,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
         culprit_core::analysis::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
     };
     let after_heavy_ids: Vec<String> =
-        with_plugin.findings.iter().filter(|f| f.check == "heavy-query").map(|f| f.id.clone()).collect();
+        with_plugin.findings.iter().filter(|f| f.check == "heavy-query").map(|f| f.id.to_string()).collect();
     assert_eq!(
         after_heavy_ids, heavy_ids,
         "a plugin check carrying db_time_share must not suppress heavy-query unless facts.explains_elapsed_time is set"

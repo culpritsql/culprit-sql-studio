@@ -150,6 +150,8 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
 }
 
 fn struct_walk(fields: &Fields, api: &Path) -> Result<Tokens> {
+    let receiver = quote!(self);
+    let visitor = quote!(__visitor);
     let visits = fields
         .iter()
         .enumerate()
@@ -159,13 +161,14 @@ fn struct_walk(fields: &Fields, api: &Path) -> Result<Tokens> {
             }
             let member =
                 field.ident.clone().map(syn::Member::Named).unwrap_or_else(|| syn::Member::Unnamed(Index::from(index)));
-            Ok(quote_spanned!(field.span()=> #api::EngineOwners::visit_engine_owners(&self.#member, __visitor)?;))
+            Ok(quote_spanned!(field.span()=> #api::EngineOwners::visit_engine_owners(&#receiver.#member, #visitor)?;))
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(quote!(#(#visits)* ::core::result::Result::Ok(())))
 }
 
 fn variant_walk(fields: &Fields, api: &Path) -> Result<(Tokens, Tokens)> {
+    let visitor = quote!(__visitor);
     let mut patterns = Vec::new();
     let mut visits = Vec::new();
     for (index, field) in fields.iter().enumerate() {
@@ -173,7 +176,7 @@ fn variant_walk(fields: &Fields, api: &Path) -> Result<(Tokens, Tokens)> {
             quote!(_)
         } else {
             let binding = format_ident!("__engine_owner_field_{index}");
-            visits.push(quote_spanned!(field.span()=> #api::EngineOwners::visit_engine_owners(#binding, __visitor)?;));
+            visits.push(quote_spanned!(field.span()=> #api::EngineOwners::visit_engine_owners(#binding, #visitor)?;));
             quote!(#binding)
         };
         patterns.push(if let Some(name) = &field.ident { quote!(#name: #pattern) } else { pattern });

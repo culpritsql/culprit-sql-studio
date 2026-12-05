@@ -5,7 +5,8 @@ use ts_rs::TS;
 
 pub use culprit_mssql::configured_log_rates::{ConfiguredLogRateEntry, ConfiguredLogRateScope};
 
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[ts(export)]
 pub struct ConfiguredLogRateReport {
     pub context: NativeReadContext,
     pub source_state: SourceState,

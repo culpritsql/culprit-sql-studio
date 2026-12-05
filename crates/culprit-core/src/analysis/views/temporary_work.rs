@@ -2,7 +2,7 @@
 use crate::TemporaryWorkExplanation;
 use culprit_model::{Metric, Unit, catalog_key, format, t};
 
-use culprit_model::workload::StatementTemporaryWork;
+use crate::StatementTemporaryWork;
 
 pub struct TemporaryWorkEvidence<'a>(&'a StatementTemporaryWork);
 

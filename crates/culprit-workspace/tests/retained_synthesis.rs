@@ -218,7 +218,7 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
     use std::cell::Cell;
     let capture = standard(6, 1).await;
     let original = capture.verified_original().unwrap();
-    let originals: [&dyn OriginalProjection; 1] = [&original];
+    let originals: [&dyn OriginalProjection<culprit_core::evidence::NativeProjection>; 1] = [&original];
     let calls = Cell::new(0);
     let error = analyze_window_originals(
         &originals,

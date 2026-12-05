@@ -143,7 +143,7 @@ fn populate_wait_counters(
     }
     waits.sort_by(|a, b| b.compare_duration(a).then_with(|| a.wait_type.cmp(&b.wait_type)));
     snapshot.waits = waits;
-    snapshot.pressure.get_or_insert_with(Pressure::default).wait_counters = Some(Box::new(read));
+    snapshot.pressure.get_or_insert_with(Pressure::default).native.wait_counters = Some(Box::new(read));
     Ok(())
 }
 

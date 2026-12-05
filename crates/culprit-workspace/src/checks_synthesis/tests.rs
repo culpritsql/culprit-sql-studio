@@ -3,6 +3,7 @@ use super::*;
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
 use culprit_collector::synthesis::SynthesisRequest;
+use culprit_core::SnapshotDraft;
 #[cfg(test)]
 use culprit_core::engine_ids;
 use culprit_core::evidence::NativeProjection;
@@ -477,7 +478,7 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
 
         fn prepare_in_roster(
             &self,
-            _: &mut Snapshot,
+            _: &mut SnapshotDraft,
             _: culprit_core::EngineAccess,
             _: &culprit_core::Roster,
         ) -> culprit_core::Result<()> {

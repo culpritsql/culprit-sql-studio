@@ -16,6 +16,10 @@ struct Factory {
 }
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         crate::telemetry::source(self.pool.clone(), request, "127.0.0.1".into(), self.port)
     }

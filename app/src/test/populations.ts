@@ -12,8 +12,8 @@ export const POPULATIONS: RuntimePopulationCatalog = {
   partitioned: true,
   requires_selection: true,
   populations: [
-    { identity: GROUP_A, label: { kind: "text", text: "Write group" }, native_properties: { history: "original source label" } },
-    { identity: GROUP_B, label: { kind: "text", text: GROUP_B_LABEL }, native_properties: { history: "independent source label" } },
+    { identity: GROUP_A, label: { kind: "text", text: "Write group" } },
+    { identity: GROUP_B, label: { kind: "text", text: GROUP_B_LABEL } },
   ],
 };
 

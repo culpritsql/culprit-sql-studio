@@ -119,7 +119,7 @@ pub(super) fn deadlocks(report: &Report, profile: &Profile, refused: &dyn Fn(cra
                 item.value = Some(t!("view.dashboard.deadlocks.occurrences", count = list.len().to_string()));
                 item.at = list.iter().filter_map(|dl| dl.at.clone()).max();
                 item.status = Some(TileStatus::Watch);
-                item.finding_id = finding_id.clone();
+                item.finding_id = finding_id.as_ref().map(ToString::to_string);
                 item
             })
             .collect();

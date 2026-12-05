@@ -38,8 +38,8 @@ pub fn move_interval(source: &mut CollectionDescription, rows: &mut [TelemetryRe
     if let Some(catalog) = &mut history.population_catalog
         && let RuntimePopulationMembership::ObservedWindow { from: start, until: end } = &mut catalog.membership
     {
-        *start = history.interval.from.clone();
-        *end = history.interval.until.clone();
+        *start = culprit_model::UtcInstant::parse(&history.interval.from).unwrap();
+        *end = culprit_model::UtcInstant::parse(&history.interval.until).unwrap();
     }
     let delta = chrono::Duration::hours(i64::from(from) - 6);
     for runtime in rows.iter_mut().filter_map(|row| match row {

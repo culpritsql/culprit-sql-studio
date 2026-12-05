@@ -31,7 +31,7 @@ async fn original() -> Box<CapturedQueryHistoryRead> {
         .await
         .unwrap();
     let LocalCapturedAnalysis::QueryWaitFragments(value) = result else { panic!() };
-    value.into_read()
+    Box::new(value.read().clone())
 }
 fn snapshot() -> Snapshot {
     serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json"))).unwrap()
@@ -127,7 +127,7 @@ async fn runtime_original() -> Box<CapturedQueryHistoryRead> {
         .await
         .unwrap();
     let LocalCapturedAnalysis::RuntimeFragments(value) = value else { panic!() };
-    value.into_read()
+    Box::new(value.read().clone())
 }
 #[tokio::test]
 async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clocks_and_share_withdrawal() {

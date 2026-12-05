@@ -308,7 +308,10 @@ fn postgres_counters_that_outlived_a_restart_say_so() {
     let mut s = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
     s.taken_at = "2026-10-11T17:00:00Z".into();
     s.server.started_at = Some("2026-10-11T12:00:00Z".into());
-    s.pressure = Some(crate::Pressure { uptime_hours: Some(10.9), ..Default::default() });
+    s.pressure = Some(crate::Pressure {
+        base: culprit_model::resources::Pressure { uptime_hours: Some(10.9), ..Default::default() },
+        ..Default::default()
+    });
     assert_eq!(
         {
             let snapshot: &crate::SnapshotDraft = &s;
@@ -321,7 +324,10 @@ fn postgres_counters_that_outlived_a_restart_say_so() {
     );
     assert!((counter_days(&s).unwrap() * 24.0 - 10.9).abs() < 1e-9);
     // Counters as old as the server: a restart, as before.
-    s.pressure = Some(crate::Pressure { uptime_hours: Some(5.0), ..Default::default() });
+    s.pressure = Some(crate::Pressure {
+        base: culprit_model::resources::Pressure { uptime_hours: Some(5.0), ..Default::default() },
+        ..Default::default()
+    });
     assert_eq!(
         {
             let snapshot: &crate::SnapshotDraft = &s;
@@ -338,7 +344,10 @@ fn postgres_counters_that_outlived_a_restart_say_so() {
 fn counts_are_per_day_only_over_a_day_of_counters() {
     let mut s = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
     s.taken_at = "2026-10-11T17:05:00Z".into();
-    s.pressure = Some(crate::Pressure { uptime_hours: Some(5.0), ..Default::default() });
+    s.pressure = Some(crate::Pressure {
+        base: culprit_model::resources::Pressure { uptime_hours: Some(5.0), ..Default::default() },
+        ..Default::default()
+    });
     s.server.started_at = Some("2026-10-11T12:05:00Z".into());
     let days = counter_days(&s).unwrap();
     // 5 hours: what was counted, not "~1.6K times a day".

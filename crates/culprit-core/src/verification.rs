@@ -350,7 +350,7 @@ mod counter_verification_tests {
         after.findings.clear();
         after.snapshot.workload = None;
         after.summary.no_workload = None;
-        let ids = vec![was.id.clone()];
+        let ids = vec![was.id.to_string()];
         out.push(compare_reports(&before, &after, &ids).findings[0].note.clone().unwrap_or_default());
         after.summary.no_workload = Some("Query Store is OFF on this database.".into());
         out.push(compare_reports(&before, &after, &ids).findings[0].note.clone().unwrap_or_default());

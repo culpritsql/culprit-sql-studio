@@ -135,7 +135,7 @@ fn event_read() -> CapturedRead<jobs::ScheduledEvents> {
     let database = DatabaseIdentity::server(ID, "orders", "localhost", 3306, None);
     let at = instant(CLOCK);
     let source = jobs::ScheduledEvents::READ.source_id().unwrap();
-    CapturedRead {
+    CapturedRead::<jobs::ScheduledEvents> {
         description: CollectionDescriptionFields {
             target: database.clone().into(),
             partition: SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: None },
@@ -310,8 +310,10 @@ fn check_verdicts_require_their_native_amount_and_attribution() {
         queries,
     };
     assert_eq!(checks::decide_row_lock_waits(&input(&[])).unwrap().verdict(), Severity::Low);
-    assert_eq!(checks::decide_row_lock_waits(&input(&[query])).unwrap().verdict(), Severity::Medium);
-    let mut no_window = input(&[]);
+    let queries = [query];
+    assert_eq!(checks::decide_row_lock_waits(&input(&queries)).unwrap().verdict(), Severity::Medium);
+    let empty_queries = [];
+    let mut no_window = input(&empty_queries);
     no_window.counter_hours = Some(0.5);
     assert!(checks::decide_row_lock_waits(&no_window).is_none());
     assert_eq!(

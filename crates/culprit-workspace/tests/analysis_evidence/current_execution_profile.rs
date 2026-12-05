@@ -1,7 +1,7 @@
 use culprit_core::analysis::current_execution_profile::*;
 use culprit_core::evidence::test_support::ExecutionProfileCase;
 use culprit_core::evidence::test_support::current_execution_profile_fixture;
-use culprit_core::{CurrentExecutionProfileReport, t, telemetry::*};
+use culprit_core::{t, telemetry::*};
 fn point(
     fixture: &culprit_core::evidence::test_support::ExecutionProfileFixture,
 ) -> &MssqlCurrentExecutionProfilePoint {

@@ -59,6 +59,7 @@ pub(crate) fn managed_instance_resources(report: &ManagedInstanceResourceReport)
     append_remaining_limitations(&mut result, &limitations);
     result
 }
+#[cfg(test)]
 pub(crate) fn compact(report: &ManagedInstanceResourceReport) -> serde_json::Value {
     let admitted = matches!(report.source_state, SourceState::Collected | SourceState::Partial);
     serde_json::json!({"title":text(&report.title),"summary":text(&report.summary),"scope":"shared-instance-history","source_state":report.source_state,"read_complete":report.read_complete,

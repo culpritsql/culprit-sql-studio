@@ -44,8 +44,8 @@ fn storage_status_uses_file_identity_instead_of_ids_or_display_text() {
     r.snapshot.pressure.as_mut().unwrap().files = vec![file.clone(), other_database, shared, other_name];
     let mut finding = r.findings[0].clone();
     r.findings.clear();
-    finding.check = "slow-storage".into();
-    finding.id = "opaque".into();
+    finding.check = culprit_model::CheckId::parse("slow-storage").unwrap();
+    finding.id = culprit_model::FindingId::parse("slow-storage:opaque").unwrap();
     finding.subject = Subject { kind: SubjectKind::Database, name: "shop".into() };
     finding.actionability = culprit_core::Actionability::NeedsAttention;
     finding.facts = Default::default();
@@ -910,7 +910,7 @@ fn the_headline_counts_statements_that_stopped_not_findings() {
     let mut findings = report.findings.clone();
     let id = findings[0].queries.first().expect("a statement").id.clone();
     let mut second = findings[0].clone();
-    second.id = format!("{}:second", second.id);
+    second.id = culprit_model::FindingId::try_from(format!("{}:second", second.id)).unwrap();
     findings.push(second);
     for f in findings.iter_mut().filter(|f| f.queries.first().is_some_and(|r| r.id == id)) {
         f.inactive = true;
@@ -926,7 +926,7 @@ fn the_headline_counts_statements_that_stopped_not_findings() {
 
     // A finding that names no statement (an index the optimizer stopped asking for) is counted on its own.
     let mut unnamed = findings[0].clone();
-    (unnamed.id, unnamed.queries) = ("missing-index:unnamed".into(), Vec::new());
+    (unnamed.id, unnamed.queries) = (culprit_model::FindingId::parse("missing-index:unnamed").unwrap(), Vec::new());
     findings.push(unnamed);
     let headline = {
         let snapshot: &culprit_core::SnapshotDraft = &report.snapshot;
@@ -952,6 +952,7 @@ fn postgres_storage_waits_and_plan_counts_keep_their_own_meaning() {
     let f = |name: &str, kind, reset: &str| FileIo {
         context: culprit_core::FileIoContext::STORAGE,
         name: name.into(),
+        name_token: None,
         kind,
         database: None,
         reads: 2000.0,

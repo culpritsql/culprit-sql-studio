@@ -2,8 +2,16 @@
 //! binary) for all of them, where a binary per file relinks every one after each change. A new file in `tests/` is
 //! listed here, or `every_test_file_is_listed` fails.
 
+#[path = "../../culprit-core/src/analysis/plan_fixture.rs"]
+mod plan_fixture;
+
 #[path = "support/admission.rs"]
 mod fixture_admission;
+use culprit_core::{
+    CleanupHolder, OpenTransaction, Plan, PlanNode, PlanRelationName, ResetMarker, SnapshotDraft, SourceOutcome,
+    SourceState, coverage, engine_ids, facts, source_id, sql, telemetry,
+};
+use culprit_model::{LocalizedText, SqlIdent};
 use culprit_workspace::plan_io;
 
 mod analysis_evidence;

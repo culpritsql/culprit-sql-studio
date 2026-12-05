@@ -1,4 +1,6 @@
 use super::*;
+
+const SOURCE: &str = "replication-channels";
 use culprit_model::MeasurementScope;
 
 fn conditions(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Option<Vec<ReplicationCondition>> {

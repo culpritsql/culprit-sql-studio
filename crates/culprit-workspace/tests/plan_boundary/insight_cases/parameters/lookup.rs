@@ -114,10 +114,8 @@ fn equal_inputs_cannot_replace_unknown_binding_healthy_estimates_or_native_work_
             "healthy-estimate" => {
                 crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.children[0].est_rows = 10_000.0;
-                    {
-                        plan.root.children[0].facts_mut().access_rows.as_mut().unwrap().estimated_per_execution =
-                            Some(10_000.0)
-                    };
+                    plan.root.children[0].facts_mut().access_rows.as_mut().unwrap().estimated_per_execution =
+                        Some(10_000.0);
                 });
             }
             "cache-unknown" => plan.facts_mut().parameter_context.as_mut().unwrap().retrieved_from_cache = None,
@@ -204,10 +202,8 @@ fn healthy_equal_unknown_or_unbound_parameter_context_keeps_the_ordinary_lookup_
             "accurate" => {
                 crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.children[0].est_rows = 10_000.0;
-                    {
-                        plan.root.children[0].facts_mut().access_rows.as_mut().unwrap().estimated_per_execution =
-                            Some(10_000.0)
-                    };
+                    plan.root.children[0].facts_mut().access_rows.as_mut().unwrap().estimated_per_execution =
+                        Some(10_000.0);
                 });
             }
             "same" => {
@@ -277,9 +273,7 @@ fn an_ancestor_needs_its_own_exact_serial_population_before_lookup_attribution()
             "repeated" => {
                 crate::plan_boundary::fixture::edit(&mut changed, |changed| {
                     changed.root.act_executions = Some(2.0);
-                    {
-                        changed.root.facts_mut().serial_execution_count = Some("2".into())
-                    };
+                    changed.root.facts_mut().serial_execution_count = Some("2".into());
                 });
             }
             "parallel" => crate::plan_boundary::fixture::edit(&mut changed, |changed| {
@@ -456,9 +450,7 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
     let mut healthy_seek = seek.clone();
     crate::plan_boundary::fixture::edit(&mut healthy_seek, |healthy_seek| {
         healthy_seek.root.est_rows = 10_000.0;
-        {
-            healthy_seek.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0)
-        };
+        healthy_seek.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0);
     });
     assert_eq!(retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&healthy_seek)), None);
 

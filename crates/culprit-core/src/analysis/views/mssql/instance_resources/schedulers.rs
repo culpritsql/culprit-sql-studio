@@ -65,7 +65,7 @@ pub(super) fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SchedulerRe
     let samples = snapshot
         .pressure
         .as_ref()
-        .and_then(|pressure| pressure.resource_counters.as_deref())
+        .and_then(|pressure| pressure.native.resource_counters.as_deref())
         .unwrap_or_default()
         .iter()
         .filter(|sample| scheduler_candidate(sample))

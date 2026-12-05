@@ -4,7 +4,7 @@ use culprit_check_kit::CheckDecl;
 use culprit_model::{CheckId, finding::Category};
 
 use culprit_check_kit::{Check, Contributions, Scan};
-use culprit_core::analysis::{analyze, open_scan};
+use culprit_checks::{analyze, open_scan};
 use culprit_model::{Result, Roster, finding::Finding};
 
 struct CountedCheck {

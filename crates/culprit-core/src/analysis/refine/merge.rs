@@ -6,8 +6,8 @@ use culprit_model::finding::{Actionability, Impact, QueryRef};
 pub(super) fn trace(rule: &str, findings: &[Finding], from: usize, into: usize) -> RefinementDecision {
     RefinementDecision {
         rule: rule.into(),
-        finding: Some(findings[from].id.clone()),
-        outcome: RefinementOutcome::Absorbed { into: findings[into].id.clone() },
+        finding: Some(findings[from].id.to_string()),
+        outcome: RefinementOutcome::Absorbed { into: findings[into].id.to_string() },
         queries: findings[from].queries.iter().map(|r| r.id.clone()).collect(),
         tables: if findings[from].subject.kind == SubjectKind::Table {
             vec![findings[from].subject.name.clone()]

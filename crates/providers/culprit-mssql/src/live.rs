@@ -228,7 +228,7 @@ fn current_waits(sessions: &[Session]) -> Vec<WaitStat> {
             mechanism,
             category: category.into(),
             wait_type: Some(wait_type),
-            wait_ms: ms,
+            wait_ms: Some(ms),
             tasks: Some(tasks),
         })
         .collect();

@@ -15,7 +15,7 @@ fn native_role_history_and_unknown_roles_do_not_become_a_current_member_selector
         Catalog::decode(&[row(3, 2, Some("native-member")), row(3, 1, Some("native-member")), row(7, 42, None)])
             .unwrap();
     assert_eq!(catalog.ids(), ["3", "7"]);
-    let catalog = catalog.population_catalog().unwrap();
+    let catalog = catalog.native_population_catalog().unwrap();
     let metadata: serde_json::Value =
         serde_json::from_str(&catalog.populations[0].native_properties["role_history"]).unwrap();
     assert_eq!(metadata[0]["role_type"], 1);

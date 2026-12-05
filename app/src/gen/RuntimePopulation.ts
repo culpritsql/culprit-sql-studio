@@ -6,8 +6,4 @@ export type RuntimePopulation = {
 /**
  * The selected source owns the native identifier and qualifiers. A role label cannot choose this identity.
  */
-identity: NativeIdentity, label: Message, 
-/**
- * Native catalog history for inspection. Common consumers never infer a current member from these values.
- */
-native_properties: { [key in string]: string }, };
+identity: NativeIdentity, label: Message, };

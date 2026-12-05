@@ -24,7 +24,7 @@ fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settin
         snapshot.sources = [("Recorded refusal.", SourceState::Unavailable), ("Later evidence.", SourceState::Empty)]
             .into_iter()
             .map(|(reason, state)| SourceOutcome {
-                source: source_id::QUERY_STORE_SETTINGS.to_ascii_uppercase(),
+                source: culprit_model::SourceId::parse(&source_id::QUERY_STORE_SETTINGS.to_ascii_uppercase()).unwrap(),
                 state,
                 reason: Some(LocalizedText::raw(reason)),
             })

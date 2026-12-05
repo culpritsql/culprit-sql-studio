@@ -7,7 +7,7 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
-    let original_retention = snapshot.pressure.as_ref().and_then(|pressure| pressure.retention.as_ref());
+    let original_retention = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.retention.as_ref());
     if original_retention.is_none() && crate::facts::mssql::cleanups(snapshot).next().is_none() {
         return None;
     }
@@ -50,7 +50,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
 }
 
 fn selected_sources(snapshot: &Snapshot) -> Vec<SourceOutcome> {
-    let population = snapshot.pressure.as_ref().and_then(|pressure| pressure.retention.as_ref());
+    let population = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.retention.as_ref());
     let mut names = crate::facts::mssql::cleanups(snapshot).map(|read| read.source.as_str()).collect::<BTreeSet<_>>();
     if let Some(population) = population {
         names.extend(population.sources.iter().map(|source| source.source.as_str()));
@@ -65,8 +65,10 @@ fn selected_sources(snapshot: &Snapshot) -> Vec<SourceOutcome> {
         .collect::<Vec<_>>();
     if let Some(population) = population {
         for source in &population.sources {
-            if !sources.iter().any(|outcome| outcome.source == source.source) {
-                sources.push(SourceOutcome { source: source.source.clone(), state: source.state, reason: None });
+            if !sources.iter().any(|outcome| outcome.source == source.source.as_str())
+                && let Ok(id) = culprit_model::SourceId::parse(&source.source)
+            {
+                sources.push(SourceOutcome { source: id, state: source.state, reason: None });
             }
         }
     }
@@ -78,7 +80,7 @@ fn retention_is_usable(population: &RetentionSnapshot, database: &str, sources: 
         && population.holders.iter().all(|holder| holder.fits_database_capture(database))
         && population.sources.iter().all(|native| {
             let rows = population.holders.iter().filter(|holder| holder.source == native.source).collect::<Vec<_>>();
-            let source = sources.iter().find(|source| source.source == native.source);
+            let source = sources.iter().find(|source| *source.source == *native.source);
             cleanup::retention_source_is_consistent(source, &rows)
         })
 }
@@ -167,8 +169,8 @@ fn withhold_invalid_source(sources: &mut Vec<SourceOutcome>, name: &str, has_row
             source.state = state;
             source.reason = Some(invalid.into());
         }
-    } else {
-        sources.push(SourceOutcome { source: name.into(), state, reason: Some(crate::LocalizedText::new(invalid)) });
+    } else if let Ok(source) = culprit_model::SourceId::parse(name) {
+        sources.push(SourceOutcome { source, state, reason: Some(crate::LocalizedText::new(invalid)) });
     }
 }
 

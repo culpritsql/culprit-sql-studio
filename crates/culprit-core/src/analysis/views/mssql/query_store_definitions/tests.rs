@@ -296,8 +296,11 @@ impl Fixture {
         selected: u32,
         complete: bool,
     ) -> Result<crate::CompilationReport> {
-        let outcome =
-            SourceOutcome { source: self.compilation.source.to_string(), state: SourceState::Collected, reason: None };
+        let outcome = SourceOutcome {
+            source: culprit_model::SourceId::parse(self.compilation.source.as_ref()).unwrap(),
+            state: SourceState::Collected,
+            reason: None,
+        };
         let read = self.definition_read(selected)?;
         crate::analysis::compilation::explain(crate::analysis::compilation::CompilationEvidence {
             engine: crate::analysis::test_access(&crate::engine_ids::MSSQL),

@@ -179,18 +179,25 @@ fn words(case: &UntrustedTable<'_>, qualified: impl Fn(&[&str]) -> String, quote
     let ysql = *engine == Unvalidated::Deferred;
     let title = match (list.as_slice(), mssql) {
         ([one], _) if one.disabled => {
-            t!("check.untrusted_constraint.title.switched_off", kind = kind(one), name = &one.name, table = &table)
+            t!(
+                "check.untrusted_constraint.title.switched_off",
+                kind = kind(one),
+                name = &one.name,
+                table = table.as_str()
+            )
         }
         ([one], true) => {
-            t!("check.untrusted_constraint.title.untrusted", kind = kind(one), name = &one.name, table = &table)
+            t!("check.untrusted_constraint.title.untrusted", kind = kind(one), name = &one.name, table = table.as_str())
         }
         ([one], false) if ysql => {
-            t!("check.untrusted_constraint.title.deferred", kind = kind(one), name = &one.name, table = &table)
+            t!("check.untrusted_constraint.title.deferred", kind = kind(one), name = &one.name, table = table.as_str())
         }
-        ([one], false) => t!("check.untrusted_constraint.title.not_valid", name = &one.name, table = &table),
-        (_, true) => t!("check.untrusted_constraint.title.untrusted_many", count = &count, table = &table),
-        (_, false) if ysql => t!("check.untrusted_constraint.title.deferred_many", count = &count, table = &table),
-        (_, false) => t!("check.untrusted_constraint.title.not_valid_many", count = &count, table = &table),
+        ([one], false) => t!("check.untrusted_constraint.title.not_valid", name = &one.name, table = table.as_str()),
+        (_, true) => t!("check.untrusted_constraint.title.untrusted_many", count = &count, table = table.as_str()),
+        (_, false) if ysql => {
+            t!("check.untrusted_constraint.title.deferred_many", count = &count, table = table.as_str())
+        }
+        (_, false) => t!("check.untrusted_constraint.title.not_valid_many", count = &count, table = table.as_str()),
     };
     let names = format::list(&list.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
     let n = list.len();

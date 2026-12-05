@@ -21,8 +21,11 @@ impl<R: NativeRead> Reader<R> {
             }
         };
         if self.empty_replica_catalog {
-            let membership = window.start.as_ref().zip(window.end.as_ref()).map(|(from, until)| {
-                RuntimePopulationMembership::ObservedWindow { from: from.clone(), until: until.clone() }
+            let membership = window.start.as_deref().zip(window.end.as_deref()).and_then(|(from, until)| {
+                Some(RuntimePopulationMembership::ObservedWindow {
+                    from: culprit_core::UtcInstant::parse(from).ok()?,
+                    until: culprit_core::UtcInstant::parse(until).ok()?,
+                })
             });
             if membership.is_none_or(|membership| !membership.is_valid()) {
                 let error = unobserved();
@@ -154,7 +157,10 @@ impl<R: NativeRead> Reader<R> {
             return Err(self.source_changed());
         };
         let catalog = self.population_catalog.as_mut().ok_or_else(unobserved)?;
-        catalog.membership = RuntimePopulationMembership::ObservedWindow { from: from.clone(), until: until.clone() };
+        catalog.membership = RuntimePopulationMembership::ObservedWindow {
+            from: culprit_core::UtcInstant::parse(from)?,
+            until: culprit_core::UtcInstant::parse(until)?,
+        };
         if !catalog.is_valid() {
             return Err(self.source_changed());
         }

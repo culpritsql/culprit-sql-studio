@@ -52,8 +52,8 @@ function spanWords(hours: number): string {
 }
 
 /** One run's time with enough precision to compare two: "7.0 ms", not "7 ms". */
-function runTime(ms: number): string {
-  return ms >= 1 && ms < 10 ? `${ms.toFixed(1)} ms` : duration(ms);
+function runTime(ms: number | null): string {
+  return ms != null && ms >= 1 && ms < 10 ? `${ms.toFixed(1)} ms` : duration(ms);
 }
 
 function ratioWords(c: QueryChange): string | null {
@@ -105,8 +105,8 @@ function Dumbbell({ before, after, scale, tone }: { before?: PeriodStats | null;
     const v = Math.log10(Math.max(ms, lo));
     return Math.min(100, Math.max(0, ((v - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo) || 1)) * 100));
   };
-  const a = before && before.executions > 0 ? pos(before.mean_ms) : null;
-  const b = after && after.executions > 0 ? pos(after.mean_ms) : null;
+  const a = before?.mean_ms != null && before.executions != null && before.executions > 0 ? pos(before.mean_ms) : null;
+  const b = after?.mean_ms != null && after.executions != null && after.executions > 0 ? pos(after.mean_ms) : null;
   return (
     <div className={`dumbbell ${tone}`} aria-hidden="true">
       <div className="db-track" />
@@ -369,11 +369,11 @@ export default function WhatChanged({ report, request, onClose, jobComparison }:
 }
 
 export function ChangesSummary({ changes }: { changes: Changes }) {
-  const rate = (s: PeriodStats, p: { start: string; end: string }) => s.total_ms / Math.max(hoursOf(p), 1 / 3600);
+  const rate = (s: PeriodStats, p: { start: string; end: string }) => s.total_ms == null ? null : s.total_ms / Math.max(hoursOf(p), 1 / 3600);
   const short = hoursOf(changes.baseline) < 1 || hoursOf(changes.recent) < 1;
   const before = rate(changes.baseline_total, changes.baseline);
   const after = rate(changes.recent_total, changes.recent);
-  const ratio = before > 0 ? after / before : null;
+  const ratio = before != null && before > 0 && after != null ? after / before : null;
   const tone = ratio == null ? "" : ratio >= 1.15 ? "high" : ratio <= 1 / 1.15 ? "good" : "";
   const counts = (status: ChangeStatus) => changes.queries.filter((q) => q.status === status).length;
   return (

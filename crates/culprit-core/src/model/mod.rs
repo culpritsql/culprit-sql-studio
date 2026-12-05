@@ -64,7 +64,6 @@ pub use culprit_model::{Environment, WorkloadKind};
 
 pub use culprit_model::catalog::StatisticsInfo;
 
-pub(crate) use culprit_model::format::moments;
 pub use culprit_model::format::span_when;
 
 mod telemetry_model {
@@ -443,83 +442,101 @@ mod telemetry_model {
 
     pub use culprit_model::CollectorNote;
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export, rename = "Snapshot")]
-    #[serde(remote = "SnapshotDraft")]
-    #[derive(crate::EngineOwners)]
-    #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_identity)]
-    pub struct SnapshotDraft {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub observations: Vec<crate::Observation>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub suspect_pages: Option<culprit_mssql::suspect_pages::SuspectPagesRead>,
-        #[serde(with = "current_format")]
-        #[ts(as = "u32")]
-        pub format: u32,
-        pub id: String,
-        pub connection: String,
-        pub environment: Environment,
-        pub taken_at: String,
-        pub duration_ms: f64,
-        pub server: ServerInfo,
-        /// Alternatives discovered by the native workload source, even when no workload could be read.
-        /// A catalog is neither a selected population nor proof of current physical-replica ownership.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub runtime_populations: Option<crate::RuntimePopulationCatalog>,
-        pub workload: Option<Workload>,
-        pub tables: Vec<TableStat>,
-        pub indexes: Vec<IndexStat>,
-        pub columns: Vec<ColumnInfo>,
-        pub foreign_keys: Vec<ForeignKey>,
-        pub missing_indexes: Vec<MissingIndex>,
-        pub statistics: Vec<StatisticsInfo>,
-        pub waits: Vec<WaitStat>,
-        pub resources: Vec<ResourceSample>,
-        pub settings: Vec<Setting>,
-        pub notes: Vec<CollectorNote>,
-        /// Pressure signals from cheap counters (compiles, memory grants, cache hits, open transactions).
-        pub pressure: Option<crate::waits::Pressure>,
-        /// What the scan asked for; the workload's own window says what the source could actually cover.
-        #[serde(flatten, with = "scan_request")]
-        #[ts(flatten, as = "scan_request::RecordedScanRequest")]
-        pub options: Option<SnapshotOptions>,
-        /// Statements that differ only in literal values (Query Store query_hash, pg_stat_statements entries).
-        pub query_families: Vec<crate::advice::QueryFamily>,
-        /// Single-use plans in the plan cache (SQL Server).
-        pub plan_cache: Option<crate::advice::PlanCacheUse>,
-        /// Query Store's tuning recommendations, forced plans and hints (SQL Server).
-        pub tuning: Option<crate::advice::TuningAdvice>,
-        /// Deadlocks the engine recorded in the last day (graphs on SQL Server and MySQL, a counter on Postgres).
-        pub deadlocks: Option<crate::deadlock::DeadlockReport>,
-        /// Constraints the optimizer can't rely on: unchecked against existing rows or switched off.
-        pub constraints: Vec<crate::signals::ConstraintIssue>,
-        /// Column histograms (MySQL 8, MariaDB); `None` when the engine has none or they couldn't be read.
-        pub histograms: Option<Vec<crate::signals::ColumnHistogram>>,
-        /// The lock escalations an earlier scan counted (SQL Server), set from the scans Culprit keeps or a previous
-        /// digest: what tells escalations since then from old ones. `None` without an earlier scan to compare with.
-        pub escalations_before: Option<crate::signals::EscalationBaseline>,
-        /// Exact compiler counters from one earlier native read, independent of selected runtime populations.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub compilations_before: Option<crate::telemetry::CompilationBaseline>,
-        /// Per-index lock counters read by an earlier scan of this database; absent without comparable history.
-        pub contention_before: Option<crate::signals::ContentionBaseline>,
-        /// pg_stat_statements' eviction rounds an earlier scan counted, set from the scans Culprit keeps: what tells rounds
-        /// since then from old ones, since the count outlives restarts and a higher limit. `None` without an earlier scan
-        /// that read them.
-        pub evictions_before: Option<crate::signals::CountBaseline>,
-        /// How big each table's data was at an earlier scan of the same database, set from the scans Culprit keeps: what
-        /// tells how fast a table grows. `None` without an earlier scan.
-        pub sizes_before: Option<crate::signals::SizeBaseline>,
-        // What became of each source the scan read, separate from informational notes. A source not listed wasn't
-        // recorded: nothing is concluded from it, neither a problem nor a clean result.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub sources: Vec<crate::coverage::SourceOutcome>,
-        // Endpoint identity captured with the scan, never borrowed from today's connection.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub identity: Option<crate::measurement::DatabaseIdentity>,
+    macro_rules! snapshot_shape {
+        ($(#[$attribute:meta])* $visibility:vis $name:ident { $($request:tt)* }) => {
+            $(#[$attribute])*
+            $visibility struct $name {
+                #[serde(default, skip_serializing_if = "Vec::is_empty")]
+                pub observations: Vec<crate::Observation>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub suspect_pages: Option<culprit_mssql::suspect_pages::SuspectPagesRead>,
+                #[serde(with = "current_format")]
+                #[ts(as = "u32")]
+                pub format: u32,
+                pub id: String,
+                pub connection: String,
+                pub environment: Environment,
+                pub taken_at: String,
+                pub duration_ms: f64,
+                pub server: ServerInfo,
+                /// Alternatives discovered by the native workload source, even when no workload could be read.
+                /// A catalog is neither a selected population nor proof of current physical-replica ownership.
+                #[serde(skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub runtime_populations: Option<crate::RuntimePopulationCatalog>,
+                pub workload: Option<Workload>,
+                pub tables: Vec<TableStat>,
+                pub indexes: Vec<IndexStat>,
+                pub columns: Vec<ColumnInfo>,
+                pub foreign_keys: Vec<ForeignKey>,
+                pub missing_indexes: Vec<MissingIndex>,
+                pub statistics: Vec<StatisticsInfo>,
+                pub waits: Vec<WaitStat>,
+                pub resources: Vec<ResourceSample>,
+                pub settings: Vec<Setting>,
+                pub notes: Vec<CollectorNote>,
+                /// Pressure signals from cheap counters (compiles, memory grants, cache hits, open transactions).
+                pub pressure: Option<crate::waits::Pressure>,
+                /// What the scan asked for; the workload's own window says what the source could actually cover.
+                $($request)*
+                /// Statements that differ only in literal values (Query Store query_hash, pg_stat_statements entries).
+                pub query_families: Vec<crate::advice::QueryFamily>,
+                /// Single-use plans in the plan cache (SQL Server).
+                pub plan_cache: Option<crate::advice::PlanCacheUse>,
+                /// Query Store's tuning recommendations, forced plans and hints (SQL Server).
+                pub tuning: Option<crate::advice::TuningAdvice>,
+                /// Deadlocks the engine recorded in the last day (graphs on SQL Server and MySQL, a counter on Postgres).
+                pub deadlocks: Option<crate::deadlock::DeadlockReport>,
+                /// Constraints the optimizer can't rely on: unchecked against existing rows or switched off.
+                pub constraints: Vec<crate::signals::ConstraintIssue>,
+                /// Column histograms (MySQL 8, MariaDB); `None` when the engine has none or they couldn't be read.
+                pub histograms: Option<Vec<crate::signals::ColumnHistogram>>,
+                /// The lock escalations an earlier scan counted (SQL Server), set from the scans Culprit keeps or a previous
+                /// digest: what tells escalations since then from old ones. `None` without an earlier scan to compare with.
+                pub escalations_before: Option<crate::signals::EscalationBaseline>,
+                /// Exact compiler counters from one earlier native read, independent of selected runtime populations.
+                #[serde(skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub compilations_before: Option<crate::telemetry::CompilationBaseline>,
+                /// Per-index lock counters read by an earlier scan of this database; absent without comparable history.
+                pub contention_before: Option<crate::signals::ContentionBaseline>,
+                /// pg_stat_statements' eviction rounds an earlier scan counted, set from the scans Culprit keeps: what tells rounds
+                /// since then from old ones, since the count outlives restarts and a higher limit. `None` without an earlier scan
+                /// that read them.
+                pub evictions_before: Option<crate::signals::CountBaseline>,
+                /// How big each table's data was at an earlier scan of the same database, set from the scans Culprit keeps: what
+                /// tells how fast a table grows. `None` without an earlier scan.
+                pub sizes_before: Option<crate::signals::SizeBaseline>,
+                // What became of each source the scan read, separate from informational notes. A source not listed wasn't
+                // recorded: nothing is concluded from it, neither a problem nor a clean result.
+                #[serde(default, skip_serializing_if = "Vec::is_empty")]
+                pub sources: Vec<crate::coverage::SourceOutcome>,
+                // Endpoint identity captured with the scan, never borrowed from today's connection.
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                pub identity: Option<crate::measurement::DatabaseIdentity>,
+            }
+        };
+    }
+
+    snapshot_shape! {
+        #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+        #[ts(export, rename = "Snapshot", as = "SnapshotDeclaration")]
+        #[serde(remote = "SnapshotDraft")]
+        #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_identity)]
+        pub SnapshotDraft {
+            #[serde(flatten, with = "scan_request")]
+            pub options: Option<SnapshotOptions>,
+        }
+    }
+
+    snapshot_shape! {
+        #[derive(Serialize, TS)]
+        pub SnapshotDeclaration {
+            #[serde(flatten)]
+            #[ts(flatten)]
+            request: scan_request::RecordedScanRequest,
+        }
     }
 
     impl SnapshotDraft {

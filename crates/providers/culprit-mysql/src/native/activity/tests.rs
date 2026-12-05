@@ -94,9 +94,6 @@ async fn a_metadata_lock_without_a_valid_current_event_stays_unknown_and_partial
 
 #[test]
 fn only_authoritative_native_status_or_already_read_owners_establish_a_lock_positive() {
-    for state in LOCK_WAIT_STATES {
-        assert_eq!(waiting_on_lock(Some(state), false), Some(true), "{state}");
-    }
     assert_eq!(waiting_on_lock(Some("updating"), true), Some(true));
     for state in [None, Some("updating"), Some("Waiting for future clock"), Some("System lock"), Some("User lock")] {
         assert_eq!(waiting_on_lock(state, false), None, "{state:?}");

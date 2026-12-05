@@ -395,7 +395,7 @@ mod tests {
         let left = |cause: Finding| {
             let mut findings = vec![heavy(0), heavy(1), cause];
             explained_heavy_query(&s, &mut findings);
-            findings.into_iter().filter(|f| f.check == "heavy-query").map(|f| f.id).collect::<Vec<_>>()
+            findings.into_iter().filter(|f| f.check == "heavy-query").map(|f| f.id.clone()).collect::<Vec<_>>()
         };
         // A guess at estimates measures no time: both stay.
         assert_eq!(left(about("missing-histogram", "shop.orders", &ids, a + b)).len(), 2);
@@ -425,8 +425,9 @@ mod tests {
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let id = "9065391607317686058";
-        assert!(report.findings.iter().any(|finding| finding.id == format!("big-result:{id}")));
-        let observed = report.findings.iter().find(|finding| finding.id == format!("temp-spill:{id}")).unwrap();
+        assert!(report.findings.iter().any(|finding| finding.id.as_str() == format!("big-result:{id}")));
+        let observed =
+            report.findings.iter().find(|finding| finding.id.as_str() == format!("temp-spill:{id}")).unwrap();
         assert_eq!(observed.actionability, crate::Actionability::Information);
         assert_eq!(observed.facts.cause, None);
         assert!(observed.impact.db_time_share.is_none());
@@ -475,7 +476,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(report.findings.iter().any(|finding| finding.id == format!("big-result:{id}")));
+        assert!(report.findings.iter().any(|finding| finding.id.as_str() == format!("big-result:{id}")));
         let spill = report
             .findings
             .iter()

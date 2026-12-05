@@ -125,7 +125,10 @@ async fn project(
     let catalog = reader.prepare_population_batch(1, 60).await?;
     if catalog.has_complete_membership()
         || !matches!(catalog.membership, RuntimePopulationMembership::ObservedWindow { .. })
-        || catalog.populations.iter().any(|row| row.native_properties.keys().any(|key| key != "replica_group_id"))
+        || super::super::replicas::native_catalog(&catalog)?
+            .populations
+            .iter()
+            .any(|row| row.native_properties.keys().any(|key| key != "replica_group_id"))
     {
         return Err(invalid_data());
     }

@@ -73,7 +73,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
                 Ok(YugabyteRow::CounterEpochs(epoch))
                     if probe.cluster || probe.node.as_deref() == Some(epoch.node.as_str()) =>
                 {
-                    if result.members.insert(epoch.node.into(), epoch.reset.map(Into::into)).is_some() {
+                    if result.members.insert(epoch.node.into(), epoch.reset).is_some() {
                         result.complete = false;
                     }
                 }
@@ -374,15 +374,10 @@ fn decode_statement(row: &Row, instruments: Instruments) -> Result<Option<QueryS
     let (Some(calls), Some(ms)) = (calls.filter(|n| *n > 0.0), elapsed) else { return Ok(None) };
     let mean = ms / calls;
     let counts = retries(&columns)?;
-    // The scan's display fields are floats. Never publish a rounded retry count as an exact measurement.
-    let display = |count: culprit_model::Counter| {
-        let value = count.get() as f64;
-        (value as u128 == u128::from(count.get())).then_some(value)
-    };
     let mut measurements = instruments.measurements(row);
-    measurements.retries = counts.total.and_then(display);
-    measurements.conflict_retries = counts.conflicts.and_then(display);
-    measurements.read_restarts = counts.read_restarts.and_then(display);
+    measurements.retries = counts.total;
+    measurements.conflict_retries = counts.conflicts;
+    measurements.read_restarts = counts.read_restarts;
     Ok(Some(QueryStat {
         id: columns.text("id")?.to_owned(),
         text: columns.value("text")?.unwrap_or_default().to_owned(),

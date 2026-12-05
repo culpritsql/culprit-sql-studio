@@ -10,7 +10,6 @@ import { Sql } from "../components/Sql";
 import type { Finding } from "../gen/Finding";
 import type { Plan } from "../gen/Plan";
 import type { PlanNode } from "../gen/PlanNode";
-import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import { api } from "../lib/api";
 import { ago, count, duration, findingMetric, percent, rowCount } from "../lib/format";
@@ -23,6 +22,8 @@ import { copyAndTell } from "../lib/clipboard";
 import { useCanOpenFixInEditor } from "../components/OpenFixInEditor";
 import { can } from "../lib/engines";
 import { slot, withElements } from "../lib/message-parts";
+
+type QueryStat = NonNullable<Report["snapshot"]["workload"]>["queries"][number];
 
 function confidenceLabel(confidence: Finding["confidence"]): string {
   switch (confidence) {

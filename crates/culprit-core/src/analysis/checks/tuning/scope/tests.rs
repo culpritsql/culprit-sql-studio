@@ -272,8 +272,8 @@ fn observed_window_group_keeps_positive_runtime_but_cannot_supply_plan_managemen
     assert!(can_change_plan(&snapshot), "native-catalog control owns this exact management scope");
     let workload = snapshot.workload.as_mut().unwrap();
     workload.population_catalog.as_mut().unwrap().membership = crate::RuntimePopulationMembership::ObservedWindow {
-        from: workload.window_start.clone().unwrap(),
-        until: workload.window_end.clone().unwrap(),
+        from: culprit_model::UtcInstant::parse(&workload.window_start.clone().unwrap()).unwrap(),
+        until: culprit_model::UtcInstant::parse(&workload.window_end.clone().unwrap()).unwrap(),
     };
     assert!(plan_workload(&snapshot).is_some(), "same-group positive runtime is retained");
     assert!(!can_change_plan(&snapshot));

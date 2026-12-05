@@ -67,7 +67,10 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     set(&mut s, "is_auto_update_stats_on", "0");
     set(&mut s, "compatibility_level", "130");
     set(&mut s, "LEGACY_CARDINALITY_ESTIMATION", "1");
-    s.pressure = Some(Pressure { cpus: Some(24.0), numa_nodes: Some(2.0), ..Pressure::default() });
+    s.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure { cpus: Some(24.0), numa_nodes: Some(2.0), ..Default::default() },
+        ..Default::default()
+    });
     pin(
         "config_mssql_off",
         &config(&s),
@@ -151,7 +154,10 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     set(&mut s, "query_store_options.size_based_cleanup_mode_desc", "OFF");
     set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "OFF");
     s.workload.as_mut().unwrap().query_count = 6000.0;
-    s.pressure = Some(Pressure { cpus: Some(12.0), numa_nodes: Some(1.0), ..Pressure::default() });
+    s.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure { cpus: Some(12.0), numa_nodes: Some(1.0), ..Default::default() },
+        ..Default::default()
+    });
     pin(
         "config_mssql_query_store",
         &config(&s),
@@ -265,7 +271,10 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
         server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
     };
     s.server.version = "12.0.6024.0".into();
-    s.pressure = Some(Pressure { cpus: Some(16.0), numa_nodes: Some(1.0), ..Pressure::default() });
+    s.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure { cpus: Some(16.0), numa_nodes: Some(1.0), ..Default::default() },
+        ..Default::default()
+    });
     let mut all = only(&s, "config:cost-threshold-for-parallelism");
     all.extend(only(&s, "config:maxdop"));
     {
@@ -1104,7 +1113,10 @@ fn buffer_pool(hit: f64, reads: Option<f64>, platform: Option<Platform>) -> Snap
             SignalScope::SinceStartup,
         ));
     }
-    s.pressure = Some(Pressure { uptime_hours: Some(72.0), signals, ..Pressure::default() });
+    s.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), signals, ..Default::default() },
+        ..Default::default()
+    });
     s
 }
 

@@ -1,7 +1,9 @@
 //! Checks over the workload timeline: queries that got slower at a point in time.
 
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
-use crate::{Finding, PlanVariant, QueryStat, QueryTrend, SnapshotDraft as Snapshot, Timeline, TimelineSource};
+use crate::{
+    Finding, PlanVariant, QueryStat, QueryTrend, SnapshotDraft as Snapshot, Timeline, TimelineSource, Workload,
+};
 use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
 use culprit_model::{Fix, Severity, Unit, format, key, t};
 
@@ -14,7 +16,6 @@ use culprit_check_kit::{
 use culprit_model::{
     CheckId, Result, WorkloadKind,
     finding::{FindingFacts, FindingPlanChange, FindingRole},
-    workload::Workload,
 };
 use std::sync::LazyLock;
 
@@ -252,28 +253,31 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         scan.base().fields().workload.as_ref().is_some_and(|workload| {
             workload.timeline.as_ref().is_some_and(|timeline| {
                 timeline.len() >= 4
-                    && !matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::ClickHouseLog)
+                    && !matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::TerminalQueryLog)
             })
         }) && kit::assesses_all(scan, None, |query| query.trend.is_some())
     })];
     declaration
 });
 
-pub(crate) struct RegressionDiagnosis;
+pub(crate) struct RegressionDiagnosis<'e> {
+    pub snapshot: &'e crate::analysis::checks::pressure::kit::ScanEvidence<&'e Snapshot>,
+}
 
-impl Diagnosis for RegressionDiagnosis {
-    type Case<'s> = Regression<'s>;
+impl<'e> Diagnosis for RegressionDiagnosis<'e> {
+    type Case<'s> = Regression<'e>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let Some(workload) = scan.base().fields().workload.as_ref() else { return Ok(vec![]) };
+        let snapshot = *self.snapshot.open(scan)?;
+        let Some(workload) = snapshot.workload.as_ref() else { return Ok(vec![]) };
         Ok(regression_cases(
             workload,
             scan.server().started_at.as_deref(),
-            crate::analysis::checks::pressure::kit::app_queries(workload, scan.engine()),
+            app_queries_in(snapshot, crate::EngineAccess::admitted(scan.engine())),
         )
         .into_iter()
         .map(|mut case| {
@@ -292,7 +296,7 @@ impl Diagnosis for RegressionDiagnosis {
     }
 }
 
-culprit_check_kit::diagnose!(RegressionDiagnosis);
+culprit_check_kit::diagnose!(RegressionDiagnosis<'_>);
 
 fn time_basis(kind: Option<WorkloadKind>) -> String {
     t!("queries.time_noun", of = if kind == Some(WorkloadKind::SlowLog) { "slow_log" } else { "database" })

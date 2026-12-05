@@ -73,9 +73,9 @@ fn invalid_original_identity_is_withheld_with_a_stable_visible_gap_when_sharing(
     let mut read = sample();
     read.observations[0].counters.identity.id.clear();
     assert!(!read.is_valid_read(false));
-    snapshot.pressure.get_or_insert_default().connection_outcomes = Some(read);
+    snapshot.pressure.get_or_insert_default().native.connection_outcomes = Some(read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert!(shared.pressure.as_ref().unwrap().connection_outcomes.is_none());
+    assert!(shared.pressure.as_ref().unwrap().native.connection_outcomes.is_none());
     let source = shared.sources.iter().find(|source| source.source == crate::source_id::SESSIONS).unwrap();
     assert_eq!(source.state, crate::SourceState::Unavailable);
     assert_eq!(
@@ -281,9 +281,9 @@ fn masking_collisions_withhold_the_carrier_without_overwriting_evidence_and_keep
         );
         let mut snapshot: crate::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-        snapshot.pressure.get_or_insert_default().connection_outcomes = Some(read);
+        snapshot.pressure.get_or_insert_default().native.connection_outcomes = Some(read);
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-        assert!(shared.pressure.as_ref().unwrap().connection_outcomes.is_none(), "{kind}");
+        assert!(shared.pressure.as_ref().unwrap().native.connection_outcomes.is_none(), "{kind}");
         let source = shared.sources.iter().find(|source| source.source == crate::source_id::SESSIONS).unwrap();
         assert_eq!(source.state, crate::SourceState::Unavailable);
         assert_eq!(
@@ -300,6 +300,9 @@ fn masking_collisions_withhold_the_carrier_without_overwriting_evidence_and_keep
             .unwrap(),
             serde_json::to_value(shared).unwrap()
         );
-        assert_eq!(serde_json::to_value(&snapshot.pressure.as_ref().unwrap().connection_outcomes).unwrap(), original);
+        assert_eq!(
+            serde_json::to_value(&snapshot.pressure.as_ref().unwrap().native.connection_outcomes).unwrap(),
+            original
+        );
     }
 }

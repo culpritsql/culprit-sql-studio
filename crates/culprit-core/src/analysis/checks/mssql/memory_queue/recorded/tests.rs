@@ -54,7 +54,7 @@ fn snapshot(rows: Vec<ExecutionGrantObservation>) -> Snapshot {
     snapshot.waits.clear();
     let pressure = snapshot.pressure.get_or_insert_default();
     pressure.signals.clear();
-    pressure.request_memory = Some(RequestMemorySnapshot {
+    pressure.native.request_memory = Some(RequestMemorySnapshot {
         source: "current request memory".into(),
         observed_at: context.observed_from.clone(),
         context,
@@ -82,7 +82,7 @@ fn unassociated(mut row: ExecutionGrantObservation) -> ExecutionGrantObservation
     row
 }
 fn captured(snapshot: &mut Snapshot) -> &mut RequestMemorySnapshot {
-    snapshot.pressure.as_mut().unwrap().request_memory.as_mut().unwrap()
+    snapshot.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap()
 }
 fn finding_at_point(snapshot: &Snapshot) -> Option<Finding> {
     decide(snapshot, crate::analysis::test_engine_access(snapshot)).map(render_recorded)
@@ -324,10 +324,10 @@ fn an_independent_aggregate_queue_never_supplies_severity_time_or_sql_authority(
     let generic = all.iter().find(|finding| finding.id != native.id).unwrap();
     assert_eq!(generic.severity, Severity::Medium);
     assert!(!observed_text(generic).contains("waiting_marker"));
-    let original_id = native.id;
+    let original_id = &native.id;
     snapshot.taken_at = "2040-01-01T00:00:00Z".into();
     assert_eq!(
-        finding_at_point(&snapshot).unwrap().id,
+        &finding_at_point(&snapshot).unwrap().id,
         original_id,
         "a host clock cannot move the recorded native point"
     );
@@ -429,7 +429,7 @@ fn duplicate_full_request_identity_withdraws_the_recorded_case() {
     let mut holder = grant("42", ExecutionGrantState::Granted);
     holder.request.as_mut().unwrap().key = waiter.request.as_ref().unwrap().key.clone();
     let snapshot = snapshot(vec![waiter, holder]);
-    assert!(snapshot.pressure.as_ref().unwrap().request_memory.as_ref().unwrap().is_valid());
+    assert!(snapshot.pressure.as_ref().unwrap().native.request_memory.as_ref().unwrap().is_valid());
     assert!(
         finding_at_point(&snapshot).is_none(),
         "a duplicated native request cannot establish separate participants"

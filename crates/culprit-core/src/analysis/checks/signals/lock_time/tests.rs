@@ -150,7 +150,7 @@ fn unknown_or_short_native_period_cannot_promote_a_large_wait_total() {
         let workload = snapshot.workload.as_mut().unwrap();
         workload.window_start = None;
         workload.window_end = None;
-        workload.window_hours = Some(hours);
+        workload.window_hours = hours;
         assert_eq!(lock_waits_in(&snapshot, access, plans)[0].severity, Severity::Low);
         assert!(lock_waits_in(&snapshot, access, plans)[0].no_rate);
     }

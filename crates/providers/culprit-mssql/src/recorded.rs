@@ -6,7 +6,6 @@ use culprit_core::i18n::Message;
 use culprit_core::{ChangeEvent, EventAction, EventKind, EventSource, message};
 
 use crate::read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_text, text};
-use crate::sql_time::utc_local_iso;
 use crate::value::Rec;
 use culprit_core::{
     Result,

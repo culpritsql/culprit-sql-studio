@@ -2,7 +2,7 @@ use crate::{
     client::{Client, invalid_response},
     identity,
 };
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 use culprit_clickhouse_knowledge::{
     evidence::{CapturedWorkload, ClickHouseObservation},
     reads::{DeclaredRead, FamilyRow, Identity, QueryFamilies, Read, WorkloadLog, finish_workload, profile_events},

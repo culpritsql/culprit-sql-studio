@@ -1,5 +1,6 @@
 //! Opt-in verification against dev/yugabyte/cluster.compose.yml, never an application database.
 use super::*;
+use culprit_core::MeasurementContextExt;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::{CounterScope, Coverage, SourceState};

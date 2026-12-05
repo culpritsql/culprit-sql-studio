@@ -18,7 +18,8 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
     fixture.establish_database_statistics_epoch().await;
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox =
+        Outbox::create(std::sync::Arc::new(crate::native_roster()), &path, OutboxLimits::default()).unwrap();
     let policies =
         DiagnosticPolicies::for_activity("owned-native-parent", CollectionSubject::Database, ActivityPolicy::default())
             .unwrap();

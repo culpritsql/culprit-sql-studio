@@ -8,8 +8,8 @@ export type NodeProgress = { node_id: number, state: NodeState,
 /**
  * Rows produced so far, across executions and threads.
  */
-rows: number, 
+rows: number | null, 
 /**
  * Rows the optimizer expected in total; `rows / est_rows` is how far along the operator is, when the estimate holds.
  */
-est_rows: number, elapsed_ms: number | null, cpu_ms: number | null, logical_reads: number | null, };
+est_rows: number | null, elapsed_ms: number | null, cpu_ms: number | null, logical_reads: number | null, };

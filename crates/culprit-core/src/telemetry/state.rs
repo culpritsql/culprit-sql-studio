@@ -303,8 +303,6 @@ mod paging_tests {
         }
     }
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
 pub use culprit_model::coverage::StateSourceCoverage;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

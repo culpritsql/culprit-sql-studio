@@ -68,6 +68,7 @@ pub(crate) fn pool_settings(report: &PoolSettingsReport) -> String {
     append_remaining_limitations(&mut result, &limitations);
     result
 }
+#[cfg(test)]
 pub(crate) fn compact(report: &PoolSettingsReport) -> serde_json::Value {
     serde_json::json!({"title":text(&report.title),"summary":text(&report.summary),"scope":"pool","source_state":report.source_state,
         "target_scope":report.target.as_ref().map(|target|match target { culprit_core::telemetry::CollectionTarget::Database(_) => "database", culprit_core::telemetry::CollectionTarget::Shared(_) => "shared", culprit_core::telemetry::CollectionTarget::ConfiguredConnection(_) => "configured-connection" }),

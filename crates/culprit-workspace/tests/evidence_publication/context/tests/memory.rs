@@ -9,7 +9,7 @@ async fn memory_focus_publication_retains_only_its_key_state_coverage_and_safe_i
         test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records, 240_000);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
-    let published = super::culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
+    let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
     let public = &published["source"]["observation"];
     assert_eq!(public["kind"], "focused-request-memory-context");
     let Some((_, result)) = source.observation.focused_request_memory_result() else { panic!() };

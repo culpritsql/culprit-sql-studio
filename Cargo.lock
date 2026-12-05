@@ -1092,6 +1092,7 @@ version = "0.6.5"
 dependencies = [
  "culprit-model",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 
@@ -1520,6 +1521,7 @@ dependencies = [
  "async-trait",
  "culprit-core",
  "culprit-model",
+ "culprit-portable-roster",
  "culprit-postgres-family-portable",
  "culprit-read",
  "futures-util",
@@ -1539,6 +1541,7 @@ version = "0.6.5"
 dependencies = [
  "culprit-model",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 
@@ -1818,6 +1821,7 @@ dependencies = [
  "culprit-portable-roster",
  "culprit-postgres-portable",
  "culprit-postgres-provider",
+ "culprit-protocol",
  "culprit-querylog",
  "culprit-read",
  "culprit-sqlite-portable",

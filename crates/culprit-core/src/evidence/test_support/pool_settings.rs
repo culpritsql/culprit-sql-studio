@@ -147,7 +147,7 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
 }
 
 pub fn assert_pool_settings_capture(
-    capture: &super::super::evidence::EvidenceCapture,
+    capture: &crate::evidence::EvidenceCapture,
     source: &CollectionDescription,
     rows: &[TelemetryRecord],
 ) {

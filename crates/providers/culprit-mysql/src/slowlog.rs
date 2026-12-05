@@ -721,7 +721,7 @@ mod tests {
         let data = periods(&runs, &baseline, &recent, Some(t0), crate::fixture_owner().grammar());
         assert_eq!(data.queries.len(), 1);
         let q = &data.queries[0];
-        assert_eq!(q.baseline.as_ref().map(|s| (s.executions, s.mean_ms)), Some((2.0, 110.0)));
+        assert_eq!(q.baseline.as_ref().map(|s| (s.executions, s.mean_ms)), Some((Some(2.0), Some(110.0))));
         assert_eq!(q.recent.as_ref().map(|s| s.max_ms), Some(Some(900.0)));
         assert_eq!(data.baseline_coverage, 1.0);
     }

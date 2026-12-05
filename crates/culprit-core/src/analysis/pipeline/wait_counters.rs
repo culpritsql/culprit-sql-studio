@@ -8,7 +8,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::WaitCounterR
             let foreign = snapshot
                 .pressure
                 .as_ref()
-                .and_then(|pressure| pressure.wait_counters.as_deref())
+                .and_then(|pressure| pressure.native.wait_counters.as_deref())
                 .and_then(|read| {
                     if let Some(authority) = &read.pool_current {
                         Some(authority.before.pool.engine.clone())

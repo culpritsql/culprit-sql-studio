@@ -1,8 +1,7 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    DatabaseIdentity, EngineId, Error, ErrorCode, Roster, SourceContinuity, SourceOutcome, SourceState,
-    StateSourceCoverage, UtcInstant,
+    EngineId, Error, ErrorCode, Roster, SourceContinuity, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
@@ -10,10 +9,7 @@ use culprit_protocol::{
 };
 
 use super::*;
-use crate::{
-    evidence::*,
-    health::{self, DashboardStatus},
-};
+use crate::health::{self, DashboardStatus};
 
 const FROM: &str = "2026-01-02T03:04:00.000000Z";
 const UNTIL: &str = "2026-01-02T03:04:02.000000Z";

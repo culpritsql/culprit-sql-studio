@@ -148,7 +148,10 @@ async fn genuine_ready_originals_reach_mcp_with_exact_counts_folded_definitions_
         let until = history.interval.until.clone();
         if name == "native_fragment" {
             history.population_catalog.as_mut().unwrap().membership =
-                culprit_core::RuntimePopulationMembership::ObservedWindow { from: from.clone(), until: until.clone() };
+                culprit_core::RuntimePopulationMembership::ObservedWindow {
+                    from: culprit_core::UtcInstant::parse(&from).unwrap(),
+                    until: culprit_core::UtcInstant::parse(&until).unwrap(),
+                };
         }
         let membership = history.population_catalog.as_ref().map(|catalog| catalog.membership.clone());
         let mut fixture = LocalCaptureFixture::query_history(case.source, case.records).await;

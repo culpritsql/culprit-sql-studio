@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Capability, EngineId};
 use crate::{SnapshotDraft, t};
 
 pub use culprit_model::finding::{
@@ -17,12 +16,16 @@ mod telemetry_finding {
 
     /// The concrete finding sent by Core, with the portable fields and Core's original evidence in one wire object.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
-    #[ts(export)]
+    #[ts(export, as = "FindingDeclaration")]
     pub struct Finding {
         #[serde(flatten)]
-        #[ts(flatten)]
         pub base: culprit_model::finding::Finding<crate::FindingFacts>,
     }
+
+    #[derive(TS)]
+    #[ts(rename = "Finding")]
+    #[allow(dead_code, reason = "The newtype only declares the concrete TypeScript alias")]
+    struct FindingDeclaration(culprit_model::finding::Finding<crate::FindingFacts>);
 
     impl From<culprit_model::finding::Finding> for Finding {
         fn from(finding: culprit_model::finding::Finding) -> Self {

@@ -248,18 +248,18 @@ impl Rule {
             .map(|d| {
                 let outcome = match &d.action {
                     Action::Move { into, .. } | Action::Automatic { into, remaining: None, .. } => {
-                        RefinementOutcome::Absorbed { into: findings[*into].id.clone() }
+                        RefinementOutcome::Absorbed { into: findings[*into].id.to_string() }
                     }
                     Action::Automatic { into, queries, .. } => RefinementOutcome::EvidenceTransferred {
-                        into: findings[*into].id.clone(),
+                        into: findings[*into].id.to_string(),
                         queries: queries.clone(),
                     },
                     Action::Histogram { by, columns, full } => {
                         if *full {
-                            RefinementOutcome::Covered { by: by.iter().map(|&i| findings[i].id.clone()).collect() }
+                            RefinementOutcome::Covered { by: by.iter().map(|&i| findings[i].id.to_string()).collect() }
                         } else {
                             RefinementOutcome::ColumnsCovered {
-                                by: by.iter().map(|&i| findings[i].id.clone()).collect(),
+                                by: by.iter().map(|&i| findings[i].id.to_string()).collect(),
                                 columns: columns.clone(),
                             }
                         }
@@ -267,7 +267,7 @@ impl Rule {
                 };
                 RefinementDecision {
                     rule: self.0.id().into(),
-                    finding: Some(findings[d.at].id.clone()),
+                    finding: Some(findings[d.at].id.to_string()),
                     outcome,
                     queries: findings[d.at].queries.iter().map(|r| r.id.clone()).collect(),
                     tables: vec![findings[d.at].subject.name.clone()],

@@ -10,6 +10,10 @@ use std::sync::Mutex;
 struct Factory(Mutex<Option<ResourceSource<FakeRead>>>);
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let source = self.0.lock().map_err(|_| decode::malformed())?.take().ok_or_else(decode::malformed)?;
         if &source.request != request {
@@ -22,7 +26,12 @@ impl SourceFactory for Factory {
 async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_primary_alias_or_native_recollection() {
     let roster = culprit_portable_roster::builtin_roster();
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(
+        crate::test_support::capture_admission(),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let request = request();
     let factory = Factory(Mutex::new(Some(scripted_source(replies(1)))));
     let cancellation = CollectionCancellation::default();

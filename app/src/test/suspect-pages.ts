@@ -1,18 +1,21 @@
 import type { Report } from "../gen/Report";
 import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
-import type { PublicSection } from "../views/mssql/SuspectPageHistory";
+import type { GenericSection } from "../gen/GenericSection";
 import { healthReportFixture } from "./health-report";
 
-export function sectionValue(key: string, label: string, text: string): PublicSection["body"]["values"][number] {
+export function sectionValue(key: string, label: string, text: string): GenericSection["body"]["values"][number] {
   return { key, label: { text: label }, cell: { kind: "text", text: { text } } };
 }
 
-export function suspectPageHistoryReport(unavailable = false): PublicSection {
+export function suspectPageHistoryReport(unavailable = false): GenericSection {
   const source = SOURCE_IDS.SUSPECT_PAGES;
   return {
     header: {
       id: source,
+      provenance: { engine: "mssql", database: null, taken_at: "2020-01-01T00:00:01Z" },
+      status: unavailable ? "unavailable" : "collected",
+      observed_rows: unavailable ? null : 3,
       sources: [{ source, state: unavailable ? "unavailable" : "collected" }],
       unavailable_reasons: unavailable ? [{ source, message: { text: t("view.suspect_pages.permission") } }] : [],
       title: { text: t("view.suspect_pages.title") },
@@ -23,6 +26,9 @@ export function suspectPageHistoryReport(unavailable = false): PublicSection {
       ].map(text => ({ text })),
     },
     body: {
+      entries: [],
+      tables: [],
+      prose: [],
       summary: { text: unavailable
         ? t("view.suspect_pages.unavailable")
         : t("view.suspect_pages.recorded", { retained: "3", active: "0" }) },

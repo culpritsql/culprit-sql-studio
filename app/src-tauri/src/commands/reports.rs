@@ -208,11 +208,7 @@ mod report_projection_tests {
             source: "fixture.runtime".into(),
             partitioned: true,
             requires_selection: false,
-            populations: vec![RuntimePopulation {
-                identity: identity.clone(),
-                label,
-                native_properties: [("native-history".into(), "opaque metadata <script>".into())].into(),
-            }],
+            populations: vec![RuntimePopulation { identity: identity.clone(), label }],
         };
         report.snapshot.runtime_populations = Some(catalog.clone());
         let workload = report.snapshot.workload.as_mut().unwrap();
@@ -226,7 +222,6 @@ mod report_projection_tests {
         ] {
             let population = &catalog.populations[0];
             assert_eq!(population.identity, identity);
-            assert_eq!(population.native_properties["native-history"], "opaque metadata <script>");
             assert_eq!(population.label, culprit_core::i18n::Message::Text { text: rendered.clone() });
         }
         assert_eq!(ui.snapshot.workload.as_ref().unwrap().population.as_ref(), Some(&identity));

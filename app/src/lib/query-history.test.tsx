@@ -4,7 +4,6 @@ import { QueryHistoryEmpty } from "../components/QueryHistoryEmpty";
 import { WorkloadUnlock } from "../components/WorkloadUnlock";
 import type { Report } from "../gen/Report";
 import type { Tile } from "../gen/Tile";
-import type { Workload } from "../gen/Workload";
 import { partial } from "../test/fixtures";
 import { GROUP_A, POPULATIONS } from "../test/populations";
 import { StatisticsTile } from "../views/dashboard/Tiles";
@@ -83,7 +82,7 @@ test("a group requirement needs a populated partitioned catalog and never replac
     expect(queryHistoryEmptyState(report)?.kind).toBe("unavailable");
   }
   const report = overview();
-  report.snapshot.workload = partial<Workload>({ population: GROUP_A });
+  report.snapshot.workload = partial<NonNullable<Report["snapshot"]["workload"]>>({ population: GROUP_A });
   expect(queryHistoryEmptyState(report)).toBeNull();
   expect(renderToStaticMarkup(<QueryHistoryEmpty report={report} />)).toBe("");
 });

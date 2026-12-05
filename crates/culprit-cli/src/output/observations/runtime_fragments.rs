@@ -34,6 +34,7 @@ pub(crate) fn runtime_fragments(report: &QueryRuntimeFragmentReport) -> String {
     append_remaining_limitations(&mut text, &report.limitations);
     text
 }
+#[cfg(test)]
 pub(crate) fn compact_runtime_fragments(report: &QueryRuntimeFragmentReport) -> serde_json::Value {
     let entries=report.entries.iter().take(5).map(|entry|serde_json::json!({"executions":entry.executions,"first_execution_at":entry.first_execution_at,"last_execution_at":entry.last_execution_at,"metrics":entry.metrics,"page_server_reads":entry.page_server_reads,"page_server_explanation":entry.page_server_explanation})).collect::<Vec<_>>();
     serde_json::json!({"title":report.title,"summary":report.summary,"source_state":report.source_state,"source_reason":report.source_reason,"read_complete":report.read_complete,"references_complete":report.references_complete,"selected_rows":report.selected_rows,"observed_rows":report.observed_rows,"entries_presented":entries.len(),"entries_limited":report.presentation_limited || report.entries.len()>entries.len(),"entries":entries,"limitations":report.limitations,"historical_context":true})

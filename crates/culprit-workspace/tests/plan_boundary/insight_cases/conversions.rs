@@ -36,9 +36,7 @@ fn node_only_native_conversion_warnings_keep_their_original_operator_and_verdict
         crate::plan_boundary::fixture::edit(&mut plan, |plan| {
             plan.root.children[0].predicate = None;
             plan.root.children[1].seek_predicate = None;
-            {
-                plan.root.children[0].facts_mut().conversions = vec![warning(issue.clone(), CONVERSION)]
-            };
+            plan.root.children[0].facts_mut().conversions = vec![warning(issue.clone(), CONVERSION)];
         });
         let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
         assert_eq!(evidence.node().unwrap().id, 1);
@@ -134,10 +132,8 @@ fn scalar_only_conversions_cannot_supply_a_column_warning_or_operator() {
     let scalar = "CONVERT_IMPLICIT(nvarchar(64),[@p],0)";
     plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, scalar)];
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
-        {
-            plan.root.children[0].facts_mut().conversions =
-                vec![warning(culprit_core::PlanConversionIssue::CardinalityEstimate, scalar)]
-        };
+        plan.root.children[0].facts_mut().conversions =
+            vec![warning(culprit_core::PlanConversionIssue::CardinalityEstimate, scalar)];
         plan.root.children[0].predicate = Some(scalar.into());
         plan.root.children[1].seek_predicate = None;
     });
@@ -173,10 +169,8 @@ fn a_complete_but_foreign_native_as_reference_cannot_bind_an_unrelated_seek() {
     plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.children[0].predicate = None;
-        {
-            plan.root.children[1].seek_predicate =
-                Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[Other].[name] AS [a].[name],0)=[@p]".into())
-        };
+        plan.root.children[1].seek_predicate =
+            Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[Other].[name] AS [a].[name],0)=[@p]".into());
     });
     let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
     assert!(evidence.blocks_seek());

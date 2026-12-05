@@ -28,7 +28,8 @@ pub fn explain(observations: &[&TuningObservation], sources: &[SourceOutcome]) -
     }) {
         limitations.push(message!("view.tuning.limit.definition"));
     }
-    if sources.is_empty() || observations.iter().any(|row| !sources.iter().any(|source| source.source == row.source)) {
+    if sources.is_empty() || observations.iter().any(|row| !sources.iter().any(|source| *source.source == *row.source))
+    {
         limitations.push(message!("view.tuning.limit.source_unknown"));
     }
     if sources.iter().any(|source| source.state == SourceState::Partial) {
@@ -76,7 +77,7 @@ fn validate<'a>(rows: &[&'a TuningObservation], sources: &[SourceOutcome]) -> Re
             || !source_names.insert(&source.source)
             || !super::source_coverage::consistent_source(
                 Some(source),
-                rows.iter().filter(|row| row.source == source.source).map(|row| row.source.as_str()),
+                rows.iter().filter(|row| *row.source == *source.source).map(|row| row.source.as_str()),
             )
         {
             return Err(locate_error!(invalid()));

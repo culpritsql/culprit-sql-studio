@@ -2,7 +2,7 @@
 
 use culprit_check_kit::request_work::counter_metrics;
 use culprit_model::{Counter, Metric, key, t};
-use culprit_postgres_family_knowledge::maintenance_command::MaintenanceCommand;
+use family_knowledge::maintenance_command::MaintenanceCommand;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -166,9 +166,6 @@ impl PostgresMaintenanceWork {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]

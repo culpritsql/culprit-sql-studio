@@ -153,7 +153,7 @@ fn missing_row_body_and_unavailable_sql_are_explicitly_distinct() {
 fn foreign_source_scope_or_mutated_pointer_cannot_become_a_holder_report() {
     let (focus, mut context, mut row) = fixture();
     let mut wrong = source(SourceState::Partial);
-    wrong.source = "another-source".into();
+    wrong.source = culprit_model::SourceId::parse("another-source").expect("valid fixture identifier");
     assert!(explain_task_holders(&focus, &context, Some(&row), Some(&wrong)).is_err());
     row.after_task.as_mut().unwrap().blocking_session_id = Some(99);
     assert!(explain_task_holders(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).is_err());

@@ -1,5 +1,6 @@
 //! Manufactured retained-history states shared by SDK, local originals and both physical codecs.
 use super::*;
+use crate::evidence::{CommittedRange, EvidenceCapture, VerifiedOriginal};
 use crate::{LocalizedText, SourceState, format, t};
 use culprit_evidence::{
     analytical::evidence::EvidenceFamily,

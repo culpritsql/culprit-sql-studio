@@ -17,44 +17,45 @@ fn report_with_rows(rows: usize) -> Box<Report> {
     );
     report.snapshot.server.database = "application".into();
     report.snapshot.bind_identity(target.clone());
-    report.snapshot.pressure.get_or_insert_default().connection_outcomes = Some(Box::new(ConnectionOutcomeSnapshot {
-        target: target.into(),
-        context: ObservationReadContext::Collector {
-            observed_from: "2026-01-01T00:00:00Z".into(),
-            observed_until: "2026-01-01T00:00:01Z".into(),
-        },
-        sources: vec![StateSourceCoverage::observed("pg_stat_database".into(), rows as u32, true)],
-        observations: (0..rows)
-            .map(|index| ConnectionOutcomeObservation {
-                source: "pg_stat_database".into(),
-                counters: NativeCounterSet {
-                    ratios: Vec::new(),
-                    ratio_gaps: Vec::new(),
-                    identity: NativeIdentity::new("pg_stat_database")
-                        .qualified("dbid", "16384")
-                        .qualified("private-native-member", "private-member-token")
-                        .qualified("retained-native-row", index.to_string()),
-                    scope: MeasurementScope::Database,
-                    properties: BTreeMap::from([
-                        ("datname".into(), "application".into()),
-                        ("has_sessions".into(), "true".into()),
-                    ]),
-                    counters: vec![NativeCounterSample {
-                        key: "sessions".into(),
-                        value: MeasurementValue::Integer("9007199254740993".into()),
-                        unit: CounterUnit::Count,
-                        nature: CounterNature::Cumulative,
+    report.snapshot.pressure.get_or_insert_default().native.connection_outcomes =
+        Some(Box::new(ConnectionOutcomeSnapshot {
+            target: target.into(),
+            context: ObservationReadContext::Collector {
+                observed_from: "2026-01-01T00:00:00Z".into(),
+                observed_until: "2026-01-01T00:00:01Z".into(),
+            },
+            sources: vec![StateSourceCoverage::observed("pg_stat_database".into(), rows as u32, true)],
+            observations: (0..rows)
+                .map(|index| ConnectionOutcomeObservation {
+                    source: "pg_stat_database".into(),
+                    counters: NativeCounterSet {
+                        ratios: Vec::new(),
+                        ratio_gaps: Vec::new(),
+                        identity: NativeIdentity::new("pg_stat_database")
+                            .qualified("dbid", "16384")
+                            .qualified("private-native-member", "private-member-token")
+                            .qualified("retained-native-row", index.to_string()),
                         scope: MeasurementScope::Database,
-                        reset: ResetMarker::Generation("private-native-reset".into()),
-                        native_object: "pg_stat_database".into(),
-                        native_name: "sessions".into(),
-                        native_instance: None,
-                        native_type: None,
-                    }],
-                },
-            })
-            .collect(),
-    }));
+                        properties: BTreeMap::from([
+                            ("datname".into(), "application".into()),
+                            ("has_sessions".into(), "true".into()),
+                        ]),
+                        counters: vec![NativeCounterSample {
+                            key: "sessions".into(),
+                            value: MeasurementValue::Integer("9007199254740993".into()),
+                            unit: CounterUnit::Count,
+                            nature: CounterNature::Cumulative,
+                            scope: MeasurementScope::Database,
+                            reset: ResetMarker::Generation("private-native-reset".into()),
+                            native_object: "pg_stat_database".into(),
+                            native_name: "sessions".into(),
+                            native_instance: None,
+                            native_type: None,
+                        }],
+                    },
+                })
+                .collect(),
+        }));
     report
 }
 
@@ -105,12 +106,13 @@ fn unknown_outer_identity_preserves_qualified_values_but_known_conflicts_and_mal
         match change {
             "database" => data.snapshot.server.database = "another".into(),
             "scope" => {
-                data.snapshot.pressure.as_mut().unwrap().connection_outcomes.as_mut().unwrap().observations[0]
+                data.snapshot.pressure.as_mut().unwrap().native.connection_outcomes.as_mut().unwrap().observations[0]
                     .counters
                     .scope = MeasurementScope::Server
             }
             "count" => {
-                data.snapshot.pressure.as_mut().unwrap().connection_outcomes.as_mut().unwrap().sources[0].records = 0
+                data.snapshot.pressure.as_mut().unwrap().native.connection_outcomes.as_mut().unwrap().sources[0]
+                    .records = 0
             }
             _ => unreachable!(),
         }
@@ -124,13 +126,13 @@ fn unknown_outer_identity_preserves_qualified_values_but_known_conflicts_and_mal
 #[test]
 fn unavailable_native_source_is_explicit_without_counterfeit_zero_or_stale_report_fallback() {
     let mut data = report_with_rows(0);
-    data.snapshot.pressure.as_mut().unwrap().connection_outcomes.as_mut().unwrap().sources[0] =
+    data.snapshot.pressure.as_mut().unwrap().native.connection_outcomes.as_mut().unwrap().sources[0] =
         StateSourceCoverage::unavailable("pg_stat_database".into(), culprit_core::ErrorCode::PermissionDenied, None);
     let mut response = json!({});
     attach(&mut response, &data).unwrap();
     assert_eq!(response["connection_outcomes"]["sources"][0]["state"], "unavailable");
     assert_eq!(response["connection_outcomes"]["entries"], json!([]));
-    data.snapshot.pressure.as_mut().unwrap().connection_outcomes = None;
+    data.snapshot.pressure.as_mut().unwrap().native.connection_outcomes = None;
     let mut response = json!({});
     attach(&mut response, &data).unwrap();
     assert!(response.get("connection_outcomes").is_none() && response.get("connection_outcomes_unavailable").is_none());
@@ -150,7 +152,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     let directory = TestDirectory(directory);
     let mut original = report_with_rows(1);
     let stale = culprit_workspace::explain_connection_outcomes(&original.snapshot).unwrap().unwrap();
-    original.snapshot.pressure.as_mut().unwrap().connection_outcomes.as_mut().unwrap().observations[0]
+    original.snapshot.pressure.as_mut().unwrap().native.connection_outcomes.as_mut().unwrap().observations[0]
         .counters
         .identity
         .id
@@ -158,7 +160,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = culprit_workspace::resolve_snapshot(&original.snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
-    assert!(shared.pressure.as_ref().unwrap().connection_outcomes.is_none());
+    assert!(shared.pressure.as_ref().unwrap().native.connection_outcomes.is_none());
     assert!(shared.source_problem(&[culprit_core::source_id::SESSIONS]).is_some());
     let path = directory.0.join("shared-snapshot.json");
     std::fs::write(&path, serde_json::to_vec(&shared).unwrap()).unwrap();

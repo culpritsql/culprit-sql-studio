@@ -243,9 +243,9 @@ pub(crate) async fn from_query_store<R: crate::read::NativeRead>(
     let mut result = read_query_store(reader, options).await?;
     let window = finish_query_store(reader, &mut result.coverage, options.window_in_minutes()).await?;
     result.database = Some(window.database);
+    result.workload.window_hours = window.start.as_ref().zip(window.end.as_ref()).map(|_| window.hours);
     result.workload.window_start = window.start;
     result.workload.window_end = window.end;
-    result.workload.window_hours = window.start.as_ref().zip(window.end.as_ref()).map(|_| window.hours);
     result.workload.population_catalog = reader.population_catalog().cloned();
     if let Some(timeline) = &mut result.workload.timeline {
         timeline.end = result.workload.window_end.clone().ok_or_else(crate::read::invalid_data)?;

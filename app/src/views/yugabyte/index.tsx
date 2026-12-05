@@ -68,7 +68,15 @@ function YugabyteOperationalHealthLeadCards({ report }: { report: Report }) {
 
 function YugabyteQueryWork({ query }: { query: QueryStat; target: DatabaseIdentity | null }) {
   const docdb = query.costs?.docdb;
-  return docdb ? <DocdbWork metrics={docdb} basis="workload" runs={query.executions} /> : null;
+  if (!docdb) return null;
+  // The viewer displays rounded per-run values. Retained retry counters stay exact on the wire.
+  const retries = (value: string | null) => value == null ? null : Number(value);
+  return <DocdbWork metrics={{
+    ...docdb,
+    retries: retries(docdb.retries),
+    conflict_retries: retries(docdb.conflict_retries),
+    read_restarts: retries(docdb.read_restarts),
+  }} basis="workload" runs={query.executions} />;
 }
 
 export const yugabyteViews: NativeEngineViews = {

@@ -25,8 +25,12 @@ mod page_server_reads;
 mod query_wait_fragments;
 mod runtime_fragments;
 pub(crate) use page_server_reads::collected_page_server_reads;
-pub(crate) use query_wait_fragments::{compact_query_wait_fragments, query_wait_fragments};
-pub(crate) use runtime_fragments::{compact_runtime_fragments, runtime_fragments};
+#[cfg(test)]
+pub(crate) use query_wait_fragments::compact_query_wait_fragments;
+pub(crate) use query_wait_fragments::query_wait_fragments;
+#[cfg(test)]
+pub(crate) use runtime_fragments::compact_runtime_fragments;
+pub(crate) use runtime_fragments::runtime_fragments;
 mod incident_history;
 pub(crate) use incident_history::incident_history;
 mod source_overhead;
@@ -39,7 +43,9 @@ pub(crate) use blocking::blocking;
 mod configured_log_rates;
 mod connection_outcomes;
 mod instance_resources;
-pub(crate) use instance_resources::{compact_numa_nodes, instance_resources};
+#[cfg(test)]
+pub(crate) use instance_resources::compact_numa_nodes;
+pub(crate) use instance_resources::instance_resources;
 mod table_full_text;
 mod table_temporal;
 pub(crate) use table_full_text::table_full_text;
@@ -51,15 +57,20 @@ pub(crate) use full_text_populations::full_text_populations;
 mod table_memory;
 pub(crate) use backup_history::backup_history;
 pub(crate) use columnstore_rowgroups::columnstore_rowgroups;
-pub(crate) use table_memory::{compact as compact_table_memory, table_memory};
+#[cfg(test)]
+pub(crate) use table_memory::compact as compact_table_memory;
+pub(crate) use table_memory::table_memory;
 mod cdc;
 mod change_capture;
+#[cfg(test)]
 pub(crate) use change_capture::compact as compact_change_capture;
 mod change_feed;
 pub(crate) use change_feed::change_feed;
 mod database_properties;
 mod suspect_pages;
-pub(crate) use suspect_pages::{compact as compact_suspect_pages, suspect_pages};
+#[cfg(test)]
+pub(crate) use suspect_pages::compact as compact_suspect_pages;
+pub(crate) use suspect_pages::suspect_pages;
 mod hyperscale_log_components;
 mod memory_clerks;
 mod tempdb_metadata_memory;
@@ -1344,7 +1355,9 @@ pub(crate) use session_census::session_census;
 mod jobs_tests;
 
 mod group_replication;
-pub(crate) use group_replication::{compact as compact_group_replication, group_replication};
+#[cfg(test)]
+pub(crate) use group_replication::compact as compact_group_replication;
+pub(crate) use group_replication::group_replication;
 
 #[cfg(test)]
 mod hyperscale_replication_tests {
@@ -1382,21 +1395,29 @@ mod hyperscale_replication_tests {
 }
 
 mod galera;
-pub(crate) use galera::{compact as compact_galera, galera};
+#[cfg(test)]
+pub(crate) use galera::compact as compact_galera;
+pub(crate) use galera::galera;
 
 mod pool_settings;
-pub(crate) use pool_settings::{compact as compact_pool_settings, pool_settings};
+#[cfg(test)]
+pub(crate) use pool_settings::compact as compact_pool_settings;
+pub(crate) use pool_settings::pool_settings;
 
 mod managed_instance_resources;
-pub(crate) use managed_instance_resources::{
-    compact as compact_managed_instance_resources, managed_instance_resources,
-};
+#[cfg(test)]
+pub(crate) use managed_instance_resources::compact as compact_managed_instance_resources;
+pub(crate) use managed_instance_resources::managed_instance_resources;
 
 mod index_configuration;
-pub(crate) use index_configuration::{compact_index_configuration, index_configuration};
+#[cfg(test)]
+pub(crate) use index_configuration::compact_index_configuration;
+pub(crate) use index_configuration::index_configuration;
 
 mod indexed_views;
-pub(crate) use indexed_views::{compact_indexed_views, indexed_views};
+#[cfg(test)]
+pub(crate) use indexed_views::compact_indexed_views;
+pub(crate) use indexed_views::indexed_views;
 
 mod provider_acquisition;
 pub(crate) use provider_acquisition::{provider_acquisition, provider_acquisition_brief};

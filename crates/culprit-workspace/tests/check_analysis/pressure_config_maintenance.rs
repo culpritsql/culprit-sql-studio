@@ -69,8 +69,8 @@ fn extension(detector: &str, subject: &str, references: Vec<CatalogObjectRef>, s
     .into_iter()
     .find(|f| f.subject.name == "archive.wide")
     .unwrap();
-    finding.check = format!("extension.{detector}");
-    finding.id = format!("{}:{subject}", finding.check);
+    finding.check = culprit_model::CheckId::try_from(format!("extension.{detector}")).unwrap();
+    finding.id = culprit_model::FindingId::new(&finding.check, subject).unwrap();
     finding.subject.name = subject.into();
     finding.facts.catalog_refs = references;
     finding.fix.as_mut().unwrap().sql = Some(sql.into());
@@ -812,7 +812,10 @@ fn xid_age_is_judged_against_autovacuum_freeze_max_age() {
 }
 
 fn with_pressure(mut s: Snapshot, signals: Vec<Signal>) -> Snapshot {
-    s.pressure = Some(Pressure { uptime_hours: Some(72.0), signals, ..Pressure::default() });
+    s.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), signals, ..Default::default() },
+        ..Default::default()
+    });
     s
 }
 

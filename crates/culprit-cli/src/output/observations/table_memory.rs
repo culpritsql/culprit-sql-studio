@@ -25,6 +25,7 @@ pub(crate) fn table_memory(report: &TableMemoryReport) -> String {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 pub(crate) fn compact(report: &TableMemoryReport) -> serde_json::Value {
     serde_json::json!({"title":report.title,"summary":report.summary,"source":report.source,"metrics":report.metrics,"limitations":report.limitations,
         "read_complete":report.read_complete,"native_rows":report.native_rows,"observed_rows":report.observed_rows,

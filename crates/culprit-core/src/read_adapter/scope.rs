@@ -14,13 +14,30 @@ use culprit_model::identity::{SharedResourceIdentity as PortableResource, Shared
 
 impl From<SharedResourceIdentity> for PortableResource {
     fn from(value: SharedResourceIdentity) -> Self {
+        Self { engine: value.engine, kind: value.kind.into(), namespace: value.namespace, native: value.native }
+    }
+}
+
+impl From<SharedResourceKind> for ResourceKind {
+    fn from(value: SharedResourceKind) -> Self {
+        match value {
+            SharedResourceKind::Instance => Self::Instance,
+            SharedResourceKind::Pool => Self::Pool,
+            SharedResourceKind::Cluster => Self::Cluster,
+            SharedResourceKind::Node => Self::Node,
+        }
+    }
+}
+
+impl From<PortableResource> for SharedResourceIdentity {
+    fn from(value: PortableResource) -> Self {
         Self {
             engine: value.engine,
             kind: match value.kind {
-                SharedResourceKind::Instance => ResourceKind::Instance,
-                SharedResourceKind::Pool => ResourceKind::Pool,
-                SharedResourceKind::Cluster => ResourceKind::Cluster,
-                SharedResourceKind::Node => ResourceKind::Node,
+                ResourceKind::Instance => SharedResourceKind::Instance,
+                ResourceKind::Pool => SharedResourceKind::Pool,
+                ResourceKind::Cluster => SharedResourceKind::Cluster,
+                ResourceKind::Node => SharedResourceKind::Node,
             },
             namespace: value.namespace,
             native: value.native,

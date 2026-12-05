@@ -44,7 +44,7 @@ struct Frame {
     capped: bool,
 }
 pub(super) fn partition(identity: &Identity, epoch: Option<String>) -> SourcePartition {
-    SourcePartition::InstanceLocal { member: Some(identity.node_identity()), epoch }
+    SourcePartition::InstanceLocal { member: Some(identity.node_identity().into()), epoch }
 }
 
 pub(super) fn observed_partition(before: &Identity, after: &Identity) -> Result<SourcePartition> {

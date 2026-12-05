@@ -1,6 +1,6 @@
 import type { Report } from "../../gen/Report";
 import { SOURCE_IDS } from "../../lib/health-sources";
-import type { PublicSection } from "./SuspectPageHistory";
+import type { GenericSection } from "../../gen/GenericSection";
 import type { CachedRuntimeRead } from "../../gen/CachedRuntimeRead";
 import type { CapturedOperationalRead } from "../../gen/CapturedOperationalRead";
 import type { CleanupSnapshot } from "../../gen/CleanupSnapshot";
@@ -69,7 +69,6 @@ export const queryWaitFragmentsRead = (snapshot: HasObservations): RecordedQuery
 export const agentJobs = (snapshot: HasObservations): { snapshot: MssqlAgentJobsSnapshot; read_complete: boolean } | null => firstMssqlOf(snapshot, "agent-jobs");
 export const extendedEvents = (snapshot: HasObservations): MssqlExtendedEventsSnapshot | null => firstMssqlOf(snapshot, "extended-events");
 
-export function suspectPages(report: Report): PublicSection | undefined {
-  const { sections } = report as Report & { sections?: PublicSection[] };
-  return sections?.find(section => section.header.id === SOURCE_IDS.SUSPECT_PAGES);
+export function suspectPages(report: Report): GenericSection | undefined {
+  return report.sections?.find(section => section.header.id === SOURCE_IDS.SUSPECT_PAGES);
 }

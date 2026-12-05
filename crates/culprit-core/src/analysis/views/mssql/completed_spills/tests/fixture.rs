@@ -134,7 +134,11 @@ impl Evidence {
         self.sources = snapshot
             .sources
             .iter()
-            .map(|source| SourceOutcome { source: source.source.clone(), state: source.state, reason: None })
+            .map(|source| SourceOutcome {
+                source: culprit_model::SourceId::parse(&source.source).unwrap(),
+                state: source.state,
+                reason: None,
+            })
             .collect();
     }
     pub fn runtime_read(&self) -> CachedRuntimeRead {

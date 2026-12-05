@@ -274,7 +274,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
         column.default = Some(format!("'{CANARY}'"));
         format!("{}.{}", column.schema, column.table)
     };
-    reports::save(&server.ws.connection_reports_dir("shop"), &report).unwrap();
+    culprit_workspace::reports::save(&server.ws.connection_reports_dir("shop"), &report).unwrap();
 
     let tools = [
         ("findings", json!({"connection":"shop", "limit":100})),

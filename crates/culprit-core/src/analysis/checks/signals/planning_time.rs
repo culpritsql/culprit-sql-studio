@@ -1,6 +1,7 @@
 //! Measured statement planning work. Aggregate event counts establish neither plan reuse nor a recompile cause.
 
 use super::*;
+use crate::Workload;
 use crate::analysis::checks::pressure::kit::{self, ScanEvidence};
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{
@@ -10,7 +11,6 @@ use culprit_check_kit::{
 use culprit_model::{
     CheckId, Engine, EngineRefusal, Result, ServerInfo,
     finding::{Actionability, ElapsedTimeExplanation, FindingFacts},
-    workload::Workload,
 };
 use std::sync::LazyLock;
 
@@ -28,22 +28,23 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
-pub(crate) struct PlanningTimeDiagnosis<'s> {
+pub(crate) struct PlanningTimeDiagnosis<'e> {
+    pub snapshot: &'e kit::ScanEvidence<&'e Snapshot>,
     /// Compilation memory qualified by the native workload owner, keyed to original query position.
-    pub memory: Option<&'s ScanEvidence<BTreeMap<usize, crate::CompilationMemory>>>,
+    pub memory: Option<&'e ScanEvidence<BTreeMap<usize, crate::CompilationMemory>>>,
 }
 
-impl Diagnosis for PlanningTimeDiagnosis<'_> {
-    type Case<'s> = PlanningTime<'s>;
+impl<'e> Diagnosis for PlanningTimeDiagnosis<'e> {
+    type Case<'s> = PlanningTime<'e>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let fields = scan.base().fields();
+        let snapshot = *self.snapshot.open(scan)?;
         let memory = self.memory.map(|evidence| evidence.open(scan)).transpose()?;
-        let Some(workload) = fields.workload.as_ref() else {
+        let Some(workload) = snapshot.workload.as_ref() else {
             return if memory.is_none_or(BTreeMap::is_empty) {
                 Ok(Vec::new())
             } else {
@@ -53,14 +54,19 @@ impl Diagnosis for PlanningTimeDiagnosis<'_> {
         if memory.is_some_and(|memory| memory.keys().any(|position| *position >= workload.queries.len())) {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        let complete = kit::complete_workload(workload, &fields.sources);
+        let complete = kit::complete_workload(workload, &snapshot.sources);
         let memory = |query: &QueryStat| {
             let position = workload.queries.iter().position(|row| std::ptr::eq(row, query))?;
             memory?.get(&position).copied()
         };
-        Ok(cases(workload, scan.server(), scan.engine(), kit::app_queries(workload, scan.engine()), memory, |query| {
-            query_stopped(workload, query, complete).is_some()
-        })
+        Ok(cases(
+            workload,
+            scan.server(),
+            scan.engine(),
+            app_queries_in(snapshot, EngineAccess::admitted(scan.engine())),
+            memory,
+            |query| query_stopped(workload, query, complete).is_some(),
+        )
         .into_iter()
         .map(decision)
         .collect())

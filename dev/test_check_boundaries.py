@@ -298,6 +298,8 @@ class GeneratedBindingsTests(unittest.TestCase):
             (stages["core"] / nested).write_text("recursive shadow")
             self.assertEqual(staged_bindings(reference, stages)[nested], b"protocol")
             self.assertEqual(staged_bindings(reference, stages)["CollectionDescription.ts"], b"core")
+            (stages["protocol"] / nested).write_bytes(b"protocol \t\n")
+            self.assertEqual(staged_bindings(reference, stages)[nested], b"protocol\n")
             (stages["protocol"] / nested).unlink()
             with self.assertRaisesRegex(ValueError, "protocol: missing owned bindings: " + nested):
                 staged_bindings(reference, stages)

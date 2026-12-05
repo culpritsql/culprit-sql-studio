@@ -11,6 +11,7 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_core::engine_ids;
+use culprit_core::telemetry::DatabaseIdentityExt;
 
 fn layout() -> Rec {
     replace(&layout_row(), &[("replicas", Val::Int(1)), ("waits", Val::Int(0))])

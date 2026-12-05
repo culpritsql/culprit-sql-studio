@@ -226,9 +226,15 @@ fn words(case: &TableBloat<'_>, qualified: impl Fn(&str, &str) -> String, quote:
 
 fn bloated_words(b: &Bloated<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
     let Bloated { table: t, bloat, size, share, dead, .. } = *b;
-    let mut words = Words::default();
-    words.title =
-        t!("check.table_bloat.title", table = &t.name, share = format::percent(share), bloat = format::bytes(bloat));
+    let mut words = Words {
+        title: t!(
+            "check.table_bloat.title",
+            table = &t.name,
+            share = format::percent(share),
+            bloat = format::bytes(bloat)
+        ),
+        ..Words::default()
+    };
     let mut summary = vec![t!(
         "check.table_bloat.summary.estimate",
         table = &t.name,

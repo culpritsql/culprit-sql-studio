@@ -341,18 +341,27 @@ impl Out {
                         culprit_core::NodeState::Done => out.paint(DIM, &t!("cli.progress.state.done")),
                     };
                     let fraction = p.fraction().unwrap_or(0.0);
-                    let over = if p.est_rows >= 1.0 && p.rows > p.est_rows * 1.5 {
-                        let factor = t!("common.factor", n = format::count(p.rows / p.est_rows));
+                    let over = if let Some((rows, estimate)) =
+                        p.rows.zip(p.est_rows).filter(|(rows, estimate)| *estimate >= 1.0 && *rows > *estimate * 1.5)
+                    {
+                        let factor = t!("common.factor", n = format::count(rows / estimate));
                         out.paint(YELLOW, &format!(" {}", t!("cli.progress.over_estimate", factor = factor)))
                     } else {
                         String::new()
                     };
-                    let rows = t!(
-                        "cli.progress.rows",
-                        n = p.est_rows,
-                        done = format::count(p.rows),
-                        estimated = format::count(p.est_rows)
-                    );
+                    let rows = match (p.rows, p.est_rows) {
+                        (Some(rows), Some(estimate)) => t!(
+                            "cli.progress.rows",
+                            n = estimate,
+                            done = format::count(rows),
+                            estimated = format::count(estimate)
+                        ),
+                        (Some(rows), None) => format::count(rows),
+                        (None, Some(estimate)) => {
+                            t!("cli.progress.rows_estimated", n = estimate, count = format::count(estimate))
+                        }
+                        (None, None) => String::new(),
+                    };
                     format!(
                         "{} {:>4}  {}{}  {rows}{}  {}",
                         bar(fraction, 10),

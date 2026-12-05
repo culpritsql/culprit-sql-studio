@@ -232,8 +232,8 @@ mod telemetry_measurement {
                 scope: crate::CounterScope::Cluster,
                 complete: true,
                 members: [
-                    ("node-a".into(), Some("2026-10-01T00:00:00Z".into())),
-                    ("node-b".into(), Some("2026-10-02T00:00:00Z".into())),
+                    ("node-a".into(), Some(culprit_model::UtcInstant::parse("2026-10-01T00:00:00Z").unwrap())),
+                    ("node-b".into(), Some(culprit_model::UtcInstant::parse("2026-10-02T00:00:00Z").unwrap())),
                 ]
                 .into(),
             });
@@ -258,7 +258,7 @@ mod telemetry_measurement {
                 .as_mut()
                 .unwrap()
                 .members
-                .insert("node-b".into(), Some("2026-10-23T12:00:00Z".into()));
+                .insert("node-b".into(), Some(culprit_model::UtcInstant::parse("2026-10-23T12:00:00Z").unwrap()));
             later.bind_identity(identity.clone());
             assert_eq!(a.counter_transition(&later.workload_measurement().unwrap()), CounterTransition::Reset);
             later.workload.as_mut().unwrap().counter_set.as_mut().unwrap().members.remove("node-b");

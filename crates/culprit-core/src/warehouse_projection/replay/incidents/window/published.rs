@@ -1,5 +1,6 @@
 //! Published output remains tied to exact selected inputs. Neither arrival time nor a native label places a row.
 use super::*;
+use crate::evidence::NativeCaptureRows;
 mod placement;
 use placement::ObservationTimes;
 

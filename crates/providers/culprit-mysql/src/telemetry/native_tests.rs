@@ -179,7 +179,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
             observed,
             &culprit_core::RuntimeQuantile::HistogramUpperBound {
                 lower: None,
-                upper: culprit_core::RuntimeDuration::Picoseconds { value: value.to_string() },
+                upper: culprit_core::RuntimeDuration::Picoseconds { value: culprit_core::Counter::new(value) },
             }
         );
     }
@@ -601,7 +601,7 @@ async fn scans_and_live_share_the_owned_reader_and_native_catalog_queries() {
         .unwrap();
     assert_eq!(unsupported.state, culprit_core::SourceState::Unavailable);
     assert!(unsupported.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
-    assert!(snapshot.pressure.as_ref().is_none_or(|pressure| pressure.resource_counters.is_none()));
+    assert!(snapshot.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));
     let live = provider.live().await.unwrap();
     assert!(!live.taken_at.is_empty());
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);

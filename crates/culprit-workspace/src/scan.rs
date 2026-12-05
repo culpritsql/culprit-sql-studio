@@ -511,7 +511,16 @@ mod tests {
             catalog: None,
         };
 
-        assert!(scan.finish(workspace.connection_service().durable_routes(), route).await.is_err());
+        assert!(
+            scan.finish(
+                workspace.connection_service().durable_routes(),
+                route,
+                workspace.paths.config.clone(),
+                workspace.secrets.clone(),
+            )
+            .await
+            .is_err()
+        );
         assert_eq!(reports::report_ids(&dir), ["20261110T080000Z"]);
     }
 

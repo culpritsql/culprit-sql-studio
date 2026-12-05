@@ -227,13 +227,15 @@ async fn a_qualified_materialization_read_preserves_the_finite_pending_range_but
 
 #[test]
 fn an_open_invalidation_or_missing_watermark_does_not_claim_a_changed_historical_bucket() {
-    let open = row(&[
-        ("watermark", Some("1762000000000000")),
-        ("lowest_modified_value", Some("1761900000000000")),
-        ("greatest_modified_value", Some("9223372036854775807")),
-    ]);
-    assert!(materialization(&open).unwrap().unwrap().pending.is_none());
-    assert!(materialization(&aggregate(None)).unwrap().is_none());
+    let aggregate = aggregate(None);
+    let open = replace(&aggregate, "watermark", Some("1762000000000000"));
+    let open = replace(&open, "lowest_modified_value", Some("1761900000000000"));
+    let open = replace(&open, "greatest_modified_value", Some("9223372036854775807"));
+    let open = jobs::ContinuousAggregateRow::decode(|name| open.value(name)).unwrap();
+    let state = open.materialization.unwrap();
+    let projected = TimescaleMaterialization::from_native_micros(state.watermark, state.modified_range).unwrap();
+    assert!(projected.pending.is_none());
+    assert!(jobs::ContinuousAggregateRow::decode(|name| aggregate.value(name)).unwrap().materialization.is_none());
 }
 
 #[tokio::test]

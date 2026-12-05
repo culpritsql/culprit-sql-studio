@@ -123,7 +123,7 @@ fn duplicate_index_finding_decision<'s>(
     let (a, b) = (d.index, d.keeper);
     let table_name = format!("{}.{}", a.schema, a.table);
     let mut decision = IndexDecision::new(
-        &format!("{}.{}", table_name, a.name),
+        format!("{}.{}", table_name, a.name),
         subject(SubjectKind::Index, format!("{}.{}", table_name, a.name)),
     );
     decision.severity = d.severity;
@@ -154,11 +154,13 @@ fn duplicate_index_finding_decision<'s>(
 fn word_duplicate(d: &DuplicateIndex<'_>) -> Words {
     let (a, b) = (d.index, d.keeper);
     let table_name = format!("{}.{}", a.schema, a.table);
-    let mut words = Words::default();
-    words.title = if d.exact {
-        t!("check.duplicate_index.title.same_keys", index = &a.name, keeper = &b.name, table = &a.table)
-    } else {
-        t!("check.duplicate_index.title.covered", index = &a.name, keeper = &b.name, table = &a.table)
+    let mut words = Words {
+        title: if d.exact {
+            t!("check.duplicate_index.title.same_keys", index = &a.name, keeper = &b.name, table = &a.table)
+        } else {
+            t!("check.duplicate_index.title.covered", index = &a.name, keeper = &b.name, table = &a.table)
+        },
+        ..Words::default()
     };
     words.summary = [
         t!(

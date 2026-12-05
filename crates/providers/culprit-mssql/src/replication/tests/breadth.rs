@@ -201,7 +201,7 @@ async fn scan_retains_the_same_raw_read_with_actual_family_visibility_but_no_bor
     let mut snapshot = scan_snapshot();
     collect_from(&mut reader, 3, "controlled permission guidance", &mut snapshot).await;
     let pressure = snapshot.pressure.as_ref().unwrap();
-    let raw = pressure.replication.as_ref().unwrap();
+    let raw = pressure.native.replication.as_ref().unwrap();
     assert!(raw.is_valid());
     assert!(matches!(raw.context, culprit_core::telemetry::ObservationReadContext::Collector { .. }));
     assert!(raw.context.native().is_none());
@@ -231,7 +231,7 @@ async fn unconfirmed_scan_shutdown_publishes_neither_native_facts_nor_legacy_met
         let mut snapshot = scan_snapshot();
         collect_from(&mut reader, 3, "controlled permission guidance", &mut snapshot).await;
         let pressure = snapshot.pressure.as_ref().unwrap();
-        assert!(pressure.replication.is_none() && pressure.replicas.is_empty());
+        assert!(pressure.native.replication.is_none() && pressure.replicas.is_empty());
         assert!(snapshot.settings.iter().all(|setting| setting.name != culprit_core::REPLICA_SETTING));
         assert!(snapshot.sources.iter().any(|source| source.source == culprit_core::source_id::REPLICATION
             && source.state == culprit_core::SourceState::Unavailable));
@@ -249,7 +249,7 @@ async fn confirmed_scan_preserves_a_failed_native_family_and_the_other_family_wi
     ]);
     let mut snapshot = scan_snapshot();
     collect_from(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
-    let raw = snapshot.pressure.as_ref().unwrap().replication.as_ref().unwrap();
+    let raw = snapshot.pressure.as_ref().unwrap().native.replication.as_ref().unwrap();
     assert!(raw.is_valid());
     assert_eq!(raw.sources[0].state, culprit_core::SourceState::Collected);
     assert_eq!(raw.sources[1].state, culprit_core::SourceState::Unavailable);
@@ -292,7 +292,7 @@ async fn unconfirmed_shutdown_keeps_the_existing_native_family_failure_without_p
     reader.shutdown = culprit_core::telemetry::SourceShutdown::Unconfirmed;
     let mut snapshot = scan_snapshot();
     collect_from(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
-    assert!(snapshot.pressure.as_ref().unwrap().replication.is_none());
+    assert!(snapshot.pressure.as_ref().unwrap().native.replication.is_none());
     assert!(snapshot.pressure.as_ref().unwrap().replicas.is_empty());
     assert!(snapshot.settings.iter().all(|setting| setting.name != culprit_core::REPLICA_SETTING));
     for source in [Selection::GeoLinks.source(), culprit_core::source_id::REPLICATION] {

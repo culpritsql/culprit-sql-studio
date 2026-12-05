@@ -96,7 +96,15 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
             caveats: Vec::new(),
             last_seen: None,
             inactive: false,
-            facts: FindingFacts { refine_role, signal_slot, explains_elapsed_time, ..Default::default() },
+            facts: FindingFacts {
+                base: culprit_model::finding::FindingFacts {
+                    refine_role,
+                    signal_slot,
+                    explains_elapsed_time,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
         },
     }
 }
@@ -421,7 +429,7 @@ pub fn supports_online_index_in(snapshot: &Snapshot, profile: &crate::Profile) -
     profile.supports_online_rebuild(profile.server_policy(&snapshot.server))
 }
 
-/// [`create_index_sql_in`] for an index that holds only the rows `filter` keeps.
+/// Create an index that holds only the rows `filter` keeps.
 pub fn create_filtered_index_sql_in(
     snapshot: &Snapshot,
     schema: &str,
@@ -432,18 +440,6 @@ pub fn create_filtered_index_sql_in(
     profile: &crate::Profile,
 ) -> Option<String> {
     index_sql(snapshot, profile, IndexTarget::Catalog { schema, table }, keys, include, Some(filter))
-}
-
-/// A new index on `schema.table` in the engine's dialect, online where the server's edition can build it so.
-pub fn create_index_sql_in(
-    snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
-    keys: &[String],
-    include: &[String],
-    profile: &crate::Profile,
-) -> Option<String> {
-    index_sql(snapshot, profile, IndexTarget::Catalog { schema, table }, keys, include, None)
 }
 
 pub(crate) fn create_statement_index_sql_in(

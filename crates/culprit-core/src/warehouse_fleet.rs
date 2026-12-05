@@ -1,4 +1,6 @@
 //! Source-free estate triage over authenticated archive publications and derived diagnoses.
+#[cfg(test)]
+use culprit_protocol::PublishedResourceSelector;
 pub use culprit_protocol::{
     DEFAULT_WAREHOUSE_FLEET_MAX_AGE_SECONDS, MAX_WAREHOUSE_FLEET_AGE_SECONDS, MAX_WAREHOUSE_FLEET_PAGE_ROWS,
     WarehouseCollectorTarget, WarehouseFleetCursor, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetGap,

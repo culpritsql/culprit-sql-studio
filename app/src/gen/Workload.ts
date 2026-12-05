@@ -3,12 +3,17 @@ import type { BaselineReference } from "./BaselineReference";
 import type { CounterSet } from "./CounterSet";
 import type { LocalizedText } from "./LocalizedText";
 import type { NativeIdentity } from "./NativeIdentity";
+import type { PlanVariant } from "./PlanVariant";
+import type { PortablePlan } from "./PortablePlan";
+import type { QueryCosts } from "./QueryCosts";
 import type { QueryStat } from "./QueryStat";
 import type { RuntimePopulationCatalog } from "./RuntimePopulationCatalog";
+import type { StatementTemporaryWork } from "./StatementTemporaryWork";
 import type { Timeline } from "./Timeline";
+import type { WaitStat } from "./WaitStat";
 import type { WorkloadKind } from "./WorkloadKind";
 
-export type Workload = { 
+export type Workload<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitStat, T = StatementTemporaryWork> = { 
 /**
  * The actual source-native execution population behind these statistics. None establishes no physical owner.
  */
@@ -37,7 +42,7 @@ windowed: boolean,
  * history (SQLite). Its period is what the log's own timestamps span, which may have ended long before the scan;
  * a log without timestamps covers a period nobody can say. `None` when the database's statistics are the source.
  */
-log: string | null, window_start: string | null, window_end: string | null, window_hours: number, total_time_ms: number, total_cpu_ms: number | null, total_executions: number, query_count: number, queries: Array<QueryStat>, 
+log: string | null, window_start: string | null, window_end: string | null, window_hours: number | null, total_time_ms: number, total_cpu_ms: number | null, total_executions: number, query_count: number, queries: Array<QueryStat<P, C, V, W, T>>, 
 /**
  * Database time across the window, oldest first. `None` when the source keeps no history and Culprit has no
  * earlier scans of this connection to compare with.

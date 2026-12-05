@@ -126,12 +126,12 @@ fn a_filtered_index_does_not_serve_a_foreign_key() {
     .findings
     .into_iter()
     .find(|f| f.check == "unindexed-fk")
-    .map(|f| f.id)
+    .map(|f| f.base.id)
     .expect("the demo has an unindexed foreign key");
     let fk = s
         .foreign_keys
         .iter()
-        .find(|fk| id == format!("unindexed-fk:{}.{}({})", fk.schema, fk.table, fk.columns.join(",")))
+        .find(|fk| id.as_str() == format!("unindexed-fk:{}.{}({})", fk.schema, fk.table, fk.columns.join(",")))
         .unwrap()
         .clone();
     let with_index = |filter: Option<&str>| {
@@ -232,7 +232,7 @@ fn an_index_added_this_week_is_not_unused_yet() {
     // Created two and a half days before the scan.
     index(&mut s).created_at_latest = Some("2026-10-09T00:51:00Z".into());
     let (f, cleaned) = unused(&s);
-    assert!(f.is_none(), "{:?}", f.map(|f| f.summary));
+    assert!(f.is_none(), "{:?}", f.map(|f| f.base.summary));
     assert!(!cleaned);
 
     // Twelve days old, it is unused, over the days it has existed rather than the counters' 41 days.
@@ -439,7 +439,14 @@ fn one_request_seen_waiting_for_a_worker_is_worth_watching_not_high() {
             SignalScope::Now,
         )
     };
-    s.pressure = Some(Pressure { uptime_hours: Some(120.0), signals: vec![signal(1.0)], ..Default::default() });
+    s.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure {
+            uptime_hours: Some(120.0),
+            signals: vec![signal(1.0)],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let report = {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

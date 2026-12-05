@@ -2,7 +2,7 @@ use culprit_core::engines::ids;
 
 use super::*;
 use culprit_core::{EngineRefusal, i18n};
-use culprit_model::DateCastIndexUse;
+use culprit_model::{DateCastIndexUse, catalog_key};
 use culprit_plans::{PlanReadError, PlanReadStep, PlanSource, read_plan_in};
 
 fn with_inputs(plan: &Plan, check: impl Fn(PlanInput<'_>)) {
@@ -364,9 +364,7 @@ fn plan_policy_f64_eager_spool() {
     );
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.engine = ids::MSSQL;
-        {
-            plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager)
-        };
+        plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
     });
     assert_excluded_owner(&plan);
     assert_foreign_facts_are_refused(&plan);

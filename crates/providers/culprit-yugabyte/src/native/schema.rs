@@ -127,20 +127,19 @@ impl Kind {
             let mut counters = vec![];
             if matches!(self, Self::Tables)
                 && let Some(estimate) = crate::row::Columns(row).finite("row_estimate")?
+                && estimate >= 0.0
             {
-                if estimate >= 0.0 {
-                    counters.push(NativeCounterSample {
-                        value: MeasurementValue::Real(estimate),
-                        ..NativeCounterSample::gauge(
-                            "estimated-rows",
-                            0,
-                            CounterUnit::Count,
-                            MeasurementScope::Node,
-                            "pg_class",
-                            "reltuples",
-                        )
-                    });
-                }
+                counters.push(NativeCounterSample {
+                    value: MeasurementValue::Real(estimate),
+                    ..NativeCounterSample::gauge(
+                        "estimated-rows",
+                        0,
+                        CounterUnit::Count,
+                        MeasurementScope::Node,
+                        "pg_class",
+                        "reltuples",
+                    )
+                });
             }
             let measurements = NativeCounterSet {
                 ratios: Vec::new(),

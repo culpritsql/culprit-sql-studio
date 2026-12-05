@@ -50,10 +50,22 @@ async fn native_file_identity_and_integer_costs_survive_export_and_application_p
     assert_eq!((app[0].scope, app[0].database.as_deref()), (Some(FileScope::Database), Some("shop")));
     assert_eq!((app[0].reads, app[0].write_ms), (10.0, Some(1800.0)));
     assert_eq!(app[0].stats_reset, None);
-    assert_eq!(app[0].queued_read_ms, counters[0].queued_read_ms);
-    assert_eq!(app[0].queued_write_ms, counters[0].queued_write_ms);
-    assert_eq!(app[0].logical_size, counters[0].logical_size);
-    assert_eq!(app[0].maximum_size, counters[0].maximum_size);
+    assert_eq!(
+        serde_json::to_value(app[0].queued_read_ms).unwrap(),
+        serde_json::to_value(&counters[0].queued_read_ms).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(app[0].queued_write_ms).unwrap(),
+        serde_json::to_value(&counters[0].queued_write_ms).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&app[0].logical_size).unwrap(),
+        serde_json::to_value(&counters[0].logical_size).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&app[0].maximum_size).unwrap(),
+        serde_json::to_value(&counters[0].maximum_size).unwrap()
+    );
     assert_eq!(app[0].avg_read_ms(), Some(4.0), "governance time is not subtracted or turned into physical disk time");
     let raw = observations(counters);
     assert_eq!(raw[0].key, "2:1");
@@ -137,8 +149,14 @@ async fn native_file_page_units_and_catalog_sentinels_remain_distinct_from_unkno
         assert_eq!(counters[0].maximum_size, expected_maximum);
         assert_eq!(counters[0].size_on_disk_bytes.as_deref(), Some("8192"));
         let app = display(&counters);
-        assert_eq!(app[0].logical_size, counters[0].logical_size);
-        assert_eq!(app[0].maximum_size, counters[0].maximum_size);
+        assert_eq!(
+            serde_json::to_value(&app[0].logical_size).unwrap(),
+            serde_json::to_value(&counters[0].logical_size).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&app[0].maximum_size).unwrap(),
+            serde_json::to_value(&counters[0].maximum_size).unwrap()
+        );
         assert_eq!(reader.calls.len(), 1);
         assert!(observations(counters).iter().all(culprit_core::Observation::is_valid));
     }
@@ -157,7 +175,10 @@ async fn unavailable_governance_fields_remain_unknown_and_native_zero_is_preserv
             let counters = read(&mut reader, selection, 500).await.unwrap();
             assert_eq!(counters[0].queued_read_ms.as_deref(), expected);
             assert_eq!(counters[0].queued_write_ms.as_deref(), Some("0"));
-            assert_eq!(display(&counters)[0].queued_read_ms, counters[0].queued_read_ms);
+            assert_eq!(
+                serde_json::to_value(display(&counters)[0].queued_read_ms).unwrap(),
+                serde_json::to_value(&counters[0].queued_read_ms).unwrap()
+            );
             assert_eq!(display(&counters)[0].read_ms, Some(40.0));
             assert_eq!(reader.calls.len(), 1);
         }

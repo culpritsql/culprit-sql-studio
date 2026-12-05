@@ -88,7 +88,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(culprit_core::facts::mssql::memory_clerks(evidence), Some(read));
     assert!(
         report.snapshot.pressure.as_ref().is_none_or(|pressure| {
-            pressure.resource_counters.as_deref().is_none_or(|sets| !sets.iter().any(memory_clerk_candidate))
+            pressure.native.resource_counters.as_deref().is_none_or(|sets| !sets.iter().any(memory_clerk_candidate))
         }),
         "captured rows are not copied into the unqualified live snapshot path"
     );
@@ -208,6 +208,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
                 .requested
                 .pressure
                 .get_or_insert_with(Default::default)
+                .native
                 .resource_counters
                 .get_or_insert_with(Vec::new)
                 .push(set.as_ref().clone());

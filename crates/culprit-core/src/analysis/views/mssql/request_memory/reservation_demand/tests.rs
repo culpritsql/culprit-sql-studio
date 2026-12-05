@@ -232,7 +232,10 @@ fn foreign_source_database_and_native_point_cannot_be_borrowed_for_a_reservation
             "source" => rows[1].source = "foreign-native-source".into(),
             "database" => rows[1].request.as_mut().unwrap().database = Some("foreign-db".into()),
             "clock" => rows[1].observed_at = "2020-01-01T08:01:00.001Z".into(),
-            "coverage" => source.source = "foreign-native-source".into(),
+            "coverage" => {
+                source.source =
+                    culprit_model::SourceId::parse("foreign-native-source").expect("valid fixture identifier")
+            }
             _ => unreachable!(),
         }
         assert!(

@@ -48,7 +48,10 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                         let owner = roster.require(&server.engine).unwrap();
                         server.set_platform_in(Some(Platform::AzureSqlManagedInstance), owner).unwrap()
                     };
-                    snapshot.pressure = Some(Pressure { uptime_hours: Some(0.5), ..Default::default() });
+                    snapshot.pressure = Some(Pressure {
+                        base: culprit_model::resources::Pressure { uptime_hours: Some(0.5), ..Default::default() },
+                        ..Default::default()
+                    });
                     assert_source(&snapshot, WaitScope::SinceStartup, &format!("{server} 30 minutes ago"));
                     {
                         let server = &mut snapshot.server;
@@ -80,7 +83,10 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     snapshot.server.product = "MariaDB 11.8.9".into();
                     workload.window_hours = Some(2.0);
                     snapshot.workload = Some(workload);
-                    snapshot.pressure = Some(Pressure { uptime_hours: Some(0.5), ..Default::default() });
+                    snapshot.pressure = Some(Pressure {
+                        base: culprit_model::resources::Pressure { uptime_hours: Some(0.5), ..Default::default() },
+                        ..Default::default()
+                    });
                     assert_source(
                         &snapshot,
                         WaitScope::Statements,

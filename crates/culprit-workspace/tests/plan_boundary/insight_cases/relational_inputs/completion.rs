@@ -138,9 +138,7 @@ fn incomplete_repeated_threaded_unqualified_and_partial_access_never_claim_compl
             "reexecuted" => {
                 crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.act_executions = Some(2.0);
-                    {
-                        plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].executions = Some("2".into())
-                    };
+                    plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].executions = Some("2".into());
                 });
             }
             "rewound" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {

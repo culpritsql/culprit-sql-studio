@@ -22,6 +22,10 @@ const FIXTURE_DISPATCH_CAP: u32 = 2 + 4 + 9 + 6 + 12 + 10 + 3 + 6 + 3 + 11;
 struct Factory(MssqlProvider);
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> culprit_core::Result<Box<dyn TelemetrySource>> {
         self.0.telemetry_source(request)
     }

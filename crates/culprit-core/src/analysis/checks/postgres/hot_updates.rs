@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use crate::{ForeignKey, IndexStat, engine_ids};
+use crate::{ForeignKey, IndexStat};
 use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words};
 
 use crate::analysis::checks::config::kit;
@@ -33,6 +33,7 @@ check!(
 pub(super) const COLD_UPDATES_MEDIUM_PER_DAY: f64 = 1_000_000.0;
 
 /// A table with indexes where fewer than half of 10,000 or more updates were HOT.
+#[derive(Clone)]
 pub struct ColdUpdates<'s> {
     table: &'s TableStat,
     updates: f64,
@@ -237,30 +238,29 @@ fn words(cold: &ColdUpdates<'_>, qualified: impl Fn(&str, &str) -> String) -> Wo
     words
 }
 
-pub struct HotUpdatesDiagnosis<'a>(kit::Bound<Vec<&'a ForeignKey>>);
+pub struct HotUpdatesDiagnosis<'a>(kit::Bound<Vec<ColdUpdates<'a>>>);
 
 impl<'a> HotUpdatesDiagnosis<'a> {
     pub fn from_snapshot(snapshot: &'a Snapshot, access: crate::EngineAccess) -> culprit_model::Result<Self> {
         access.require_owner(&snapshot.server.engine)?;
         access.require_owner(crate::engine_ids::POSTGRES)?;
-        kit::Bound::from_snapshot(snapshot, crate::analysis::checks::indexes::enforced_foreign_keys(snapshot).collect())
-            .map(Self)
+        let cases = cold_updates(snapshot, access).into_iter().map(|(_, case)| case).collect();
+        kit::Bound::from_snapshot(snapshot, cases).map(Self)
     }
 }
 
 static DECLARATION: LazyLock<CheckDecl> =
     LazyLock::new(|| kit::declared("hot-updates", Category::Maintenance, kit::POSTGRES));
 
-impl Diagnosis for HotUpdatesDiagnosis<'_> {
-    type Case<'s> = ColdUpdates<'s>;
+impl<'a> Diagnosis for HotUpdatesDiagnosis<'a> {
+    type Case<'s> = ColdUpdates<'a>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
 
-    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<ColdUpdates<'s>>>> {
-        let catalog = scan.base().fields();
-        Ok(cold_updates_from(&catalog.tables, &catalog.indexes, self.0.read(scan)?).into_iter().map(evidence).collect())
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Self::Case<'s>>>> {
+        Ok(self.0.read(scan)?.iter().cloned().map(evidence).collect())
     }
 
     fn verdict(&self, case: &ColdUpdates<'_>) -> Verdict {

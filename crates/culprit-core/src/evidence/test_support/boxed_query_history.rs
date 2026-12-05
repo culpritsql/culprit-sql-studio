@@ -82,8 +82,8 @@ pub fn boxed_query_history_evidence() -> (CollectionDescription, Vec<TelemetryRe
     completed.acquisition_owner.as_mut().unwrap().observed_until = "2020-01-01T08:00:01.123456789Z".into();
     completed.population_catalog = Some(crate::NativeRuntimePopulationCatalog {
         membership: crate::RuntimePopulationMembership::ObservedWindow {
-            from: completed.interval.from.clone(),
-            until: completed.interval.until.clone(),
+            from: culprit_model::UtcInstant::parse(&completed.interval.from).unwrap(),
+            until: culprit_model::UtcInstant::parse(&completed.interval.until).unwrap(),
         },
         source: crate::source_id::QUERY_STORE.into(),
         partitioned: true,

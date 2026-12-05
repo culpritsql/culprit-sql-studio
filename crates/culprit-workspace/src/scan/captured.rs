@@ -289,6 +289,7 @@ impl CapturedScanEvidence {
                 if culprit_core::facts::mssql::memory_clerks(snapshot).is_some()
                     || snapshot.pressure.as_ref().is_some_and(|pressure| {
                         pressure
+                            .native
                             .resource_counters
                             .as_deref()
                             .is_some_and(|sets| sets.iter().any(memory_clerk_candidate))

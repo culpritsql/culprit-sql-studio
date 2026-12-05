@@ -798,7 +798,7 @@ mod tests {
                 let owner = roster.require(&server.engine).unwrap();
                 server.set_platform_in(platform, owner).unwrap()
             };
-            unstable(s).fix.unwrap()
+            unstable(s).base.fix.unwrap()
         };
         let fix = rare(None);
         assert!(
@@ -835,7 +835,7 @@ mod tests {
         next.plan = None;
         let f = unstable(s);
         assert!(f.inactive, "it stopped");
-        let fix = f.fix.unwrap();
+        let fix = f.fix.as_ref().unwrap();
         assert!(fix.summary.contains("This statement no longer runs."), "{}", fix.summary);
         assert!(fix.summary.contains("2885972271926804069") && fix.summary.contains("88 ms"));
         assert!(fix.summary.contains("do not establish a current problem"));
@@ -906,7 +906,7 @@ mod tests {
             "{}",
             f.summary
         );
-        let fix = f.fix.unwrap();
+        let fix = f.fix.as_ref().unwrap();
         assert!(fix.summary.contains("equivalent input classes and work"), "{}", fix.summary);
         assert!(fix.summary.contains("Inspect the blocking transaction"), "{}", fix.summary);
         assert!(fix.sql.is_none());
@@ -985,7 +985,7 @@ mod tests {
                 "{}",
                 finding.summary
             );
-            let fix = finding.fix.unwrap();
+            let fix = finding.fix.as_ref().unwrap();
             assert!(fix.summary.contains("Inspect the blocking transaction"), "{}", fix.summary);
             assert!(
                 fix.summary.contains("Establish the mechanism before changing parameterization"),

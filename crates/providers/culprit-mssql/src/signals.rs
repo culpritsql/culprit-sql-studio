@@ -62,7 +62,7 @@ pub(crate) async fn collect(
         // to a Query Store population, even when that population contains the same statement hash.
         let hashes = participant_hashes(participants);
         if let Some(grants) = crate::grants::collect_application(provider, probe, &mut coverage, &hashes).await {
-            pressure.grants.push(grants);
+            pressure.native.grants.push(grants);
         }
         let azure = probe.is_azure_sql_database();
         let files = files(pool.clone(), azure).await.map_err(|error| {

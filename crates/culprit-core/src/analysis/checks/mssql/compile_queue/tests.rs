@@ -10,7 +10,10 @@ fn observed_queue() -> Snapshot {
     snapshot.taken_at = "2026-11-13T10:00:00Z".into();
     let mut signal = Signal::new(signal_id::COMPILATION_WAITING, "fixture", 2.0, SignalUnit::Count, SignalScope::Now);
     signal.measurement_scope = Some(MeasurementScope::Database);
-    snapshot.pressure = Some(Pressure { signals: vec![signal], ..Default::default() });
+    snapshot.pressure = Some(Pressure {
+        base: culprit_model::resources::Pressure { signals: vec![signal], ..Default::default() },
+        ..Default::default()
+    });
     let mut database = snapshot.database_identity();
     database.incarnation = Some("native-compilation-database".into());
     snapshot.identity = Some(database.clone());
@@ -231,7 +234,7 @@ fn old_future_unmeasured_or_peak_only_memory_never_identifies_a_recent_candidate
         }
         .remove(0);
         assert!(finding.queries.is_empty());
-        assert!(!finding.fix.unwrap().summary.is_empty(), "missing attribution still needs a next step");
+        assert!(!finding.fix.as_ref().unwrap().summary.is_empty(), "missing attribution still needs a next step");
     }
 }
 

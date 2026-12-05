@@ -175,7 +175,7 @@ impl SqlExecutor {
             let elevated = trust::elevated(client).await?;
             trust::begin(&mut &*client, elevated, self.connector.policy().plan.withheld).await?;
             cleanup_needed = true;
-            let registered = async {
+            let registered: Result<Vec<String>> = async {
                 client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error)?;
                 let mut virtual_names = Vec::new();
                 for raw_idx in indexes {

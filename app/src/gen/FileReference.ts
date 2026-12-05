@@ -3,8 +3,9 @@ import type { FileIoContext } from "./FileIoContext";
 import type { FileKind } from "./FileKind";
 import type { FileScope } from "./FileScope";
 import type { FileWriteOperation } from "./FileWriteOperation";
+import type { RedactionToken } from "./RedactionToken";
 
 /**
  * Identity of a measured storage source, without its display wording or counters.
  */
-export type FileReference = { name: string, kind: FileKind, context: FileIoContext, database: string | null, scope: FileScope | null, stats_reset: string | null, write_operation: FileWriteOperation | null, };
+export type FileReference = { name: string, name_token?: RedactionToken, kind: FileKind, context: FileIoContext, database: string | null, scope: FileScope | null, stats_reset: string | null, write_operation: FileWriteOperation | null, };

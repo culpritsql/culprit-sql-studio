@@ -177,7 +177,7 @@ fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sq
     let payload = &projected["_projection"]["payloads"][0];
     assert_eq!(payload["pointer"], "/record/data/statement");
     assert_eq!(payload["preview_truncated"], true);
-    assert!(payload["preview"].as_str().unwrap().len() <= MAX_PREVIEW_BYTES);
+    assert!(payload["preview"].as_str().unwrap().len() <= 1024);
     assert!(projected["record"]["data"]["statement"]["text"].is_null());
     assert_eq!(serde_json::to_vec(&activity).unwrap(), original);
     let projected = wire(schema::activity::observations(&[]).unwrap(), &projected);

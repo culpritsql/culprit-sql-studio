@@ -1,5 +1,6 @@
 use super::*;
 use crate::collected_evidence::{RetainedEvidenceFixture as Fixture, catalogs::CatalogContext};
+use culprit_core::SnapshotDraft;
 #[cfg(test)]
 use culprit_core::engine_ids;
 use culprit_core::evidence::EvidenceCapture;
@@ -43,7 +44,7 @@ impl Check for PopulationDependentFinding {
     }
     fn run_in(
         &self,
-        snapshot: &Snapshot,
+        snapshot: &SnapshotDraft,
         engine: culprit_core::EngineAccess,
         plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
@@ -112,7 +113,7 @@ impl culprit_core::analysis::pipeline::Prepare for CatalogWitness {
     }
     fn prepare_in_roster(
         &self,
-        snapshot: &mut Snapshot,
+        snapshot: &mut SnapshotDraft,
         _: culprit_core::EngineAccess,
         _: &culprit_core::Roster,
     ) -> culprit_core::Result<()> {

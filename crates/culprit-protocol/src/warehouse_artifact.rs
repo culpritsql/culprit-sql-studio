@@ -193,6 +193,7 @@ pub enum WarehouseArtifactGap {
 }
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[ts(rename = "WarehouseArtifactReportFields", export_to = "protocol/")]
 pub struct WarehouseArtifactReport<Plan> {
     pub query: WarehouseArtifactQuery,
     pub records: Vec<WarehouseArtifactRecord<Plan>>,

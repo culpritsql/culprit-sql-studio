@@ -3,10 +3,10 @@ use culprit_evidence::original_projection::{CaptureDomain, OriginalOwners, valid
 use culprit_model::{Result, Roster};
 
 /// Validate the complete selected row set before any owner-specific interpretation.
-pub fn admit_original<'a, Domain: CaptureDomain>(
+pub fn admit_original<Domain: CaptureDomain>(
     domain: &Domain,
     source: &Domain::Source,
-    rows: &[&'a Domain::Row],
+    rows: &[&Domain::Row],
     roster: &Roster,
 ) -> Result<()> {
     validate_native_records_in(domain, source, rows.iter().copied())?;

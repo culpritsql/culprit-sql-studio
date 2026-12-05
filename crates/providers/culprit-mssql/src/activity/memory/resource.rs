@@ -13,9 +13,21 @@ struct Field {
 
 const FIELDS: &[Field] = &[
     Field { name: "available_memory_kb", read: signed, assign: |row, value| row.available_kibibytes = value },
-    Field { name: "granted_memory_kb", read: optional_counter, assign: |row, value| row.granted_kibibytes = value },
-    Field { name: "grantee_count", read: optional_counter, assign: |row, value| row.grantee_count = value },
-    Field { name: "waiter_count", read: optional_counter, assign: |row, value| row.waiter_count = value },
+    Field {
+        name: "granted_memory_kb",
+        read: |row, name| optional_counter(row, name),
+        assign: |row, value| row.granted_kibibytes = value,
+    },
+    Field {
+        name: "grantee_count",
+        read: |row, name| optional_counter(row, name),
+        assign: |row, value| row.grantee_count = value,
+    },
+    Field {
+        name: "waiter_count",
+        read: |row, name| optional_counter(row, name),
+        assign: |row, value| row.waiter_count = value,
+    },
 ];
 
 pub(super) const COLUMN_COUNT: usize = KEYS.len() + FIELDS.len();

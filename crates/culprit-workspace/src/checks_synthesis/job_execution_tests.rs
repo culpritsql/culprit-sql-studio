@@ -1,6 +1,7 @@
 //! Existing canonical corpus/proof owners exercise job interpretation without a live provider or a second decoder.
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
+use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::test_support;
 use culprit_core::evidence::test_support::JobExecutionCase as Case;
@@ -214,7 +215,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     let capture = read_case(Case::TimescaleFailed).await;
     let original = capture.verified_original().unwrap();
     let read = crate::collected_resources::jobs::from_original(&original).unwrap();
-    let mut snapshot: Box<Snapshot> =
+    let mut snapshot: Box<SnapshotDraft> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
     let database = read.jobs_context().unwrap().target.database().unwrap().clone();

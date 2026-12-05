@@ -309,7 +309,7 @@ fn repeated_requests_say_what_the_log_shows_in_english() {
             }
             .findings
             .iter()
-            .find(|f| f.id == id)
+            .find(|f| f.id.as_str() == id)
             .expect("a repeated statement"),
         )
     };

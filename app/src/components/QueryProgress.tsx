@@ -38,17 +38,20 @@ function nodesOf(n: PlanNode, out: PlanNode[] = []): PlanNode[] {
   return out;
 }
 
-function fraction(p: NodeProgress): number | null {
-  if (p.state === "done") return 1;
-  if (p.state === "pending") return 0;
-  return p.est_rows >= 1 ? Math.min(p.rows / p.est_rows, 0.99) : null;
+function rowRatio({ rows, est_rows: estimate }: NodeProgress): number | null {
+  return rows != null && Number.isFinite(rows) && rows >= 0
+    && estimate != null && Number.isFinite(estimate) && estimate >= 1
+    ? rows / estimate
+    : null;
 }
 
 /** Drawn over a plan card: how far the operator is, done ticks, dimmed waiting steps, a ring on the busiest one. */
 function ProgressOverlay({ p, hot, box }: { p: NodeProgress | undefined; hot: boolean; box: { x: number; y: number; w: number; h: number } }) {
   if (!p) return null;
-  const f = fraction(p);
-  const over = p.est_rows >= 1 && p.rows > p.est_rows * 1.5;
+  const ratio = rowRatio(p);
+  const over = ratio != null && ratio > 1.5;
+  const fraction = p.state === "done" ? 1 : p.state === "pending" ? 0 : ratio == null ? null : Math.min(ratio, 0.99);
+  const busy = p.state === "running" && (p.rows == null || p.rows === 0);
   return (
     <span className={`po po-${p.state} ${hot ? "po-hot" : ""} ${over ? "po-over" : ""}`} style={{ left: box.x, top: box.y, width: box.w, height: box.h }} aria-hidden>
       <span className="po-badge">
@@ -59,17 +62,17 @@ function ProgressOverlay({ p, hot, box }: { p: NodeProgress | undefined; hot: bo
         ) : p.state === "pending" ? (
           t("ui.query_progress.step_waiting")
         ) : over ? (
-          t("ui.query_progress.step_over", { times: count(p.rows / p.est_rows) })
-        ) : p.rows === 0 ? (
+          t("ui.query_progress.step_over", { times: count(ratio) })
+        ) : p.rows == null || p.rows === 0 ? (
           t("ui.query_progress.step_working")
-        ) : f != null ? (
-          percent(f)
+        ) : fraction != null ? (
+          percent(fraction)
         ) : (
           rowCount(p.rows)
         )}
       </span>
       <span className="po-track">
-        <span className={`po-fill ${p.state === "running" && p.rows === 0 ? "po-busy" : ""}`} style={{ width: `${Math.round((over ? 1 : p.state === "running" && p.rows === 0 ? 0.3 : f ?? 0.15) * 100)}%` }} />
+        <span className={`po-fill ${busy ? "po-busy" : ""}`} style={{ width: `${Math.round((over ? 1 : busy ? 0.3 : fraction ?? 0.15) * 100)}%` }} />
       </span>
     </span>
   );
@@ -149,6 +152,7 @@ function SessionProgress({ connection, session, onClose }: { connection: string;
   const livePlan = useMemo(() => (progress?.plan ? { ...progress.plan, kind: "estimated" as const } : null), [progress]);
   const byId = useMemo(() => new Map((progress?.nodes ?? []).map((n) => [n.node_id, n])), [progress]);
   const hotNode = useMemo(() => (progress?.plan && progress.hot_node != null ? nodesOf(progress.plan.root).find((n) => n.id === progress.hot_node) ?? null : null), [progress]);
+  const hotProgress = hotNode ? byId.get(hotNode.id) : undefined;
   const age = updatedAt ? (Date.now() - updatedAt) / 1000 : null;
   const panel = useRef<HTMLElement>(null);
 
@@ -265,10 +269,10 @@ function SessionProgress({ connection, session, onClose }: { connection: string;
                 <span>
                   {withElements(t("ui.query_progress.working_on", { operator: slot(0) }), [<b key="operator">{hotNode.op}</b>])}
                   {hotNode.object && <span className="mono"> {hotNode.object.split(".").pop()}</span>}
-                  {byId.get(hotNode.id) && (
+                  {hotProgress != null && (
                     <span className="muted">
                       {" · "}
-                      {byId.get(hotNode.id)!.rows > 0 ? t("ui.query_progress.out_so_far", { rows: rowCount(byId.get(hotNode.id)!.rows) }) : t("ui.query_progress.still_reading")}
+                      {hotProgress.rows != null && hotProgress.rows > 0 ? t("ui.query_progress.out_so_far", { rows: rowCount(hotProgress.rows) }) : t("ui.query_progress.still_reading")}
                     </span>
                   )}
                 </span>

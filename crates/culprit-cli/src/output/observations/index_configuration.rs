@@ -78,6 +78,7 @@ pub(super) fn append_entry(output: &mut String, entry: &culprit_core::IndexConfi
         output.push_str(limitation);
     }
 }
+#[cfg(test)]
 pub(crate) fn compact_index_configuration(report: &IndexConfigurationReport) -> serde_json::Value {
     serde_json::json!({
         "dataset":report.dataset,"title":report.title,"summary":report.summary,"qualification":report.qualification,

@@ -97,7 +97,7 @@ pub(super) fn findings(report: &Report) -> Tile {
             item.value = Some(f.impact.label.clone());
             item.share = f.impact.db_time_share;
             item.status = Some(severity_status(f.severity));
-            item.finding_id = Some(f.id.clone());
+            item.finding_id = Some(f.id.to_string());
             item
         })
         .collect();

@@ -9,9 +9,9 @@ use culprit_core::{
     ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
     telemetry::{
         CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionStatus, CollectionStop,
-        DefinitionPayload, NativeMeasurementKey, NativePlanIdentity, NativeQueryIdentity, PlanDefinition,
-        QueryDefinition, RuntimeMeasurement, SourceContinuity, TelemetryInterval, TelemetryRecord, TelemetrySource,
-        TelemetryStream,
+        DefinitionPayload, NativeMeasurementKey, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
+        NativeQueryIdentityExt, PlanDefinition, QueryDefinition, RuntimeMeasurement, SourceContinuity,
+        TelemetryInterval, TelemetryRecord, TelemetrySource, TelemetryStream,
     },
 };
 use culprit_read::cancellation::CollectionCancellation;

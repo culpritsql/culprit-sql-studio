@@ -3,6 +3,7 @@ use crate::{
     read::{NativeRead, ReadError, integer, invalid_data, optional_text},
     value::Rec,
 };
+use culprit_core::runtime_population::NativeRuntimePopulationCatalog;
 use culprit_core::{
     Error, ErrorCode, Result, RuntimePopulation, RuntimePopulationCatalog, i18n::Message, t, telemetry::NativeIdentity,
 };
@@ -133,6 +134,22 @@ impl Catalog {
         Ok(Population::ReplicaGroup(selected))
     }
 
+    pub(crate) fn native_population_catalog(&self) -> Result<NativeRuntimePopulationCatalog> {
+        let catalog = self.population_catalog()?;
+        let mut native = native_catalog(&catalog)?;
+        for population in &mut native.populations {
+            let history = self
+                .groups
+                .iter()
+                .filter(|group| group.replica_group_id.to_string() == population.identity.id)
+                .collect::<Vec<_>>();
+            population
+                .native_properties
+                .insert("role_history".into(), serde_json::to_string(&history).map_err(|_| invalid_data())?);
+        }
+        if native.is_valid() { Ok(native) } else { Err(invalid_data()) }
+    }
+
     pub(crate) fn population_catalog(&self) -> Result<RuntimePopulationCatalog> {
         let populations = self
             .ids()
@@ -140,17 +157,12 @@ impl Catalog {
             .map(|id| {
                 let groups =
                     self.groups.iter().filter(|group| group.replica_group_id.to_string() == id).collect::<Vec<_>>();
-                Ok(RuntimePopulation {
+                RuntimePopulation {
                     identity: NativeIdentity::new(&id),
                     label: Message::list(groups.iter().map(|group| group.label()).collect()),
-                    native_properties: [
-                        ("replica_group_id".into(), id),
-                        ("role_history".into(), serde_json::to_string(&groups).map_err(|_| invalid_data())?),
-                    ]
-                    .into(),
-                })
+                }
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Vec<_>>();
         let catalog = RuntimePopulationCatalog {
             membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
             source: culprit_core::source_id::QUERY_STORE.into(),
@@ -219,8 +231,8 @@ pub(crate) fn observed_catalog(
     let catalog = RuntimePopulationCatalog {
         source: culprit_core::source_id::QUERY_STORE.into(),
         membership: culprit_core::RuntimePopulationMembership::ObservedWindow {
-            from: from.into(),
-            until: until.into(),
+            from: culprit_core::UtcInstant::parse(from)?,
+            until: culprit_core::UtcInstant::parse(until)?,
         },
         partitioned: true,
         requires_selection: ids.len() > 1,
@@ -229,11 +241,21 @@ pub(crate) fn observed_catalog(
             .map(|id| RuntimePopulation {
                 identity: NativeIdentity::new(id.to_string()),
                 label: culprit_core::message!("provider.mssql.query_store.population_observed", group = id.to_string()),
-                native_properties: [("replica_group_id".into(), id.to_string())].into(),
             })
             .collect(),
     };
     if catalog.is_valid() { Ok(catalog) } else { Err(invalid_data()) }
+}
+
+/// Retain the source's native replica group ID without inferring role or member identity.
+pub(crate) fn native_catalog(catalog: &RuntimePopulationCatalog) -> Result<NativeRuntimePopulationCatalog> {
+    let properties = catalog
+        .populations
+        .iter()
+        .enumerate()
+        .map(|(index, population)| (index, [("replica_group_id".into(), population.identity.id.clone())].into()))
+        .collect();
+    NativeRuntimePopulationCatalog::from_catalog(catalog, &properties)
 }
 
 pub(crate) fn unpartitioned_catalog() -> RuntimePopulationCatalog {

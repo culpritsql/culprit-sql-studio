@@ -1,6 +1,6 @@
 use culprit_core::evidence::test_support;
+use culprit_core::telemetry::publication::prepare;
 use culprit_core::telemetry::{publication::restore_database_counter as restore, *};
-use culprit_evidence::analytical::prepared;
 use serde_json::{Value, json};
 fn evidence() -> (CollectionDescription, Value, NativeCounterSet) {
     let (source, records) =
@@ -13,7 +13,7 @@ fn evidence() -> (CollectionDescription, Value, NativeCounterSet) {
         panic!()
     };
     let mut input = json!({"record":records[0]});
-    prepared::prepare(&mut input, &records[0], &source.target).unwrap();
+    prepare(&mut input, &records[0], &source.target).unwrap();
     (source, input["_projection"]["details"].clone(), *set.clone())
 }
 #[test]

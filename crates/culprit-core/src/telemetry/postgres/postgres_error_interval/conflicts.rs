@@ -52,18 +52,6 @@ impl PostgresSubscriptionConflict {
     }
 }
 
-impl PostgresRecoveryConflictKind {
-    pub(super) fn description(self) -> String {
-        match self {
-            Self::Tablespace => crate::t!("incident.pg_recovery.reason.tablespace"),
-            Self::Lock => crate::t!("incident.pg_recovery.reason.lock"),
-            Self::Snapshot => crate::t!("incident.pg_recovery.reason.snapshot"),
-            Self::BufferPin => crate::t!("incident.pg_recovery.reason.bufferpin"),
-            Self::Deadlock => crate::t!("incident.pg_recovery.reason.deadlock"),
-            Self::LogicalSlot => crate::t!("incident.pg_recovery.reason.logicalslot"),
-        }
-    }
-}
 impl PostgresErrorInterval {
     pub fn subscription_conflict_changes(&self) -> impl Iterator<Item = (PostgresSubscriptionConflict, u64)> + '_ {
         self.after.subscription_conflicts.iter().filter_map(|(&kind, after)| {

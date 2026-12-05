@@ -1,16 +1,16 @@
 //! The `big-result` check: Reads that send tens of thousands of rows to the application on every run, with an estimate in bytes from the plan's row width where the engine gives one.
 
 use super::*;
+use crate::Workload;
 use crate::analysis::checks::pressure::kit;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Scan, Tense, Verdict, Wording, Words,
-    evidence::{RateBasis, Requirement, query_stopped},
+    evidence::{RateBasis, Requirement},
 };
 use culprit_model::{
-    CheckId, Engine, Result, Roster, ServerInfo,
+    CheckId, Engine, Result, ServerInfo,
     finding::{Actionability, ElapsedTimeExplanation, FindingFacts},
-    workload::Workload,
 };
 use std::sync::LazyLock;
 
@@ -30,35 +30,21 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
-pub(crate) struct BigResultDiagnosis<'r> {
-    pub roster: &'r Roster,
+pub(crate) struct BigResultDiagnosis<'e> {
+    pub snapshot: &'e kit::ScanEvidence<&'e Snapshot>,
+    pub plans: crate::CheckPlans<'e>,
 }
 
-impl Diagnosis for BigResultDiagnosis<'_> {
-    type Case<'s> = BigResult<'s>;
+impl<'e> Diagnosis for BigResultDiagnosis<'e> {
+    type Case<'s> = BigResult<'e>;
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let fields = scan.base().fields();
-        let Some(workload) = fields.workload.as_ref() else {
-            return Ok(Vec::new());
-        };
-        let complete = kit::complete_workload(workload, &fields.sources);
-        let width = |query: &QueryStat| {
-            query.costs.as_ref().and_then(|costs| costs.row_bytes).or_else(|| {
-                let wire = crate::Plan::new(query.plan.as_ref()?.clone()).ok()?;
-                let view = crate::engines::PlanView::resolve(&wire, self.roster).ok()?;
-                plan_row_bytes(view.wire())
-            })
-        };
-        Ok(cases(workload, scan.server(), scan.engine(), kit::app_queries(workload, scan.engine()), width, |q| {
-            query_stopped(workload, q, complete).is_some()
-        })
-        .into_iter()
-        .map(decision)
-        .collect())
+        let snapshot = *self.snapshot.open(scan)?;
+        let access = EngineAccess::admitted(scan.engine());
+        Ok(big_results(snapshot, access, self.plans).into_iter().map(decision).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -122,9 +108,7 @@ fn big_results<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: crate::C
     let engine = access.resolved().expect("check access is admitted");
     let width = |query: &QueryStat| {
         query.costs.as_ref().and_then(|costs| costs.row_bytes).or_else(|| {
-            let position = workload.queries.iter().position(|row| std::ptr::eq(row, query))?;
-            let wire = snapshot.plan_at(position, crate::WorkloadPlanSlot::Direct).ok()??;
-            let view = plans.plan_view(&wire).ok()??;
+            let view = plans.plan_view(query.plan.as_ref()?).ok()??;
             plan_row_bytes(view.wire())
         })
     };

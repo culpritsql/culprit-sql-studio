@@ -48,6 +48,7 @@ pub(crate) fn group_replication(report: &GroupReplicationReport) -> String {
     append_remaining_limitations(&mut text, &report.limitations);
     text
 }
+#[cfg(test)]
 pub(crate) fn compact(report: &GroupReplicationReport) -> serde_json::Value {
     serde_json::json!({"title":report.title,"summary":report.summary,"sources":report.sources,
         "limitations":report.limitations,"read_complete":report.read_complete,"native_rows":report.native_rows,

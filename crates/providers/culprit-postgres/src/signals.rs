@@ -5,6 +5,7 @@
 //! Each read is independent and cheap; a failure becomes a note, never a failed scan.
 
 use culprit_core::coverage::CoverageExt as _;
+use culprit_core::telemetry::NativeIdentityExt;
 use culprit_postgres_knowledge::maintenance::{ColumnLayout, bloat_bytes, bloat_sql};
 use std::collections::HashMap;
 
@@ -70,7 +71,7 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
             coverage.completed(&replication, acquired.snapshot.observations.len());
         }
         pressure.replicas = acquired.replicas;
-        pressure.replication = Some(Box::new(acquired.snapshot));
+        pressure.native.replication = Some(Box::new(acquired.snapshot));
     }
     coverage.append_to(snapshot);
 }
@@ -392,6 +393,7 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
             let timed =
                 |ms: Option<f64>| if kind == FileKind::Log { ms.filter(|m| *m > 0.0) } else { ms.filter(|_| timing) };
             out.push(FileIo {
+                name_token: None,
                 context: culprit_core::FileIoContext::STORAGE,
                 name: name.into(),
                 kind,

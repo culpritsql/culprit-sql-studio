@@ -319,7 +319,7 @@ async fn collect_from<R: NativeRead>(reader: &mut R, edition: i64, grant_hint: &
                     );
                 }
             }
-            snapshot.pressure.get_or_insert_with(Pressure::default).replication = Some(Box::new(raw));
+            snapshot.pressure.get_or_insert_with(Pressure::default).native.replication = Some(Box::new(raw));
         }
         Err(error) => coverage.source_failed(&crate::sources::REPLICATION, &error),
     }

@@ -20,7 +20,7 @@ pub(super) struct RecordedQueue<'s> {
 }
 
 pub(super) fn decide(snapshot: &Snapshot, access: crate::EngineAccess) -> Option<RecordedQueue<'_>> {
-    let captured = snapshot.pressure.as_ref()?.request_memory.as_ref()?;
+    let captured = snapshot.pressure.as_ref()?.native.request_memory.as_ref()?;
     let database = captured.context.target.database()?;
     if !captured.is_valid()
         || !captured.context.has_qualified_local_owner()
@@ -28,7 +28,7 @@ pub(super) fn decide(snapshot: &Snapshot, access: crate::EngineAccess) -> Option
     {
         return None;
     }
-    let mut sources = snapshot.sources.iter().filter(|source| source.source == captured.source);
+    let mut sources = snapshot.sources.iter().filter(|source| *source.source == *captured.source);
     let source = sources.next()?;
     if sources.next().is_some() || !matches!(source.state, SourceState::Collected | SourceState::Partial) {
         return None;
@@ -153,8 +153,7 @@ fn render(case: RecordedQueue<'_>, grammar: &crate::dialect::GrammarProfile) -> 
 }
 
 pub(super) fn words(case: &RecordedQueue<'_>, grammar: &crate::dialect::GrammarProfile) -> Words {
-    let mut finding = Words::default();
-    finding.title = t!("check.memory_queue.recorded.title");
+    let mut finding = Words { title: t!("check.memory_queue.recorded.title"), ..Words::default() };
     finding.summary = if case.source_state == SourceState::Partial {
         t!(
             "check.memory_queue.recorded.summary.partial",

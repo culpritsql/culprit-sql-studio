@@ -13,7 +13,7 @@ use config::Endpoint;
 pub use config::S3Config;
 #[cfg(feature = "write")]
 use culprit_auth::AccessKeyCredential;
-use culprit_auth::{AccessKeyProvider, CredentialResolver};
+use culprit_auth::AccessKeyProvider;
 #[cfg(feature = "write")]
 use culprit_collector::delivery::object_store::provider::RecoveryProvider;
 #[cfg(feature = "write")]
@@ -259,7 +259,7 @@ impl RecoveryProvider for S3RecoveryProvider {
         &self,
         options: &serde_json::Value,
         profile: &str,
-        credentials: &dyn CredentialResolver,
+        credentials: &dyn culprit_auth::CredentialResolver,
     ) -> Result<RecoveryTarget> {
         let configured = configure_transport(options, profile, credentials)?;
         Ok(RecoveryTarget { transport: configured.transport, access_scope: configured.access_scope })

@@ -195,7 +195,10 @@ fn collection_keeps_native_client_context_while_shared_snapshots_remove_it_and_w
     assert!(!relabeled.is_valid());
     let mut captured: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
-    captured.pressure = Some(crate::Pressure { retention: Some(snapshot(vec![row])), ..Default::default() });
+    captured.pressure = Some(crate::Pressure {
+        native: crate::waits::PressureNative { retention: Some(snapshot(vec![row])), ..Default::default() },
+        ..Default::default()
+    });
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &captured)).unwrap();
-    assert!(shared.pressure.unwrap().retention.unwrap().holders[0].client.is_none());
+    assert!(shared.pressure.unwrap().native.retention.unwrap().holders[0].client.is_none());
 }

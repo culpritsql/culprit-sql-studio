@@ -283,7 +283,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     snapshot.sources = vec![outcome(SourceState::Collected)];
     let mut set = sample();
     set.properties.insert("credential_canary".into(), "password=secret_canary /private/canary".into());
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![set]);
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![set]);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -300,7 +300,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
     };
     assert!(explain_snapshot_in(&again, crate::analysis::test_engine_access(&again)).unwrap().unwrap().fields_withheld);
-    let set = &mut snapshot.pressure.as_mut().unwrap().resource_counters.as_mut().unwrap()[0];
+    let set = &mut snapshot.pressure.as_mut().unwrap().native.resource_counters.as_mut().unwrap()[0];
     set.counters[0].unit = CounterUnit::Bytes;
     let refused = {
         let snapshot: &crate::SnapshotDraft = &snapshot;
@@ -351,7 +351,7 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
-    snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![set]);
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![set]);
     let original = explain_snapshot_in(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap().unwrap();
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;

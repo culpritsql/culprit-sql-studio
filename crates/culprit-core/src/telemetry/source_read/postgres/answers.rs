@@ -35,7 +35,7 @@ impl PostgresAnswer {
     pub(crate) fn history_reasons(&self) -> Vec<String> {
         let Self::TransactionMetadata(value) = self;
         let overflowed =
-            (value.is_valid() && value.observation.is_some()).then(|| value.overflowed_backends.len() as u32);
+            (value.is_valid() && value.observation.is_some()).then_some(value.overflowed_backends.len() as u32);
         culprit_postgres_knowledge::incident_history::transaction_metadata(overflowed)
     }
 }

@@ -88,10 +88,10 @@ pub trait QueryRead: Send {
 #[async_trait::async_trait]
 impl QueryRead for &WireClient {
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
-        crate::rows::checked_query(self, sql, row_limit).await
+        crate::rows::checked_query(*self, sql, row_limit).await
     }
     async fn query_with_state(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
-        crate::rows::checked_query_with_state(self, sql, row_limit).await
+        crate::rows::checked_query_with_state(*self, sql, row_limit).await
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
         WireClient::batch_execute(self, sql).await.map_err(crate::connect::map_error)
@@ -114,10 +114,10 @@ impl QueryRead for &WireClient {
 #[async_trait::async_trait]
 impl QueryRead for &Client {
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
-        crate::rows::checked_query(self, sql, row_limit).await
+        crate::rows::checked_query(*self, sql, row_limit).await
     }
     async fn query_with_state(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
-        crate::rows::checked_query_with_state(self, sql, row_limit).await
+        crate::rows::checked_query_with_state(*self, sql, row_limit).await
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
         Client::batch_execute(self, &crate::rows::tagged(sql)).await.map_err(crate::connect::map_error)

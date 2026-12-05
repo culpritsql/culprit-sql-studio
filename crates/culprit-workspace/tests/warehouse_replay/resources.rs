@@ -5,7 +5,7 @@ use culprit_core::evidence::test_support::Blobs;
 use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::ProjectionCatalog;
-use culprit_evidence::analytical::evidence::{PublishedResourceHint, PublishedResourceQuery, resource_namespace_id};
+use culprit_evidence::analytical::evidence::PublishedResourceQuery;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
@@ -16,7 +16,6 @@ use culprit_evidence::delivery::object_store::state::Root;
 use culprit_evidence::delivery::object_store::transport::ObjectRead;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::recovery::RangeProof;
-use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
 use serde_json::{Map, Value, json};
 use std::{
@@ -573,7 +572,7 @@ async fn friendly_name_pages_all_same_selector_originals_and_keeps_one_budget_th
         .incident_named(
             &name,
             "2020-01-01T12:00:00Z",
-            super::super::IncidentRequest::default_budget(),
+            super::IncidentRequest::default_budget(),
             &archive.store.cancellation,
         )
         .await
@@ -593,7 +592,7 @@ async fn friendly_name_pages_all_same_selector_originals_and_keeps_one_budget_th
         .incident_named(
             &name,
             "2020-01-01T12:00:00Z",
-            EvidenceReadBudget { max_queries: queries - 1, ..super::super::IncidentRequest::default_budget() },
+            EvidenceReadBudget { max_queries: queries - 1, ..super::IncidentRequest::default_budget() },
             &limited.store.cancellation,
         )
         .await;
@@ -617,7 +616,7 @@ async fn friendly_name_refuses_distinct_routes_incomplete_originals_and_complete
         .incident_named(
             &name,
             "2020-01-01T12:00:00Z",
-            super::super::IncidentRequest::default_budget(),
+            super::IncidentRequest::default_budget(),
             &ambiguous.store.cancellation,
         )
         .await;
@@ -628,7 +627,7 @@ async fn friendly_name_refuses_distinct_routes_incomplete_originals_and_complete
         .incident_named(
             "not-an-observed-name",
             "2020-01-01T12:00:00Z",
-            super::super::IncidentRequest::default_budget(),
+            super::IncidentRequest::default_budget(),
             &missing.store.cancellation,
         )
         .await;
@@ -639,7 +638,7 @@ async fn friendly_name_refuses_distinct_routes_incomplete_originals_and_complete
         .incident_named(
             &name,
             "2020-01-01T12:00:00Z",
-            super::super::IncidentRequest::default_budget(),
+            super::IncidentRequest::default_budget(),
             &missing.store.cancellation,
         )
         .await;
@@ -656,7 +655,7 @@ async fn friendly_name_invalid_time_cancelled_admission_and_proof_limit_never_fa
             .incident_named(
                 &name,
                 "invalid-clock",
-                super::super::IncidentRequest::default_budget(),
+                super::IncidentRequest::default_budget(),
                 &archive.store.cancellation
             )
             .await
@@ -669,7 +668,7 @@ async fn friendly_name_invalid_time_cancelled_admission_and_proof_limit_never_fa
         .incident_named(
             &name,
             "2020-01-01T12:00:00Z",
-            super::super::IncidentRequest::default_budget(),
+            super::IncidentRequest::default_budget(),
             &archive.store.cancellation,
         )
         .await;
@@ -681,7 +680,7 @@ async fn friendly_name_invalid_time_cancelled_admission_and_proof_limit_never_fa
         .incident_named(
             &name,
             "2020-01-01T12:00:00Z",
-            EvidenceReadBudget { max_proof_bytes: 1, ..super::super::IncidentRequest::default_budget() },
+            EvidenceReadBudget { max_proof_bytes: 1, ..super::IncidentRequest::default_budget() },
             &fresh,
         )
         .await;
@@ -705,7 +704,7 @@ fn concrete_named_lookup_future_and_report_fit_the_existing_read_action_storage_
             &'static str,
             &'static str,
             &'static CollectionCancellation,
-        )| service.incident_named(name, around, super::super::IncidentRequest::default_budget(), cancellation),
+        )| service.incident_named(name, around, super::IncidentRequest::default_budget(), cancellation),
     );
     assert!(bytes <= 64 * 1024, "actual named lookup future: {bytes} bytes");
     assert!(size_of::<Result<IncidentReadReport>>() <= 16 * 1024);

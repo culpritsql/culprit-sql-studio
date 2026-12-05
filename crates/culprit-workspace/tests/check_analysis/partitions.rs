@@ -50,7 +50,7 @@ fn ids(s: Snapshot) -> Vec<String> {
     }
     .findings
     .into_iter()
-    .map(|f| f.id)
+    .map(|f| f.id.to_string())
     .collect()
 }
 
@@ -109,7 +109,7 @@ fn a_partitions_copy_of_an_index_is_judged_at_its_parent() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let on_partitions = |id: &String| id.contains("events_2026_");
+    let on_partitions = |id: &str| id.contains("events_2026_");
     assert!(
         !report.findings.iter().any(|f| on_partitions(&f.id)),
         "{:?}",

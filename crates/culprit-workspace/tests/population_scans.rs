@@ -156,11 +156,7 @@ fn snapshots() -> PopulationSnapshots {
         partitioned: true,
         requires_selection: true,
         populations: ["1", "7"]
-            .map(|id| RuntimePopulation {
-                identity: NativeIdentity::new(id),
-                label: Message::from("fixture group"),
-                native_properties: Default::default(),
-            })
+            .map(|id| RuntimePopulation { identity: NativeIdentity::new(id), label: Message::from("fixture group") })
             .into(),
     };
     requested.options = Some(options());

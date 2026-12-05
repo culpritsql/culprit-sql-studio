@@ -16,7 +16,7 @@ async fn compiler_publication_preserves_coverage_and_safe_approval_without_origi
         test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records, 240_001);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
-    let published = super::culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
+    let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
     let public = &published["source"]["observation"];
     let SourceObservation::Snapshot {
         snapshot,

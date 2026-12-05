@@ -24,7 +24,7 @@ fn with_shared_counters() -> PopulationSnapshots {
             _ => None,
         })
         .collect();
-    batch.requested.pressure.get_or_insert_with(Default::default).resource_counters = Some(sets);
+    batch.requested.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(sets);
     batch.requested.sources.retain(|source| source.source != culprit_core::source_id::PERFORMANCE_COUNTERS);
     batch.requested.sources.push(culprit_core::SourceOutcome {
         source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
@@ -386,7 +386,7 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
             _ => None,
         })
         .collect();
-    batch.requested.pressure.as_mut().unwrap().resource_counters = Some(sets);
+    batch.requested.pressure.as_mut().unwrap().native.resource_counters = Some(sets);
     batch
         .requested
         .sources

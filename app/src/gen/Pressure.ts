@@ -18,6 +18,26 @@ import type { WaitCounterSnapshot } from "./WaitCounterSnapshot";
  */
 export type Pressure = { 
 /**
+ * How long the "since startup" signals cover.
+ */
+uptime_hours: number | null, signals: Array<Signal>, oldest_transaction: OpenTransaction | null, 
+/**
+ * Read and write latency per database file (or kind of I/O), since startup.
+ */
+files: Array<FileIo>, 
+/**
+ * Replicas and replication slots, and how far behind they are.
+ */
+replicas: Array<Replica>, 
+/**
+ * Logical processors the server schedules work on (SQL Server `cpu_count`), when the engine says.
+ */
+cpus: number | null, 
+/**
+ * NUMA nodes those processors are split into (SQL Server), when the engine says.
+ */
+numa_nodes: number | null, 
+/**
  * Shared native point retained independently of optional-read admission or selected-database grading.
  */
 instance_resources?: InstanceResourceRead, 
@@ -33,11 +53,7 @@ connection_outcomes?: ConnectionOutcomeSnapshot,
 /**
  * Acquisition-time native configuration, independent of historical utilization and current throttling.
  */
-configured_log_rates?: ConfiguredLogRateRead, 
-/**
- * How long the "since startup" signals cover.
- */
-uptime_hours: number | null, signals: Array<Signal>, grants: Array<StatementGrantSnapshot>, oldest_transaction: OpenTransaction | null, 
+configured_log_rates?: ConfiguredLogRateRead, grants: Array<StatementGrantSnapshot>, 
 /**
  * Bounded native cleanup retainers and source visibility. Data and catalog horizons remain independent.
  */
@@ -47,25 +63,9 @@ retention?: RetentionSnapshot,
  */
 request_memory?: RequestMemorySnapshot, 
 /**
- * Read and write latency per database file (or kind of I/O), since startup.
- */
-files: Array<FileIo>, 
-/**
- * Replicas and replication slots, and how far behind they are.
- */
-replicas: Array<Replica>, 
-/**
  * Original replication points and native-source visibility; the legacy summary does not replace them.
  */
 replication?: ReplicationSnapshot, 
-/**
- * Logical processors the server schedules work on (SQL Server `cpu_count`), when the engine says.
- */
-cpus: number | null, 
-/**
- * NUMA nodes those processors are split into (SQL Server), when the engine says.
- */
-numa_nodes: number | null, 
 /**
  * Native shared-resource measurements. Missing means unavailable or not measured; size or fullness alone
  * does not establish pressure, a query owner or a cause. Source coverage retains partial reads.

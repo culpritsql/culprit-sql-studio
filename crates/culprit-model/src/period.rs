@@ -37,7 +37,7 @@ impl PeriodStats {
 
     /// Merge measurements of disjoint parts of the same period. Losing one component leaves the other intact.
     pub fn add(&mut self, other: &Self) {
-        let sum = |left: Option<f64>, right| {
+        let sum = |left: Option<f64>, right: Option<f64>| {
             left.zip(right).map(|(left, right)| left + right).filter(|value| value.is_finite())
         };
         self.executions = sum(self.executions, other.executions);

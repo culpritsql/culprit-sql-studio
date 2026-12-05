@@ -122,7 +122,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
     assert!(point.context.has_qualified_local_owner());
     assert_eq!(point.context.database_writable, Some(true));
     for values in [&point.ordinary, &point.retained] {
-        assert_eq!(values.len(), FIELDS.len());
+        assert_eq!(values.len(), fields().count());
         for (name, nature) in fields() {
             let value = values.iter().find(|value| value.name == name).expect("declared native option alias");
             assert_eq!(value.nature, nature);

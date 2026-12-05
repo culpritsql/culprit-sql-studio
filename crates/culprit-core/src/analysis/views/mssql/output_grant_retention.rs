@@ -39,7 +39,11 @@ pub fn explain(
         })
         .collect::<Result<Vec<_>>>()?;
     let expected_state = if read.read_complete { answer.source_state } else { crate::SourceState::Partial };
-    let fallback = SourceOutcome { source: read.description.source.clone(), state: expected_state, reason: None };
+    let fallback = SourceOutcome {
+        source: culprit_model::SourceId::parse(&read.description.source)?,
+        state: expected_state,
+        reason: None,
+    };
     if source.is_some_and(|outcome| outcome.source != fallback.source || outcome.state != expected_state) {
         return Err(locate_error!(invalid()));
     }

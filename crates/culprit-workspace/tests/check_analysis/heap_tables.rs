@@ -26,7 +26,7 @@ fn severity(forwarded: Option<f64>, counter_hours: f64) -> Option<Severity> {
     }
     .findings
     .into_iter()
-    .find(|f| f.id == id)
+    .find(|f| f.id.as_str() == id)
     .map(|f| f.severity)
 }
 
@@ -58,7 +58,7 @@ fn a_heap_says_what_it_costs_in_english() {
     }
     .findings
     .into_iter()
-    .find(|f| f.id == id)
+    .find(|f| f.id.as_str() == id)
     .expect("a heap finding");
     assert_eq!(f.title, "Reads of customers follow forwarding pointers about 500K times a day");
     assert_eq!(
@@ -73,9 +73,9 @@ fn a_heap_says_what_it_costs_in_english() {
         f.metrics.iter().map(|m| m.label.as_str()).collect::<Vec<_>>(),
         ["Forwarded reads per day", "Rows", "Size"]
     );
-    let fix = f.fix.expect("a fix");
+    let fix = f.fix.as_ref().expect("a fix");
     assert!(fix.summary.starts_with("Add a clustered index, usually on the primary key"), "{}", fix.summary);
-    assert!(fix.cost.is_some_and(|c| c.starts_with("Rewrites about ") && c.ends_with(" of data.")));
+    assert!(fix.cost.as_deref().is_some_and(|c| c.starts_with("Rewrites about ") && c.ends_with(" of data.")));
     assert_eq!(f.caveats, ["Staging tables that are bulk-loaded and truncated can be fine as heaps."]);
 
     let (s, id) = snapshot(None, 240.0);
@@ -87,7 +87,7 @@ fn a_heap_says_what_it_costs_in_english() {
     }
     .findings
     .into_iter()
-    .find(|f| f.id == id)
+    .find(|f| f.id.as_str() == id)
     .expect("a heap finding");
     assert_eq!(f.title, "customers (10.0M rows) has no clustered index");
     assert!(

@@ -132,7 +132,7 @@ pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Pro
     if let Some(topology) = crate::processors::collect(pool.clone(), probe, coverage).await {
         (p.cpus, p.numa_nodes) = topology.application();
         if let Some(cpu) = topology.into_cpu_counters() {
-            p.resource_counters.get_or_insert_with(Vec::new).push(cpu);
+            p.native.resource_counters.get_or_insert_with(Vec::new).push(cpu);
         }
     }
     let version_store = crate::version_store::application(pool.clone(), probe, coverage).await;
@@ -143,8 +143,8 @@ pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Pro
     let transactions =
         crate::open_transactions::collect(pool, probe, coverage, version_store.tempdb_cleanup_context()).await;
     p.oldest_transaction = transactions.oldest;
-    if let Some(transaction) = &p.oldest_transaction {
-        p.signals.push(oldest_transaction_signal(transaction.seconds));
+    if let Some(seconds) = p.oldest_transaction.as_ref().map(|transaction| transaction.seconds) {
+        p.signals.push(oldest_transaction_signal(seconds));
     }
     captured.cleanup = version_store.persistent.into_iter().chain(transactions.cleanup).collect();
     captured
@@ -170,7 +170,7 @@ fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
     };
     let native_waits = history.waits.map_err(permission);
     let native_counters = history.counters.map_err(permission);
-    p.wait_counters = Some(Box::new(wait_snapshot(native_waits.as_ref(), history.wait_context)));
+    p.native.wait_counters = Some(Box::new(wait_snapshot(native_waits.as_ref(), history.wait_context)));
     if let Some(counters) = coverage.read(&sources::LOGINS, native_counters.clone()) {
         let values = crate::performance::application(&counters.sample.counters);
         p.signals.extend(crate::signals::connection_reuse_signals(
@@ -182,7 +182,7 @@ fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
     if let Some(counters) = coverage.read(&sources::PERFORMANCE_COUNTERS, native_counters) {
         coverage.completed(&sources::PERFORMANCE_COUNTERS, counters.native_rows);
         p.signals.extend(counter_signals(&crate::performance::application(&counters.sample.counters), azure));
-        p.resource_counters = Some(vec![counters.sample]);
+        p.native.resource_counters = Some(vec![counters.sample]);
     }
     let categories = if let Some(rows) = coverage.read_rows(&sources::WAITS, native_waits.clone()) {
         coverage.delivered(culprit_core::Capability::WaitStats);

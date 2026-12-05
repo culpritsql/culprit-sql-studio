@@ -39,7 +39,7 @@ pub(super) fn finding(source: &Finding, policy: SqlDisclosure) -> Finding {
         fix.sql = fix.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
         mask_optional_text(&mut fix.cost, policy);
     }
-    for text in finding.verify.iter_mut().chain(&mut finding.caveats) {
+    for text in finding.base.verify.iter_mut().chain(&mut finding.base.caveats) {
         *text = policy.opaque(text).into();
     }
     finding

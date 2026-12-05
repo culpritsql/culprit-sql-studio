@@ -32,7 +32,7 @@ OPTION(MAXDOP 1)
     )
 }
 
-use culprit_mssql_knowledge::catalog::sql::MISSING_INDEX_QUERIES_SQL;
+use culprit_mssql_knowledge::catalog::sql::{MISSING_INDEX_QUERIES_SQL, bracket_list};
 
 const APPLICATION_RECOMMENDATIONS: usize = 10_000;
 pub(crate) struct NativeRecommendation {

@@ -32,6 +32,7 @@ pub(crate) fn query_wait_fragments(report: &QueryWaitFragmentReport) -> String {
     append_remaining_limitations(&mut text, &report.limitations);
     text
 }
+#[cfg(test)]
 pub(crate) fn compact_query_wait_fragments(report: &QueryWaitFragmentReport) -> serde_json::Value {
     let entries = report.entries.iter().take(5).map(|entry|serde_json::json!({"category":entry.category,"category_description":entry.category_description,"outcome_description":entry.outcome_description,"unit":entry.unit,"metrics":entry.metrics})).collect::<Vec<_>>();
     serde_json::json!({"title":report.title,"summary":report.summary,"source_state":report.source_state,"source_reason":report.source_reason,"limitations":report.limitations,"selected_rows":report.selected_rows,"observed_rows":report.observed_rows,"capture":report.capture,"interval_coverage":report.interval_coverage,"references_complete":report.references_complete,"read_complete":report.read_complete,"entries_available":report.observed_rows,"entries_presented":entries.len(),"entries_limited":report.presentation_limited || report.entries.len()>entries.len(),"entries":entries,"historical_context":true})

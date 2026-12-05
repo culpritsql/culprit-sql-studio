@@ -267,12 +267,8 @@ mod tests {
         });
         let mut converts = plan(seek(), facts());
         crate::plan_boundary::fixture::edit(&mut converts, |converts| {
-            {
-                converts.root.warnings = vec![PlanWarning::ImplicitConversion]
-            };
-            {
-                converts.root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)=[@p1]".into())
-            };
+            converts.root.warnings = vec![PlanWarning::ImplicitConversion];
+            converts.root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)=[@p1]".into());
         });
         let parallel = |dop: Option<u32>, blocker: Option<&str>| {
             let mut p = plan(seek(), culprit_model::plan::PlanFacts { degree_of_parallelism: dop, ..facts() });

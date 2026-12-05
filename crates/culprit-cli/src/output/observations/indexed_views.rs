@@ -2,6 +2,7 @@
 use super::{SourceQualification, Summary, render_summary, statement::preview};
 use culprit_core::{IndexedViewsReport, format, key, t, telemetry::MssqlIndexUsage};
 const ENTRY_LIMIT: usize = 3;
+#[cfg(test)]
 const COLUMN_LIMIT: usize = 8;
 pub(crate) fn indexed_views(report: &IndexedViewsReport) -> String {
     let mut output = render_summary(
@@ -98,6 +99,7 @@ pub(crate) fn indexed_views(report: &IndexedViewsReport) -> String {
     }
     output
 }
+#[cfg(test)]
 pub(crate) fn compact_indexed_views(report: &IndexedViewsReport) -> serde_json::Value {
     serde_json::json!({"title":report.title,"summary":report.summary,"qualification":report.qualification,
         "historical_context":report.context.is_some(),"read_bounds":report.context.as_ref().map(|context|serde_json::json!({"from":context.observed_from,"until":context.observed_until})),

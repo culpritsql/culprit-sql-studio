@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::evidence::test_support;
+use culprit_core::evidence::{Envelope, capture_context};
 use culprit_core::telemetry::MssqlDataset;
-use culprit_evidence::analytical::envelope;
 use culprit_model::DatabaseIdentity;
 
 const PRIVATE_VALUES: &[&str] = &[
@@ -141,7 +141,7 @@ fn shared_execution_publishes_exact_owner_receipt_without_native_resource_or_que
     let fixture = test_support::shared_investigation_fixture();
     let intent = fixture.investigation.intent;
     let recovery = focused_capture(&intent);
-    let public = envelope::capture_context(&recovery.manifest, &digest(b"shared-recovery-manifest")).unwrap();
+    let public = capture_context(&recovery.manifest, &digest(b"shared-recovery-manifest")).unwrap();
     let lineage = &public["investigation"];
     let DiagnosticExecutionBinding::Shared { owner } = &intent.execution else { panic!() };
     assert_eq!(lineage["execution"]["kind"], "shared");
@@ -234,8 +234,8 @@ async fn capture_envelope_keeps_admitted_lineage_without_private_scope_original_
     let original = serde_json::to_vec(manifest).unwrap();
     let batch = &manifest.batches[0];
     assert!(batch.rows.is_empty(), "a missing requester must not gain a fabricated page row");
-    envelope::Envelope::new(manifest, &batch.batch_id).unwrap();
-    let context = envelope::capture_context(manifest, &manifest.digest().unwrap()).unwrap();
+    Envelope::new(manifest, &batch.batch_id).unwrap();
+    let context = capture_context(manifest, &manifest.digest().unwrap()).unwrap();
     assert_eq!(context["investigation"], expected_lineage(&intent));
     assert_eq!(context["focus_key"], intent.focus.page_wait().unwrap().key().unwrap());
     assert_eq!(context["range_kind"], "focused");

@@ -15,7 +15,7 @@ pub fn integrity_check_overdue_info(engines: crate::CheckEngines<'_>) -> CheckIn
 
 const MAX_INTEGRITY_AGE_DAYS: f64 = 14.0;
 
-struct Case {
+pub struct Case {
     production: bool,
     days_since_check: f64,
 }

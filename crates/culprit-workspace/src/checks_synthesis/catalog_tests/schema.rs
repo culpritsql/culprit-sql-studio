@@ -1,5 +1,6 @@
 //! Real canonical originals feed the same native catalog projections; these are controlled facts, not native runs.
 use super::*;
+use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use test_support::MssqlSchemaCatalogCase as Case;
@@ -18,7 +19,7 @@ async fn schemas(primary: &dyn OriginalProjection<NativeProjection>, case: Case)
 fn project(
     primary: &dyn OriginalProjection<NativeProjection>,
     originals: &[&dyn OriginalProjection<NativeProjection>],
-) -> (CatalogContext, Snapshot) {
+) -> (CatalogContext, SnapshotDraft) {
     let context = CatalogContext::from_originals(primary, originals).unwrap();
     let mut snapshot = crate::collected_evidence::settings_snapshot(
         primary,
@@ -30,10 +31,10 @@ fn project(
     context.apply(&mut snapshot);
     (context, snapshot)
 }
-fn state(snapshot: &Snapshot, source: &str) -> SourceState {
+fn state(snapshot: &SnapshotDraft, source: &str) -> SourceState {
     snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap().state
 }
-fn options(snapshot: &Snapshot) -> &[String] {
+fn options(snapshot: &SnapshotDraft) -> &[String] {
     &snapshot.tables[0].storage.as_ref().unwrap().options
 }
 

@@ -1,6 +1,5 @@
 //! Native response limits and retained report limits are independent: shared payloads can recur in many reports.
 use super::*;
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::serialization::{JsonSizeError, json_size};
 use serde::Serialize;
 
@@ -105,6 +104,7 @@ fn limited_snapshot(shared: &Snapshot, options: &SnapshotOptions) -> Snapshot {
         server.missing.push(MissingCapability::new(capability, reason.clone()));
     }
     let mut snapshot = Snapshot {
+        suspect_pages: None,
         identity: shared.identity.clone(),
         sources: shared
             .sources

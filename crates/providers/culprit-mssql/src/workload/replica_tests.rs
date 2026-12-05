@@ -75,10 +75,7 @@ async fn readable_history_survives_without_a_local_capture_or_complete_workload_
     assert_eq!(result.workload.queries[0].total_time_ms, 4.0);
     let catalog = result.workload.population_catalog.as_ref().unwrap();
     assert!(!catalog.requires_selection);
-    let history: serde_json::Value =
-        serde_json::from_str(&catalog.populations[0].native_properties["role_history"]).unwrap();
-    assert_eq!(history[0]["role_type"], 42, "unknown native roles stay inspectable without choosing by role");
-    assert!(history[0]["replica_name"].is_null());
+    assert_eq!(catalog.populations[0].identity, NativeIdentity::new("7"));
     let outcome =
         result.coverage.outcomes().into_iter().find(|outcome| outcome.source == source_id::QUERY_STORE).unwrap();
     assert_eq!(outcome.state, SourceState::Partial);

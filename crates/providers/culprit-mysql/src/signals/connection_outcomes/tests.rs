@@ -57,7 +57,7 @@ async fn native_points_remain_provisional_and_keep_exact_server_scope_without_pr
     let shutdown = reader.close().await;
     settle(&mut snapshot, Ok(reading), shutdown);
     assert_eq!(reader.closed, 1);
-    let actual = snapshot.pressure.as_ref().unwrap().connection_outcomes.as_ref().unwrap();
+    let actual = snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap();
     assert_eq!(actual, &expected);
     assert_eq!(actual.observations[0].counters.counters[0].value.integer(), Some(u64::MAX));
     assert_eq!(actual.observations[1].counters.counters[0].value.integer(), Some(0));
@@ -90,7 +90,9 @@ async fn native_denial_unsupported_timeout_and_cancel_preserve_original_source_f
         let mut snapshot = snapshot();
         let shutdown = reader.close().await;
         settle(&mut snapshot, Ok(reading), shutdown);
-        assert!(snapshot.pressure.as_ref().unwrap().connection_outcomes.as_ref().unwrap().observations.is_empty());
+        assert!(
+            snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap().observations.is_empty()
+        );
         assert_eq!(reader.closed, 1);
         assert!(reader.replies.is_empty());
     }
@@ -104,7 +106,7 @@ async fn unconfirmed_shared_reader_discards_provisional_native_points_and_cannot
     let mut snapshot = snapshot();
     let shutdown = reader.close().await;
     settle(&mut snapshot, Ok(reading), shutdown);
-    let native = snapshot.pressure.as_ref().unwrap().connection_outcomes.as_ref().unwrap();
+    let native = snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap();
     assert!(native.is_valid());
     assert!(native.observations.is_empty());
     assert_eq!(native.sources[0].state, SourceState::Unavailable);
@@ -139,12 +141,12 @@ async fn a_failed_replacement_cannot_retain_earlier_positive_outcomes() {
     let mut reader = Read::with(vec![Ok(vec![row("Connections", Value::UInt(5))])]);
     let reading = read(&mut reader, target()).await;
     settle(&mut snapshot, reading, reader.close().await);
-    assert!(!snapshot.pressure.as_ref().unwrap().connection_outcomes.as_ref().unwrap().observations.is_empty());
+    assert!(!snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap().observations.is_empty());
 
     let mut reader = Read::with(vec![Err(Error::new(ErrorCode::PermissionDenied, "native denied"))]);
     let reading = read(&mut reader, target()).await;
     settle(&mut snapshot, reading, reader.close().await);
-    let current = snapshot.pressure.as_ref().unwrap().connection_outcomes.as_ref().unwrap();
+    let current = snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap();
     assert!(current.is_valid());
     assert!(current.observations.is_empty());
     assert_eq!(current.sources[0].state, SourceState::Unavailable);
@@ -155,7 +157,7 @@ async fn a_failed_replacement_cannot_retain_earlier_positive_outcomes() {
     assert!(recorded_notes > 0);
 
     settle(&mut snapshot, Err(CollectionStop::InvalidPage.error()), SourceShutdown::Quiescent);
-    assert!(snapshot.pressure.as_ref().unwrap().connection_outcomes.is_none());
+    assert!(snapshot.pressure.as_ref().unwrap().native.connection_outcomes.is_none());
     assert_eq!(snapshot.source_outcome(sources::CONNECTIONS.name).unwrap().state, SourceState::Unavailable);
     assert!(snapshot.notes.len() > recorded_notes, "previous failure notes remain separate from current coverage");
 
@@ -163,7 +165,7 @@ async fn a_failed_replacement_cannot_retain_earlier_positive_outcomes() {
     let mut reader = Read::with(vec![Ok(vec![row("Connections", Value::UInt(0))])]);
     let reading = read(&mut reader, target()).await;
     settle(&mut snapshot, reading, reader.close().await);
-    let current = snapshot.pressure.as_ref().unwrap().connection_outcomes.as_ref().unwrap();
+    let current = snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap();
     assert!(current.is_valid());
     assert_eq!(current.sources[0].records, 1);
     assert_eq!(current.sources[0].error_code, None);

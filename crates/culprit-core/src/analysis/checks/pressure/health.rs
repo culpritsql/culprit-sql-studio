@@ -37,7 +37,7 @@ pub(crate) fn grade_findings(snapshot: &mut Snapshot, findings: &[Finding]) {
 /// The portable dashboard phase uses the check registration, independent of presentation text.
 pub(crate) fn grade_portable_findings(
     pressure: &mut culprit_model::resources::Pressure,
-    findings: &[culprit_model::Finding],
+    findings: &[culprit_model::finding::Finding],
     checks: &[&culprit_check_kit::CheckDecl],
 ) {
     for signal in &mut pressure.signals {
@@ -354,14 +354,17 @@ mod tests {
             ..Signal::new(key, key, 5.0, SignalUnit::Count, scope).graded("test threshold", 1.0, 2.0, true)
         };
         snapshot.pressure = Some(Pressure {
-            uptime_hours: Some(240.0),
-            signals: vec![
-                signal("native-recorded-total", SignalScope::Cumulative),
-                signal("memory-grants-pending", SignalScope::Cumulative),
-                signal("native-current-gauge", SignalScope::Now),
-                signal("threadpool-waiting", SignalScope::Now),
-            ],
-            ..Pressure::default()
+            base: culprit_model::resources::Pressure {
+                uptime_hours: Some(240.0),
+                signals: vec![
+                    signal("native-recorded-total", SignalScope::Cumulative),
+                    signal("memory-grants-pending", SignalScope::Cumulative),
+                    signal("native-current-gauge", SignalScope::Now),
+                    signal("threadpool-waiting", SignalScope::Now),
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
         });
         grade_on_evidence(&mut snapshot);
         let signals = &snapshot.pressure.as_ref().unwrap().signals;
@@ -382,24 +385,27 @@ mod tests {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.pressure = Some(Pressure {
-            uptime_hours: Some(48.0),
-            signals: vec![
-                Signal::new(
-                    "compiles-per-batch",
-                    crate::message!("provider.mssql.signal.plans_compiled", whole = "server"),
-                    4.0,
-                    crate::SignalUnit::Percent,
-                    SignalScope::SinceStartup,
-                ),
-                Signal::new(
-                    "signal-wait",
-                    crate::message!("provider.mssql.signal.scheduling_share"),
-                    4.0,
-                    crate::SignalUnit::Percent,
-                    SignalScope::SinceStartup,
-                ),
-            ],
-            ..Pressure::default()
+            base: culprit_model::resources::Pressure {
+                uptime_hours: Some(48.0),
+                signals: vec![
+                    Signal::new(
+                        "compiles-per-batch",
+                        crate::message!("provider.mssql.signal.plans_compiled", whole = "server"),
+                        4.0,
+                        crate::SignalUnit::Percent,
+                        SignalScope::SinceStartup,
+                    ),
+                    Signal::new(
+                        "signal-wait",
+                        crate::message!("provider.mssql.signal.scheduling_share"),
+                        4.0,
+                        crate::SignalUnit::Percent,
+                        SignalScope::SinceStartup,
+                    ),
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
         });
         for language in ["fr", "en", "de", "en"] {
             crate::i18n::scope(language, || {
@@ -426,7 +432,10 @@ mod tests {
         };
         s.taken_at = "2026-10-11T11:00:00Z".into();
         s.options = Some(SnapshotOptions::default().with_window_minutes(60));
-        s.pressure = Some(Pressure { uptime_hours: Some(256.0), ..Pressure::default() });
+        s.pressure = Some(Pressure {
+            base: culprit_model::resources::Pressure { uptime_hours: Some(256.0), ..Default::default() },
+            ..Default::default()
+        });
         let start = parse_epoch_seconds("2026-10-11T10:00:15Z").unwrap();
         s.resources = (0..240)
             .map(|i| ResourceSample {
@@ -597,15 +606,18 @@ mod tests {
                 "compiles-per-batch",
             ];
             s.pressure = Some(Pressure {
-                uptime_hours: Some(256.0),
-                signals: keys
-                    .iter()
-                    .map(|key| {
-                        Signal::new(key, *key, 99.0, SignalUnit::Percent, SignalScope::SinceStartup)
-                            .graded("bad", 1.0, 2.0, true)
-                    })
-                    .collect(),
-                ..Pressure::default()
+                base: culprit_model::resources::Pressure {
+                    uptime_hours: Some(256.0),
+                    signals: keys
+                        .iter()
+                        .map(|key| {
+                            Signal::new(key, *key, 99.0, SignalUnit::Percent, SignalScope::SinceStartup)
+                                .graded("bad", 1.0, 2.0, true)
+                        })
+                        .collect(),
+                    ..Default::default()
+                },
+                ..Default::default()
             });
             grade_on_evidence(&mut s);
             assert!(s.pressure.unwrap().signals.iter().all(|s| s.status == SignalStatus::Info), "{engine}");
@@ -665,29 +677,32 @@ mod tests {
             s.options = None;
             s.resources.clear();
             s.pressure = Some(Pressure {
-                uptime_hours: Some(256.0),
-                signals: KEYS
-                    .iter()
-                    .map(|key| {
-                        // The provider declares an already scoped label without requiring anyone to read its words.
-                        let label = match *key {
-                            "batch-requests" => "Batch requests (whole server)".to_string(),
-                            "connections" => "Connections (whole instance)".to_string(),
-                            _ => format!("Label of {key}"),
-                        };
-                        let scope = if matches!(*key, "threadpool-waiting" | "memory-grants-pending") {
-                            SignalScope::Now
-                        } else {
-                            SignalScope::SinceStartup
-                        };
-                        let mut signal = Signal::new(key, &label, 3.0, SignalUnit::Count, scope);
-                        if matches!(*key, "batch-requests" | "connections") {
-                            signal.measurement_scope = Some(crate::MeasurementScope::Server);
-                        }
-                        signal
-                    })
-                    .collect(),
-                ..Pressure::default()
+                base: culprit_model::resources::Pressure {
+                    uptime_hours: Some(256.0),
+                    signals: KEYS
+                        .iter()
+                        .map(|key| {
+                            // The provider declares an already scoped label without requiring anyone to read its words.
+                            let label = match *key {
+                                "batch-requests" => "Batch requests (whole server)".to_string(),
+                                "connections" => "Connections (whole instance)".to_string(),
+                                _ => format!("Label of {key}"),
+                            };
+                            let scope = if matches!(*key, "threadpool-waiting" | "memory-grants-pending") {
+                                SignalScope::Now
+                            } else {
+                                SignalScope::SinceStartup
+                            };
+                            let mut signal = Signal::new(key, &label, 3.0, SignalUnit::Count, scope);
+                            if matches!(*key, "batch-requests" | "connections") {
+                                signal.measurement_scope = Some(crate::MeasurementScope::Server);
+                            }
+                            signal
+                        })
+                        .collect(),
+                    ..Default::default()
+                },
+                ..Default::default()
             });
             grade_on_evidence(&mut s);
             out.push(format!("{label}:\n{}", told(&s)));

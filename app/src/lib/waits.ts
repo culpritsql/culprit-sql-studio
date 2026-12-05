@@ -118,6 +118,7 @@ export type FoldedWait = { key: string; label: string; ms: number; share: number
 export function foldWaits(waits: WaitStat[]): FoldedWait[] {
   const by = new Map<string, { ms: number; top: string | null; topMs: number }>();
   for (const w of waits) {
+    if (w.wait_ms == null) continue;
     const key = waitKey(w.category);
     const entry = by.get(key) ?? { ms: 0, top: null, topMs: 0 };
     entry.ms += w.wait_ms;

@@ -40,7 +40,7 @@ fn evidence(observations: Vec<MssqlOutOfMemoryObservation>) -> MemoryFailureSnap
 }
 
 fn source(evidence: &MemoryFailureSnapshot, state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: evidence.source.clone(), state, reason: None }
+    SourceOutcome { source: culprit_model::SourceId::parse(&evidence.source).unwrap(), state, reason: None }
 }
 
 #[test]
@@ -192,7 +192,8 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
     };
     assert!(report.memory_failures.is_none());
     assert_eq!(crate::facts::mssql::memory_failures(&report.snapshot), Some(&captured));
-    let custom = report.snapshot.sources.iter().find(|source| source.source == captured.source).expect("actual source");
+    let custom =
+        report.snapshot.sources.iter().find(|source| *source.source == *captured.source).expect("actual source");
     assert_eq!(custom.state, SourceState::Unavailable);
     assert_eq!(custom.reason_text(), Some(t!("view.memory_failures.invalid_capture").as_str()));
     assert!(custom.reason.as_ref().and_then(crate::LocalizedText::source).is_some());

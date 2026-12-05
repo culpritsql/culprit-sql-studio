@@ -1,5 +1,5 @@
 //! Replication explanations reference original native points; neither queue sizes nor timings establish a SQL owner.
-use crate::{MeasurementScope, SourceOutcome, t, telemetry::*};
+use crate::{MeasurementScope, SourceOutcome, telemetry::*};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -11,12 +11,10 @@ pub struct ReplicationReference {
     pub observation_key: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub use culprit_check_kit::replication::{ReplicationCondition, ReplicationField, ReplicationFieldGroup};
 
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[ts(export)]
 pub struct ReplicationEntry {
     pub reference: ReplicationReference,
     pub scope: MeasurementScope,

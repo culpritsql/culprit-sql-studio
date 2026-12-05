@@ -9,6 +9,7 @@ use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::recovery::RangeProof;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_warehouse::recovery_config::RecoveryConfig;
 use std::{
     collections::BTreeMap,

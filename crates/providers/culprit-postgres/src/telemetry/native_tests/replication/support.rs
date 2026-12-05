@@ -1,5 +1,5 @@
 use super::super::super::*;
-use crate::{connect::Connector, read::NativeRead, rows::quote_ident};
+use crate::{read::NativeRead, rows::quote_ident};
 use culprit_admission::SourceGate;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::capture::collect_once;
@@ -511,6 +511,10 @@ pub(super) fn request() -> CollectionRequest {
 struct Factory<'a>(&'a crate::PostgresProvider);
 #[async_trait::async_trait]
 impl SourceFactory for Factory<'_> {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        std::sync::Arc::new(crate::native_roster())
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let source = self.0.telemetry_source(request)?;
         assert_eq!(source.query_count(), 0, "source construction must remain lazy");
@@ -527,6 +531,10 @@ struct ObservedFactory<'a> {
 }
 #[async_trait::async_trait]
 impl SourceFactory for ObservedFactory<'_> {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        std::sync::Arc::new(crate::native_roster())
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let inner = self.provider.telemetry_source(request)?;
         assert_eq!(inner.query_count(), 0);

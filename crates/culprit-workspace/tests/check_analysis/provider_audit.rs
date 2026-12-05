@@ -40,7 +40,7 @@ fn ysql_foreign_keys_normalize_compatible_text_aliases() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(!report.findings.iter().any(|f| f.id == id));
+    assert!(!report.findings.iter().any(|f| f.id.as_str() == id));
     s.columns
         .iter_mut()
         .find(|c| c.schema == fk.schema && c.table == fk.table && c.name == fk.columns[0])
@@ -56,7 +56,7 @@ fn ysql_foreign_keys_normalize_compatible_text_aliases() {
         }
         .findings
         .iter()
-        .any(|f| f.id == id)
+        .any(|f| f.id.as_str() == id)
     );
 }
 

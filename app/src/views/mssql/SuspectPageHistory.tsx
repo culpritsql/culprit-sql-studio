@@ -1,26 +1,11 @@
-import type { LocalizedText } from "../../gen/LocalizedText";
-import type { SourceState } from "../../gen/SourceState";
+import type { GenericSection } from "../../gen/GenericSection";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationSourceIssue } from "../../components/ObservationList";
 
-export interface PublicSection {
-  header: {
-    id: string;
-    title: LocalizedText;
-    sources: { source: string; state: SourceState | null }[];
-    unavailable_reasons: { source: string; message: LocalizedText }[];
-    limitations: LocalizedText[];
-  };
-  body: {
-    summary: LocalizedText | null;
-    values: { key: string; label: LocalizedText; cell: { kind: "text"; text: LocalizedText } | { kind: "number"; value: number | null } }[];
-  };
-}
-
 /** The owner supplies the exact counts, clocks and source qualification. */
-export function SuspectPageHistory({ report }: { report: PublicSection }) {
+export function SuspectPageHistory({ report }: { report: GenericSection }) {
   const { header, body } = report;
   const title = header.title.text;
   const issue = header.sources.find(source => source.state != null && source.state !== "collected");

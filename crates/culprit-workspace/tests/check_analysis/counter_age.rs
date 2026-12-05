@@ -170,6 +170,7 @@ fn a_duplicates_reads_are_shown_over_a_week_of_counters() {
         .into_iter()
         .find(|f| f.id == "duplicate-index:public.products.products_sku_idx")
         .expect("products_sku_idx duplicates products_sku_key")
+        .base
         .metrics
     };
     let fresh = metrics(0.01);

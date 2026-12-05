@@ -5,6 +5,16 @@ use culprit_core::plan_facts::{RelationalInput, RelationalInputKind as Kind, Rel
 
 mod completion;
 
+fn expected_relational_input_advice(kind: Kind, table: &str) -> String {
+    match kind {
+        Kind::TableValuedParameter => t!("insight.misestimate.fix.tvp", table = table),
+        Kind::LocalTableVariable => t!("insight.misestimate.fix.local_table_variable", table = table),
+        Kind::TemporaryTable => t!("insight.misestimate.fix.temporary_table", table = table),
+        Kind::TableValuedFunction => t!("insight.misestimate.fix.tvf", table = table),
+        Kind::Unknown => t!("insight.misestimate.fix.unknown_relational_input", table = table),
+    }
+}
+
 fn input_plan(input: Option<RelationalInput>, estimate: f64, output: f64) -> Plan {
     let mut scan = measured(1, "Table Scan", NodeKind::Scan, estimate, output, 1.0);
     scan.object = Some("@input".into());
@@ -257,7 +267,7 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
             .find(|insight| insight.rule == PortablePlanRule::ScanFilter.id())
             .expect("observed selective scan");
         assert!(filtered.fix_sql.is_none());
-        assert_eq!(filtered.fix, statistics::relational_input_advice(input.kind, "@input"));
+        assert_eq!(filtered.fix, expected_relational_input_advice(input.kind, "@input"));
         let mut spool = measured(0, "Index Spool", NodeKind::Spool, 100.0, 100.0, 1.0);
         spool.detail = Some("Eager Spool".into());
         spool.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
@@ -268,7 +278,7 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
             .find(|insight| insight.rule == MssqlPlanRule::EagerSpool.id())
             .unwrap();
         assert!(concern.fix_sql.is_none());
-        assert_eq!(concern.fix, statistics::relational_input_advice(input.kind, "@input"));
+        assert_eq!(concern.fix, expected_relational_input_advice(input.kind, "@input"));
     }
 }
 
@@ -341,18 +351,14 @@ fn unknown_or_other_native_input_kinds_never_borrow_tvp_advice() {
         crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().relational_input = kind);
         let concern = access_concern(&plan);
         let expected_kind = kind.map_or(Kind::Unknown, |input| input.kind);
-        assert!(concern.fix.ends_with(&statistics::relational_input_advice(expected_kind, "@input")));
+        assert!(concern.fix.ends_with(&expected_relational_input_advice(expected_kind, "@input")));
         assert!(!concern.fix.contains(&t!("insight.misestimate.fix.tvp", table = "@input")));
         assert!(concern.fix_sql.is_none());
     }
     let mut ordinary_table = access_plan(100.0, 100.0, 100.0, 10_000.0);
     crate::plan_boundary::fixture::edit(&mut ordinary_table, |ordinary_table| {
-        {
-            ordinary_table.root.object = Some("dbo.orders".into())
-        };
-        {
-            ordinary_table.root.facts_mut().relational_input = None
-        };
+        ordinary_table.root.object = Some("dbo.orders".into());
+        ordinary_table.root.facts_mut().relational_input = None;
     });
     assert!(
         !insight_items(&ordinary_table)
@@ -418,7 +424,7 @@ fn healthy_access_and_fewer_accesses_under_top_do_not_become_underestimation_fin
         );
     }
     let mut top = measured(0, "Top", NodeKind::Other, 1.0, 1.0, 1.0);
-    top.children = vec![access_plan(100.0, 1.0, 10_000.0, 1.0).root];
+    top.children = vec![access_plan(100.0, 1.0, 10_000.0, 1.0).root.clone()];
     let plan = actual(ids::MSSQL, top, 400.0);
     assert!(!insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id()));
 }
@@ -655,7 +661,7 @@ fn unavailable_output_does_not_promote_an_unqualified_input_to_a_tvp() {
             plan.root.facts_mut().relational_input = input;
         });
         let concern = access_concern(&plan);
-        assert!(concern.fix.ends_with(&statistics::relational_input_advice(Kind::Unknown, "@input")));
+        assert!(concern.fix.ends_with(&expected_relational_input_advice(Kind::Unknown, "@input")));
         assert!(!concern.fix.contains(&t!("insight.misestimate.fix.tvp", table = "@input")));
         assert!(concern.fix_sql.is_none());
     }
@@ -715,7 +721,10 @@ fn converted_tvp_columns_receive_structured_type_advice_without_a_cardinality_st
         let mut plan = converted_tvp_plan();
         set_conversion(&mut plan, &format!("CONVERT_IMPLICIT(nvarchar(64),{operand},0)=[@needle]"));
         let concern = conversion_concern(&plan);
-        let column = current_conversions(&plan, &plan.facts().conversions[0].expression)[0].0.clone();
+        let column = culprit_mssql_portable::plan::current_conversions(&plan, &plan.facts().conversions[0].expression)
+            [0]
+        .0
+        .clone();
         assert_eq!(concern.fix, t!("insight.implicit_conversion.fix_tvp", input = "@input", column = &column));
         assert_eq!(concern.verify, t!("insight.implicit_conversion.verify_tvp"));
         assert!(concern.fix_sql.is_none());
@@ -790,15 +799,14 @@ fn unresolved_local_ambiguous_and_detached_inputs_retain_existing_conversion_eng
             "display-only" => {
                 crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.facts_mut().relational_input = None;
-                    {
-                        plan.root.props.insert("RelationalInput".into(), "TableValuedParameter".into())
-                    };
+                    plan.root.props.insert("RelationalInput".into(), "TableValuedParameter".into());
                 });
             }
             _ => unreachable!(),
         }
         let concern = conversion_concern(&plan);
-        let converted = current_conversions(&plan, &plan.facts().conversions[0].expression);
+        let converted =
+            culprit_mssql_portable::plan::current_conversions(&plan, &plan.facts().conversions[0].expression);
         let (column, target) = &converted[0];
         assert_eq!(concern.fix, mismatch_fix(Some(column), Some(target)), "{case}");
         assert_eq!(concern.verify, t!("insight.implicit_conversion.verify", named = "true", column = column), "{case}");
@@ -1052,12 +1060,10 @@ fn counterpart_advice_requires_positive_original_input_and_unique_native_owner_p
             "converted-tvp" => {
                 crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.children[1].object = Some("@Other".into());
-                    {
-                        plan.root.children[1].facts_mut().relational_input = Some(RelationalInput {
-                            kind: Kind::TableValuedParameter,
-                            provenance: Provenance::NativeParameterMetadata,
-                        })
-                    };
+                    plan.root.children[1].facts_mut().relational_input = Some(RelationalInput {
+                        kind: Kind::TableValuedParameter,
+                        provenance: Provenance::NativeParameterMetadata,
+                    });
                 });
             }
             "converted-function" => {

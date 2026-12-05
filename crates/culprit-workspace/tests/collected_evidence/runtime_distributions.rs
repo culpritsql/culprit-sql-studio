@@ -81,7 +81,7 @@ async fn native_summary_and_later_histogram_keep_different_counts_clocks_and_unk
     assert_eq!(histogram.distribution.population.sample_count(), Some(1000));
     assert_eq!(
         histogram.distribution.histogram[1].upper,
-        culprit_core::RuntimeDuration::Picoseconds { value: u64::MAX.to_string() }
+        culprit_core::RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(u64::MAX) }
     );
     assert_eq!(
         summary.identity, histogram.identity,

@@ -13,7 +13,7 @@ pub fn unencrypted_connections_info(engines: crate::CheckEngines<'_>) -> CheckIn
     )
 }
 
-struct Case {
+pub struct Case {
     production: bool,
     unencrypted_sessions: Option<u64>,
     min_tls_version: Option<String>,

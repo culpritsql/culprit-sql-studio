@@ -29,3 +29,4 @@ tokio-postgres-rustls.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }

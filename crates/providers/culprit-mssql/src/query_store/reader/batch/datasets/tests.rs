@@ -70,7 +70,7 @@ async fn each_native_dataset_is_read_once_and_partitioned_without_borrowing_othe
     start(&mut reader, "1").await;
     assert_eq!(reader.summary(60).await.unwrap()[0].identity.query_id, "3");
     let selected = reader.waits(60, Some(&["4".into()])).await.unwrap();
-    assert_eq!(waits::fold(&selected).values[0].wait_ms, 20.0);
+    assert_eq!(waits::fold(&selected).values[0].wait_ms, Some(20.0));
     let (timeline, trends) =
         crate::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()]).await.unwrap().unwrap();
     assert_eq!(timeline.time_ms, [Some(40.0)]);
@@ -81,9 +81,9 @@ async fn each_native_dataset_is_read_once_and_partitioned_without_borrowing_othe
     assert_eq!(reader.summary(60).await.unwrap()[0].identity.query_id, "8");
     let selected = reader.waits(60, Some(&["5".into(), "6".into()])).await.unwrap();
     assert_eq!(selected.len(), 1, "a later new plan cannot gain original-runtime attribution");
-    assert_eq!(waits::fold(&selected).values[0].wait_ms, 70.0);
+    assert_eq!(waits::fold(&selected).values[0].wait_ms, Some(70.0));
     let all = reader.waits(60, None).await.unwrap();
-    assert_eq!(waits::fold(&all).values[0].wait_ms, 75.0, "unmatched positive waits remain group context");
+    assert_eq!(waits::fold(&all).values[0].wait_ms, Some(75.0), "unmatched positive waits remain group context");
     assert!(all.iter().all(|wait| wait.plan_id.is_none()));
     let (timeline, trends) =
         crate::timeline::collect(&mut reader, 60, 1.0, None, &["8".into()]).await.unwrap().unwrap();

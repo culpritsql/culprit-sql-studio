@@ -226,7 +226,7 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
     let findings = unindexed_fk(&s);
     let uuid_f = findings
         .iter()
-        .find(|f| f.id == format!("unindexed-fk:uuid-text:{tbl_schema}.{tbl_name}(external_uuid)"))
+        .find(|f| f.id.as_str() == format!("unindexed-fk:uuid-text:{tbl_schema}.{tbl_name}(external_uuid)"))
         .expect("uuid text finding");
     assert!(uuid_f.title.contains("stores UUIDs as varchar(36)"), "{}", uuid_f.title);
 
@@ -283,7 +283,9 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
     }
     let scan_findings = filtered_scan(&seek_snap);
     assert!(
-        scan_findings.iter().any(|f| f.id == format!("filtered-scan:{target_schema}.{target_table}(tenant_id,status)")),
+        scan_findings
+            .iter()
+            .any(|f| f.id.as_str() == format!("filtered-scan:{target_schema}.{target_table}(tenant_id,status)")),
         "{scan_findings:#?}"
     );
 }

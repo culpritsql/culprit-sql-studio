@@ -9,8 +9,8 @@ async fn physically_complete_archived_observed_groups_keep_exact_denominators_bu
         if observed {
             let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("native history") };
             history.population_catalog.as_mut().unwrap().membership = RuntimePopulationMembership::ObservedWindow {
-                from: history.interval.from.clone(),
-                until: history.interval.until.clone(),
+                from: culprit_model::UtcInstant::parse(&history.interval.from).unwrap(),
+                until: culprit_model::UtcInstant::parse(&history.interval.until).unwrap(),
             };
         }
         let original = source.clone();

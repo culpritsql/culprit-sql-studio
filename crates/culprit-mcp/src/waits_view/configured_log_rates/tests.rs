@@ -17,7 +17,7 @@ fn report() -> Report {
     target.incarnation = Some("private-native-incarnation".into());
     report.snapshot.server.database = "app".into();
     report.snapshot.bind_identity(target.clone());
-    report.snapshot.pressure.get_or_insert_with(Default::default).configured_log_rates =
+    report.snapshot.pressure.get_or_insert_with(Default::default).native.configured_log_rates =
         Some(Box::new(ConfiguredLogRateRead {
             context: NativeReadContext {
                 target: target.into(),
@@ -65,6 +65,7 @@ fn invalid_sharing_marker_remains_unavailable_and_cannot_reuse_a_stale_positive_
         .pressure
         .as_mut()
         .unwrap()
+        .native
         .configured_log_rates
         .as_mut()
         .unwrap()

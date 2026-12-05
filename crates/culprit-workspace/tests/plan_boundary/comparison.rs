@@ -162,7 +162,7 @@ mod tests {
                 None,
                 None,
                 2.0,
-                vec![node("Compute Scalar", NodeKind::Compute, None, None, 0.5, vec![seek_plan().root])],
+                vec![node("Compute Scalar", NodeKind::Compute, None, None, 0.5, vec![seek_plan().root.clone()])],
             ),
         );
         let spooled = plan(
@@ -185,16 +185,14 @@ mod tests {
                         None,
                         None,
                         1.0,
-                        vec![node("Top", NodeKind::Other, None, None, 1.0, vec![seek_plan().root])],
+                        vec![node("Top", NodeKind::Other, None, None, 1.0, vec![seek_plan().root.clone()])],
                     )],
                 )],
             ),
         );
         let mut warned = seek_plan();
         crate::plan_boundary::fixture::edit(&mut warned, |warned| {
-            {
-                warned.root.children[0].warnings = vec![PlanWarning::ImplicitConversion, PlanWarning::Spill]
-            };
+            warned.root.children[0].warnings = vec![PlanWarning::ImplicitConversion, PlanWarning::Spill];
             warned.warnings = vec![PlanWarning::NoJoinPredicate];
         });
         let mut one_warning = seek_plan();
@@ -443,7 +441,7 @@ Plan B differs from plan A only in minor steps."#
                 None,
                 None,
                 2.0,
-                vec![node("Compute Scalar", NodeKind::Compute, None, None, 0.5, vec![seek_plan().root])],
+                vec![node("Compute Scalar", NodeKind::Compute, None, None, 0.5, vec![seek_plan().root.clone()])],
             ),
         );
         let diff = fixture_diff(&seek_plan(), &sorted);

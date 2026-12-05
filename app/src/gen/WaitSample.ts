@@ -4,22 +4,6 @@ import type { Signal } from "./Signal";
 import type { WaitStat } from "./WaitStat";
 
 /**
- * A short "right now" sample: the difference between two readings, or sessions sampled every second.
+ * A live sample retains the source's native category names, like live and captured wait rows.
  */
-export type WaitSample = { engine: Engine, taken_at: string, seconds: number, 
-/**
- * How it was measured, e.g. "difference of two readings of sys.dm_os_wait_stats 30 s apart".
- */
-method: string, total_ms: number, 
-/**
- * Category, top wait, time waited during the sample, and (when sampled) how many observations.
- */
-categories: Array<WaitStat>, 
-/**
- * Rates over the sample (batches/s, compiles/s, commits/s…).
- */
-signals: Array<Signal>, 
-/**
- * Sessions doing work on average during the sample, when the engine samples sessions.
- */
-active_sessions: number | null, notes: Array<string>, };
+export type WaitSample = { engine: Engine, taken_at: string, seconds: number, method: string, total_ms: number, categories: Array<WaitStat>, signals: Array<Signal>, active_sessions: number | null, notes: Array<string>, };

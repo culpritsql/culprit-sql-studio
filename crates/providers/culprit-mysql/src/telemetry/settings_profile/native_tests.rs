@@ -15,6 +15,10 @@ struct Factory {
 }
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        std::sync::Arc::new(crate::native_roster())
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.provider.telemetry_source_for_safety(request, &self.admission)
     }
@@ -72,7 +76,12 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
     let request = request();
     let factory = Factory { provider: owned().await, admission: admission(&request, Arc::new(AtomicBool::new(true))) };
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(
+        std::sync::Arc::new(crate::native_roster()),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let mut lease = outbox.reserve("owned-global-settings", &request).await.unwrap();
     let capture = lease.identity().clone();
     let output = lease.directory().to_owned();

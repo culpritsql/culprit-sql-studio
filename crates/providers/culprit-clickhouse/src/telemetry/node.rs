@@ -8,7 +8,8 @@ impl Reader {
         node: &SharedResourceIdentity,
         budget: &CollectionBudget,
     ) -> Result<FrozenObservation> {
-        if &before.node_identity() != node {
+        let admitted: culprit_model::SharedResourceIdentity = node.clone().into();
+        if before.node_identity() != admitted {
             return Err(CollectionStop::SourceChanged.error());
         }
         let started = before.clock()?;
@@ -29,7 +30,8 @@ impl Reader {
         }
         self.read_worker_pool(&mut captured, before, budget).await?;
         let after = self.owner().await?;
-        if after.node_identity() != *node || after.target(&self.host, self.port) != before.target(&self.host, self.port)
+        if after.node_identity() != admitted
+            || after.target(&self.host, self.port) != before.target(&self.host, self.port)
         {
             return Err(CollectionStop::SourceChanged.error());
         }

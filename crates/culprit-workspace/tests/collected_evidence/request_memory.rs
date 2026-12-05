@@ -85,13 +85,13 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
     scan.identity = Some(database.clone());
     let native = source.observation.snapshot().expect("native request-memory fixture");
     let coverage = &native.sources[0];
-    scan.sources.retain(|source| source.source != coverage.source);
+    scan.sources.retain(|source| source.source.as_str() != coverage.source);
     scan.sources.push(SourceOutcome {
         source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     });
-    scan.pressure.get_or_insert_default().request_memory = Some(RequestMemorySnapshot {
+    scan.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
         context: NativeReadContext::from_snapshot(source).unwrap(),
         source: coverage.source.clone(),
         observed_at: native.observed_from.clone(),

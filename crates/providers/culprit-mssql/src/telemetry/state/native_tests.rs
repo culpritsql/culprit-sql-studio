@@ -355,6 +355,10 @@ async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_thr
 struct Factory(MssqlProvider);
 #[async_trait::async_trait]
 impl culprit_collector::capture::SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.0.telemetry_source(request)
     }

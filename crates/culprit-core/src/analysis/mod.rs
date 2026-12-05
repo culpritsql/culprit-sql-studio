@@ -27,7 +27,7 @@ mod retention_fixture;
 mod statement_grant_fixture;
 mod summary;
 pub(crate) mod support;
-mod views;
+pub(crate) mod views;
 
 // Expose check areas and concrete report views from a single module.
 #[doc(hidden)]

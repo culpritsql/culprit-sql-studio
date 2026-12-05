@@ -1,7 +1,6 @@
 //! SQL Server and Azure SQL.
 
 use super::*;
-use crate::Fix;
 mod execution_profile;
 mod performance_counters;
 use culprit_mssql_portable as portable;
@@ -209,7 +208,9 @@ impl NativeEngineSpec for Mssql {
     fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
         use crate::{SnapshotOptIn::*, facts::mssql};
         match opt_in {
-            RequestMemory => snapshot.pressure.as_ref().is_some_and(|pressure| pressure.request_memory.is_some()),
+            RequestMemory => {
+                snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.request_memory.is_some())
+            }
             PageWaitTargets => mssql::page_waits(snapshot).is_some(),
             TaskSpace => mssql::task_space(snapshot).is_some(),
             MemoryFailures => mssql::memory_failures(snapshot).is_some(),
@@ -219,7 +220,7 @@ impl NativeEngineSpec for Mssql {
                 snapshot
                     .pressure
                     .as_ref()
-                    .and_then(|pressure| pressure.instance_resources.as_deref())
+                    .and_then(|pressure| pressure.native.instance_resources.as_deref())
                     .is_some_and(|read| answers(&read.source.source) && read.is_valid())
                     || mssql::memory_clerks(snapshot).is_some_and(|read| {
                         read.description.target.engine() == snapshot.server.engine
@@ -470,6 +471,45 @@ pub fn integrity_check_age_days(
     crate::posture::conservative_offset_free_age_days(raw, &properties.observed_at)
 }
 
+fn mssql_widening(change: &ExistingIndexChange<'_>) -> crate::Result<ExistingIndexAdvice> {
+    use culprit_model::SqlIdent;
+    use culprit_mssql::index_widening::{
+        ExistingIndex, IndexFilter, IndexKey, IndexTarget, WideningDecision, assess_widening,
+    };
+
+    let index = change.index;
+    let schema = SqlIdent::new(&index.schema)?;
+    let table = SqlIdent::new(&index.table)?;
+    let name = SqlIdent::new(&index.name)?;
+    let target = IndexTarget { schema: &schema, table: &table, name: &name };
+    let keys = index
+        .columns
+        .iter()
+        .map(|key| {
+            let (column, descending) = key.strip_suffix(" DESC").map_or((key.as_str(), false), |column| (column, true));
+            Ok(IndexKey { column: SqlIdent::new(column)?, descending })
+        })
+        .collect::<crate::Result<Vec<_>>>()?;
+    let identifiers = |names: &[String]| names.iter().map(SqlIdent::new).collect::<crate::Result<Vec<_>>>();
+    let includes = identifiers(&index.include)?;
+    let requested = identifiers(change.requested)?;
+    let existing = ExistingIndex {
+        target,
+        keys: &keys,
+        includes: &includes,
+        filter: index.filter.as_deref().map_or(IndexFilter::Unfiltered, IndexFilter::CatalogPredicate),
+        unique: index.is_unique,
+        clustered: index.is_clustered,
+        primary_key: index.is_primary_key,
+        disabled: index.is_disabled,
+        size_bytes: index.size_bytes,
+    };
+    Ok(match assess_widening(change.admitted_server(), &existing, &requested)? {
+        WideningDecision::Applicable(assessment) => ExistingIndexAdvice::Applicable(assessment.word()),
+        WideningDecision::Refused(refusal) => ExistingIndexAdvice::Refused(refusal.word(target, &requested)),
+    })
+}
+
 #[cfg(test)]
 mod posture_tests {
     use super::integrity_check_age_days;
@@ -547,43 +587,4 @@ mod posture_tests {
         never_checked_old.last_good_checkdb_without_offset = Some("1900-01-01T00:00:00".into());
         assert!(integrity_check_age_days(&never_checked_old, false).unwrap() > 400.0);
     }
-}
-
-fn mssql_widening(change: &ExistingIndexChange<'_>) -> crate::Result<ExistingIndexAdvice> {
-    use culprit_model::SqlIdent;
-    use culprit_mssql::index_widening::{
-        ExistingIndex, IndexFilter, IndexKey, IndexTarget, WideningDecision, assess_widening,
-    };
-
-    let index = change.index;
-    let schema = SqlIdent::new(&index.schema)?;
-    let table = SqlIdent::new(&index.table)?;
-    let name = SqlIdent::new(&index.name)?;
-    let target = IndexTarget { schema: &schema, table: &table, name: &name };
-    let keys = index
-        .columns
-        .iter()
-        .map(|key| {
-            let (column, descending) = key.strip_suffix(" DESC").map_or((key.as_str(), false), |column| (column, true));
-            Ok(IndexKey { column: SqlIdent::new(column)?, descending })
-        })
-        .collect::<crate::Result<Vec<_>>>()?;
-    let identifiers = |names: &[String]| names.iter().map(SqlIdent::new).collect::<crate::Result<Vec<_>>>();
-    let includes = identifiers(&index.include)?;
-    let requested = identifiers(change.requested)?;
-    let existing = ExistingIndex {
-        target,
-        keys: &keys,
-        includes: &includes,
-        filter: index.filter.as_deref().map_or(IndexFilter::Unfiltered, IndexFilter::CatalogPredicate),
-        unique: index.is_unique,
-        clustered: index.is_clustered,
-        primary_key: index.is_primary_key,
-        disabled: index.is_disabled,
-        size_bytes: index.size_bytes,
-    };
-    Ok(match assess_widening(change.admitted_server(), &existing, &requested)? {
-        WideningDecision::Applicable(assessment) => ExistingIndexAdvice::Applicable(assessment.word()),
-        WideningDecision::Refused(refusal) => ExistingIndexAdvice::Refused(refusal.word(target, &requested)),
-    })
 }

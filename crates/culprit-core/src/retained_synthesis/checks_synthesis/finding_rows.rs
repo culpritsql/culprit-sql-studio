@@ -1,5 +1,7 @@
 //! One output budget and strict original/projected duplicate policy serves every retained finding input.
 use super::*;
+#[cfg(test)]
+use crate::{CatalogObjectRef, Subject};
 use culprit_model::locate_error;
 use std::collections::BTreeMap;
 

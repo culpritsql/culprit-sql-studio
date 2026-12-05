@@ -1,6 +1,6 @@
 //! The single-use plan finding's fix is something the reader can run where the server lives.
 
-use culprit_core::{PlanCacheUse, Platform, Snapshot};
+use culprit_core::{PlanCacheUse, Platform, SnapshotDraft as Snapshot};
 
 fn snapshot(platform: Option<Platform>) -> Snapshot {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
@@ -94,7 +94,7 @@ fn a_plan_cached_for_a_month_claims_what_it_costs_an_hour() {
     };
     // The old plan claims what it costs an hour, about 1%: no heavy-query, and nothing above it.
     assert!(share(&old) < 0.02, "old plan graded at {}", share(&old));
-    assert!(!report.findings.iter().any(|f| f.id == format!("heavy-query:{old}")));
+    assert!(!report.findings.iter().any(|f| f.id.as_str() == format!("heavy-query:{old}")));
     // The recent one keeps its raw share (10%), which can only understate it.
     assert!((share(&recent) - 0.1).abs() < 1e-9, "recent plan graded at {}", share(&recent));
 }

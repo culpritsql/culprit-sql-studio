@@ -3,7 +3,6 @@ use culprit_clickhouse_knowledge::{
     evidence::ClickHouseNodePressure,
     reads::{DeclaredRead, LogTimeline, Window, WorkloadLog, instant, scan_health_reads},
 };
-use culprit_core::coverage::CoverageExt;
 use culprit_core::{
     Capability, Coverage, Result, Snapshot, SnapshotDraft, SnapshotNative, SnapshotOptions, facts::clickhouse, message,
 };

@@ -92,10 +92,7 @@ impl ReportPreparation<'_> {
     }
 
     fn statement_work(&mut self) {
-        self.project(
-            |reports| &mut reports.statement_work,
-            |snapshot, access| super::statement_work::explain(snapshot, access),
-        );
+        self.project(|reports| &mut reports.statement_work, super::statement_work::explain);
     }
 }
 
@@ -147,7 +144,7 @@ mod tests {
             ]
             .into_iter()
             .map(|source| SourceOutcome {
-                source: source.into(),
+                source: culprit_model::SourceId::parse(source).unwrap(),
                 state: SourceState::Unavailable,
                 reason: None,
             }),

@@ -1,8 +1,7 @@
 //! Compare per-call work only across measured adjacent intervals of an unchanged statement generation.
-use culprit_model::{
-    format, t,
-    workload::{QueryStat, StatementTemporaryWork, StatementWorkBaseline},
-};
+use culprit_model::{format, t};
+
+use crate::{QueryStat, StatementTemporaryWork, signals::StatementWorkBaseline};
 
 pub(crate) struct WorkComparison<'a> {
     before: &'a StatementWorkBaseline,

@@ -9,8 +9,7 @@ use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 
-/// A host may install publication meaning without replacing a destination's physical schema.
-
+/// Logical schemas and publication contracts shared by physical stores.
 pub struct LogicalCatalog {
     schemas: Vec<(TelemetryStream, LogicalSchema)>,
     digest: String,

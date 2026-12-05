@@ -18,8 +18,6 @@ pub(crate) fn require_available(expression: &CatalogExpression) -> Result<()> {
     }
 }
 
-pub(crate) use culprit_mssql_knowledge::catalog::sql::expression_projection as select;
-
 pub(crate) fn decode(
     row: &Rec,
     present: bool,

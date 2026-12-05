@@ -35,14 +35,15 @@ fn report() -> Report {
             })
             .collect(),
     }));
-    report.snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![NativeCounterSet {
-        identity: NativeIdentity::new("private-source-body-identity"),
-        scope: MeasurementScope::Server,
-        counters: vec![],
-        ratios: vec![],
-        ratio_gaps: vec![],
-        properties: [("sql".into(), "SELECT private_native_password_transcript".into())].into(),
-    }]);
+    report.snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters =
+        Some(vec![NativeCounterSet {
+            identity: NativeIdentity::new("private-source-body-identity"),
+            scope: MeasurementScope::Server,
+            counters: vec![],
+            ratios: vec![],
+            ratio_gaps: vec![],
+            properties: [("sql".into(), "SELECT private_native_password_transcript".into())].into(),
+        }]);
     report
 }
 

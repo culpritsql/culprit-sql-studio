@@ -1,8 +1,8 @@
 //! SQLite checks over file facts and separately qualified application-log observations.
 
-use culprit_check_kit::Words;
+use culprit_check_kit::{Finding, Words};
 use culprit_model::{
-    CheckId, EngineOwners, Finding, FindingId, Fix, Metric, Result, Severity, Unit, UtcInstant,
+    CheckId, EngineOwners, FindingId, Fix, Metric, Result, Severity, Unit, UtcInstant,
     catalog::{IndexStat, TableStat},
     catalog_key,
     finding::{Actionability, Category, Confidence, Impact, QueryRef, Subject, SubjectKind},

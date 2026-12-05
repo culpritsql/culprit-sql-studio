@@ -14,7 +14,7 @@ pub fn explain(observations: &[&crate::Observation], sources: &[SourceOutcome]) 
         if declared.insert(source.source.as_str(), source).is_some() {
             return Err(locate_error!(invalid()));
         }
-        let count = observations.iter().filter(|row| row.source == source.source).count();
+        let count = observations.iter().filter(|row| *row.source == *source.source).count();
         if match source.state {
             SourceState::Collected => count == 0,
             SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable => count > 0,

@@ -206,7 +206,7 @@ fn ordinary_canonical_export_retains_idle_connection_and_authenticates_the_same_
     let TelemetryRecord::Activity(retained) = &exported.record else { unreachable!() };
     assert_eq!(retained.as_ref(), &original);
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"original manifest"), &exported, 0).unwrap();
-    reference.validate_canonical_record(&source, &original.clone().into()).unwrap();
+    reference.validate_canonical_record(&source, &TelemetryRecord::from(original.clone())).unwrap();
     let exported_again = ExportedRecord::new_in(
         &source,
         &capture,
@@ -223,7 +223,7 @@ fn ordinary_canonical_export_retains_idle_connection_and_authenticates_the_same_
     };
     native.idle_connection = None;
     assert!(
-        reference.validate_canonical_record(&source, &withdrawn.into()).is_err(),
+        reference.validate_canonical_record(&source, &TelemetryRecord::from(withdrawn)).is_err(),
         "ordinary sealing must not rewrite the native child"
     );
 }

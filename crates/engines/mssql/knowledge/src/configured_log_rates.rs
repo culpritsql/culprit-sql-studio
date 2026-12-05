@@ -29,7 +29,6 @@ pub struct ConfiguredLogRateEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-
 pub struct PointReading<'a> {
     pub workload_group: Option<&'a str>,
     pub resource_pool: Option<&'a str>,

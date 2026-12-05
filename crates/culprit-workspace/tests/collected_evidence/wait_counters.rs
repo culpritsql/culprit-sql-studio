@@ -67,7 +67,7 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
             observed_from: "2026-11-17T12:00:00.000000001Z".into(),
             observed_until: "2026-11-17T12:00:00.000000009Z".into(),
         });
-        scan.pressure.get_or_insert_with(Default::default).wait_counters = Some(Box::new(scan_read));
+        scan.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(Box::new(scan_read));
         scan.format = culprit_core::SNAPSHOT_FORMAT;
         let saved = culprit_core::analysis::analyze_admitted(scan, &[], &roster, owner).unwrap();
         let report = saved.wait_counters.as_ref().unwrap();
@@ -83,8 +83,8 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
             culprit_workspace::reports::save(directory.path(), &saved).unwrap();
             let reloaded = culprit_workspace::reports::latest(directory.path(), None).unwrap().unwrap();
             assert_eq!(
-                serde_json::to_value(&reloaded.snapshot.pressure.as_ref().unwrap().wait_counters).unwrap(),
-                serde_json::to_value(&saved.snapshot.pressure.as_ref().unwrap().wait_counters).unwrap()
+                serde_json::to_value(&reloaded.snapshot.pressure.as_ref().unwrap().native.wait_counters).unwrap(),
+                serde_json::to_value(&saved.snapshot.pressure.as_ref().unwrap().native.wait_counters).unwrap()
             );
             let display = serde_json::to_value(culprit_workspace::reports::display(&reloaded)).unwrap();
             assert_eq!(display["wait_counters"], serde_json::to_value(report).unwrap());
@@ -140,7 +140,7 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.id = format!("pool-waits-{case:?}");
         snapshot.server.database = "different-current-database".into();
-        snapshot.pressure.get_or_insert_with(Default::default).wait_counters = Some(Box::new(read.clone()));
+        snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(Box::new(read.clone()));
         assert_eq!(
             culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
             Some(culprit_core::EngineRefusal::InvalidSource),
@@ -154,7 +154,7 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
         let directory = tempfile::tempdir().unwrap();
         culprit_workspace::reports::save(directory.path(), &saved).unwrap();
         let reloaded = culprit_workspace::reports::latest(directory.path(), None).unwrap().unwrap();
-        let raw = reloaded.snapshot.pressure.as_ref().unwrap().wait_counters.as_deref().unwrap();
+        let raw = reloaded.snapshot.pressure.as_ref().unwrap().native.wait_counters.as_deref().unwrap();
         assert_eq!(raw, &read);
         let display = serde_json::to_value(culprit_workspace::reports::display(&reloaded)).unwrap();
         assert_eq!(display["wait_counters"], serde_json::to_value(expected).unwrap());
@@ -176,7 +176,7 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
             &culprit_core::ResolvedSnapshot::open(&saved.snapshot, &roster, owner).unwrap(),
         )
         .unwrap();
-        assert!(shared.pressure.as_ref().unwrap().wait_counters.is_none());
+        assert!(shared.pressure.as_ref().unwrap().native.wait_counters.is_none());
         assert!(shared.source_problem(&[culprit_core::source_id::WAITS]).is_some());
         assert!(!serde_json::to_string(&shared).unwrap().contains("11111111-1111-1111-1111-111111111111"));
         assert_eq!(capture.metrics().recovery_objects, 0);

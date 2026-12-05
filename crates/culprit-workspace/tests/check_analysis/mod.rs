@@ -25,8 +25,7 @@ mod one_off;
 mod partitions;
 mod pins;
 mod plan_cache;
-#[path = "../../../culprit-core/src/analysis/plan_fixture.rs"]
-mod plan_fixture;
+use crate::plan_fixture;
 mod plan_insights;
 mod plan_warnings;
 mod plugin;

@@ -30,7 +30,7 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
         let mut probe = lifetimes::probe(Some("2000-01-01T00:00:00Z"));
         probe.engine_edition = if azure { 5 } else { 3 };
         let captured = project_history(&probe, history);
-        let read = captured.pressure.wait_counters.as_ref().unwrap();
+        let read = captured.pressure.native.wait_counters.as_ref().unwrap();
         assert!(read.is_valid_for(engine_ids::MSSQL));
         assert_eq!(read.context.as_ref(), Some(&context));
         assert!(matches!(context, ObservationReadContext::Collector { .. }));
@@ -68,7 +68,7 @@ async fn permissions_empty_and_unconfirmed_shutdown_keep_independent_truthful_so
         reader.shutdown = shutdown;
         let history = history_from(&mut reader, false).await;
         let captured = project_history(&lifetimes::probe(None), history);
-        let read = captured.pressure.wait_counters.unwrap();
+        let read = captured.pressure.native.wait_counters.unwrap();
         assert!(read.is_valid_for(engine_ids::MSSQL));
         assert_eq!(read.sources[0].state, expected);
         assert!(read.observations.is_empty());
@@ -94,7 +94,7 @@ async fn terminal_wait_stops_do_not_send_followup_counter_queries_or_publish_par
         let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(reason))]);
         let history = history_from(&mut reader, false).await;
         let captured = project_history(&lifetimes::probe(None), history);
-        let read = captured.pressure.wait_counters.unwrap();
+        let read = captured.pressure.native.wait_counters.unwrap();
         assert_eq!(read.sources[0].state, SourceState::Unavailable);
         assert_eq!(read.sources[0].stopped, Some(reason));
         assert!(read.observations.is_empty());
@@ -111,7 +111,7 @@ async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guard
     ]);
     let history = history_from(&mut reader, false).await;
     let captured = project_history(&lifetimes::probe(None), history);
-    let read = captured.pressure.wait_counters.unwrap();
+    let read = captured.pressure.native.wait_counters.unwrap();
     assert_eq!(read.observations[0].wait_time_ms, "1");
     assert_eq!(read.observations[0].signal_wait_time_ms, "2");
     assert_eq!(read.observations[0].resource_wait_time_ms(), None);

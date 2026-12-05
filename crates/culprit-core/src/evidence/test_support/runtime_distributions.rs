@@ -12,14 +12,14 @@ pub fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<
         "native-histogram",
         vec![
             RuntimeHistogramBucket {
-                lower: RuntimeDuration::Picoseconds { value: "0".into() },
-                upper: RuntimeDuration::Picoseconds { value: "2000000000".into() },
-                samples: "970".into(),
+                lower: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(0) },
+                upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(2000000000) },
+                samples: culprit_model::Counter::new(970),
             },
             RuntimeHistogramBucket {
-                lower: RuntimeDuration::Picoseconds { value: "500000000000".into() },
-                upper: RuntimeDuration::Picoseconds { value: "18446744073709551615".into() },
-                samples: "30".into(),
+                lower: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(500000000000) },
+                upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(18446744073709551615) },
+                samples: culprit_model::Counter::new(30),
             },
         ],
     );
@@ -30,11 +30,11 @@ pub fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<
         p50: None,
         p95: Some(RuntimeQuantile::HistogramUpperBound {
             lower: None,
-            upper: RuntimeDuration::Picoseconds { value: "9007199254740993".into() },
+            upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(9007199254740993) },
         }),
         p99: Some(RuntimeQuantile::HistogramUpperBound {
             lower: None,
-            upper: RuntimeDuration::Picoseconds { value: "18446744073709551615".into() },
+            upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(18446744073709551615) },
         }),
         histogram: vec![],
         issue: None,
@@ -42,7 +42,9 @@ pub fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<
     let retained = RuntimeDistribution {
         source: "retained-native-runs".into(),
         origin: RuntimeDistributionOrigin::CapturedRuns,
-        population: DistributionPopulation::CapturedSamples { sample_count: "9007199254740993".into() },
+        population: DistributionPopulation::CapturedSamples {
+            sample_count: culprit_model::Counter::new(9007199254740993),
+        },
         p50: Some(RuntimeQuantile::sample(1.0)),
         p95: Some(RuntimeQuantile::sample(3.0)),
         p99: Some(RuntimeQuantile::sample(4.0)),

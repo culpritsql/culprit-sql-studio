@@ -7,7 +7,7 @@ async fn progress_context_exposes_native_coverage_and_binding_without_republishi
         let recovery =
             test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records, 240_000);
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
-        let published = super::culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
+        let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
         let public = &published["source"]["observation"];
         let Some((snapshot, result)) = source.observation.maintenance_progress_result() else { panic!() };
         assert_eq!(public["kind"], "maintenance-progress-context");

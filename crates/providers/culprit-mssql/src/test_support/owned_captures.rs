@@ -14,6 +14,10 @@ struct Factory {
 }
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let source = crate::telemetry::source(self.pool.clone(), request, "127.0.0.1".into(), self.port)?;
         Ok(if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans) {
@@ -104,6 +108,10 @@ struct SelectedFactory<'a> {
 }
 #[async_trait::async_trait]
 impl SourceFactory for SelectedFactory<'_> {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         match self.selected {
             Some(factory) => factory.open(request).await,

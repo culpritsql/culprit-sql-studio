@@ -56,7 +56,7 @@ pub fn explain(
 
 fn validate_input(evidence: &MemoryFailureSnapshot, source: Option<&SourceOutcome>) -> crate::Result<()> {
     let inconsistent_source = source.is_some_and(|source| {
-        source.source != evidence.source
+        *source.source != *evidence.source
             || (!evidence.observations.is_empty()
                 && matches!(source.state, SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable))
     });

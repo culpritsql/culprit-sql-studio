@@ -594,8 +594,8 @@ impl<R: crate::read::NativeRead> TelemetrySource for Source<R> {
                 self.observed_runtime_groups.iter().copied().map(Population::ReplicaGroup),
                 &history.interval.from,
                 &history.interval.until,
-            )?
-            .native_facts();
+            )?;
+            let catalog = crate::query_store::replicas::native_catalog(&catalog)?;
             history.population_binding = QueryHistoryPopulationBinding::Dimensions {
                 bindings: catalog
                     .populations

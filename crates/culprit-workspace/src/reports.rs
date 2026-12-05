@@ -636,6 +636,7 @@ impl CounterBaselineSnapshot {
             return None;
         }
         Some(culprit_core::SnapshotDraft {
+            suspect_pages: None,
             runtime_populations: None,
             identity: self.identity,
             sources: Vec::new(),
@@ -1466,7 +1467,7 @@ mod tests {
         use culprit_core::telemetry::*;
         use std::time::SystemTime;
         let mut snapshot = fixture_report("20261021T100000.000Z", 60).snapshot;
-        snapshot.pressure.get_or_insert_default().replication = Some(Box::new(ReplicationSnapshot {
+        snapshot.pressure.get_or_insert_default().native.replication = Some(Box::new(ReplicationSnapshot {
             mssql_scope: None,
             context: ObservationReadContext::collector(SystemTime::UNIX_EPOCH, SystemTime::UNIX_EPOCH).unwrap(),
             sources: vec![StateSourceCoverage::unavailable(

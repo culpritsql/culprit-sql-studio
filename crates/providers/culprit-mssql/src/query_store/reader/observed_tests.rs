@@ -32,10 +32,11 @@ async fn empty_catalog_uses_one_exact_summary_and_keeps_native_zero_and_unknown_
         assert_eq!(rows[0].population, super::super::replicas::Population::ReplicaGroup(group));
         assert_eq!(reader.selected_population().unwrap(), Some(NativeIdentity::new(group.to_string())));
         let catalog = reader.population_catalog().unwrap();
+        let native = super::super::replicas::native_catalog(catalog).unwrap();
         assert!(catalog.is_valid() && catalog.partitioned && !catalog.has_complete_membership());
         assert!(matches!(catalog.membership, RuntimePopulationMembership::ObservedWindow { .. }));
-        assert!(!catalog.populations[0].native_properties.contains_key("role_history"));
-        assert!(!catalog.populations[0].native_properties.contains_key("replica_name"));
+        assert!(!native.populations[0].native_properties.contains_key("role_history"));
+        assert!(!native.populations[0].native_properties.contains_key("replica_name"));
         assert_eq!(reader.queries(), 4);
         reader.summary(60).await.unwrap();
         assert_eq!(reader.queries(), 4, "the group is derived from the same fully drained source rows");

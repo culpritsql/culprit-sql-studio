@@ -20,22 +20,22 @@ struct Field {
 const FIELDS: &[Field] = &[
     Field {
         name: "statistics_start_time",
-        read: optional_text,
+        read: |row, name| optional_text(row, name),
         assign: |group, value| group.statistics_started_without_offset = value,
     },
     Field {
         name: "tempdb_data_space_kb",
-        read: optional_counter,
+        read: |row, name| optional_counter(row, name),
         assign: |group, value| group.current_kibibytes = value,
     },
     Field {
         name: "peak_tempdb_data_space_kb",
-        read: optional_counter,
+        read: |row, name| optional_counter(row, name),
         assign: |group, value| group.peak_kibibytes = value,
     },
     Field {
         name: "total_tempdb_data_limit_violation_count",
-        read: optional_counter,
+        read: |row, name| optional_counter(row, name),
         assign: |group, value| group.limit_violations = value,
     },
 ];

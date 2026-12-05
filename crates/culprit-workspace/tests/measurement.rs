@@ -208,7 +208,7 @@ fn different_selected_windows_do_not_verify_query_findings_as_fixed() {
         after.snapshot.workload_measurement().unwrap().period,
         MeasurementPeriod::Window { span: Some(Period { .. }), hours: Some(1.0), .. }
     ));
-    let verification = culprit_core::compare_reports(&before, &after, std::slice::from_ref(&query.id));
+    let verification = culprit_core::compare_reports(&before, &after, &[query.id.to_string()]);
     assert_eq!(verification.findings[0].status, VerifyStatus::Unknown);
 }
 
@@ -252,7 +252,7 @@ fn cache_entry_ages_never_establish_source_resets() {
 
 #[test]
 fn every_selected_window_retains_actual_source_coverage() {
-    use culprit_core::{MeasurementContext, SnapshotOptions, WorkloadKind};
+    use culprit_core::{MeasurementContext, MeasurementContextExt, SnapshotOptions, WorkloadKind};
     let mut s = snapshot("db.example", "2026-10-11T00:00:00Z", 100.0, 10.0);
     for hours in [1, 6, 24, 7 * 24, 30 * 24] {
         let options = SnapshotOptions { window_minutes: hours * 60, ..Default::default() };

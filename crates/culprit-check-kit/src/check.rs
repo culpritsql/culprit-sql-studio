@@ -329,8 +329,11 @@ mod tests {
 
     #[test]
     fn wording_overrides_require_an_empty_vector_or_an_exact_match() {
-        assert!(aligned::<Option<String>>(&[], 3));
-        assert!(aligned::<Option<String>>(&[None, None, None], 3));
-        assert!(!aligned::<Option<String>>(&[None, None], 3));
+        let query = culprit_model::finding::QueryRef { id: "orders".into(), plan_node: None, note: None };
+        let mut evidence = Evidence { queries: vec![query; 3], ..Default::default() };
+        for (query_notes, accepted) in [(vec![], true), (vec![None; 3], true), (vec![None; 2], false)] {
+            let mut words = Words { query_notes, ..Default::default() };
+            assert_eq!(words.apply_evidence(&mut evidence).is_ok(), accepted);
+        }
     }
 }

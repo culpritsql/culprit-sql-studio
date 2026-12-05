@@ -12,7 +12,7 @@ pub(crate) fn redact(sources: &mut [SourceOutcome], read: &mut CachedRuntimeRead
     labels.extend(read.observations.iter().map(|row| row.source.as_str()));
     for source in sources.iter_mut() {
         if labels.contains(source.source.as_str()) {
-            source.source = source_label(&source.source);
+            source.source = culprit_model::SourceId::try_from(source_label(&source.source))?;
         }
     }
     drop(labels);

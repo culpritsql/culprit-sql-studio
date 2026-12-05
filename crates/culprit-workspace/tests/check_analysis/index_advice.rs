@@ -61,7 +61,7 @@ fn ids(s: Snapshot) -> Vec<String> {
     }
     .findings
     .into_iter()
-    .map(|f| f.id)
+    .map(|f| f.id.to_string())
     .collect()
 }
 
@@ -328,8 +328,9 @@ fn a_plan_forced_by_hand_says_what_automatic_plan_correction_does() {
         }
         .findings
         .into_iter()
-        .find(|f| f.id == id)
+        .find(|f| f.id.as_str() == id)
         .expect("the recommendation")
+        .base
         .fix
         .unwrap()
         .summary
@@ -390,7 +391,7 @@ fn sql_server_tuning_advice_and_forced_plan_failures() {
     assert!(titles.iter().any(|t| t.contains("suggests forcing plan 815") && t.contains("73%")), "{titles:?}");
     assert!(titles.iter().any(|t| t.contains("stopped applying 34 times (NO_INDEX)")), "{titles:?}");
     assert!(titles.iter().any(|t| t.contains("Automatic plan correction is off")), "{titles:?}");
-    let force = report.findings.iter().find(|f| f.id == format!("tuning-advice:force:{query}")).unwrap();
+    let force = report.findings.iter().find(|f| f.id.as_str() == format!("tuning-advice:force:{query}")).unwrap();
     assert!(force.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("sp_query_store_force_plan"));
 }
 
@@ -961,7 +962,7 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let id = "missing-index:shop.support_tickets(customer_id,priority,is_deleted,due_at)";
-    let f = report.findings.iter().find(|f| f.id == id).expect("the request");
+    let f = report.findings.iter().find(|f| f.id.as_str() == id).expect("the request");
     assert_eq!(
         f.title,
         "A query on support_tickets passes is_deleted as a parameter, so ix_support_tickets_open can't serve it"
@@ -1052,8 +1053,9 @@ fn a_filtered_index_is_widened_only_for_queries_that_fit_its_filter() {
         }
         .findings
         .into_iter()
-        .find(|f| f.id == id)
+        .find(|f| f.id.as_str() == id)
         .expect("the request")
+        .base
         .fix
         .unwrap()
     };
@@ -1095,7 +1097,8 @@ fn a_filtered_index_is_widened_only_for_queries_that_fit_its_filter() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let sql = report.findings.iter().find(|f| f.id == id).expect("the request").fix.clone().unwrap().sql.unwrap();
+    let sql =
+        report.findings.iter().find(|f| f.id.as_str() == id).expect("the request").fix.clone().unwrap().sql.unwrap();
     assert!(sql.starts_with("CREATE NONCLUSTERED INDEX [ix_support_tickets_customer_id]"), "{sql}");
     assert!(sql.contains("WITH (DROP_EXISTING = ON") && !sql.contains("WHERE"), "{sql}");
 }
@@ -1157,8 +1160,9 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
         }
         .findings
         .into_iter()
-        .find(|f| f.id == id)
+        .find(|f| f.id.as_str() == id)
         .expect("the request")
+        .base
         .fix
         .unwrap()
     };
@@ -1170,7 +1174,7 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let widen = report.findings.iter().find(|f| f.id == id).expect("the request").fix.clone().unwrap();
+    let widen = report.findings.iter().find(|f| f.id.as_str() == id).expect("the request").fix.clone().unwrap();
     assert!(
         widen.summary.starts_with(
             "ix_support_tickets_priority_customer already finds these rows by priority and customer_id: all the \
@@ -1494,7 +1498,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
     let advice = |keys: &str| {
         found
             .iter()
-            .find(|f| f.id == format!("tuning-advice:create-index:shop.support_tickets({keys})"))
+            .find(|f| f.id.as_str() == format!("tuning-advice:create-index:shop.support_tickets({keys})"))
             .unwrap_or_else(|| panic!("{keys}: {:?}", found.iter().map(|f| &f.id).collect::<Vec<_>>()))
     };
 
@@ -1614,7 +1618,7 @@ fn a_low_score_on_a_bit_key_beside_fast_statements_is_nothing_to_create() {
     .into_iter()
     .find(|f| f.id == "tuning-advice:create-index:shop.support_tickets(is_deleted)")
     .expect("the recommendation");
-    let fix = f.fix.unwrap();
+    let fix = f.fix.as_ref().unwrap();
     assert_eq!(fix.sql, None);
     assert!(
         fix.summary.contains(

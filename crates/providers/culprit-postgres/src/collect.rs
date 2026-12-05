@@ -193,7 +193,7 @@ pub async fn snapshot(
     let (resource_counters, resource_coverage) = shared_resources;
     coverage.merge(resource_coverage);
     if let Some(counters) = resource_counters {
-        pressure_out.get_or_insert_with(Default::default).resource_counters = Some(counters);
+        pressure_out.get_or_insert_with(Default::default).native.resource_counters = Some(counters);
     }
     settings_out.extend(statement_status);
     // A standby's usage counters are its own reads, next to the primary's statement history: say what it is, and the

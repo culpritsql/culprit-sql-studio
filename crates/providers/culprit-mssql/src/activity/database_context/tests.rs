@@ -6,6 +6,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::telemetry::DatabaseIdentityExt;
 use culprit_core::{
     Error, ErrorCode,
     telemetry::{CollectionBudget, CollectionStop},

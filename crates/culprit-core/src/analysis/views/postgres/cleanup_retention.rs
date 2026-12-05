@@ -1,8 +1,6 @@
 use crate::{
     CleanupBoundary, CleanupExplanation, CleanupHolder, CleanupMechanism, CleanupReference, SourceOutcome, SourceState,
-    facts::{EngineFact, PostgresFact},
-    source_id,
-    telemetry::*,
+    facts::PostgresFact, source_id, telemetry::*,
 };
 use culprit_model::Result;
 
@@ -31,7 +29,7 @@ pub(crate) fn boundaries(
     let source_complete = population.sources.iter().all(|native| {
         sources
             .iter()
-            .find(|source| source.source == native.source)
+            .find(|source| *source.source == *native.source)
             .is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
     });
     let canonical_complete = sources

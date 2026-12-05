@@ -84,7 +84,7 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
 pub(crate) fn install(snapshot: &mut Snapshot) {
     let read = read(snapshot);
     assert!(read.is_valid());
-    snapshot.pressure.get_or_insert_default().grants = vec![read];
+    snapshot.pressure.get_or_insert_default().native.grants = vec![read];
     snapshot.sources.retain(|source| source.source != source_id::GRANTS);
     snapshot.sources.push(crate::SourceOutcome {
         source: crate::coverage::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),

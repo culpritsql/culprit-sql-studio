@@ -37,7 +37,12 @@ pub(super) async fn capture_parent(
     cancellation: &CollectionCancellation,
 ) -> Captured {
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(
+        std::sync::Arc::new(crate::native_roster()),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let mut captured = capture_reserved(&mut outbox, specification, request, cancellation).await;
     captured._owner = Some((outbox, directory));
     captured

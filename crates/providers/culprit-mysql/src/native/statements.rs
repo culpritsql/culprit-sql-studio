@@ -62,7 +62,7 @@ pub(crate) fn lock_waits(milliseconds: Option<f64>) -> Vec<culprit_core::WaitSta
             mechanism: None,
             category: "Lock".into(),
             wait_type: Some(format!("{SOURCE}.{LOCK_TIME_COLUMN}")),
-            wait_ms,
+            wait_ms: Some(wait_ms),
             tasks: None,
         })
         .into_iter()

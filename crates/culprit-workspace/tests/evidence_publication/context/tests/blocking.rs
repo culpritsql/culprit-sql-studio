@@ -8,7 +8,7 @@ async fn focused_native_activity_publishes_its_boundary_and_opaque_parent_key_wi
         let recovery =
             test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records, 240_020);
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
-        let published = super::culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
+        let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
         let public = &published["source"]["observation"];
         let Some((snapshot, result)) = source.observation.focused_blocking_result() else { unreachable!() };
         assert_eq!(public["kind"], "focused-blocking-context");
@@ -48,7 +48,7 @@ async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounde
     let recovery =
         test_support::Recovery::capture("fixture:metadata-context", catalog.digest(), source.clone(), records, 982_921);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
-    let published = super::culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
+    let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
     let Some((_, header, result)) = source.observation.metadata_lock_context() else { panic!() };
     let public = &published["source"]["observation"];
     assert_eq!(public["kind"], "metadata-lock-context");

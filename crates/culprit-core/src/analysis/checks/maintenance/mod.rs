@@ -4,7 +4,7 @@
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::{Check, Finding, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
-pub(crate) use culprit_model::{Capability, Fix, Metric, Severity, Unit, format, t};
+pub(crate) use culprit_model::{Capability, Fix, Severity, Unit, format, t};
 
 pub(crate) mod kit;
 pub(crate) mod stale_stats;
@@ -51,7 +51,7 @@ pub(crate) fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<crate::OpenTransa
     snapshot
         .pressure
         .as_ref()
-        .and_then(|pressure| pressure.retention.as_ref())
+        .and_then(|pressure| pressure.native.retention.as_ref())
         .filter(|retention| retention.is_valid())
         .map(|retention| {
             retention

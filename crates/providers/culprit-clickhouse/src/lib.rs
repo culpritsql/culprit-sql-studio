@@ -99,7 +99,7 @@ impl culprit_core::TelemetryProvider for ClickHouseProvider {
         let client = self.client.with_budget(&request.budget, None)?;
         let owner = identity::read(&client).await?;
         let resources = vec![CollectionResource {
-            identity: owner.node_identity(),
+            identity: owner.node_identity().into(),
             observed_at: identity::instant(owner.clock()?),
             collections: vec![TelemetryCollection::Snapshot(SnapshotDataset::Operational)],
         }];
@@ -168,5 +168,3 @@ impl Provider for ClickHouseProvider {
 
 #[cfg(test)]
 mod tests;
-
-mod native_plan;

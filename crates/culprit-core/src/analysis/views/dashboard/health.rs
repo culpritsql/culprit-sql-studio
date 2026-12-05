@@ -172,7 +172,7 @@ fn operational(report: &Report, mut tile: Tile) -> Tile {
             tile.takeaway = f.title.clone();
         }
         let mut item = TileItem::new(ItemKind::Finding, f.id.clone(), f.title.clone());
-        item.finding_id = Some(f.id.clone());
+        item.finding_id = Some(f.id.to_string());
         item.status = Some(status);
         tile.items.push(item);
     }

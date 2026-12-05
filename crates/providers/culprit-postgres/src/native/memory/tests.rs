@@ -206,12 +206,12 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
         provider.snapshot("memory-default", &SnapshotOptions { plans: 0, ..Default::default() }).await.unwrap();
     let after = admin.query_one(count_query, &[]).await.unwrap().get::<_, i64>(0);
     assert_eq!(before, after, "default scans must not send the unqualified shared-memory query");
-    assert!(default.pressure.as_ref().is_none_or(|pressure| pressure.resource_counters.is_none()));
+    assert!(default.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));
     let skipped = default.sources.iter().find(|source| source.source == SOURCE_NAME).unwrap();
     assert_eq!(skipped.state, culprit_core::SourceState::NotApplicable);
     let options = SnapshotOptions { plans: 0, collect_shared_resources: true, ..Default::default() };
     let scan = provider.snapshot("memory-opt-in", &options).await.unwrap();
-    let projected = scan.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
+    let projected = scan.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
     assert!(!projected.is_empty());
     assert!(projected.iter().all(|sample| sample.scope == MeasurementScope::Server));
     assert_eq!(
@@ -227,7 +227,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(result.unwrap_err().code, ErrorCode::PermissionDenied);
     let scan = limited.snapshot("memory-restricted", &options).await.unwrap();
-    assert!(scan.pressure.as_ref().is_none_or(|pressure| pressure.resource_counters.is_none()));
+    assert!(scan.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));
     assert_eq!(
         scan.sources.iter().find(|source| source.source == SOURCE_NAME).unwrap().state,
         culprit_core::SourceState::Unavailable

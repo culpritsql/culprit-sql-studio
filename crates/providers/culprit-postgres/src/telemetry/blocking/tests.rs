@@ -397,6 +397,10 @@ fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_c
 struct Factory(std::sync::Mutex<Option<NativeReader>>);
 #[async_trait::async_trait]
 impl culprit_collector::capture::SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        std::sync::Arc::new(crate::native_roster())
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(Box::new(source(self.0.lock().unwrap().take().expect("one owned source acquisition"), request)))
     }

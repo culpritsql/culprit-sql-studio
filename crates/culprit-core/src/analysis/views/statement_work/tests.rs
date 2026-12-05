@@ -107,7 +107,11 @@ fn conflicting_source_state_duplicate_identity_or_non_database_scope_is_rejected
     let observation = row(RuntimeMetricKey::TemporaryTables, "1");
     assert!(report_for(&context(), &[&observation, &observation], None).is_err());
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
-        let source = SourceOutcome { source: observation.source.to_string(), state, reason: None };
+        let source = SourceOutcome {
+            source: culprit_model::SourceId::parse(observation.source.as_ref()).unwrap(),
+            state,
+            reason: None,
+        };
         assert!(report_for(&context(), &[&observation], Some(&source)).is_err());
     }
     for scope in [MeasurementScope::Server, MeasurementScope::Pool] {
@@ -228,7 +232,11 @@ fn node_labels_cannot_replace_matching_native_member_generation_or_observation_b
 #[test]
 fn partial_node_visibility_keeps_positive_points_and_missing_rows_explicit() {
     let row = node_row("10", "true");
-    let source = SourceOutcome { source: row.source.to_string(), state: SourceState::Partial, reason: None };
+    let source = SourceOutcome {
+        source: culprit_model::SourceId::parse(row.source.as_ref()).unwrap(),
+        state: SourceState::Partial,
+        reason: None,
+    };
     let report = report_for(&node_context(), &[&row], Some(&source)).unwrap();
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.entries.len(), 1);

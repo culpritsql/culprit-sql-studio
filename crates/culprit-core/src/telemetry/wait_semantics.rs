@@ -9,7 +9,9 @@ pub const MAX_NATIVE_WAIT_NAME_BYTES: usize = 256;
 
 pub use culprit_model::waits::{LogRateGovernanceReason, WaitClass, WaitMechanism};
 
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
 pub enum WaitCaptureState {
     Enabled,
     Disabled,

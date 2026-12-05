@@ -6,7 +6,7 @@ use crate::{
     EngineAccess, JobExecution, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, JobsReport,
     SnapshotDraft as Snapshot,
 };
-use culprit_check_kit::{SectionDecl, jobs};
+use culprit_check_kit::sections::{SectionDecl, jobs};
 use culprit_model::Result;
 use culprit_model::{
     JobEntryRow, JobState, JobsSection, LocalizedText, SectionEntry, SectionProvenance, SourceId, UtcInstant,

@@ -80,8 +80,8 @@ fn candidate(s: &Snapshot) -> Finding {
     .into_iter()
     .next()
     .expect("demo findings");
-    f.id = "example.index:shop.orders(customer_id)".into();
-    f.check = "example.index".into();
+    f.id = culprit_model::FindingId::parse("example.index:shop.orders(customer_id)").unwrap();
+    f.check = culprit_model::CheckId::parse("example.index").unwrap();
     f.subject.kind = culprit_core::SubjectKind::Query;
     f.subject.name = s.queries()[0].id.clone();
     f.queries = vec![QueryRef { id: s.queries()[0].id.clone(), plan_node: None, note: None }];

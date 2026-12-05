@@ -858,7 +858,7 @@ impl CulpritMcp {
                         (plan?, policy)
                     }
                 };
-                view::plan_insights_in(self.ws.plan_view(&plan)?, policy)
+                view::plan_insights_in(self.ws.plan_view(&plan)?, policy).map_err(ToolFailure::from)
             }),
             Some(ToolId::LastActualPlan) => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
@@ -939,7 +939,7 @@ impl CulpritMcp {
                     admitted.statement(self.roster().require(&source.engine())?, &a.sql, &indexes, |_, _| ())?;
                 let plan = source.explain_admitted(statement, &indexes).await;
                 let policy = self.publication_sql(&source, &a.connection)?;
-                view::plan_in(self.ws.plan_view(&plan?)?, policy)
+                view::plan_in(self.ws.plan_view(&plan?)?, policy).map_err(ToolFailure::from)
             }),
             Some(ToolId::Live) => tool_task(move || async move {
                 let a: ConnectionArgs = input.decode()?;
@@ -1180,9 +1180,9 @@ impl CulpritMcp {
                 let ra = self.report_for(&left, &a.a, None, None)?;
                 let rb = self.report_for(&right, &a.b, None, None)?;
                 let mut drift = culprit_workspace::drift_reports_in(&ra, &rb, self.roster())?;
-                let a = self.publication_sql(&left, &a.a)?;
-                let b = self.publication_sql(&right, &a.b)?;
-                crate::disclosure::drift(&mut drift, a, b);
+                let left_policy = self.publication_sql(&left, &a.a)?;
+                let right_policy = self.publication_sql(&right, &a.b)?;
+                crate::disclosure::drift(&mut drift, left_policy, right_policy);
                 Ok(response::value(&drift)?)
             }
             _ => Err(unknown_tool(tool).into()),

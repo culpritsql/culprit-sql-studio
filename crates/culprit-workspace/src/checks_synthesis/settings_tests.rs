@@ -1,5 +1,6 @@
 //! Authenticated native Settings inputs use the same pure and canonical Gold path without a provider feature.
 use super::*;
+use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_core::evidence::test_support;
@@ -110,7 +111,7 @@ impl culprit_core::analysis::pipeline::Prepare for SettingsWitness {
     }
     fn prepare_in_roster(
         &self,
-        snapshot: &mut Snapshot,
+        snapshot: &mut SnapshotDraft,
         _engine: culprit_core::EngineAccess,
         _: &culprit_core::Roster,
     ) -> culprit_core::Result<()> {
@@ -290,7 +291,7 @@ async fn scan_shaped_and_retained_settings_use_one_role_policy_and_preserve_the_
         assert_eq!(context.as_ref(), capture.source().observation.snapshot_acquisition_context().unwrap());
         assert_eq!(snapshot.setting("autovacuum").unwrap().value, "off");
         let saved = serde_json::to_vec(snapshot).unwrap();
-        let restored: Snapshot = serde_json::from_slice(&saved).unwrap();
+        let restored: SnapshotDraft = serde_json::from_slice(&saved).unwrap();
         let mut direct_snapshot = restored;
         // Neither a changed display value nor the safe-session flag can replace the original native role/value.
         direct_snapshot.settings.iter_mut().find(|setting| setting.name == "autovacuum").unwrap().value = "on".into();

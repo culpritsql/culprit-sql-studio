@@ -39,7 +39,7 @@ fn channel(id: usize, stopped: bool) -> ReplicationObservation {
 fn data(rows: Vec<ReplicationObservation>) -> Box<Report> {
     let mut data: Box<Report> =
         serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.report.json")).unwrap();
-    data.snapshot.pressure.as_mut().unwrap().replication = Some(Box::new(ReplicationSnapshot {
+    data.snapshot.pressure.as_mut().unwrap().native.replication = Some(Box::new(ReplicationSnapshot {
         mssql_scope: None,
         context: ObservationReadContext::collector(
             SystemTime::UNIX_EPOCH,
@@ -53,7 +53,7 @@ fn data(rows: Vec<ReplicationObservation>) -> Box<Report> {
 }
 
 fn native(data: &mut Report) -> &mut ReplicationSnapshot {
-    data.snapshot.pressure.as_mut().unwrap().replication.as_deref_mut().unwrap()
+    data.snapshot.pressure.as_mut().unwrap().native.replication.as_deref_mut().unwrap()
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn native_replication_is_bounded_after_all_states_are_examined_and_keeps_exact_r
     let mut stale = culprit_workspace::explain_replication(native(&mut data), true, 256).unwrap();
     stale.title = "stale-derived-report-canary".into();
     data.replication = Some(Box::new(stale));
-    let before = serde_json::to_value(&data.snapshot.pressure.as_ref().unwrap().replication).unwrap();
+    let before = serde_json::to_value(&data.snapshot.pressure.as_ref().unwrap().native.replication).unwrap();
     let value = render_fixture_report(&data).unwrap();
     let evidence = &value["replication_evidence"];
     assert_eq!(evidence["native_rows"], REPLICATION_ENTRIES + 6);
@@ -86,7 +86,7 @@ fn native_replication_is_bounded_after_all_states_are_examined_and_keeps_exact_r
     assert!(body.contains(&format::digits("9007199254740993".into())));
     assert!(body.contains("bin.000007") && body.contains("261115 01:02:03"));
     assert!(!body.contains("stale-derived-report-canary") && !body.contains("private-error-sql-password-canary"));
-    assert_eq!(before, serde_json::to_value(&data.snapshot.pressure.as_ref().unwrap().replication).unwrap());
+    assert_eq!(before, serde_json::to_value(&data.snapshot.pressure.as_ref().unwrap().native.replication).unwrap());
     assert!(value["replication"].is_array());
 }
 
@@ -159,7 +159,7 @@ fn contradictory_replication_membership_is_unavailable_instead_of_a_clean_empty_
     assert!(value.get("replication_evidence").is_none());
     assert_eq!(value["replication_evidence_unavailable"], culprit_core::t!("mcp.waits.replication_unavailable"));
     assert!(!serde_json::to_string(&value).unwrap().contains("private-error-sql-password-canary"));
-    data.snapshot.pressure.as_mut().unwrap().replication = None;
+    data.snapshot.pressure.as_mut().unwrap().native.replication = None;
     let absent = render_fixture_report(&data).unwrap();
     assert!(absent.get("replication_evidence").is_none() && absent.get("replication_evidence_unavailable").is_none());
 }

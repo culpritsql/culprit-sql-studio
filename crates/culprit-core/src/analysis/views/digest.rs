@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{
     CheckPlans, CleanupKind, DeadlockPattern, Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern,
     DigestDeadlocks, DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery,
-    EngineAccess, Finding, Report, Workload,
+    EngineAccess, Finding, Report,
 };
 use culprit_model::finding::SubjectKind;
 use culprit_model::{Environment, Profile, Severity, format, t};
@@ -81,7 +81,7 @@ impl ComparisonEvidence {
                 finding.actionability.is_actionable()
                     && finding.verification_basis != crate::VerificationBasis::CounterChange
                     && finding.count.is_none()
-                    && !report.findings.iter().any(|current| current.id == finding.id)
+                    && !report.findings.iter().any(|current| *current.id == *finding.id)
                     && absence_assessed(report, finding)
             })
             .map(|(index, _)| index)
@@ -91,10 +91,10 @@ impl ComparisonEvidence {
             .iter()
             .filter(|current| current.is_actionable())
             .enumerate()
-            .filter(|(_, current)| previous.iter().any(|finding| finding.id == current.id))
+            .filter(|(_, current)| previous.iter().any(|finding| *finding.id == *current.id))
             .filter_map(|(index, finding)| {
                 let since = event_count_since(report, finding, reference)?;
-                (since > 0.0).then(|| (index, since))
+                (since > 0.0).then_some((index, since))
             })
             .collect();
         Self { assessed_absences, repeated_events }
@@ -271,7 +271,7 @@ fn heaviest_queries(report: &Report, active: &[&Finding], n: usize, profile: &Pr
                     (f.subject.kind == SubjectKind::Query && f.subject.name == q.id)
                         || f.queries.iter().any(|r| r.id == q.id)
                 })
-                .map(|f| f.id.clone())
+                .map(|f| f.id.to_string())
                 .collect(),
         })
         .collect()
@@ -334,7 +334,7 @@ fn index_advice(report: &Report, advice: crate::IndexAdvice, active: &[&Finding]
                 reason: t!("view.digest.azure_create", score = &score),
                 db_time_share: None,
                 sql: f.fix.as_ref().and_then(|fix| fix.sql.clone()),
-                finding: Some(f.id.clone()),
+                finding: Some(f.id.to_string()),
             });
         } else if r.kind.eq_ignore_ascii_case("DropIndex") {
             let Some(name) = &ix.name else { continue };
@@ -353,7 +353,7 @@ fn index_advice(report: &Report, advice: crate::IndexAdvice, active: &[&Finding]
                 size_bytes: existing.and_then(|i| i.size_bytes),
                 reason: t!("view.digest.azure_drop", score = &score),
                 sql: f.fix.as_ref().and_then(|x| x.sql.clone()),
-                finding: Some(f.id.clone()),
+                finding: Some(f.id.to_string()),
             });
         }
     }
@@ -495,7 +495,7 @@ const SLACK: f64 = 1800.0;
 
 /// Database time in the last 24 hours and the 24 hours before, from the timeline. Buckets that straddle a cut count in
 /// proportion. `None` without a timeline or under a day of it; no day before when the history is shorter than two.
-fn day_over_day(w: &Workload) -> Option<DigestDay> {
+fn day_over_day<P, C, V, W, T>(w: &culprit_model::workload::Workload<P, C, V, W, T>) -> Option<DigestDay> {
     let t = w.timeline.as_ref()?;
     let end = format::epoch_seconds(culprit_model::UtcInstant::parse(&t.end).ok()?.as_str())?;
     let mut starts: Vec<f64> = t.starts.iter().map(|s| format::epoch_seconds(s)).collect::<Option<_>>()?;
@@ -608,9 +608,9 @@ fn event_count_since(report: &Report, finding: &Finding, previous: &crate::ScanR
 fn item(f: &Finding, was: Option<Severity>) -> DigestFinding {
     DigestFinding {
         plan_baseline: f.facts.plan_baseline.clone(),
-        check: f.check.clone(),
+        check: f.check.to_string(),
         queries: f.queries.iter().map(|q| q.id.clone()).collect(),
-        id: f.id.clone(),
+        id: f.id.to_string(),
         title: f.title.clone(),
         severity: f.severity,
         actionability: f.actionability,
@@ -681,7 +681,7 @@ mod tests {
         assert_eq!(d.counts.active, active);
         assert_eq!(d.counts.high + d.counts.medium + d.counts.low, active);
         assert_eq!(d.top.len(), 3.min(active as usize));
-        assert_eq!(d.top[0].id, r.findings.iter().find(|f| f.is_actionable()).unwrap().id);
+        assert_eq!(d.top[0].id, r.findings.iter().find(|f| f.is_actionable()).unwrap().id.as_str());
         assert!(d.since.is_none());
         assert_eq!(d.headline, r.summary.headline);
         // The demo's history covers under a day: no day-over-day comparison.
@@ -689,7 +689,7 @@ mod tests {
     }
 
     /// `hours` hourly buckets ending at 2026-10-12T12:00Z, the bucket `i` hours before the end holding `ms(i)`.
-    fn hourly(hours: usize, ms: impl Fn(usize) -> f64) -> Workload {
+    fn hourly(hours: usize, ms: impl Fn(usize) -> f64) -> crate::Workload {
         let at = |h: usize| format!("2026-10-{:02}T{:02}:00:00Z", 10 + h / 24, h % 24);
         let first = 60 - hours;
         let mut w = report().snapshot.workload.expect("workload");
@@ -698,7 +698,7 @@ mod tests {
             source: Default::default(),
             starts: (first..60).map(at).collect(),
             end: at(60),
-            time_ms: (first..60).map(|h| ms(60 - h)).collect(),
+            time_ms: (first..60).map(|h| Some(ms(60 - h))).collect(),
             executions: vec![Some(0.0); hours],
             unknown: None,
         });
@@ -730,7 +730,7 @@ mod tests {
         // The bucket 30 hours ago holds only a lower bound (a running total fell without a reset): the day before has
         // no total to compare; one 3 hours ago leaves the last day without one either.
         let mut w = hourly(49, |_| 100.0);
-        let mark = |w: &mut Workload, ago: usize| {
+        let mark = |w: &mut crate::Workload, ago: usize| {
             let t = w.timeline.as_mut().unwrap();
             let mut unknown = t.unknown.clone().unwrap_or_else(|| vec![false; t.starts.len()]);
             let at = t.starts.len() - ago;
@@ -788,11 +788,11 @@ mod tests {
             .unwrap()
         };
         assert_eq!(d.top.len(), 3);
-        assert_eq!(d.top[0].id, r.findings[a].id);
+        assert_eq!(d.top[0].id, r.findings[a].id.as_str());
         assert_eq!(d.top[0].also, [r.findings[b].title.clone()]);
-        assert!(d.top.iter().all(|f| f.id != r.findings[b].id));
+        assert!(d.top.iter().all(|f| *f.id != *r.findings[b].id));
         // Every finding is still kept for the next comparison.
-        assert!(d.findings.iter().any(|f| f.id == r.findings[b].id));
+        assert!(d.findings.iter().any(|f| *f.id == *r.findings[b].id));
     }
 
     #[test]
@@ -852,7 +852,7 @@ mod tests {
         .since
         .expect("changes");
         assert_eq!(from_digest, from_report);
-        assert_eq!(from_digest.new[0].id, gone.id);
+        assert_eq!(from_digest.new[0].id, gone.id.as_str());
     }
 
     fn with_escalations(mut r: Report, count: f64) -> Report {
@@ -1500,7 +1500,7 @@ mod tests {
         before.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
         let gone = before.findings.remove(0);
         let mut old = now.findings[1].clone();
-        old.id = "unused-index:shop.old_table".into();
+        old.id = culprit_model::FindingId::parse("unused-index:shop.old_table").expect("valid fixture identifier");
         before.findings.push(old.clone());
         let assessed = now.assessments.iter_mut().find(|a| a.check == "unused-index").unwrap();
         assessed.status = crate::CheckStatus::Assessed;
@@ -1508,7 +1508,7 @@ mod tests {
         // A finding that is medium or high now was low before.
         let rising = before.findings.iter().position(|f| f.is_actionable() && f.severity > Severity::Low).expect("one");
         before.findings[rising].severity = Severity::Low;
-        let rising = before.findings[rising].id.clone();
+        let rising = before.findings[rising].id.to_string();
 
         let changes = {
             let report: &crate::Report = &now;
@@ -1540,8 +1540,8 @@ mod tests {
         let mut before = report();
         before.findings.truncate(1);
         let f = &mut before.findings[0];
-        f.id = "team:policy:one".into();
-        f.check = "team:policy".into();
+        f.id = culprit_model::FindingId::parse("team:policy:one").expect("valid fixture identifier");
+        f.check = culprit_model::CheckId::parse("team:policy").expect("valid fixture identifier");
         f.verification_basis = crate::VerificationBasis::Rescan;
         let previous = {
             let report: &crate::Report = &before;

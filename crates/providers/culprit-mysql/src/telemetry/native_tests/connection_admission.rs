@@ -16,8 +16,12 @@ async fn operational_interval_explains_a_login_refused_at_the_server_connection_
     assert_eq!(hostname, format!("culprit-smoke-mysql-{nonce}"));
 
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox =
-        culprit_collector::outbox::Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = culprit_collector::outbox::Outbox::create(
+        std::sync::Arc::new(crate::native_roster()),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),

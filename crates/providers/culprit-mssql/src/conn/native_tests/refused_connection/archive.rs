@@ -50,6 +50,7 @@ impl Archive {
         let owner = store.acquire().await?;
         let fence = owner.fence().clone();
         let mut outbox = Outbox::create_remote(
+            crate::test_support::capture_admission(),
             &root.join("outbox"),
             OutboxLimits { max_captures: OUTBOX_CAPTURE_LIMIT, ..Default::default() },
             store.id(),

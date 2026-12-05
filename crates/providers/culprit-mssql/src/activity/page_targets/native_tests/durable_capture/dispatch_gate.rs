@@ -40,6 +40,10 @@ struct GateFactory {
 }
 #[async_trait::async_trait]
 impl SourceFactory for GateFactory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::test_support::capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let pause = self
             .pause

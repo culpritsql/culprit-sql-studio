@@ -1,6 +1,7 @@
 //! The `log-volume` check: Statements that write a large share of the WAL (PostgreSQL 13+) or transaction log (SQL Server 2017+), or many kilobytes of it per row changed. Log volume drives replication lag, backup size and checkpoints. MySQL keeps no redo bytes per statement.
 
 use super::*;
+use crate::Workload;
 use crate::analysis::checks::pressure::kit::{self, ScanEvidence};
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{
@@ -10,7 +11,6 @@ use culprit_check_kit::{
 use culprit_model::{
     CheckId, Engine, EngineRefusal, Result, ServerInfo, SettingChange,
     finding::{Actionability, ElapsedTimeExplanation, FindingFacts, FindingRole},
-    workload::Workload,
 };
 use std::sync::LazyLock;
 
@@ -39,21 +39,22 @@ pub(crate) struct LogTarget {
     pub has_unused_index: bool,
 }
 
-pub(crate) struct LogVolumeDiagnosis<'s> {
-    pub targets: Option<&'s ScanEvidence<BTreeMap<usize, LogTarget>>>,
+pub(crate) struct LogVolumeDiagnosis<'e> {
+    pub snapshot: &'e kit::ScanEvidence<&'e Snapshot>,
+    pub targets: Option<&'e ScanEvidence<BTreeMap<usize, LogTarget>>>,
 }
 
-impl Diagnosis for LogVolumeDiagnosis<'_> {
-    type Case<'s> = LogWrites<'s>;
+impl<'e> Diagnosis for LogVolumeDiagnosis<'e> {
+    type Case<'s> = LogWrites<'e>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let fields = scan.base().fields();
+        let snapshot = *self.snapshot.open(scan)?;
         let targets = self.targets.map(|evidence| evidence.open(scan)).transpose()?;
-        let Some(workload) = fields.workload.as_ref() else {
+        let Some(workload) = snapshot.workload.as_ref() else {
             return if targets.is_none_or(BTreeMap::is_empty) {
                 Ok(Vec::new())
             } else {
@@ -61,19 +62,19 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
             };
         };
         if targets.is_some_and(|targets| {
-            targets
-                .iter()
-                .any(|(query, target)| *query >= workload.queries.len() || target.table_position >= fields.tables.len())
+            targets.iter().any(|(query, target)| {
+                *query >= workload.queries.len() || target.table_position >= snapshot.tables.len()
+            })
         }) {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        let complete = kit::complete_workload(workload, &fields.sources);
+        let complete = kit::complete_workload(workload, &snapshot.sources);
         let target = |query: &QueryStat| {
             let position = workload.queries.iter().position(|row| std::ptr::eq(row, query))?;
             let target = targets?.get(&position)?;
-            Some((&fields.tables[target.table_position], target.has_unused_index))
+            Some((&snapshot.tables[target.table_position], target.has_unused_index))
         };
-        let compression = fields
+        let compression = snapshot
             .settings
             .iter()
             .find(|setting| setting.name.eq_ignore_ascii_case("wal_compression"))
@@ -82,7 +83,7 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
             workload,
             scan.server(),
             scan.engine(),
-            kit::app_queries(workload, scan.engine()),
+            app_queries_in(snapshot, EngineAccess::admitted(scan.engine())),
             compression,
             target,
             |query| query_stopped(workload, query, complete).is_some(),
@@ -202,8 +203,7 @@ pub(crate) fn log_target(
 ) -> Option<LogTarget> {
     let workload = snapshot.workload.as_ref()?;
     let position = workload.queries.iter().position(|row| std::ptr::eq(row, query))?;
-    let plan = snapshot.plan_at(position, crate::WorkloadPlanSlot::Direct).ok().flatten();
-    let plan_view = plan.as_ref().and_then(|plan| plans.plan_view(plan).ok().flatten());
+    let plan_view = workload.queries.get(position)?.plan.as_ref().and_then(|plan| plans.plan_view(plan).ok().flatten());
     let objects =
         crate::analysis::support::write_targets_with(query, plan_view.map(|view| view.wire()), || access.grammar());
     let table_position = objects

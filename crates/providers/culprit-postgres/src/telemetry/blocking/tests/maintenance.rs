@@ -13,6 +13,10 @@ const NEW_OWNER_BACKEND: &str = "2026-11-15T09:59:00.000001Z";
 struct ProgressFactory(std::sync::Mutex<Option<NativeReader>>);
 #[async_trait::async_trait]
 impl SourceFactory for ProgressFactory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        std::sync::Arc::new(crate::native_roster())
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(crate::progress::fixture_source(self.0.lock().unwrap().take().unwrap(), request))
     }
@@ -20,6 +24,10 @@ impl SourceFactory for ProgressFactory {
 struct ActivityFactory(std::sync::Mutex<Option<NativeReader>>);
 #[async_trait::async_trait]
 impl SourceFactory for ActivityFactory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        std::sync::Arc::new(crate::native_roster())
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(crate::telemetry::activity::fixture_source(self.0.lock().unwrap().take().unwrap(), request))
     }
@@ -33,7 +41,12 @@ struct Captured {
 
 fn outbox() -> (tempfile::TempDir, Outbox) {
     let directory = tempfile::tempdir().unwrap();
-    let outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let outbox = Outbox::create(
+        std::sync::Arc::new(crate::native_roster()),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     (directory, outbox)
 }
 

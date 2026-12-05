@@ -378,7 +378,8 @@ fn plan_warning_finding(snapshot: &Snapshot, case: PlanWarningCase<'_>) -> Findi
                 f.verify.push(verification);
             }
             if let Some(c) = &conversion.column {
-                f.id = id;
+                f.id = culprit_model::FindingId::try_from(id)
+                    .expect("finding ID uses a declared check and qualified subject");
                 f.subject = subject(SubjectKind::Table, c);
                 f.metrics.push(Metric::said_text(crate::key!("check.plan_warnings.metric.column"), c.clone()));
             }

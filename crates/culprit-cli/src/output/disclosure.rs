@@ -63,7 +63,7 @@ fn project_finding(finding: &mut Finding, policy: SqlDisclosure) {
         fix.sql = fix.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
         fix.cost = fix.cost.as_deref().map(|text| policy.opaque(text).into());
     }
-    for text in finding.verify.iter_mut().chain(&mut finding.caveats) {
+    for text in finding.base.verify.iter_mut().chain(&mut finding.base.caveats) {
         *text = policy.opaque(text).into();
     }
 }

@@ -58,6 +58,7 @@ fn detail(
         })
         .transpose()?
         .unwrap_or_default();
+    let f = f.base;
     Ok(culprit_core::DigestDetail {
         confidence: format!("{:?}", f.confidence).to_lowercase(),
         summary: f.summary,

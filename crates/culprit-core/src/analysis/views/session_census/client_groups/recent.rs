@@ -56,7 +56,7 @@ pub(super) fn explain(
     frame: &ActivityFrameEvidence<'_>,
     sessions: &[ClientSession<'_>],
     observed: u32,
-) -> SessionCensusRecentClients {
+) -> crate::Result<SessionCensusRecentClients> {
     let selected = SelectedSessions::from_sessions(sessions, observed);
     let coverage = coverage(frame, sessions, observed);
     let groups = groups(selected.selected.iter().copied());
@@ -72,10 +72,10 @@ pub(super) fn explain(
             available = format::digits(available_groups.to_string())
         ));
     }
-    SessionCensusRecentClients {
+    Ok(SessionCensusRecentClients {
         window_ms: COMPLETION_WINDOW_MS,
         reported_label_policy: REPORTED_LABEL_POLICY.into(),
-        source: view_source(frame, coverage, grouped_sessions, selected.unknown),
+        source: view_source(frame, coverage, grouped_sessions, selected.unknown)?,
         coverage,
         observed_sessions: observed,
         excluded_sessions: selected.excluded,
@@ -103,8 +103,9 @@ pub(super) fn explain(
                 .map(|(key, group)| entry(key, group, GroupDetails::Recent))
                 .collect(),
         },
-    }
+    })
 }
+
 fn coverage(
     frame: &ActivityFrameEvidence<'_>,
     sessions: &[ClientSession<'_>],
@@ -170,7 +171,7 @@ fn view_source(
     coverage: RecentClientPopulationCoverage,
     selected: u32,
     unknown: u32,
-) -> crate::SourceOutcome {
+) -> crate::Result<crate::SourceOutcome> {
     use crate::SourceState;
     use RecentClientPopulationCoverage::*;
     let state = match (coverage, unknown, selected) {
@@ -184,11 +185,11 @@ fn view_source(
     } else {
         coverage_message(coverage)
     };
-    crate::SourceOutcome {
-        source: frame.native().coverage.source.clone(),
+    Ok(crate::SourceOutcome {
+        source: frame.native().coverage.source_id()?,
         state,
         reason: Some(crate::LocalizedText::raw(reason)),
-    }
+    })
 }
 
 #[cfg(test)]

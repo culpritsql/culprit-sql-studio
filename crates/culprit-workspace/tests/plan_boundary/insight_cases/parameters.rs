@@ -231,9 +231,7 @@ fn parameterized_seek() -> Plan {
         plan.root.est_rows = 100.0;
         plan.root.act_rows = Some(10_000.0);
         plan.root.facts_mut().serial_execution_count = Some("1".into());
-        {
-            plan.root.facts_mut().access_rows = PlanAccessRows::new(Some(100.0), Some(10_000.0))
-        };
+        plan.root.facts_mut().access_rows = PlanAccessRows::new(Some(100.0), Some(10_000.0));
     });
     let node_id = plan.root.id;
     plan.facts_mut().parameter_context.as_mut().unwrap().uses =
@@ -285,17 +283,13 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
             "healthy" => {
                 crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.est_rows = 10_000.0;
-                    {
-                        plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0)
-                    };
+                    plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0);
                 });
             }
             "overestimate" => {
                 crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.est_rows = 1_000_000.0;
-                    {
-                        plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(1_000_000.0)
-                    };
+                    plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(1_000_000.0);
                 });
             }
             "unused" => plan.facts_mut().parameter_context.as_mut().unwrap().uses.clear(),

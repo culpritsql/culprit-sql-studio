@@ -39,7 +39,12 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
         admission: admission(&request, Arc::new(AtomicBool::new(true))),
     };
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(
+        std::sync::Arc::new(crate::native_roster()),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let completed = crate::native_test_support::case::finish(Duration::from_secs(30), &cancellation, async {
         let mut lease = outbox.reserve("owned-counter-profile", &request).await.unwrap();
         let identity = lease.identity().clone();

@@ -10,7 +10,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
         .snapshot
         .pressure
         .as_ref()
-        .and_then(|pressure| pressure.resource_counters.as_ref())
+        .and_then(|pressure| pressure.native.resource_counters.as_ref())
         .is_some_and(|samples| samples.iter().any(|sample| !sample.ratios.is_empty()))
         || report.snapshot.source_problem(&[culprit_core::source_id::PERFORMANCE_COUNTERS]).is_some()
     {

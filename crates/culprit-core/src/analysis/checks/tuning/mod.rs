@@ -33,10 +33,3 @@ pub(crate) fn automatic_plan_correction(snapshot: &Snapshot) -> Option<bool> {
         .find(|o| o.name.eq_ignore_ascii_case("FORCE_LAST_GOOD_PLAN"))?;
     Some(option.actual.eq_ignore_ascii_case("ON"))
 }
-
-/// What every fix that forces a plan by hand says where automatic plan correction is on: SQL Server forces the last
-/// good plan itself once it is sure of a regression, and unforces one that turns out slower, while a plan forced by hand
-/// stays forced until someone unforces it. `None` where it is off or unknown.
-pub(crate) fn hand_forcing_note(snapshot: &Snapshot) -> Option<String> {
-    automatic_plan_correction(snapshot).filter(|on| *on).map(|_| crate::t!("check.tuning_advice.hand_forcing_note"))
-}

@@ -45,7 +45,7 @@ fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
     for read in [reads::Statistics::READ, reads::Sequences::READ, reads::QueryLog::READ, reads::Wal::READ] {
         assert_eq!(read.availability(file), Availability::NotApplicable);
     }
-    assert!(reads::Integrity::READ.explicit_only);
+    const { assert!(reads::Integrity::READ.explicit_only) };
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn sqlite_stat1_preserves_large_values_and_rejects_bad_native_rows() {
 fn captured_catalog_is_bound_to_the_file_and_its_declared_source() {
     let database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
     let at = UtcInstant::parse(AT).unwrap();
-    let read: CapturedRead<reads::Tables> = CapturedRead {
+    let read = CapturedRead::<reads::Tables> {
         description: CollectionDescriptionFields {
             target: database.clone().into(),
             partition: SourcePartition::Target,

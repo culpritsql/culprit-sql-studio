@@ -45,7 +45,7 @@ pub(crate) mod tempdb_metadata_memory;
 
 pub(super) fn explained_memory_failures(snapshot: &mut Snapshot) -> Option<crate::RetainedFailureReport> {
     let captured = crate::facts::mssql::memory_failures(snapshot)?;
-    let source = snapshot.sources.iter().find(|source| source.source == captured.source);
+    let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = crate::analysis::memory_failures::explain(captured, source);
     let source_id = captured.source.clone();
     admit_explanation(snapshot, source_id, crate::message!("view.memory_failures.invalid_capture"), result)
@@ -56,7 +56,7 @@ pub(super) fn explained_page_waits(
     access: crate::EngineAccess,
 ) -> Option<crate::PageWaitReport> {
     let captured = crate::facts::mssql::page_waits(snapshot)?;
-    let source = snapshot.sources.iter().find(|source| source.source == captured.source);
+    let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid()
         && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
     {
@@ -74,7 +74,7 @@ pub(super) fn explained_task_space(
     access: crate::EngineAccess,
 ) -> Option<crate::TaskSpaceReport> {
     let captured = crate::facts::mssql::task_space(snapshot)?;
-    let source = snapshot.sources.iter().find(|source| source.source == captured.source);
+    let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid()
         && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
     {

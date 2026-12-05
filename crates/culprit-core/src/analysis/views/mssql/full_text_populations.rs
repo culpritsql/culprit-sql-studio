@@ -159,11 +159,7 @@ pub fn explain(evidence: FullTextPopulationEvidence<'_>) -> Result<FullTextPopul
             context,
             target: target.as_ref().clone(),
         }),
-        source: SourceOutcome {
-            source: coverage.source.clone(),
-            state,
-            reason: (reason).map(crate::LocalizedText::raw),
-        },
+        source: SourceOutcome { source: coverage.source_id()?, state, reason: (reason).map(crate::LocalizedText::raw) },
         read_complete: evidence.read_complete,
         native_rows: Some(coverage.records),
         observed_rows: points.len() as u32,

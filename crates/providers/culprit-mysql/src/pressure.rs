@@ -689,7 +689,7 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(p.oldest_transaction.map(|t| t.session), Some("42".into()));
+        assert_eq!(p.base.oldest_transaction.map(|t| t.session), Some("42".into()));
         // Under an hour of uptime, row-lock waits are a count since start.
         let early = pressure_from(Readings {
             status: Some(map(&[("Uptime", 600.0), ("Innodb_row_lock_waits", 4.0)])),

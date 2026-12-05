@@ -85,7 +85,7 @@ mod tests {
     use super::*;
     use culprit_core::limits::MAX_RESULT_BYTES as MAX_BYTES;
     use serde_json::Value;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncReadExt;
 
     use crate::wire_fixture::{connected_peer, message};
     use tokio_postgres::Client;

@@ -175,8 +175,8 @@ async fn observed_window_and_unknown_population_metadata_never_become_a_complete
         let SourceObservation::QueryHistory(history) = &mut case.source.observation else { panic!() };
         let expected = if observed {
             let membership = culprit_core::RuntimePopulationMembership::ObservedWindow {
-                from: history.interval.from.clone(),
-                until: history.interval.until.clone(),
+                from: culprit_core::UtcInstant::parse(&history.interval.from).unwrap(),
+                until: culprit_core::UtcInstant::parse(&history.interval.until).unwrap(),
             };
             history.population_catalog.as_mut().unwrap().membership = membership.clone();
             Some(membership)

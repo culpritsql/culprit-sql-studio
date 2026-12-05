@@ -90,6 +90,7 @@ pub enum WarehouseWindowGap {
 }
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[ts(rename = "WarehouseWindowReportFields", export_to = "protocol/")]
 pub struct WarehouseWindowReport<Collection, Analysis, Incident, Limitation, Publication, Telemetry> {
     pub request: WarehouseWindowQuery,
     /// Candidate traversal only. True does not establish configured fleet, full native population or health.

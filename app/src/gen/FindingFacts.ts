@@ -23,6 +23,18 @@ import type { WorkloadDependency } from "./WorkloadDependency";
 
 export type FindingFacts = { 
 /**
+ * An exact original cached grant entry, independent of workload query references or current ownership.
+ */
+statement_grant?: StatementGrantReference, 
+/**
+ * The cleanup holder's native identity, independent of the database display subject.
+ */
+cleanup_holder?: string, 
+/**
+ * The native cleanup horizon selected by the diagnosis; data and catalog holds are independent.
+ */
+cleanup_horizon?: CleanupHorizon, cleanup_retention_key?: string, cleanup_visibility_complete?: boolean, cleanup_tied_holders?: number, plan_baseline?: PlanBaseline, 
+/**
  * Advice intent selected with the evidence, independent of translated prose or SQL comments.
  */
 advice?: AdviceFacts, 
@@ -35,25 +47,13 @@ cause?: FindingCause,
  */
 workload_dependency?: WorkloadDependency, 
 /**
- * An exact original cached grant entry, independent of workload query references or current ownership.
- */
-statement_grant?: StatementGrantReference, 
-/**
  * The affected table when the displayed subject is a particular index instead.
  */
 table?: string, 
 /**
  * Exact typed catalog objects establishing this finding, used to link supporting source rows without guessing.
  */
-catalog_refs?: Array<CatalogObjectRef>, 
-/**
- * The cleanup holder's native identity, independent of the database display subject.
- */
-cleanup_holder?: string, 
-/**
- * The native cleanup horizon selected by the diagnosis; data and catalog holds are independent.
- */
-cleanup_horizon?: CleanupHorizon, cleanup_retention_key?: string, cleanup_visibility_complete?: boolean, cleanup_tied_holders?: number, histogram_columns: Array<string>, index_keys: Array<string>, lock_wait: FindingLockWait | null, plan_change: FindingPlanChange | null, plan_baseline?: PlanBaseline, recommended_plan: FindingPlanRecommendation | null, 
+catalog_refs?: Array<CatalogObjectRef>, histogram_columns: Array<string>, index_keys: Array<string>, lock_wait: FindingLockWait | null, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
 /**
  * Recorded performance variation selects an investigation; it does not establish parameter sensitivity.
  */

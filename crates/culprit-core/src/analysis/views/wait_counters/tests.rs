@@ -106,7 +106,7 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     let read = read();
-    snapshot.pressure.get_or_insert_with(Default::default).wait_counters = Some(Box::new(read.clone()));
+    snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(Box::new(read.clone()));
     let report = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -134,7 +134,7 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     let mut foreign = read.clone();
     foreign.context =
         Some(ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(&source).unwrap()) });
-    snapshot.pressure.as_mut().unwrap().wait_counters = Some(Box::new(foreign));
+    snapshot.pressure.as_mut().unwrap().native.wait_counters = Some(Box::new(foreign));
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
     assert_eq!(
@@ -146,7 +146,7 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     let full_roster = culprit_portable_roster::builtin_roster();
     let full_owner = full_roster.require(&crate::engine_ids::MSSQL).unwrap();
     let mut baseline = snapshot.clone();
-    baseline.pressure.as_mut().unwrap().wait_counters = None;
+    baseline.pressure.as_mut().unwrap().native.wait_counters = None;
     let baseline = crate::analysis::analyze_admitted(baseline, &[], &full_roster, full_owner).unwrap();
     let foreign_denied = crate::analysis::analyze_admitted(snapshot.clone(), &[], &full_roster, full_owner).unwrap();
     assert!(foreign_denied.wait_counters.is_none());
@@ -155,7 +155,7 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
         serde_json::to_value((&baseline.snapshot.sources, &baseline.snapshot.notes)).unwrap(),
     );
 
-    let read = snapshot.pressure.as_mut().unwrap().wait_counters.as_mut().unwrap();
+    let read = snapshot.pressure.as_mut().unwrap().native.wait_counters.as_mut().unwrap();
     let Some(ObservationReadContext::Native { context }) = read.context.as_mut() else { panic!() };
     context.target =
         crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "foreign", "owned.invalid", 1433, None).into();
@@ -199,7 +199,7 @@ fn unknown_original_namespace_keeps_independent_waits_with_an_explicit_qualifica
     read.context =
         Some(ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(&source).unwrap()) });
     let original = read.context.clone();
-    snapshot.pressure.get_or_insert_with(Default::default).wait_counters = Some(Box::new(read));
+    snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(Box::new(read));
     let report = explain_snapshot(&snapshot).unwrap().unwrap();
     assert_eq!(report.context, original);
     assert_eq!(report.entries.len(), 3);
@@ -210,7 +210,7 @@ fn unknown_original_namespace_keeps_independent_waits_with_an_explicit_qualifica
             .native_wait_mechanism("RBIO_RG_STORAGE")
             .unwrap();
     assert!(report.entries[2].explanation.contains(&mechanism.label()));
-    snapshot.pressure.as_mut().unwrap().wait_counters.as_mut().unwrap().context = None;
+    snapshot.pressure.as_mut().unwrap().native.wait_counters.as_mut().unwrap().context = None;
     let report = explain_snapshot(&snapshot).unwrap().unwrap();
     assert!(report.limitations.contains(&t!("view.wait_counters.limit.clock_unavailable")));
     assert!(report.context.is_none());

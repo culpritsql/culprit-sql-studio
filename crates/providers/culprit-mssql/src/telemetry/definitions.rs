@@ -2,6 +2,7 @@
 use crate::query_store::{catalog_sql as sql, decode};
 use crate::read::{NativeRead, Parameter, ReadError};
 use crate::value::Rec;
+use culprit_core::telemetry::{NativePlanIdentityExt, NativeQueryIdentityExt};
 use culprit_core::{
     ResolvedEngine, Result,
     telemetry::{

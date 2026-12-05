@@ -122,7 +122,7 @@ fn composed_storage(row: catalog::TableStorage, mut native: Option<&mut TableNat
         planner_rows: row.planner_rows,
         options: row.options,
         hypertable: native.as_deref_mut().and_then(|facts| facts.hypertable.take()),
-        docdb: native.as_deref_mut().and_then(|facts| facts.docdb.take()),
+        docdb: native.and_then(|facts| facts.docdb.take()),
     }
 }
 
@@ -253,7 +253,7 @@ fn composed_resource(
     measurement: Option<Box<ResourceMeasurement>>,
 ) -> crate::ResourceSample {
     crate::ResourceSample {
-        measurement: measurement,
+        measurement,
         data_io_accounting: row.data_io_accounting,
         at: row.at,
         cpu_pct: row.cpu_pct,

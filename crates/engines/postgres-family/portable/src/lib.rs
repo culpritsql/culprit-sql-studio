@@ -187,7 +187,7 @@ pub fn unsupported_explain_format(text: &str) -> Option<CatalogKey<'static>> {
     let text = text.trim_start();
     let first = text.lines().next().unwrap_or_default().trim();
     (first.starts_with("- Plan:") || text.contains("<explain xmlns="))
-        .then(|| catalog_key!("engine.plans.unrecognized.postgres_xml_yaml"))
+        .then_some(catalog_key!("engine.plans.unrecognized.postgres_xml_yaml"))
 }
 
 pub const BULK_INSERT_PHRASE: TextSpec = TextSpec { key: catalog_key!("queries.bulk_insert.postgres"), args: &[] };

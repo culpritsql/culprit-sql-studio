@@ -35,7 +35,12 @@ async fn owned_settings_profile_uses_six_actual_phases_and_seals_the_original_re
     let factory =
         Factory { provider: crate::PostgresProvider::new(&spec).unwrap(), admission: admission(&request, active) };
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(
+        std::sync::Arc::new(crate::native_roster()),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let completed = crate::native_test_support::case::finish(Duration::from_secs(30), &cancelled, async {
         let mut lease = outbox.reserve("owned-settings-source", &request).await.unwrap();
         let identity = lease.identity().clone();

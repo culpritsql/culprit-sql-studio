@@ -1,12 +1,15 @@
 use culprit_core::evidence::NativePublication;
 use culprit_core::evidence::test_support::fixture;
 use culprit_core::evidence::{Envelope, capture_context};
-use culprit_core::telemetry::{CollectionDescription, CollectionTarget, TelemetryRecord};
+use culprit_core::telemetry::{
+    CollectionDescription, CollectionTarget, ExportedRecord, NativeIdentityExt, SharedResourceIdentity,
+    SharedResourceKind, TelemetryRecord,
+};
 use culprit_evidence::analytical::envelope::COMMON;
 use culprit_evidence::analytical::schema::LogicalSchema;
+use culprit_model::NativeIdentity;
 use culprit_model::Result;
-use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[test]
 fn shared_capture_context_keeps_resource_identity_and_kind_without_exporting_private_namespace() {
@@ -72,7 +75,7 @@ fn unexpected_rows_wrong_ordinals_and_native_payload_changes_are_rejected() {
 
 #[test]
 fn supplied_publication_uses_exact_original_bytes_and_never_sees_a_mismatched_row() {
-    use culprit_evidence::analytical::publication::PublicationSource;
+    use culprit_evidence::analytical::publication::{PublicationDomain, PublicationRow, PublicationSource};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Projection(AtomicUsize);

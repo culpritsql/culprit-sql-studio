@@ -77,6 +77,13 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::catalog::ColumnHistogram::export(&config)?;
     crate::catalog::ConstraintKind::export(&config)?;
     crate::workload::RequestEvidence::export(&config)?;
+    crate::waits::ActivityCategory::export(&config)?;
+    crate::waits::ActivityQuery::export(&config)?;
+    crate::waits::ActivityReport::export(&config)?;
+    crate::waits::WaitCategory::export(&config)?;
+    crate::waits::WaitMechanismSummary::export(&config)?;
+    crate::waits::WaitQuery::export(&config)?;
+    crate::waits::WaitsReport::export(&config)?;
     crate::actual::NodeProgress::export(&config)?;
     crate::actual::NodeState::export(&config)?;
     crate::workload::Timeline::export(&config)?;

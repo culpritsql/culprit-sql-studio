@@ -49,7 +49,7 @@ async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact
         if case == CounterRatioCase::Exact {
             let mut scan: Snapshot =
                 serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-            scan.pressure.get_or_insert_with(Default::default).resource_counters = Some(samples);
+            scan.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(samples);
             scan.sources.retain(|source| source.source != outcome.source);
             scan.sources.push(outcome);
             let report = {

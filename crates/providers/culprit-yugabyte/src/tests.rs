@@ -807,7 +807,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
         .unwrap();
     assert_eq!(unsupported.state, culprit_core::SourceState::Unavailable);
     assert!(unsupported.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
-    assert!(snapshot.pressure.as_ref().is_none_or(|pressure| pressure.resource_counters.is_none()));
+    assert!(snapshot.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));
     assert_eq!(snapshot.identity.as_ref().unwrap().engine, engine_ids::YUGABYTE);
     assert!(matches!(snapshot.workload_measurement().unwrap().database.location,
         culprit_core::DatabaseLocation::Server { port, .. } if port == provider.connector.port));

@@ -1,9 +1,6 @@
 //! Table metadata and partition accounting share one native relation for scans and streamed capture.
 use crate::{
-    read::{
-        NativeRead, Parameter, ReadError, integer, invalid_data, optional_boolean, optional_integer, optional_text,
-        text,
-    },
+    read::{NativeRead, Parameter, ReadError, invalid_data, optional_boolean, optional_integer, optional_text, text},
     value::Rec,
 };
 use culprit_core::{Result, TableStat, telemetry::*};

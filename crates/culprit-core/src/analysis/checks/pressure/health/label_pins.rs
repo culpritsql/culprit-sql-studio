@@ -29,11 +29,14 @@ fn scoped_pressure_labels_keep_sampled_native_labels_and_qualified_source_labels
             let mut recorded = Signal::new(key, "Qualified source label", 9.0, SignalUnit::Count, SignalScope::Sampled);
             recorded.measurement_scope = Some(MeasurementScope::Server);
             snapshot.pressure = Some(Pressure {
-                signals: vec![
-                    Signal::new(key, "Original counter", 9.0, SignalUnit::Count, SignalScope::Sampled),
-                    Signal::new(key, "Original counter", 9.0, SignalUnit::Count, SignalScope::SinceStartup),
-                    recorded,
-                ],
+                base: culprit_model::resources::Pressure {
+                    signals: vec![
+                        Signal::new(key, "Original counter", 9.0, SignalUnit::Count, SignalScope::Sampled),
+                        Signal::new(key, "Original counter", 9.0, SignalUnit::Count, SignalScope::SinceStartup),
+                        recorded,
+                    ],
+                    ..Default::default()
+                },
                 ..Default::default()
             });
 

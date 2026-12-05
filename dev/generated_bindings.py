@@ -55,6 +55,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     LocalizedText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
     SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState
     FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting
+    ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
@@ -64,6 +65,15 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
     CollectionBudget TelemetryStream TelemetrySemantics ConnectionTestKind SourceAdmissionRoute
     CollectionAdmissionRecord CollectionAdmissionStatus
+    CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind
+    protocol/PublishedDatabaseResourceFields protocol/PublishedResourcesFields PublishedResourceCoverage PublishedResourceCursor PublishedResourceGap
+    PublishedResourcePosition PublishedResourceRequest PublishedResourceSelector PublishedResourceTime PublishedResourceWindow
+    WarehouseArtifactGap WarehouseArtifactQuery WarehouseArtifactRecord protocol/WarehouseArtifactReportFields WarehouseArtifactScope
+    WarehouseArtifactText WarehouseArtifactTextCursor WarehouseArtifactTextRead WarehouseCollectorTarget WarehouseDefinitionArtifact
+    WarehouseFleetCursor WarehouseFleetFilter WarehouseFleetFreshness WarehouseFleetGap WarehouseFleetReport WarehouseFleetRequest
+    WarehouseFleetRow WarehouseFleetRowTelemetry WarehouseFleetSharedGroup WarehouseFleetSort WarehouseFleetSummary
+    WarehouseWindowGap WarehouseWindowQuery protocol/WarehouseWindowReportFields WarehouseWindowView WindowNativeClock WindowOriginal WindowWorkload
+    CollectionManifest
 """.split())
 
 
@@ -91,6 +101,14 @@ def binding_owners(paths):
     return {**owned, "core": paths - claimed}
 
 
+def read_binding(directory, name):
+    contents = (directory / name).read_bytes()
+    if name.startswith("protocol/") and name.endswith(".ts"):
+        # ts-rs leaves spaces before multiline field documentation.
+        contents = b"\n".join(line.rstrip(b" \t") for line in contents.split(b"\n"))
+    return contents
+
+
 def staged_bindings(reference, stages):
     roots = [reference.resolve(), *(directory.resolve() for directory in stages.values())]
     for index, first in enumerate(roots):
@@ -115,7 +133,7 @@ def staged_bindings(reference, stages):
         known_shadows = {name for name in references if name.endswith(".ts")}
         if extra := available - required - known_shadows:
             raise ValueError(f"{owner}: unexpected bindings: {', '.join(sorted(extra))}")
-        result.update((name, (directory / name).read_bytes()) for name in sorted(required))
+        result.update((name, read_binding(directory, name)) for name in sorted(required))
     return result
 
 

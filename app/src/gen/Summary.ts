@@ -21,7 +21,7 @@ top_share: number | null, headline: string,
  */
 no_workload: string | null, 
 /**
- * How the runs of the statements a rate a day would misstate are said ([`crate::Workload::cadence`]): those that
+ * How the runs of the statements a rate a day would misstate are said ([`crate::workload::Workload::cadence`]): those that
  * came in bursts, and in a window of a day or more those that ran fewer times than it has days. Every surface
  * that lists statements says these instead of a rate a day ("750 runs on Oct 11, 15:51–15:55 UTC"); the others'
  * runs came a day at a time, or are counted in a window under a day.
@@ -29,8 +29,8 @@ no_workload: string | null,
 runs_said: Array<RunsSaid>, 
 /**
  * What Culprit's own scans measured of the statements they did, on a source of running totals with a day or more
- * of them ([`crate::Workload::scans_of`]): their share, runs a day and average as every surface states them
- * ([`crate::Workload::cost_of`]). A surface that lists statements (the app) says these; the others' figures are
+ * of them ([`crate::workload::Workload::scans_of`]): their share, runs a day and average as every surface states them
+ * ([`crate::workload::Workload::cost_of`]). A surface that lists statements (the app) says these; the others' figures are
  * their totals over the window.
  */
 over_scans: Array<StatementCost>, 

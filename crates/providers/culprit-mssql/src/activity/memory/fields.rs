@@ -30,10 +30,14 @@ struct Property {
 const PROPERTIES: &[Property] = &[
     Property {
         name: "queue_id",
-        read: optional_counter,
+        read: |row, name| optional_counter(row, name),
         assign: |row, value| row.queue.identity = Some(NativeIdentity::new(value)),
     },
-    Property { name: "wait_order", read: optional_counter, assign: |row, value| row.queue.position = Some(value) },
+    Property {
+        name: "wait_order",
+        read: |row, name| optional_counter(row, name),
+        assign: |row, value| row.queue.position = Some(value),
+    },
     Property {
         name: "is_next_candidate",
         read: read_boolean,

@@ -3,7 +3,7 @@ use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use std::sync::atomic::Ordering;
 
-#[path = "../evidence/tests/suspect_pages/assertions.rs"]
+#[path = "../evidence/suspect_pages/assertions.rs"]
 mod suspect_pages;
 
 fn mssql_fixture_grammar() -> &'static culprit_core::dialect::GrammarProfile {

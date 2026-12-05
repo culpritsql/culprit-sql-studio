@@ -89,7 +89,6 @@ pub fn project_in(
         PlanViewContext { measurement, runs: runs.as_ref(), insights },
         scoped_view(&ViewAdmission(input.admitted_view())),
     )
-    .map(culprit_plans::insights::PlanAssessment::into_insights)
 }
 
 pub fn plan_view_resolved(view: PlanView<'_>) -> Result<crate::plan_view::PlanView> {

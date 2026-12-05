@@ -1,3 +1,4 @@
+const MAX_PRESENTED_CLIENT_GROUPS: usize = 64;
 use culprit_core::evidence::test_support::RecentClientCase;
 use culprit_core::evidence::test_support::SessionCensusCase;
 use culprit_core::evidence::test_support::recent_client_evidence;

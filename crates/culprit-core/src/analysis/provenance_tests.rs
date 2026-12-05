@@ -57,7 +57,7 @@ struct Extra {
 impl Check for Extra {
     fn info_in(&self, engines: crate::CheckEngines<'_>) -> CheckInfo {
         let mut info = crate::analysis::all()[0].info_in(engines);
-        info.id = self.id.clone();
+        info.id = culprit_model::CheckId::parse(&self.id).unwrap();
         info
     }
     fn version(&self) -> Option<&str> {
@@ -107,7 +107,7 @@ fn only_registered_extensions_keep_their_own_versions_and_order() {
     let report = Pipeline::builtin()
         .with_check_in(Arc::new(Extra { id: "example-provenance".into(), version: Some("1.2") }), engines)
         .with_check_in(Arc::new(Extra { id: "example-provenance".into(), version: Some("99") }), engines)
-        .with_check_in(Arc::new(Extra { id: builtin, version: Some("99") }), engines)
+        .with_check_in(Arc::new(Extra { id: builtin.to_string(), version: Some("99") }), engines)
         .with_prepare(Arc::new(CatalogRemoved))
         .with_refine(Arc::new(NoChange))
         .run_admitted(snapshot, &roster, owner)

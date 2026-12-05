@@ -41,7 +41,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
         panic!()
     };
     let coverage = &native.sources[0];
-    scan.sources.retain(|source| source.source != coverage.source);
+    scan.sources.retain(|source| source.source.as_str() != coverage.source);
     scan.sources.push(SourceOutcome {
         source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
@@ -823,7 +823,7 @@ async fn mismatched_page_coordinates_cannot_enter_authenticated_export_or_a_scan
                 .snapshot
                 .sources
                 .iter()
-                .any(|outcome| outcome.source == source.observation.snapshot().unwrap().sources[0].source
+                .any(|outcome| outcome.source.as_str() == source.observation.snapshot().unwrap().sources[0].source
                     && outcome.state == SourceState::Unavailable)
         );
     }

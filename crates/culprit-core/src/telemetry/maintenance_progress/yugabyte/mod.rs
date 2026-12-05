@@ -5,7 +5,8 @@ pub(super) const ENGINE: crate::EngineId = crate::engine_ids::YUGABYTE;
 
 pub use culprit_yugabyte_knowledge::maintenance_progress::YsqlIndexBuildProgress;
 
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[ts(export)]
 pub struct YsqlMaintenanceProgressObservation {
     pub observed_at: String,
     pub actor: ActivityKey,

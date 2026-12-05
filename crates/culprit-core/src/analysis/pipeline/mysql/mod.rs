@@ -7,7 +7,7 @@ pub(crate) mod group_replication;
 
 pub(super) fn explained_session_memory(snapshot: &mut Snapshot) -> Option<crate::MemoryParticipantsReport> {
     let captured = crate::facts::mysql::session_memory(snapshot)?;
-    let source = snapshot.sources.iter().find(|source| source.source == captured.source);
+    let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid() {
         let rows: Vec<_> = captured.observations.iter().collect();
         crate::analysis::session_memory::explain(&rows, source)

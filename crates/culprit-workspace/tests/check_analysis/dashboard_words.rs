@@ -129,7 +129,7 @@ fn timeline(w: &mut culprit_core::Workload, end: &str, hours: usize, time_ms: Ve
         source: Default::default(),
         starts,
         end: end.into(),
-        time_ms,
+        time_ms: time_ms.into_iter().map(Some).collect(),
         executions: vec![Some(1.0); n],
         unknown: None,
     });
@@ -679,7 +679,7 @@ fn indexes_and_plans_say_what_they_said() {
         let first: Vec<String> = advice.candidates.iter().take(1).filter_map(|c| c.finding_id.clone()).collect();
         for f in r.findings.iter_mut() {
             if matches!(f.check.as_str(), "missing-index" | "filtered-scan" | "unindexed-fk" | "plan-insights")
-                && !first.contains(&f.id)
+                && !first.iter().any(|id| id == f.id.as_str())
             {
                 f.inactive = true;
             }

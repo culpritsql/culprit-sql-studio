@@ -84,14 +84,14 @@ pub fn query_stopped<'q, P, C, V, W, T>(
     Some((silence, last_text))
 }
 
-fn bucket_width(workload: &Workload) -> Option<f64> {
+fn bucket_width<P, C, V, W, T>(workload: &Workload<P, C, V, W, T>) -> Option<f64> {
     let timeline = workload.timeline.as_ref()?;
     let width = epoch_seconds(timeline.starts.get(1)?)? - epoch_seconds(timeline.starts.first()?)?;
     (width > 0.0).then_some(width)
 }
 
 /// Include the two partially observed buckets around a gap. A missing bucket breaks the interval.
-fn longest_return(workload: &Workload, query: &QueryStat) -> Option<f64> {
+fn longest_return<P, C, V, W, T>(workload: &Workload<P, C, V, W, T>, query: &QueryStat<P, C, V, W, T>) -> Option<f64> {
     let width = bucket_width(workload)?;
     let mut last_active = None;
     let mut longest_empty = 0;

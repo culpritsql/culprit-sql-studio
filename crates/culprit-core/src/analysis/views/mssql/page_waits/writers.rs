@@ -67,7 +67,7 @@ pub fn explain_writers(
         || context.target != focus.waiter.participant().target
         || context.partition != focus.waiter.participant().partition
         || context.database_writable != focus.waiter.participant().database_writable
-        || source.is_some_and(|source| !matches!(&focus.page.native_key,NativeRecordIdentity::Operational {source:expected,..} if expected==&source.source))
+        || source.is_some_and(|source| !matches!(&focus.page.native_key,NativeRecordIdentity::Operational {source:expected,..} if **expected==*source.source))
         || observation.is_some_and(|row| !focus.accepts_observation(context, row))
         || observation.is_some()
             && source.is_some_and(|source| {

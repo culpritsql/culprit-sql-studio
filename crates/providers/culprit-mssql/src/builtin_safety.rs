@@ -226,7 +226,7 @@ fn template_fingerprint() -> String {
         include_str!("telemetry/state/wait_counters.rs"),
         include_str!("telemetry/subject.rs"),
         include_str!("telemetry/point.rs"),
-        include_str!("../../../culprit-read/src/profile.rs"),
+        include_str!("../../../culprit-core/src/read_adapter/profile.rs"),
         include_str!("../../../culprit-core/src/telemetry/snapshot_acquisition.rs"),
         include_str!("../../../culprit-core/src/telemetry/settings.rs"),
         include_str!("../../../culprit-core/src/telemetry/settings/context.rs"),

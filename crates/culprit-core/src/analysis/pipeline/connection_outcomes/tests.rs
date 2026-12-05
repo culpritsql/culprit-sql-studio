@@ -6,7 +6,7 @@ fn snapshot() -> Snapshot {
     let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
     snapshot.server.database = "fixture".into();
     snapshot.bind_identity(read.target.database().unwrap().clone());
-    snapshot.pressure.get_or_insert_default().connection_outcomes = Some(Box::new(read));
+    snapshot.pressure.get_or_insert_default().native.connection_outcomes = Some(Box::new(read));
     snapshot
 }
 
@@ -27,6 +27,7 @@ fn unknown_outer_identity_preserves_an_unverified_independent_view_of_exact_nati
             .pressure
             .as_ref()
             .unwrap()
+            .native
             .connection_outcomes
             .as_ref()
             .unwrap()
@@ -44,7 +45,7 @@ fn conflicting_database_engine_or_known_incarnation_cannot_be_explained_as_this_
             "database" => snapshot.server.database = "another".into(),
             "engine" => snapshot.server.engine = crate::engine_ids::MYSQL,
             "incarnation" => {
-                let read = snapshot.pressure.as_mut().unwrap().connection_outcomes.as_mut().unwrap();
+                let read = snapshot.pressure.as_mut().unwrap().native.connection_outcomes.as_mut().unwrap();
                 let crate::telemetry::CollectionTarget::Database(database) = &mut read.target else { unreachable!() };
                 database.incarnation = Some("captured-db".into());
                 snapshot.identity.as_mut().unwrap().incarnation = Some("other-native-db".into());
@@ -53,7 +54,7 @@ fn conflicting_database_engine_or_known_incarnation_cannot_be_explained_as_this_
         }
         assert!(explain(&mut snapshot).is_none(), "{change}");
         assert_eq!(
-            snapshot.pressure.as_ref().unwrap().connection_outcomes.as_ref().unwrap().observations.len(),
+            snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap().observations.len(),
             1,
             "raw input retained"
         );

@@ -199,30 +199,6 @@ pub fn confirms_local_secondary(
         && database_role(writable, is_primary.map(|primary| !primary)) == ObservedDatabaseRole::ReadableSecondary
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn readable_secondary_recovery_requires_matching_role_and_platform_evidence() {
-        assert!(permits_local_recovery(3, 16, Some(false)));
-        for (edition, major, writable) in
-            [(3, 15, Some(false)), (8, 16, Some(false)), (3, 16, None), (3, 16, Some(true))]
-        {
-            assert!(!permits_local_recovery(edition, major, writable));
-        }
-        assert!(confirms_local_secondary(Some(false), Some(true), Some(false), Some(2)));
-        for (local, primary, role) in [
-            (None, Some(false), Some(2)),
-            (Some(true), None, Some(2)),
-            (Some(true), Some(true), Some(2)),
-            (Some(true), Some(false), None),
-        ] {
-            assert!(!confirms_local_secondary(Some(false), local, primary, role));
-        }
-    }
-}
-
 /// Source coverage determines which independent replica limitations apply.
 pub fn coverage_limitations(hyperscale: bool, local_azure: bool) -> Vec<String> {
     let mut limitations = Vec::new();
@@ -257,4 +233,28 @@ pub fn database_conditions(
 pub fn geo_conditions(state: Option<u8>) -> Vec<culprit_check_kit::replication::ReplicationCondition> {
     use culprit_check_kit::replication::ReplicationCondition;
     if state == Some(4) { vec![ReplicationCondition::MovementSuspended] } else { Vec::new() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readable_secondary_recovery_requires_matching_role_and_platform_evidence() {
+        assert!(permits_local_recovery(3, 16, Some(false)));
+        for (edition, major, writable) in
+            [(3, 15, Some(false)), (8, 16, Some(false)), (3, 16, None), (3, 16, Some(true))]
+        {
+            assert!(!permits_local_recovery(edition, major, writable));
+        }
+        assert!(confirms_local_secondary(Some(false), Some(true), Some(false), Some(2)));
+        for (local, primary, role) in [
+            (None, Some(false), Some(2)),
+            (Some(true), None, Some(2)),
+            (Some(true), Some(true), Some(2)),
+            (Some(true), Some(false), None),
+        ] {
+            assert!(!confirms_local_secondary(Some(false), local, primary, role));
+        }
+    }
 }

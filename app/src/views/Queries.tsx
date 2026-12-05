@@ -13,7 +13,6 @@ import { NativeQueryWork } from "./engine-registry";
 import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, type ResourceMeasure } from "./query-measurements";
 import { Sql } from "../components/Sql";
 import type { Plan } from "../gen/Plan";
-import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import { api, operationError, type ApiError } from "../lib/api";
 import { canOpenQueryInEditor, prepareQueryForEditor } from "../lib/editor-sql";
@@ -31,6 +30,8 @@ import { remember, rememberedChoice } from "../lib/prefs";
 import { tabListKeys } from "../lib/keys";
 import { slot, withElements } from "../lib/message-parts";
 import { QueryHistoryEmpty } from "../components/QueryHistoryEmpty";
+
+type QueryStat = NonNullable<Report["snapshot"]["workload"]>["queries"][number];
 
 const PAGE_SIZE = 100;
 type QueryEntry = { query: QueryStat; figures: Figures; search: string };

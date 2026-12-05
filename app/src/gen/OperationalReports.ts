@@ -10,13 +10,16 @@ import type { CounterRatioReport } from "./CounterRatioReport";
 import type { DatabasePropertiesReport } from "./DatabasePropertiesReport";
 import type { FullTextPopulationReport } from "./FullTextPopulationReport";
 import type { GaleraReport } from "./GaleraReport";
+import type { GenericSection } from "./GenericSection";
 import type { GroupReplicationReport } from "./GroupReplicationReport";
 import type { HistoricalSourceOverhead } from "./HistoricalSourceOverhead";
 import type { HyperscaleLogComponentReport } from "./HyperscaleLogComponentReport";
 import type { IndexConfigurationReport } from "./IndexConfigurationReport";
 import type { IndexedViewsReport } from "./IndexedViewsReport";
 import type { InstanceResourceReport } from "./InstanceResourceReport";
+import type { JobEntryRow } from "./JobEntryRow";
 import type { JobsReport } from "./JobsReport";
+import type { JobsSection } from "./JobsSection";
 import type { MaintenanceProgressReport } from "./MaintenanceProgressReport";
 import type { ManagedInstanceResourceReport } from "./ManagedInstanceResourceReport";
 import type { MemoryClerkReport } from "./MemoryClerkReport";
@@ -32,7 +35,6 @@ import type { ReplicationReport } from "./ReplicationReport";
 import type { RetainedFailureReport } from "./RetainedFailureReport";
 import type { StatementWorkReport } from "./StatementWorkReport";
 import type { StorageReport } from "./StorageReport";
-import type { SuspectPageHistoryReport } from "./SuspectPageHistoryReport";
 import type { TableFullTextReport } from "./TableFullTextReport";
 import type { TableMemoryReport } from "./TableMemoryReport";
 import type { TableTemporalReport } from "./TableTemporalReport";
@@ -41,6 +43,7 @@ import type { TempdbMetadataMemoryReport } from "./TempdbMetadataMemoryReport";
 import type { WaitCounterReport } from "./WaitCounterReport";
 
 /**
+ * One line under an index in the schema view ([`Summary::index_notes`]).
  * Typed operational explanations derived during preparation before checks read the snapshot.
  * Kept in one shared structure so adding a diagnostic family never requires duplicating field lists across
  * core model, check pipeline, and display projection.
@@ -49,7 +52,7 @@ export type OperationalReports = {
 /**
  * Independent current catalog points and authenticated historical originals remain separate.
  */
-index_configuration: Array<IndexConfigurationReport>, indexed_views: Array<IndexedViewsReport>, numa_nodes?: Array<InstanceResourceReport>, change_capture: ChangeCaptureReports, runtime_fragments?: QueryRuntimeFragmentReport, query_wait_fragments?: QueryWaitFragmentReport, table_full_text?: TableFullTextReport, table_temporal?: TableTemporalReport, instance_resources?: InstanceResourceReport, storage?: StorageReport, source_acquisitions: Array<HistoricalSourceOverhead>, provider_acquisition?: ProviderAcquisitionReport, performance_counters: Array<PerformanceCounterReport>, memory_clerks?: MemoryClerkReport, tempdb_metadata_memory?: TempdbMetadataMemoryReport, table_memory?: Array<TableMemoryReport>, group_replication?: Array<GroupReplicationReport>, galera?: Array<GaleraReport>, full_text_populations?: Array<FullTextPopulationReport>, database_properties?: DatabasePropertiesReport, pool_settings?: PoolSettingsReport, managed_instance_resources?: ManagedInstanceResourceReport, suspect_pages?: SuspectPageHistoryReport, wait_counters?: WaitCounterReport, counter_ratios?: CounterRatioReport, completed_spills?: CompletedSpillReport, jobs?: JobsReport, statement_work?: StatementWorkReport, page_server_reads?: PageServerReadReport, 
+index_configuration: Array<IndexConfigurationReport>, indexed_views: Array<IndexedViewsReport>, numa_nodes?: Array<InstanceResourceReport>, change_capture: ChangeCaptureReports, runtime_fragments?: QueryRuntimeFragmentReport, query_wait_fragments?: QueryWaitFragmentReport, table_full_text?: TableFullTextReport, table_temporal?: TableTemporalReport, instance_resources?: InstanceResourceReport, storage?: StorageReport, source_acquisitions: Array<HistoricalSourceOverhead>, provider_acquisition?: ProviderAcquisitionReport, performance_counters: Array<PerformanceCounterReport>, memory_clerks?: MemoryClerkReport, tempdb_metadata_memory?: TempdbMetadataMemoryReport, table_memory?: Array<TableMemoryReport>, group_replication?: Array<GroupReplicationReport>, galera?: Array<GaleraReport>, full_text_populations?: Array<FullTextPopulationReport>, database_properties?: DatabasePropertiesReport, pool_settings?: PoolSettingsReport, managed_instance_resources?: ManagedInstanceResourceReport, sections?: Array<GenericSection>, wait_counters?: WaitCounterReport, counter_ratios?: CounterRatioReport, completed_spills?: CompletedSpillReport, jobs?: JobsReport, job_section?: JobsSection<JobEntryRow>, statement_work?: StatementWorkReport, page_server_reads?: PageServerReadReport, 
 /**
  * A localized view of retained memory-failure observations; raw native documents remain in the snapshot.
  */

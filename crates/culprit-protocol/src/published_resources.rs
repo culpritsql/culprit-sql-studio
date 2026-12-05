@@ -144,6 +144,7 @@ impl PublishedResourceSelector {
 
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[ts(rename = "PublishedDatabaseResourceFields", export_to = "protocol/")]
 pub struct PublishedDatabaseResource<Collection> {
     /// Existing opaque keys preserve distinct incarnations/member scopes without disclosing their native proofs.
     pub position: PublishedResourcePosition,
@@ -176,6 +177,7 @@ pub enum PublishedResourceGap {
 
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[ts(rename = "PublishedResourcesFields", export_to = "protocol/")]
 pub struct PublishedResources<Collection> {
     pub as_of: String,
     pub window: Option<PublishedResourceWindow>,

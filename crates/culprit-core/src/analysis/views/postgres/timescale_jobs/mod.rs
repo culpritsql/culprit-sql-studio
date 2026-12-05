@@ -3,9 +3,7 @@ use crate::analysis::views::jobs::{entry, invalid, outcome};
 use crate::{
     JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity,
     JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
-    JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES,
-    facts::{EngineFact, PostgresFact},
-    telemetry::*,
+    JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, telemetry::*,
 };
 use culprit_model::{Error, Metric, Result, format, locate_error, t};
 use std::collections::BTreeMap;
@@ -119,7 +117,7 @@ pub(crate) fn explain_bounded(
         .sources
         .iter()
         .map(|source| outcome(source, counts.get(source.source.as_str()).copied().unwrap_or(0), read_complete))
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     let mut limitations = vec![
         t!("view.jobs.limit.point"),
         t!("view.jobs.limit.history"),

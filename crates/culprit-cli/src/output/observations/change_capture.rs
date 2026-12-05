@@ -42,6 +42,7 @@ pub(super) fn render(
     text
 }
 
+#[cfg(test)]
 pub(crate) fn compact(
     (title, summary): (&str, &str),
     state: SourceState,

@@ -153,7 +153,7 @@ pub(crate) fn categories(totals: &WaitTotals) -> Vec<WaitStat> {
             mechanism,
             category: category.into(),
             wait_type: Some(totals.top_wait),
-            wait_ms: totals.wait_ms,
+            wait_ms: Some(totals.wait_ms),
             tasks: Some(totals.tasks),
         })
         .collect();

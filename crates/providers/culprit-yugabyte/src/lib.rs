@@ -24,6 +24,14 @@ mod tests;
 mod trust;
 mod waits;
 mod wire;
+
+/// Opens the provider's wire configuration for a live integration fixture.
+#[doc(hidden)]
+pub fn native_test_connector(
+    connection: culprit_core::ResolvedConnection<'_>,
+) -> culprit_core::Result<culprit_pgwire::Connector> {
+    wire::connector(connection)
+}
 #[cfg(test)]
 mod wire_tests;
 mod workload;
@@ -306,5 +314,3 @@ impl Provider for YugabyteProvider {
         sessions::interrupt(&self.connector, target, action).await
     }
 }
-
-mod native_plan;

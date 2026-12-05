@@ -21,6 +21,8 @@ fn remap_integrity(cause: &Error, locate: impl FnOnce(Error) -> Error) -> Error 
     if cause.diagnostic().is_some() { error.with_diagnostic_from(cause) } else { locate(error) }
 }
 
+pub use original_projection::operational_read as operational_read_from_original;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -35,5 +37,3 @@ mod tests {
         assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
     }
 }
-
-pub use original_projection::operational_read as operational_read_from_original;

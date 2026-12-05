@@ -1173,7 +1173,7 @@ mod finding_export_tests {
             assert_eq!(builtin.name, format!("{check_stem}.{ext}"));
         }
         // A plug-in can claim the check field of an actual built-in result.
-        report.findings[0].id = "external-check:orders".into();
+        report.findings[0].id = culprit_model::FindingId::parse("external-check:orders").unwrap();
         for (format, ext) in [(ExportFormat::Html, "html"), (ExportFormat::Markdown, "md")] {
             let unredacted = finding_export(&report, &roster, 0, format, &raw).unwrap();
             assert_eq!(unredacted.name, format!("observed-select-sample-marker-caf-log.{ext}"));

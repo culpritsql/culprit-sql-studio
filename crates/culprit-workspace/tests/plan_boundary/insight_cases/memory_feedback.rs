@@ -139,10 +139,7 @@ fn feedback_diagnosis_never_borrows_spill_impact_current_grants_or_parameter_cau
     let without_spill = feedback_insight(&plan).unwrap();
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.warnings.push(PlanWarning::Spill);
-        {
-            plan.root.runtime =
-                Some(culprit_core::actual::NodeRuntime { spill_pages: Some(640.0), ..Default::default() })
-        };
+        plan.root.runtime = Some(culprit_core::actual::NodeRuntime { spill_pages: Some(640.0), ..Default::default() });
     });
     plan.facts_mut().memory_requested_kb = Some(8192.0);
     plan.facts_mut().memory_granted_kb = Some(4096.0);
@@ -163,9 +160,7 @@ fn shared_plan_privacy_keeps_only_the_safe_native_verdict_and_exact_measurement(
     let mut plan = disabled_plan();
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.raw = Some("private-native-host-query-canary".into());
-        {
-            plan.statement = Some("SELECT N'private-native-constant-canary'".into())
-        };
+        plan.statement = Some("SELECT N'private-native-constant-canary'".into());
     });
     let shared = crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&plan));
     assert!(shared.raw.is_none());
@@ -181,5 +176,6 @@ fn shared_plan_privacy_keeps_only_the_safe_native_verdict_and_exact_measurement(
 }
 
 fn feedback_disabled(plan: &culprit_core::Plan) -> Option<&PlanMemoryGrantFeedback> {
-    PlanMemoryGrantFeedback::disabled_for_view(crate::fixture_admission::admit_plan(plan))
+    let policy = crate::fixture_admission::admit_plan(plan).policy();
+    PlanMemoryGrantFeedback::disabled_for(plan.portable(), || policy.supports_memory_grant_feedback())
 }

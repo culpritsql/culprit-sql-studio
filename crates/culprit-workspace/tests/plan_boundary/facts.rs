@@ -89,10 +89,8 @@ fn worker_advice_uses_typed_counts_and_explicit_unknowns_withdraw_stale_warnings
         p.root.op = "Gather".into();
         p.root.props.insert("Workers Planned".into(), "4".into());
         p.root.props.insert("Workers Launched".into(), "4".into());
-        {
-            *p.root.facts_mut() =
-                PlanNodeFacts { workers_planned: Some(4), workers_launched: Some(0), ..Default::default() }
-        };
+        *p.root.facts_mut() =
+            PlanNodeFacts { workers_planned: Some(4), workers_launched: Some(0), ..Default::default() };
     });
     let rules = |p: &Plan| insight_items(p).into_iter().map(|i| i.rule.to_string()).collect::<Vec<_>>();
     assert!(rules(&p).contains(&"workers-short".into()), "the typed count, not the display's");
@@ -165,9 +163,7 @@ fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_diff
     let mut p = plan();
     super::edit(&mut p, |p| {
         p.root.object = Some("current.jobs".into());
-        {
-            p.root.facts = PlanNodeFacts { table_alias: Some("j".into()), ..Default::default() }
-        };
+        p.root.facts = PlanNodeFacts { table_alias: Some("j".into()), ..Default::default() };
     });
     let aliased = "CONVERT_IMPLICIT(nvarchar(64),[j].[name],0)=[@p1]";
     let physical = "CONVERT_IMPLICIT(nvarchar(64),[db].[current].[jobs].[name] as [j].[name],0)=[@p1]";
@@ -237,9 +233,7 @@ fn typed_fact_redaction_masks_values_and_preserves_measurements_and_original_evi
     let mut postgres = plan();
     super::edit(&mut postgres, |postgres| {
         postgres.engine = ids::POSTGRES;
-        {
-            postgres.root.facts_mut().join_filter = Some("value = 'PLANTED_JOIN'".into())
-        };
+        postgres.root.facts_mut().join_filter = Some("value = 'PLANTED_JOIN'".into());
     });
     let redacted = crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&postgres));
     assert!(!redacted.root.facts().join_filter.as_deref().unwrap().contains("PLANTED_JOIN"));
@@ -250,12 +244,8 @@ fn redacting_plan_expressions_preserves_subplan_references_but_masks_lookalike_v
     let mut p = plan();
     super::edit(&mut p, |p| {
         p.engine = ids::POSTGRES;
-        {
-            p.root.predicate = Some("value = 123 AND (SubPlan 12) AND label = 'SubPlan 456'".into())
-        };
-        {
-            p.root.facts = PlanNodeFacts { conditions: vec![p.root.predicate.clone().unwrap()], ..Default::default() }
-        };
+        p.root.predicate = Some("value = 123 AND (SubPlan 12) AND label = 'SubPlan 456'".into());
+        p.root.facts = PlanNodeFacts { conditions: vec![p.root.predicate.clone().unwrap()], ..Default::default() };
     });
     let redacted = crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&p));
     let predicate = redacted.root.predicate.as_ref().unwrap();
@@ -429,15 +419,11 @@ fn virtual_indexes_sample_limits_last_run_and_used_key_parts_follow_typed_facts(
     super::edit(&mut p, |p| {
         p.props.insert("LastRunAt".into(), "2026-01-01T00:00:00Z".into());
         p.props.insert(culprit_plans::insights::LIMIT_ROWS.into(), "50".into());
-        {
-            p.props.insert("VirtualIndexes".into(), "hypo_orders_a, hypo_orders_b".into())
-        };
-        {
-            p.root.props.insert("used_key_parts".into(), "customer_id, created_at".into())
-        };
+        p.props.insert("VirtualIndexes".into(), "hypo_orders_a, hypo_orders_b".into());
+        p.root.props.insert("used_key_parts".into(), "customer_id, created_at".into());
     });
     *p.facts_mut() = PlanFacts {
-        last_run_at: Some("2026-02-01T12:00:00Z".into()),
+        last_run_at: Some(culprit_model::UtcInstant::parse("2026-02-01T12:00:00Z").unwrap()),
         sample_limit_rows: Some(25.0),
         virtual_indexes: vec!["hypo_only".into()],
         ..Default::default()

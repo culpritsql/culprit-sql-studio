@@ -728,7 +728,7 @@ fn advises_no_change(finding: &Finding) -> bool {
 }
 
 /// The investigation supported by a finding whose current fix has no application SQL edit.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Waited {
     /// Run-time spread with no SQL to run: the slow runs may have waited (for a lock, another transaction, storage)
     /// rather than done more work.

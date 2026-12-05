@@ -411,7 +411,7 @@ impl Provider for SharedResourceReplay {
         snapshot.options = Some(options.clone());
         match self.evidence {
             SharedResourceEvidence::Instance => {
-                snapshot.pressure.get_or_insert_with(Default::default).instance_resources =
+                snapshot.pressure.get_or_insert_with(Default::default).native.instance_resources =
                     Some(Box::new(instance_resources_read()));
             }
             SharedResourceEvidence::MemoryClerks => {
@@ -540,7 +540,7 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_c
         let report = scan_shared_resource_replay(engine, SharedResourceEvidence::Instance).await;
         let snapshot = &report.snapshot;
         assert_shared_resource_fallbacks(snapshot, count);
-        assert!(snapshot.pressure.as_ref().unwrap().instance_resources.as_ref().unwrap().is_valid());
+        assert!(snapshot.pressure.as_ref().unwrap().native.instance_resources.as_ref().unwrap().is_valid());
         assert!(snapshot.source_outcome(culprit_core::telemetry::INSTANCE_RESOURCES_SOURCE).is_none());
     }
 }

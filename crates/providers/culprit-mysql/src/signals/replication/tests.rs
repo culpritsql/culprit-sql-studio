@@ -3,7 +3,6 @@ use crate::{
     read::{OwnedRead, test_support::Read},
     rows::Rec,
 };
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::{ErrorCode, Pressure, SourceState};
 use mysql_async::Value;
 
@@ -41,7 +40,7 @@ async fn one_show_response_supplies_raw_channels_and_the_same_legacy_projection_
     assert_eq!(reader.queries.len(), 1);
     assert_eq!(reader.closed, 0);
     let mut snapshot = snapshot();
-    assert!(snapshot.pressure.as_ref().unwrap().replication.is_none());
+    assert!(snapshot.pressure.as_ref().unwrap().native.replication.is_none());
     assert!(snapshot.source_outcome(sources::REPLICATION.name).is_none());
     let shutdown = reader.close().await;
     settle(&mut snapshot, Ok(reading), shutdown);
@@ -50,7 +49,7 @@ async fn one_show_response_supplies_raw_channels_and_the_same_legacy_projection_
     assert_eq!(pressure.replicas[0].lag_seconds, Some(30.0));
     assert_eq!(pressure.replicas[0].delay_seconds, Some(3_600.0));
     assert_eq!(pressure.replicas[0].condition, culprit_core::ReplicaCondition::Replicating);
-    let raw = pressure.replication.as_ref().unwrap();
+    let raw = pressure.native.replication.as_ref().unwrap();
     assert_eq!(raw.observations.len(), 2);
     let ReplicationFact::Native(native) = &raw.observations[0].fact else { panic!("native channel") };
     let received =
@@ -143,13 +142,13 @@ async fn unconfirmed_outer_shutdown_withholds_both_positive_and_empty_replicatio
         unrelated.source_failed(&sources::HISTOGRAMS, &Error::new(ErrorCode::PermissionDenied, "histograms denied"));
         unrelated.append_to(&mut snapshot);
         let previous = snapshot.sources.clone();
-        assert!(snapshot.pressure.as_ref().unwrap().replication.is_none());
+        assert!(snapshot.pressure.as_ref().unwrap().native.replication.is_none());
         assert!(snapshot.source_outcome(sources::REPLICATION.name).is_none());
         let shutdown = reader.close().await;
         settle(&mut snapshot, Ok(reading), shutdown);
         let pressure = snapshot.pressure.as_ref().unwrap();
         assert!(pressure.replicas.is_empty());
-        let raw = pressure.replication.as_ref().unwrap();
+        let raw = pressure.native.replication.as_ref().unwrap();
         assert!(raw.observations.is_empty());
         assert_eq!(raw.sources[0].records, 0);
         assert_eq!(raw.sources[0].state, SourceState::Unavailable);
@@ -194,7 +193,7 @@ async fn a_native_failure_and_unconfirmed_shutdown_both_survive_without_a_succes
         assert!(reason.contains(&CollectionStop::CancellationUnconfirmed.error().message), "{reason}");
         let pressure = snapshot.pressure.as_ref().unwrap();
         assert!(pressure.replicas.is_empty());
-        let raw = pressure.replication.as_ref().unwrap();
+        let raw = pressure.native.replication.as_ref().unwrap();
         assert!(raw.is_valid() && raw.observations.is_empty());
         assert_eq!(raw.sources[0].state, SourceState::Unavailable);
         assert_eq!(raw.sources[0].error_code, Some(error.code));
@@ -212,7 +211,7 @@ async fn raw_group_channels_are_collected_even_when_the_legacy_projection_has_no
     let shutdown = reader.close().await;
     settle(&mut snapshot, Ok(reading), shutdown);
     assert!(snapshot.pressure.as_ref().unwrap().replicas.is_empty());
-    assert_eq!(snapshot.pressure.as_ref().unwrap().replication.as_ref().unwrap().observations.len(), 1);
+    assert_eq!(snapshot.pressure.as_ref().unwrap().native.replication.as_ref().unwrap().observations.len(), 1);
     assert_eq!(snapshot.source_outcome(sources::REPLICATION.name).unwrap().state, SourceState::Collected);
     assert_eq!(reader.queries.len(), 1);
     assert_eq!(reader.closed, 1);

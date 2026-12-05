@@ -1,5 +1,5 @@
 //! Shared scan statistics retain their numeric meaning without native lookup authority.
-use super::*;
+use crate::SnapshotDraft;
 use crate::telemetry::PageServerReadSummary;
 
 pub(super) fn redact(snapshot: &mut SnapshotDraft) -> crate::Result<()> {
@@ -20,11 +20,13 @@ pub(super) fn redact(snapshot: &mut SnapshotDraft) -> crate::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::telemetry::{NativeIdentity, PageServerReadAvailability, PageServerReadStatistics};
+    use crate::{
+        SnapshotDraft,
+        telemetry::{NativeIdentity, PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary},
+    };
 
     fn original() -> SnapshotDraft {
-        let mut snapshot: Snapshot =
+        let mut snapshot: SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let plan = snapshot
             .workload

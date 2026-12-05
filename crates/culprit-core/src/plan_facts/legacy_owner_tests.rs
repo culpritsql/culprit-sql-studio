@@ -1,5 +1,5 @@
 use super::native_admission_tests::assert_producer;
-use crate::{Report, ResolvedReport};
+use crate::Report;
 
 fn sqlite_report() -> Report {
     serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap()

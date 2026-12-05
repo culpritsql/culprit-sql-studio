@@ -670,7 +670,7 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
     assert!(grouped.contains("the step this finding is about is `Group`"), "{grouped}");
     // Named by no finding, the scan isn't "the most expensive step" of a plan that doesn't cost its other steps.
     let mut unnamed = about(&mysql, "04cd7be9c366fadc", None);
-    unnamed.check = "heavy-query".into();
+    unnamed.check = culprit_model::CheckId::parse("heavy-query").unwrap();
     unnamed.facts.focuses_plan_view = true;
     let brief = {
         let report: &culprit_core::Report = &mysql;
@@ -763,7 +763,7 @@ fn a_finding_about_no_step_names_none() {
     let postgres = report("postgres-demo.json");
     assert!(!finding(&postgres, "big-result:").facts.focuses_plan_view);
     let mut result = about(&postgres, "9065391607317686058", None);
-    result.check = "big-result".into();
+    result.check = culprit_model::CheckId::parse("big-result").unwrap();
     result.facts.focuses_plan_view = false;
     let big = {
         let report: &culprit_core::Report = &postgres;
@@ -782,7 +782,7 @@ fn a_finding_about_no_step_names_none() {
     .expect("report");
     assert!(!finding(&mssql, "plan-insights:").facts.focuses_plan_view);
     let mut whole = about(&mssql, "263", None);
-    whole.check = "plan-insights".into();
+    whole.check = culprit_model::CheckId::parse("plan-insights").unwrap();
     whole.facts.focuses_plan_view = false;
     let brief = {
         let report: &culprit_core::Report = &mssql;
@@ -800,7 +800,7 @@ fn a_cheap_plan_puts_no_share_on_its_step() {
     // where the statement's time goes, as heavy-query says it.
     let postgres = report("postgres-demo.json");
     let mut cheap = about(&postgres, "2885972271926804069", Some(2));
-    cheap.check = "heavy-query".into();
+    cheap.check = culprit_model::CheckId::parse("heavy-query").unwrap();
     cheap.facts.focuses_plan_view = true;
     let line = plan_line(&{
         let report: &culprit_core::Report = &postgres;
@@ -839,7 +839,7 @@ fn a_findings_whole_table_read_is_said_whatever_the_tables_size() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let mut f = about(&postgres, "2885972271926804069", Some(2));
-    f.check = "heavy-query".into();
+    f.check = culprit_model::CheckId::parse("heavy-query").unwrap();
     let line = plan_line(&{
         let report: &culprit_core::Report = &postgres;
         let roster =
@@ -1180,7 +1180,7 @@ fn slow_runs_that_waited_change_no_statement() {
         "Find what the slow runs wait for while they happen. Keep those transactions short.",
         None,
     );
-    (waited.check, waited.verify) = ("unstable-query".into(), Vec::new());
+    (waited.check, waited.verify) = (culprit_model::CheckId::parse("unstable-query").unwrap(), Vec::new());
     waited.facts.refine_role = Some(culprit_core::FindingRole::UnstableQuery);
     waited.queries = vec![QueryRef { id: "insert".into(), plan_node: None, note: None }];
     let section = codebase(&{
@@ -1558,7 +1558,8 @@ fn a_statement_quoted_in_a_caveat_is_the_one_to_look_for() {
          parameter.",
         None,
     );
-    (family.check, family.queries, family.verify) = ("query-family".into(), Vec::new(), Vec::new());
+    (family.check, family.queries, family.verify) =
+        (culprit_model::CheckId::parse("query-family").unwrap(), Vec::new(), Vec::new());
     family.facts.advice.statement_quote = Some(culprit_core::StatementQuote::Caveat);
     family.caveats = vec!["One of them, as recorded:\nSELECT count(*) FROM (VALUES ($1),($2)) v(x)".into()];
     let section = codebase(&{
@@ -1609,7 +1610,7 @@ fn a_heavy_query_line_states_the_share_its_finding_states() {
     let said = format!(" — {} of DB time, ", culprit_core::format::percent(w.statement_share(q)));
     heavy.impact.db_time_share = Some(0.42);
     for check in ["heavy-query", "unstable-query"] {
-        heavy.check = check.into();
+        heavy.check = culprit_model::CheckId::parse(check).unwrap();
         let brief = {
             let report: &culprit_core::Report = &postgres;
             let roster =

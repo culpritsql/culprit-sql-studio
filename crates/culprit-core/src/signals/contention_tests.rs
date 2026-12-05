@@ -1,4 +1,5 @@
 use super::*;
+use crate::SnapshotDraft;
 use crate::{
     ResetMarker,
     telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},

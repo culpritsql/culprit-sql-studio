@@ -221,7 +221,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     assert_eq!(held.query.as_ref().unwrap().relationship, RetentionQueryRelationship::PreviousStatement);
     assert_eq!(held.code_ownership, PayloadUnavailable::NotCollected);
     let scan = scan.unwrap();
-    let retention = scan.pressure.as_ref().unwrap().retention.as_ref().unwrap();
+    let retention = scan.pressure.as_ref().unwrap().native.retention.as_ref().unwrap();
     assert!(retention.is_horizon_complete(CleanupHorizon::Data));
     let projected = retention.holders.iter().find(|row| row.name == pid).unwrap();
     assert_eq!(held.session, projected.session);
@@ -257,7 +257,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     admin.batch_execute("REVOKE pg_read_all_stats FROM smoke_reader; ALTER ROLE smoke_reader INHERIT").await.unwrap();
     assert!(!probe.unwrap().privileged, "NOINHERIT membership cannot establish effective source visibility");
     let (pressure, _) = pressure.unwrap();
-    let retention = pressure.retention.unwrap();
+    let retention = pressure.native.retention.unwrap();
     assert!(retention.is_valid());
     assert!(!retention.is_horizon_complete(CleanupHorizon::Data));
     assert!(retention.holders.is_empty());

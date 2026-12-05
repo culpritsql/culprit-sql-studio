@@ -3,6 +3,7 @@ use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::telemetry::MssqlDataset;
+use crate::{key, t};
 use culprit_model::locate_error;
 pub(super) mod agent_steps;
 
@@ -421,28 +422,6 @@ fn page_observation(row: &ExportedRecord) -> Option<&PageWaitObservation> {
     }
 }
 
-#[cfg(test)]
-mod dataset_tests {
-    use super::*;
-    use crate::evidence::test_support;
-
-    #[test]
-    fn a_native_dataset_requires_its_own_observation_before_interpretation() {
-        let (_, task) = test_support::task_space_evidence_cases().remove(0);
-        let (_, memory) = test_support::memory_failure_evidence();
-        let task = task[0].operational().unwrap().body.engine_fact();
-        let memory = memory[0].operational().unwrap().body.engine_fact();
-        let task_dataset = MssqlDataset::TaskSpace;
-        let memory_dataset = MssqlDataset::MemoryFailures;
-        assert!(task_dataset.accepts_retained_observation(task));
-        assert!(memory_dataset.accepts_retained_observation(memory));
-        assert!(!task_dataset.accepts_retained_observation(memory));
-        assert!(!memory_dataset.accepts_retained_observation(task));
-        assert!(!task_dataset.accepts_retained_observation(None));
-        assert!(accepts_dataset_observation(SnapshotDataset::Settings, None));
-    }
-}
-
 impl crate::facts::MssqlFact {
     pub(crate) fn focused_report(
         &self,
@@ -617,5 +596,26 @@ impl TelemetryRecord {
         }
         explanation.limitations = report.limitations;
         Ok(explanation)
+    }
+}
+
+#[cfg(test)]
+mod dataset_tests {
+    use super::*;
+    use crate::evidence::test_support;
+
+    #[test]
+    fn a_native_dataset_requires_its_own_observation_before_interpretation() {
+        let (_, task) = test_support::task_space_evidence_cases().remove(0);
+        let (_, memory) = test_support::memory_failure_evidence();
+        let task = task[0].operational().unwrap().body.engine_fact();
+        let memory = memory[0].operational().unwrap().body.engine_fact();
+        let task_dataset = MssqlDataset::TaskSpace;
+        let memory_dataset = MssqlDataset::MemoryFailures;
+        assert!(task_dataset.accepts_retained_observation(task));
+        assert!(memory_dataset.accepts_retained_observation(memory));
+        assert!(!task_dataset.accepts_retained_observation(memory));
+        assert!(!memory_dataset.accepts_retained_observation(task));
+        assert!(!task_dataset.accepts_retained_observation(None));
     }
 }

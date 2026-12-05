@@ -146,7 +146,7 @@ pub async fn collect(
             coverage.completed(&sources::SESSIONS, read.observations.len());
             database_signals(&read, &mut p);
             p.signals.extend(crate::signals::session_signals(&read));
-            p.connection_outcomes = Some(Box::new(read));
+            p.native.connection_outcomes = Some(Box::new(read));
         }
         Err(error) => {
             coverage.source_failed(&sources::DATABASE_STATS, &error);
@@ -154,7 +154,7 @@ pub async fn collect(
             if let Ok(context) =
                 culprit_core::telemetry::ObservationReadContext::collector(from, std::time::SystemTime::now())
             {
-                p.connection_outcomes = Some(Box::new(culprit_core::ConnectionOutcomeSnapshot {
+                p.native.connection_outcomes = Some(Box::new(culprit_core::ConnectionOutcomeSnapshot {
                     target: target.into(),
                     context,
                     sources: vec![culprit_core::telemetry::StateSourceCoverage::unavailable(
@@ -274,7 +274,7 @@ fn project_cleanup(p: &mut Pressure, retention: culprit_core::telemetry::Retenti
             p.oldest_transaction = Some(holder.display(horizon));
         }
     }
-    p.retention = Some(retention);
+    p.native.retention = Some(retention);
 }
 
 /// Sessions of this database (and physical walsenders, which carry a standby's feedback for every database) whose
@@ -595,7 +595,11 @@ mod tests {
         let mut pressure = Pressure::default();
         project_cleanup(&mut pressure, original.clone());
         assert!(pressure.oldest_transaction.is_none(), "the duration display cannot express an unknown native age");
-        assert_eq!(pressure.retention.as_ref().unwrap().holders.len(), 1, "typed retainer context remains available");
+        assert_eq!(
+            pressure.native.retention.as_ref().unwrap().holders.len(),
+            1,
+            "typed retainer context remains available"
+        );
         assert!(pressure.signals.is_empty(), "display seconds=0 is not a native age measurement");
         let mut measured = original.clone();
         measured.holders[0].age_seconds = Some(7200.0);
@@ -663,8 +667,8 @@ mod tests {
                 sources: vec![RetentionSourceCoverage { source: "pg_stat_activity".into(), state }],
             },
         );
-        assert_eq!(pressure.retention.as_ref().unwrap().holders.len(), 1);
-        assert!(!pressure.retention.as_ref().unwrap().is_horizon_complete(CleanupHorizon::Data));
+        assert_eq!(pressure.native.retention.as_ref().unwrap().holders.len(), 1);
+        assert!(!pressure.native.retention.as_ref().unwrap().is_horizon_complete(CleanupHorizon::Data));
         assert!(pressure.signals.is_empty());
     }
 }

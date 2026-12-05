@@ -150,8 +150,8 @@ fn a_bucket_holding_a_lower_bound_is_left_out_of_the_comparison() {
     let mut w = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES).workload.expect("workload");
     let at = |h: usize| format!("2026-10-12T{h:02}:00:00Z");
     w.window_start = Some(at(0));
-    let mut time_ms = vec![1_000.0; 8];
-    time_ms[2] = 50.0;
+    let mut time_ms = vec![Some(1_000.0); 8];
+    time_ms[2] = Some(50.0);
     w.timeline = Some(crate::Timeline {
         source: Default::default(),
         starts: (0..8).map(at).collect(),
@@ -271,7 +271,7 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
     excluded.id = "excluded".into();
     let plan = excluded.plan.as_mut().unwrap();
     *plan = crate::analysis::plan_fixture::for_owner(plan, culprit_core::engine_ids::POSTGRES);
-    *queries = vec![admitted, excluded];
+    *queries = vec![admitted.clone(), excluded.clone()];
     s.sources.retain(|s| s.source != culprit_core::source_id::INDEXES);
     s.sources.push(culprit_core::SourceOutcome {
         source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::INDEXES)
@@ -279,7 +279,7 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
         state: culprit_core::SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw("Catalog unavailable")),
     });
-    *queries = vec![admitted, excluded];
+    *queries = vec![admitted.clone(), excluded.clone()];
     s.sources.retain(|s| s.source != crate::source_id::INDEXES);
     s.sources.push(crate::SourceOutcome {
         source: crate::coverage::SourceId::parse(crate::source_id::INDEXES).expect("a valid source identifier"),

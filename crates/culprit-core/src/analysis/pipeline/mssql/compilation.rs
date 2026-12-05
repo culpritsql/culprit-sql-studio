@@ -2,7 +2,7 @@ use super::*;
 
 pub(crate) fn explain(snapshot: &mut Snapshot, engine: crate::EngineAccess) -> Option<crate::CompilationReport> {
     let captured = crate::facts::mssql::query_compilation(snapshot)?;
-    let mut source = snapshot.sources.iter().find(|source| source.source == captured.source).cloned();
+    let mut source = snapshot.sources.iter().find(|source| *source.source == *captured.source).cloned();
     // The source can also expose database-wide totals. The validated point independently establishes its own
     // selected row set, including an empty one; a failed or partial read is never upgraded by that projection.
     if captured.observations.is_empty()

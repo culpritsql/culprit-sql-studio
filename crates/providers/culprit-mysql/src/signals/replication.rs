@@ -76,7 +76,7 @@ fn publish(snapshot: &mut Snapshot, mut reading: Reading, shutdown: SourceShutdo
             super::replica(super::ChannelRow::from(native.as_ref()))
         })
         .collect();
-    pressure.replication = Some(Box::new(reading.snapshot));
+    pressure.native.replication = Some(Box::new(reading.snapshot));
 }
 
 #[cfg(test)]

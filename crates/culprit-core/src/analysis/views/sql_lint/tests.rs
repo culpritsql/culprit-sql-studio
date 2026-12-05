@@ -296,9 +296,9 @@ fn flags_blocking_drop_index_truncate_and_workload_breaking_ddl() {
         )
         .unwrap()
     };
-    assert!(out.iter().any(|f| f.id == format!("sql-lint:blocking-drop-index:{idx_name}")), "{out:#?}");
-    assert!(out.iter().any(|f| f.id == format!("sql-lint:truncate:{schema}.{table}")));
-    assert!(out.iter().any(|f| f.id == format!("sql-lint:workload-break:{schema}.{table}.legacy_col")));
+    assert!(out.iter().any(|f| f.id.as_str() == format!("sql-lint:blocking-drop-index:{idx_name}")), "{out:#?}");
+    assert!(out.iter().any(|f| f.id.as_str() == format!("sql-lint:truncate:{schema}.{table}")));
+    assert!(out.iter().any(|f| f.id.as_str() == format!("sql-lint:workload-break:{schema}.{table}.legacy_col")));
 }
 
 #[test]
@@ -323,8 +323,13 @@ fn flags_not_null_without_default_blocking_unique_and_recognizes_validated_not_n
         )
         .unwrap()
     };
-    assert!(out.iter().any(|f| f.id == format!("sql-lint:not-null-without-default:{schema}.{table}.required_code")));
-    assert!(out.iter().any(|f| f.id == format!("sql-lint:blocking-unique-constraint:{schema}.{table}:uq_code")));
+    assert!(
+        out.iter()
+            .any(|f| f.id.as_str() == format!("sql-lint:not-null-without-default:{schema}.{table}.required_code"))
+    );
+    assert!(
+        out.iter().any(|f| f.id.as_str() == format!("sql-lint:blocking-unique-constraint:{schema}.{table}:uq_code"))
+    );
 
     let safe_sql = format!(
         "ALTER TABLE {table} ADD CONSTRAINT chk_status_nn CHECK (status IS NOT NULL) NOT VALID;\n\
@@ -487,10 +492,10 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         )
         .unwrap()
     };
-    assert!(out.iter().any(|f| f.id == format!("sql-lint:vacuum-full:{schema}.{table}")), "{out:#?}");
-    assert!(out.iter().any(|f| f.id == format!("sql-lint:cluster:{schema}.{table}")));
-    assert!(out.iter().any(|f| f.id == format!("sql-lint:blocking-reindex:{schema}.{table}")));
-    assert!(out.iter().any(|f| f.id == format!("sql-lint:blocking-reindex:{idx_name}")));
+    assert!(out.iter().any(|f| f.id.as_str() == format!("sql-lint:vacuum-full:{schema}.{table}")), "{out:#?}");
+    assert!(out.iter().any(|f| f.id.as_str() == format!("sql-lint:cluster:{schema}.{table}")));
+    assert!(out.iter().any(|f| f.id.as_str() == format!("sql-lint:blocking-reindex:{schema}.{table}")));
+    assert!(out.iter().any(|f| f.id.as_str() == format!("sql-lint:blocking-reindex:{idx_name}")));
 
     // Inside BEGIN ... COMMIT, CREATE INDEX omits the CONCURRENTLY quick-fix SQL.
     let tx_sql = format!("BEGIN;\ncreate  unique\n  index idx_new on {table} (id);\nCOMMIT;");
@@ -548,9 +553,12 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         )
         .unwrap()
     };
-    assert!(mysql_out.iter().any(|f| f.id == format!("sql-lint:blocking-index:{schema}.{table}")), "{mysql_out:#?}");
-    assert!(mysql_out.iter().any(|f| f.id == format!("sql-lint:blocking-drop-index:{idx_name}")));
-    assert!(mysql_out.iter().any(|f| f.id == format!("sql-lint:mysql-online-ddl:{schema}.{table}")));
+    assert!(
+        mysql_out.iter().any(|f| f.id.as_str() == format!("sql-lint:blocking-index:{schema}.{table}")),
+        "{mysql_out:#?}"
+    );
+    assert!(mysql_out.iter().any(|f| f.id.as_str() == format!("sql-lint:blocking-drop-index:{idx_name}")));
+    assert!(mysql_out.iter().any(|f| f.id.as_str() == format!("sql-lint:mysql-online-ddl:{schema}.{table}")));
 
     let mysql_safe = format!(
         "CREATE INDEX idx_mysql_test ON {table} (created_at) ALGORITHM=INPLACE LOCK=NONE;\n\
@@ -695,7 +703,10 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         )
         .unwrap()
     };
-    assert_eq!(multi_alter_out.iter().filter(|f| f.id == format!("sql-lint:set-not-null:{schema}.{table}")).count(), 2);
+    assert_eq!(
+        multi_alter_out.iter().filter(|f| f.id.as_str() == format!("sql-lint:set-not-null:{schema}.{table}")).count(),
+        2
+    );
 
     // MySQL unsigned vs signed integer types on FK columns are caught as a type mismatch.
     assert_eq!(normalized_base_type("bigint(20) unsigned"), "bigint unsigned");
@@ -890,7 +901,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         .unwrap()
     };
     assert!(
-        rename_short.iter().any(|f| f.id == format!("sql-lint:workload-break:{schema}.{table}.legacy_col")),
+        rename_short.iter().any(|f| f.id.as_str() == format!("sql-lint:workload-break:{schema}.{table}.legacy_col")),
         "{rename_short:?}"
     );
 }
@@ -2467,7 +2478,7 @@ fn lint_declines_opaque_table_names() {
             .unwrap()
         }
         .into_iter()
-        .map(|f| f.subject.name)
+        .map(|f| f.subject.name.clone())
         .collect::<Vec<_>>()
     });
     assert_eq!(subjects, [Vec::<String>::new(), vec![], vec![]]);
@@ -2531,7 +2542,7 @@ fn lint_workload_matching_ignores_opaque_names() {
         .unwrap()
     }
     .into_iter()
-    .map(|f| f.id)
+    .map(|f| f.id.clone())
     .collect();
     assert_eq!(targets, ["sql-lint:workload-break:sample.records.ordinary"]);
 

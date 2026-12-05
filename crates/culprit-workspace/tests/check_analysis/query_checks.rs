@@ -297,7 +297,7 @@ fn a_plan_regression_says_a_day_only_of_a_day_of_slow_runs_and_forces_nothing_on
     )
     .cloned()
     .expect("plan 47 replaced plan 8");
-    let fix = f.fix.unwrap();
+    let fix = f.base.fix.unwrap();
     assert!(fix.sql.is_none(), "{:?}", fix.sql);
     assert!(
         fix.summary.starts_with("shop.orders is no longer in the catalog") && !fix.summary.contains("Force"),
@@ -719,7 +719,7 @@ fn one_slow_run_among_thousands_is_not_an_unstable_query() {
     }
     .findings
     .into_iter()
-    .map(|f| f.id)
+    .map(|f| f.id.to_string())
     .collect();
     assert!(!ids.iter().any(|id| id.starts_with("unstable-query:")), "{ids:?}");
 }
@@ -1078,8 +1078,10 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
     const PG: &str = "3432126458605143571";
     let said = |s: Snapshot, id: &str| {
         let findings = crate::check_analysis::run("unstable-query", &s);
-        let finding =
-            findings.iter().find(|f| f.id == format!("unstable-query:{id}")).expect("recorded unstable runtimes");
+        let finding = findings
+            .iter()
+            .find(|f| f.id.as_str() == format!("unstable-query:{id}"))
+            .expect("recorded unstable runtimes");
         assert_eq!(finding.queries[0].id, id);
         if let Some(sql) = &finding.fix.as_ref().unwrap().sql {
             assert_eq!(
@@ -2460,7 +2462,7 @@ fn a_cheap_write_is_told_to_write_more_per_statement_not_to_cache() {
     // A write's plan costs next to nothing whatever its runs cost: not "cheap", the write itself.
     assert!(!f.summary.contains("Its plan is cheap"), "{}", f.summary);
     assert!(f.summary.contains("what a run costs is the write itself") && f.summary.contains("Each run inserts 1 row"));
-    let fix = f.fix.unwrap().summary;
+    let fix = &f.fix.as_ref().unwrap().summary;
     // SQL Server's words for many rows at once; its only unique key is the id it doesn't set, so one transaction
     // makes no other insert wait; and no index to drop where none goes unread.
     assert!(
@@ -2614,7 +2616,7 @@ fn a_write_whose_runs_mostly_change_nothing_is_told_to_skip_them() {
     .into_iter()
     .find(|f| f.id == "heavy-query:3432126458605143571")
     .expect("a heavy insert");
-    let fix = f.fix.unwrap().summary;
+    let fix = &f.fix.as_ref().unwrap().summary;
     assert!(
         fix.contains(
             "Insert several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY)."
@@ -2650,6 +2652,7 @@ fn a_lock_wait_too_rare_to_catch_live_is_logged_next_time() {
         )
         .cloned()
         .expect("a statement requesting an advisory lock")
+        .base
         .fix
         .unwrap()
     };
@@ -2703,7 +2706,7 @@ fn an_upsert_is_said_to_insert_or_update_and_a_get_or_create_is_fixed_as_one() {
         "{}",
         f.summary
     );
-    let fix = f.fix.unwrap().summary;
+    let fix = &f.fix.as_ref().unwrap().summary;
     assert!(fix.contains("It is a get-or-create: its DO UPDATE sets a column to the value it has"), "{fix}");
     assert!(
         fix.contains("evaluate ON CONFLICT DO NOTHING RETURNING followed by a separate SELECT when no row is returned"),
@@ -2737,7 +2740,7 @@ fn an_upsert_is_said_to_insert_or_update_and_a_get_or_create_is_fixed_as_one() {
     .cloned()
     .expect("a heavy upsert");
     assert!(f.summary.contains("Each run inserts or updates 1 row on average and writes"), "{}", f.summary);
-    let fix = f.fix.unwrap().summary;
+    let fix = &f.fix.as_ref().unwrap().summary;
     assert!(fix.contains("give its DO UPDATE a WHERE that updates only a row whose values differ"), "{fix}");
 }
 
@@ -2901,6 +2904,7 @@ fn a_check_for_a_row_names_the_unique_index_its_plan_seeks() {
     )
     .cloned()
     .expect("heavy")
+    .base
     .fix
     .unwrap()
     .summary;
@@ -3000,7 +3004,7 @@ fn storage_wait_share_does_not_diagnose_eviction_or_insufficient_memory() {
         "{:?}",
         f.verify
     );
-    let fix = f.fix.unwrap().summary;
+    let fix = &f.fix.as_ref().unwrap().summary;
     assert!(
         fix.contains("physical reads and storage latency") && fix.contains("independent cache-pressure evidence"),
         "{fix}"
@@ -3046,7 +3050,7 @@ fn no_fix_tells_its_reader_to_copy_the_brief_it_is_in() {
         }
         .findings
         {
-            let fix = f.fix.map(|x| x.summary).unwrap_or_default();
+            let fix = f.fix.as_ref().map(|x| x.summary.as_str()).unwrap_or_default();
             assert!(!fix.contains("copy the brief"), "{}: {fix}", f.id);
         }
     }
@@ -3120,7 +3124,7 @@ fn retained_distribution(median: f64, p99: f64, samples: u64, bins: &[[f64; 3]])
     RuntimeDistribution {
         source: "mysql.slow_log".into(),
         origin: RuntimeDistributionOrigin::CapturedRuns,
-        population: DistributionPopulation::CapturedSamples { sample_count: samples.to_string() },
+        population: DistributionPopulation::CapturedSamples { sample_count: culprit_model::Counter::new(samples) },
         p50: Some(RuntimeQuantile::sample(median)),
         p95: None,
         p99: Some(RuntimeQuantile::sample(p99)),
@@ -3129,7 +3133,7 @@ fn retained_distribution(median: f64, p99: f64, samples: u64, bins: &[[f64; 3]])
             .map(|[lower, upper, count]| RuntimeHistogramBucket {
                 lower: RuntimeDuration::Milliseconds { value: *lower },
                 upper: RuntimeDuration::Milliseconds { value: *upper },
-                samples: (*count as u64).to_string(),
+                samples: culprit_model::Counter::new(*count as u64),
             })
             .collect(),
         issue: None,
@@ -3207,7 +3211,7 @@ fn recorded_runtime_variation_words_preserve_populations_and_keep_causes_unresol
     let said = |s: Snapshot, id: &str| {
         let findings = crate::check_analysis::run("parameter-sensitive", &s);
         let finding =
-            findings.iter().find(|f| f.id == format!("parameter-sensitive:{id}")).expect("recorded variation");
+            findings.iter().find(|f| f.id.as_str() == format!("parameter-sensitive:{id}")).expect("recorded variation");
         assert_eq!(finding.actionability, culprit_core::Actionability::Information);
         assert_eq!(finding.confidence, culprit_core::Confidence::Medium);
         assert!(finding.facts.runtime_variation.is_some());
@@ -3364,7 +3368,7 @@ caveat: Different input sizes or distributions, statistics or schema changes, ca
                     .map(|[lower, upper, count]| RuntimeHistogramBucket {
                         lower: RuntimeDuration::Milliseconds { value: *lower },
                         upper: RuntimeDuration::Milliseconds { value: *upper },
-                        samples: (*count as u64).to_string(),
+                        samples: culprit_model::Counter::new(*count as u64),
                     })
                     .collect(),
             )
@@ -3413,7 +3417,7 @@ caveat: Different input sizes or distributions, statistics or schema changes, ca
         assert!(
             crate::check_analysis::run("parameter-sensitive", unknown_population)
                 .iter()
-                .all(|finding| finding.id != format!("parameter-sensitive:{ID}")),
+                .all(|finding| finding.id.as_str() != format!("parameter-sensitive:{ID}")),
             "a native upper estimate without its own count/median/lower bound cannot establish a tail"
         );
     }
@@ -3626,7 +3630,7 @@ fn copies_that_differ_in_parameter_declarations_need_sizes_not_parameterization(
     assert!(f.title.contains("differ only in how their parameters are declared"), "{}", f.title);
     assert!(f.title.contains("a read from customers"), "{}", f.title);
     assert!(f.summary.contains("`@P1 nvarchar(7)` and `@P1 nvarchar(12)`"), "{}", f.summary);
-    let fix = f.fix.unwrap();
+    let fix = f.base.fix.unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("fixed size"), "{}", fix.summary);
 }
 
@@ -3947,7 +3951,7 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
         s.workload.as_mut().unwrap().window_end = Some(s.taken_at.clone());
         query(&mut s, "8").plans[0].is_forced = Some(forced);
         let verify = |after: &culprit_core::Report| {
-            culprit_core::compare_reports(&before, after, std::slice::from_ref(&finding.id)).findings[0].status
+            culprit_core::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
         };
         let after = {
             let snapshot = s.clone();
@@ -3995,7 +3999,7 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
             .since
             .unwrap(),
         ] {
-            assert!(changes.fixed.iter().any(|f| f.id == finding.id));
+            assert!(changes.fixed.iter().any(|f| f.id == finding.id.as_str()));
         }
         let assert_unknown = |s: Snapshot| {
             let after = {
@@ -4027,13 +4031,13 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
                 .unwrap()
                 .fixed
                 .iter()
-                .any(|f| f.id == finding.id)
+                .any(|f| f.id == finding.id.as_str())
             );
         };
         let mut absorbed = after.clone();
         absorbed.refinement.push(culprit_core::RefinementDecision {
             rule: "another cause explains this observation".into(),
-            finding: Some(finding.id.clone()),
+            finding: Some(finding.id.to_string()),
             outcome: culprit_core::RefinementOutcome::Absorbed { into: "another-finding".into() },
             queries: vec![],
             tables: vec![],

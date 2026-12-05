@@ -39,8 +39,14 @@ function verb(text: string): string {
   return (text.trimStart().replace(/^\(+/, "").match(/^[a-z]+/i)?.[0] ?? "").toLowerCase();
 }
 
-function lockMs(q: QueryStat): number {
-  return q.waits.filter((w) => waitKey(w.category) === "lock").reduce((sum, w) => sum + w.wait_ms, 0);
+function lockMs(q: QueryStat): number | null {
+  let total = 0;
+  for (const wait of q.waits) {
+    if (waitKey(wait.category) !== "lock") continue;
+    if (wait.wait_ms == null) return null;
+    total += wait.wait_ms;
+  }
+  return total;
 }
 
 function compilationMemoryRow(memory: CompilationMemory | null | undefined): Row | null {
@@ -134,7 +140,7 @@ function costRows(report: Report, q: QueryStat): Row[] {
   }
 
   const lock = lockMs(q);
-  if (lock > 0 && metrics.lock_time) {
+  if (lock != null && lock > 0 && metrics.lock_time) {
     const share = Math.min(1, lock / Math.max(1, q.total_time_ms));
     rows.push({
       key: "lock",
