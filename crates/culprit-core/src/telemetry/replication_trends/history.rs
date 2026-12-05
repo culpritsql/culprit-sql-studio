@@ -1,6 +1,6 @@
 //! Select the consecutive captures needed to distinguish a single increase from sustained replication pressure.
 use super::*;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 
 pub const REPLICATION_PRESSURE_CAPTURE_COUNT: u32 = 3;
 
@@ -69,7 +69,8 @@ impl ReplicationHistory {
             let Some(window) = windows.pop() else { break };
             let boundary = if window.until >= cursor {
                 Some(ReplicationHistoryBoundary::AmbiguousClock)
-            } else if cursor - window.until > Duration::minutes(MAX_REPLICATION_COMPARISON_MINUTES) {
+            } else if (cursor - window.until).to_std().is_ok_and(|age| age > culprit_protocol::MAX_COUNTER_HISTORY_SPAN)
+            {
                 Some(ReplicationHistoryBoundary::OutsideWindow)
             } else if windows.last().is_some_and(|older| older.until >= window.from) {
                 Some(ReplicationHistoryBoundary::AmbiguousClock)

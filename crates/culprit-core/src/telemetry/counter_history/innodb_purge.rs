@@ -1,5 +1,6 @@
 //! The current history length and the configured purge-lag target are gauges from the same server read.
 use super::{innodb_metric::InnodbMetric, *};
+use culprit_protocol::CounterEndpoint;
 
 pub const INNODB_HISTORY_LENGTH: &str = "trx_rseg_history_len";
 pub const INNODB_PURGE_LIMIT: &str = "innodb_max_purge_lag";

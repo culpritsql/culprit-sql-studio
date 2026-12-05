@@ -2,8 +2,8 @@ use culprit_core::evidence::NativePublication;
 use culprit_core::evidence::test_support::fixture;
 use culprit_core::evidence::{Envelope, capture_context};
 use culprit_core::telemetry::{
-    CollectionDescription, CollectionTarget, ExportedRecord, NativeIdentityExt, SharedResourceIdentity,
-    SharedResourceKind, TelemetryRecord,
+    CollectionDescription, CollectionTarget, ExportedRecord, SharedResourceIdentity, SharedResourceKind,
+    TelemetryRecord,
 };
 use culprit_evidence::analytical::envelope::COMMON;
 use culprit_evidence::analytical::schema::LogicalSchema;

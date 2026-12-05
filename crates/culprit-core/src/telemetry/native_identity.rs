@@ -3,20 +3,6 @@ use super::*;
 pub(crate) use culprit_model::identity::native_properties_valid;
 pub use culprit_model::identity::{MAX_NATIVE_QUALIFIERS, NativeIdentity};
 
-/// Stable telemetry content keys for native identities.
-pub trait NativeIdentityExt {
-    fn key(&self) -> Result<String>;
-}
-
-impl NativeIdentityExt for NativeIdentity {
-    /// A deterministic content key, independent of native authority or global namespace qualification.
-    fn key(&self) -> Result<String> {
-        serde_json::to_vec(self)
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
-    }
-}
-
 /// A known native entity can remain unresolved when its definition was not retained or cannot be read.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
 #[serde(deny_unknown_fields)]

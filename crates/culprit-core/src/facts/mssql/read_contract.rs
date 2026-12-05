@@ -1,6 +1,5 @@
 //! Field projections between the authenticated Core envelope and the lower read contracts.
 use crate::Result;
-use crate::telemetry::NativeIdentityExt;
 use crate::telemetry::{CollectionStop, CollectionSubject, CollectionTarget, NativeIdentity, NativeReadContext};
 use culprit_protocol as protocol;
 

@@ -212,7 +212,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
             .qualified("database_file_guid", "eeeeeeee-1111-2222-3333-ffffffffffff"),
     );
     let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { unreachable!() };
-    *epoch = Some(crate::telemetry::NativeIdentityExt::key(&*native_database).unwrap());
+    *epoch = Some(native_database.key().unwrap());
     let unavailable = matches!(case, SuspectPageHistoryCase::Denied | SuspectPageHistoryCase::Unsupported);
     let rows = if let Some((active, total)) = case.counts() {
         let point = culprit_mssql::suspect_pages::sample(

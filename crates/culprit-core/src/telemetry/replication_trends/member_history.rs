@@ -53,7 +53,7 @@ impl ReplicationMemberInterval {
             || before.reference.source_scope_id != after.reference.source_scope_id
             || before.reference.native_key != after.reference.native_key
             || !ObservationBounds::new(&before.observed_until, &after.observed_from)?.has_positive_duration()
-            || span > std::time::Duration::from_secs(60 * MAX_REPLICATION_COMPARISON_MINUTES as u64)
+            || span > culprit_protocol::MAX_COUNTER_HISTORY_SPAN
         {
             return None;
         }

@@ -9,6 +9,7 @@ mod capture;
 mod capture_files;
 pub mod collector_diagnostics;
 pub mod collector_outbox;
+mod counter_history;
 mod credentials;
 mod custody;
 mod delivery;
@@ -52,6 +53,7 @@ pub use capture::{
     EngineTypes, MAX_CURSOR_BYTES, ObservationFrame, Sample, SourceCompletionFields,
 };
 pub use capture_files::{CaptureArtifact, CaptureFileAdmission, CaptureFileDomain, CaptureFileManifest};
+pub use counter_history::{CounterEndpoint, MAX_COUNTER_HISTORY_SPAN};
 pub use credentials::{
     AccessKeyCredential, AccessKeyProvider, BearerTokenProvider, CredentialResolver, DatabaseCredential,
     DatabaseTokenProvider, DatabaseTokenRequest, PasswordCredential,

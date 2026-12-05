@@ -1,5 +1,6 @@
 //! Native global status supplies both the count of capacity refusals and a lower bound on the age of its last reset.
 use super::*;
+use culprit_protocol::CounterEndpoint;
 
 const SOURCE: &str = "global-status";
 const REFUSALS: &str = "Connection_errors_max_connections";

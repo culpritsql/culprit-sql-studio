@@ -128,7 +128,7 @@ impl PostgresErrorInterval {
 }
 
 impl PostgresErrorReading {
-    fn endpoint(&self) -> counter_history::CounterEndpoint<'_> {
-        counter_history::CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: &self.value }
+    fn endpoint(&self) -> culprit_protocol::CounterEndpoint<'_> {
+        culprit_protocol::CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: &self.value }
     }
 }

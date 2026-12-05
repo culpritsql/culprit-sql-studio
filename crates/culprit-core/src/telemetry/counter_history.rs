@@ -14,8 +14,6 @@ pub use mysql::{
     MYSQL_DIGEST_SOURCE, MysqlConnectionRefusalInterval, MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression,
     MysqlOperationalFrame, MysqlStatusReading,
 };
-/// The original public frame name remains usable by embedders matching `CounterIncidentFrame::Innodb`.
-pub type InnodbWaitFrame = MysqlOperationalFrame;
 
 #[derive(Clone, Copy)]
 enum CounterHistorySource {
@@ -260,30 +258,6 @@ impl CounterIncidentFrame {
             (Self::MysqlDigests(frame), CounterIncidentInterval::MysqlDigest(i)) => frame.contains_after(i),
             _ => false,
         }
-    }
-}
-
-/// A pair of positive, non-overlapping native readings must refer to distinct captures of the same counter.
-pub(super) struct CounterEndpoint<'a> {
-    pub reference: &'a DiagnosticEvidenceRef,
-    pub at: &'a str,
-    pub value: &'a str,
-}
-
-impl CounterEndpoint<'_> {
-    pub(super) fn increase_from(&self, earlier: &Self, source_name: &str) -> Option<u64> {
-        let bounds = ObservationBounds::new(earlier.at, self.at)?;
-        if !bounds.has_positive_duration()
-            || !bounds.duration_at_most(std::time::Duration::from_secs(60 * MAX_REPLICATION_COMPARISON_MINUTES as u64))
-            || earlier.reference.source_scope_id != self.reference.source_scope_id
-            || earlier.reference.capture == self.reference.capture
-            || earlier.reference.native_key != self.reference.native_key
-            || !matches!(&self.reference.native_key, NativeRecordIdentity::Operational {source,..} if source == source_name)
-            || [earlier, self].iter().any(|p| !p.reference.is_valid() || !exact_counter(p.value))
-        {
-            return None;
-        }
-        self.value.parse::<u64>().ok()?.checked_sub(earlier.value.parse().ok()?).filter(|delta| *delta > 0)
     }
 }
 

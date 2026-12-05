@@ -1,5 +1,6 @@
 //! A growing InnoDB wait counter proves an instance experienced waits during the sampled interval.
 use super::{innodb_metric::InnodbMetric, *};
+use culprit_protocol::CounterEndpoint;
 use std::collections::BTreeMap;
 
 pub const INNODB_METRICS_SOURCE: &str = "information_schema.innodb_metrics";

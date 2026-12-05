@@ -74,7 +74,7 @@ impl DigestWork {
         };
         let clocks = ObservationBounds::new(&start.observed_at, &end.observed_at)?;
         (clocks.has_positive_duration()
-            && clocks.duration_at_most(std::time::Duration::from_secs(60 * MAX_REPLICATION_COMPARISON_MINUTES as u64))
+            && clocks.duration_at_most(culprit_protocol::MAX_COUNTER_HISTORY_SPAN)
             && start.reference.source_scope_id == end.reference.source_scope_id
             && start.reference.capture != end.reference.capture)
             .then_some(())?;

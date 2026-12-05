@@ -5,7 +5,6 @@
 //! Each read is independent and cheap; a failure becomes a note, never a failed scan.
 
 use culprit_core::coverage::CoverageExt as _;
-use culprit_core::telemetry::NativeIdentityExt;
 use culprit_postgres_knowledge::maintenance::{ColumnLayout, bloat_bytes, bloat_sql};
 use std::collections::HashMap;
 

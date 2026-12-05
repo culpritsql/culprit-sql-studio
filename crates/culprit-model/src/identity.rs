@@ -143,6 +143,13 @@ pub struct NativeIdentity {
     pub qualifiers: BTreeMap<String, String>,
 }
 impl NativeIdentity {
+    /// Content key for the recorded native identifier and its qualifiers.
+    pub fn key(&self) -> crate::Result<String> {
+        let bytes = serde_json::to_vec(self)
+            .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))?;
+        Ok(crate::plan::digest(&bytes))
+    }
+
     pub fn new(id: impl Into<String>) -> Self {
         Self { id: id.into(), qualifiers: BTreeMap::new() }
     }

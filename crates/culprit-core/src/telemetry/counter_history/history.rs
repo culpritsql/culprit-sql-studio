@@ -44,7 +44,7 @@ fn predecessors<'a>(
     while selected.len() < limit as usize {
         let Some((end, from, index, source)) = times.pop() else { break };
         if end >= boundary
-            || boundary - end > chrono::Duration::minutes(MAX_REPLICATION_COMPARISON_MINUTES)
+            || (boundary - end).to_std().is_ok_and(|age| age > culprit_protocol::MAX_COUNTER_HISTORY_SPAN)
             || times.last().is_some_and(|(older, ..)| *older >= from)
             || !counter_history_source(source)
             || current.partition != source.partition

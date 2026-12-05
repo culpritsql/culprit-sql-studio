@@ -12,8 +12,6 @@ pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationHistory, Replic
 pub use pressure::*;
 pub use readings::*;
 
-pub const MAX_REPLICATION_COMPARISON_MINUTES: i64 = 60;
-
 pub fn replication_trend_context(source: &CollectionDescription) -> Option<NativeReadContext> {
     if let Some(context) = mysql::engine_trend_context(source) {
         return Some(context);
