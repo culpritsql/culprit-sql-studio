@@ -1,6 +1,6 @@
 use culprit_model::{Profile, ServerInfo, SettingChange, format, t};
 
-pub fn setting_change(server: &crate::ServerInfo, name: &str, value: &str, profile: &crate::Profile) -> SettingChange {
+pub fn setting_change(server: &ServerInfo, name: &str, value: &str, profile: &Profile) -> SettingChange {
     // A managed service changes server settings in its own control, not with SQL (`Platform::settings_control`).
     let policy = profile.server_policy(server);
     if let Some(control) = server.platform().and_then(|p| p.settings_control()) {
@@ -19,7 +19,7 @@ pub fn setting_change(server: &crate::ServerInfo, name: &str, value: &str, profi
 
 /// Several settings changed together, worded the way [`setting_change`] words one: one sentence naming them all, and
 /// the statements, on a server where they run.
-pub fn settings_change(server: &ServerInfo, changes: &[(&str, &str)], profile: &crate::Profile) -> SettingChange {
+pub fn settings_change(server: &ServerInfo, changes: &[(&str, &str)], profile: &Profile) -> SettingChange {
     let Some(((last, last_value), lead)) = changes.split_last() else {
         return SettingChange { how: String::new(), sql: None };
     };

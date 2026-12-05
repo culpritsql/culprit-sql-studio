@@ -146,6 +146,10 @@ impl NativeEngineSpec for Mssql {
         Ok(checks)
     }
 
+    fn key_lookup_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
+        Some(culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id())
+    }
+
     fn check_plan_warnings(
         &self,
         plan: culprit_plans::insights::PlanInput<'_>,

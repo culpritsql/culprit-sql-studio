@@ -146,24 +146,6 @@ pub use views::transaction_metadata;
 pub use views::readable_secondary_recovery;
 
 #[cfg(test)]
-fn assert_refused_plan_is_absent(
-    snapshot: &mut Snapshot,
-    check: &dyn crate::Check,
-    query: usize,
-) -> Vec<crate::Finding> {
-    let owner = snapshot.server.engine.clone();
-    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
-    let access = crate::EngineAccess::admitted(roster.require(&owner).unwrap());
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
-    assert!(plans.plan_view(snapshot.queries()[query].plan.as_ref().unwrap()).is_err());
-    let refused = check.run_in(snapshot, access, plans);
-    snapshot.workload.as_mut().unwrap().queries[query].plan = None;
-    let absent = check.run_in(snapshot, access, plans);
-    assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(&absent).unwrap());
-    absent
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{CheckEngines, EngineAccess, ResolvedReport, ResolvedSnapshot};

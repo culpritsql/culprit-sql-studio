@@ -241,14 +241,23 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
         .decide(scan)?
         .into_iter()
         .map(|decision| {
-            let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
-            let verdict = diagnosis.verdict(&decision.case);
-            let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
-            let words = diagnosis.word(&wording, &decision.case);
             let anchor = receipt(&decision.case);
-            Ok((build_finding(declaration, id, decision, verdict, words)?, anchor))
+            Ok((word_decision(diagnosis, scan, decision)?, anchor))
         })
         .collect()
+}
+
+/// Render one decision from an admitted scan with the same checks as a complete diagnosis run.
+pub fn word_decision<'s, D: Diagnosis>(
+    diagnosis: &D,
+    scan: &Scan<'s>,
+    decision: Decision<D::Case<'s>>,
+) -> Result<Finding> {
+    let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
+    let verdict = diagnosis.verdict(&decision.case);
+    let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
+    let words = diagnosis.word(&wording, &decision.case);
+    build_finding(diagnosis.declaration(), id, decision, verdict, words)
 }
 
 fn build_finding<Case>(

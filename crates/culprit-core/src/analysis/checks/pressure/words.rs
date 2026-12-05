@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::analysis::waits::snapshot_with;
-use crate::{Check, OpenTransaction, ResourceSample, Setting, Signal, WaitStat};
+use crate::{OpenTransaction, ResourceSample, Setting, Signal, WaitStat};
 use culprit_model::SignalScope;
 
 /// Every word a finding shows, a part a line, with what it concludes beside: what these tests pin.
@@ -38,13 +38,8 @@ pub(crate) fn words(f: &Finding) -> String {
 }
 
 /// Every finding `check` makes of `s`, said.
-pub(crate) fn said(check: &dyn Check, s: &Snapshot) -> String {
-    let findings = {
-        let snapshot: &crate::SnapshotDraft = s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        check.run_in(snapshot, crate::EngineAccess::admitted(owner), crate::CheckEngines::Admitted(&roster).plans())
-    };
+fn said(check: &dyn crate::analysis::checks::KitCheck, s: &Snapshot) -> String {
+    let findings = crate::analysis::checks::test_kit_run(check, s);
     assert!(
         !findings.is_empty(),
         "{} found nothing",

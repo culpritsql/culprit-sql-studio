@@ -11,7 +11,7 @@ pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRe
 pub(crate) use culprit_model::{Capability, Fix, Metric, Severity, Unit, format, t};
 
 pub(crate) mod chatty_query;
-mod heavy_query;
+pub(crate) mod heavy_query;
 pub(crate) mod parameter_sensitive;
 pub(crate) mod plan_insights;
 pub(crate) mod plan_warnings;
@@ -35,38 +35,23 @@ pub use temp_spill::*;
 pub use unstable_query::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::{Kit, Legacy};
-    [
-        Kit(&crate::engines::sqlite::LOGGED_ERRORS_CHECK),
-        Kit(&repeated_request::RepeatedRequestCheck),
-        Legacy(&HeavyQueryCheck),
-        Kit(&crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck),
-        Kit(&ChattyQueryCheck),
-        Kit(&PlanWarningsCheck),
-        Kit(&PlanInsightsCheck),
-        Kit(&PlanRegressionCheck),
-        Kit(&RegressionCheck),
-        Kit(&UnstableQueryCheck),
-        Kit(&ParameterSensitiveCheck),
-        Kit(&ParallelWorkerShortfallCheck),
-        Kit(&TempSpillCheck),
-    ]
-};
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
+    &crate::engines::sqlite::LOGGED_ERRORS_CHECK,
+    &repeated_request::RepeatedRequestCheck,
+    &HeavyQueryCheck,
+    &crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck,
+    &ChattyQueryCheck,
+    &PlanWarningsCheck,
+    &PlanInsightsCheck,
+    &PlanRegressionCheck,
+    &RegressionCheck,
+    &UnstableQueryCheck,
+    &ParameterSensitiveCheck,
+    &ParallelWorkerShortfallCheck,
+    &TempSpillCheck,
+];
 
 pub(crate) const HEAVY_SHARE: f64 = 0.05;
-
-/// What Culprit's own scans measured of a statement whose entry is recent, on a source of running totals: at least half
-/// of its runs came in a day or more of those scans ([`culprit_core::ScanSpan::is_recent`]), where it took a larger
-/// share of database time than over everything since the source began counting. Its share of those totals is diluted
-/// by all the time before its entry existed (a statement the application started sending days ago, or an entry evicted
-/// and created again): its summary says so. Like every statement those scans measured, it is judged by them
-/// ([`heavy_share`]).
-pub(crate) fn recent_entry(snapshot: &Snapshot, q: &QueryStat) -> Option<crate::ScanSpan> {
-    let w = snapshot.workload.as_ref()?;
-    // Runs that came in bursts are said by when they came, never at a rate a day over the scans.
-    w.scans_of(q).filter(|s| s.is_recent(q) && s.share() > w.share_of(q.total_time_ms, q) && !w.cadence(q).is_burst())
-}
 
 /// The share of database time a statement is weighed by for being heavy, the one every surface states
 /// ([`culprit_core::Workload::statement_share`]): over Culprit's scans where they measured it, higher or lower than its
@@ -78,25 +63,9 @@ pub(crate) fn heavy_share(snapshot: &Snapshot, q: &QueryStat) -> f64 {
 /// A statement's average run as a metric, named for what it is over: over Culprit's scans where they measured it, with
 /// the totals' beside it where the two differ twofold (never for a recent entry, whose totals are those runs diluted);
 /// otherwise its average. Every check that shows a statement's average beside its share says it this way.
+#[cfg(test)]
 pub(crate) fn average_metrics(snapshot: &Snapshot, q: &QueryStat) -> Vec<Metric> {
-    let Some(w) = snapshot.workload.as_ref() else {
-        return vec![Metric::said(crate::key!("common.metric.average_duration"), q.mean_time_ms, Unit::Ms)];
-    };
-    match w.scans_of(q) {
-        Some(s) => {
-            let label = t!("common.metric.average_duration_over_scans");
-            let mut out = vec![Metric::new(label, w.statement_mean_ms(q), Unit::Ms)];
-            if !s.is_recent(q) && s.mean_differs(q) {
-                let label =
-                    t!("common.metric.over", label = t!("common.metric.average_duration"), span = w.window_phrase());
-                out.push(Metric::new(label, q.mean_time_ms, Unit::Ms));
-            }
-            out
-        }
-        None => {
-            vec![Metric::said(crate::key!("common.metric.average_duration"), w.statement_mean_ms(q), Unit::Ms)]
-        }
-    }
+    culprit_checks::heavy_query::average_metrics(snapshot.workload.as_ref(), q)
 }
 
 /// How one statement changes many rows by their keys (`verb` is the SQL keyword, UPDATE or DELETE), in the engine's
@@ -229,75 +198,12 @@ pub use culprit_checks::indexes::wording::WHAT_CHANGED_COMMAND;
 
 /// Text lowercased with names unquoted, whitespace collapsed and no space before an opening parenthesis, so `COUNT ( * )`
 /// (MySQL's digest text) and `[dbo].[f] (x)` read like `count(*)` and `dbo.f(x)`.
-pub(crate) fn squeeze(text: &str) -> String {
-    let lower = text.to_ascii_lowercase().replace(['`', '[', ']', '"'], "");
-    let collapsed = lower.split_whitespace().collect::<Vec<_>>().join(" ");
-    collapsed.replace(" (", "(").replace("( ", "(").replace(" )", ")").replace(" . ", ".")
-}
+pub(crate) use culprit_checks::heavy_query::squeeze;
 
 /// What a workload's times add up to, in sentences: "database time", or "logged slow-run time" when the slow query log
 /// keeps only runs over long_query_time.
 pub(crate) fn time_noun(snapshot: &Snapshot) -> String {
     t!("queries.time_noun", of = if slow_log_only(snapshot) { "slow_log" } else { "database" })
-}
-
-/// The label of a statement's share: of database time, or of logged slow-run time.
-pub(crate) fn share_metric_label(snapshot: &Snapshot) -> String {
-    if slow_log_only(snapshot) {
-        t!("common.metric.share_of_slow_log_time")
-    } else {
-        t!("common.metric.share_of_db_time")
-    }
-}
-
-/// [`apply_query_impact`], with the label naming the time the share is of.
-pub(crate) fn apply_impact(snapshot: &Snapshot, f: &mut Finding, impact: &QueryImpact) {
-    apply_query_impact(f, impact);
-    if slow_log_only(snapshot) {
-        f.impact.set_label(t!("queries.impact.slow_log_share", share = format::percent(impact.share)));
-    }
-}
-
-/// A plan step in words: "an index range scan of shop.orders that examines 11K rows a run". What it reads is said as
-/// measured where it was (an actual plan's rows, or MySQL's rows examined per run, `examined_per_run`, when the plan reads
-/// no other table), and otherwise as the estimate it is; the table's size only for a scan that reads it in full, never
-/// for a seek.
-pub(crate) fn describe_node(plan: &Plan, node: &PlanNode, examined_per_run: Option<f64>) -> String {
-    // The engine's name for the step, as a noun: "index scan", "seq scan".
-    let op = node.op.to_ascii_lowercase();
-    // Whether it starts with a vowel, for a language whose article says so ("an index scan", "a seq scan").
-    let vowel = if op.starts_with(['a', 'e', 'i', 'o', 'u']) { "yes" } else { "no" };
-    let Some(object) = node.object.as_deref() else {
-        return t!("queries.step.op", vowel = vowel, op = &op);
-    };
-    // The rows a statement examined are all this step's when its table is the only one the plan reads.
-    let only_table = plan.nodes().into_iter().filter(|n| reads_table(n)).all(|n| n.object.as_deref() == Some(object));
-    if let Some(rows) = examined_per_run.filter(|_| only_table) {
-        let count = format::count(rows);
-        return t!("queries.step.examines", vowel = vowel, op = &op, object = object, n = rows, rows = count);
-    }
-    // A scan that reads its table in full, once, reads the table's size: a fact of the table, not an estimate.
-    let whole_table = node.kind == NodeKind::Scan
-        && node.runs() <= 1.0
-        && node.rows_read.is_none_or(|read| node.table_rows == Some(read));
-    match node.rows_read_total() {
-        Some(rows) if node.act_rows.is_some() || whole_table => {
-            let count = format::count(rows);
-            t!("queries.step.reads", vowel = vowel, op = &op, object = object, n = rows, rows = count)
-        }
-        Some(rows) => {
-            let count = format::count(rows);
-            t!("queries.step.estimated", vowel = vowel, op = &op, object = object, n = rows, rows = count)
-        }
-        None => t!("queries.step.of", vowel = vowel, op = &op, object = object),
-    }
-}
-
-/// Whether a plan step reads rows of a table or an index (a scan, a seek, a lookup), as opposed to combining, sorting
-/// or writing what other steps read.
-pub(crate) fn reads_table(node: &PlanNode) -> bool {
-    matches!(node.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup)
-        && (node.object.is_some() || node.index.is_some())
 }
 
 pub(crate) use culprit_check_kit::statement_handle::capitalize;

@@ -1,16 +1,21 @@
 use super::*;
-use culprit_model::t;
+
+pub struct Catalog<'a> {
+    pub database: &'a str,
+    pub indexes: &'a [IndexStat],
+    pub qualified: bool,
+    pub predicate_columns: fn(&str) -> PredicateColumns,
+}
 
 /// An enabled index on `schema.table` whose first key is `column`: one that holds every row first, since a filtered
 /// index serves only the statements whose conditions match its filter.
 fn index_leading_with<'a>(
-    snapshot: &'a Snapshot,
+    indexes: &'a [IndexStat],
     schema: &'a str,
     table: &'a str,
     column: &str,
-) -> Option<&'a crate::IndexStat> {
-    let leading: Vec<&crate::IndexStat> = snapshot
-        .indexes_on(schema, table)
+) -> Option<&'a IndexStat> {
+    let leading: Vec<&IndexStat> = indexes_on(indexes, schema, table)
         .filter(|i| !i.is_disabled && i.key_names().first().is_some_and(|k| k.eq_ignore_ascii_case(column)))
         .collect();
     leading.iter().find(|i| i.filter.is_none()).or_else(|| leading.first()).copied()
@@ -18,7 +23,7 @@ fn index_leading_with<'a>(
 
 /// Where a plan narrows the rows a scan keeps: the nearest condition above the scan ([`narrowing_above`]).
 #[derive(Clone, Copy)]
-pub(super) enum Narrowing<'a> {
+pub enum Narrowing<'a> {
     /// A condition that ORs comparisons on different tables ([`or_across_tables`]): an index on either table serves
     /// only its own side.
     OrAcrossTables(&'a str),
@@ -41,9 +46,8 @@ pub(super) fn narrowing_above(plan: &Plan, id: u32) -> Narrowing<'_> {
 /// plan narrows them, so the index belongs to that condition, not to the scan's filter. An OR across two tables can use
 /// an index on neither; written as a UNION of two queries, each side can use one of its own: the one its table has, or
 /// one to add where the index rules allow it.
-pub(super) fn narrowed_later_fix(
-    snapshot: &Snapshot,
-    engine: Option<crate::EngineAccess>,
+pub fn narrowed_later_fix(
+    cx: &Catalog<'_>,
     plan: &Plan,
     table: &str,
     kept: f64,
@@ -68,16 +72,16 @@ pub(super) fn narrowed_later_fix(
                 table = table,
                 kept = kept,
                 returned = returned,
-                condition = super::super::plan_warnings::truncate(condition, 140)
+                condition = truncate(condition, 140)
             );
-            or_rewrite_fix(snapshot, engine, plan, condition, opening)
+            or_rewrite_fix(cx, plan, condition, opening)
         }
         Narrowing::Condition(condition) => advice(t!(
             "check.heavy_query.rewrite.narrowed_condition",
             table = table,
             kept = kept,
             returned = returned,
-            condition = super::super::plan_warnings::truncate(condition, 140)
+            condition = truncate(condition, 140)
         )),
         Narrowing::Unseen => {
             advice(t!("check.heavy_query.rewrite.narrowed_unseen", table = table, kept = kept, returned = returned))
@@ -86,15 +90,9 @@ pub(super) fn narrowed_later_fix(
 }
 
 /// The advice for an OR across tables, after `opening`: the sentence that says where the plan reads and the OR.
-fn or_rewrite_fix(
-    snapshot: &Snapshot,
-    engine: Option<crate::EngineAccess>,
-    plan: &Plan,
-    condition: &str,
-    opening: String,
-) -> Fix {
+fn or_rewrite_fix(cx: &Catalog<'_>, plan: &Plan, condition: &str, opening: String) -> Fix {
     let mut fix = vec![opening, t!("check.heavy_query.rewrite.evaluate")];
-    if let Some(sides) = union_sides(snapshot, engine, plan, condition) {
+    if let Some(sides) = union_sides(cx, plan, condition) {
         fix.push(t!("check.heavy_query.rewrite.coverage", sides = sides.join("; ")));
     }
     fix.push(t!("check.heavy_query.rewrite.review"));
@@ -103,15 +101,8 @@ fn or_rewrite_fix(
 
 /// Existing index coverage for each branch. Returned rows after joins do not establish a branch's selectivity,
 /// so a rewrite must be evaluated before recommending any new index.
-fn union_sides(
-    snapshot: &Snapshot,
-    engine: Option<crate::EngineAccess>,
-    plan: &Plan,
-    condition: &str,
-) -> Option<Vec<String>> {
-    let access = engine?;
-    let catalog = crate::analysis::evidence::index_catalog_in(snapshot, access);
-    if catalog.is_some() {
+fn union_sides(cx: &Catalog<'_>, plan: &Plan, condition: &str) -> Option<Vec<String>> {
+    if !cx.qualified {
         return None;
     }
     let mut sides = Vec::new();
@@ -120,12 +111,12 @@ fn union_sides(
         tables.sort();
         tables.dedup();
         let [qualifier] = tables.as_slice() else { return None };
-        let cols = predicate_columns(branch);
+        let cols = (cx.predicate_columns)(branch);
         let column = cols.equality.first().or(cols.range.first())?;
         let node = table_named(plan, qualifier)?;
-        let (schema, table) = crate::analysis::indexes::plan_target(snapshot, node)?;
+        let (schema, table) = plan_target(cx.database, node)?;
         let qualified = format!("{schema}.{table}");
-        sides.push(match index_leading_with(snapshot, &schema, &table, column) {
+        sides.push(match index_leading_with(cx.indexes, &schema, &table, column) {
             Some(index) => match index.filter.as_deref() {
                 Some(filter) => t!(
                     "check.heavy_query.rewrite.side_leads_partial",
@@ -148,23 +139,18 @@ fn union_sides(
 }
 
 /// One rewrite observation shared by Findings, Plans and the advisor, independent of today's table size.
-pub(crate) fn late_filter_rewrite_in(
-    snapshot: &Snapshot,
-    q: &QueryStat,
-    input: crate::analysis::plan_presentation::PlanInput<'_>,
-    engine: Option<crate::EngineAccess>,
-) -> Option<culprit_plans::insights::PlanInsight> {
+pub fn late_filter_rewrite(
+    cx: &Catalog<'_>,
+    returned: Option<f64>,
+    input: PlanInput<'_>,
+    kind: StatementKind,
+) -> Option<PlanInsight> {
     let plan = input.wire();
-    let monitoring = crate::analysis::support::is_monitoring_query_in(q, input);
-    let view = input.admitted_view();
-    let kind = kind_of_with_plan(q, q.plan.as_ref().filter(|plan| plan.engine == view.id()));
-    if monitoring
-        || !matches!(kind, StatementKind::Read | StatementKind::Aggregate)
+    if !matches!(kind, StatementKind::Read | StatementKind::Aggregate)
         || plan.nodes().iter().any(|n| n.kind == NodeKind::Modify)
     {
         return None;
     }
-    let returned = q.rows_handled_per_execution();
     let mut scans: Vec<_> = plan
         .nodes()
         .into_iter()
@@ -176,7 +162,7 @@ pub(crate) fn late_filter_rewrite_in(
         .collect();
     scans.sort_by(|a, b| b.table_rows.unwrap_or(0.0).total_cmp(&a.table_rows.unwrap_or(0.0)));
     for node in scans {
-        let Some(kept) = node.kept_share().filter(|k| *k > crate::INDEX_KEEPS_AT_MOST) else { continue };
+        let Some(kept) = node.kept_share().filter(|k| *k > INDEX_KEEPS_AT_MOST) else { continue };
         let Some(condition) =
             ancestors(plan, node.id).into_iter().filter_map(|n| n.predicate.as_deref()).find(|p| or_across_tables(p))
         else {
@@ -184,21 +170,16 @@ pub(crate) fn late_filter_rewrite_in(
         };
         let table = node.object.as_deref()?;
         let fix = match returned {
-            Some(returned) => {
-                narrowed_later_fix(snapshot, engine, plan, table, kept, returned, Narrowing::OrAcrossTables(condition))
-            }
+            Some(returned) => narrowed_later_fix(cx, plan, table, kept, returned, Narrowing::OrAcrossTables(condition)),
             None => {
-                let opening = t!(
-                    "check.heavy_query.rewrite.before_or",
-                    table = table,
-                    condition = super::super::plan_warnings::truncate(condition, 140)
-                );
-                or_rewrite_fix(snapshot, engine, plan, condition, opening)
+                let opening =
+                    t!("check.heavy_query.rewrite.before_or", table = table, condition = truncate(condition, 140));
+                or_rewrite_fix(cx, plan, condition, opening)
             }
         };
-        return Some(culprit_plans::insights::PlanInsight {
+        return Some(PlanInsight {
             scan_context: Some(true),
-            rule: crate::PortablePlanRule::CrossTableOr.id(),
+            rule: PortablePlanRule::CrossTableOr.id(),
             area: culprit_plans::insights::InsightArea::Query,
             severity: Severity::Low,
             impact: 0.0,
@@ -300,7 +281,7 @@ fn ancestors(plan: &Plan, id: u32) -> Vec<&PlanNode> {
 
 /// Whether a condition ORs a comparison on one table's column with a comparison on another's (`a.owner_id = $1 OR
 /// s.email = $2`): an index on either table serves only its own side, so the plan reads both in full.
-pub(super) fn or_across_tables(condition: &str) -> bool {
+pub fn or_across_tables(condition: &str) -> bool {
     let text = unquoted(condition);
     // Each OR as a word (`… $1) OR ((s.email …`), and the comparisons on either side of it: the last column before it
     // and the first after it.
@@ -345,4 +326,8 @@ fn qualifiers(text: &str) -> Vec<String> {
             (starts(table) && starts(column)).then(|| table.to_string())
         })
         .collect()
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max { s.to_owned() } else { s.chars().take(max).collect::<String>() + "…" }
 }

@@ -46,10 +46,7 @@ fn every_maintenance_check_describes_itself() {
         .map(|c| {
             let roster = culprit_portable_roster::builtin_roster();
             let engines = crate::CheckEngines::Admitted(&roster);
-            let info = match c {
-                crate::analysis::checks::BuiltinCheck::Legacy(check) => check.info_in(engines),
-                crate::analysis::checks::BuiltinCheck::Kit(check) => check.info_in(engines),
-            };
+            let info = c.info_in(engines);
             format!("{}: {}: {}", info.id, info.title, info.description)
         })
         .collect();

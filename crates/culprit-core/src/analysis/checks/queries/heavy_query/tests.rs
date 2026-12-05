@@ -1,6 +1,102 @@
-use super::rewrite::or_across_tables;
 use super::*;
 use crate::{PlanKind, Properties};
+use culprit_checks::heavy_query::{
+    Context, DominantWait, Expect, HeavyCase, IdleKind, Lead, Remedy, RunsLever, TitleForm, Verify, WaitOn, WaitWords,
+    dominant_wait, or_across_tables, rows_labels, session_fix,
+};
+
+fn test_access(snapshot: &Snapshot) -> EngineAccess {
+    crate::analysis::test_engine_access(snapshot)
+}
+
+fn with_query<T>(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    test: impl for<'s> FnOnce(&HeavyDiagnosis<'_>, &Scan<'s>, HeavyCase<'s>) -> T,
+) -> T {
+    with_context(snapshot, query, |cx, diagnosis, scan, q, proof| {
+        let case = portable::decide(cx, scan.base().fields(), q, proof);
+        test(diagnosis, scan, case)
+    })
+}
+
+fn with_context<T>(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    test: impl for<'s> FnOnce(
+        &Context<'_>,
+        &HeavyDiagnosis<'_>,
+        &Scan<'s>,
+        &'s culprit_model::workload::QueryStat,
+        QueryProof,
+    ) -> T,
+) -> T {
+    let roster = culprit_portable_roster::builtin_roster();
+    let access = test_access(snapshot);
+    let mut draft = snapshot.clone();
+    let workload = draft.workload.as_mut().expect("workload");
+    let position = workload.queries.iter().position(|row| row.id == query.id).expect("fixture query");
+    workload.queries[position] = query.clone();
+    let pair = draft.checked_pair().expect("portable test snapshot");
+    let base = pair.base();
+    let supplied = culprit_check_kit::Contributions::default();
+    let scan = Scan::open(base, access.resolved(), &supplied).unwrap();
+    let source = ResolvedSnapshot::resolve(&draft, &roster).unwrap();
+    let diagnosis = bind(source, base);
+    let support = Readings { snapshot, access, plans: crate::CheckEngines::Admitted(&roster).plans() };
+    let cx = Context {
+        snapshot: base.fields(),
+        profile: access.profile(),
+        support: &support,
+        handle: query_handle_of,
+        wait_source: super::super::recorded_waits::wait_source_label,
+        complete: snapshot.workload_absence_problem().is_none(),
+    };
+    let q = &base.fields().workload.as_ref().unwrap().queries[position];
+    test(&cx, &diagnosis, &scan, q, support.read_query(position, query))
+}
+
+fn fix_for_scan(snapshot: &Snapshot, query: &QueryStat) -> Fix {
+    with_context(snapshot, query, |cx, _, _, q, proof| {
+        portable::operator_fix(cx, &proof, q, 7).expect("the scan of apps")
+    })
+}
+
+fn worded_query(snapshot: &Snapshot, query: &QueryStat) -> Finding {
+    with_query(snapshot, query, |diagnosis, scan, case| {
+        culprit_check_kit::word_decision(diagnosis, scan, portable::decision(case)).unwrap().into()
+    })
+}
+
+fn wait_words<'a>(s: &'a Snapshot, q: &QueryStat, profile: &'a crate::Profile) -> WaitWords<'a> {
+    WaitWords::new(
+        profile,
+        profile.server_policy(&s.server).name(),
+        super::super::recorded_waits::wait_source_label,
+        s.workload.as_ref(),
+        q,
+    )
+}
+
+fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
+    let pair = snapshot.checked_pair().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let access = test_access(snapshot);
+    let support = Readings { snapshot, access, plans: crate::CheckEngines::Admitted(&roster).plans() };
+    let cx = Context {
+        snapshot: pair.base().fields(),
+        profile: access.profile(),
+        support: &support,
+        handle: query_handle_of,
+        wait_source: super::super::recorded_waits::wait_source_label,
+        complete: snapshot.workload_absence_problem().is_none(),
+    };
+    portable::verify_line(&cx, expect, crate::sql::is_session_statement(&q.text))
+}
+
+fn kind_of(q: &QueryStat) -> StatementKind {
+    kind_of_with_plan(q, q.plan.as_ref())
+}
 
 fn node(id: u32, op: &str, kind: NodeKind, children: Vec<PlanNode>) -> PlanNode {
     PlanNode {
@@ -94,22 +190,7 @@ fn scan_fix_on(snapshot: &Snapshot, rows: f64) -> Fix {
     q.text = APPS_QUERY.into();
     q.rows = Some(rows * q.executions);
     q.plan = Some(plan.clone());
-    let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&snapshot.server.engine).unwrap();
-    let access = crate::EngineAccess::admitted(owner);
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
-    let view = plans.plan_view(&plan).unwrap().unwrap();
-    let scan = plan.nodes().into_iter().find(|n| n.id == 7).expect("the scan of apps");
-    let (remedy, _) = heavy_remedy(
-        snapshot,
-        (access, Some(plans)),
-        Some((crate::analysis::plan_presentation::PlanInput::from_view(view), scan)),
-        None,
-        &q,
-        statement_kind(&q.text),
-        false,
-    );
-    remedy.fix(snapshot, &q, owner.spec(), Some(access), q.plan.as_ref())
+    fix_for_scan(snapshot, &q)
 }
 
 fn scan_fix(rows: f64) -> String {
@@ -169,7 +250,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     assert_eq!(insight.severity, Severity::Low);
     assert!(insight.fix_sql.is_none());
     assert!(insight.fix.contains("permission checks") && insight.verify.contains("selectivity"));
-    let f = render(&s, &q, &decide(&s, &q));
+    let f = worded_query(&s, &q);
     assert_eq!(f.actionability, crate::Actionability::Information);
     assert!(f.fix.as_ref().unwrap().sql.is_none());
     assert_eq!(f.queries[0].plan_node, insight.nodes.first().copied());
@@ -599,15 +680,16 @@ fn a_statement_that_sleeps_is_decided_by_its_idle_time() {
     let mut q = s.queries()[0].clone();
     q.text = "SELECT pg_sleep($1)".into();
     q.plan = None;
-    let case = decide(&s, &q);
-    assert!(matches!(&case.lead, Lead::Idle(idle) if idle.kind() == IdleKind::Sleep), "the pause leads");
-    assert_eq!(case.title, TitleForm::Share, "its share, then what it does instead");
-    assert!(matches!(case.remedy, Remedy::Idle(IdleKind::Sleep)));
-    assert!(matches!(case.verify, Verify::Scan(Expect::TimeOrStops)));
-    // A deliberate pause holds a connection, not the server's resources: listed, ranked low.
-    assert_eq!(case.severity, Severity::Low);
-    assert!(case.ranked_low);
-    assert!(case.wait.is_none() && case.plan_node.is_none());
+    with_query(&s, &q, |_, _, case| {
+        assert!(matches!(&case.lead, Lead::Idle(idle) if idle.kind() == IdleKind::Sleep), "the pause leads");
+        assert_eq!(case.title, TitleForm::Share, "its share, then what it does instead");
+        assert!(matches!(case.remedy, Remedy::Idle(IdleKind::Sleep)));
+        assert!(matches!(case.verify, Verify::Scan(Expect::TimeOrStops)));
+        // A deliberate pause holds a connection, not the server's resources: listed, ranked low.
+        assert_eq!(case.severity, Severity::Low);
+        assert!(case.ranked_low);
+        assert!(case.wait.is_none() && case.plan_node.is_none());
+    });
 }
 
 #[test]
@@ -630,12 +712,13 @@ fn a_cheap_plan_run_often_is_decided_by_how_often_it_runs() {
     (q.mean_time_ms, q.logical_reads, q.rows) = (1.0, Some(20.0 * q.executions), Some(2.0 * q.executions));
     q.waits.clear();
     q.plan = Some(plan);
-    let case = decide(&s, &q);
-    assert!(matches!(case.lead, Lead::CheapPlan { storage_reads: None }));
-    assert!(matches!(case.remedy, Remedy::FewerRuns { cheap_plan: true, lever: RunsLever::Cache }));
-    assert!(matches!(case.verify, Verify::Scan(Expect::FewerRuns)));
-    assert_eq!(case.title, TitleForm::Share);
-    assert_eq!(case.plan_node, None, "no step of a cheap plan is pointed at");
+    with_query(&s, &q, |_, _, case| {
+        assert!(matches!(case.lead, Lead::CheapPlan { storage_reads: None }));
+        assert!(matches!(case.remedy, Remedy::FewerRuns { cheap_plan: true, lever: RunsLever::Cache }));
+        assert!(matches!(case.verify, Verify::Scan(Expect::FewerRuns)));
+        assert_eq!(case.title, TitleForm::Share);
+        assert_eq!(case.plan_node, None, "no step of a cheap plan is pointed at");
+    });
 }
 
 #[test]
@@ -645,12 +728,15 @@ fn a_late_filter_rewrite_overrides_the_remedy_and_the_step() {
     q.text = APPS_QUERY.into();
     (q.executions, q.rows, q.total_time_ms, q.mean_time_ms) = (1000.0, Some(2000.0), 1.0, 0.001);
     q.plan = Some(apps_plan());
-    let case = decide(&s, &q);
-    assert!(matches!(&case.remedy, Remedy::Rewrite(i) if i.rule == crate::plan::PortablePlanRule::CrossTableOr.id()));
-    assert!(matches!(&case.verify, Verify::Quoted(line) if line.contains("rewritten query")));
-    assert_eq!(case.plan_node, Some(7), "the scan of apps the OR across tables narrows");
-    // Index work this small is not worth acting on: the rewrite is information.
-    assert_eq!(case.actionability, crate::Actionability::Information);
+    with_query(&s, &q, |_, _, case| {
+        assert!(
+            matches!(&case.remedy, Remedy::Rewrite(i) if i.rule == crate::plan::PortablePlanRule::CrossTableOr.id())
+        );
+        assert!(matches!(&case.verify, Verify::Quoted(line) if line.contains("rewritten query")));
+        assert_eq!(case.plan_node, Some(7), "the scan of apps the OR across tables narrows");
+        // Index work this small is not worth acting on: the rewrite is information.
+        assert_eq!(case.actionability, crate::Actionability::Information);
+    });
 }
 
 // ── What each shape of finding says, word for word ───────────────────────────────────────────────────────────────
@@ -677,7 +763,7 @@ fn retotal(s: &mut Snapshot) {
 /// Statement `id`'s finding, decided and worded, whether or not it is among the heaviest.
 fn worded(s: &Snapshot, id: &str) -> Finding {
     let q = s.queries().iter().find(|q| q.id == id).expect("query");
-    render(s, q, &decide(s, q))
+    worded_query(s, q)
 }
 
 /// Everything a finding says in words: its title, summary, impact, metric labels (and worded values), fix, cost,
@@ -931,7 +1017,7 @@ fn few_reads_and_missing_cpu_do_not_establish_waiting_or_a_row_lock_cause() {
             .is_none(),
             "neither SQL shape nor read counts measure waiting"
         );
-        assert!(!matches!(decide(&snapshot, query).lead, Lead::Idle(_)));
+        assert!(with_query(&snapshot, query, |_, _, case| !matches!(case.lead, Lead::Idle(_))));
     }
     let snapshot = mysql_with(MYSQL_LOOKUP, |query| {
         query.text = "UPDATE orders SET total=? WHERE id=?".into();
@@ -960,7 +1046,7 @@ fn few_reads_and_missing_cpu_do_not_establish_waiting_or_a_row_lock_cause() {
         .is_none(),
         "a native zero lock timer does not prove other waiting"
     );
-    assert!(!matches!(decide(&snapshot, query).lead, Lead::Idle(_)));
+    assert!(with_query(&snapshot, query, |_, _, case| !matches!(case.lead, Lead::Idle(_))));
 }
 
 #[test]
@@ -968,7 +1054,10 @@ fn recorded_waits_and_recorded_low_cpu_remain_independent_positive_evidence() {
     let mut snapshot = query_store_wait("Lock", "Lock", 0.8);
     query_mut(&mut snapshot, "10").cpu_time_ms = None;
     let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-    assert!(matches!(decide(&snapshot, query).wait, Some(DominantWait { on: WaitOn::Locks, .. })));
+    assert!(with_query(&snapshot, query, |_, _, case| matches!(
+        case.wait,
+        Some(DominantWait { on: WaitOn::Locks, .. })
+    )));
 
     let mut snapshot = query_store_wait("CPU", "CPU", 0.02);
     let query = query_mut(&mut snapshot, "10");
@@ -1040,12 +1129,12 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
         )
         .expect("an embedding source supplied an explicit native lock timer");
         assert_eq!(scalar.kind(), IdleKind::Locks);
-        let evidence = scalar.evidence(&snapshot, query, {
+        let evidence = scalar.evidence(&wait_words(&snapshot, query, {
             let engine_id = snapshot.server.engine.clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
-        });
+        }));
         assert!(evidence.contains(&format::duration(query.spread.as_ref().unwrap().lock_ms.unwrap())), "{evidence}");
         assert!(!evidence.contains('%'), "a scalar timer does not qualify an elapsed share: {evidence}");
         assert_eq!(scalar.verify(), Expect::RecordedWait);
@@ -1069,12 +1158,12 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
             .is_none(),
             "worker wait totals cannot become a scalar lock timer"
         );
-        let material = dominant_wait(query).unwrap().sentence(&snapshot, query, {
+        let material = dominant_wait(query).unwrap().sentence(&wait_words(&snapshot, query, {
             let engine_id = snapshot.server.engine.clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
-        });
+        }));
         assert!(
             material.contains("Native.ParallelLock")
                 && material.contains(&format::duration(query.waits[0].wait_ms.unwrap()))
@@ -1115,12 +1204,12 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
             .reads,
         )
         .unwrap()
-        .evidence(&snapshot, query, {
+        .evidence(&wait_words(&snapshot, query, {
             let engine_id = snapshot.server.engine.clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
-        });
+        }));
         let verify = verify_line(&snapshot, query, Expect::Measure);
         match {
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -1180,12 +1269,12 @@ fn recorded_waits_remain_totals_even_when_parallel_waits_exceed_execution_time()
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
         });
-        let evidence = idle.evidence(&snapshot, query, {
+        let evidence = idle.evidence(&wait_words(&snapshot, query, {
             let engine_id = snapshot.server.engine.clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
-        });
+        }));
         for text in [&title, &evidence] {
             assert!(text.contains(&format::duration(wait_ms)), "the native total must not be clipped: {text}");
             assert!(text.contains("Native.SchemaLock"), "{text}");
@@ -1197,11 +1286,13 @@ fn recorded_waits_remain_totals_even_when_parallel_waits_exceed_execution_time()
         assert!(!verify.contains("toward what its reads take"), "{verify}");
         let fix = idle
             .kind()
-            .fix(&snapshot, query, {
-                let engine_id = snapshot.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                owner.spec()
+            .fix(|| {
+                find_lock_holder_in(&snapshot, query, None, {
+                    let engine_id = snapshot.server.engine.clone();
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                })
             })
             .summary;
         assert!(fix.contains("lock resource"), "a schema lock is not proof of a row-lock cause: {fix}");
@@ -1220,12 +1311,12 @@ fn material_io_waits_do_not_prove_a_cache_miss_or_an_elapsed_share() {
     let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
     let material = dominant_wait(query).unwrap();
     assert_eq!(material.on, WaitOn::Storage);
-    let sentence = material.sentence(&snapshot, query, {
+    let sentence = material.sentence(&wait_words(&snapshot, query, {
         let engine_id = snapshot.server.engine.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
-    });
+    }));
     assert!(sentence.contains("Native.TableHandler") && sentence.contains(&format::duration(wait_ms)), "{sentence}");
     assert!(!sentence.contains('%') && !sentence.contains("most of"), "{sentence}");
     assert!(!sentence.contains("cache") && !sentence.contains("wasn't in memory"), "{sentence}");
@@ -1277,21 +1368,21 @@ fn portable_wait_classes_use_declared_source_wording_and_localized_names_without
                 owner.spec()
             });
             assert!(title.contains(&expected) && !title.contains("Network"), "{title}");
-            let evidence = idle.evidence(&snapshot, query, {
+            let evidence = idle.evidence(&wait_words(&snapshot, query, {
                 let engine_id = snapshot.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
-            });
+            }));
             assert!(evidence.contains(&expected), "{evidence}");
             assert!(!evidence.contains("Query Store"), "{evidence}");
             assert!(!evidence.contains("Network"), "portable English category must not leak: {evidence}");
-            let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query, {
+            let dominant = dominant_wait(query).unwrap().sentence(&wait_words(&snapshot, query, {
                 let engine_id = snapshot.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
-            });
+            }));
             assert!(dominant.contains(&expected), "{dominant}");
             assert!(!dominant.contains("Network"), "{dominant}");
         }
@@ -1316,24 +1407,24 @@ fn actual_native_wait_names_remain_unchanged_when_findings_are_localized() {
             .reads,
         )
         .unwrap();
-        let evidence = idle.evidence(&snapshot, query, {
+        let evidence = idle.evidence(&wait_words(&snapshot, query, {
             let engine_id = snapshot.server.engine.clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
-        });
+        }));
         let title = idle.title_tail({
             let engine_id = snapshot.server.engine.clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
         });
-        let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query, {
+        let dominant = dominant_wait(query).unwrap().sentence(&wait_words(&snapshot, query, {
             let engine_id = snapshot.server.engine.clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
-        });
+        }));
         assert!(evidence.contains("Native.ClientWait_17"), "{evidence}");
         assert!(title.contains("Native.ClientWait_17"), "{title}");
         assert!(dominant.contains("Native.ClientWait_17"), "{dominant}");
@@ -1957,39 +2048,7 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
         q.text = "SELECT a.id, a.name FROM apps a LEFT JOIN app_shares s ON s.app_id = a.id WHERE a.deleted_at IS NULL ORDER BY a.name".into();
         q.rows = Some(2.0 * q.executions);
         q.plan = Some(plan.clone());
-        let scan = plan.nodes().into_iter().find(|n| n.id == 7).expect("the scan of apps");
-        let roster = culprit_portable_roster::builtin_roster();
-        let access = crate::EngineAccess::admitted(roster.require(&s.server.engine).unwrap());
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
-        let (remedy, _) = heavy_remedy(
-            &s,
-            (access, Some(plans)),
-            Some((
-                {
-                    let plan: &crate::Plan = &plan;
-                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-                    let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
-                    crate::analysis::plan_presentation::PlanInput::from_view(view)
-                },
-                scan,
-            )),
-            None,
-            &q,
-            statement_kind(&q.text),
-            false,
-        );
-        remedy.fix(
-            &s,
-            &q,
-            {
-                let engine_id = s.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                owner.spec()
-            },
-            None,
-            q.plan.as_ref(),
-        )
+        fix_for_scan(&s, &q)
     };
     out.push(("scan/narrowed-by-a-condition", fix(narrowed(Some("((a.owner_id)::text = $1)")))));
     out.push(("scan/narrowed-unseen", fix(narrowed(None))));
@@ -2075,22 +2134,7 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     {
         let mut s = lookups_for_nothing();
         s.server.engine = engine.clone();
-        let q = s.queries().iter().find(|q| q.id == "7").expect("query").clone();
-        out.push((
-            name,
-            fix(Remedy::Measure { schema: "shop".into(), table: "customers".into() }.fix(
-                &s,
-                &q,
-                {
-                    let engine_id = s.server.engine.clone();
-                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                    let owner = roster.require(&engine_id).unwrap();
-                    owner.spec()
-                },
-                None,
-                q.plan.as_ref(),
-            )),
-        ));
+        out.push((name, fix(portable::measure_fix(test_access(&s).profile(), "shop", "customers"))));
     }
     // Each thing a later scan shows: windowed (Query Store, a slow log) and on running totals, in pages and in rows
     // examined.
@@ -2125,7 +2169,7 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     out.push(("verify/session-statement", verify_line(&s, q, Expect::Session)));
     let info = {
         let roster = culprit_portable_roster::builtin_roster();
-        crate::Check::info_in(&HeavyQueryCheck, crate::CheckEngines::Admitted(&roster))
+        crate::analysis::checks::KitCheck::info_in(&HeavyQueryCheck, crate::CheckEngines::Admitted(&roster))
     };
     out.push(("info", format!("title: {}\ndescription: {}", info.title, info.description)));
     out
@@ -3689,8 +3733,16 @@ fn refused_plan_whole_scan_matches_missing_plan() {
     (q.rows, q.logical_reads) = (Some(2.5 * q.executions), Some(60.0 * q.executions));
     q.plan = Some(plan);
     let id = q.id.clone();
-    let findings = crate::analysis::assert_refused_plan_is_absent(&mut snapshot, &HeavyQueryCheck, 0);
-    assert!(findings.iter().any(|f| f.queries.iter().any(|q| q.id == id)));
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let access = EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    assert!(ResolvedSnapshot::resolve(&snapshot, &roster).is_err());
+    let readings = Readings { snapshot: &snapshot, access, plans: crate::CheckEngines::Admitted(&roster).plans() };
+    let refused = readings.read(0);
+    assert!(refused.plan_policy.is_none() && refused.indexable_scans.is_empty() && refused.key_lookups.is_none());
+    snapshot.workload.as_mut().unwrap().queries[0].plan = None;
+    let findings = heavy_query(&snapshot);
+    let finding = findings.iter().find(|f| f.queries.iter().any(|q| q.id == id)).unwrap();
+    assert!(finding.queries.iter().all(|q| q.plan_node.is_none()));
 }
 
 fn rewrite_for_fixture(
@@ -3701,10 +3753,60 @@ fn rewrite_for_fixture(
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
-    super::rewrite::late_filter_rewrite_in(
+    late_filter_rewrite_in(
         snapshot,
         query,
         crate::analysis::plan_presentation::PlanInput::from_view(view),
         Some(crate::EngineAccess::admitted(owner)),
     )
+}
+
+#[test]
+fn heavy_query_runs_in_live_and_retained_reports_without_unavailable_plan_evidence() {
+    use crate::analysis::Pipeline;
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+    use culprit_model::finding::FindingRole;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot = postgres_demo();
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.queries.truncate(1);
+    let query = &mut workload.queries[0];
+    query.text = APPS_QUERY.into();
+    query.executions = 100.0;
+    query.mean_time_ms = 480.0;
+    query.total_time_ms = 48_000.0;
+    query.rows = Some(200.0);
+    query.plan = Some(apps_plan());
+    query.plans.clear();
+    let id = query.id.clone();
+    workload.total_time_ms = query.total_time_ms;
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let supplied = culprit_check_kit::Contributions::default();
+    let pipeline = Pipeline::builtin();
+
+    for captured in [true, false] {
+        if !captured {
+            snapshot.workload.as_mut().unwrap().queries[0].plan = None;
+        }
+        let live = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &supplied).unwrap();
+        let retained = culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot: snapshot.clone(), roster: &roster, owner, contributions: &supplied },
+            |input| pipeline.build(input),
+        )
+        .unwrap();
+        let heavy = |report: &crate::Report| {
+            report
+                .findings
+                .iter()
+                .find(|f| f.check == portable::ID && f.queries.iter().any(|q| q.id == id))
+                .expect("the selected workload statement")
+                .clone()
+        };
+        let finding = heavy(&live);
+        assert_eq!(serde_json::to_value(&finding).unwrap(), serde_json::to_value(heavy(&retained)).unwrap());
+        assert_eq!(finding.facts.refine_role, Some(FindingRole::HeavyQuery));
+        assert_eq!(finding.queries[0].plan_node, captured.then_some(7));
+    }
 }

@@ -21,7 +21,7 @@ pub(crate) fn bind() -> DeadlocksDiagnosis {
     DeadlocksDiagnosis::new(declared_id())
 }
 
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[super::BuiltinCheck::Kit(&DeadlocksCheck)];
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&DeadlocksCheck];
 
 pub fn deadlocks_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
