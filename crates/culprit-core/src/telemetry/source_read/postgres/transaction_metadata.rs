@@ -80,7 +80,7 @@ impl TransactionMetadataAnswer {
                 || reference.row_ordinal != 0
                 || reference.batch_id != row.batch_id
                 || reference.payload_sha256 != row.payload_sha256()?
-                || !point.fits_source_scope(source)
+                || !transaction_metadata_fits_source(point, source)
                 || point.focus != *key
             {
                 return Err(crate::locate_error!(invalid()));

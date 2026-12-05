@@ -59,6 +59,8 @@ impl CollectionSubject {
         }
     }
 
+    pub const MAX_FOCUSED_REQUEST_OBSERVATIONS: usize = 1;
+
     /// Shared ownership is independent of the chosen connection alias. A database route is resolved by its adapter.
     pub fn assignment_key(&self, connection: &str) -> Result<String> {
         self.validate()?;

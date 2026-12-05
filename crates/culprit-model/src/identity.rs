@@ -12,6 +12,17 @@ use crate::{
     wire_leaves::{Counter, valid_digest},
 };
 
+/// Result of rechecking the captured request after a focused read.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+#[serde(rename_all = "kebab-case")]
+pub enum BlockingRequestState {
+    NotRead,
+    SameStatement,
+    Changed,
+    Missing,
+}
+
 /// What a captured activity row establishes about database membership.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]

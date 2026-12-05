@@ -554,7 +554,7 @@ pub fn transaction_metadata_slru_pair(
     row.key = point.key().unwrap();
     assert!(rows.iter().all(TelemetryRecord::is_valid));
     assert!(
-        matches!(&rows[0],TelemetryRecord::Operational(crate::Observation { body:crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::PostgresTransactionMetadata(point))), .. }) if point.fits_source_scope(&earlier))
+        matches!(&rows[0],TelemetryRecord::Operational(crate::Observation { body:crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::PostgresTransactionMetadata(point))), .. }) if crate::telemetry::transaction_metadata_fits_source(point, &earlier))
     );
     [(earlier, rows), (later, current)]
 }

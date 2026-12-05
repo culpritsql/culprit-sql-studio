@@ -82,6 +82,7 @@ pub use request::{
 };
 pub use session::{SettledSession, SourceShutdown, confirm_shutdown};
 pub use stream::{TelemetrySemantics, TelemetryStream};
+pub use subject::MAX_FOCUSED_REQUEST_OBSERVATIONS;
 pub use subject::{
     CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition, scoped_id,
 };

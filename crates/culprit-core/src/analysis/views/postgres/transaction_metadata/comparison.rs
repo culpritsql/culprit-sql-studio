@@ -35,7 +35,7 @@ impl SlruOriginal<'_> {
         else {
             return Err(locate_error!(invalid()));
         };
-        if !point.fits_source_scope(self.source) {
+        if !crate::telemetry::transaction_metadata_fits_source(point, self.source) {
             return Err(locate_error!(invalid()));
         }
         let context = SourceReadExecutionScope::context_from_source(self.source)?;

@@ -142,7 +142,7 @@ impl PostgresFact {
     pub(crate) fn redact_sample(&mut self, grammar: &crate::dialect::GrammarProfile) {
         match self {
             Self::PostgresLog(obs) => obs.redact(),
-            Self::PostgresTransactionMetadata(obs) => obs.redact_for_grammar(grammar),
+            Self::PostgresTransactionMetadata(obs) => redact_transaction_metadata(obs, grammar),
             Self::ReadableSecondaryRecovery(point) => point.redact_for_grammar(grammar),
             Self::CurrentRequestWork(obs) => obs.redact(),
             _ => {}
@@ -195,7 +195,7 @@ impl PostgresFact {
     ) -> crate::Result<Self> {
         match self {
             Self::TimescaleJobsScope { .. } => {
-                let snapshot = TimescaleJobsSnapshot::from_source(source, observations)?;
+                let snapshot = timescale_jobs_from_source(source, observations)?;
                 if !snapshot.is_valid_read(read_complete) {
                     return Err(CollectionStop::InvalidPage.error());
                 }
@@ -478,7 +478,7 @@ impl PostgresFact {
             (
                 SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
                 Self::PostgresTransactionMetadata(point),
-            ) => point.fits_source_scope(source),
+            ) => transaction_metadata_fits_source(point, source),
             _ => false,
         }
     }
@@ -495,7 +495,7 @@ impl PostgresFact {
             | Self::CurrentRequestWork(_)
             | Self::MaintenanceProgress(_) => false,
             Self::ReadableSecondaryRecovery(point) => point.fits_source(source),
-            Self::PostgresTransactionMetadata(point) => point.fits_source_scope(source),
+            Self::PostgresTransactionMetadata(point) => transaction_metadata_fits_source(point, source),
             _ => true,
         }
     }

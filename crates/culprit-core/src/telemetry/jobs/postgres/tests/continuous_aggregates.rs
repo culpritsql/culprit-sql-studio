@@ -40,7 +40,7 @@ fn fixture() -> (CollectionDescription, crate::Observation) {
 fn configuration_retains_native_nulls_and_qualified_labels_with_exact_current_source_coverage() {
     let roster = culprit_portable_roster::builtin_roster();
     let (source, row) = fixture();
-    let read = TimescaleJobsSnapshot::from_source(&source, vec![row.clone()]).unwrap();
+    let read = timescale_jobs_from_source(&source, vec![row.clone()]).unwrap();
     assert!(read.is_valid());
     let record = TelemetryRecord::Operational(row);
     let capture = CaptureIdentity { observation_id: "original-aggregate".into(), revision: None };
@@ -113,7 +113,7 @@ fn catalog_points_cannot_borrow_an_unavailable_view_other_engine_or_ordinary_ope
             }
             _ => unreachable!(),
         }
-        assert!(TimescaleJobsSnapshot::from_source(&source, vec![row.clone()]).is_err(), "{change}");
+        assert!(timescale_jobs_from_source(&source, vec![row.clone()]).is_err(), "{change}");
         assert!(
             ExportedRecord::new_in(
                 &source,
@@ -146,7 +146,7 @@ fn invalid_native_position_or_coverage_is_rejected_without_an_invented_empty_cat
     snapshot.records = MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS + 1;
     snapshot.sources[2] =
         StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), snapshot.records);
-    assert!(TimescaleJobsSnapshot::from_source(&source, vec![row]).is_err());
+    assert!(timescale_jobs_from_source(&source, vec![row]).is_err());
 }
 
 #[test]

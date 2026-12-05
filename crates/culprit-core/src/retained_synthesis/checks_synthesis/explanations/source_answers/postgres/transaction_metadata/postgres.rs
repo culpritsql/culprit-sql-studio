@@ -62,7 +62,7 @@ pub(super) fn resolved_point<'a>(
             else {
                 return Err(locate_error!(invalid()));
             };
-            if !point.fits_source_scope(original.source()) {
+            if !crate::telemetry::transaction_metadata_fits_source(point, original.source()) {
                 return Err(locate_error!(invalid()));
             }
             Ok(point.as_ref())

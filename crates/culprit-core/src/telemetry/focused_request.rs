@@ -1,7 +1,7 @@
 //! One request-bound native point shares original-source, membership and read-coverage rules across readers.
 use super::*;
 
-pub const MAX_FOCUSED_REQUEST_OBSERVATIONS: usize = 1;
+pub use culprit_protocol::MAX_FOCUSED_REQUEST_OBSERVATIONS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

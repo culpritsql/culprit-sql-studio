@@ -82,7 +82,7 @@ impl TransactionMetadataContinuation {
             && self.request.matches_parent(original_source, actor, &focus.basis)
             && reference == &self.previous
             && reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.clone())).is_ok()
-            && point.fits_source_scope(source)
+            && transaction_metadata_fits_source(point, source)
             && point.focus == self.request.original.key
             && point.request_end == BlockingRequestState::SameStatement
             && LocalResourceReadScope::from_context(&context)

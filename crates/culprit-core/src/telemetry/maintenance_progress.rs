@@ -29,49 +29,31 @@ pub(super) fn maintenance_matches_result(
     valid && engine == context.target.engine() && result.matches_point(context, actor, statement, observed_at)
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MaintenanceProgressSnapshot {
-    pub source: String,
-    pub context: NativeReadContext,
-    pub coverage: StateSourceCoverage,
-    pub result: FocusedRequestResult,
-    pub observations: Vec<crate::Observation>,
-}
+pub type MaintenanceProgressSnapshot =
+    culprit_postgres_family_knowledge::maintenance_progress::MaintenanceProgressSnapshot<
+        FocusedRequestResult,
+        crate::Observation,
+    >;
 
-impl MaintenanceProgressSnapshot {
-    pub fn is_valid(&self) -> bool {
-        self.is_valid_read(true)
-    }
-
-    /// Readback gaps never rewrite the original source count or membership verdict.
-    pub fn is_valid_read(&self, read_complete: bool) -> bool {
+impl culprit_postgres_family_knowledge::maintenance_progress::ProgressCapture<crate::Observation>
+    for FocusedRequestResult
+{
+    fn accepts_header(&self, context: &NativeReadContext, coverage: &StateSourceCoverage) -> bool {
         let header = StateSnapshotDescription {
             dataset: SnapshotDataset::MaintenanceProgress,
-            observed_from: self.context.observed_from.clone(),
-            observed_until: self.context.observed_until.clone(),
-            records: self.coverage.records,
-            sources: vec![self.coverage.clone()],
+            observed_from: context.observed_from.clone(),
+            observed_until: context.observed_until.clone(),
+            records: coverage.records,
+            sources: vec![coverage.clone()],
         };
-        valid_key(&self.source)
-            && self.result.is_valid_header(&header)
-            && self.result.is_valid_for(&self.context)
-            && self.coverage.source == self.source
-            && self.observations.len() <= self.coverage.records as usize
-            && (!read_complete || self.coverage.records as usize == self.observations.len())
-            && self.observations.len() <= MAX_FOCUSED_REQUEST_OBSERVATIONS
-            && focused_request_coverage_fits_context(&self.context, &self.coverage)
-            && self.observations.iter().all(|row| {
-                row.is_valid()
-                    && row.source == self.source
-                    && row.scope == crate::MeasurementScope::Database
-                    && row
-                        .body
-                        .engine_fact()
-                        .is_some_and(|fact| fact.matches_maintenance_progress_snapshot(&self.context, &self.result))
-            })
+        self.is_valid_header(&header) && self.is_valid_for(context)
+    }
+
+    fn accepts_point(&self, context: &NativeReadContext, source: &str, row: &crate::Observation) -> bool {
+        row.is_valid()
+            && row.source == source
+            && row.scope == crate::MeasurementScope::Database
+            && row.body.engine_fact().is_some_and(|fact| fact.matches_maintenance_progress_snapshot(context, self))
     }
 }
 

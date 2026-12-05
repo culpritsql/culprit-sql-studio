@@ -1,7 +1,15 @@
 //! Native backend-cache and SLRU reads and their exact retained counters.
 use std::collections::BTreeSet;
 
-use culprit_model::{Counter, Error, Result, time::canonical_time};
+use crate::retention::{MAX_TRANSACTION_METADATA_RETAINERS, RetentionObservation, RetentionSnapshot};
+use culprit_model::{
+    ActivityKey, Counter, Error, MeasurementScope, ObservationBounds, Result, SourceState,
+    identity::BlockingRequestState,
+    ids::valid_evidence_key,
+    plan::digest,
+    resources::{CleanupHolder, CleanupHorizon},
+    time::canonical_time,
+};
 use culprit_protocol::{CollectionStop, NativeRow};
 use family_knowledge::{activity::metadata_query, iso_micros};
 use serde::{Deserialize, Serialize};
@@ -264,5 +272,164 @@ mod tests {
         let mut malformed = record;
         malformed["blocks_hit"] = json!("9223372036854775808");
         assert!(decode_slrus(&input(&malformed), 180_000).is_err());
+    }
+}
+
+/// The host lends the validated actor rather than reconstructing native identity from display text.
+pub trait TransactionActor {
+    fn transaction_witness(&self) -> Option<ActorWitness<'_>>;
+    fn transaction_database_matches(&self, database: &str) -> bool;
+}
+
+pub struct ActorWitness<'a> {
+    pub key: &'a ActivityKey,
+    pub database_oid: Option<&'a str>,
+    pub backend_type: Option<&'a str>,
+    pub idle: bool,
+    pub statement_available: bool,
+}
+/// Backend-ID is a native statistics index, distinct from the PID/session generation carried by actor.
+/// Overflow describes the top-level transaction's cache, not the statement that generated its children.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct PostgresSubtransactionCache<Actor> {
+    pub backend_id: u32,
+    pub actor: Actor,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub transaction_started_at: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub cached_subxids: Option<u32>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub overflowed: Option<bool>,
+}
+impl<Actor: TransactionActor> PostgresSubtransactionCache<Actor> {
+    pub fn is_valid(&self) -> bool {
+        let Some(actor) = self.actor.transaction_witness() else { return false };
+        self.backend_id <= i32::MAX as u32
+            && self.cached_subxids.is_none_or(|count| count <= i32::MAX as u32)
+            && actor
+                .key
+                .session
+                .id
+                .parse::<u32>()
+                .is_ok_and(|pid| pid > 0 && pid <= i32::MAX as u32 && pid.to_string() == actor.key.session.id)
+            && canonical_time(&actor.key.session.generation).is_ok()
+            && actor.key.request.as_ref().is_none_or(|request| canonical_time(&request.generation).is_ok())
+            && actor.backend_type == Some("client backend")
+            && self.cached_subxids.is_some() == self.overflowed.is_some()
+            && self.transaction_started_at.as_deref().is_none_or(|at| canonical_time(at).is_ok())
+            && actor.key.transaction.as_deref().is_none_or(|at| Some(at) == self.transaction_started_at.as_deref())
+            && (!actor.idle || !actor.statement_available)
+    }
+}
+
+/// One selected native read. The bounded backend roster is confined to the selected database; it cannot
+/// establish absence of overflow elsewhere in the cluster, or identify the exact cause of an SLRU wait.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct PostgresTransactionMetadata<Actor> {
+    pub observed_at: String,
+    pub database_oid: String,
+    pub database: String,
+    pub focus: ActivityKey,
+    pub request_end: BlockingRequestState,
+    pub caches: Vec<PostgresSubtransactionCache<Actor>>,
+    pub cache_rows: u32,
+    pub cache_limited: bool,
+    pub slrus: Vec<PostgresSlruCounters>,
+    pub retention: RetentionSnapshot,
+    pub retainer_rows: u32,
+    pub retainer_limited: bool,
+}
+impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        serde_json::to_vec(&("postgres-transaction-metadata-point-v1", &self.focus, &self.observed_at))
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| culprit_model::locate_error!(invalid()))
+    }
+    pub fn is_valid(&self) -> bool {
+        let mut backends = BTreeSet::new();
+        let mut sessions = BTreeSet::new();
+        let mut slrus = BTreeSet::new();
+        canonical_time(&self.observed_at).is_ok()
+            && self.database_oid.parse::<u32>().is_ok_and(|oid| oid > 0 && oid.to_string() == self.database_oid)
+            && valid_evidence_key(&self.database)
+            && self.focus.is_valid()
+            && self.focus.request.is_some()
+            && matches!(
+                self.request_end,
+                BlockingRequestState::SameStatement | BlockingRequestState::Changed | BlockingRequestState::Missing
+            )
+            && self.caches.len() <= MAX_TRANSACTION_METADATA_BACKENDS
+            && self.cache_rows as usize >= self.caches.len()
+            && self.cache_rows as usize <= MAX_TRANSACTION_METADATA_BACKENDS + 1
+            && self.cache_limited == (self.cache_rows as usize > self.caches.len())
+            && self.caches.iter().all(|row| {
+                row.actor.transaction_witness().is_some_and(|actor| {
+                    row.is_valid()
+                        && (actor.key == &self.focus || row.overflowed == Some(true))
+                        && backends.insert(row.backend_id)
+                        && sessions.insert(&actor.key.session)
+                        && row.actor.transaction_database_matches(&self.database)
+                        && actor.database_oid == Some(self.database_oid.as_str())
+                })
+            })
+            && self
+                .caches
+                .iter()
+                .any(|row| row.actor.transaction_witness().is_some_and(|actor| actor.key == &self.focus))
+            && self.slrus.len() <= 3
+            && self.slrus.iter().all(|row| row.is_valid() && slrus.insert(row.kind))
+            && self.retention.is_valid()
+            && self.retention.holders.len() <= MAX_TRANSACTION_METADATA_RETAINERS
+            && self.retainer_rows as usize >= self.retention.holders.len()
+            && self.retainer_rows as usize <= MAX_TRANSACTION_METADATA_RETAINERS + 1
+            && self.retainer_limited == (self.retainer_rows as usize > self.retention.holders.len())
+            && self.retention.holders.iter().all(|holder| holder.fits_database_capture(&self.database))
+    }
+    /// Select the exact native session fact from this point, without constructing a request or acquiring SQL.
+    /// The source/receipt owner still authenticates this point's database, member, epoch and observation bounds.
+    /// A partial native roster may retain a positive holder; it never establishes a unique global oldest.
+    pub fn xmin_retaining_session(&self, observed: &RetentionObservation) -> Option<&RetentionObservation> {
+        if !self.is_valid() || !self.retention.coverage.qualified_horizons.contains(&CleanupHorizon::Data) {
+            return None;
+        }
+        let holder = self.retention.holders.iter().find(|holder| *holder == observed)?;
+        let session = holder.session.as_ref()?;
+        (holder.holder == CleanupHolder::Session
+            && holder.scope == MeasurementScope::Database
+            && holder.database.as_deref() == Some(self.database.as_str())
+            && holder.horizons.iter().any(|horizon| horizon.protects.contains(&CleanupHorizon::Data))
+            && self.retention.sources.iter().any(|source| {
+                source.source == holder.source && matches!(source.state, SourceState::Collected | SourceState::Partial)
+            })
+            && session
+                .id
+                .parse::<u32>()
+                .is_ok_and(|pid| pid > 0 && pid <= i32::MAX as u32 && pid.to_string() == session.id)
+            && canonical_time(&session.generation).is_ok()
+            && ObservationBounds::new(&session.generation, &holder.observed_at).is_some())
+        .then_some(holder)
+    }
+    /// Complete only within this documented selected profile, never a cluster-wide culprit census.
+    pub fn observation_is_complete(&self) -> bool {
+        self.is_valid()
+            && !self.cache_limited
+            && !self.retainer_limited
+            && self.slrus.len() == 3
+            && self.caches.iter().all(|cache| cache.overflowed.is_some())
+            && self.request_end == BlockingRequestState::SameStatement
+            && self
+                .retention
+                .sources
+                .iter()
+                .all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
     }
 }

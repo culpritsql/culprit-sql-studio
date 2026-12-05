@@ -62,16 +62,7 @@ pub struct ActivityBlockingFocusResult {
     pub closure: BlockingClosureDescription,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum BlockingRequestState {
-    NotRead,
-    SameStatement,
-    Changed,
-    Missing,
-}
+pub use culprit_model::identity::BlockingRequestState;
 
 impl ActivityRequestFocus {
     pub fn is_blocking_focus(&self) -> bool {

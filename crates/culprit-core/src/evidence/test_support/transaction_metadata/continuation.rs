@@ -99,7 +99,7 @@ pub fn transaction_metadata_continuation_result(
             point.caches = caches;
         }
         row.key = point.key().unwrap();
-        assert!(point.fits_source_scope(&source));
+        assert!(crate::telemetry::transaction_metadata_fits_source(&point, &source));
     }
     assert!(records.iter().all(TelemetryRecord::is_valid));
     (source, records)

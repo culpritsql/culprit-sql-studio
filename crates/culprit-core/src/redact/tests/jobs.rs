@@ -171,7 +171,7 @@ fn read() -> Box<TimescaleJobsSnapshot> {
             }),
         ),
     };
-    let read = TimescaleJobsSnapshot::from_source(&source, rows).unwrap();
+    let read = crate::telemetry::timescale_jobs_from_source(&source, rows).unwrap();
     assert!(read.is_valid(), "fixture must be authentic typed state and run evidence");
     Box::new(read)
 }
