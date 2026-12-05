@@ -96,6 +96,7 @@ impl IntervalDiscoveryRequest {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(rename = "IntervalDiscoveryPageFields", export_to = "protocol/")]
 pub struct IntervalDiscoveryPage<P> {
     pub database: DatabaseIdentity,
     pub partition: P,
@@ -183,12 +184,14 @@ pub const MAX_HISTORY_LOOKBACK_SECONDS: u32 = MAX_INTERVAL_DISCOVERY_SECONDS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
+#[ts(rename = "FleetInventoryFields", export_to = "protocol/")]
 pub struct FleetInventory<D, S> {
     pub targets: Vec<FleetTarget<D, S>>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
+#[ts(rename = "FleetTargetFields", export_to = "protocol/")]
 pub struct FleetTarget<D, S> {
     /// Stable logical assignment, separate from its connection route and native resource identity.
     pub id: String,
@@ -205,6 +208,7 @@ pub struct FleetTarget<D, S> {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
+#[ts(rename = "FleetScheduleFields", export_to = "protocol/")]
 pub struct FleetSchedule<D> {
     pub id: String,
     pub every_seconds: u32,
@@ -218,6 +222,7 @@ pub struct FleetSchedule<D> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[serde(deny_unknown_fields)]
+#[ts(rename = "ScheduledCollectionFields", export_to = "protocol/")]
 pub enum ScheduledCollection<D> {
     QueryHistory {
         lookback_seconds: u32,

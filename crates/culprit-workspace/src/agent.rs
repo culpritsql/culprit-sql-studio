@@ -1286,10 +1286,10 @@ mod tests {
 fn export_types() {
     if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
         let config = ts_rs::Config::new().with_out_dir(dir);
-        <AgentAccess as ts_rs::TS>::export_all(&config).unwrap();
-        <ApprovalRequest as ts_rs::TS>::export_all(&config).unwrap();
-        <ApprovalOutcome as ts_rs::TS>::export_all(&config).unwrap();
-        <AuditOutcome as ts_rs::TS>::export_all(&config).unwrap();
-        <AuditEntry as ts_rs::TS>::export_all(&config).unwrap();
+        <AgentAccess as ts_rs::TS>::export(&config).unwrap();
+        <ApprovalRequest as ts_rs::TS>::export(&config).unwrap();
+        <ApprovalOutcome as ts_rs::TS>::export(&config).unwrap();
+        <AuditOutcome as ts_rs::TS>::export(&config).unwrap();
+        <AuditEntry as ts_rs::TS>::export(&config).unwrap();
     }
 }

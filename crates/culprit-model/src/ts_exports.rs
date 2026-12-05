@@ -102,6 +102,12 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::finding::IndexAdviceRole::export(&config)?;
     crate::finding::Finding::<crate::finding::FindingFacts>::export(&config)?;
     crate::finding::FindingFacts::export(&config)?;
+    crate::error::DatabaseFailure::export(&config)?;
+    crate::error::ErrorDiagnostic::export(&config)?;
+    crate::error::FailureClass::export(&config)?;
+    crate::error::HttpFailure::export(&config)?;
+    crate::error::IoFailure::export(&config)?;
+    crate::error::StorageCode::export(&config)?;
     crate::LocalizedText::export(&config)?;
     crate::GenericSection::export(&config)?;
     crate::SectionHeader::export(&config)?;

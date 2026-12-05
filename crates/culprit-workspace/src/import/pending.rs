@@ -100,6 +100,6 @@ fn preview_changed() -> Error {
 fn export_types() {
     if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
         let config = ts_rs::Config::new().with_out_dir(dir);
-        <ImportSelection as ts_rs::TS>::export_all(&config).unwrap();
+        <ImportSelection as ts_rs::TS>::export(&config).unwrap();
     }
 }

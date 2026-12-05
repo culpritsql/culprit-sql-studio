@@ -521,10 +521,8 @@ mod tests {
     #[test]
     fn storage_code_binding_keeps_its_published_bytes() {
         let config = ts_rs::Config::new();
-        assert_eq!(
-            StorageCode::export_to_string(&config).unwrap(),
-            include_str!("../../../../app/src/gen/StorageCode.ts"),
-        );
+        let generated = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src/gen/StorageCode.ts");
+        assert_eq!(StorageCode::export_to_string(&config).unwrap(), std::fs::read_to_string(generated).unwrap());
     }
 
     #[test]

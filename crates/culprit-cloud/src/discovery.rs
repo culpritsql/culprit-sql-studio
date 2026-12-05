@@ -25,7 +25,6 @@ const MANAGEMENT: &str = "https://management.azure.com";
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
-#[ts(export)]
 pub enum Cloud {
     #[default]
     Azure,
@@ -33,7 +32,6 @@ pub enum Cloud {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct DiscoveredDatabase {
     pub alias: String,
     #[serde(default)]
@@ -73,7 +71,6 @@ pub struct DiscoveredDatabase {
 
 /// A bounded discovery result. More matching resources may exist when collection stopped early.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
-#[ts(export)]
 pub struct DiscoveryResult {
     pub items: Vec<DiscoveredDatabase>,
     pub has_more: bool,
@@ -522,13 +519,14 @@ mod tests {
     }
 
     #[test]
-    fn export_discovery_policy() {
-        let root = std::env::var_os("TS_RS_EXPORT_DIR")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src/gen"));
-        std::fs::create_dir_all(&root).unwrap();
+    fn export_discovery_bindings() {
+        let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else { return };
+        let config = ts_rs::Config::new().with_out_dir(&directory);
+        Cloud::export(&config).unwrap();
+        DiscoveredDatabase::export(&config).unwrap();
+        DiscoveryResult::export(&config).unwrap();
         std::fs::write(
-            root.join("discovery.json"),
+            std::path::Path::new(&directory).join("discovery.json"),
             serde_json::to_string_pretty(&serde_json::json!({"result_limit": DISCOVERY_LIMIT})).unwrap() + "\n",
         )
         .unwrap();

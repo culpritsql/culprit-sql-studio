@@ -26,6 +26,10 @@ fn write_schemas(directory: &Path, facts: &str) -> io::Result<()> {
     fs::write(directory.join("engines.json"), facts)
 }
 
+fn engine_facts_json(roster: &Roster) -> String {
+    serde_json::to_string_pretty(&OrderedFacts(roster)).expect("serialize built-in engine facts") + "\n"
+}
+
 #[test]
 fn engine_facts_are_exported_for_the_app() {
     let roster = builtin_roster();
@@ -37,11 +41,13 @@ fn engine_facts_are_exported_for_the_app() {
         }
     }
 
-    let mut facts = serde_json::to_string_pretty(&OrderedFacts(&roster)).expect("serialize built-in engine facts");
-    facts.push('\n');
-    assert_eq!(facts, include_str!("../../../app/src/gen/engines.json"));
-    // Compose the outputs in the roster's own staging directory before publishing any generated paths.
+    let generated = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src/gen/engines.json");
+    assert_eq!(engine_facts_json(&roster), fs::read_to_string(generated).unwrap());
+}
+
+#[test]
+fn export_roster_bindings() {
     if let Some(directory) = std::env::var_os("CULPRIT_ROSTER_EXPORT_DIR") {
-        write_schemas(Path::new(&directory), &facts).expect("write roster schemas");
+        write_schemas(Path::new(&directory), &engine_facts_json(&builtin_roster())).expect("write roster schemas");
     }
 }

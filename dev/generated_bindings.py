@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""Assemble the canonical app bindings from their defining export directories."""
+"""Check or regenerate the app bindings from isolated Rust writers."""
 
 import argparse
-from pathlib import Path
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 ROSTER = frozenset({"Engine.ts", "SqlSyntax.ts", "DatabaseProduct.ts", "engines.json",
@@ -30,11 +37,13 @@ NATIVE_PLAN = {
         ExtendedEventsBatch ExtendedEventsFormat ImportedEventDeadlock ImportedEventLocation
         MssqlCatalogIndexColumn MssqlCurrentTableType MssqlCurrentTypeColumn MssqlCurrentTypeIndex
         MssqlCurrentTypeModule MssqlCurrentTypeParameter MssqlCurrentTypeSchema MssqlCurrentTypeSchemaStatus
+        MssqlExtendedEventKind MssqlExtendedEventObservation
         MssqlExtendedEventKind MssqlExtendedEventObservation MssqlObjectIdentity MssqlPlanFacts
         PlanPageServerIo PlanPageServerIoIssue PlanPageServerMetric
     """.split()),
     "yugabyte": frozenset({"DocdbMetrics.ts", "YugabytePlanFacts.ts"}),
     "clickhouse": frozenset({"ClickHouseOperatorShape.ts", "ClickHousePlanFacts.ts"}),
+    "postgres": frozenset({"PostgresFailureKind.ts"}),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
@@ -56,6 +65,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState
     FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
+    DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
@@ -77,11 +87,88 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CollectionManifest
     FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
+    ActivityPolicy IntervalDiscoveryRequest MonitoringPolicy protocol/FleetInventoryFields protocol/FleetScheduleFields
+    protocol/FleetTargetFields protocol/IntervalDiscoveryPageFields protocol/ScheduledCollectionFields
 """.split())
 
 
+WORKSPACE = frozenset(name + ".ts" for name in """
+    AgentAccess ApprovalOutcome ApprovalRequest AuditEntry AuditOutcome
+    Catalog CatalogColumn CatalogTable ConnectionInfo ConnectionSaveWarning ConnectionSettings
+    EventLog EventsRequest ImportCandidate ImportNotice ImportSelection ImportSource
+    Mark NewConnection ParsedConnection PopulationReports ReportSummary SaveQuery SavedQuery
+""".split())
+AUTH = frozenset({"DeviceCodePrompt.ts", "SignInEvent.ts"})
+CLOUD = frozenset({"Cloud.ts", "DiscoveredDatabase.ts", "DiscoveryResult.ts", "discovery.json"})
+CORE_REPLIES = frozenset({
+    "PublishedDatabaseResource.ts", "PublishedResources.ts", "WarehouseArtifactReport.ts", "WarehouseWindowReport.ts",
+    "FleetInventory.ts", "FleetSchedule.ts", "FleetTarget.ts", "IntervalDiscoveryPage.ts", "ScheduledCollection.ts",
+})
+
+# Concrete Rust reply instantiations reached by recursive Core exports. Protocol owns the public
+# generic signatures. Check the specialization itself so a different shape cannot hide in a shadow.
+CONCRETE_SHADOWS = {
+    "CollectionManifest": {
+        "Request": "CollectionRequest", "Investigation": "DiagnosticInvestigationLineage",
+        "Description": "CollectionDescription", "ReadMetrics": "ReadWorkMetrics",
+    },
+    "WarehouseArtifactRecord": {"Plan": "Plan", "WarehouseDefinitionArtifact<Plan>": "WarehouseDefinitionArtifact"},
+    "WarehouseDefinitionArtifact": {"Plan": "Plan"},
+    "WindowOriginal": {"Collection": "TelemetryCollection"},
+    "WindowWorkload": {"Analysis": "CollectedQueryWindowAnalysis"},
+}
+
+# The scratch tests use the same test executables that Cargo runs. Each stage gets its own fresh
+# output directory. Model, Protocol and Roster already provide nonrecursive canonical writers.
+WRITERS = {
+    "model": ("culprit-model", ("write_model_typescript_when_requested", "the_app_formats_numbers_as_this_module_does")),
+    "protocol": ("culprit-protocol", ("export_protocol_declarations",)),
+    "roster": ("culprit-portable-roster", ("export_roster_bindings",)),
+    "plans": ("culprit-plans", ("::export_types",)),
+    "mssql": ("culprit-mssql-portable", ("export_bindings_",)),
+    "yugabyte": ("culprit-yugabyte-portable", ("export_bindings_",)),
+    "clickhouse": ("culprit-clickhouse-portable", ("export_bindings_",)),
+    "postgres": ("culprit-postgres-portable", ("export_bindings_",)),
+    "core": ("culprit-core", ("export_bindings_", "export_source_catalog", "export_clickhouse_observation_sources")),
+    "core-replies": ("culprit-core", ("export_composed_reply_types",)),
+    "workspace": ("culprit-workspace", ("::export_types",)),
+    "auth": ("culprit-auth", ("export_bindings_",)),
+    "cloud": ("culprit-cloud", ("export_discovery_bindings",)),
+}
+OWNER_ENV = {
+    "model": "CULPRIT_MODEL_EXPORT_DIR",
+    "protocol": "CULPRIT_PROTOCOL_EXPORT_DIR",
+    "roster": "CULPRIT_ROSTER_EXPORT_DIR",
+}
+RECURSIVE_REFERENCES = {
+    "core": {"core-replies", "model", "plans", "protocol", "roster", *NATIVE_PLAN},
+    **{owner: {"model", "roster"} for owner in NATIVE_PLAN},
+}
+
+
+def binding_owners():
+    """The published file set is independent of the current UI directory."""
+    manifest = ROOT / "dev/generated-bindings-core.txt"
+    names = [name for line in manifest.read_text(encoding="utf-8").splitlines()
+             for name in line.partition("#")[0].split()]
+    if len(set(names)) != len(names):
+        raise ValueError(f"{manifest}: repeated file")
+    return {
+        "core": frozenset(names),
+        "core-replies": CORE_REPLIES,
+        "roster": ROSTER,
+        "model": MODEL | {"format-cases.json"},
+        "protocol": PROTOCOL,
+        "plans": PLANS,
+        **NATIVE_PLAN,
+        "workspace": WORKSPACE,
+        "cloud": CLOUD,
+        "auth": AUTH,
+    }
+
+
 def files_in(directory):
-    if not directory.is_dir():
+    if directory.is_symlink() or not directory.is_dir():
         raise ValueError(f"{directory}: expected a bindings directory")
     files = set()
     for path in directory.rglob("*"):
@@ -92,84 +179,197 @@ def files_in(directory):
     return files
 
 
-def binding_owners(paths):
-    owned = {"roster": ROSTER, "model": MODEL, "protocol": PROTOCOL, "plans": PLANS, **NATIVE_PLAN}
-    claimed = set()
-    for owner, names in owned.items():
-        if duplicate := claimed & names:
-            raise ValueError(f"{owner} shares binding ownership: {', '.join(sorted(duplicate))}")
-        claimed.update(names)
-    if missing := (claimed | {"source-ids.json"}) - paths:
-        raise ValueError(f"missing canonical bindings: {', '.join(sorted(missing))}")
-    return {**owned, "core": paths - claimed}
-
-
 def read_binding(directory, name):
     contents = (directory / name).read_bytes()
     if name.startswith("protocol/") and name.endswith(".ts"):
-        # ts-rs leaves spaces before multiline field documentation.
+        # Keep the canonical Protocol formatting used for the published nested signatures.
         contents = b"\n".join(line.rstrip(b" \t") for line in contents.split(b"\n"))
     return contents
 
 
-def staged_bindings(reference, stages):
-    roots = [reference.resolve(), *(directory.resolve() for directory in stages.values())]
+def find_owners(ownership):
+    owners = {}
+    for owner, names in ownership.items():
+        for name in sorted(names):
+            if not re.fullmatch(r"(?:[\w-]+/)*[\w-]+\.(?:ts|json)", name, re.ASCII):
+                raise ValueError(f"{owner}: invalid binding path: {name}")
+            if name in owners:
+                raise ValueError(f"{name}: shared binding ownership ({owners[name]}, {owner})")
+            owners[name] = owner
+    return owners
+
+
+def declaration(data, stem):
+    return re.search(rb"^export type " + stem.encode() + rb"(?P<params><[^>\n]*>)? = (?P<body>.*)\n\Z",
+                     data, re.MULTILINE | re.DOTALL)
+
+
+def is_recursive_shadow(name, data, canonical, owner):
+    if not name.endswith(".ts"):
+        return False
+    if data == canonical:
+        return True
+    stem = PurePosixPath(name).stem
+    exported = declaration(data, stem)
+    public = declaration(canonical, stem)
+    if exported is None or public is None:
+        return False
+    # The lower model references these roster schemas by name, and ts-rs writes self aliases
+    # when following the references. The roster alone composes the actual public declarations.
+    if owner == "roster" and stem in {"DatabaseProduct", "Engine", "Plan", "PlanRule", "SqlSyntax"}:
+        return exported["params"] is None and exported["body"] == f"{stem};".encode()
+    if owner == "model" and stem in {"ObservationWindow", "SourceId"}:
+        # The protocol-era aliases describe the same fields under their original comments.
+        return exported.groupdict() == public.groupdict()
+    if owner != "protocol" or stem not in CONCRETE_SHADOWS or exported["params"] or not public["params"]:
+        return False
+    body = public["body"].decode("utf-8")
+    substitutions = CONCRETE_SHADOWS[stem]
+    pattern = r"(?<!\w)(?:" + "|".join(re.escape(key) for key in sorted(substitutions, key=len, reverse=True)) + r")(?!\w)"
+    body = re.sub(pattern, lambda match: substitutions[match[0]], body)
+    return exported["body"] == body.encode("utf-8")
+
+
+def staged_bindings(stages, ownership):
+    roots = [directory.resolve() for directory in stages.values()]
     for index, first in enumerate(roots):
         if any(first.is_relative_to(second) or second.is_relative_to(first) for second in roots[index + 1:]):
-            raise ValueError("the reference and all export directories must be disjoint")
-    paths = files_in(reference) | ROSTER | MODEL | PROTOCOL | PLANS | set().union(*NATIVE_PLAN.values())
+            raise ValueError("the export directories must be disjoint")
+    if stages.keys() != ownership.keys():
+        raise ValueError("export directories and declared writers must match")
+    owners = find_owners(ownership)
     result = {}
-    ownership = binding_owners(paths)
+    extra_files = {}
     for owner, required in ownership.items():
         directory = stages[owner]
         available = files_in(directory)
         if missing := required - available:
             raise ValueError(f"{owner}: missing owned bindings: {', '.join(sorted(missing))}")
-        # Recursive scratch artifacts never publish over the declared writer.
-        references = set()
-        if owner == "core":
-            references = set().union(*(names for writer, names in ownership.items() if writer != owner))
-        elif owner == "protocol":
-            references = MODEL
-        elif owner in NATIVE_PLAN or owner == "plans":
-            references = MODEL | ROSTER
-        known_shadows = {name for name in references if name.endswith(".ts")}
-        if extra := available - required - known_shadows:
-            raise ValueError(f"{owner}: unexpected bindings: {', '.join(sorted(extra))}")
-        result.update((name, read_binding(directory, name)) for name in sorted(required))
+        extra_files[owner] = available - required
+        for name in sorted(required):
+            data = read_binding(directory, name)
+            if name.endswith(".ts") and len(re.findall(rb"^export (?:type|interface|enum|const) ", data, re.MULTILINE)) != 1:
+                raise ValueError(f"{owner}: expected one TypeScript declaration: {name}")
+            result[name] = data
+    # Only recursive ts-rs writers can have shadows. A known owner and an identical or
+    # mechanically explainable declaration are required before discarding a recursive copy.
+    for owner, names in extra_files.items():
+        for name in sorted(names):
+            original = owners.get(name)
+            if original not in RECURSIVE_REFERENCES.get(owner, ()):
+                raise ValueError(f"{owner}: unexpected binding: {name}")
+            if not is_recursive_shadow(name, read_binding(stages[owner], name), result[name], original):
+                raise ValueError(f"{owner}: conflicting binding: {name} (owned by {original})")
     return result
+
+
+def compare_bindings(reference, bindings):
+    existing = files_in(reference)
+    names = bindings.keys()
+    drift = {
+        "missing from app/src/gen": names - existing,
+        "obsolete in app/src/gen": existing - names,
+        "changed in app/src/gen": {name for name in names & existing if (reference / name).read_bytes() != bindings[name]},
+    }
+    errors = [f"{kind}: {', '.join(sorted(paths))}" for kind, paths in drift.items() if paths]
+    if errors:
+        raise ValueError("binding drift:\n" + "\n".join(errors) + "\nRun python3 -B dev/generated_bindings.py --write.")
+
+
+def publish_bindings(reference, bindings):
+    # Validate the old tree before moving it. Stage on the same filesystem as the checked-in
+    # directory, and preserve the original if publishing the new directory fails.
+    exists = reference.exists()
+    if exists or reference.is_symlink():
+        files_in(reference)
+    staging = Path(tempfile.mkdtemp(prefix=".bindings-", dir=reference.parent))
+    old = staging / "previous"
+    published = False
+    try:
+        output = staging / "current"
+        output.mkdir()
+        for name, data in bindings.items():
+            target = output / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        if exists:
+            reference.rename(old)
+        try:
+            output.rename(reference)
+            published = True
+        except OSError:
+            if exists:
+                old.rename(reference)
+            raise
+    finally:
+        if published or not old.exists():
+            shutil.rmtree(staging)
+
+
+def test_executables():
+    packages = sorted({package for package, _ in WRITERS.values()})
+    command = ["cargo", "test", "--locked", "--lib", "--no-run", "--message-format=json"]
+    for package in packages:
+        command.extend(("-p", package))
+    expected = {package.replace("-", "_"): package for package in packages}
+    executables = {}
+    with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8") as process:
+        for line in process.stdout:
+            message = json.loads(line)
+            if message["reason"] == "compiler-message":
+                if rendered := message["message"].get("rendered"):
+                    print(rendered, end="", file=sys.stderr)
+            if message["reason"] != "compiler-artifact" or not message.get("executable"):
+                continue
+            target = message["target"]["name"]
+            if target not in expected or not message["profile"]["test"]:
+                continue
+            package = expected[target]
+            binary = Path(message["executable"])
+            if package in executables and executables[package] != binary:
+                raise ValueError(f"{package}: Cargo reported two test executables")
+            executables[package] = binary
+        if status := process.wait():
+            raise subprocess.CalledProcessError(status, command)
+    if missing := set(packages) - executables.keys():
+        raise ValueError(f"Cargo did not build writers for: {', '.join(sorted(missing))}")
+    return executables
+
+
+def export_bindings(temporary, executables):
+    stages = {}
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("TS_RS_") and key not in OWNER_ENV.values()}
+    for owner, (package, filters) in WRITERS.items():
+        directory = temporary / owner
+        directory.mkdir()
+        export_env = {**env, "TS_RS_EXPORT_DIR": str(directory)}
+        if variable := OWNER_ENV.get(owner):
+            export_env[variable] = str(directory)
+        print(f"Exporting {owner} bindings", flush=True)
+        subprocess.run([executables[package], "--test-threads", "1", *filters], cwd=ROOT, env=export_env, check=True)
+        stages[owner] = directory
+    return stages
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", type=Path, default=ROOT / "app/src/gen")
-    owners = ("core", "model", "protocol", "plans", "roster", *NATIVE_PLAN)
-    for owner in owners:
-        parser.add_argument(f"--{owner}", type=Path, required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--check", action="store_true", help="compare assembled bindings with the reference")
-    mode.add_argument("--stage", type=Path, help="assemble into an empty output directory")
+    mode.add_argument("--check", action="store_true", help="compare Rust output with app/src/gen")
+    mode.add_argument("--write", action="store_true", help="replace app/src/gen with assembled Rust output")
     args = parser.parse_args()
-    stages = {owner: getattr(args, owner) for owner in owners}
+    reference = ROOT / "app/src/gen"
     try:
-        bindings = staged_bindings(args.reference, stages)
+        ownership = binding_owners()
+        find_owners(ownership)
+        with tempfile.TemporaryDirectory(prefix="culprit-bindings-") as directory:
+            bindings = staged_bindings(export_bindings(Path(directory), test_executables()), ownership)
         if args.check:
-            if drift := [name for name, data in bindings.items()
-                         if not (args.reference / name).is_file() or (args.reference / name).read_bytes() != data]:
-                raise ValueError(f"binding drift: {', '.join(sorted(drift))}")
+            compare_bindings(reference, bindings)
         else:
-            output = args.stage.resolve()
-            for source in (args.reference, *stages.values()):
-                source = source.resolve()
-                if output.is_relative_to(source) or source.is_relative_to(output):
-                    raise ValueError("the output directory must be disjoint from inputs")
-            if output.exists() and files_in(output):
-                raise ValueError(f"{output}: the assembly directory must be empty")
-            for name, data in bindings.items():
-                target = output / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
-    except (OSError, ValueError) as error:
+            publish_bindings(reference, bindings)
+        print(f"{len(bindings)} generated UI contracts {'match' if args.check else 'written'}")
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 
 

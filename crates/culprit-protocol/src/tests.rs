@@ -347,4 +347,16 @@ fn export_protocol_declarations() {
     MonitoringGap::export(&config).unwrap();
     MonitoringGapReason::export(&config).unwrap();
     MonitoringScheduleSummary::export(&config).unwrap();
+    use crate::collector_fleet::{
+        ActivityPolicy, FleetInventory, FleetSchedule, FleetTarget, IntervalDiscoveryPage, IntervalDiscoveryRequest,
+        MonitoringPolicy, ScheduledCollection,
+    };
+    ActivityPolicy::export(&config).unwrap();
+    FleetInventory::<(), ()>::export(&config).unwrap();
+    FleetSchedule::<()>::export(&config).unwrap();
+    FleetTarget::<(), ()>::export(&config).unwrap();
+    IntervalDiscoveryPage::<()>::export(&config).unwrap();
+    IntervalDiscoveryRequest::export(&config).unwrap();
+    MonitoringPolicy::export(&config).unwrap();
+    ScheduledCollection::<()>::export(&config).unwrap();
 }

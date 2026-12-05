@@ -1276,8 +1276,8 @@ mod tests {
 fn export_types() {
     if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
         let config = ts_rs::Config::new().with_out_dir(dir);
-        <ImportSource as ts_rs::TS>::export_all(&config).unwrap();
-        <ImportCandidate as ts_rs::TS>::export_all(&config).unwrap();
-        <ImportNotice as ts_rs::TS>::export_all(&config).unwrap();
+        <ImportSource as ts_rs::TS>::export(&config).unwrap();
+        <ImportCandidate as ts_rs::TS>::export(&config).unwrap();
+        <ImportNotice as ts_rs::TS>::export(&config).unwrap();
     }
 }

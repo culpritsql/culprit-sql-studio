@@ -831,6 +831,6 @@ mod typed_opt_in_pins;
 fn export_types() {
     if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
         let config = ts_rs::Config::new().with_out_dir(dir);
-        <PopulationReports as ts_rs::TS>::export_all(&config).unwrap();
+        <PopulationReports as ts_rs::TS>::export(&config).unwrap();
     }
 }

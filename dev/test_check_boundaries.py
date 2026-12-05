@@ -12,7 +12,6 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from generated_bindings import MODEL, NATIVE_PLAN, PLANS, PROTOCOL, ROSTER, staged_bindings
 
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
@@ -270,69 +269,6 @@ class BrowserCatalogTests(unittest.TestCase):
                         br'{"message":"\ud800","message":"valid"}'):
             with self.subTest(payload=payload):
                 self.assertIsNone(BOUNDARIES.packaged_browser_catalog(self.framed(payload)))
-
-
-class GeneratedBindingsTests(unittest.TestCase):
-    def test_only_canonical_writers_can_publish_owned_bindings(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            reference = root / "reference"
-            stages = {owner: root / owner for owner in ("core", "model", "protocol", "plans", "roster", *NATIVE_PLAN)}
-            for path in (reference, *stages.values()):
-                path.mkdir()
-            groups = {"core": {"source-ids.json", "CollectionDescription.ts"}, "model": MODEL,
-                      "protocol": PROTOCOL, "plans": PLANS, "roster": ROSTER, **NATIVE_PLAN}
-            for owner, names in groups.items():
-                for name in names:
-                    (reference / name).parent.mkdir(parents=True, exist_ok=True)
-                    (stages[owner] / name).parent.mkdir(parents=True, exist_ok=True)
-                    (reference / name).write_text(owner)
-                    (stages[owner] / name).write_text(owner)
-            (stages["core"] / "Engine.ts").write_text("recursive shadow")
-            (stages["core"] / "ServerInfo.ts").write_text("recursive shadow")
-            assembled = staged_bindings(reference, stages)
-            self.assertEqual(assembled, {path.relative_to(reference).as_posix(): path.read_bytes()
-                                         for path in reference.rglob("*.ts")} | {"source-ids.json": b"core", "engines.json": b"roster"})
-            nested = "protocol/CollectionDescription.ts"
-            (stages["core"] / "protocol").mkdir()
-            (stages["core"] / nested).write_text("recursive shadow")
-            self.assertEqual(staged_bindings(reference, stages)[nested], b"protocol")
-            self.assertEqual(staged_bindings(reference, stages)["CollectionDescription.ts"], b"core")
-            (stages["protocol"] / nested).write_bytes(b"protocol \t\n")
-            self.assertEqual(staged_bindings(reference, stages)[nested], b"protocol\n")
-            (stages["protocol"] / nested).unlink()
-            with self.assertRaisesRegex(ValueError, "protocol: missing owned bindings: " + nested):
-                staged_bindings(reference, stages)
-            (stages["protocol"] / nested).write_text("protocol")
-            (stages["protocol"] / "Unexpected.ts").write_text("protocol")
-            with self.assertRaisesRegex(ValueError, "protocol: unexpected bindings: Unexpected.ts"):
-                staged_bindings(reference, stages)
-            (stages["protocol"] / "Unexpected.ts").unlink()
-            (stages["core"] / "PortablePlan.ts").write_text("recursive shadow")
-            (stages["core"] / "MssqlPlanFacts.ts").write_text("recursive shadow")
-            self.assertEqual(staged_bindings(reference, stages)["PortablePlan.ts"], b"model")
-            self.assertEqual(staged_bindings(reference, stages)["MssqlPlanFacts.ts"], b"mssql")
-            (reference / "GenericSection.ts").unlink()
-            (reference / "JobsSection.ts").unlink()
-            shared = {
-                "GenericSection.ts": b"model", "JobsSection.ts": b"model",
-                "PeriodStats.ts": b"model", "OutboxRecovery.ts": b"protocol",
-            }
-            for name in shared:
-                (stages["core"] / name).write_text("recursive shadow")
-            assembled = staged_bindings(reference, stages)
-            self.assertEqual({name: assembled[name] for name in shared}, shared)
-            (stages["yugabyte"] / "MssqlPlanFacts.ts").write_text("foreign output")
-            with self.assertRaisesRegex(ValueError, "yugabyte: unexpected bindings: MssqlPlanFacts.ts"):
-                staged_bindings(reference, stages)
-            (stages["yugabyte"] / "MssqlPlanFacts.ts").unlink()
-            (stages["roster"] / "Engine.ts").unlink()
-            with self.assertRaisesRegex(ValueError, "roster: missing owned bindings: Engine.ts"):
-                staged_bindings(reference, stages)
-            (stages["roster"] / "Engine.ts").write_text("canonical")
-            (stages["model"] / "Engine.ts").write_text("unowned output")
-            with self.assertRaisesRegex(ValueError, "model: unexpected bindings: Engine.ts"):
-                staged_bindings(reference, stages)
 
 
 class BrowserWorkflowInputTests(unittest.TestCase):

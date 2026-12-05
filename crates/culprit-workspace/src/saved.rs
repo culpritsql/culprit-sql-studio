@@ -211,7 +211,7 @@ mod tests {
 fn export_types() {
     if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
         let config = ts_rs::Config::new().with_out_dir(dir);
-        <SavedQuery as ts_rs::TS>::export_all(&config).unwrap();
-        <SaveQuery as ts_rs::TS>::export_all(&config).unwrap();
+        <SavedQuery as ts_rs::TS>::export(&config).unwrap();
+        <SaveQuery as ts_rs::TS>::export(&config).unwrap();
     }
 }

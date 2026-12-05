@@ -165,12 +165,12 @@ pub struct ConnectionSettings {
 fn export_types() {
     if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
         let config = ts_rs::Config::new().with_out_dir(dir);
-        <ConnectionInfo as ts_rs::TS>::export_all(&config).unwrap();
-        <ConnectionSaveWarning as ts_rs::TS>::export_all(&config).unwrap();
-        <EventsRequest as ts_rs::TS>::export_all(&config).unwrap();
-        <EventLog as ts_rs::TS>::export_all(&config).unwrap();
-        <NewConnection as ts_rs::TS>::export_all(&config).unwrap();
-        <ParsedConnection as ts_rs::TS>::export_all(&config).unwrap();
-        <ConnectionSettings as ts_rs::TS>::export_all(&config).unwrap();
+        <ConnectionInfo as ts_rs::TS>::export(&config).unwrap();
+        <ConnectionSaveWarning as ts_rs::TS>::export(&config).unwrap();
+        <EventsRequest as ts_rs::TS>::export(&config).unwrap();
+        <EventLog as ts_rs::TS>::export(&config).unwrap();
+        <NewConnection as ts_rs::TS>::export(&config).unwrap();
+        <ParsedConnection as ts_rs::TS>::export(&config).unwrap();
+        <ConnectionSettings as ts_rs::TS>::export(&config).unwrap();
     }
 }

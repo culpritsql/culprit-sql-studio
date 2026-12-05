@@ -1030,8 +1030,16 @@ knowledge. The native composition binds that knowledge to the matching owner.
 
 `culprit_model::SnapshotBase` carries the portable workload, plans, catalog, settings, counters and source
 coverage. Concrete native inputs are bound to that base and supply typed contributions. A generic check
-reads the admitted scan and the evidence it asks for. Types shown by the UI derive `ts_rs::TS`. Use the
-owning crate's binding exporter to regenerate `app/src/gen`.
+reads the admitted scan and the evidence it asks for. Types shown by the UI derive `ts_rs::TS`.
+From the repository root, run `python3 -B dev/generated_bindings.py --write` to regenerate
+`app/src/gen`. Each Rust writer exports to an empty staging directory. The assembler selects the
+canonical owner for each declaration and JSON catalog. Run the same command with `--check`
+to check the whole directory and its bytes without changing the checkout. Linux CI runs that check.
+
+When adding or removing a public binding, update its Rust writer and the owner's file inventory
+in `dev/generated_bindings.py` or `dev/generated-bindings-core.txt`. Regeneration publishes the
+declared set, so a removed binding disappears from `app/src/gen` with its inventory entry.
+Review the generated diff before committing it.
 
 A saved scan is read with this version's checks. Whenever one is loaded (`culprit analyze`, the latest report the app,
 CLI, MCP and exports show, the index advisor, the digest), the saved-report service (`reporting.rs`) runs the pipeline

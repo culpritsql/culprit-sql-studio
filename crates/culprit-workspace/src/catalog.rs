@@ -130,8 +130,8 @@ mod tests {
 fn export_types() {
     if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
         let config = ts_rs::Config::new().with_out_dir(dir);
-        <Catalog as ts_rs::TS>::export_all(&config).unwrap();
-        <CatalogTable as ts_rs::TS>::export_all(&config).unwrap();
-        <CatalogColumn as ts_rs::TS>::export_all(&config).unwrap();
+        <Catalog as ts_rs::TS>::export(&config).unwrap();
+        <CatalogTable as ts_rs::TS>::export(&config).unwrap();
+        <CatalogColumn as ts_rs::TS>::export(&config).unwrap();
     }
 }

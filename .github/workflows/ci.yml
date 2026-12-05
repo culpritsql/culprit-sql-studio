@@ -41,6 +41,7 @@ jobs:
           python3 -B -m unittest discover -s dev -p test_smoke_providers.py
           python3 -B -m unittest discover -s dev -p test_mysql_replication_fixture.py
           python3 -B -m unittest discover -s dev -p test_check_boundaries.py
+          python3 -B -m unittest discover -s dev -p test_generated_bindings.py
           python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
           python3 dev/catalog.py stale --check
           python3 -B dev/catalog.py ownership --check
@@ -81,19 +82,10 @@ jobs:
         run: "cargo test --locked -p culprit-workspace --no-default-features --test all plugin::"
       - name: Test
         run: cargo test --locked --workspace --exclude culprit-app
-      # The tests above regenerate app/src/gen from the Rust model: a difference means the committed contracts are stale,
-      # even when the old TypeScript still compiles. Once is enough: the generated text doesn't depend on the OS.
+      # Use isolated Rust writers so the check can see stale bytes even when old TypeScript still compiles.
       - name: Generated UI contracts match the Rust model
         if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          git diff --exit-code -- app/src/gen
-          untracked=$(git ls-files --others --exclude-standard -- app/src/gen)
-          if [ -n "$untracked" ]; then
-            echo "Generated but not committed:"
-            echo "$untracked"
-            exit 1
-          fi
+        run: python3 -B dev/generated_bindings.py --check
       - name: Typecheck, test and lint the UI
         working-directory: app
         run: |

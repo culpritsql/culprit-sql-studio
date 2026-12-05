@@ -88,17 +88,19 @@ fn ordered_roster_facts_match_the_parent_wire_file() {
     }
     let text = serde_json::to_string_pretty(&InOrder(&roster)).expect("facts") + "\n";
     assert_eq!(text, include_str!("tests/engine_facts_parent.json"));
-    if let Ok(dir) = std::env::var("TS_RS_EXPORT_DIR") {
-        let source_ids =
-            serde_json::to_string_pretty(&crate::source_id::exported_catalog()).expect("source-ids") + "\n";
-        std::fs::write(std::path::Path::new(&dir).join("source-ids.json"), source_ids)
-            .expect("app/src/gen/source-ids.json");
-    }
+}
+
+#[test]
+fn export_source_catalog() {
+    let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else { return };
+    let source_ids = serde_json::to_string_pretty(&crate::source_id::exported_catalog()).expect("source-ids") + "\n";
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(std::path::Path::new(&directory).join("source-ids.json"), source_ids).unwrap();
 }
 
 // The protocol exports the generic signatures. The desktop uses the concrete native evidence composition.
 #[test]
-fn export_archive_reply_types() {
+fn export_composed_reply_types() {
     use ts_rs::{Config, TS};
 
     #[derive(TS)]
@@ -117,12 +119,37 @@ fn export_archive_reply_types() {
     #[allow(dead_code)]
     #[ts(rename = "WarehouseWindowReport")]
     struct Window(crate::WarehouseWindowReport);
+    #[derive(TS)]
+    #[allow(dead_code)]
+    #[ts(rename = "FleetInventory")]
+    struct Inventory(crate::telemetry::FleetInventory);
+    #[derive(TS)]
+    #[allow(dead_code)]
+    #[ts(rename = "FleetTarget")]
+    struct Target(crate::telemetry::FleetTarget);
+    #[derive(TS)]
+    #[allow(dead_code)]
+    #[ts(rename = "FleetSchedule")]
+    struct Schedule(crate::telemetry::FleetSchedule);
+    #[derive(TS)]
+    #[allow(dead_code)]
+    #[ts(rename = "ScheduledCollection")]
+    struct Collection(crate::telemetry::ScheduledCollection);
+    #[derive(TS)]
+    #[allow(dead_code)]
+    #[ts(rename = "IntervalDiscoveryPage")]
+    struct IntervalPage(crate::telemetry::IntervalDiscoveryPage);
 
     let config = Config::from_env();
     Resource::export(&config).unwrap();
     Resources::export(&config).unwrap();
     Artifacts::export(&config).unwrap();
     Window::export(&config).unwrap();
+    Inventory::export(&config).unwrap();
+    Target::export(&config).unwrap();
+    Schedule::export(&config).unwrap();
+    Collection::export(&config).unwrap();
+    IntervalPage::export(&config).unwrap();
 }
 
 #[test]
@@ -134,6 +161,7 @@ fn export_clickhouse_observation_sources() {
         sources.insert(kind.as_str().unwrap().to_owned(), (*source).into());
     }
     let contents = serde_json::to_string_pretty(&sources).unwrap() + "\n";
+    std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(std::path::Path::new(&directory).join("clickhouse-observation-sources.json"), contents).unwrap();
 }
 
