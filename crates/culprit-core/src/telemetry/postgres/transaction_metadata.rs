@@ -3,9 +3,10 @@ use super::*;
 use crate::telemetry::PostgresQuestion;
 use std::collections::BTreeSet;
 
-pub const POSTGRES_TRANSACTION_METADATA_SOURCE: &str = "postgres-transaction-metadata";
-pub const MAX_TRANSACTION_METADATA_BACKENDS: usize = 32;
 pub use culprit_postgres_knowledge::retention::MAX_TRANSACTION_METADATA_RETAINERS;
+pub use culprit_postgres_knowledge::transaction_metadata::{
+    MAX_TRANSACTION_METADATA_BACKENDS, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruCounters, PostgresSlruKind,
+};
 
 /// Native wait-family semantics supplied by the provider, never inferred from arbitrary lock counts or SQL.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,71 +72,6 @@ impl PostgresSubtransactionCache {
             && self.transaction_started_at.as_deref().is_none_or(|at| canonical_time(at).is_ok())
             && self.actor.key.transaction.as_deref().is_none_or(|at| Some(at) == self.transaction_started_at.as_deref())
             && (!self.actor.idle || !self.actor.statement.is_available())
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PostgresSlruKind {
-    Subtransaction,
-    MultiXactMember,
-    MultiXactOffset,
-}
-/// A cluster-shared point of cumulative operations. stats_reset is independent of the process epoch.
-/// These totals are neither an interval rate nor I/O owned by any observed request.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PostgresSlruCounters {
-    pub kind: PostgresSlruKind,
-    pub native_name: String,
-    pub observed_at: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub stats_reset: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub blocks_zeroed: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub blocks_hit: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub blocks_read: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub blocks_written: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub blocks_exists: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub flushes: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub truncates: Option<String>,
-}
-impl PostgresSlruCounters {
-    pub fn is_valid(&self) -> bool {
-        let name_matches = match self.kind {
-            PostgresSlruKind::Subtransaction => matches!(self.native_name.as_str(), "Subtrans" | "subtransaction"),
-            PostgresSlruKind::MultiXactMember => {
-                matches!(self.native_name.as_str(), "MultiXactMember" | "multixact_member")
-            }
-            PostgresSlruKind::MultiXactOffset => {
-                matches!(self.native_name.as_str(), "MultiXactOffset" | "multixact_offset")
-            }
-        };
-        name_matches
-            && canonical_time(&self.observed_at).is_ok()
-            && self.stats_reset.as_deref().is_none_or(|reset| canonical_time(reset).is_ok())
-            && [
-                &self.blocks_zeroed,
-                &self.blocks_hit,
-                &self.blocks_read,
-                &self.blocks_written,
-                &self.blocks_exists,
-                &self.flushes,
-                &self.truncates,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| value.parse::<i64>().is_ok_and(|parsed| parsed >= 0 && parsed.to_string() == *value))
     }
 }
 
