@@ -2009,7 +2009,6 @@ fragment = "crates/culprit-plans/locales/plans"
 browser = true
 prefixes = [
     "core.deadlock.",
-    "core.plan.sample.",
     "core.plan.warning.",
     "core.plan.warning_phrase.",
     "core.plan_compare.",
@@ -2992,6 +2991,7 @@ prefixes = [
     "common.error.",
     "common.list.",
     "common.month.",
+    "core.plan.sample.",
     "core.sql.lex.",
 ]
 keys = [
