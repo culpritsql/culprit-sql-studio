@@ -39,6 +39,7 @@ struct State {
     live_timeout: AtomicBool,
     malformed_discovery: AtomicBool,
     stop_discovery: AtomicBool,
+    uncertain_after_discovery: AtomicBool,
     entered: tokio::sync::Notify,
 }
 struct FixtureProvider(Arc<State>);
@@ -51,6 +52,9 @@ impl culprit_core::TelemetryProvider for FixtureProvider {
         self.0.entered.notify_one();
         if self.0.stop_discovery.load(Ordering::Acquire) {
             std::future::pending::<()>().await;
+        }
+        if self.0.uncertain_after_discovery.swap(false, Ordering::AcqRel) {
+            self.0.uncertain.store(true, Ordering::Release);
         }
         let from = if self.0.malformed_discovery.load(Ordering::Acquire) {
             "2026-11-10T07:00:00Z"
@@ -1957,7 +1961,7 @@ async fn a_peer_acknowledgement_cannot_reuse_a_cached_provider_with_uncertain_sh
         profile: None,
     };
     ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap();
-    state.uncertain.store(true, Ordering::SeqCst);
+    state.uncertain_after_discovery.store(true, Ordering::SeqCst);
     let error = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "quiet work reused its cached provider");
