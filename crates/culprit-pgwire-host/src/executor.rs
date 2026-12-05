@@ -2,11 +2,11 @@
 use std::time::Instant;
 
 use culprit_core::{ConnectionSpec, Environment, Error, ExplainMode, Plan, PlanKind, Result, ResultSet, t};
-use culprit_pgwire::{SettledClient, WireClient, rows::tagged};
+use culprit_pgwire::{WireClient, rows::tagged};
 use tokio_postgres::types::Type;
 
 use crate::{
-    connect::{Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state},
+    connect::{AdmittedSession, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state},
     generic,
     helpers::leading_keyword,
     results,
@@ -82,7 +82,7 @@ impl SqlExecutor {
     }
 
     /// Plan or measure one statement. The owner can enrich an estimated plan on the same settled session.
-    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<(Plan, Option<SettledClient>)> {
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<(Plan, Option<AdmittedSession>)> {
         let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let analyze_option = self.connector.policy().plan.analyze_option;
         match mode {
@@ -158,14 +158,12 @@ impl SqlExecutor {
     /// Execute a provider-declared virtual-index experiment on its checked session.
     pub async fn virtual_indexes(
         &self,
-        client: &WireClient,
+        session: &AdmittedSession,
         sql: &str,
         indexes: &[String],
         experiment: &VirtualIndexes,
     ) -> Result<Plan> {
-        if !std::ptr::eq(client.policy, self.connector.policy()) {
-            return Err(culprit_core::EngineRefusal::InvalidSource.into());
-        }
+        let client = session.client_for(self.connector.policy())?;
         let grammar = self.connector.owner().grammar();
         let statement = culprit_core::sql::single_statement_for_grammar(sql, grammar)?;
         let namespace = query_one(client, experiment.namespace_sql).await?.and_then(|row| row.text("schema"));

@@ -160,7 +160,7 @@ impl YugabyteProvider {
                 )
                 .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
             }
-            self.execution.virtual_indexes(client, sql, indexes, &wire::VIRTUAL_INDEXES).await
+            self.execution.virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES).await
         }
         .await;
         session.finish(outcome).await

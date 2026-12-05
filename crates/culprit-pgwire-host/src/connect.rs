@@ -10,10 +10,9 @@ use culprit_core::{
     message, t, transport_error,
 };
 use culprit_pgwire::{
-    ObservedSession, SettledClient,
+    ObservedSession, SettledClient, WireClient,
     tls::{TlsFailure, Verification},
 };
-use rustls::CertificateError;
 #[cfg(any(test, feature = "native-test-support"))]
 use tokio_postgres::Client;
 use tokio_postgres::config::SslMode;
@@ -52,6 +51,31 @@ pub struct Connector {
     pub observation: culprit_core::ProviderReadContext,
     pub host: String,
     pub port: u16,
+}
+
+/// A live wire session bound to the policy that admitted its connection.
+#[must_use = "finish the session to confirm driver shutdown"]
+pub struct AdmittedSession {
+    wire: SettledClient,
+    policy: &'static WirePolicy,
+}
+
+impl AdmittedSession {
+    pub fn client(&self) -> &WireClient {
+        self.wire.client()
+    }
+
+    pub(crate) fn client_for(&self, policy: &WirePolicy) -> Result<&WireClient> {
+        if std::ptr::eq(self.policy, policy) {
+            Ok(self.client())
+        } else {
+            Err(culprit_core::EngineRefusal::InvalidSource.into())
+        }
+    }
+
+    pub async fn finish<T>(self, result: Result<T>) -> Result<T> {
+        self.wire.finish(result).await
+    }
 }
 
 impl Connector {
@@ -191,15 +215,15 @@ impl Connector {
         culprit_pgwire::cancel(token, self.tls.clone()).await.map_err(map_error)
     }
 
-    /// Open a linear interactive session with Culprit's safety settings applied. Callers MUST settle it via [`SettledClient::finish`].
-    pub async fn connect_settled(&self, limits: SessionLimits) -> Result<SettledClient> {
+    /// Open a linear interactive session with Culprit's safety settings applied. Callers MUST settle it via [`AdmittedSession::finish`].
+    pub async fn connect_settled(&self, limits: SessionLimits) -> Result<AdmittedSession> {
         self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::UnhookedEnrichment);
         let session = self.connect_unconfigured().await?;
         let settled = SettledClient::from_observed(session);
         if let Err(err) = settled.client().batch_execute(&session_setup(limits)).await.map_err(map_error) {
             return settled.finish(Err(err)).await;
         }
-        Ok(settled)
+        Ok(AdmittedSession { wire: settled, policy: self.policy })
     }
 
     /// Raw test-fixture client handle; forbidden in production code by `dev/check-boundaries.py`.
@@ -522,6 +546,26 @@ mod tests {
         let error = admitted_connector(connection).err().unwrap();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("collection.invalid_source"));
+    }
+
+    #[tokio::test]
+    async fn a_planner_cannot_use_another_owners_open_session() {
+        use tokio::io::AsyncReadExt;
+
+        let (raw, driver, mut peer) = culprit_pgwire::wire_fixture::connected_peer().await;
+        let observed = ObservedSession::fixture(raw, None, driver, culprit_read::ReadFence::default());
+        let policy = crate::policy::fixture(engine_ids::POSTGRES);
+        let session = AdmittedSession { wire: SettledClient::from_observed(observed), policy };
+        assert!(session.client_for(policy).is_ok());
+        assert!(session.client_for(crate::policy::fixture(engine_ids::YUGABYTE)).is_err());
+
+        let server = async move {
+            let mut frame = [0; 5];
+            peer.read_exact(&mut frame).await.unwrap();
+            assert_eq!(frame, [b'X', 0, 0, 0, 4], "closing is the only permitted wire operation");
+        };
+        let (settled, ()) = tokio::join!(session.finish(Ok(())), server);
+        settled.unwrap();
     }
 
     #[test]

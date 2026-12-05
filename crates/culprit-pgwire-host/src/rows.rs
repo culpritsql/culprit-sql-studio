@@ -4,7 +4,7 @@ use culprit_core::{
     telemetry::CollectionStop,
 };
 use culprit_pgwire::rows::{Row, SimpleQuery};
-use tokio_postgres::{SimpleQueryMessage, SimpleQueryRow};
+use tokio_postgres::SimpleQueryMessage;
 
 use crate::read::{NativeReadFailure, NativeResult};
 
