@@ -1,5 +1,8 @@
 //! Each gauge has one native subject and one immutable row position per capture.
-use super::*;
+use super::{ReplicationGauge, ReplicationGaugeSample};
+use crate::telemetry::{CollectionDescription, TelemetryRecord};
+use culprit_model::{NativeIdentity, Result};
+use culprit_protocol::CollectionStop;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]

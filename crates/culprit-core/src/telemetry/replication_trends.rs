@@ -2,14 +2,20 @@
 use super::*;
 mod channels;
 mod member_history;
-pub use member_history::*;
+pub use member_history::{
+    ReplicationMemberCondition, ReplicationMemberCounters, ReplicationMemberIdentity, ReplicationMemberInterval,
+    ReplicationMemberReading,
+};
 mod history;
 mod mysql;
 mod pressure;
 mod readings;
 pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationHistory, ReplicationHistoryBoundary};
-pub use pressure::*;
-pub use readings::*;
+pub use pressure::{ReplicationPressurePoint, ReplicationPressureTrigger};
+pub use readings::{
+    ReplicationGaugeKey, ReplicationGaugeReading, ReplicationPressureConfirmation, ReplicationReadings,
+    replication_scope_complete,
+};
 
 pub fn replication_trend_context(source: &CollectionDescription) -> Option<NativeReadContext> {
     if let Some(context) = mysql::engine_trend_context(source) {

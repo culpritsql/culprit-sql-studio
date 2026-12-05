@@ -2645,6 +2645,35 @@ def cli_store_sites(root):
     return [f"{path.relative_to(root)} [{', '.join(keys)}] {name}" for name, keys in sorted(stores.items())]
 
 
+# Include inline tests, integration fixtures under src, and include!-only files in the namespace contract.
+CORE_PUBLIC_GLOB_CEILING = 324
+CORE_PARENT_GLOB_CEILING = 1274
+
+
+def core_namespace_ceilings(root):
+    public_globs = []
+    parent_globs = []
+    for path in sorted((root / "crates/culprit-core/src").rglob("*.rs")):
+        syntax = mask_tokens(path.read_text(), literals=True)
+        for declaration in USE.finditer(syntax):
+            end = syntax.find(";", declaration.end())
+            if end < 0:
+                continue
+            tree = syntax[declaration.end():end]
+            if "*" not in tree:
+                continue
+            for parts, _ in import_paths(tree):
+                if parts[-1] != "*":
+                    continue
+                site = location(path.relative_to(root), syntax, declaration.start(), "::".join(parts))
+                if declaration[1]:
+                    public_globs.append(site)
+                if parts[:-1] and all(part == "super" for part in parts[:-1]):
+                    parent_globs.append(site)
+    yield "glob re-export", "culprit-core", CORE_PUBLIC_GLOB_CEILING, public_globs
+    yield "parent glob import", "culprit-core", CORE_PARENT_GLOB_CEILING, parent_globs
+
+
 def architecture_ceilings(root, rust=None):
     rust = rust or RustSources(root)
     crates = root / "crates"
@@ -2679,6 +2708,7 @@ def architecture_ceilings(root, rust=None):
             scope = knowledge.relative_to(crates).as_posix()
             owner = knowledge.parent.parent.name
             yield "foreign engine name", scope, 0, list(foundation_engine_sites(root, knowledge, rust, owner=owner))
+    yield from core_namespace_ceilings(root)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
     yield from secret_access_ceilings(root, rust, location)

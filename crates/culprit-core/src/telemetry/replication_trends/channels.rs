@@ -1,5 +1,7 @@
-use super::*;
+use super::{ReplicationGauge, ReplicationGaugeSample};
+use crate::telemetry::{CollectionDescription, CounterNature, ReplicationFact, ReplicationObservation};
 use culprit_check_kit::replication::{ChannelMeasurement, ChannelObservation};
+use culprit_model::ObservationBounds;
 
 pub(super) fn sample(source: &CollectionDescription, row: &ReplicationObservation) -> Option<ReplicationGaugeSample> {
     let policy = crate::engines::native_spec_for_id(&source.target.engine()).replication_channel()?;

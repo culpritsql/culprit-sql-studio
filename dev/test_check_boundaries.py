@@ -1274,6 +1274,23 @@ class ArchitectureCeilingTests(unittest.TestCase):
         return next(sites for name, owner, _, sites in BOUNDARIES.architecture_ceilings(self.root)
                     if owner == scope and name == rule)
 
+    def test_core_namespace_counts_nested_groups_and_test_sources(self):
+        self.write("crates/culprit-core/src/retained.rs", r'''
+            // pub use unrelated::*;
+            const TEXT: &str = r#"use super::*;"#;
+            pub use declared::{Item, nested::{*}, detail::*};
+            use crate::schema::{known::*, chosen::Field};
+            #[cfg(test)]
+            mod tests {
+                pub(super) use super::{self, *};
+                use super::super::*;
+            }
+        ''')
+        observed = {rule: sites for rule, _, _, sites in BOUNDARIES.core_namespace_ceilings(self.root)}
+        self.assertEqual(len(observed["glob re-export"]), 3)
+        self.assertEqual(len(observed["parent glob import"]), 2)
+        self.assertTrue(any("declared::nested::*" in site for site in observed["glob re-export"]))
+
     def test_final_layout_checks_both_analysis_roots(self):
         core = "crates/culprit-core/src/analysis"
         checks = "crates/culprit-checks/src"
