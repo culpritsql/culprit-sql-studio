@@ -16,7 +16,7 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
         SnapshotDataset::Indexes => {
             for index in &snapshot.indexes {
                 if let Some(configuration) = index.mssql.as_ref().and_then(|m| m.configuration.as_deref()) {
-                    if !configuration.is_for_index(index) {
+                    if !configuration.is_for_index(&index.schema, &index.table, &index.name) {
                         return Err(locate_error!(invalid()));
                     }
                     configurations.push((configuration, None));
@@ -26,7 +26,7 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
         SnapshotDataset::Tables => {
             for table in &snapshot.tables {
                 if let Some(configuration) = table.mssql.as_ref().and_then(|m| m.heap_configuration.as_deref()) {
-                    if !configuration.is_for_table(table) {
+                    if !configuration.is_for_table(&table.schema, &table.name, table.is_heap) {
                         return Err(locate_error!(invalid()));
                     }
                     configurations.push((configuration, None));
@@ -50,7 +50,7 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
 
 pub fn explain_index(snapshot: &Snapshot, index: &crate::IndexStat) -> Result<Option<IndexConfigurationReport>> {
     let Some(configuration) = index.mssql.as_ref().and_then(|m| m.configuration.as_deref()) else { return Ok(None) };
-    if !configuration.is_for_index(index) {
+    if !configuration.is_for_index(&index.schema, &index.table, &index.name) {
         return Err(locate_error!(invalid()));
     }
     selected(snapshot, SnapshotDataset::Indexes, configuration).map(Some)
@@ -59,7 +59,7 @@ pub fn explain_heap(snapshot: &Snapshot, table: &crate::TableStat) -> Result<Opt
     let Some(configuration) = table.mssql.as_ref().and_then(|m| m.heap_configuration.as_deref()) else {
         return Ok(None);
     };
-    if !configuration.is_for_table(table) {
+    if !configuration.is_for_table(&table.schema, &table.name, table.is_heap) {
         return Err(locate_error!(invalid()));
     }
     selected(snapshot, SnapshotDataset::Tables, configuration).map(Some)

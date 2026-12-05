@@ -9,7 +9,7 @@ use culprit_core::telemetry::MssqlDataset;
 fn request(focus: CacheEntryMemoryFocus) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::MssqlFact::cache_entry_memory_selection(Box::new(focus)),
+        selection: culprit_core::facts::mssql::cache_entry_memory_selection(Box::new(focus)),
         budget: CollectionBudget { page_rows: 1, ..CollectionBudget::default() },
     }
 }

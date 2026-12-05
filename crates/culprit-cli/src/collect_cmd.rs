@@ -527,7 +527,7 @@ mod tests {
             if name == "resource-pool-settings" {
                 assert_eq!(
                     args.request(test_recipes()).unwrap().selection,
-                    culprit_core::facts::MssqlFact::resource_pool_settings_selection()
+                    culprit_core::facts::mssql::resource_pool_settings_selection()
                 );
             }
             let cli = crate::Cli::try_parse_from(base.into_iter().chain([

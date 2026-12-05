@@ -137,7 +137,7 @@ impl Captured {
                             culprit_core::facts::MssqlFact::FullTextPopulationsScope { target, .. },
                         )),
                     ..
-                } => culprit_core::facts::MssqlFact::full_text_populations_selection(target.clone()),
+                } => culprit_core::facts::mssql::full_text_populations_selection(target.clone()),
                 SourceObservation::Snapshot {
                     header: None,
                     scope:
@@ -146,7 +146,7 @@ impl Captured {
                             ..
                         })),
                     ..
-                } => culprit_core::facts::MssqlFact::table_memory_selection(target.clone()),
+                } => culprit_core::facts::mssql::table_memory_selection(target.clone()),
                 _ => CollectionSelection::plain_snapshot(source.observation.snapshot().unwrap().dataset),
             },
             budget: CollectionBudget::default(),

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
+use culprit_core::telemetry::{DefinitionPayload, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable};
 pub(crate) fn row() -> Rec {
     let definition = "([amount]>=(42))";
     Rec::of(&[

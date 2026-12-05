@@ -60,6 +60,14 @@ pub mod source_id {
     pub const MISSING_INDEXES: &str = "missing_indexes";
     pub const FORWARDED_FETCHES: &str = "forwarded_fetches";
     pub const TUNING: &str = "tuning";
+    pub const INSTANCE_RESOURCES: &str = culprit_mssql::read_sources::resources::INSTANCE_RESOURCES.id;
+    pub const TABLE_MEMORY: &str = culprit_mssql::read_sources::resources::TABLE_MEMORY.id;
+    pub const FULL_TEXT_POPULATIONS: &str = culprit_mssql::read_sources::resources::FULL_TEXT_POPULATIONS.id;
+    pub const CDC_STATUS: &str = culprit_mssql::read_sources::resources::CDC_STATUS.id;
+    pub const CDC_SCANS: &str = culprit_mssql::read_sources::resources::CDC_SCANS.id;
+    pub const CDC_ERRORS: &str = culprit_mssql::read_sources::resources::CDC_ERRORS.id;
+    pub const CHANGE_FEED_SCANS: &str = culprit_mssql::read_sources::resources::CHANGE_FEED_SCANS.id;
+    pub const CHANGE_FEED_ERRORS: &str = culprit_mssql::read_sources::resources::CHANGE_FEED_ERRORS.id;
     pub const COLUMNSTORE_ROWGROUPS: &str = culprit_mssql::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
     pub const INDEX_OPERATIONS: &str = "index operations";
     pub const INDEX_CONTENTION: &str = "index contention";
@@ -162,7 +170,7 @@ pub mod source_id {
             ("OPEN_TRANSACTIONS", OPEN_TRANSACTIONS),
             ("PERSISTENT_VERSION_STORE", PERSISTENT_VERSION_STORE),
             ("STATEMENT_RUNTIME_CACHE", crate::telemetry::CACHED_RUNTIME_READ_SOURCE),
-            ("INSTANCE_RESOURCES", crate::telemetry::INSTANCE_RESOURCES_SOURCE),
+            ("INSTANCE_RESOURCES", INSTANCE_RESOURCES),
             ("DATABASE_PROPERTIES", crate::telemetry::DATABASE_PROPERTIES_SOURCE),
             ("HYPERSCALE_LOG_COMPONENTS", crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE),
             ("CONFIGURED_LOG_RATES", crate::telemetry::CONFIGURED_LOG_RATES_SOURCE),
@@ -242,20 +250,20 @@ pub mod source_id {
         crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE,
         crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE,
         BACKUP_HISTORY,
-        crate::telemetry::MSSQL_TABLE_MEMORY_SOURCE,
+        TABLE_MEMORY,
         COLUMNSTORE_ROWGROUPS,
-        crate::telemetry::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
+        FULL_TEXT_POPULATIONS,
         crate::telemetry::MSSQL_CHANGE_FEED_STATUS_SOURCE,
-        crate::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE,
-        crate::telemetry::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
-        crate::telemetry::MSSQL_CDC_STATUS_SOURCE,
-        crate::telemetry::MSSQL_CDC_SCANS_SOURCE,
-        crate::telemetry::MSSQL_CDC_ERRORS_SOURCE,
+        CHANGE_FEED_SCANS,
+        CHANGE_FEED_ERRORS,
+        CDC_STATUS,
+        CDC_SCANS,
+        CDC_ERRORS,
         crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
         crate::telemetry::MSSQL_CPU_NODES_SOURCE,
         crate::telemetry::MSSQL_MEMORY_NODES_SOURCE,
         crate::telemetry::MSSQL_POOL_SETTINGS_SOURCE,
-        crate::telemetry::INSTANCE_RESOURCES_SOURCE,
+        INSTANCE_RESOURCES,
         crate::telemetry::MSSQL_CPU_POOLS_SOURCE,
         crate::telemetry::MSSQL_CPU_HISTORY_SOURCE,
         DOCDB_EPOCHS,

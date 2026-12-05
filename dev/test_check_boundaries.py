@@ -3755,12 +3755,19 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_semantic_boundaries(root)
             retired.unlink()
 
-            two_enums = root / "crates/culprit-core/src/facts/mssql.rs"
-            two_enums.parent.mkdir(parents=True, exist_ok=True)
-            two_enums.write_text("pub enum MssqlFact {}\npub enum ExtraMssqlEnum {}\n")
-            with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+            native_fact = root / "crates/culprit-core/src/facts/mssql.rs"
+            native_fact.parent.mkdir(parents=True, exist_ok=True)
+            native_fact.write_text("pub enum MssqlFact {}\n")
+            with self.assertRaisesRegex(RuntimeError, "must bind MssqlFact to its Knowledge declaration"):
                 BOUNDARIES.verify_semantic_boundaries(root)
-            two_enums.unlink()
+            native_owner = root / "crates/engines/mssql/knowledge"
+            native_owner.joinpath("src").mkdir(parents=True)
+            native_owner.joinpath("Cargo.toml").write_text('[package]\nname = "culprit-mssql"\n')
+            native_owner.joinpath("src/lib.rs").write_text("pub mod facts;\n")
+            native_owner.joinpath("src/facts.rs").write_text("pub enum MssqlFact<Host> { Receipt(Host) }\n")
+            native_fact.write_text("pub type MssqlFact = culprit_mssql::facts::MssqlFact<Receipt>;\n")
+            BOUNDARIES.verify_engine_fact_catalogs(root, BOUNDARIES.RustSources(root))
+            native_fact.unlink()
 
             untagged = root / "crates/culprit-core/src/observation.rs"
             untagged.parent.mkdir(parents=True, exist_ok=True)

@@ -26,7 +26,8 @@ impl SnapshotRecipe for Columns {
             Self::SOURCE.name.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlColumn(Box::new(
-                    columns::decode_in(row, *limit, engine.grammar())?.definition,
+                    culprit_mssql_knowledge::catalog::columns::NativeColumn::decode(row, *limit, engine.grammar())?
+                        .definition,
                 )),
             )),
         )?))

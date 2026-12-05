@@ -117,8 +117,12 @@ struct Focus<'a> {
     resource: &'a ObservedWaitResource,
 }
 
-impl MssqlFact {
-    pub(crate) fn project_observation(&self, value: &SourceObservation) -> Result<Value> {
+pub(crate) trait MssqlPublicationContext {
+    fn project_observation(&self, value: &SourceObservation) -> Result<Value>;
+}
+
+impl MssqlPublicationContext for MssqlFact {
+    fn project_observation(&self, value: &SourceObservation) -> Result<Value> {
         let projected = match (value, self) {
             (
                 SourceObservation::Snapshot { snapshot, header: None, .. },

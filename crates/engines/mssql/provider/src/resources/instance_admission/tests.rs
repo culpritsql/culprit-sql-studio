@@ -1,6 +1,7 @@
 use super::super::admit_instance_resources;
 use super::*;
 use crate::resources::test_support::{FakeRead, instance_pressure_row, replace};
+use crate::value::{Rec, Val};
 
 #[tokio::test]
 async fn healthy_native_instance_point_uses_one_read_without_azure_percentages_or_retry() {
@@ -277,7 +278,7 @@ async fn denied_missing_and_all_lifecycle_stops_remain_fail_closed_without_follo
 
 #[test]
 fn native_population_caps_precede_all_classification_and_aggregation() {
-    let query = sql::query();
+    let query = instance_pressure_sql();
     assert!(!query.contains("WHERE"), "a filtered native census can scan unlimited unrelated rows before TOP");
     for raw_population in [
         "FROM (SELECT TOP(1025) status,is_online,runnable_tasks_count,work_queue_count,failed_to_create_worker FROM sys.dm_os_schedulers) native",

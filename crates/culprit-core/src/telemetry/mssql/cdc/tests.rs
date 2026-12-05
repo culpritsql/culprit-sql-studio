@@ -138,6 +138,17 @@ fn raw_export_binds_vendor_dataset_original_owner_and_native_bounds() {
     assert!(!unknown.is_valid());
 }
 #[test]
+fn restored_cdc_point_rejects_a_clock_outside_the_original_read() {
+    let mut wire = serde_json::to_value(point()).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let restored: MssqlCdcObservation = serde_json::from_value(wire.clone()).unwrap();
+    assert!(roster.admit_value(&restored).is_ok());
+    wire["observed_at"] = serde_json::json!("2020-01-03T00:00:00Z");
+    let changed: MssqlCdcObservation = serde_json::from_value(wire).unwrap();
+    assert!(!changed.is_valid());
+    assert!(roster.admit_value(&changed).is_err());
+}
+#[test]
 fn original_position_preserves_duplicate_errors_without_cross_capture_event_identity() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut point = point();

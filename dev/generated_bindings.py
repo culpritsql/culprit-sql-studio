@@ -58,7 +58,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
     MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind
     Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue ComponentVersion
-    StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
+    CatalogExpression StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource QueryTrend Spread
     StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind PeriodStats
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts
@@ -209,6 +209,24 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
+            MssqlDatabaseFile StorageFileSizeBasis
+            NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
+            DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
+            MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
+            MssqlFact
+            MssqlCdcData MssqlCdcError MssqlCdcObservation MssqlCdcPermission MssqlCdcScanSession
+            MssqlCdcStatus MssqlChangeFeedAvailability MssqlChangeFeedData MssqlChangeFeedError MssqlChangeFeedObservation
+            MssqlChangeFeedScanSession MssqlCleanupHorizon MssqlCleanupTransaction MssqlFullTextPopulation MssqlFullTextPopulationMetadata
+            MssqlFullTextPopulationTarget MssqlPersistentVersionStore MssqlTableMemory MssqlTableMemoryMetadata MssqlVersionCleanupSweep
+            QueueKind QueueSample
+            MssqlIndexExt MssqlTableExt
+            DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
+            MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn
+            MssqlFullTextChangeTracking MssqlFullTextIndex MssqlIndexConfiguration MssqlIndexCounter MssqlIndexIdentity
+            MssqlIndexOperations MssqlIndexParentKind MssqlIndexSnapshot MssqlIndexUsage MssqlIndexUsageCounters
+            MssqlIndexedViewCatalog MssqlMissingIndexSnapshot MssqlPartitionBoundary MssqlPartitionCompression MssqlStatisticsSnapshot
+            MssqlStoredIndexOptions MssqlTableFullText MssqlTableSizeSource MssqlTableSnapshot MssqlTableStorageConfiguration
+            MssqlTableTemporalConfiguration
             BackupHistoryEntry BackupHistoryReport MssqlAzureSqlBackup MssqlBackupFlags MssqlBackupHistoryObservation
             MssqlBackupHistoryProfile MssqlBackupHistoryScope MssqlBackupLsns MssqlBackupRecord MssqlBackupSoftware
             MssqlBackupType MssqlMsdbBackup

@@ -2,8 +2,12 @@ use super::*;
 use crate::facts::MssqlFact;
 use crate::telemetry::publication::mssql::page_target_contexts;
 use culprit_model::locate_error;
-impl MssqlFact {
-    pub(crate) fn prepare_publication(&self, input: &mut Value) -> Result<()> {
+pub(crate) trait MssqlPreparedFact {
+    fn prepare_publication(&self, input: &mut Value) -> Result<()>;
+}
+
+impl MssqlPreparedFact for MssqlFact {
+    fn prepare_publication(&self, input: &mut Value) -> Result<()> {
         match self {
             MssqlFact::ReadableSecondaryRecovery(point) => project_mssql_recovery(input, point)?,
             MssqlFact::MssqlCurrentExecutionProfile(point) => project_execution_profile(input, point)?,

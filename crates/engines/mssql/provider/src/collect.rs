@@ -913,7 +913,7 @@ mod tests {
             coverage.read(source, Ok(()));
             coverage.completed(source, 0);
         }
-        coverage.source_failed(&crate::sources::INDEXES, &crate::catalog_visibility::unavailable());
+        coverage.source_failed(&crate::sources::INDEXES, &culprit_mssql_knowledge::catalog::visibility::unavailable());
         let failed_reason = coverage
             .outcomes()
             .into_iter()

@@ -20,7 +20,9 @@ impl SnapshotRecipe for ForeignKeys {
         Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
             Self::SOURCE.name.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(foreign_keys::decode(row)?)),
+                culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(
+                    culprit_mssql_knowledge::catalog::foreign_keys::MssqlForeignKey::decode(row)?,
+                )),
             )),
         )?))
     }

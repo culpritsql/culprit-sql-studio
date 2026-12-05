@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::telemetry::{DefinitionPayload, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable};
 pub(crate) fn row() -> Rec {
     let display = "N'2026-11-10T00:00:00.1234567'";
     Rec::of(&[
@@ -78,7 +79,7 @@ fn native_layout_direction_fingerprints_and_dates_survive_export_but_tenant_valu
     .unwrap();
     assert_eq!(private.raw_display_value.as_deref(), Some(raw));
     assert!(!serde_json::to_string(&private.definition).unwrap().contains("tenant-secret"));
-    assert!(application_bound(&private).unwrap().contains("tenant-secret"));
+    assert!(private.application_bound().unwrap().contains("tenant-secret"));
 }
 #[test]
 fn native_null_is_a_boundary_and_does_not_mean_a_function_has_no_boundaries() {
@@ -116,10 +117,10 @@ fn native_null_is_a_boundary_and_does_not_mean_a_function_has_no_boundaries() {
     .unwrap();
     assert!(empty.definition.boundary_id.is_none());
     assert!(empty.definition.display_value.is_none());
-    assert!(application_bound(&empty).is_none());
+    assert!(empty.application_bound().is_none());
     let left =
         decode(&replace(&row(), &[("boundary_value_on_right", Val::Int(0))]), MAX_CATALOG_EXPRESSION_BYTES).unwrap();
-    assert!(application_bound(&left).unwrap().contains("LESS THAN OR EQUAL"));
+    assert!(left.application_bound().unwrap().contains("LESS THAN OR EQUAL"));
 }
 #[tokio::test]
 async fn missing_or_oversized_values_remain_explicit_and_native_errors_never_retry() {

@@ -10,9 +10,7 @@ mod cached_runtime_read;
 mod cdc;
 mod change_capture;
 mod change_feed;
-mod check_constraints;
 mod cleanup;
-mod columns;
 mod columnstore_rowgroups;
 mod compilation;
 pub(in crate::telemetry) mod compiler_admission;
@@ -20,32 +18,22 @@ mod configured_log_rates;
 mod counter_samples;
 mod current_execution_profile;
 mod database_properties;
-mod foreign_keys;
 mod full_text_populations;
 mod hyperscale_log_components;
 mod hyperscale_replicas;
-mod index_operations;
+#[cfg(test)]
 mod indexes;
 mod instance_resources;
 mod memory_failures;
-mod missing_indexes;
-mod objects;
 mod page_waits;
-mod partitions;
-mod persistent_versions;
 mod pool_current;
-mod queues;
 mod relational_input_proof;
 pub(in crate::telemetry) mod request_resources;
 mod sources;
-mod statistics;
 mod storage;
 mod suspect_pages;
 mod table_memory;
-mod tables;
 mod tempdb_metadata_memory;
-mod transactions;
-mod triggers;
 pub(crate) mod tuning;
 pub(in crate::telemetry) mod worker_starvation;
 
@@ -58,18 +46,37 @@ pub use cached_runtime_read::{
 };
 pub use cdc::*;
 pub use change_capture::{
-    MssqlChangeCaptureFamily, MssqlChangeCapturePoint, RecordedChangeCaptureHistories,
-    change_capture_owner_is_qualified,
+    MssqlChangeCaptureFamily, MssqlChangeCapturePoint, RecordedChangeCaptureHistories, valid_change_capture_header,
 };
 pub use change_feed::*;
-pub use check_constraints::*;
 pub use cleanup::*;
-pub use columns::*;
 pub use columnstore_rowgroups::*;
 pub use compilation::*;
 pub use compiler_admission::CompilerAdmissionReferences;
 pub use compiler_admission::*;
 pub use configured_log_rates::*;
+pub use culprit_mssql::catalog::check_constraints::MssqlCheckConstraint;
+pub use culprit_mssql::catalog::columns::MssqlColumnDefinition;
+pub use culprit_mssql::catalog::foreign_keys::{MssqlForeignKey, MssqlForeignKeyAction, MssqlForeignKeyColumn};
+pub use culprit_mssql::catalog::index_operations::{MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations};
+pub use culprit_mssql::catalog::indexes::{
+    MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_CONFIGURATION_PARTITIONS, MAX_MSSQL_INDEX_COLUMNS, MssqlColumnstoreColumn,
+    MssqlColumnstoreConfiguration, MssqlIndexConfiguration, MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage,
+    MssqlIndexUsageCounters, MssqlIndexedViewCatalog, MssqlPartitionCompression, MssqlStoredIndexOptions,
+    mssql_index_rows_are_consistent,
+};
+pub use culprit_mssql::catalog::missing_indexes::MssqlMissingIndexSnapshot;
+pub use culprit_mssql::catalog::objects::MssqlCatalogObject;
+pub use culprit_mssql::catalog::partitions::MssqlPartitionBoundary;
+pub use culprit_mssql::catalog::statistics::MssqlStatisticsSnapshot;
+pub use culprit_mssql::catalog::tables::{
+    MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, MssqlTableSizeSource, MssqlTableSnapshot,
+    MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration,
+};
+pub use culprit_mssql::catalog::triggers::MssqlDmlTrigger;
+pub use culprit_mssql::operations::persistent_versions::{MssqlPersistentVersionStore, MssqlVersionCleanupSweep};
+pub use culprit_mssql::operations::queues::{QueueKind, QueueSample};
+pub use culprit_mssql::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
 pub use culprit_mssql::replication::samples::{
     MSSQL_AZURE_REPLICA_STATE_SOURCE, MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
 };
@@ -79,26 +86,19 @@ pub use database_properties::{
     DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
     MssqlDatabaseReplicaRoleUnavailable,
 };
-pub use foreign_keys::*;
+pub(crate) use database_properties::{database_properties_point_fits_source, database_properties_read};
 pub use full_text_populations::*;
 pub use hyperscale_log_components::*;
 pub use hyperscale_replicas::*;
-pub use index_operations::*;
-pub use indexes::*;
 pub use instance_resources::*;
 pub use memory_failures::*;
-pub use missing_indexes::*;
-pub use objects::*;
 pub use page_waits::*;
-pub use partitions::*;
-pub use persistent_versions::*;
 pub use pool_current::*;
-pub use queues::*;
 pub use relational_input_proof::*;
 pub use request_resources::*;
 pub use sources::*;
-pub use statistics::*;
-pub use storage::{MssqlDatabaseFile, MssqlDatabaseFileProfile};
+pub(crate) use storage::database_file_fits_source;
+pub use storage::{MssqlDatabaseFile, MssqlDatabaseFileProfile, StorageFileSizeBasis};
 pub(in crate::telemetry) use storage::{database_file_observation, is_shared_tempdb_log_owner};
 pub(crate) use suspect_pages::retained_suspect_pages_from_captured;
 pub use suspect_pages::{
@@ -106,10 +106,7 @@ pub use suspect_pages::{
     suspect_pages_header_is_valid,
 };
 pub use table_memory::*;
-pub use tables::*;
 pub use tempdb_metadata_memory::*;
-pub use transactions::*;
-pub use triggers::*;
 pub use tuning::*;
 pub use worker_starvation::*;
 
@@ -175,18 +172,18 @@ pub(in crate::telemetry) fn page_wait_tasks_selection(
     original_context: Box<NativeReadContext>,
     original_requests: Vec<ActivityRequestSelector>,
 ) -> CollectionSelection {
-    crate::facts::MssqlFact::page_wait_tasks_selection(activity, original_context, original_requests)
+    crate::facts::mssql::page_wait_tasks_selection(activity, original_context, original_requests)
 }
 
 impl PageWaitWriterFocus {
     pub fn selection(&self) -> CollectionSelection {
-        crate::facts::MssqlFact::page_wait_writers_selection(Box::new(self.clone()))
+        crate::facts::mssql::page_wait_writers_selection(Box::new(self.clone()))
     }
 }
 
 impl PageTaskHolderFocus {
     pub fn selection(&self) -> CollectionSelection {
-        crate::facts::MssqlFact::page_task_holders_selection(Box::new(self.clone()))
+        crate::facts::mssql::page_task_holders_selection(Box::new(self.clone()))
     }
 }
 

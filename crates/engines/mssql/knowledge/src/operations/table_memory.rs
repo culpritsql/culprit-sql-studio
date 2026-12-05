@@ -1,0 +1,132 @@
+//! One selected native table's current XTP allocations. These are not row counts or pressure evidence.
+use culprit_model::{Result, SourceState, StateSourceCoverage, time::ObservationBounds};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::{CollectionStop, NativeReadContext};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+pub const MSSQL_TABLE_MEMORY_SOURCE: &str = crate::read_sources::resources::TABLE_MEMORY.id;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct MssqlTableMemoryMetadata {
+    pub observed_at: String,
+    pub schema: String,
+    pub name: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub memory_optimized: Option<bool>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub xtp_supported: Option<bool>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub dmv_permission: Option<bool>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub metadata_visible: Option<bool>,
+    pub layout_available: bool,
+}
+impl MssqlTableMemoryMetadata {
+    pub fn is_valid(&self) -> bool {
+        ObservationBounds::new(&self.observed_at, &self.observed_at).is_some()
+            && self.observed_at.len() <= 64
+            && [&self.schema, &self.name].into_iter().all(|name| !name.is_empty() && name.len() <= 2048)
+    }
+    pub fn available(&self) -> bool {
+        self.memory_optimized == Some(true)
+            && self.xtp_supported == Some(true)
+            && self.dmv_permission == Some(true)
+            && self.metadata_visible == Some(true)
+            && self.layout_available
+    }
+}
+
+/// KiB quantities remain exact, independent nullable native bigint gauges; table-used includes row versions.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID, validate = Self::validate_admission)]
+pub struct MssqlTableMemory {
+    pub table: MssqlObjectIdentity,
+    pub observed_at: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub allocated_table_kibibytes: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub used_table_kibibytes: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub allocated_indexes_kibibytes: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub used_indexes_kibibytes: Option<String>,
+}
+impl MssqlTableMemory {
+    fn validate_admission(
+        &self,
+        visitor: &mut culprit_model::engine_owners::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::engine_owners::OwnerWalkResult {
+        visitor.check_integrity(self.is_valid())
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.table.is_valid()
+            && self.table.database_id <= i32::MAX as u32
+            && self.table.object_id <= i32::MAX as u32
+            && self.observed_at.len() <= 64
+            && ObservationBounds::new(&self.observed_at, &self.observed_at).is_some()
+            && [
+                &self.allocated_table_kibibytes,
+                &self.used_table_kibibytes,
+                &self.allocated_indexes_kibibytes,
+                &self.used_indexes_kibibytes,
+            ]
+            .into_iter()
+            .all(|value| {
+                value.as_deref().is_none_or(|value| {
+                    value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == value)
+                })
+            })
+    }
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        self.table.key()
+    }
+    pub fn qualifies_capture(
+        context: &NativeReadContext,
+        target: &MssqlObjectIdentity,
+        metadata: &MssqlTableMemoryMetadata,
+        coverage: &StateSourceCoverage,
+        records: u32,
+    ) -> bool {
+        target.is_valid()
+            && metadata.is_valid()
+            && target.database_id <= i32::MAX as u32
+            && target.object_id <= i32::MAX as u32
+            && super::qualified_local_database(context)
+            && records <= 1
+            && coverage.source == MSSQL_TABLE_MEMORY_SOURCE
+            && coverage.records == records
+            && ObservationBounds::new(&context.observed_from, &context.observed_until)
+                .is_some_and(|bounds| bounds.contains(&metadata.observed_at))
+            && (coverage.state != SourceState::NotApplicable || metadata.memory_optimized == Some(false))
+            && (records == 0 && !matches!(coverage.state, SourceState::Collected | SourceState::Empty)
+                || metadata.available())
+    }
+
+    pub fn fits_original(
+        &self,
+        context: &NativeReadContext,
+        target: &MssqlObjectIdentity,
+        metadata: &MssqlTableMemoryMetadata,
+    ) -> bool {
+        self.is_valid()
+            && &self.table == target
+            && metadata.available()
+            && ObservationBounds::new(&context.observed_from, &context.observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.observed_at))
+            && self.observed_at == metadata.observed_at
+    }
+}
+
+fn invalid() -> culprit_model::Error {
+    CollectionStop::InvalidPage.error()
+}

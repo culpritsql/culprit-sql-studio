@@ -427,8 +427,20 @@ fn page_observation(row: &ExportedRecord) -> Option<&PageWaitObservation> {
     }
 }
 
-impl crate::facts::MssqlFact {
-    pub(crate) fn focused_report(
+pub(crate) trait MssqlRetainedExplanation {
+    fn focused_report(
+        &self,
+        report: &DiagnosticReport,
+        original: &dyn OriginalProjection<NativeProjection>,
+        position: usize,
+        owner: ResolvedEngine,
+        roster: &Roster,
+    ) -> Result<Explanation>;
+    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
+}
+
+impl MssqlRetainedExplanation for crate::facts::MssqlFact {
+    fn focused_report(
         &self,
         report: &DiagnosticReport,
         original: &dyn OriginalProjection<NativeProjection>,
@@ -457,7 +469,7 @@ impl crate::facts::MssqlFact {
         }
     }
 
-    pub(crate) fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
+    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
         Some(match self {
             crate::facts::MssqlFact::MssqlExtendedEvent(row) => {
                 (row.position, row.statement.clone(), row.client.clone())

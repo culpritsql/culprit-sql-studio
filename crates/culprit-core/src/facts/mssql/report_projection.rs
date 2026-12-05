@@ -1,8 +1,24 @@
 //! Attach the owner's interpretation to the concrete native read.
 use super::*;
 
-impl MssqlFact {
-    pub(crate) fn native_failure_descriptor(
+pub(crate) trait MssqlReportFact {
+    fn native_failure_descriptor(&self)
+    -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
+    fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry>;
+    fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
+    fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
+    fn commit_observation(&self, original: crate::CommitPipelineOriginal) -> Option<crate::CommitPipelineFact>;
+    fn commit_context_summary(&self) -> Option<String>;
+    fn log_file_reset(&self) -> Option<&crate::ResetMarker>;
+    fn secondary_recovery_context(
+        &self,
+        answer: &ReadableSecondaryRecoveryAnswer,
+        report: &mut ReadableSecondaryRecoveryReport,
+    ) -> culprit_model::Result<BlockingRequestState>;
+}
+
+impl MssqlReportFact for MssqlFact {
+    fn native_failure_descriptor(
         &self,
     ) -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>> {
         use crate::analysis::views::native_failures::{NativeFailureDescriptor, explanation_entry};
@@ -25,10 +41,8 @@ impl MssqlFact {
                 .collect(),
         })
     }
-}
 
-impl MssqlFact {
-    pub(crate) fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry> {
+    fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry> {
         use crate::analysis::current_request_work::build_entry;
         use culprit_model::{Error, locate_error, t};
         use culprit_mssql::request_work::{self as request_work, PlanReading, RequestWorkReader};
@@ -69,19 +83,15 @@ impl MssqlFact {
             details,
         ))
     }
-}
 
-impl MssqlFact {
-    pub(crate) fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
+    fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
         match self {
             Self::AgentJobs { snapshot, read_complete } => Some((snapshot.as_ref(), *read_complete)),
             _ => None,
         }
     }
-}
 
-impl MssqlFact {
-    pub(crate) fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>> {
+    fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>> {
         use crate::facts::CleanupObservation;
         match self {
             Self::MssqlCleanupHorizon(row) => Some(CleanupObservation::Horizon(row)),
@@ -89,13 +99,8 @@ impl MssqlFact {
             _ => None,
         }
     }
-}
 
-impl MssqlFact {
-    pub(crate) fn commit_observation(
-        &self,
-        original: crate::CommitPipelineOriginal,
-    ) -> Option<crate::CommitPipelineFact> {
+    fn commit_observation(&self, original: crate::CommitPipelineOriginal) -> Option<crate::CommitPipelineFact> {
         use crate::CommitPipelineFact;
         use culprit_mssql::commit_evidence;
         match self {
@@ -121,7 +126,7 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn commit_context_summary(&self) -> Option<String> {
+    fn commit_context_summary(&self) -> Option<String> {
         use culprit_mssql::commit_evidence::LogContext;
         let context = match self {
             Self::MssqlCleanupTransaction(_) => LogContext::Transaction,
@@ -132,16 +137,14 @@ impl MssqlFact {
         Some(context.summary())
     }
 
-    pub(crate) fn log_file_reset(&self) -> Option<&crate::ResetMarker> {
+    fn log_file_reset(&self) -> Option<&crate::ResetMarker> {
         match self {
             Self::FileIo(file) if culprit_mssql::commit_evidence::is_log_io(file.kind) => Some(&file.reset),
             _ => None,
         }
     }
-}
 
-impl MssqlFact {
-    pub(crate) fn secondary_recovery_context(
+    fn secondary_recovery_context(
         &self,
         answer: &ReadableSecondaryRecoveryAnswer,
         report: &mut ReadableSecondaryRecoveryReport,

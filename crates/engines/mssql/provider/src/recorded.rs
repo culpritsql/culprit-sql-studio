@@ -4,40 +4,16 @@
 use culprit_core::changes::epoch;
 use culprit_core::i18n::Message;
 use culprit_core::{ChangeEvent, EventAction, EventKind, EventSource, message};
+use culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject;
 
-use crate::read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_text, text};
-use crate::value::Rec;
-use culprit_core::{
-    Result,
-    telemetry::{MssqlCatalogObject, MssqlObjectIdentity},
-};
+use crate::read::{NativeRead, Parameter, ReadError, invalid_data, text};
+use culprit_core::Result;
 
 /// Objects listed per scan, newest change first.
 const MAX_OBJECTS: usize = 300;
 
 pub(crate) use culprit_mssql_knowledge::catalog::sql::objects as select_sql;
 
-pub(crate) fn decode(row: &Rec) -> Result<MssqlCatalogObject> {
-    let parent = integer(row, "parent_object_id")?;
-    let value = MssqlCatalogObject {
-        identity: MssqlObjectIdentity {
-            database_id: integer(row, "database_id")?.try_into().map_err(|_| invalid_data())?,
-            object_id: integer(row, "object_id")?.try_into().map_err(|_| invalid_data())?,
-            created_without_offset: crate::sql_time::native_time(&text(row, "created_without_offset")?)?,
-        },
-        schema: text(row, "schema_name")?,
-        name: text(row, "name")?,
-        native_type: text(row, "native_type")?,
-        modified_without_offset: crate::sql_time::native_time(&text(row, "modified_without_offset")?)?,
-        parent_object_id: (parent != 0).then(|| parent.try_into().map_err(|_| invalid_data())).transpose()?,
-        parent_schema: optional_text(row, "parent_schema")?,
-        parent_name: optional_text(row, "parent_name")?,
-    };
-    if !value.is_valid() {
-        return Err(invalid_data());
-    }
-    Ok(value)
-}
 pub(crate) async fn changes(client: &mut impl NativeRead, since: &str) -> Result<Vec<ChangeEvent>> {
     // These UTC values retain the app's existing current-offset estimate; export keeps native local dates instead.
     let Some(since) = culprit_core::changes::sql_timestamp(since) else { return Ok(Vec::new()) };
@@ -52,7 +28,7 @@ pub(crate) async fn changes(client: &mut impl NativeRead, since: &str) -> Result
     let since = epoch(&format!("{}Z", since.replace(' ', "T"))).ok_or_else(invalid_data)?;
     let mut out = Vec::new();
     for r in rows {
-        let object = decode(&r)?;
+        let object = MssqlCatalogObject::decode(&r)?;
         let (schema, name, kind) = (object.schema, object.name, object.native_type);
         let qualified = format!("{schema}.{name}");
         let (created, modified) = (Some(text(&r, "created")?), Some(text(&r, "modified")?));

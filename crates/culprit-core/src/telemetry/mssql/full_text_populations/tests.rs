@@ -199,7 +199,7 @@ fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_o
         if case == "source" {
             changed.source = "tables".into();
         }
-        assert!(!point.fits_source(&changed), "{case}");
+        assert!(!full_text_point_fits_source(&point, &changed), "{case}");
     }
 }
 #[test]
@@ -252,7 +252,7 @@ fn a_selected_runtime_recipe_cannot_be_invoked_by_an_unqualified_broad_snapshot_
     };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: crate::facts::MssqlFact::full_text_populations_selection(target.clone()),
+        selection: crate::facts::mssql::full_text_populations_selection(target.clone()),
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok());

@@ -9,7 +9,7 @@ use culprit_core::telemetry::MssqlDataset;
 async fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::MssqlFact::page_task_holders_selection(Box::new(test_focus().await)),
+        selection: culprit_core::facts::mssql::page_task_holders_selection(Box::new(test_focus().await)),
         budget: CollectionBudget::default(),
     }
 }

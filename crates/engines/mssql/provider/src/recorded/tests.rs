@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, replace},
-    value::Val,
+    value::{Rec, Val},
 };
 pub(crate) fn row() -> Rec {
     Rec::of(&[
@@ -21,7 +21,7 @@ pub(crate) fn row() -> Rec {
 }
 #[test]
 fn catalog_dates_remain_native_local_facts_with_object_generation() {
-    let object = decode(&row()).unwrap();
+    let object = MssqlCatalogObject::decode(&row()).unwrap();
     assert_eq!(object.identity.created_without_offset, "2020-01-01T08:00:00.0030000");
     assert_eq!(object.modified_without_offset, "2020-01-01T09:00:00.0070000");
     assert!(object.parent_object_id.is_none());
@@ -30,7 +30,7 @@ fn catalog_dates_remain_native_local_facts_with_object_generation() {
         ("native_type", Val::Text("unknown".into())),
         ("created_without_offset", Val::Text("2020-01-01T08:00:00Z".into())),
     ] {
-        assert!(decode(&replace(&row(), &[(column, value)])).is_err());
+        assert!(MssqlCatalogObject::decode(&replace(&row(), &[(column, value)])).is_err());
     }
 }
 #[tokio::test]

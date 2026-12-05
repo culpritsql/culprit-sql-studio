@@ -166,7 +166,7 @@ fn invalid_native_states_populations_partitions_and_unrepresentable_quantities_a
 fn explicit_target_is_required_and_does_not_enable_an_unselected_collection() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: crate::facts::MssqlFact::columnstore_rowgroups_selection(Box::new(target())),
+        selection: crate::facts::mssql::columnstore_rowgroups_selection(Box::new(target())),
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok());
