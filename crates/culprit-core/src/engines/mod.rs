@@ -86,9 +86,6 @@ pub(crate) mod native_policy {
     pub(crate) fn mysql() -> &'static super::Profile {
         &culprit_mysql_portable::PROFILE
     }
-    pub(crate) fn clickhouse() -> &'static super::Profile {
-        &culprit_clickhouse_portable::PROFILE
-    }
 }
 
 pub(crate) use culprit_mssql_portable::filter_grammar as native_filter_grammar;

@@ -1,0 +1,32 @@
+[package]
+name = "culprit-pgwire-host"
+description = "Core integration for providers using the shared PostgreSQL wire transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+native-test-support = ["culprit-pgwire/native-test-support"]
+
+[dependencies]
+culprit-pgwire.workspace = true
+culprit-core.workspace = true
+culprit-read.workspace = true
+culprit-protocol.workspace = true
+async-trait.workspace = true
+futures-util.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tokio-postgres-rustls.workspace = true
+
+[dev-dependencies]
+rustls-pki-types.workspace = true
+webpki-roots.workspace = true
+culprit-pgwire = { workspace = true, features = ["native-test-support"] }
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }

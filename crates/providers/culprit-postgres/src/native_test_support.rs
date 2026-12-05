@@ -11,17 +11,17 @@ mod readable_secondary;
 mod txmeta_interventions;
 #[cfg(debug_assertions)]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> culprit_core::Result<&'static str> {
-    culprit_pgwire::connect::parsed_tls_mode(spec, &culprit_postgres_portable::PROFILE)
+    culprit_pgwire_host::connect::parsed_tls_mode(spec, &culprit_postgres_portable::PROFILE)
 }
 
 #[cfg(debug_assertions)]
 pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> culprit_core::Result<bool> {
-    culprit_pgwire::connect::parsed_tls_uses_configured_ca(spec, &culprit_postgres_portable::PROFILE)
+    culprit_pgwire_host::connect::parsed_tls_uses_configured_ca(spec, &culprit_postgres_portable::PROFILE)
 }
 
 #[cfg(debug_assertions)]
 pub fn parsed_tls_verification(spec: &ConnectionSpec) -> culprit_core::Result<(bool, bool, bool)> {
-    culprit_pgwire::connect::parsed_tls_verification(spec, &culprit_postgres_portable::PROFILE)
+    culprit_pgwire_host::connect::parsed_tls_verification(spec, &culprit_postgres_portable::PROFILE)
 }
 
 use crate::read::{NativeRead, QueryRead, ReadSession};

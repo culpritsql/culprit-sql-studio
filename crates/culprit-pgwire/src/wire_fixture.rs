@@ -3,16 +3,16 @@
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_postgres::Client;
 
-use crate::{WireClient, WirePolicy, rows::SimpleQuery};
+use crate::{WireClient, rows::SimpleQuery};
 
-pub(crate) async fn message(socket: &mut tokio::io::DuplexStream, tag: u8, body: &[u8]) {
+pub async fn message(socket: &mut tokio::io::DuplexStream, tag: u8, body: &[u8]) {
     socket.write_u8(tag).await.unwrap();
     socket.write_u32((body.len() + 4) as u32).await.unwrap();
     socket.write_all(body).await.unwrap();
 }
 
 // A protocol peer exercises the real streaming driver without needing a live database or executing SQL.
-pub(crate) async fn connected_peer() -> (Client, tokio::task::JoinHandle<()>, tokio::io::DuplexStream) {
+pub async fn connected_peer() -> (Client, tokio::task::JoinHandle<()>, tokio::io::DuplexStream) {
     let (client_io, mut socket) = tokio::io::duplex(64 * 1024);
     let startup = async {
         let length = socket.read_u32().await.unwrap() as usize;
@@ -33,16 +33,18 @@ pub(crate) async fn connected_peer() -> (Client, tokio::task::JoinHandle<()>, to
 #[derive(Clone, Copy)]
 pub enum Send {
     Monitoring,
+    OwnedRead,
     Batch,
     Prepare,
 }
 
-pub async fn capture_sql(policy: &'static WirePolicy, operation: Send, sql: &str) -> String {
+pub async fn capture_sql(suffix: Option<&'static str>, operation: Send, sql: &str) -> String {
     let (raw, driver, mut socket) = connected_peer().await;
-    let client = WireClient { raw, policy };
+    let client = WireClient { raw, suffix };
     let request = async {
         match operation {
             Send::Monitoring => drop(client.send(&crate::rows::monitoring(sql)).await),
+            Send::OwnedRead => drop(crate::send_read(&client.raw, sql, suffix, None).await),
             Send::Batch => drop(client.batch_execute(sql).await),
             Send::Prepare => drop(client.prepare(sql).await),
         }
@@ -59,7 +61,7 @@ pub async fn capture_sql(policy: &'static WirePolicy, operation: Send, sql: &str
                 let end = body.iter().position(|&byte| byte == 0).unwrap();
                 nul_terminated(&body[end + 1..])
             }
-            Send::Monitoring | Send::Batch => {
+            Send::Monitoring | Send::OwnedRead | Send::Batch => {
                 assert_eq!(tag, b'Q');
                 nul_terminated(&body)
             }
@@ -76,4 +78,25 @@ pub async fn capture_sql(policy: &'static WirePolicy, operation: Send, sql: &str
 fn nul_terminated(bytes: &[u8]) -> String {
     let end = bytes.iter().position(|&byte| byte == 0).unwrap();
     String::from_utf8(bytes[..end].to_vec()).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rows::{TAG, monitoring};
+
+    #[tokio::test]
+    async fn owned_read_sends_the_tag_and_only_the_supplied_suffix() {
+        let sql = "SELECT 1";
+        let suffix = "/* fixture route */";
+        let expected = monitoring(sql);
+        assert_eq!(capture_sql(None, Send::OwnedRead, sql).await, format!("{expected}\n{TAG}"));
+        assert_eq!(capture_sql(Some(suffix), Send::OwnedRead, sql).await, format!("{expected}\n{suffix} {TAG}"));
+    }
+
+    #[tokio::test]
+    async fn prepare_preserves_the_parameter_marker_without_an_owner_policy() {
+        let sql = "SELECT $1::integer";
+        assert_eq!(capture_sql(None, Send::Prepare, sql).await, format!("{sql}\n{TAG}"));
+    }
 }

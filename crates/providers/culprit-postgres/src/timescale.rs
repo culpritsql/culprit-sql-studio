@@ -60,7 +60,7 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
     .await;
     let Some(sizes) = hypertable_sizes(&hypertables) else {
         if hypertables.complete().is_some() {
-            let error = culprit_pgwire::helpers::invalid();
+            let error = culprit_pgwire_host::helpers::invalid();
             coverage.source_failed(&culprit_postgres_knowledge::PostgresRead::Hypertables.source(), &error);
         }
         // Empty-parent counters must not become positive evidence when the extension's real catalog is unavailable.
@@ -226,24 +226,24 @@ fn clear_parent_counters(table: &mut culprit_core::TableStat) {
 }
 
 fn counter(row: &Row, alias: &str) -> culprit_core::Result<Option<Counter>> {
-    row.value(alias).ok_or_else(culprit_pgwire::helpers::invalid)?.map(Counter::parse).transpose()
+    row.value(alias).ok_or_else(culprit_pgwire_host::helpers::invalid)?.map(Counter::parse).transpose()
 }
 
 fn rows(row: &Row) -> culprit_core::Result<Option<f64>> {
     row.value("rows")
-        .ok_or_else(culprit_pgwire::helpers::invalid)?
+        .ok_or_else(culprit_pgwire_host::helpers::invalid)?
         .map(|value| {
             value
                 .parse::<f64>()
                 .ok()
                 .filter(|value| value.is_finite() && *value >= 0.0)
-                .ok_or_else(culprit_pgwire::helpers::invalid)
+                .ok_or_else(culprit_pgwire_host::helpers::invalid)
         })
         .transpose()
 }
 
 fn hypertable(row: &Row) -> culprit_core::Result<Hypertable> {
-    use culprit_pgwire::helpers::{flag, text};
+    use culprit_pgwire_host::helpers::{flag, text};
     Ok(Hypertable {
         schema_name: text(row, "schema_name")?,
         table_name: text(row, "table_name")?,
@@ -252,8 +252,8 @@ fn hypertable(row: &Row) -> culprit_core::Result<Hypertable> {
         compressed_chunks: counter(row, "compressed_chunks")?,
         dimensions: row
             .value("dimensions")
-            .ok_or_else(culprit_pgwire::helpers::invalid)?
-            .map(|value| value.split(culprit_pgwire::LIST_SEPARATOR).map(str::to_owned).collect())
+            .ok_or_else(culprit_pgwire_host::helpers::invalid)?
+            .map(|value| value.split(culprit_pgwire::rows::LIST_SEPARATOR).map(str::to_owned).collect())
             .unwrap_or_default(),
         compression_enabled: flag(row, "compression_enabled")?,
         table_bytes: counter(row, "table_bytes")?,
@@ -264,7 +264,7 @@ fn hypertable(row: &Row) -> culprit_core::Result<Hypertable> {
 }
 
 fn chunk(row: &Row) -> culprit_core::Result<Chunk> {
-    use culprit_pgwire::helpers::{flag, text};
+    use culprit_pgwire_host::helpers::{flag, text};
     Ok(Chunk {
         hypertable_schema: text(row, "hypertable_schema")?,
         hypertable_name: text(row, "hypertable_name")?,
@@ -280,7 +280,7 @@ fn chunk(row: &Row) -> culprit_core::Result<Chunk> {
 }
 
 fn index_size(row: &Row) -> culprit_core::Result<IndexSize> {
-    use culprit_pgwire::helpers::text;
+    use culprit_pgwire_host::helpers::text;
     Ok(IndexSize {
         schema_name: text(row, "schema_name")?,
         table_name: text(row, "table_name")?,

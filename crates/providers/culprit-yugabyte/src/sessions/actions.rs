@@ -2,7 +2,7 @@ use super::{literal, text};
 use crate::{native, probe, read};
 use culprit_core::engine_ids;
 use culprit_core::{Result, SessionAction, SessionActionOutcome, SessionActionTarget, telemetry::*};
-use culprit_pgwire::{Connector, QueryRead, activity};
+use culprit_pgwire_host::{Connector, QueryRead, activity};
 use serde_json::Value;
 
 const ACTION_QUERIES: u32 = 9; // Setup, three identity reads at each bound, one exact backend and one signal.
@@ -17,7 +17,7 @@ pub(crate) async fn interrupt(
         total_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
-    let mut reader = culprit_pgwire::ReadSession::new(connector.clone(), budget.clone());
+    let mut reader = culprit_pgwire_host::ReadSession::new(connector.clone(), budget.clone());
     let result = interrupt_from(&mut reader, &connector.host, connector.port, target, action, &budget).await;
     reader.finish(result).await
 }
@@ -61,6 +61,7 @@ async fn interrupt_from<R: QueryRead>(
         &culprit_yugabyte_knowledge::family::activity::target_query(false, pid, "'client backend'", ""),
         &after.probe.oid.to_string(),
         budget,
+        culprit_yugabyte_knowledge::family::activity::statement_identity,
     )
     .await?;
     let record = frame.records.first().ok_or_else(SessionActionTarget::changed)?;
@@ -143,7 +144,12 @@ pub(super) fn original(row: &Value, p: &probe::Probe, node: &str) -> Option<Acti
         let value = text(row, key).map(|value| activity::generation_timestamp(&value)).transpose().ok()?;
         fields.push((alias.into(), value));
     }
-    let record = activity::decode_row(culprit_pgwire::Row::from_fields(fields), &p.oid.to_string()).ok()?;
+    let record = activity::decode_row(
+        culprit_pgwire::rows::Row::from_fields(fields),
+        &p.oid.to_string(),
+        culprit_yugabyte_knowledge::family::activity::statement_identity,
+    )
+    .ok()?;
     let mut original = record.facts?;
     qualify(&mut original, node);
     Some(original)

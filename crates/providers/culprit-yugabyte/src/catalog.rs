@@ -9,7 +9,7 @@ use culprit_core::{
 use culprit_yugabyte_knowledge::family::catalog::{IndexRow, TableRow};
 use std::collections::BTreeMap;
 
-use culprit_pgwire::catalog as native_catalog;
+use culprit_pgwire_host::catalog as native_catalog;
 use culprit_yugabyte_knowledge::family::catalog::{USER_SCHEMA as USER_RELATIONS, definitions as definition_sql};
 
 fn incomplete_catalog() -> culprit_core::Error {

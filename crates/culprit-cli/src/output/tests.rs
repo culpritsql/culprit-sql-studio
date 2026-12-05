@@ -159,6 +159,27 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
 use culprit_core::evidence::test_support::suspect_page_history_section as suspect_history;
 
 #[test]
+fn public_section_headers_withhold_the_original_database_address_and_preserve_the_admitted_source() {
+    let scan: Report = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json"
+    )))
+    .unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = culprit_workspace::resolve_report(&scan, &roster).unwrap();
+    let published = disclosure::report(&admitted).unwrap();
+    let output = serde_json::to_value(report_json(&published, None)).unwrap();
+    let original = serde_json::to_value(&scan).unwrap();
+    for path in ["/sections/0", "/job_section"] {
+        let mut expected = original.pointer(path).unwrap().clone();
+        let database = &mut expected["header"]["provenance"]["database"];
+        assert_eq!(database["location"]["host"], "agent.example");
+        *database = serde_json::Value::Null;
+        assert_eq!(output.pointer(path), Some(&expected));
+    }
+}
+
+#[test]
 fn compact_scan_history_stays_visible_without_an_event_finding_or_private_original_proof() {
     use culprit_core::evidence::test_support::SuspectPageHistoryCase;
     for case in SuspectPageHistoryCase::ALL {

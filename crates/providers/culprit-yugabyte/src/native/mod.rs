@@ -5,8 +5,9 @@ pub(crate) mod plans;
 pub(crate) mod schema;
 pub(crate) mod statements;
 use culprit_core::{Result, telemetry::*};
-pub(crate) use culprit_pgwire::helpers::flag;
-use culprit_pgwire::{QueryRead, Row};
+use culprit_pgwire::rows::Row;
+use culprit_pgwire_host::QueryRead;
+pub(crate) use culprit_pgwire_host::helpers::flag;
 pub(crate) fn invalid() -> culprit_core::Error {
     CollectionStop::InvalidPage.error()
 }

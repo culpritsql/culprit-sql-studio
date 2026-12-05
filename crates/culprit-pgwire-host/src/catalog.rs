@@ -2,11 +2,11 @@
 use crate::{
     helpers::{flag, invalid, one, text},
     read::QueryRead,
-    rows::Row,
 };
 use culprit_core::{
     ColumnInfo, ConstraintIssue, ConstraintKind, ForeignKey, Result, dialect::GrammarProfile, telemetry::*,
 };
+use culprit_pgwire::rows::Row;
 use serde_json::Value;
 use std::collections::BTreeMap;
 

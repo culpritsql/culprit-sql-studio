@@ -3,9 +3,10 @@ use crate::{global, probe::Probe};
 use culprit_core::{
     ActivityEvent, ActivityHistory, ActivityPeriod, CounterScope, Coverage, Error, Result, SnapshotOptions,
 };
-use culprit_pgwire::NoticeRead;
+use culprit_pgwire::ObservedSession;
 #[cfg(test)]
-use culprit_pgwire::{BorrowedRead, ObservedSession};
+use culprit_pgwire_host::BorrowedRead;
+use culprit_pgwire_host::NoticeRead;
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
     docdb::{NodeId, Population, Visibility, Window, activity_sql},

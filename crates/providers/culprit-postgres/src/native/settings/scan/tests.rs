@@ -23,10 +23,10 @@ impl QueryRead for Read {
     async fn query_array_rows(
         &mut self,
         sql: &str,
-        values: culprit_pgwire::ArrayParameter,
+        values: culprit_pgwire_host::ArrayParameter,
         limit: usize,
     ) -> Result<Vec<Row>> {
-        let culprit_pgwire::ArrayParameter::Text(names) = values else { panic!("expected bound setting names") };
+        let culprit_pgwire_host::ArrayParameter::Text(names) = values else { panic!("expected bound setting names") };
         assert!(names.iter().map(String::as_str).eq(SETTINGS.iter().copied()));
         assert!(sql.contains("name=ANY($1::text[])"));
         self.query(sql, limit).await

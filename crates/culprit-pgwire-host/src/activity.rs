@@ -2,9 +2,9 @@
 use crate::{
     helpers::{integer, invalid, leading_keyword, text},
     read::QueryRead,
-    rows::Row,
 };
 use culprit_core::{Result, Session, dialect::GrammarProfile, telemetry::*};
+use culprit_pgwire::rows::Row;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct ActivityRecord {
@@ -51,7 +51,9 @@ pub fn waiting_on_lock(row: &Row) -> Option<bool> {
     (row.text("wait_event_type").as_deref() == Some("Lock")).then_some(true)
 }
 
-pub fn decode_row(row: Row, database_oid: &str) -> Result<ActivityRecord> {
+pub type StatementIdentity = fn(&str, &str, &str) -> NativeIdentity;
+
+pub fn decode_row(row: Row, database_oid: &str, identify_statement: StatementIdentity) -> Result<ActivityRecord> {
     let pid = text(&row, "pid")?;
     pid.parse::<u32>().map_err(|_| invalid())?;
     let state = text(&row, "state")?;
@@ -83,9 +85,8 @@ pub fn decode_row(row: Row, database_oid: &str) -> Result<ActivityRecord> {
             (Some(kind), None) => Some(kind),
             _ => None,
         };
-        let statement_identity = request.as_ref().map(|request| {
-            culprit_core::engines::postgres_activity_statement_identity(&pid, &backend_start, &request.generation)
-        });
+        let statement_identity =
+            request.as_ref().map(|request| identify_statement(&pid, &backend_start, &request.generation));
         let observation = ActivityObservation {
             session_context: Some(Box::new(ActivitySessionContext {
                 lifecycle: PostgresSessionContext::lifecycle(!active),
@@ -161,8 +162,9 @@ pub async fn observe_rows<R: QueryRead>(
     sql: &str,
     database_oid: &str,
     budget: &CollectionBudget,
+    identify_statement: StatementIdentity,
 ) -> Result<ActivityFrame> {
-    observe_limited(reader, sql, database_oid, budget.max_snapshot_rows as usize).await
+    observe_limited(reader, sql, database_oid, budget.max_snapshot_rows as usize, identify_statement).await
 }
 
 pub async fn observe_limited<R: QueryRead>(
@@ -170,8 +172,9 @@ pub async fn observe_limited<R: QueryRead>(
     sql: &str,
     database_oid: &str,
     limit: usize,
+    identify_statement: StatementIdentity,
 ) -> Result<ActivityFrame> {
-    let read = read_baseline(reader, sql, database_oid, limit).await?;
+    let read = read_baseline(reader, sql, database_oid, limit, identify_statement).await?;
     if read.limited {
         return Err(CollectionStop::RowLimit.error());
     }
@@ -183,8 +186,9 @@ pub async fn observe_baseline_rows<R: QueryRead>(
     sql: &str,
     database_oid: &str,
     budget: &CollectionBudget,
+    identify_statement: StatementIdentity,
 ) -> Result<BaselineFrame> {
-    read_baseline(reader, sql, database_oid, budget.max_snapshot_rows as usize).await
+    read_baseline(reader, sql, database_oid, budget.max_snapshot_rows as usize, identify_statement).await
 }
 
 async fn read_baseline<R: QueryRead>(
@@ -192,6 +196,7 @@ async fn read_baseline<R: QueryRead>(
     sql: &str,
     database_oid: &str,
     limit: usize,
+    identify_statement: StatementIdentity,
 ) -> Result<BaselineFrame> {
     let rows = reader.query(sql, limit + 1).await?;
     if rows.len() > limit + 1 {
@@ -205,7 +210,7 @@ async fn read_baseline<R: QueryRead>(
             return Err(invalid());
         }
         if row.text("pid").is_some() && records.len() < limit {
-            records.push(decode_row(row, database_oid)?);
+            records.push(decode_row(row, database_oid, identify_statement)?);
         }
     }
     ActivityEvidence::validate(&records.iter().filter_map(|row| row.facts.clone()).collect::<Vec<_>>())?;

@@ -74,6 +74,7 @@ culprit-mysql-knowledge = { path = "crates/engines/mysql/knowledge" }
 culprit-sqlite-knowledge = { path = "crates/engines/sqlite/knowledge" }
 culprit-mssql-provider = { path = "crates/providers/culprit-mssql" }
 culprit-pgwire = { path = "crates/culprit-pgwire" }
+culprit-pgwire-host = { path = "crates/culprit-pgwire-host" }
 culprit-postgres-provider = { path = "crates/providers/culprit-postgres" }
 culprit-clickhouse-provider = { path = "crates/providers/culprit-clickhouse" }
 culprit-yugabyte-provider = { path = "crates/providers/culprit-yugabyte" }

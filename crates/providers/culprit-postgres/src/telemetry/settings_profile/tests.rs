@@ -65,10 +65,10 @@ impl SnapshotIo for Read {
         &mut self,
         sql: &str,
         limit: usize,
-        parameter: Option<culprit_pgwire::ArrayParameter>,
+        parameter: Option<culprit_pgwire_host::ArrayParameter>,
     ) -> Result<()> {
         if sql.contains("FROM pg_catalog.pg_settings") {
-            let Some(culprit_pgwire::ArrayParameter::Text(names)) = parameter else {
+            let Some(culprit_pgwire_host::ArrayParameter::Text(names)) = parameter else {
                 panic!("settings must bind their allowlist");
             };
             assert!(sql.contains("name=ANY($1::text[])"));

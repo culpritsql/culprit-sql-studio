@@ -157,7 +157,7 @@ function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRout
     {status && !status.source_quiescence_required && <p>{t("ui.scan_recovery.clear")}</p>}
     {failure && <p role="alert">{failure}</p>}
     <div className="actions">
-      {status?.source_quiescence_required && id && original && <button type="button" className="btn primary" disabled={!verified || busy} onClick={() => void resume()}>{t(canRetry ? "ui.scan_recovery.resume" : "ui.scan_recovery.acknowledge")}</button>}
+      {status?.source_quiescence_required && id && original && <button type="button" className="btn primary" disabled={!verified || busy} onClick={() => void resume()}>{canRetry ? t("ui.scan_recovery.resume") : t("ui.scan_recovery.acknowledge")}</button>}
       {recovery && !canRetry && <ReselectConnection />}
       <button type="button" className="btn" disabled={busy} onClick={() => void inspect()}>{t("ui.scan_recovery.refresh")}</button>
     </div>
@@ -168,6 +168,11 @@ function recoveryLabel(label: RecoveryLabel): string {
   return label.kind === "named" ? label.label : t("ui.scan_recovery.masked");
 }
 
+function sshRecoveryLabel(transport: Extract<RecoveryTransport, { kind: "ssh" }>): string {
+  const values = { jump: recoveryLabel(transport.jump) };
+  return transport.draft ? t("ui.scan_recovery.ssh_draft", values) : t("ui.scan_recovery.ssh_saved", values);
+}
+
 function RecoveryPath({ transport }: { transport: RecoveryTransport }) {
   if (transport.kind === "direct" && !transport.draft) return null;
   return <>
@@ -175,7 +180,7 @@ function RecoveryPath({ transport }: { transport: RecoveryTransport }) {
     <dd>{transport.kind === "direct"
       ? t("ui.scan_recovery.direct_draft")
       : <>
-        {t(transport.draft ? "ui.scan_recovery.ssh_draft" : "ui.scan_recovery.ssh_saved", { jump: recoveryLabel(transport.jump) })}
+        {sshRecoveryLabel(transport)}
         {transport.port !== null && <> · {t("ui.scan_recovery.port", { port: transport.port })}</>}
       </>}</dd>
   </>;

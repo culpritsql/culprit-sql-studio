@@ -42,7 +42,7 @@ pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Resul
 }
 
 #[async_trait::async_trait]
-impl<R: NativeRead + culprit_pgwire::NoticeRead> ObservationReader for Reader<R> {
+impl<R: NativeRead + culprit_pgwire_host::NoticeRead> ObservationReader for Reader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
         let CollectionSelection::Snapshot {
             dataset: SnapshotDataset::MaintenanceProgress,

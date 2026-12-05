@@ -1,8 +1,9 @@
 use super::*;
 use culprit_core::coverage::CoverageExt as _;
 use culprit_core::engine_ids;
-use culprit_pgwire::{BorrowedRead, COLLECTOR};
-use culprit_pgwire::{INTERACTIVE, query_one, tagged};
+use culprit_pgwire::rows::tagged;
+use culprit_pgwire_host::{BorrowedRead, COLLECTOR};
+use culprit_pgwire_host::{INTERACTIVE, query_one};
 
 // These opt-in cases share a disposable database. Role DDL invalidates active transactions' catalog snapshots;
 // serialize fixture mutations instead of adding production retries for an artificial cross-test race.
@@ -55,7 +56,7 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
             .fixture_client()
             .batch_execute(&tagged("SET yb_enable_global_views=on"))
             .await
-            .map_err(culprit_pgwire::map_error)?;
+            .map_err(culprit_pgwire_host::map_error)?;
         let probe = crate::probe::read(global.fixture_client()).await?;
         let mut coverage = culprit_core::Coverage::default();
         crate::index_usage::read(&mut BorrowedRead::new(&global), &probe, &mut snapshot, &mut coverage).await;
@@ -249,7 +250,7 @@ async fn live_index_progress_reports_backfill_rows_without_a_guessed_percentage(
     const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
-    let limits = culprit_pgwire::SessionLimits { statement_timeout: OBSERVATION_BUDGET, ..INTERACTIVE };
+    let limits = culprit_pgwire_host::SessionLimits { statement_timeout: OBSERVATION_BUDGET, ..INTERACTIVE };
     let active = provider.connector.connect_unsettled_for_test(limits).await.unwrap();
     active.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
     let identity = query_one(&active, &format!(
@@ -338,19 +339,19 @@ async fn live_node_resources_are_shared_native_samples_with_their_own_admin_perm
             .fixture_client()
             .batch_execute(&tagged(&format!("GRANT pg_read_all_stats TO {role}")))
             .await
-            .map_err(culprit_pgwire::map_error)?;
+            .map_err(culprit_pgwire_host::map_error)?;
         let monitor_denied = crate::resources::read(&session, 1000).await;
         admin
             .fixture_client()
             .batch_execute(&tagged(&format!("GRANT yb_db_admin TO {role}")))
             .await
-            .map_err(culprit_pgwire::map_error)?;
+            .map_err(culprit_pgwire_host::map_error)?;
         let permitted = crate::resources::read(&session, 1000).await;
         admin
             .fixture_client()
             .batch_execute(&tagged(&format!("REVOKE yb_db_admin FROM {role}")))
             .await
-            .map_err(culprit_pgwire::map_error)?;
+            .map_err(culprit_pgwire_host::map_error)?;
         let revoked = crate::resources::read(&session, 1000).await;
         Ok::<_, Error>((denied, monitor_denied, permitted, revoked))
     }
@@ -458,7 +459,10 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
         let own = reader.connector.connect_observed(INTERACTIVE).await?;
         let p = crate::probe::read(own.fixture_client()).await?;
         let before = crate::terminations::read(&own, &p, &options, 1000).await?;
-        own.fixture_client().batch_execute(&tagged("SET work_mem='64kB'")).await.map_err(culprit_pgwire::map_error)?;
+        own.fixture_client()
+            .batch_execute(&tagged("SET work_mem='64kB'"))
+            .await
+            .map_err(culprit_pgwire_host::map_error)?;
         if own.fixture_client().simple_query(fail).await.is_ok() {
             return Err(Error::invalid("The limited-role sort unexpectedly completed"));
         }
@@ -476,7 +480,7 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
             .fixture_client()
             .batch_execute(&tagged(&format!("GRANT pg_read_all_stats TO {role}")))
             .await
-            .map_err(culprit_pgwire::map_error)?;
+            .map_err(culprit_pgwire_host::map_error)?;
         let widened = crate::terminations::read(&own, &p, &options, 1000).await;
         let full = crate::probe::read(own.fixture_client()).await?;
         let monitored = crate::terminations::read(&own, &full, &options, 1000).await?;
@@ -484,7 +488,7 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
             .fixture_client()
             .batch_execute(&tagged(&format!("REVOKE pg_read_all_stats FROM {role}")))
             .await
-            .map_err(culprit_pgwire::map_error)?;
+            .map_err(culprit_pgwire_host::map_error)?;
         let narrowed = crate::terminations::read(&own, &full, &options, 1000).await;
         Ok::<_, Error>((before, retained, monitored, widened, narrowed))
     }
@@ -586,7 +590,7 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     .unwrap()
     .unwrap();
     assert_eq!(tracked.string("count"), "0");
-    let session = provider.connector.connect_observed(culprit_pgwire::COLLECTOR).await.unwrap();
+    let session = provider.connector.connect_observed(culprit_pgwire_host::COLLECTOR).await.unwrap();
     let probe = crate::probe::read(session.fixture_client()).await.unwrap();
     let mut workload = snapshot.workload.clone().unwrap();
     workload.queries.retain(|entry| entry.id == q.id);
@@ -674,7 +678,7 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
         let mut spec=local_spec();spec.user=Some(role.clone());
         let reader=YugabyteProvider::new(&spec)?;
         let own=reader.connector.connect_observed(COLLECTOR).await?;
-        own.fixture_client().simple_query("SELECT pg_sleep(2.2) /* native_ash_role_test */").await.map_err(culprit_pgwire::map_error)?;
+        own.fixture_client().simple_query("SELECT pg_sleep(2.2) /* native_ash_role_test */").await.map_err(culprit_pgwire_host::map_error)?;
         let p=crate::probe::read(own.fixture_client()).await?;
         let history=crate::ash::read(&own,&p,&options,10_000).await?;
         let id=p.statement_role.ok_or_else(||culprit_core::Error::invalid("The test role unexpectedly has full statistics access"))?;
@@ -683,10 +687,10 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
             WHERE ysql_dbid={} AND ysql_userid={id} AND sample_time>='{}'::timestamptz AND sample_time<'{}'::timestamptz",
             p.oid,history.period.requested_start,history.period.requested_end
         )).await?.unwrap().string("n").parse::<f64>().unwrap();
-        session.fixture_client().batch_execute(&tagged(&format!("GRANT pg_read_all_stats TO {role}"))).await.map_err(culprit_pgwire::map_error)?;
+        session.fixture_client().batch_execute(&tagged(&format!("GRANT pg_read_all_stats TO {role}"))).await.map_err(culprit_pgwire_host::map_error)?;
         let stale=crate::probe::read(own.fixture_client()).await?;
         if stale.statement_role.is_some(){return Err(culprit_core::Error::invalid("The test monitoring grant did not apply"));}
-        session.fixture_client().batch_execute(&tagged(&format!("REVOKE pg_read_all_stats FROM {role}"))).await.map_err(culprit_pgwire::map_error)?;
+        session.fixture_client().batch_execute(&tagged(&format!("REVOKE pg_read_all_stats FROM {role}"))).await.map_err(culprit_pgwire_host::map_error)?;
         let denied_activity=crate::ash::read(&own,&stale,&options,10_000).await;
         // A stale probe must not enter QPM's native foreign-role redaction path, which crashes this release.
         let denied_cache=crate::history::stored(&mut BorrowedRead::new(&own),&stale,"1","1").await;
@@ -851,17 +855,17 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
 
     let client = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     let (bounded, truncated) =
-        culprit_pgwire::query_bounded(&client, "SELECT n::text FROM generate_series(1,20) n", 3).await.unwrap();
+        culprit_pgwire_host::query_bounded(&client, "SELECT n::text FROM generate_series(1,20) n", 3).await.unwrap();
     assert_eq!(bounded.len(), 3);
     assert!(truncated);
     let oversized = format!(
         "SELECT CASE WHEN n=1 THEN repeat('x',{}) ELSE 'small' END FROM generate_series(1,2) n",
         culprit_core::limits::MAX_RESULT_BYTES + 1
     );
-    let (bounded, truncated) = culprit_pgwire::query_bounded(&client, &oversized, 10).await.unwrap();
+    let (bounded, truncated) = culprit_pgwire_host::query_bounded(&client, &oversized, 10).await.unwrap();
     assert!(bounded.is_empty() && truncated, "a small row after a rejected large row must not break prefix retention");
     assert!(
-        culprit_pgwire::query_bounded(&client, "SELECT 100/(20-n) FROM generate_series(1,20) n", 3).await.is_err(),
+        culprit_pgwire_host::query_bounded(&client, "SELECT 100/(20-n) FROM generate_series(1,20) n", 3).await.is_err(),
         "a late error must survive collector truncation"
     );
     client.batch_execute(&tagged("SET application_name='culprit_native_session_test'")).await.unwrap();
@@ -953,7 +957,7 @@ async fn live_limited_login_aggregates_its_own_visible_role_without_hidden_query
         client
             .simple_query("SELECT count(*) FROM public.orders WHERE customer_id=42 /* ysql_scope_test */")
             .await
-            .map_err(culprit_pgwire::map_error)?;
+            .map_err(culprit_pgwire_host::map_error)?;
         restricted
             .acquire("yugabyte-restricted-test", &SnapshotOptions { plans: 0, ..Default::default() })
             .await
@@ -1077,7 +1081,7 @@ async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() 
     let schema = format!("culprit_native_constraints_{pid}");
     admin.batch_execute(&tagged(&format!("CREATE SCHEMA {schema}"))).await.unwrap();
     let observed = async {
-        use culprit_pgwire::map_error;
+        use culprit_pgwire_host::map_error;
         for sql in [
             format!("CREATE TABLE {schema}.parent(id integer PRIMARY KEY)"),
             format!("CREATE TABLE {schema}.child(id integer PRIMARY KEY, parent_id integer, amount integer)"),

@@ -2,7 +2,7 @@
 use super::metadata::Metadata;
 use super::*;
 use culprit_core::MeasurementScope;
-use culprit_pgwire::catalog::{self, KindExt};
+use culprit_pgwire_host::catalog::{self, KindExt};
 use culprit_yugabyte_knowledge::family::catalog::definitions as definition_sql;
 use std::collections::BTreeMap;
 
@@ -104,7 +104,7 @@ impl Kind {
         grammar: &culprit_core::dialect::GrammarProfile,
     ) -> Result<TelemetryRecord> {
         if matches!(self, Self::Settings) {
-            let mut setting = culprit_pgwire::settings::decode_native(
+            let mut setting = culprit_pgwire_host::settings::decode_native(
                 row,
                 SETTINGS.iter().copied(),
                 MeasurementScope::Node,

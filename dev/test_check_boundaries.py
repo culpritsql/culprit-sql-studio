@@ -473,7 +473,7 @@ class DependencyBoundaryTests(unittest.TestCase):
                 if package == "culprit-check-kit":
                     self.assertIn(edges, {"normal,build", "normal,build,dev"})
                 else:
-                    include_dev = package in {"culprit-admission", "culprit-protocol", "culprit-read"}
+                    include_dev = package in BOUNDARIES.LOWER_TRANSPORT
                     self.assertEqual(edges, "normal,build,dev" if include_dev else "normal,build")
                 packages = (package, *dependencies.get(package, ()))
             return subprocess.CompletedProcess(command, 0, stdout="\n".join(f"{name} v0.1.0" for name in packages))
@@ -497,6 +497,32 @@ class DependencyBoundaryTests(unittest.TestCase):
             BOUNDARIES.verify_foundation_dependencies()
         self.assert_foundation_dependency_rejected("culprit-engine-owners-derive", "culprit-model")
 
+    def test_pgwire_resolved_graph_forbids_core_provider_host_and_engine_owners(self):
+        for dependency in (
+            "culprit-core", "culprit-pgwire-host", "culprit-postgres-family-knowledge", "culprit-yugabyte-portable",
+        ):
+            with self.subTest(dependency=dependency):
+                self.assert_foundation_dependency_rejected("culprit-pgwire", dependency)
+
+    def test_pgwire_manifest_rejects_an_aliased_target_dependency(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "Cargo.toml").write_text("[workspace]\n")
+            for package in BOUNDARIES.LOWER_TRANSPORT:
+                manifest = root / "crates" / package / "Cargo.toml"
+                manifest.parent.mkdir(parents=True)
+                manifest.write_text(f'[package]\nname = "{package}"\n')
+            BOUNDARIES.verify_lower_transport_manifests(root)
+
+            manifest = root / "crates/culprit-pgwire/Cargo.toml"
+            manifest.write_text(
+                manifest.read_text()
+                + "\n[target.'cfg(unix)'.dependencies]\n"
+                + 'owner = { package = "culprit-core", path = "../culprit-core", optional = true }\n'
+            )
+            with self.assertRaisesRegex(RuntimeError, r"culprit-pgwire/Cargo.toml .* forbidden dependency culprit-core"):
+                BOUNDARIES.verify_lower_transport_manifests(root)
+
     def test_foundation_protocol_cannot_depend_on_the_kit(self):
         self.assert_foundation_dependency_rejected("culprit-protocol", "culprit-check-kit")
 
@@ -519,6 +545,7 @@ class DependencyBoundaryTests(unittest.TestCase):
     def test_foundations_allow_the_lower_layers(self):
         graphs = {
             "culprit-model": ("serde",),
+            "culprit-pgwire": ("culprit-read", "culprit-protocol", "culprit-model", "culprit-engine-owners-derive", "tokio-postgres"),
             "culprit-protocol": ("culprit-model",),
             "culprit-check-kit": ("culprit-model", "culprit-plans", "culprit-protocol"),
             "culprit-mssql": ("culprit-model", "culprit-plans", "culprit-protocol", "culprit-check-kit"),
@@ -1265,6 +1292,16 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 source.write("fn again() { Secret::expose_secret(&secret); }")
             with self.assertRaisesRegex(RuntimeError, r"culprit-new: 2 expose_secret \(ratchet ceiling 1\)"):
                 BOUNDARIES.verify_ceilings(self.root)
+
+    def test_pgwire_driver_names_do_not_exempt_engine_selection_or_literals(self):
+        path = self.write(
+            "crates/culprit-pgwire/src/lib.rs",
+            'use tokio_postgres::{Client, Error}; use tokio_postgres_rustls::MakeRustlsConnect;',
+        )
+        self.assertEqual(self.measured("culprit-pgwire", "engine name"), [])
+        with path.open("a") as source:
+            source.write(' const OWNER: &str = "postgres"; fn select() { resolve(Engine::Yugabyte); }')
+        self.assertEqual(len(self.measured("culprit-pgwire", "engine name")), 2)
 
     def test_round6_retired_name_in_included_rust_file(self):
         source = "crates/culprit-workspace/src/"
@@ -2555,7 +2592,7 @@ class SecretBoundaryTests(unittest.TestCase):
         (engine / "src/lib.rs").write_text("struct NewConnection { input: culprit_core::Secret, password: Option<culprit_core::Secret> }")
 
         for crate, owner, field in [
-            ("culprit-pgwire", "Connector", "config: tokio_postgres::Config"),
+            ("culprit-pgwire-host", "Connector", "config: tokio_postgres::Config"),
             ("culprit-mssql-provider", "Pool", "config: tiberius::Config"),
             ("culprit-mysql-provider", "Connector", "base: mysql_async::OptsBuilder"),
         ]:
@@ -2567,12 +2604,12 @@ class SecretBoundaryTests(unittest.TestCase):
 
     def test_retained_native_driver_configuration_is_a_secret_holder(self):
         self.wire.write_text("")
-        source = self.root / "crates/culprit-pgwire/src/lib.rs"
+        source = self.root / "crates/culprit-pgwire-host/src/lib.rs"
         source.write_text("#[derive(Debug)] " + source.read_text())
         with self.assertRaisesRegex(RuntimeError, "Connector derives Debug"):
             self.verify()
         source.write_text("struct Connector { config: Other }")
-        with self.assertRaisesRegex(RuntimeError, "culprit-pgwire::Connector: missing production driver configuration"):
+        with self.assertRaisesRegex(RuntimeError, "culprit-pgwire-host::Connector: missing production driver configuration"):
             self.verify()
 
     def verify(self):
@@ -2724,7 +2761,7 @@ class SecretBoundaryTests(unittest.TestCase):
         from boundary_secret_types import Type
         root = BOUNDARIES.ROOT
         holders = BOUNDARIES.verify_secret_holders(root, BOUNDARIES.RustSources(root, strict=True))
-        session = Type((root / "crates/culprit-pgwire/src/lib.rs", "read", "ReadSession"))
+        session = Type((root / "crates/culprit-pgwire-host/src/lib.rs", "read", "ReadSession"))
         reader = Type((root / "crates/providers/culprit-postgres/src/lib.rs", "jobs", "Reader"), (session,))
         frozen = Type((root / "crates/culprit-core/src/lib.rs", "read_adapter", "frozen", "FrozenSource"), (reader,))
         self.assertIn(reader, holders)

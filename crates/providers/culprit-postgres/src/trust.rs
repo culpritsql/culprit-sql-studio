@@ -1,5 +1,5 @@
 //! PostgreSQL planner trust re-exports plus `pg_stat_statements` recorded-statement ownership.
-pub use culprit_pgwire::trust::*;
+pub use culprit_pgwire_host::trust::*;
 pub(crate) mod recorded;
 
 pub(crate) fn withheld(owners: &[String]) -> culprit_core::Error {
@@ -15,6 +15,9 @@ pub(crate) fn not_its_own() -> culprit_core::Error {
 }
 
 #[cfg(test)]
-pub(crate) async fn begin(reader: &mut impl culprit_pgwire::QueryRead, elevated: bool) -> culprit_core::Result<()> {
-    culprit_pgwire::trust::begin(reader, elevated, withheld).await
+pub(crate) async fn begin(
+    reader: &mut impl culprit_pgwire_host::QueryRead,
+    elevated: bool,
+) -> culprit_core::Result<()> {
+    culprit_pgwire_host::trust::begin(reader, elevated, withheld).await
 }

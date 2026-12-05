@@ -1,16 +1,16 @@
 //! Wire execution and same-session planning with the selected provider policy.
 use std::time::Instant;
 
-use crate::WireClient;
 use culprit_core::{ConnectionSpec, Environment, Error, ExplainMode, Plan, PlanKind, Result, ResultSet, t};
+use culprit_pgwire::{SettledClient, WireClient, rows::tagged};
 use tokio_postgres::types::Type;
 
 use crate::{
-    connect::{Connector, EXECUTION, INTERACTIVE, SessionLimits, SettledClient, map_error, sql_state},
+    connect::{Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state},
     generic,
     helpers::leading_keyword,
     results,
-    rows::{query, query_one, tagged},
+    rows::{query, query_one},
     trust,
 };
 

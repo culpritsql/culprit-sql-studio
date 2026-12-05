@@ -1,7 +1,7 @@
 use crate::read::query;
 use crate::{global, probe};
 use culprit_core::{Result, WaitSample, WaitStat, t};
-use culprit_pgwire::{Connector, ReadSession};
+use culprit_pgwire_host::{Connector, ReadSession};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::{Instant, sleep_until};
 

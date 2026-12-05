@@ -54,7 +54,7 @@ BUILTIN_MANIFEST = roster_manifest(ROOT)
 PORTABLE_ENGINE_PACKAGES = {owner.package for owner in BUILTIN_MANIFEST.owners} | {FAMILY_PACKAGE}
 
 SOURCES = source_packages(ROOT)
-PGWIRE_SHARED = {"culprit-pgwire"}
+PGWIRE_SHARED = {"culprit-pgwire", "culprit-pgwire-host"}
 PGWIRE_CONSUMERS = {"culprit-postgres-provider", "culprit-yugabyte-provider"}
 STORES = {"culprit-store-adx", "culprit-store-clickhouse"}
 AUTHENTICATION = {"culprit-auth-azure", "culprit-auth-aws"}
@@ -94,6 +94,7 @@ FOUNDATION_LAYERS = {
     "culprit-model": {"culprit-engine-owners-derive"},
     "culprit-protocol": {"culprit-model"},
     "culprit-read": {"culprit-model", "culprit-protocol"},
+    "culprit-pgwire": {"culprit-model", "culprit-protocol", "culprit-read"},
     "culprit-admission": {"culprit-model", "culprit-protocol"},
     "culprit-check-kit": {"culprit-model", "culprit-plans", "culprit-protocol"},
     "culprit-mssql": {"culprit-model", "culprit-plans", "culprit-protocol", "culprit-check-kit"},
@@ -170,6 +171,7 @@ def default_rules():
         "culprit-archive-web": archive_host_forbidden | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
         "culprit-warehouse": archive_host_forbidden | {"process-wrap"} | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
         "culprit-pgwire": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
+        "culprit-pgwire-host": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
         "culprit-synthesis": (
             FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
             DATABASE_DRIVERS | {"reqwest", "hyper", "object_store", "azure_core", "aws-config", "aws-sdk-s3",
@@ -1404,6 +1406,14 @@ def collector_journal_spans(relative, code):
     return spans
 
 
+def pgwire_driver_spans(relative, code):
+    if not relative.is_relative_to(Path("crates/culprit-pgwire/src")):
+        return ()
+    # These are driver crate paths, not engine policy. The manifest and resolved graph are checked separately.
+    syntax = mask_tokens(code, literals=True)
+    return tuple(match.span() for match in re.finditer(r"\btokio_postgres(?:_rustls)?\b(?=\s*::)", syntax))
+
+
 def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
     # The production walk leaves comments, docs and test-only modules outside the boundary.
     allowed = owners if owners is not None else FAMILY_CLIENTS if owner == "postgres-family" else {owner}
@@ -1412,7 +1422,7 @@ def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
         code = without_doc_attributes(body)
         # A local journal driver, its qualified discriminants and its fixed
         # filenames never identify a target database.
-        wire_names = collector_journal_spans(relative, code)
+        wire_names = (*collector_journal_spans(relative, code), *pgwire_driver_spans(relative, code))
         for match in ENGINE_NAME.finditer(code):
             if match[0].lower() not in allowed and not any(start <= match.start() < end for start, end in wire_names):
                 yield location(relative, body, match.start(), match[0])
@@ -2353,7 +2363,7 @@ def resolved_dependency_entries(root, manifest):
         yield location, kind, alias, spec.get("package", alias), spec, dependency_path
 
 
-LOWER_TRANSPORT = {"culprit-protocol", "culprit-read", "culprit-admission"}
+LOWER_TRANSPORT = {"culprit-protocol", "culprit-read", "culprit-admission", "culprit-pgwire"}
 
 
 def verify_lower_transport_manifests(root=ROOT):
@@ -2949,7 +2959,7 @@ NATIVE_AGENT_ADMISSION = "crates/culprit-workspace/src/agent.rs"
 NATIVE_DETAIL_SITES = {
     "attach_native_detail": {
         NATIVE_ERROR_MODULE: 1,
-        "crates/culprit-pgwire/src/connect.rs": 7,
+        "crates/culprit-pgwire-host/src/connect.rs": 4,
         "crates/providers/culprit-mssql/src/conn.rs": 7,
         "crates/providers/culprit-mysql/src/connect.rs": 4,
         "crates/providers/culprit-sqlite/src/lib.rs": 1,
@@ -3028,7 +3038,7 @@ def verify_native_failure_text(root, rust):
     sources = tuple(path.relative_to(root).as_posix() + "/" for path in (root / "crates/providers").glob("*/src"))
     authentication = tuple(path.relative_to(root).as_posix() + "/"
                            for path in (root / "crates/authentication").glob("*/src"))
-    adapters = (*sources, *authentication, "crates/culprit-pgwire/src/")
+    adapters = (*sources, *authentication, "crates/culprit-pgwire/src/", "crates/culprit-pgwire-host/src/")
     for path in boundary_source_files(root):
         rel = path.relative_to(root)
         adapter = rel.as_posix().startswith(adapters)
@@ -3298,7 +3308,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     for path in legacy_rust_files(root / "crates"):
         rel = path.relative_to(root).as_posix()
         body = rust_line_source(rust, path)
-        if rel != "crates/culprit-pgwire/src/connect.rs" and "connect_unsettled_for_test" in rust.read(path).raw:
+        if rel != "crates/culprit-pgwire-host/src/connect.rs" and "connect_unsettled_for_test" in rust.read(path).raw:
             raise RuntimeError(f"connect_unsettled_for_test forbidden in production code ({rel}); use connect_settled")
         for lineno, line in enumerate(body.splitlines(), 1):
             match = RETIRED_MODEL_RE.search(line)

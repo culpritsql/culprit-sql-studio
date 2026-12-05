@@ -26,7 +26,7 @@ fn home(tag: &str) -> PathBuf {
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_native_workspace_session_progress_and_cancel() {
     use culprit_core::{ConnectionSpec, SessionAction};
-    use culprit_postgres_provider::wire::{INTERACTIVE, query_one};
+    use culprit_pgwire_host::{INTERACTIVE, query_one};
     let dir = home("native-session-routing");
     let port: u16 = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {

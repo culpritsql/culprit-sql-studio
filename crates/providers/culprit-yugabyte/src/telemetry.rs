@@ -11,7 +11,8 @@ use crate::native::{
 };
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_pgwire::{Connector, NativeRead, ReadSession, Row, catalog};
+use culprit_pgwire::rows::Row;
+use culprit_pgwire_host::{Connector, NativeRead, ReadSession, catalog};
 use culprit_read::ReadBatch;
 pub(crate) use recipes::{declarations, open as source};
 #[derive(Clone, Copy)]
@@ -181,7 +182,7 @@ impl SnapshotReader for Reader {
         )?;
         let limit = self.budget.max_snapshot_rows as usize + 1;
         if matches!(self.recipe, Recipe::Schema(schema::Kind::Settings)) {
-            let values = culprit_pgwire::settings::parameter(schema::SETTINGS.iter().copied());
+            let values = culprit_pgwire_host::settings::parameter(schema::SETTINGS.iter().copied());
             self.io.begin_array_stream(&sql, values, limit).await
         } else {
             self.io.begin_stream(&sql, limit).await
@@ -191,7 +192,7 @@ impl SnapshotReader for Reader {
         let batch = self.io.next_batch().await?;
         if matches!(self.recipe, Recipe::Definitions | Recipe::Schema(schema::Kind::Catalog(_))) {
             self.rows_read += batch.rows.len();
-            culprit_pgwire::read::check_declaration_limit(self.rows_read, self.budget.max_snapshot_rows as usize)?;
+            culprit_pgwire_host::read::check_declaration_limit(self.rows_read, self.budget.max_snapshot_rows as usize)?;
         }
         Ok(batch)
     }

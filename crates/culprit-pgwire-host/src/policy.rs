@@ -20,12 +20,6 @@ pub struct WirePolicy {
     pub plan: PlanPolicy,
 }
 
-impl WirePolicy {
-    pub(crate) fn sql(&self, sql: &str) -> String {
-        crate::rows::decorate(sql, self.statement_suffix)
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
     use culprit_core::{ErrorCode, engine_ids, t};

@@ -14,10 +14,7 @@ pub fn activity_statement_identity(
     backend_start: &str,
     query_start: &str,
 ) -> crate::telemetry::NativeIdentity {
-    use crate::telemetry::{NativeIdentity, digest};
-    NativeIdentity::new(digest(format!("{pid}|{backend_start}|{query_start}").as_bytes()))
-        .qualified("source", "pg_stat_activity")
-        .qualified("basis", "backend-query-start")
+    culprit_postgres_knowledge::family::activity::statement_identity(pid, backend_start, query_start)
 }
 
 pub(super) struct Postgres;

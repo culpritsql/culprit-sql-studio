@@ -1,7 +1,7 @@
 use crate::probe::{self, node_id};
 use crate::read::query;
 use culprit_core::{Environment, Error, LiveState, LockWait, Result, Session, t};
-use culprit_pgwire::{Connector, ReadSession};
+use culprit_pgwire_host::{Connector, ReadSession};
 use serde_json::Value;
 use std::collections::HashMap;
 mod actions;

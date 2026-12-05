@@ -1,5 +1,5 @@
 use super::*;
-use culprit_pgwire::QueryRead;
+use culprit_pgwire_host::QueryRead;
 use std::collections::VecDeque;
 
 pub(crate) const NODE: &str = "0123456789abcdef0123456789abcdef";
@@ -74,7 +74,7 @@ impl QueryRead for Reader {
         self.replies.pop_front().expect("unexpected native maintenance read")
     }
 }
-impl culprit_pgwire::NoticeRead for Reader {
+impl culprit_pgwire_host::NoticeRead for Reader {
     fn notices(&self) -> u64 {
         self.notices
     }
@@ -137,7 +137,14 @@ pub(crate) fn original_source() -> CollectionDescription {
     }
 }
 pub(crate) fn original_focus() -> ActivityRequestFocus {
-    let mut original = culprit_pgwire::activity::decode_row(actor(BACKEND, REQUEST), "16384").unwrap().facts.unwrap();
+    let mut original = culprit_pgwire_host::activity::decode_row(
+        actor(BACKEND, REQUEST),
+        "16384",
+        culprit_yugabyte_knowledge::family::activity::statement_identity,
+    )
+    .unwrap()
+    .facts
+    .unwrap();
     original.key.session.id = format!("{NODE}/42");
     original.blocking_status = ActivityBlockingStatus::Unknown;
     original.statement_identity.as_mut().unwrap().qualifiers.insert("node".into(), NODE.into());

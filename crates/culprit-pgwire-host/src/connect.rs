@@ -1,6 +1,5 @@
 use culprit_core::ConnectionSecuritySpecExt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use culprit_core::error::{DatabaseCode, DatabaseFailure, FailureClass};
@@ -10,14 +9,14 @@ use culprit_core::{
     ResolvedConnection, ResolvedEngine, Result, aws_iam_host_allowed, connection::entra_host_allowed_for_suffixes,
     message, t, transport_error,
 };
-use rustls::client::WebPkiServerVerifier;
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
-use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
-use rustls_pki_types::pem::PemObject;
-use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
+use culprit_pgwire::{
+    ObservedSession, SettledClient,
+    tls::{TlsFailure, Verification},
+};
+use rustls::CertificateError;
+#[cfg(any(test, feature = "native-test-support"))]
+use tokio_postgres::Client;
 use tokio_postgres::config::SslMode;
-use tokio_postgres::{AsyncMessage, Client};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::WirePolicy;
@@ -53,131 +52,6 @@ pub struct Connector {
     pub observation: culprit_core::ProviderReadContext,
     pub host: String,
     pub port: u16,
-}
-
-/// One connection's server notices, without retaining server-controlled message text. Distributed statistics can
-/// return rows after skipping a node: callers must distinguish that partial read from an empty successful read.
-pub struct ObservedSession {
-    pub(crate) client: Client,
-    pub(crate) policy: &'static WirePolicy,
-    pub notices: Arc<AtomicU64>,
-    pub(crate) connection: tokio::task::JoinHandle<()>,
-    pub(crate) fence: culprit_read::ReadFence,
-}
-
-impl ObservedSession {
-    #[cfg(feature = "native-test-support")]
-    pub fn fixture_client(&self) -> &Client {
-        &self.client
-    }
-
-    #[cfg(feature = "native-test-support")]
-    pub fn into_fixture_client(self) -> Client {
-        self.client
-    }
-
-    pub fn notices(&self) -> u64 {
-        self.notices.load(Ordering::SeqCst)
-    }
-}
-
-/// A live client that applies the admitted owner's decoration immediately before sending.
-pub struct WireClient {
-    pub(crate) raw: Client,
-    pub(crate) policy: &'static WirePolicy,
-}
-
-impl WireClient {
-    #[cfg(test)]
-    pub(crate) async fn simple_query(
-        &self,
-        sql: &str,
-    ) -> std::result::Result<Vec<tokio_postgres::SimpleQueryMessage>, tokio_postgres::Error> {
-        self.raw.simple_query(&self.policy.sql(sql)).await
-    }
-
-    pub async fn batch_execute(&self, sql: &str) -> std::result::Result<(), tokio_postgres::Error> {
-        self.raw.batch_execute(&self.policy.sql(sql)).await
-    }
-
-    pub async fn prepare(&self, sql: &str) -> std::result::Result<tokio_postgres::Statement, tokio_postgres::Error> {
-        self.raw.prepare(&self.policy.sql(sql)).await
-    }
-
-    pub async fn query(
-        &self,
-        sql: &str,
-        params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
-    ) -> std::result::Result<Vec<tokio_postgres::Row>, tokio_postgres::Error> {
-        self.raw.query(self.policy.sql(sql).as_str(), params).await
-    }
-
-    pub async fn query_opt(
-        &self,
-        sql: &str,
-        params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
-    ) -> std::result::Result<Option<tokio_postgres::Row>, tokio_postgres::Error> {
-        self.raw.query_opt(self.policy.sql(sql).as_str(), params).await
-    }
-}
-
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Linear interactive PostgreSQL-wire session. Must be consumed via [`SettledClient::finish`] so the wire
-/// `Terminate` frame and transport EOF are confirmed before returning to the caller.
-#[must_use = "every pgwire session must be settled with finish() so driver teardown is confirmed"]
-pub struct SettledClient {
-    client: Option<WireClient>,
-    connection: Option<tokio::task::JoinHandle<()>>,
-    fence: culprit_read::ReadFence,
-}
-
-impl SettledClient {
-    pub(crate) fn from_observed(session: ObservedSession) -> Self {
-        Self {
-            client: Some(WireClient { raw: session.client, policy: session.policy }),
-            connection: Some(session.connection),
-            fence: session.fence,
-        }
-    }
-
-    pub fn client(&self) -> &WireClient {
-        self.client.as_ref().expect("SettledClient used after finish")
-    }
-
-    pub async fn finish<T>(mut self, result: Result<T>) -> Result<T> {
-        drop(self.client.take());
-        let handle = self.connection.as_mut().expect("SettledClient connection task missing");
-        let confirmed =
-            matches!(tokio::time::timeout(CLOSE_TIMEOUT, handle).await, Ok(Ok(()))) && !self.fence.is_uncertain();
-        drop(self.connection.take());
-        if !confirmed {
-            self.fence.mark_uncertain();
-            return match result {
-                Err(error) => Err(error),
-                Ok(_) => Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error()),
-            };
-        }
-        result
-    }
-}
-
-impl std::ops::Deref for SettledClient {
-    type Target = WireClient;
-
-    fn deref(&self) -> &Self::Target {
-        self.client()
-    }
-}
-
-impl Drop for SettledClient {
-    fn drop(&mut self) {
-        // Keep the handle in self until finish observes the outcome. A cancelled finish can have dropped the client
-        // already while the driver still has work to drain.
-        if self.connection.is_some() {
-            self.fence.mark_uncertain();
-        }
-    }
 }
 
 impl Connector {
@@ -314,7 +188,7 @@ impl Connector {
 
     pub async fn cancel(&self, token: &tokio_postgres::CancelToken) -> Result<()> {
         self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::UnhookedCancellation);
-        token.cancel_query(self.tls.clone()).await.map_err(map_error)
+        culprit_pgwire::cancel(token, self.tls.clone()).await.map_err(map_error)
     }
 
     /// Open a linear interactive session with Culprit's safety settings applied. Callers MUST settle it via [`SettledClient::finish`].
@@ -331,12 +205,12 @@ impl Connector {
     /// Raw test-fixture client handle; forbidden in production code by `dev/check-boundaries.py`.
     #[cfg(any(test, feature = "native-test-support"))]
     pub async fn connect_unsettled_for_test(&self, limits: SessionLimits) -> Result<Client> {
-        Ok(self.connect_observed(limits).await?.client)
+        Ok(self.connect_observed(limits).await?.into_fixture_client())
     }
 
     pub async fn connect_observed(&self, limits: SessionLimits) -> Result<ObservedSession> {
         let session = self.connect_unconfigured().await?;
-        session.client.batch_execute(&self.policy.sql(&session_setup(limits))).await.map_err(map_error)?;
+        session.client().batch_execute(&session_setup(limits)).await.map_err(map_error)?;
         Ok(session)
     }
 
@@ -345,7 +219,10 @@ impl Connector {
     pub async fn connect_unconfigured(&self) -> Result<ObservedSession> {
         let (config, endpoint) = self.dial_config().await?;
         self.check_profile()?;
-        let (client, mut connection) = tokio::time::timeout(CONNECT_TIMEOUT, config.connect(self.tls.clone()))
+        let lease = endpoint.as_ref().and_then(|endpoint| endpoint.attempt.clone());
+        let dial =
+            culprit_pgwire::connect(&config, self.tls.clone(), self.fence.clone(), self.policy.statement_suffix, lease);
+        tokio::time::timeout(CONNECT_TIMEOUT, dial)
             .await
             .map_err(|_| {
                 Error::new(
@@ -353,29 +230,7 @@ impl Connector {
                     t!("provider.postgres.connect.timed_out", host = &self.host, port = self.port.to_string()),
                 )
             })?
-            .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, self)))?;
-        let notices = Arc::new(AtomicU64::new(0));
-        let observed = notices.clone();
-        let fence = self.fence.clone();
-        let driver_fence = fence.clone();
-        let connection_task = tokio::spawn(async move {
-            let _endpoint = endpoint;
-            while let Some(message) = futures_util::future::poll_fn(|cx| connection.poll_message(cx)).await {
-                match message {
-                    Ok(AsyncMessage::Notice(_)) => {
-                        observed.fetch_add(1, Ordering::SeqCst);
-                    }
-                    Err(_) => {
-                        // Losing a driver does not prove remote work stopped. Preserve the same admission fence
-                        // for interactive clients and owned telemetry readers, even if a scan records a source gap.
-                        driver_fence.mark_uncertain();
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-        });
-        Ok(ObservedSession { client, policy: self.policy, notices, connection: connection_task, fence })
+            .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, self)))
     }
 }
 
@@ -389,7 +244,7 @@ pub fn session_setup(limits: SessionLimits) -> String {
     if limits.catalog_path {
         setup.push("SET search_path = pg_catalog, pg_temp".to_string());
     }
-    setup.iter().map(|statement| crate::rows::tagged(statement)).collect::<Vec<_>>().join("; ")
+    setup.iter().map(|statement| culprit_pgwire::rows::tagged(statement)).collect::<Vec<_>>().join("; ")
 }
 
 fn tls_policy_in<'a>(
@@ -451,7 +306,7 @@ pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec, profile: &culprit_co
     if verification == Verification::None || path.is_none() {
         return Ok(false);
     }
-    roots(path)?;
+    culprit_pgwire::tls::roots(path).map_err(map_tls_failure)?;
     Ok(true)
 }
 
@@ -459,148 +314,25 @@ fn tls_for_in<'a>(
     spec: &'a ConnectionSpec,
     security: &ConnectionSecuritySpec,
 ) -> Result<(SslMode, MakeRustlsConnect, Option<&'a str>)> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let (ssl_mode, verification, root_cert) = tls_policy_in(spec, security)?;
-    let builder =
-        ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(|e| {
-            Error::database(ErrorCode::Internal, DatabaseFailure::Other, None)
-                .with_message(message!("provider.postgres.connect.tls_setup_failed"))
-                .attach_native_detail(e.to_string())
-        })?;
     let verifier_ca = root_cert.filter(|_| verification != Verification::None);
-    let config = match verification {
-        Verification::None => builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AcceptAnyCertificate(provider)))
-            .with_no_client_auth(),
-        Verification::Chain => {
-            let inner = WebPkiServerVerifier::builder_with_provider(Arc::new(roots(root_cert)?), provider)
-                .build()
-                .map_err(|e| {
-                    Error::database(ErrorCode::Internal, DatabaseFailure::Other, None)
-                        .with_message(message!("provider.postgres.connect.tls_setup_failed"))
-                        .attach_native_detail(e.to_string())
-                })?;
-            builder.dangerous().with_custom_certificate_verifier(Arc::new(IgnoreHostname(inner))).with_no_client_auth()
+    let tls = culprit_pgwire::tls::connector(verification, root_cert).map_err(map_tls_failure)?;
+    Ok((ssl_mode, tls, verifier_ca))
+}
+
+fn map_tls_failure(failure: TlsFailure) -> Error {
+    let (code, message, detail) = match failure {
+        TlsFailure::Setup(detail) => {
+            (ErrorCode::Internal, message!("provider.postgres.connect.tls_setup_failed"), detail)
         }
-        Verification::Full => builder.with_root_certificates(roots(root_cert)?).with_no_client_auth(),
-    };
-    Ok((ssl_mode, MakeRustlsConnect::new(config), verifier_ca))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Verification {
-    None,
-    Chain,
-    Full,
-}
-
-fn roots(configured_pem: Option<&str>) -> Result<RootCertStore> {
-    let Some(path) = configured_pem else {
-        return Ok(RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()));
-    };
-    let mut store = RootCertStore::empty();
-    let certs = CertificateDer::pem_file_iter(path).map_err(|e| {
-        Error::database(ErrorCode::InvalidInput, DatabaseFailure::Other, None)
-            .with_message(message!("provider.postgres.connect.unreadable_root_cert", path = path))
-            .attach_native_detail(e.to_string())
-    })?;
-    let invalid = |text: String| {
-        Error::database(ErrorCode::InvalidInput, DatabaseFailure::Other, None)
-            .with_message(message!("provider.postgres.connect.invalid_certificate", path = path))
-            .attach_native_detail(text)
-    };
-    for cert in certs {
-        let cert = cert.map_err(|e| invalid(e.to_string()))?;
-        store.add(cert).map_err(|e| invalid(e.to_string()))?;
-    }
-    if store.is_empty() {
-        return Err(invalid("no certificates found".into()));
-    }
-    Ok(store)
-}
-
-/// libpq's `prefer` / `require`: encrypt the connection without authenticating the server.
-#[derive(Debug)]
-struct AcceptAnyCertificate(Arc<CryptoProvider>);
-
-impl ServerCertVerifier for AcceptAnyCertificate {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
-}
-
-/// libpq's `verify-ca`: the chain must lead to a trusted root, the host name is not checked.
-#[derive(Debug)]
-struct IgnoreHostname(Arc<WebPkiServerVerifier>);
-
-impl ServerCertVerifier for IgnoreHostname {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        intermediates: &[CertificateDer<'_>],
-        server_name: &ServerName<'_>,
-        ocsp_response: &[u8],
-        now: UnixTime,
-    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        match self.0.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now) {
-            Err(rustls::Error::InvalidCertificate(
-                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
-            )) => Ok(ServerCertVerified::assertion()),
-            other => other,
+        TlsFailure::UnreadableCa { path, detail } => {
+            (ErrorCode::InvalidInput, message!("provider.postgres.connect.unreadable_root_cert", path = path), detail)
         }
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        self.0.verify_tls12_signature(message, cert, dss)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        self.0.verify_tls13_signature(message, cert, dss)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.supported_verify_schemes()
-    }
+        TlsFailure::InvalidCa { path, detail } => {
+            (ErrorCode::InvalidInput, message!("provider.postgres.connect.invalid_certificate", path = path), detail)
+        }
+    };
+    Error::database(code, DatabaseFailure::Other, None).with_message(message).attach_native_detail(detail)
 }
 
 fn io_kind(error: &(dyn std::error::Error + 'static)) -> Option<std::io::ErrorKind> {

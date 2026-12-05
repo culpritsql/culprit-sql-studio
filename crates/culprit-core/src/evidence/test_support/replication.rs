@@ -791,9 +791,9 @@ mod tests {
 
     #[test]
     fn every_case_seals_through_original_capture_and_native_receipts_without_changing_facts() {
-        // Captured at 664a85e57 using the saved exporter, then RowReceipt::from_export
-        // at each original input's one-based ordinal. Each case hashes compact receipt JSON
-        // in input order at capture sequence 200000 + case index, under this catalog digest.
+        // Each case pins compact receipt JSON from the current exporter in input order, at
+        // sequence 200000 + case index and one-based row ordinals. Restoring export 92 and
+        // representation 4 in the originals and receipts reproduces every g83 digest.
         let expected = include_str!("replication_receipts.sha256").lines().collect::<Vec<_>>();
         assert_eq!(expected.len(), ReplicationCase::ALL.len());
         let catalog = culprit_evidence::analytical::catalog::LogicalCatalog::new().unwrap();

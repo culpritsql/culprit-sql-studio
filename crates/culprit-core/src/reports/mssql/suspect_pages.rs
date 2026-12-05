@@ -51,13 +51,6 @@ pub fn coverage_only(snapshot: &Snapshot, source: &SourceOutcome) -> Result<Gene
     build_section(None, &coverage, scan_provenance(snapshot)?)?.ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
-/// Keep native target provenance inside the admitted report, out of the public evidence projection.
-pub fn public_section(section: &GenericSection) -> GenericSection {
-    let mut section = section.clone();
-    section.header.provenance.database = None;
-    section
-}
-
 fn scan_provenance(snapshot: &Snapshot) -> Result<SectionProvenance> {
     Ok(SectionProvenance {
         engine: snapshot.server.engine.clone(),
