@@ -18,6 +18,8 @@ pub struct ReplicationRow {
     pub replay_pause_state: Option<String>,
 }
 
+pub const SOURCE: &str = "postgres-replication";
+
 fn iso(expression: &str) -> String {
     format!("pg_catalog.to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
 }
@@ -194,4 +196,13 @@ pub(crate) fn selected_recovery(
         "'server_version_num','{version}','read_database_oid','{database}','read_standby',pg_catalog.pg_is_in_recovery(),'observed_at',{observed_at},'full_visibility',{full_visibility}",
     );
     recovery(version, &common, pause_access)
+}
+
+/// This profile can report the instance-local original acquisition of a database replication read.
+pub fn owns_database_replication(engine: &culprit_model::EngineId) -> bool {
+    engine == &crate::ID
+}
+
+pub fn owns_channel_trend(engine: &culprit_model::EngineId, source: &str) -> bool {
+    owns_database_replication(engine) && source == SOURCE
 }

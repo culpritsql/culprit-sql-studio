@@ -34,7 +34,7 @@ fn execution_is_valid(dataset: SnapshotDataset, from: &str, execution: &NativeRe
             | SnapshotDataset::Replication
     ) && (dataset != SnapshotDataset::Replication
         || super::mysql::supports_database_replication_acquisition(execution.target.engine())
-        || super::postgres::supports_database_replication_acquisition(execution.target.engine()))
+        || culprit_postgres_knowledge::replication::owns_database_replication(&execution.target.engine()))
         && execution.has_qualified_local_owner()
         && execution.target.database().is_some()
         && execution.database_writable.is_some()

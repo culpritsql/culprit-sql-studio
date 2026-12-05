@@ -22,7 +22,3 @@ pub(super) fn condition_from_record(
         _ => None,
     }
 }
-
-pub(super) fn supports_retained_or_native_failures(engine: crate::EngineId) -> bool {
-    engine == crate::engine_ids::POSTGRES
-}

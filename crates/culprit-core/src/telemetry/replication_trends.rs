@@ -22,8 +22,10 @@ pub fn replication_trend_context(source: &CollectionDescription) -> Option<Nativ
             header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
             scope: None,
         } if snapshot.dataset == SnapshotDataset::Replication
-            && (postgres::supports_channel_trend(source.target.engine(), source.source.as_str())
-                || mysql::supports_channel_trend(source.target.engine(), source.source.as_str()))
+            && (culprit_postgres_knowledge::replication::owns_channel_trend(
+                &source.target.engine(),
+                source.source.as_str(),
+            ) || mysql::supports_channel_trend(source.target.engine(), source.source.as_str()))
             && source.target.database().is_some()
             && execution.target == source.target
             && execution.partition == source.partition

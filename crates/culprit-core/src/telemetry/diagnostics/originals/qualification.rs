@@ -77,7 +77,7 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
         let engine = source.target.engine();
         if !(super::mssql::supports_retained_or_native_failures(engine.clone())
             || super::mysql::supports_retained_or_native_failures(engine.clone())
-            || super::postgres::supports_retained_or_native_failures(engine.clone()))
+            || culprit_postgres_knowledge::native_failures::owns_failure_history(&engine))
         {
             return Err(Issue::UnsupportedSource);
         }
@@ -122,7 +122,7 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
     } else if snapshot.dataset == SnapshotDataset::NativeFailures
         && (super::mssql::supports_retained_or_native_failures(engine.clone())
             || super::mysql::supports_retained_or_native_failures(engine.clone())
-            || super::postgres::supports_retained_or_native_failures(engine.clone()))
+            || culprit_postgres_knowledge::native_failures::owns_failure_history(&engine))
     {
         DiagnosticSourceKind::NativeFailures
     } else if let Some(kind) = super::mssql::snapshot_dataset_kind(engine.clone(), snapshot.dataset) {

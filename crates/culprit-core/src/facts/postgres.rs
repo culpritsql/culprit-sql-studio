@@ -568,6 +568,7 @@ pub(super) fn native_failures_from_observations(
     snapshot.is_valid().then(|| PostgresFact::LogFailures(Box::new(snapshot))).ok_or_else(invalid)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn set_singleton(
     snapshot: &mut Snapshot,
     source: &str,
@@ -601,6 +602,7 @@ pub fn settings_read(snapshot: &Snapshot) -> Option<&PostgresSettingsRead> {
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn settings_read_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresSettingsRead> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
         ObservationBody::Engine(EngineFact::Postgres(PostgresFact::SettingsRead(v))) => Some(v.as_mut()),
@@ -608,6 +610,7 @@ pub fn settings_read_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresSetting
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn set_settings_read(snapshot: &mut Snapshot, value: Option<Box<PostgresSettingsRead>>) {
     set_singleton(
         snapshot,
@@ -625,6 +628,7 @@ pub fn multixacts(snapshot: &Snapshot) -> impl Iterator<Item = &FreezeAge> {
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn push_multixact(snapshot: &mut Snapshot, age: FreezeAge) {
     snapshot.observations.push(Observation::database(
         source_id::MULTIXACTS,
@@ -632,6 +636,7 @@ pub fn push_multixact(snapshot: &mut Snapshot, age: FreezeAge) {
     ));
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn set_multixacts(snapshot: &mut Snapshot, ages: Vec<FreezeAge>) {
     snapshot.observations.retain(|obs| {
         !matches!(&obs.body, ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(_))))
@@ -650,6 +655,7 @@ pub fn timescale_jobs(snapshot: &Snapshot) -> Option<(&TimescaleJobsSnapshot, bo
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn set_timescale_jobs(snapshot: &mut Snapshot, value: Option<(Box<TimescaleJobsSnapshot>, bool)>) {
     set_singleton(
         snapshot,
@@ -660,41 +666,11 @@ pub fn set_timescale_jobs(snapshot: &mut Snapshot, value: Option<(Box<TimescaleJ
     );
 }
 
-pub fn take_timescale_jobs(snapshot: &mut Snapshot) -> Option<(Box<TimescaleJobsSnapshot>, bool)> {
-    let idx = snapshot.observations.iter().position(|obs| {
-        matches!(&obs.body, ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobs { .. })))
-    })?;
-    match snapshot.observations.remove(idx).body {
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete })) => {
-            Some((snapshot, read_complete))
-        }
-        _ => None,
-    }
-}
-
 pub fn log_failures(snapshot: &Snapshot) -> Option<&PostgresLogFailuresSnapshot> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
         ObservationBody::Engine(EngineFact::Postgres(PostgresFact::LogFailures(v))) => Some(v.as_ref()),
         _ => None,
     })
-}
-
-pub fn log_failures_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresLogFailuresSnapshot> {
-    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::LogFailures(v))) => Some(v.as_mut()),
-        _ => None,
-    })
-}
-
-pub fn set_log_failures(snapshot: &mut Snapshot, value: Option<PostgresLogFailuresSnapshot>) {
-    let source = value.as_ref().map_or(source_id::NATIVE_FAILURES, |v| v.source.as_str()).to_owned();
-    set_singleton(
-        snapshot,
-        &source,
-        MeasurementScope::Server,
-        |f| matches!(f, PostgresFact::LogFailures(_)),
-        value.map(|v| PostgresFact::LogFailures(Box::new(v))),
-    );
 }
 
 pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProgressSnapshot> {
@@ -704,13 +680,7 @@ pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProg
     })
 }
 
-pub fn maintenance_progress_read_mut(snapshot: &mut Snapshot) -> Option<&mut MaintenanceProgressSnapshot> {
-    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgressRead(v))) => Some(v.as_mut()),
-        _ => None,
-    })
-}
-
+#[cfg(any(test, feature = "test-support"))]
 pub fn set_maintenance_progress_read(snapshot: &mut Snapshot, value: Option<MaintenanceProgressSnapshot>) {
     let source = value.as_ref().map_or("maintenance_progress", |v| v.source.as_str()).to_owned();
     set_singleton(

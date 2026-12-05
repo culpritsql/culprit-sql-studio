@@ -224,21 +224,3 @@ pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProg
         _ => None,
     })
 }
-
-pub fn maintenance_progress_read_mut(snapshot: &mut Snapshot) -> Option<&mut MaintenanceProgressSnapshot> {
-    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::MaintenanceProgressRead(v))) => Some(v.as_mut()),
-        _ => None,
-    })
-}
-
-pub fn set_maintenance_progress_read(snapshot: &mut Snapshot, value: Option<MaintenanceProgressSnapshot>) {
-    let source = value.as_ref().map_or("maintenance_progress", |v| v.source.as_str()).to_owned();
-    set_singleton(
-        snapshot,
-        &source,
-        MeasurementScope::Database,
-        |f| matches!(f, YugabyteFact::MaintenanceProgressRead(_)),
-        value.map(|v| YugabyteFact::MaintenanceProgressRead(Box::new(v))),
-    );
-}
