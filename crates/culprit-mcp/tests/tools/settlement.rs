@@ -23,7 +23,7 @@ impl culprit_core::Check for PausedAnalysis {
 
     fn run_in(
         &self,
-        snapshot: &Snapshot,
+        snapshot: &culprit_core::SnapshotDraft,
         _engine: culprit_core::EngineAccess,
         _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {

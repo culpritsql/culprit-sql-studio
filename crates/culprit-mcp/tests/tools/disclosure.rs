@@ -140,7 +140,7 @@ impl culprit_core::Check for UnboundFix {
 
     fn run_in(
         &self,
-        _: &Snapshot,
+        _: &culprit_core::SnapshotDraft,
         _: culprit_core::EngineAccess,
         _: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
@@ -492,7 +492,7 @@ impl culprit_core::Check for ReadGate {
 
     fn run_in(
         &self,
-        _: &Snapshot,
+        _: &culprit_core::SnapshotDraft,
         _engine: culprit_core::EngineAccess,
         _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
