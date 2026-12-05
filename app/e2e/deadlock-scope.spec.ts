@@ -57,7 +57,12 @@ test("a database counter without graphs reports its native count and a later cou
   await expect(view).not.toContainText(english["evidence.deadlocks.database_scope"]);
 
   await installHistory(page, { ...history, counted: 0 });
-  await page.getByRole("tab", { name: english["ui.live.tab.sessions"], exact: true }).click();
+  // The Sessions tab's accessible name can include the live waiting-session badge.
+  const sessions = page.getByRole("tablist", { name: english["ui.common.view.live"], exact: true })
+    .getByRole("tab", { name: english["ui.live.tab.sessions"] });
+  await sessions.click();
+  await expect(sessions).toHaveAttribute("aria-selected", "true");
+  await expect(view).toHaveCount(0);
   await page.getByRole("tab", { name: english["ui.live.tab.deadlocks"], exact: true }).click();
   await expect(view.locator(".dl-ok")).toBeVisible();
   await expect(view.locator(".dl-counter, .dl-list")).toHaveCount(0);

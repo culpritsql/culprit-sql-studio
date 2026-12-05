@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { EngineBadge } from "../src/components/EngineBadge";
+import { EngineBadge, EngineBadgeLogo } from "../src/components/EngineBadge";
 import type { NewConnection } from "../src/gen/NewConnection";
 import type { Report } from "../src/gen/Report";
 import { api } from "../src/lib/api";
@@ -7,6 +7,7 @@ import { ENGINES } from "../src/lib/engines";
 import { remember } from "../src/lib/prefs";
 import { loadConnections, openConnection } from "../src/lib/store";
 import { installSeventhProfile, seventh, unknownEngine } from "../src/test/seventh-engine";
+import { engineBadgeLogo } from "../src/views/engine-registry";
 
 export function showBadges() {
   installSeventhProfile();
@@ -18,14 +19,16 @@ export function showBadges() {
       width: 540, padding: 24, background: "var(--surface)", border: "1px solid var(--border)",
       borderRadius: 10, color: "var(--text)", fontFamily: "var(--sans)", fontSize: 14,
     }}>
-      {(["sm", "md"] as const).map((size) =>
-        <div key={size} style={{ display: "grid", gridTemplateColumns: "68px repeat(3, 1fr)", gap: 12, margin: "12px 0", alignItems: "center" }}>
-          <span>{size === "sm" ? "Small" : "Medium"}</span>
-          <span style={{ display: "flex", gap: 8, alignItems: "center" }}><EngineBadge engine="mssql" size={size} /> SQL Server</span>
-          <span style={{ display: "flex", gap: 8, alignItems: "center" }}><EngineBadge engine={seventh} environment="production" size={size} /> Seventh</span>
-          <span style={{ display: "flex", gap: 8, alignItems: "center" }}><EngineBadge engine="postgres" size={size} /> PostgreSQL</span>
-        </div>,
-      )}
+      <EngineBadgeLogo value={engineBadgeLogo}>
+        {(["sm", "md"] as const).map((size) =>
+          <div key={size} style={{ display: "grid", gridTemplateColumns: "68px repeat(3, 1fr)", gap: 12, margin: "12px 0", alignItems: "center" }}>
+            <span>{size === "sm" ? "Small" : "Medium"}</span>
+            <span style={{ display: "flex", gap: 8, alignItems: "center" }}><EngineBadge engine="mssql" size={size} /> SQL Server</span>
+            <span style={{ display: "flex", gap: 8, alignItems: "center" }}><EngineBadge engine={seventh} environment="production" size={size} /> Seventh</span>
+            <span style={{ display: "flex", gap: 8, alignItems: "center" }}><EngineBadge engine="postgres" size={size} /> PostgreSQL</span>
+          </div>,
+        )}
+      </EngineBadgeLogo>
     </div>,
   );
 }
