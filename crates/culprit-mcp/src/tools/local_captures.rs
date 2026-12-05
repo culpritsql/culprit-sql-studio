@@ -78,7 +78,7 @@ impl CulpritMcp {
         let value = match analysis {
             LocalCapturedAnalysis::IncidentHistory(analysis) => incident_history::captured(&analysis)?,
             LocalCapturedAnalysis::SourceOverhead(analysis) => json!({
-                "source_overhead": crate::waits_view::source_acquisitions::value(analysis.report()),
+                "source_overhead": culprit_workspace::presentation::waits::wire::source_acquisitions::value(analysis.report()),
                 "seal": analysis.original().map(|original| original.seal),
                 "local_verification_bytes": analysis.bytes_read(),
             }),

@@ -28,12 +28,6 @@ pub(super) fn bounded<T: Serialize>(value: T) -> Result<T> {
     if admits(&value)? { Ok(value) } else { Err(presentation_error(DeliveryProblem::Capacity)) }
 }
 
-pub(crate) fn reference(identity: impl Serialize) -> Result<String> {
-    serde_json::to_vec(&identity)
-        .map(|bytes| culprit_core::telemetry::digest(&bytes))
-        .map_err(|_| presentation_error(DeliveryProblem::Integrity))
-}
-
 pub(crate) fn value(data: impl Serialize) -> Result<Value> {
     wire_value(data).inspect_err(|_| culprit_workspace::RequestOperation::presentation_failed())
 }

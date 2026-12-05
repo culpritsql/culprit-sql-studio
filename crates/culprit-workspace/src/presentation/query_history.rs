@@ -1,12 +1,12 @@
 //! Publish query-history fragments selected from qualified originals.
 
+use super::reference;
 use culprit_core::{
     OperationalReports, ResolvedReport, Result, message,
     query_runtime_report::QueryRuntimeFragmentReport,
     query_wait_report::QueryWaitFragmentReport,
-    telemetry::{CapturedReadRef, DeliveryProblem, digest},
+    telemetry::{CapturedReadRef, DeliveryProblem},
 };
-use serde::Serialize;
 use serde_json::{Value, json};
 
 const DISPLAY_ROWS: usize = 5;
@@ -164,10 +164,6 @@ fn entries<T>(
         .take(DISPLAY_ROWS)
         .map(|row| value(read.ok_or_else(|| DeliveryProblem::Integrity.error())?, row))
         .collect()
-}
-
-fn reference(identity: impl Serialize) -> Result<String> {
-    serde_json::to_vec(&identity).map(|bytes| digest(&bytes)).map_err(|_| DeliveryProblem::Integrity.error())
 }
 
 #[cfg(test)]

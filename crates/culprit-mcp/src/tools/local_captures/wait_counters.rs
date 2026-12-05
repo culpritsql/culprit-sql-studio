@@ -3,7 +3,7 @@ use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_workspace::LocalWaitCounters;
 use serde_json::{Value, json};
 pub(super) fn captured(analysis: &LocalWaitCounters) -> Result<Value> {
-    let mut report = crate::waits_view::wait_counters::value(analysis.report());
+    let mut report = culprit_workspace::presentation::waits::wire::wait_counters::value(analysis.report());
     for entry in report["entries"].as_array_mut().into_iter().flatten() {
         let source = entry["source"].as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;
         let wait_type = entry["wait_type"].as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;

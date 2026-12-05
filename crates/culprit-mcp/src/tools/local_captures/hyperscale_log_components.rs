@@ -12,7 +12,7 @@ pub(super) fn captured(analysis: &LocalHyperscaleLogComponents) -> Result<Value>
         .iter()
         .take(ENTRY_LIMIT)
         .map(|entry| {
-            let reference = crate::tools::response::reference((
+            let reference = culprit_workspace::presentation::reference((
                 "local-hyperscale-log-component",
                 &analysis.original().read().origin.capture,
                 &entry.observation_key,

@@ -16,8 +16,12 @@ pub(super) fn report_value(analysis: &LocalSnapshotAnalysis, report: &MssqlSnaps
             json!(culprit_model::presentation::section::public_generic(report))
         }
         MssqlSnapshotReport::TableFullText(report) => table_full_text::value(report),
-        MssqlSnapshotReport::IndexedViews(report) => crate::waits_view::indexed_views::value(report),
-        MssqlSnapshotReport::IndexConfiguration(report) => crate::waits_view::index_configuration::value(report),
+        MssqlSnapshotReport::IndexedViews(report) => {
+            culprit_workspace::presentation::waits::wire::indexed_views::value(report)
+        }
+        MssqlSnapshotReport::IndexConfiguration(report) => {
+            culprit_workspace::presentation::waits::wire::index_configuration::value(report)
+        }
         MssqlSnapshotReport::TableTemporal(report) => table_temporal::value(report),
         MssqlSnapshotReport::Compilation(report) => compilation(analysis, report),
         MssqlSnapshotReport::ConfiguredLogRates(report) => configured_log_rates(report),
@@ -28,7 +32,7 @@ pub(super) fn report_value(analysis: &LocalSnapshotAnalysis, report: &MssqlSnaps
 }
 
 fn performance_counters(report: &culprit_core::PerformanceCounterReport) -> Value {
-    crate::waits_view::performance_counters::value(report)
+    culprit_workspace::presentation::waits::wire::performance_counters::value(report)
 }
 
 fn database_properties(report: &culprit_core::DatabasePropertiesReport) -> Value {
@@ -210,7 +214,7 @@ fn task_space(analysis: &LocalSnapshotAnalysis, report: &culprit_core::TaskSpace
                 "internal_allocated_pages":task.internal_allocated_pages,"internal_deallocated_pages":task.internal_deallocated_pages,
                 "request_context":task.request_context(),
             },
-            "current_request":entry.current_request.as_ref().map(crate::waits_view::task_space::current_request),
+            "current_request":entry.current_request.as_ref().map(culprit_workspace::presentation::waits::wire::task_space::current_request),
         }))
     }).collect::<Result<Vec<_>>>()?;
     Ok(summary(
@@ -244,7 +248,7 @@ fn completed_spills(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Com
 }
 
 fn instance_resources(report: &culprit_core::InstanceResourceReport) -> Value {
-    crate::waits_view::instance_resources::value(report)
+    culprit_workspace::presentation::waits::wire::instance_resources::value(report)
 }
 
 fn qualified_grant_request<'a>(

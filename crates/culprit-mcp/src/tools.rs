@@ -982,7 +982,7 @@ impl CulpritMcp {
                     let sample = self.authorized_result(&source, &a.connection, sample)?;
                     let engine = self.roster().require(&source.engine())?;
                     culprit_core::EngineAccess::admitted(engine).require_owner(sample.engine.clone())?;
-                    return Ok(crate::waits_view::sample_in(&sample, engine.spec()));
+                    return Ok(culprit_workspace::presentation::waits::wire::sample_in(&sample, engine.spec()));
                 }
                 let server = self.clone();
                 culprit_workspace::run_blocking(move || {
@@ -992,7 +992,7 @@ impl CulpritMcp {
                     let report = culprit_workspace::resolve_report(&report, server.roster())?;
                     let waits = culprit_workspace::explain_waits_in(report.snapshot());
                     let policy = server.publication_sql(&source, &a.connection)?;
-                    let projected = crate::waits_view::report_in(&report, waits, policy);
+                    let projected = culprit_workspace::presentation::waits::wire::report_in(&report, waits, policy);
                     #[cfg(test)]
                     if let Some(probe) = &server.saved_report_probe {
                         probe();

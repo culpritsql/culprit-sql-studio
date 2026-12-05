@@ -12,7 +12,6 @@ pub use warehouse::WarehouseDelegation;
 mod disclosure;
 mod tools;
 mod view;
-mod waits_view;
 
 use audit::RequestAudit;
 use culprit_workspace::agent::AgentReadFailure;

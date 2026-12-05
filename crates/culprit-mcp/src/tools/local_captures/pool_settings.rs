@@ -3,7 +3,7 @@ use culprit_core::Result;
 use culprit_workspace::LocalPoolSettings;
 use serde_json::{Value, json};
 pub(super) fn captured(analysis: &LocalPoolSettings) -> Result<Value> {
-    let mut report = crate::waits_view::pool_settings::value(analysis.report());
+    let mut report = culprit_workspace::presentation::waits::wire::pool_settings::value(analysis.report());
     for field in report["fields"].as_array_mut().into_iter().flatten() {
         let name = field["key"].as_str().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
         let reference = analysis.reference(name)?.key()?;

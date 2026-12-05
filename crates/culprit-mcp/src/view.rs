@@ -633,7 +633,7 @@ pub fn table_at_publication(report: &Report, wanted: &str, policy: SqlDisclosure
         .map(|i| -> Result<Value> {
             let configuration = culprit_workspace::explain_index_configuration(s, i)?
                 .as_ref()
-                .map(crate::waits_view::index_configuration::value);
+                .map(culprit_workspace::presentation::waits::wire::index_configuration::value);
             let used_by = usage.get(&bare(&i.name)).cloned().unwrap_or_default();
             Ok(json!({
                 "name": i.name,
@@ -711,7 +711,8 @@ pub fn table_at_publication(report: &Report, wanted: &str, policy: SqlDisclosure
         out["change_data_capture"] = enrollment;
     }
     if let Some(configuration) = culprit_workspace::explain_heap_configuration(s, t)? {
-        out["heap_configuration"] = crate::waits_view::index_configuration::value(&configuration);
+        out["heap_configuration"] =
+            culprit_workspace::presentation::waits::wire::index_configuration::value(&configuration);
     }
     if let Some(temporal) = culprit_workspace::explain_table_temporal(s, t)? {
         out["temporal_configuration"] = json!({"fields":temporal.entries[0].fields,"qualification":temporal.qualification,
