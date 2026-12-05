@@ -108,6 +108,7 @@ FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER
 FINAL_SELECTIONS = ((None, None), ("", None), (ALL_FEATURES, None), (ALL_FEATURES, "all"))
 WAREHOUSE_TARGETS = ("aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu")
 WAREHOUSE_GUARD = ROOT / "dev/warehouse-read-boundary.py"
+WAREHOUSE_READER_BASE = {"culprit-evidence", "culprit-synthesis", "culprit-read"}
 
 
 def tree_output(package, features, output_format, target=None, *, incoming=False, edges="normal,build"):
@@ -298,6 +299,7 @@ def verify_final_graphs(root=ROOT):
     workspace_guard = runpy.run_path(str(root / "dev/warehouse-read-boundary.py"))
     workspace = workspace_guard["Workspace"](root)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
+    verify_warehouse_reader_manifests(workspace_guard, workspace)
     for package in sorted(FINAL_ROOTS):
         for features, target in FINAL_SELECTIONS:
             verify(package, features, {"culprit-core"}, target=target)
@@ -330,14 +332,28 @@ def verify_warehouse_compositions(guard):
         verify_warehouse_target(guard, target)
 
 
+def require_warehouse_reader_packages(features, packages, adapters, graph):
+    if missing := (WAREHOUSE_READER_BASE | adapters) - packages:
+        raise RuntimeError(f"{features} [{graph}]: missing read dependencies: {', '.join(sorted(missing))}")
+
+
+def verify_warehouse_reader_manifests(guard, workspace):
+    for selected in guard["READ_FEATURES"]:
+        require_warehouse_reader_packages(
+            ",".join(selected), workspace.closure(selected).keys(), guard["selected_adapters"](selected), "manifest",
+        )
+
+
 def verify_warehouse_target(guard, target):
     for selected in guard["READ_FEATURES"]:
         features = ",".join(selected)
         graph = tree_output("culprit-workspace", features, "{p}|{f}", target)
         packages = package_names(line.partition("|")[0] for line in graph)
-        forbidden = guard["FORBIDDEN"] | ((STORES | RECOVERY) - guard["selected_adapters"](selected))
+        adapters = guard["selected_adapters"](selected)
+        forbidden = guard["FORBIDDEN"] | ((STORES | RECOVERY) - adapters)
         if leaks := packages & forbidden:
             raise RuntimeError(f"{features} [{target}]: forbidden read dependencies: {', '.join(sorted(leaks))}")
+        require_warehouse_reader_packages(features, packages, adapters, target)
         verify_read_features("culprit-workspace", features, target=target, graph=graph)
     for selected, store, recovery in guard["WRITER_FEATURES"]:
         features = ",".join(selected)
@@ -438,12 +454,18 @@ def verify_retired_telemetry_feature(root=ROOT):
         manifest = tomllib.loads(path.read_text())
         features = manifest.get("features", {})
         requested = [value for entries in features.values() for value in entries]
-        dependencies = [spec for _, _, _, spec in dependency_entries(manifest)]
+        entries = list(dependency_entries(manifest))
+        # Cargo suppresses an optional dependency's implicit feature when a feature uses dep:alias.
+        implicit_telemetry = "dep:telemetry" not in requested and any(
+            alias == "telemetry" and isinstance(spec, dict) and spec.get("optional") is True
+            for _, _, alias, spec in entries
+        )
+        dependencies = [spec for _, _, _, spec in entries]
         dependencies.extend(manifest.get("workspace", {}).get("dependencies", {}).values())
         for spec in dependencies:
             if isinstance(spec, dict):
                 requested.extend(spec.get("features", ()))
-        if ("telemetry" in features
+        if ("telemetry" in features or implicit_telemetry
                 or any(name == "telemetry" or name.endswith("/telemetry") for name in requested)):
             raise RuntimeError(f"{path.relative_to(root)}: retired telemetry Cargo feature")
 
@@ -939,9 +961,10 @@ def _extract_pub_enum_variants(text: str, enum_name: str) -> set[str] | None:
     return set(re.findall(r"\b([A-Z][A-Za-z0-9_]*)\b", "".join(out)))
 
 
+# A streamed reader's DATASET constant gets its credit from the recipe registration
+# naming that dataset. The constant alone does not establish an acquisition route.
 DATASET_EMISSION = re.compile(
-    r'(?:\bdataset:\s*|\bconst\s+DATASET\s*:\s*SnapshotDataset\s*=\s*'
-    r'|(?:TelemetryCollection::Snapshot|plain_snapshot)\(\s*|=>\s*'
+    r'(?:\bdataset:\s*|(?:TelemetryCollection::Snapshot|plain_snapshot)\(\s*|=>\s*'
     r'|(?:streamed|state)!\(\s*(?:"[^"]+"|read_sources::(?:[a-z_]+::)+[A-Z_]+\.id),\s*)SnapshotDataset::(\w+)'
 )
 
@@ -1068,8 +1091,9 @@ def location(path, body, offset, description):
 
 
 def analysis_sources(crates):
-    assembled = crates / "culprit-core/src/analysis"
-    return assembled if assembled.is_dir() else crates / "culprit-checks/src"
+    for source in (crates / "culprit-core/src/analysis", crates / "culprit-checks/src"):
+        if source.is_dir():
+            yield source
 
 
 def check_registrations(path, syntax):
@@ -1108,7 +1132,8 @@ def check_registrations(path, syntax):
 
 def check_owners(crates, rust):
     owners = {}
-    for path, body in rust.under(analysis_sources(crates) / "checks"):
+    check_sources = (source / "checks" for source in analysis_sources(crates))
+    for path, body in (item for source in check_sources for item in rust.under(source)):
         syntax = mask_tokens(body, literals=True)
         registered = check_registrations(path, syntax)
         missing = set(registered)
@@ -1272,11 +1297,12 @@ def check_id_operations(body, owners, path):
 
 def legacy_switch_sites(root, rust):
     # The original switch rule scans literal-visible text; examples belong in a line comment.
-    for directory in ("refine", "views"):
-        for path in legacy_rust_files(analysis_sources(root / "crates") / directory):
-            body = rust_line_source(rust, path)
-            for match in LEGACY_CHECK_SWITCH.finditer(body):
-                yield location(path.relative_to(root), body, match.start(), match[0])
+    for source in analysis_sources(root / "crates"):
+        for directory in ("refine", "views"):
+            for path in legacy_rust_files(source / directory):
+                body = rust_line_source(rust, path)
+                for match in LEGACY_CHECK_SWITCH.finditer(body):
+                    yield location(path.relative_to(root), body, match.start(), match[0])
 
 
 def check_id_ceilings(root, rust):
@@ -1285,14 +1311,15 @@ def check_id_ceilings(root, rust):
     owners = check_owners(crates, rust)
     for scope, (comparison_ceiling, operation_ceiling) in CHECK_ID_CEILINGS.items():
         comparisons, operations = [], []
-        directory = analysis_sources(crates) if scope == "culprit-checks" else crates / scope
-        for path, body in rust.under(directory):
-            for field, offset, excerpt in check_id_operations(body, owners, path):
-                site = location(path.relative_to(root), body, offset, excerpt)
-                if field == "comparison":
-                    comparisons.append(site)
-                else:
-                    operations.append(site)
+        directories = analysis_sources(crates) if scope == "culprit-checks" else (crates / scope,)
+        for directory in directories:
+            for path, body in rust.under(directory):
+                for field, offset, excerpt in check_id_operations(body, owners, path):
+                    site = location(path.relative_to(root), body, offset, excerpt)
+                    if field == "comparison":
+                        comparisons.append(site)
+                    else:
+                        operations.append(site)
         yield "check-ID comparison", scope, comparison_ceiling, comparisons
         yield "other check-ID or rule operation", scope, operation_ceiling, operations
 
@@ -3081,9 +3108,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_ceilings(root, rust=rust)
 
     # 2. Forbid raw provider source-ID literals in core diagnostics, dashboard views, and UI views/components.
-    for rel_dir in ("crates/culprit-core/src/telemetry/diagnostics",
-                    (analysis_sources(root / "crates") / "views/dashboard").relative_to(root)):
-        for path in legacy_rust_files(root / rel_dir):
+    dashboard_sources = (source / "views/dashboard" for source in analysis_sources(root / "crates"))
+    for directory in (root / "crates/culprit-core/src/telemetry/diagnostics", *dashboard_sources):
+        for path in legacy_rust_files(directory):
             for lineno, code in enumerate(rust_line_source(rust, path).splitlines(), 1):
                 for literal in FORBIDDEN_SOURCE_LITERALS:
                     if literal in code:
@@ -3137,8 +3164,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         )
         for owner in ENGINE_DIRS
     }
-    checks_src = analysis_sources(root / "crates")
-    for path in legacy_rust_files(checks_src):
+    for checks_src, path in ((source, path) for source in analysis_sources(root / "crates")
+                             for path in legacy_rust_files(source)):
         body = rust_line_source(rust, path)
         rel_checks = path.relative_to(checks_src)
         rel = path.relative_to(root).as_posix()
@@ -3403,7 +3430,9 @@ def verify_source_only():
     verify_semantic_boundaries(strict=True)
     guard = runpy.run_path(str(WAREHOUSE_GUARD))
     knowledge_rules = list(final_knowledge_rules(ROOT))
-    verify_final_manifest_graphs(guard["Workspace"](ROOT), FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
+    workspace = guard["Workspace"](ROOT)
+    verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
+    verify_warehouse_reader_manifests(guard, workspace)
     verify_final_source(ROOT, RustSources(ROOT, strict=True), knowledge_rules)
     subprocess.run([sys.executable, "-B", WAREHOUSE_GUARD], cwd=ROOT, check=True)
 
