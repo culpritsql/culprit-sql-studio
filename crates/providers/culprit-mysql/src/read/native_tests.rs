@@ -1,24 +1,25 @@
 //! These tests run only inside dev/smoke-providers.py's owned loopback fixture.
 use super::*;
-use culprit_core::ConnectionSpec;
+use culprit_core::{ConnectionSpec, Provider, SnapshotDraft, SnapshotOptions};
 
 fn connector() -> Arc<Connector> {
     connector_for(None)
 }
 
 fn connector_for(database: Option<String>) -> Arc<Connector> {
-    Arc::new(
-        Connector::new(&ConnectionSpec {
-            engine: Some(culprit_core::engine_ids::MYSQL),
-            host: "127.0.0.1".into(),
-            database,
-            port: Some(std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("use the owned MySQL fixture").parse().unwrap()),
-            user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or("root".into())),
-            password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("use the owned MySQL fixture").into()),
-            ..Default::default()
-        })
-        .unwrap(),
-    )
+    Arc::new(Connector::new(&connection_spec(database)).unwrap())
+}
+
+fn connection_spec(database: Option<String>) -> ConnectionSpec {
+    ConnectionSpec {
+        engine: Some(culprit_core::engine_ids::MYSQL),
+        host: "127.0.0.1".into(),
+        database,
+        port: Some(std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("use the owned MySQL fixture").parse().unwrap()),
+        user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or("root".into())),
+        password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("use the owned MySQL fixture").into()),
+        ..Default::default()
+    }
 }
 
 #[tokio::test]
@@ -93,48 +94,200 @@ async fn a_client_parameter_mismatch_dispatches_no_execution_and_keeps_the_proto
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn catalog_resolves_the_selected_schema_and_measures_only_its_table_and_partition_indexes() {
-    let database = std::env::var("CULPRIT_SMOKE_DATABASE").expect("use the owned MySQL fixture");
+    let database = catalog_schema();
     let mut connection = connector().connect(Scope::Server).await.unwrap();
-    let mode = crate::rows::query_one(&mut connection, "SELECT @@lower_case_table_names AS mode")
+    let mode = table_name_mode(&mut connection).await;
+    let requests = if mode == 0 { database.clone() } else { database.to_ascii_uppercase() };
+    let spec = connection_spec(Some(requests));
+    let route = Connector::new(&spec).unwrap();
+    let probe = crate::probe::probe(&mut connection, &route).await.unwrap();
+    let catalog_name = if mode == 1 { database.to_ascii_lowercase() } else { database.clone() };
+    let physical_schema = if mode == 0 { database } else { database.to_ascii_lowercase() };
+    assert_eq!(probe.database, catalog_name);
+    let native = crate::native::metadata::connection_context(&mut connection, &route).await.unwrap();
+    assert_eq!(native.database_name, probe.database);
+
+    let snapshot = catalog_scan(&spec).await;
+    assert_eq!(snapshot.server.database, probe.database);
+    let case_table = if mode == 1 { "casecatalog" } else { "CaseCatalog" };
+    let plain = snapshot.tables.iter().find(|table| table.name == case_table).unwrap();
+    assert!(plain.has_primary_key);
+    if mode == 0 {
+        assert!(!snapshot.tables.iter().find(|table| table.name == "casecatalog").unwrap().has_primary_key);
+    } else {
+        assert_eq!(snapshot.tables.iter().filter(|table| table.name.eq_ignore_ascii_case("CaseCatalog")).count(), 1);
+    }
+    let physical_table = if mode == 0 { "CaseCatalog" } else { "casecatalog" };
+    let analyzed = crate::rows::query_with(
+        &mut connection,
+        "SELECT DATE_FORMAT(last_update, '%Y-%m-%dT%H:%i:%sZ') AS analyzed
+           FROM mysql.innodb_table_stats WHERE database_name=CAST(? AS BINARY) AND table_name=CAST(? AS BINARY)",
+        vec![Value::from(physical_schema.as_str()), Value::from(physical_table)],
+    )
+    .await
+    .unwrap();
+    let [analyzed] = analyzed.as_slice() else { panic!("exact schema and table for the native analysis clock") };
+    let expected_analyzed = analyzed.native_text("analyzed").unwrap().unwrap();
+    assert_eq!(plain.last_analyze.as_deref(), Some(expected_analyzed.as_str()));
+
+    let mysql_dictionary =
+        probe.flavor == crate::connect::Flavor::Mysql && culprit_core::version_at_least(&probe.version, [8, 0, 0]);
+    let physical_parent = if mode == 0 { "PartCatalog" } else { "partcatalog" };
+    let logical_parent = if mode == 1 { "partcatalog" } else { "PartCatalog" };
+    let suffixes = if mysql_dictionary {
+        ["#p#east#sp#hot-part", "#p#east#sp#cold#part", "#p#west#sp#north", "#p#west#sp#south"]
+    } else {
+        ["#P#EaSt#SP#Hot-Part", "#P#EaSt#SP#Cold#Part", "#P#WeSt#SP#North", "#P#WeSt#SP#South"]
+    };
+    for index in ["PRIMARY", "score_key"] {
+        let mut native_bytes = 0;
+        for suffix in suffixes {
+            let key = format!("{physical_parent}{suffix}");
+            native_bytes += exact_index_bytes(&mut connection, &physical_schema, &key, index).await;
+        }
+        let measured = snapshot.indexes.iter().find(|row| row.table == logical_parent && row.name == index).unwrap();
+        assert_eq!(measured.size_bytes, Some(native_bytes as f64), "{index}");
+        assert_eq!(measured.is_clustered, index == "PRIMARY");
+    }
+    if mode == 0 {
+        let opposite =
+            if mysql_dictionary { "PartCatalog#P#east#SP#hot-part" } else { "PartCatalog#p#EaSt#sp#Hot-Part" };
+        let bytes = exact_index_bytes(&mut connection, &physical_schema, opposite, "PRIMARY").await;
+        let plain = snapshot.indexes.iter().find(|index| index.table == opposite && index.name == "PRIMARY").unwrap();
+        assert_eq!(plain.size_bytes, Some(bytes as f64));
+        assert!(plain.is_clustered);
+    }
+}
+
+fn catalog_schema() -> String {
+    std::env::var("CULPRIT_MYSQL_CATALOG_DATABASE").expect("seed dev/mysql/catalog-native.sql in the owned database")
+}
+
+async fn table_name_mode(connection: &mut impl QueryRead) -> u64 {
+    crate::rows::query_one(connection, "SELECT @@lower_case_table_names AS mode")
         .await
         .unwrap()
         .unwrap()
         .unsigned("mode")
         .unwrap()
-        .unwrap();
-    let requested = if mode == 0 { database.clone() } else { database.to_uppercase() };
-    let route = connector_for(Some(requested));
-    let probe = crate::probe::probe(&mut connection, &route).await.unwrap();
-    assert_eq!(probe.database, database);
-    let native = crate::native::metadata::connection_context(&mut connection, &route).await.unwrap();
-    assert_eq!(native.database_name, probe.database);
+        .unwrap()
+}
 
-    let tables = crate::catalog::tables(&mut connection, &probe.database).await.unwrap();
-    if mode == 0 {
-        let has_key = |name| tables.iter().find(|table| table.name == name).unwrap().has_primary_key;
-        assert!(has_key("CaseCatalog"));
-        assert!(!has_key("casecatalog"));
-    } else {
-        let mut selected = tables.iter().filter(|table| table.name.eq_ignore_ascii_case("CaseCatalog"));
-        assert!(selected.next().unwrap().has_primary_key);
-        assert!(selected.next().is_none());
-    }
-    let partitions = crate::rows::query_with(
-        &mut connection,
+async fn catalog_scan(spec: &ConnectionSpec) -> SnapshotDraft {
+    let provider = crate::MysqlProvider::new(spec).unwrap();
+    provider
+        .acquire("native-catalog", &SnapshotOptions { plans: 0, ..Default::default() })
+        .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .unwrap()
+}
+
+async fn exact_index_bytes(connection: &mut impl QueryRead, schema: &str, key: &str, index: &str) -> u64 {
+    let rows = crate::rows::query_with(
+        connection,
         "SELECT stat_value AS pages, @@innodb_page_size AS page_size FROM mysql.innodb_index_stats
-         WHERE database_name=CAST(? AS BINARY) AND LOWER(table_name) IN ('part_catalog#p#east', 'part_catalog#p#west')
-         AND index_name='PRIMARY' AND stat_name='size'",
-        vec![Value::from(database)],
+          WHERE database_name=CAST(? AS BINARY) AND table_name=CAST(? AS BINARY)
+            AND index_name=CAST(? AS BINARY) AND stat_name='size'",
+        vec![Value::from(schema), Value::from(key), Value::from(index)],
     )
     .await
     .unwrap();
-    assert_eq!(partitions.len(), 2);
-    let native_bytes: u64 = partitions
+    let [row] = rows.as_slice() else { panic!("expected exactly one native size row for {schema}.{key} {index}") };
+    let bytes = row.unsigned("pages").unwrap().unwrap() * row.unsigned("page_size").unwrap().unwrap();
+    assert!(bytes > 0);
+    bytes
+}
+
+struct FailedTopology<'a> {
+    native: ReadSession,
+    error: culprit_core::Error,
+    attempted: &'a mut bool,
+}
+
+#[async_trait::async_trait]
+impl QueryRead for FailedTopology<'_> {
+    fn connection_generation(&self) -> Option<u64> {
+        self.native.connection_generation()
+    }
+
+    async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {
+        if sql.contains(" AS stats_table") && sql.contains("information_schema.PARTITIONS") {
+            *self.attempted = true;
+            return Err(self.error.clone());
+        }
+        self.native.read(sql, parameters, row_limit).await
+    }
+
+    async fn explain(&mut self, sql: &str) -> Result<Option<Rec>> {
+        self.native.explain(sql).await
+    }
+}
+
+#[async_trait::async_trait]
+impl OwnedRead for FailedTopology<'_> {
+    fn query_count(&self) -> u32 {
+        self.native.query_count()
+    }
+
+    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+        self.native.read_metrics()
+    }
+
+    async fn close(&mut self) -> SourceShutdown {
+        self.native.close().await
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bounded() {
+    let spec = connection_spec(Some(catalog_schema()));
+    let good = catalog_scan(&spec).await;
+    let route = Arc::new(Connector::new(&spec).unwrap());
+    let mut control = route.connect(Scope::Server).await.unwrap();
+    let probe = crate::probe::probe(&mut control, &route).await.unwrap();
+    let mode = table_name_mode(&mut control).await;
+    let primaries = good
+        .indexes
         .iter()
-        .map(|row| row.unsigned("pages").unwrap().unwrap() * row.unsigned("page_size").unwrap().unwrap())
-        .sum();
-    assert!(native_bytes > 0);
-    let (indexes, _) = crate::catalog::indexes(&mut connection, &probe.database, &probe).await.unwrap();
-    let index = indexes.iter().find(|index| index.table == "part_catalog" && index.name == "PRIMARY").unwrap();
-    assert_eq!(index.size_bytes, Some(native_bytes as f64));
+        .filter(|index| {
+            index.is_primary_key && matches!(index.table.to_ascii_lowercase().as_str(), "casecatalog" | "partcatalog")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(primaries.len(), 2);
+    assert!(primaries.iter().all(|index| index.is_clustered && index.size_bytes.is_some()));
+    if mode == 0 && probe.performance_schema {
+        assert!(primaries.iter().all(|index| index.reads.is_some() && index.writes.is_some()));
+    }
+    let options = SnapshotOptions { plans: 0, ..Default::default() };
+    for error in [
+        CollectionStop::RowLimit.error(),
+        culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture topology denied"),
+    ] {
+        let mut attempted = false;
+        let reader = FailedTopology {
+            native: ReadSession::application(route.clone(), Scope::Server),
+            error,
+            attempted: &mut attempted,
+        };
+        let limited =
+            crate::collect::snapshot_with_reader(&route, spec.environment, "native-catalog", &options, reader)
+                .await
+                .unwrap();
+        assert!(attempted);
+        assert!(limited.sources.iter().any(|source| source.source == crate::sources::INDEXES.name
+            && source.state == culprit_core::SourceState::Collected));
+        for original in &primaries {
+            let retained = limited
+                .indexes
+                .iter()
+                .find(|index| index.table == original.table && index.name == original.name)
+                .unwrap();
+            assert!(retained.is_clustered);
+            assert_eq!(retained.definition, original.definition);
+            assert_eq!((retained.reads, retained.writes), (original.reads, original.writes));
+            assert!(retained.size_bytes.is_none());
+        }
+        assert!(limited.tables.iter().all(|table| table.last_analyze.is_none()));
+    }
 }
