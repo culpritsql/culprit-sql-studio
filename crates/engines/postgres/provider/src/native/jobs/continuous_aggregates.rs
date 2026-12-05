@@ -55,7 +55,7 @@ pub(super) async fn read<R: QueryRead>(
         .map(|(index, row)| {
             let native = jobs::ContinuousAggregateRow::decode(|name| row.value(name))?;
             let materialization_id = native.materialization.as_ref().and_then(|state| state.native_id.clone());
-            let mut point = project(native, index as u32 + 1)?;
+            let mut point = native.into_point(index as u32 + 1)?;
             if point.materialized_only
                 && let Some(state) = point.materialization.as_mut()
                 && let Some(minutes) = materialization.objectives.for_view(&point.view)
@@ -91,26 +91,6 @@ pub(super) async fn read<R: QueryRead>(
 
 fn missing_catalog(error: &culprit_core::Error) -> bool {
     error.detail.is_none() && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::Unsupported)
-}
-
-fn project(row: jobs::ContinuousAggregateRow, position: u32) -> Result<TimescaleContinuousAggregate> {
-    let relation = |value: jobs::Relation| TimescaleRelationLabel { schema: value.schema, name: value.name };
-    let point = TimescaleContinuousAggregate {
-        position,
-        materialization: row
-            .materialization
-            .map(|state| TimescaleMaterialization::from_native_micros(state.watermark, state.modified_range))
-            .transpose()?,
-        observed_at: row.observed_at,
-        view: relation(row.view),
-        source_hypertable: relation(row.source_hypertable),
-        materialization_hypertable: relation(row.materialization_hypertable),
-        owner: row.owner,
-        materialized_only: row.materialized_only,
-        compression_enabled: row.compression_enabled,
-        granular_refresh_enabled: row.granular_refresh_enabled,
-    };
-    point.is_valid().then_some(point).ok_or_else(invalid)
 }
 
 #[cfg(test)]

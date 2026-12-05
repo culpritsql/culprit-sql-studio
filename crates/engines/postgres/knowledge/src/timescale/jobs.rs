@@ -11,6 +11,10 @@ use crate::maintenance::iso_seconds as iso;
 
 type Columns = BTreeMap<String, u32>;
 
+pub mod evidence;
+
+use evidence::TimescaleRelationLabel;
+
 pub const JOBS: Source =
     Source { name: "timescale-jobs", reads: catalog_key!("provider.postgres.source.jobs"), delivers: &[] };
 pub const JOB_RUNS: Source =
@@ -180,13 +184,6 @@ pub fn continuous_aggregate_materialization_sql(granular_refresh: bool, limit: u
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
-pub struct Relation {
-    pub schema: String,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct MaterializationRow {
     pub native_id: Option<String>,
     pub watermark: i64,
@@ -197,9 +194,9 @@ pub struct MaterializationRow {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct ContinuousAggregateRow {
     pub observed_at: String,
-    pub view: Relation,
-    pub source_hypertable: Relation,
-    pub materialization_hypertable: Relation,
+    pub view: TimescaleRelationLabel,
+    pub source_hypertable: TimescaleRelationLabel,
+    pub materialization_hypertable: TimescaleRelationLabel,
     pub owner: String,
     pub materialized_only: bool,
     pub compression_enabled: bool,
@@ -217,7 +214,8 @@ impl ContinuousAggregateRow {
             Some(Some("f" | "false" | "off" | "0")) => Ok(false),
             _ => Err(invalid()),
         };
-        let relation = |schema, name| -> Result<_> { Ok(Relation { schema: text(schema)?, name: text(name)? }) };
+        let relation =
+            |schema, name| -> Result<_> { Ok(TimescaleRelationLabel { schema: text(schema)?, name: text(name)? }) };
         let integer = |value: &str| value.parse::<i64>().map_err(|_| invalid());
         let materialization = match column("watermark").flatten() {
             None => None,

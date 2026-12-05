@@ -1,236 +1,55 @@
-//! Timescale scheduler points retain native job state and bounded run records, never worker ownership.
+//! Bind Timescale scheduler points to the host's checked capture.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-mod points;
-pub use points::*;
+pub use culprit_postgres_knowledge::timescale::jobs::evidence::*;
 mod freshness;
-pub use freshness::*;
-mod continuous_aggregates;
-pub use continuous_aggregates::*;
+pub use freshness::timescale_freshness_point;
 
-pub const TIMESCALE_JOBS_SOURCE: &str = "timescale-jobs";
-pub const TIMESCALE_JOB_RUNS_SOURCE: &str = "timescale-job-runs";
-pub const TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE: &str = "timescale-continuous-aggregates";
-pub const MAX_TIMESCALE_JOB_OBSERVATIONS: usize = 512;
-pub const MAX_TIMESCALE_JOB_LABEL_BYTES: usize = 1024;
-pub const TIMESCALE_JOB_HISTORY_HOURS: i64 = 24;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TimescaleJobViewKind {
-    Jobs,
-    Statistics,
-    History,
-    Errors,
-    ContinuousAggregates,
-}
-impl TimescaleJobViewKind {
-    pub fn native_name(self) -> &'static str {
-        match self {
-            Self::Jobs => "jobs",
-            Self::Statistics => "job_stats",
-            Self::History => "job_history",
-            Self::Errors => "job_errors",
-            Self::ContinuousAggregates => "continuous_aggregates",
-        }
+fn timescale_row_point(row: &crate::Observation) -> Option<TimescaleJobPoint<'_>> {
+    use crate::facts::{EngineFact, PostgresFact};
+    if !row.is_valid() {
+        return None;
+    }
+    let crate::ObservationBody::Engine(EngineFact::Postgres(fact)) = &row.body else { return None };
+    match fact {
+        PostgresFact::TimescaleJobState(point) => Some(TimescaleJobPoint::State(point)),
+        PostgresFact::TimescaleJobRun(point) => Some(TimescaleJobPoint::Run(point)),
+        PostgresFact::TimescaleContinuousAggregate(point) => Some(TimescaleJobPoint::Aggregate(point)),
+        _ => None,
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TimescaleJobViewState {
-    Available,
-    Missing,
-    PermissionDenied,
-    UnsupportedColumns,
+pub(crate) fn timescale_metadata_accepts(
+    metadata: &TimescaleJobsMetadata,
+    snapshot: &StateSnapshotDescription,
+    row: &crate::Observation,
+) -> bool {
+    timescale_row_point(row).is_some_and(|point| {
+        metadata.accepts(&snapshot.observed_from, &snapshot.observed_until, row.source.as_str(), point)
+    })
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct TimescaleJobViewCapability {
-    pub kind: TimescaleJobViewKind,
-    pub state: TimescaleJobViewState,
-    /// OID and discovered column fingerprint belong to this extension/database capture, not a global incarnation.
-    pub identity: Option<NativeIdentity>,
-}
-impl TimescaleJobViewCapability {
-    fn is_valid(&self, extension: Option<&NativeIdentity>) -> bool {
-        match (&self.identity, self.state) {
-            (None, TimescaleJobViewState::Missing) => true,
-            (Some(identity), state) if state != TimescaleJobViewState::Missing => {
-                identity.is_valid()
-                    && oid(&identity.id)
-                    && identity.qualifiers.len() == 3
-                    && identity.qualifiers.get("view").map(String::as_str) == Some(self.kind.native_name())
-                    && identity.qualifiers.get("columns").is_some_and(|value| valid_digest(value))
-                    && extension
-                        .is_some_and(|extension| identity.qualifiers.get("extension_oid") == Some(&extension.id))
-            }
-            _ => false,
-        }
-    }
+pub(crate) fn timescale_metadata_matches_snapshot(
+    metadata: &TimescaleJobsMetadata,
+    snapshot: &StateSnapshotDescription,
+) -> bool {
+    snapshot.is_valid()
+        && snapshot.dataset == SnapshotDataset::Jobs
+        && metadata.matches_population(&snapshot.observed_from, snapshot.records, &snapshot.sources)
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TimescaleJobRunVisibility {
-    DatabaseOwner,
-    JobOwners,
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct TimescaleJobRunWindow {
-    pub from: String,
-    pub until: String,
-}
-impl TimescaleJobRunWindow {
-    pub fn contains(&self, at: &str) -> bool {
-        ObservationBounds::new(&self.from, &self.until).is_some_and(|bounds| bounds.contains(at))
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct TimescaleJobsMetadata {
-    /// Extension OID, database OID and installed version; none means the extension was not present.
-    pub extension: Option<NativeIdentity>,
-    pub views: Vec<TimescaleJobViewCapability>,
-    pub run_view: Option<TimescaleJobViewKind>,
-    pub run_visibility: TimescaleJobRunVisibility,
-    pub successful_runs_logged: Option<bool>,
-    /// The selected native start-time window is not a guaranteed retention period.
-    pub run_window: TimescaleJobRunWindow,
-    pub database_writable: Option<bool>,
-}
-impl TimescaleJobsMetadata {
-    pub fn view(&self, kind: TimescaleJobViewKind) -> Option<&TimescaleJobViewCapability> {
-        self.views.iter().find(|view| view.kind == kind)
-    }
-    pub fn available(&self, kind: TimescaleJobViewKind) -> bool {
-        self.view(kind).is_some_and(|view| view.state == TimescaleJobViewState::Available)
-    }
-    pub fn is_valid(&self) -> bool {
-        if self.views.len() != 5 || ObservationBounds::new(&self.run_window.from, &self.run_window.until).is_none() {
-            return false;
-        }
-        let mut kinds = BTreeSet::new();
-        if !self.views.iter().all(|view| kinds.insert(view.kind) && view.is_valid(self.extension.as_ref())) {
-            return false;
-        }
-        match &self.extension {
-            None => {
-                self.views.iter().all(|view| view.state == TimescaleJobViewState::Missing)
-                    && self.run_view.is_none()
-                    && self.run_visibility == TimescaleJobRunVisibility::Unknown
-                    && self.successful_runs_logged.is_none()
-            }
-            Some(extension) => {
-                extension.is_valid()
-                    && oid(&extension.id)
-                    && extension.qualifiers.len() == 2
-                    && extension.qualifiers.get("database_oid").is_some_and(|value| oid(value))
-                    && extension.qualifiers.get("version").is_some_and(|value| label(value, 128))
-                    && self.run_view.is_none_or(|kind| {
-                        matches!(kind, TimescaleJobViewKind::History | TimescaleJobViewKind::Errors)
-                            && self.available(kind)
-                    })
-            }
-        }
-    }
-    pub fn accepts(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool {
-        if !row.is_valid() {
-            return false;
-        }
-        self.accepts_between(&snapshot.observed_from, &snapshot.observed_until, row)
-    }
-    fn accepts_between(&self, from: &str, until: &str, row: &crate::Observation) -> bool {
-        let bounds = ObservationBounds::new(from, until);
-        match &row.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleJobState(point),
-            )) => {
-                row.source == TIMESCALE_JOBS_SOURCE
-                    && self.available(TimescaleJobViewKind::Jobs)
-                    && bounds.is_some_and(|bounds| bounds.contains(&point.observed_at))
-                    && (point.statistics.is_none() || self.available(TimescaleJobViewKind::Statistics))
-            }
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleJobRun(point),
-            )) => {
-                row.source == TIMESCALE_JOB_RUNS_SOURCE
-                    && bounds.is_some_and(|bounds| bounds.contains(&point.observed_at))
-                    && self.run_window.contains(&point.started_at)
-                    && point.procedure.as_ref().is_none_or(|procedure| {
-                        procedure.origin == TimescaleJobProcedureOrigin::Unknown
-                            || self
-                                .run_view
-                                .zip(self.extension.as_ref().and_then(|extension| extension.qualifiers.get("version")))
-                                .is_some_and(|(view, version)| {
-                                    procedure.origin == TimescaleJobProcedureOrigin::for_view(version, view)
-                                })
-                    })
-                    && match self.run_view {
-                        Some(TimescaleJobViewKind::History) => point.native_run_id.is_some(),
-                        Some(TimescaleJobViewKind::Errors) => {
-                            point.native_run_id.is_none() && point.succeeded.is_none()
-                        }
-                        _ => false,
-                    }
-            }
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
-            )) => {
-                row.source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE
-                    && self.available(TimescaleJobViewKind::ContinuousAggregates)
-                    && point.objective().is_none_or(|objective| {
-                        self.extension.as_ref().and_then(|ext| ext.key().ok()).as_ref() == Some(&objective.extension)
-                    })
-                    && bounds.is_some_and(|bounds| bounds.contains(&point.observed_at))
-            }
-            _ => false,
-        }
-    }
-    pub fn matches_snapshot(&self, snapshot: &StateSnapshotDescription) -> bool {
-        self.is_valid()
-            && snapshot.is_valid()
-            && snapshot.dataset == SnapshotDataset::Jobs
-            && snapshot.records as usize <= MAX_TIMESCALE_JOB_OBSERVATIONS
-            && snapshot.sources.len() == 3
-            && snapshot.sources.iter().all(|source| {
-                source.source != TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE
-                    || source.records <= MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS
-            })
-            && snapshot.sources.iter().map(|source| source.source.as_str()).collect::<BTreeSet<_>>()
-                == BTreeSet::from([
-                    TIMESCALE_JOBS_SOURCE,
-                    TIMESCALE_JOB_RUNS_SOURCE,
-                    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-                ])
-            && canonical_time(&self.run_window.until).ok() == canonical_time(&snapshot.observed_from).ok()
-    }
-    pub fn matches_source(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {
-        self.matches_snapshot(snapshot)
-            && source.source == TIMESCALE_JOBS_SOURCE
-            && source.target.engine() == crate::engine_ids::POSTGRES
-            && source.target.database().is_some()
-            && source.partition.is_valid_for(&source.target)
-            && matches!(source.partition, SourcePartition::Target)
-    }
+pub(crate) fn timescale_metadata_matches_source(
+    metadata: &TimescaleJobsMetadata,
+    source: &CollectionDescription,
+    snapshot: &StateSnapshotDescription,
+) -> bool {
+    timescale_metadata_matches_snapshot(metadata, snapshot)
+        && source.source == TIMESCALE_JOBS_SOURCE
+        && source.target.engine() == crate::engine_ids::POSTGRES
+        && source.target.database().is_some()
+        && source.partition.is_valid_for(&source.target)
+        && matches!(source.partition, SourcePartition::Target)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -253,7 +72,7 @@ impl TimescaleJobsSnapshot {
         else {
             return Err(crate::locate_error!(invalid()));
         };
-        if !metadata.matches_source(source, snapshot) {
+        if !timescale_metadata_matches_source(metadata, source, snapshot) {
             return Err(crate::locate_error!(invalid()));
         }
         let value = Self {
@@ -298,7 +117,7 @@ impl TimescaleJobsSnapshot {
         };
         if !self.context.is_valid()
             || self.context.database_writable != self.metadata.database_writable
-            || !self.metadata.matches_source(&source, &snapshot)
+            || !timescale_metadata_matches_source(&self.metadata, &source, &snapshot)
             || self.observations.len() > MAX_TIMESCALE_JOB_OBSERVATIONS
             || u64::from(snapshot.records) > MAX_TIMESCALE_JOB_OBSERVATIONS as u64
         {
@@ -325,7 +144,9 @@ impl TimescaleJobsSnapshot {
         })
     }
     pub fn accepts(&self, row: &crate::Observation) -> bool {
-        row.is_valid() && self.metadata.accepts_between(&self.context.observed_from, &self.context.observed_until, row)
+        timescale_row_point(row).is_some_and(|point| {
+            self.metadata.accepts(&self.context.observed_from, &self.context.observed_until, row.source.as_str(), point)
+        })
     }
 }
 

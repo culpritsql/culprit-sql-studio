@@ -366,7 +366,7 @@ impl PostgresFact {
 
     pub(crate) fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
         match self {
-            Self::TimescaleJobsScope { metadata } => metadata.matches_snapshot(snapshot),
+            Self::TimescaleJobsScope { metadata } => timescale_metadata_matches_snapshot(metadata, snapshot),
             _ => false,
         }
     }
@@ -388,7 +388,7 @@ impl PostgresFact {
         snapshot: &StateSnapshotDescription,
     ) -> bool {
         match self {
-            Self::TimescaleJobsScope { metadata } => metadata.matches_source(source, snapshot),
+            Self::TimescaleJobsScope { metadata } => timescale_metadata_matches_source(metadata, source, snapshot),
             _ => false,
         }
     }
@@ -409,7 +409,10 @@ impl PostgresFact {
                     target: None,
                     partition: None,
                 },
-            ) => metadata.matches_source(source, snapshot) && snapshot.records <= request.budget.max_snapshot_rows,
+            ) => {
+                timescale_metadata_matches_source(metadata, source, snapshot)
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
             _ => false,
         }
     }
@@ -449,7 +452,7 @@ impl PostgresFact {
         row: &Observation,
     ) -> crate::Result<Option<bool>> {
         match self {
-            Self::TimescaleJobsScope { metadata } => Ok(Some(metadata.accepts(snapshot, row))),
+            Self::TimescaleJobsScope { metadata } => Ok(Some(timescale_metadata_accepts(metadata, snapshot, row))),
             _ => Ok(None),
         }
     }

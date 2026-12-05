@@ -28,7 +28,7 @@ pub(super) fn from_operational_record(
                 crate::facts::PostgresFact::TimescaleContinuousAggregate(_),
             )),
         ) => {
-            let point = TimescaleContinuousAggregate::from_freshness_record(header, row)?;
+            let point = timescale_freshness_point(header, row)?;
             if !point.behind_objective()? {
                 return None;
             }
@@ -52,7 +52,7 @@ pub(super) fn from_operational_record(
             else {
                 return None;
             };
-            if !metadata.accepts(snapshot, row)
+            if !timescale_metadata_accepts(metadata, snapshot, row)
                 || row.key != run.key().ok()?
                 || run.succeeded != Some(false)
                 || ObservationBounds::new(run.finished_at.as_deref()?, &run.observed_at).is_none()
@@ -99,7 +99,7 @@ pub(super) fn observes_healthy_operational(
             crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleContinuousAggregate(_)
             ))
-        ) if TimescaleContinuousAggregate::from_freshness_record(header, row)
+        ) if timescale_freshness_point(header, row)
             .and_then(|point| point.behind_objective())
             == Some(false)
     )
@@ -111,7 +111,9 @@ pub(super) fn classify_engine_snapshot(source: &CollectionDescription) -> Option
             snapshot,
             header: None,
             scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata })),
-        } if metadata.matches_source(source, snapshot) => Some(ProviderIncidentSource::TimescaleJobs),
+        } if timescale_metadata_matches_source(metadata, source, snapshot) => {
+            Some(ProviderIncidentSource::TimescaleJobs)
+        }
         _ => None,
     }
 }

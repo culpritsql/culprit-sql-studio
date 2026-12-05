@@ -8,7 +8,7 @@ use culprit_core::{
 };
 use std::collections::BTreeMap;
 mod continuous_aggregates;
-mod decode;
+use culprit_postgres_knowledge::timescale::jobs::evidence::decode;
 mod discovery;
 mod sql;
 use discovery::Discovery;
