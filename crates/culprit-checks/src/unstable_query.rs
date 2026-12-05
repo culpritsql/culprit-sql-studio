@@ -1,8 +1,8 @@
 //! Diagnose variable recorded executions without assigning their aggregate waits to the tail.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{Requirement, assesses_all_queries, complete_workload, query_stopped, severity_for_workload_time},
     lock_advice::{CaptureWords, LockHolder},
     query_health::totals_basis,
@@ -52,7 +52,6 @@ impl UnstableDiagnosis {
         local_waits: Option<fn() -> String>,
     ) -> Self {
         let mut decl = CheckDecl::new(id, Category::Queries);
-        decl.applicability = Applicability::Where(|owner| owner.spec().check_support().unstable_query);
         decl.refine_role = Some(FindingRole::UnstableQuery);
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.stddev_time_ms.is_some() && query.max_time_ms.is_some())
