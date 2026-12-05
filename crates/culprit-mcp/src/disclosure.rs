@@ -1,7 +1,8 @@
 //! Bind SQL publication to the grant checked for the operation's saved connection.
 
 use culprit_core::{
-    Dashboard, Drift, DriftKind, EngineId, Finding, IndexAdvice, ResolvedEngine, ResolvedReport, Result, t,
+    Dashboard, Drift, DriftKind, EngineId, Finding, IndexAdvice, ItemKind, ResolvedEngine, ResolvedReport, Result,
+    TileKey, t,
 };
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure, SqlFragment};
 use culprit_workspace::{AgentAccess, agent::AgentConnectionMetadata};
@@ -18,12 +19,13 @@ pub(super) fn for_current_grant(engine: ResolvedEngine, current: &AgentConnectio
     SqlDisclosure::at_publication(engine, &CurrentGrant(current))
 }
 
-pub(super) fn finding(source: &Finding, policy: SqlDisclosure) -> Finding {
-    let mut finding = source.clone();
-    if policy.allows_original() {
-        return finding;
-    }
+/// Finding fixes don't carry evidence of the SQL grammar that produced them.
+pub(super) fn unproven_fix_sql(sql: Option<&str>, policy: SqlDisclosure) -> Option<&str> {
+    sql.filter(|_| policy.allows_original())
+}
 
+fn finding(source: &Finding, policy: SqlDisclosure) -> Finding {
+    let mut finding = source.clone();
     finding.title = policy.opaque(&finding.title).into();
     finding.summary = policy.opaque(&finding.summary).into();
     finding.impact.label = policy.opaque(&finding.impact.label).into();
@@ -36,8 +38,7 @@ pub(super) fn finding(source: &Finding, policy: SqlDisclosure) -> Finding {
     }
     if let Some(fix) = &mut finding.fix {
         fix.summary = policy.opaque(&fix.summary).into();
-        // A finding's fix does not identify the grammar that produced it.
-        fix.sql = None;
+        fix.sql = unproven_fix_sql(fix.sql.as_deref(), policy).map(str::to_owned);
         mask_optional_text(&mut fix.cost, policy);
     }
     for text in finding.base.verify.iter_mut().chain(&mut finding.base.caveats) {
@@ -60,7 +61,14 @@ pub(super) fn dashboard(dashboard: &mut Dashboard, policy: SqlDisclosure) {
     for tile in &mut dashboard.tiles {
         tile.takeaway = policy.opaque(&tile.takeaway).into();
         mask_optional_text(&mut tile.detail, policy);
-        tile.fix_sql = tile.fix_sql.as_deref().map(|sql| policy.sql(sql).into_owned());
+        // Only the capability rows establish an engine-owned fix for the statistics tile.
+        tile.fix_sql = if tile.key == TileKey::Statistics
+            && tile.items.first().is_none_or(|item| item.kind != ItemKind::Capability)
+        {
+            unproven_fix_sql(tile.fix_sql.as_deref(), policy).map(str::to_owned)
+        } else {
+            tile.fix_sql.as_deref().map(|sql| policy.sql(sql).into_owned())
+        };
         for item in &mut tile.items {
             item.label = policy.opaque(&item.label).into();
             mask_optional_text(&mut item.value, policy);

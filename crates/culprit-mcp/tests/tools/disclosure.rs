@@ -7,6 +7,8 @@ const SQL: &str = "SELECT total FROM shop.orders WHERE label = N'private-order' 
 const MASKED: &str = "SELECT total FROM shop.orders WHERE label = N'?' AND id = ?";
 const PARAMETERS: &str = "@p int = 84621";
 const COMPILED: &str = "@p = N'private-compiled'";
+const FIX_CONNECTION: &str = "local-orders";
+const UNBOUND_FIX_SQL: &str = "SELECT $label$fixture_literal$label$";
 
 #[derive(Clone, Copy, PartialEq)]
 enum LivePause {
@@ -158,7 +160,7 @@ impl culprit_core::Check for UnboundFix {
             queries: vec![],
             fix: Some(culprit_core::Fix {
                 summary: "Review the statement".into(),
-                sql: Some("SELECT $label$fixture_literal$label$".into()),
+                sql: Some(UNBOUND_FIX_SQL.into()),
                 cost: None,
             }),
             verify: vec![],
@@ -166,18 +168,19 @@ impl culprit_core::Check for UnboundFix {
             caveats: vec![],
             last_seen: None,
             inactive: false,
-            facts: Default::default(),
+            facts: culprit_model::finding::FindingFacts {
+                cause: Some(culprit_model::finding::FindingCause::StatisticsCapture),
+                ..Default::default()
+            },
         };
         vec![culprit_core::Finding::from(finding)]
     }
 }
 
-#[tokio::test]
-async fn stats_export_withholds_fix_sql_without_an_owner_grammar() {
-    let f = fixture_configured("unbound-fix", None, |ws| ws.with_check(Arc::new(UnboundFix)));
-    let name = "local-orders";
+fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
+    let f = fixture_configured(tag, None, |ws| ws.with_check(Arc::new(UnboundFix)));
     f.ws.add_connection(NewConnection {
-        name: name.into(),
+        name: FIX_CONNECTION.into(),
         input: "orders.db".into(),
         engine: Some(culprit_core::engine_ids::SQLITE),
         auth: Some(AuthKind::None),
@@ -186,25 +189,132 @@ async fn stats_export_withholds_fix_sql_without_an_owner_grammar() {
     .unwrap();
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sqlite-demo.json");
     let report = f.ws.analyze_file(&fixture).unwrap();
-    let finding = report.findings.iter().find(|f| f.check == "test.unbound-fix").unwrap();
-    assert!(finding.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("fixture_literal"));
-    reports::save_for_connection(&f.ws, name, &report).unwrap();
-    f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
-    let server = server(&f, Options::default());
-    let mut args = json!({"connection": name, "finding_id": finding.id.as_str(), "redact": true});
+    reports::save_for_connection(&f.ws, FIX_CONNECTION, &report).unwrap();
+    let finding = report.findings.into_iter().find(|f| f.check == "test.unbound-fix").unwrap();
+    assert_eq!(finding.fix.as_ref().unwrap().sql.as_deref(), Some(UNBOUND_FIX_SQL));
+    (f, finding)
+}
 
-    let redacted = success(&server, "export_finding", args.clone()).await;
+#[tokio::test]
+async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
+    let (f, finding) = unbound_fix_fixture("unbound-fix");
+    let server = server(&f, Options::default());
+    let id = finding.id.as_str();
+    let list_args = json!({"connection": FIX_CONNECTION, "limit": 100});
+    let detail_args = json!({"connection": FIX_CONNECTION, "id": id});
+    let export_args = json!({"connection": FIX_CONNECTION, "finding_id": id, "redact": false});
+
+    f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Query).unwrap();
+    let mut original_list = success(&server, "findings", list_args.clone()).await;
+    let entries = original_list["findings"].as_array_mut().unwrap();
+    assert!(entries.iter().any(|entry| entry["id"] == id));
+    for entry in entries {
+        assert!(entry.get("fix").is_none() && entry.get("fix_sql").is_none());
+        for field in ["title", "impact"] {
+            if entry[field] != "" {
+                entry[field] = json!("…");
+            }
+        }
+    }
+    let mut original_detail = success(&server, "finding", detail_args.clone()).await;
+    assert_eq!(original_detail["id"], id);
+    assert_eq!(original_detail["severity"], json!(finding.severity));
+    assert_eq!(original_detail["fix_sql"], UNBOUND_FIX_SQL);
+    assert!(original_detail["brief"].as_str().unwrap().contains(UNBOUND_FIX_SQL));
+    let original = success(&server, "export_finding", export_args.clone()).await;
+    assert_eq!(original["redacted"], false);
+    let original_markdown = original["markdown"].as_str().unwrap();
+    assert!(original_markdown.contains(UNBOUND_FIX_SQL));
+
+    f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    assert_eq!(success(&server, "findings", list_args).await, original_list);
+    original_detail["title"] = json!("…");
+    original_detail["brief"] = json!("…");
+    original_detail["fix_sql"] = Value::Null;
+    assert_eq!(success(&server, "finding", detail_args).await, original_detail);
+    let (failed, denied) = call(&server, "export_finding", export_args).await;
+    assert!(failed, "{denied}");
+    assert_eq!(denied["error"]["code"], "permission_denied");
+    let redacted = success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": id})).await;
     assert_eq!(redacted["redacted"], true);
     let markdown = redacted["markdown"].as_str().unwrap();
     assert!(markdown.starts_with("## "));
     assert!(!markdown.contains("fixture_literal"));
-    assert!(!markdown.contains("SELECT $label$"));
+    assert!(!markdown.contains("```sql"));
+    assert!(markdown.contains(id) && markdown.contains("low · Optional improvement"));
+    assert!(original_markdown.contains(id) && original_markdown.contains("Optional improvement · low impact"));
+    let saved = reports::latest(&f.ws.connection_reports_dir(FIX_CONNECTION), None).unwrap().unwrap();
+    assert_eq!(saved.findings.iter().find(|entry| entry.id == finding.id), Some(&finding));
+}
+
+#[tokio::test]
+async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
+    let (f, finding) = unbound_fix_fixture("unbound-dashboard-fix");
+    let server = server(&f, Options::default());
+    let args = json!({"connection": FIX_CONNECTION, "live": false});
+
+    f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Query).unwrap();
+    let full = success(&server, "dashboard", args.clone()).await;
+    f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    let stats = success(&server, "dashboard", args).await;
+    let tile = |reply: &Value| {
+        reply["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "statistics").unwrap().clone()
+    };
+    let full = tile(&full);
+    let stats = tile(&stats);
+    assert_eq!(full["items"][0]["finding_id"], finding.id.as_str());
+    assert_eq!(full["fix_sql"], UNBOUND_FIX_SQL);
+    assert_eq!(stats["items"][0]["finding_id"], full["items"][0]["finding_id"]);
+    assert_eq!(stats["items"][0]["status"], full["items"][0]["status"]);
+    assert_eq!(stats.get("fix_sql"), Some(&Value::Null));
+    assert!(!stats.to_string().contains("fixture_literal"));
+}
+
+#[tokio::test]
+async fn lint_withholds_both_fix_sql_fields_on_stats() {
+    let f = fixture("lint-fix-disclosure");
+    let name = "lint-orders";
+    f.ws.add_connection(NewConnection {
+        name: name.into(),
+        input: "postgresql://localhost/demo".into(),
+        engine: Some(culprit_core::engine_ids::POSTGRES),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
+    let report = f.ws.analyze_file(&fixture).unwrap();
+    reports::save_for_connection(&f.ws, name, &report).unwrap();
+    let sql = "CREATE INDEX /* fixture_literal */ idx_review ON public.orders (id);";
+    let args = json!({"connection": name, "sql": sql});
+    let s = server(&f, Options::default());
 
     f.ws.set_agent_access(name, AgentAccess::Query).unwrap();
-    args["redact"] = json!(false);
-    let original = success(&server, "export_finding", args).await;
-    assert_eq!(original["redacted"], false);
-    assert!(original["markdown"].as_str().unwrap().contains("SELECT $label$fixture_literal$label$"));
+    let mut full = success(&s, "lint_sql", args.clone()).await;
+    let expected = sql.replacen("CREATE INDEX", "CREATE INDEX CONCURRENTLY", 1);
+    assert_eq!(full["total"], 1);
+    let finding = &mut full["findings"][0];
+    assert_eq!(finding["id"], "sql-lint:blocking-index:public.orders");
+    assert_eq!(finding["fix_sql"], expected);
+    assert_eq!(finding["fix"]["sql"], expected);
+    for field in ["title", "summary", "impact"] {
+        if finding[field] != "" {
+            finding[field] = json!("…");
+        }
+    }
+    finding["fix"]["summary"] = json!("…");
+    finding["fix"]["cost"] = json!("…");
+    finding["fix"]["sql"] = Value::Null;
+    finding["fix_sql"] = Value::Null;
+    for step in finding["verify"].as_array_mut().unwrap() {
+        if *step != "" {
+            *step = json!("…");
+        }
+    }
+
+    f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
+    let stats = success(&s, "lint_sql", args).await;
+    assert_eq!(stats, full);
 }
 
 #[tokio::test]

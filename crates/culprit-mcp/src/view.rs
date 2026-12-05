@@ -13,7 +13,7 @@ use culprit_model::disclosure::{SqlDisclosure, SqlFragment};
 use culprit_workspace::AgentAccess;
 use serde_json::{Value, json};
 
-use crate::tools::TopBy;
+use crate::{disclosure::unproven_fix_sql, tools::TopBy};
 mod columnstore;
 mod table_catalog;
 mod type_schema;
@@ -145,6 +145,7 @@ pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure) ->
     let shown: Vec<Value> = findings
         .iter()
         .map(|f| {
+            let fix_sql = unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_deref()), policy);
             json!({
                 "id": f.id,
                 "severity": f.severity,
@@ -155,10 +156,10 @@ pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure) ->
                 "impact": policy.opaque(&f.impact.label),
                 "fix": f.fix.as_ref().map(|x| json!({
                     "summary": policy.opaque(&x.summary),
-                    "sql": x.sql.as_deref().map(|sql| policy.sql(sql)),
+                    "sql": fix_sql,
                     "cost": x.cost.as_deref().map(|cost| policy.opaque(cost)),
                 })),
-                "fix_sql": f.fix.as_ref().and_then(|x| x.sql.as_deref()).map(|sql| policy.sql(sql)),
+                "fix_sql": fix_sql,
                 "verify": f.verify.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
             })
         })
@@ -185,7 +186,7 @@ pub fn finding_in(report: &culprit_core::ResolvedReport<'_>, f: &Finding, policy
         "confidence": f.confidence,
         "category": f.category,
         "query_ids": f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
-        "fix_sql": f.fix.as_ref().and_then(|x| x.sql.as_deref()).map(|sql| policy.sql(sql)),
+        "fix_sql": unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_deref()), policy),
         "brief": brief,
     }))
 }
