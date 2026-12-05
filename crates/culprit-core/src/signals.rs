@@ -692,30 +692,7 @@ mod telemetry_signals {
 
     pub use culprit_model::catalog::ColumnHistogram;
 
-    /// TimescaleDB's logical hypertable and the managed chunks holding its rows. Counts and dimensions come from its
-    /// information views; sizes on the owning TableStat include its chunks, including compressed storage.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct HypertableStorage {
-        pub chunks: Option<u32>,
-        pub compressed_chunks: Option<u32>,
-        pub dimensions: Vec<String>,
-        pub compression_enabled: bool,
-        // Managed physical objects, kept apart from application tables so row/storage totals are never double-counted.
-        pub chunk_details: Option<Vec<HypertableChunk>>,
-    }
-
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct HypertableChunk {
-        pub schema: String,
-        pub name: String,
-        pub rows: Option<f64>,
-        pub total_bytes: Option<f64>,
-        pub compressed: bool,
-    }
+    pub use culprit_postgres_knowledge::timescale::{HypertableChunk, HypertableStorage};
 
     /// Physical table storage, including PostgreSQL page counters and TimescaleDB's managed hypertable metadata.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]

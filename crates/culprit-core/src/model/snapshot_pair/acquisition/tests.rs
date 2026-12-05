@@ -104,7 +104,54 @@ fn yugabyte_scan_binds_docdb_storage_to_the_original_catalog_slot() {
     assert!(storage.colocated);
     assert_eq!(storage.tablets, Some(3));
     assert_eq!(storage.hash_key_columns, None);
-    assert!(SnapshotAcquisition::from_yugabyte(input(true), None, options).is_err());
+    assert!(
+        SnapshotAcquisition::from_yugabyte(input(true), None, options)
+            .unwrap()
+            .compose(roster.require(&engine_ids::YUGABYTE).unwrap(), &roster)
+            .is_err()
+    );
+}
+
+#[test]
+fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
+    use culprit_postgres_knowledge::{
+        maintenance::FreezeAge,
+        scan::{PostgresAcquisition, ScanOperations},
+    };
+    let fixture: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut fields = fixture.checked_pair().unwrap().base().clone().into_fields();
+    fields.workload = None;
+    let base = SnapshotBase::assemble(fields, Default::default()).unwrap();
+    let input = || {
+        PostgresAcquisition::new(
+            base.clone(),
+            Default::default(),
+            None,
+            ScanOperations {
+                freeze_ages: vec![FreezeAge { subject: "synthetic".into(), age: 100.0, freeze_max_age: Some(1000.0) }],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let acquire = || {
+        SnapshotAcquisition::from_postgres(
+            input(),
+            PostgresScanBindings { workload: None, pressure: None, posture: None, jobs: None },
+            &crate::SnapshotOptions::default(),
+        )
+        .unwrap()
+    };
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let admitted = acquire().compose(roster.require(&engine_ids::POSTGRES).unwrap(), &roster).unwrap();
+    assert_eq!(
+        admitted.observations.iter().map(|observation| observation.source.as_str()).collect::<Vec<_>>(),
+        [crate::source_id::INDEXES, crate::source_id::MULTIXACTS]
+    );
+    assert_eq!(crate::facts::postgres::multixacts(&admitted).next().unwrap().subject, "synthetic");
+    let other = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    assert!(acquire().compose(other.require(&engine_ids::YUGABYTE).unwrap(), &other).is_err());
 }
 
 #[test]

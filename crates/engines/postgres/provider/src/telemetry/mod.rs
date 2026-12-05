@@ -141,10 +141,12 @@ impl Recipe {
                 meta.replay_pause_access,
                 limit,
             ),
-            Self::Indexes => Ok(native::indexes::query(meta.version, false, false, Some(limit))),
-            Self::Tables => Ok(native::relations::table_query(
+            Self::Indexes => {
+                Ok(culprit_postgres_knowledge::catalog_scan::index_query(meta.version, false, false, Some(limit)))
+            }
+            Self::Tables => Ok(culprit_postgres_knowledge::catalog_scan::table_query(
                 meta.version,
-                native::relations::SizeRead::CatalogEstimate,
+                culprit_postgres_knowledge::catalog_scan::SizeRead::CatalogEstimate,
                 Some(limit),
             )),
         }

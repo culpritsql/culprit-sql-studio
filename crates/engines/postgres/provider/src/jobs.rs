@@ -5,24 +5,20 @@ use crate::{
     read::{NativeRead, ReadSession},
     sources,
 };
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::{Coverage, Result, SnapshotDraft as Snapshot, message, telemetry::*};
+use culprit_core::{Coverage, Result, message, telemetry::*};
 
 mod freshness;
 pub(crate) use freshness::FreshnessObjectives;
 
 pub(crate) async fn collect(
     connector: &Connector,
-    snapshot: &mut Snapshot,
     scope: crate::read::ApplicationReadScope,
     freshness: &FreshnessObjectives,
-) {
+) -> (Option<TimescaleJobsSnapshot>, Coverage) {
     let budget = native::jobs::bounded_budget(&CollectionBudget::default());
     let mut reader = ReadSession::new(connector.clone(), budget.clone()).under_scope(scope);
-    let (captured, coverage) = collect_from(&mut reader, &connector.host, connector.port, &budget, freshness).await;
-    culprit_core::facts::postgres::set_timescale_jobs(snapshot, captured.map(|snapshot| (Box::new(snapshot), true)));
-    coverage.append_to(snapshot);
+    collect_from(&mut reader, &connector.host, connector.port, &budget, freshness).await
 }
 async fn collect_from<R: NativeRead>(
     reader: &mut R,

@@ -11,9 +11,11 @@ use crate::{
 use culprit_core::coverage::CoverageExt as _;
 use culprit_core::engine_ids;
 use culprit_core::{
-    Capability, Coverage, Environment, Result, SNAPSHOT_FORMAT, Setting, SnapshotDraft as Snapshot, SnapshotOptions,
+    Capability, Coverage, Environment, PostgresScanBindings, Result, SnapshotAcquisition, SnapshotOptions,
     StatisticsInfo,
 };
+use culprit_model::{SnapshotBase, SnapshotBaseFields, UtcInstant, catalog::Setting};
+use culprit_postgres_knowledge::scan::{PostgresAcquisition, ScanCatalog, statement_io_waits};
 use std::time::Instant;
 
 /// Collect a full snapshot. Each collector that fails becomes a note; only an unreachable server is an error.
@@ -23,7 +25,7 @@ pub async fn snapshot(
     connection: &str,
     options: &SnapshotOptions,
     freshness: &crate::jobs::FreshnessObjectives,
-) -> Result<Snapshot> {
+) -> Result<SnapshotAcquisition> {
     let started = Instant::now();
     let scope = ApplicationReadScope::new();
     let mut primary = ReadSession::application(connector.clone(), COLLECTOR, scope.clone());
@@ -104,7 +106,7 @@ pub async fn snapshot(
     let mut families = Vec::new();
     let mut statement_status = Vec::new();
     let statements_io_ms = workload.as_ref().ok().and_then(Option::as_ref).map_or(0.0, |collected| collected.io_ms);
-    let workload = match workload {
+    let mut workload = match workload {
         Ok(Some(collected)) => {
             coverage.completed(&sources::STATEMENTS, collected.workload.queries.len());
             if let Some(message) = collected.plan_note {
@@ -207,15 +209,14 @@ pub async fn snapshot(
         });
     }
     // Per-statement native I/O may accumulate across workers. It neither partitions elapsed time nor measures CPU.
-    let waits_out = crate::pressure::statement_io_waits(statements_io_ms);
+    let waits_out = statement_io_waits(statements_io_ms);
 
     if waits_out.is_empty() {
         coverage.withdraw(Capability::WaitStats);
     } else {
         coverage.delivered(Capability::WaitStats);
     }
-    let sources = coverage.outcomes();
-    let (have, missing, notes) = coverage.finish();
+    let (have, missing, mut notes, mut sources) = coverage.into_parts();
     server.capabilities = have;
     server.missing = missing;
 
@@ -233,61 +234,88 @@ pub async fn snapshot(
         })
         .collect();
 
-    let mut snapshot = Snapshot {
-        runtime_populations: None,
-        identity: None,
-        sources,
-        suspect_pages: None,
-        format: SNAPSHOT_FORMAT,
-        id: probe.now.replace(['-', ':'], ""),
-        connection: connection.to_string(),
-        environment,
-        taken_at: probe.now.clone(),
-        duration_ms: started.elapsed().as_secs_f64() * 1000.0,
-        server,
-        workload,
+    let mut catalog = ScanCatalog {
         tables: tables_out,
         indexes: indexes_out,
         columns: columns_out,
         foreign_keys: fks_out,
-        missing_indexes: Vec::new(),
         statistics,
-        waits: waits_out,
-        resources: Vec::new(),
-        settings: settings_out,
-        pressure: pressure_out,
-        notes,
-        options: Some(options.clone()),
-        query_families: families,
-        plan_cache: None,
-        tuning: None,
-        deadlocks: None,
-        constraints: Vec::new(),
-        histograms: None,
-        escalations_before: None,
-        compilations_before: None,
-        contention_before: None,
-        evictions_before: None,
-        sizes_before: None,
-        observations: Vec::new(),
+        ..Default::default()
     };
-    culprit_core::facts::postgres::set_settings_read(&mut snapshot, postgres_settings);
-    snapshot.set_posture(posture_out);
-    snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
-    snapshot.bind_identity(culprit_core::DatabaseIdentity::server(
+    let (mut operational, operations_coverage) =
+        crate::operations::collect(&mut primary, probe.version_num, &server.database).await;
+    operations_coverage.apply_to(&mut server, &mut notes, &mut sources);
+    let signal_coverage = crate::signals::collect(
+        &mut primary,
+        &probe,
+        &mut catalog,
+        &mut workload,
+        &mut settings_out,
+        &mut pressure_out,
+    )
+    .await;
+    signal_coverage.apply_to(&mut server, &mut notes, &mut sources);
+    let timescale_coverage =
+        crate::timescale::collect(&mut primary, &probe, &mut catalog, &mut operational, &mut workload).await;
+    timescale_coverage.apply_to(&mut server, &mut notes, &mut sources);
+    let jobs = if options.collect_native_failures {
+        let (jobs, job_coverage) = crate::jobs::collect(connector, scope.clone(), freshness).await;
+        job_coverage.apply_to(&mut server, &mut notes, &mut sources);
+        jobs
+    } else {
+        None
+    };
+    let identity = culprit_core::DatabaseIdentity::server(
         engine_ids::POSTGRES,
-        &snapshot.server.database,
+        &server.database,
         &connector.host,
         connector.port,
         None,
-    ));
-    crate::signals::collect(&mut primary, &probe, &mut snapshot).await;
-    crate::timescale::collect(&mut primary, &probe, &mut snapshot).await;
-    if options.collect_native_failures {
-        crate::jobs::collect(connector, &mut snapshot, scope.clone(), freshness).await;
-    }
-    snapshot.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
-    primary.finish(Ok(snapshot)).await
+    );
+    let (pressure, native_pressure) =
+        pressure_out.map_or((None, None), |pressure| (Some(pressure.base), Some(pressure.native)));
+    let input = (|| {
+        let base = SnapshotBase::assemble(
+            SnapshotBaseFields {
+                id: probe.now.replace(['-', ':'], ""),
+                connection: connection.into(),
+                environment,
+                taken_at: UtcInstant::parse(&probe.now)?,
+                duration_ms: started.elapsed().as_secs_f64() * 1000.0,
+                server,
+                identity: Some(identity),
+                runtime_populations: None,
+                workload: None,
+                query_families: families,
+                tables: catalog.tables,
+                indexes: catalog.indexes,
+                columns: catalog.columns,
+                foreign_keys: catalog.foreign_keys,
+                missing_indexes: Vec::new(),
+                statistics: catalog.statistics,
+                constraints: catalog.constraints,
+                histograms: None,
+                settings: settings_out,
+                waits: waits_out,
+                resources: Vec::new(),
+                pressure,
+                deadlocks: None,
+                evictions_before: None,
+                sizes_before: None,
+                scan_request: None,
+                notes,
+                sources,
+            },
+            Coverage::default(),
+        )?;
+        let input = PostgresAcquisition::new(base, catalog.hypertables, postgres_settings, operational)?;
+        SnapshotAcquisition::from_postgres(
+            input,
+            PostgresScanBindings { workload, pressure: native_pressure, posture: posture_out, jobs },
+            options,
+        )
+    })();
+    primary.finish(input).await
 }
 
 pub(crate) fn unencrypted_sessions_sql(version_num: u32) -> &'static str {

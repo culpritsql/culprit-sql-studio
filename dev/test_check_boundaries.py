@@ -3096,6 +3096,24 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, error):
                         BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
 
+    def test_postgres_provider_cannot_restore_the_shared_draft_or_native_index_sql(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            provider = root / "crates/engines/postgres/provider/src"
+            provider.mkdir(parents=True)
+            (provider / "lib.rs").write_text("mod indexes;")
+            catalog = provider / "indexes.rs"
+            catalog.write_text("fn scan() { SnapshotAcquisition::from_postgres(input, bindings, options); }")
+            BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
+            for mutation, error in (
+                ("fn acquire(value: SnapshotDraft) {}", "declared acquisition"),
+                ('const SQL: &str = "SELECT pg_get_indexdef(x.indexrelid)";', "Knowledge declaration"),
+            ):
+                with self.subTest(mutation=mutation):
+                    catalog.write_text(mutation)
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_wire_and_provider_layers_cannot_restore_family_statements(self):
         for crate, sql in (
             ("culprit-pgwire-host", "SELECT name WHERE name=ANY($1::text[])"),

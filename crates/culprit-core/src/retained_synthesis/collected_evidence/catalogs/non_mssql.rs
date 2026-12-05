@@ -6,8 +6,7 @@ use crate::{
     StatisticsInfo, TableStat, TableStorage,
     catalog_projection::{
         apply_mysql_mixed_collations, counter_number, mysql_delete_rule, mysql_index_key_part, mysql_integer_bounds,
-        mysql_sequence_capacity, pg_archive_opclasses, pg_sequence_capacity, pg_table_stat,
-        push_unique_constraint_issue,
+        mysql_sequence_capacity, pg_archive_opclasses, pg_sequence_capacity, push_unique_constraint_issue,
     },
     source_id,
 };
@@ -70,7 +69,9 @@ impl CatalogContext {
                         ok = false;
                         continue;
                     };
-                    let table = pg_table_stat(set);
+                    let table = culprit_postgres_knowledge::catalog_scan::project_table(&set.properties, |name| {
+                        counter_number(set, name)
+                    });
                     super::super::record_provenance(
                         &mut self.provenance,
                         CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() },

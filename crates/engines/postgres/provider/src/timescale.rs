@@ -4,15 +4,15 @@
 
 use crate::read::QueryRead;
 use crate::{probe::Probe, rows::Row};
-use culprit_core::coverage::CoverageExt as _;
-use culprit_core::signals::{HypertableChunk, HypertableStorage};
-use culprit_core::{Coverage, SnapshotDraft as Snapshot, TableStorage};
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_core::{Coverage, Workload};
+use culprit_postgres_knowledge::scan::{ScanCatalog, ScanOperations};
+use std::collections::BTreeMap;
 
 use culprit_model::Counter;
 use culprit_postgres_knowledge::timescale::{
-    Chunk, ExtensionRead, Hypertable, IndexSize, chunks_sql, hypertable_sizes, hypertables_sql, indexes_sql,
-    managed_schema,
+    Chunk, ExtensionRead, Hypertable, IndexSize, apply_hypertables, apply_index_sizes, assign_chunk_storage,
+    chunks_sql, hypertable_sizes, hypertables_sql, indexes_sql, qualify_index_usage, retain_application_catalog,
+    unresolved_catalog,
 };
 
 const ROW_LIMIT: usize = culprit_core::limits::MAX_RESULT_ROWS - 1;
@@ -46,9 +46,15 @@ async fn read_extension<T>(
     }
 }
 
-pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut Snapshot) {
-    let Some(schema) = probe.timescale_schema.as_deref() else { return };
+pub async fn collect(
+    client: &mut impl QueryRead,
+    probe: &Probe,
+    catalog: &mut ScanCatalog,
+    operations: &mut ScanOperations,
+    workload: &mut Option<Workload>,
+) -> Coverage {
     let mut coverage = Coverage::default();
+    let Some(schema) = probe.timescale_schema.as_deref() else { return coverage };
     let limit = (ROW_LIMIT + 1) as u32;
     let hypertables = read_extension(
         client,
@@ -64,8 +70,8 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
             coverage.source_failed(&culprit_postgres_knowledge::PostgresRead::Hypertables.source(), &error);
         }
         // Empty-parent counters must not become positive evidence when the extension's real catalog is unavailable.
-        unresolved_catalog(snapshot);
-        if let Some(workload) = &mut snapshot.workload {
+        unresolved_catalog(catalog);
+        if let Some(workload) = workload {
             for plan in workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
                 fn unresolved(node: &mut culprit_core::PlanNode) {
                     node.facts_mut().table_kind = Some("timescale-unresolved".into());
@@ -80,11 +86,10 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
                 .expect("qualifying tables preserves the plan shape");
             }
         }
-        strip_managed(snapshot);
-        coverage.append_to(snapshot);
-        return;
+        retain_application_catalog(catalog, operations, &probe.database);
+        return coverage;
     };
-    apply_hypertables(snapshot, &sizes);
+    apply_hypertables(catalog, &sizes);
     let chunks = read_extension(
         client,
         &chunks_sql(schema, limit),
@@ -93,52 +98,10 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
         &culprit_postgres_knowledge::PostgresRead::Chunks.source(),
     )
     .await;
-    let roots: BTreeSet<_> = sizes.keys().copied().collect();
     if let Some(chunks) = chunks.complete() {
-        let mut by_owner = BTreeMap::<(String, String), BTreeMap<(String, String), HypertableChunk>>::new();
-        for row in chunks {
-            let owner = (row.hypertable_schema.clone(), row.hypertable_name.clone());
-            let chunk = HypertableChunk {
-                schema: row.chunk_schema.clone(),
-                name: row.chunk_name.clone(),
-                rows: row.rows,
-                total_bytes: bytes(row.total_bytes),
-                compressed: row.is_compressed,
-            };
-            let key = (chunk.schema.clone(), chunk.name.clone());
-            by_owner
-                .entry(owner)
-                .or_default()
-                .entry(key)
-                .and_modify(|old| {
-                    old.total_bytes = old.total_bytes.zip(chunk.total_bytes).map(|(a, b)| a + b);
-                })
-                .or_insert(chunk);
-        }
-        for table in &mut snapshot.tables {
-            if let Some(hypertable) = table.storage.as_mut().and_then(|s| s.hypertable.as_mut()) {
-                hypertable.chunk_details = Some(
-                    by_owner
-                        .remove(&(table.schema.clone(), table.name.clone()))
-                        .unwrap_or_default()
-                        .into_values()
-                        .collect(),
-                );
-            }
-        }
+        assign_chunk_storage(catalog, chunks);
     }
-    // pg_stat_user_indexes counts physical chunk indexes, not the logical parent index. Do not grade the parent's
-    // empty counters as unused, or advise users to drop extension-managed indexes individually.
-    snapshot.indexes.retain(|i| !managed_schema(&i.schema));
-    for index in &mut snapshot.indexes {
-        if roots.contains(&(index.schema.as_str(), index.table.as_str())) {
-            index.reads = None;
-            index.scans = None;
-            index.writes = None;
-            index.last_read = None;
-            index.size_bytes = None;
-        }
-    }
+    qualify_index_usage(catalog, &sizes);
     let indexes = read_extension(
         client,
         &indexes_sql(schema, limit),
@@ -148,81 +111,12 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
     )
     .await;
     if let Some(indexes) = indexes.complete() {
-        for row in indexes {
-            if let Some(index) = snapshot
-                .indexes
-                .iter_mut()
-                .find(|i| i.schema == row.schema_name && i.table == row.table_name && i.name == row.indexname)
-            {
-                index.size_bytes = bytes(row.bytes);
-            }
-        }
+        apply_index_sizes(catalog, indexes);
     }
-    strip_managed(snapshot);
-    for stat in &mut snapshot.statistics {
-        if let Some(table) = snapshot.tables.iter().find(|t| t.schema == stat.schema && t.name == stat.table) {
-            stat.rows = table.rows;
-            stat.modifications = table.modifications_since_analyze;
-            stat.last_updated = table.last_analyze.clone();
-        }
-    }
+    retain_application_catalog(catalog, operations, &probe.database);
+    culprit_postgres_knowledge::timescale::update_catalog_statistics(catalog);
     coverage.note("timescale-indexes", culprit_core::message!("provider.postgres.coverage.hypertable_indexes"));
-    coverage.append_to(snapshot);
-}
-
-fn strip_managed(snapshot: &mut Snapshot) {
-    snapshot.tables.retain(|t| !managed_schema(&t.schema));
-    snapshot.indexes.retain(|i| !managed_schema(&i.schema));
-    snapshot.columns.retain(|c| !managed_schema(&c.schema));
-    snapshot.foreign_keys.retain(|f| !managed_schema(&f.schema));
-    snapshot.statistics.retain(|s| !managed_schema(&s.schema));
-    snapshot.constraints.retain(|c| !managed_schema(&c.schema));
-    // The database-wide freeze age still covers chunk heaps. Do not issue maintenance advice on managed chunks.
-    let kept: Vec<_> = culprit_core::facts::postgres::multixacts(snapshot)
-        .filter(|age| age.subject == snapshot.server.database || !age.subject.starts_with("_timescaledb_"))
-        .cloned()
-        .collect();
-    culprit_core::facts::postgres::set_multixacts(snapshot, kept);
-}
-
-fn unresolved_catalog(snapshot: &mut Snapshot) {
-    for table in &mut snapshot.tables {
-        table.kind = Some("timescale-unresolved".into());
-        clear_parent_counters(table);
-        table.rows = None;
-        table.total_bytes = None;
-        table.data_bytes = None;
-        table.index_bytes = None;
-        table.storage = None;
-    }
-    for index in &mut snapshot.indexes {
-        index.reads = None;
-        index.scans = None;
-        index.writes = None;
-        index.last_read = None;
-        index.size_bytes = None;
-    }
-    for stat in &mut snapshot.statistics {
-        stat.rows = None;
-        stat.modifications = None;
-        stat.last_updated = None;
-    }
-}
-
-fn clear_parent_counters(table: &mut culprit_core::TableStat) {
-    table.in_row_bytes = None;
-    table.lob_bytes = None;
-    table.dead_rows = None;
-    table.xid_age = None;
-    table.last_vacuum = None;
-    table.last_analyze = None;
-    table.seq_scans = None;
-    table.seq_rows_read = None;
-    table.index_scans = None;
-    table.inserts = None;
-    table.updates = None;
-    table.deletes = None;
-    table.modifications_since_analyze = None;
+    coverage
 }
 
 fn counter(row: &Row, alias: &str) -> culprit_core::Result<Option<Counter>> {
@@ -289,30 +183,6 @@ fn index_size(row: &Row) -> culprit_core::Result<IndexSize> {
     })
 }
 
-fn bytes(value: Option<Counter>) -> Option<f64> {
-    value.map(|count| count.get() as f64)
-}
-
-fn apply_hypertables(snapshot: &mut Snapshot, rows: &BTreeMap<(&str, &str), Hypertable>) {
-    for table in &mut snapshot.tables {
-        let Some(row) = rows.get(&(table.schema.as_str(), table.name.as_str())) else { continue };
-        table.kind = Some("hypertable".into());
-        table.rows = row.rows;
-        table.total_bytes = bytes(row.total_bytes);
-        table.index_bytes = bytes(row.index_bytes);
-        table.data_bytes = bytes(row.table_bytes).zip(bytes(row.toast_bytes)).map(|(data, toast)| data + toast);
-        let hypertable = HypertableStorage {
-            chunks: row.num_chunks.and_then(|count| count.get().try_into().ok()),
-            compressed_chunks: row.compressed_chunks.and_then(|count| count.get().try_into().ok()),
-            dimensions: row.dimensions.clone(),
-            compression_enabled: row.compression_enabled,
-            chunk_details: None,
-        };
-        clear_parent_counters(table);
-        table.storage.get_or_insert_with(TableStorage::default).hypertable = Some(hypertable);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,11 +234,21 @@ mod tests {
         }
     }
 
-    fn snapshot() -> Snapshot {
-        serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap()
+    fn catalog() -> ScanCatalog {
+        let fixture: culprit_core::SnapshotDraft =
+            serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
+        let fields = fixture.checked_pair().unwrap().base().fields().clone();
+        ScanCatalog {
+            tables: fields.tables,
+            indexes: fields.indexes,
+            columns: fields.columns,
+            foreign_keys: fields.foreign_keys,
+            statistics: fields.statistics,
+            constraints: fields.constraints,
+            ..Default::default()
+        }
     }
-
-    fn metadata(snapshot: &Snapshot, bytes: Option<u64>) -> Hypertable {
+    fn metadata(snapshot: &ScanCatalog, bytes: Option<u64>) -> Hypertable {
         let table = &snapshot.tables[0];
         Hypertable {
             schema_name: table.schema.clone(),
@@ -385,16 +265,18 @@ mod tests {
         }
     }
 
-    fn apply_complete(snapshot: &mut Snapshot, rows: Vec<Hypertable>) {
+    fn apply_complete(snapshot: &mut ScanCatalog, rows: Vec<Hypertable>) {
         let read = ExtensionRead::Complete(rows);
         apply_hypertables(snapshot, &hypertable_sizes(&read).unwrap());
     }
 
     #[test]
     fn logical_storage_replaces_parent_heap_counters_without_changing_other_tables() {
-        let mut snapshot = snapshot();
-        snapshot.tables[0].storage =
-            Some(TableStorage { options: vec!["trigger=audit:INSERT".into()], ..Default::default() });
+        let mut snapshot = catalog();
+        snapshot.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+            options: vec!["trigger=audit:INSERT".into()],
+            ..Default::default()
+        });
         let other = serde_json::to_value(&snapshot.tables[1]).unwrap();
         let metadata = metadata(&snapshot, Some(1000));
         apply_complete(&mut snapshot, vec![metadata]);
@@ -402,7 +284,7 @@ mod tests {
         assert_eq!(table.rows, Some(120000.0));
         assert_eq!(table.total_bytes, Some(1030.0));
         assert_eq!(table.kind.as_deref(), Some("hypertable"));
-        assert_eq!(table.storage.as_ref().unwrap().hypertable.as_ref().unwrap().compressed_chunks, Some(7));
+        assert_eq!(snapshot.hypertables[&(table.schema.clone(), table.name.clone())].compressed_chunks, Some(7));
         assert_eq!(table.storage.as_ref().unwrap().options, vec!["trigger=audit:INSERT"]);
         assert!(table.dead_rows.is_none() && table.xid_age.is_none() && table.seq_scans.is_none());
         assert!(table.modifications_since_analyze.is_none() && table.inserts.is_none());
@@ -411,7 +293,7 @@ mod tests {
 
     #[test]
     fn node_sizes_are_additive_but_repeated_row_estimates_are_not() {
-        let mut snapshot = snapshot();
+        let mut snapshot = catalog();
         let a = metadata(&snapshot, Some(1000));
         let b = metadata(&snapshot, Some(2000));
         apply_complete(&mut snapshot, vec![a, b]);
@@ -424,7 +306,7 @@ mod tests {
 
     #[test]
     fn unavailable_native_catalog_never_grades_empty_parent_counters() {
-        let mut snapshot = snapshot();
+        let mut snapshot = catalog();
         unresolved_catalog(&mut snapshot);
         assert!(snapshot.tables.iter().all(|t| t.rows.is_none()
             && t.seq_scans.is_none()

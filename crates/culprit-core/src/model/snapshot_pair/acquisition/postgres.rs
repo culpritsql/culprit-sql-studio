@@ -1,0 +1,117 @@
+//! Bind PostgreSQL scan originals to the shared catalog and plan slots.
+use culprit_model::SnapshotBase;
+use culprit_postgres_knowledge::scan::{PostgresAcquisition, ScanOperations};
+
+use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
+use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
+use crate::{
+    FileScope, MeasurementScope, Observation, ObservationBody, PostureSnapshot, Result, Snapshot, SnapshotNative,
+    SnapshotOptions, TableNative, Workload, engine_ids,
+    facts::{EngineFact, PostgresFact},
+    operations::IndexUsageScope,
+    source_id,
+    telemetry::{SettingObservation, TimescaleJobsSnapshot},
+    waits::PressureNative,
+};
+
+/// The plan, generic counter and retained-receipt values composed by Core.
+pub struct PostgresScanBindings {
+    pub workload: Option<Workload>,
+    pub pressure: Option<PressureNative>,
+    pub posture: Option<Box<PostureSnapshot>>,
+    pub jobs: Option<TimescaleJobsSnapshot>,
+}
+
+impl SnapshotAcquisition {
+    pub fn from_postgres(
+        input: PostgresAcquisition<SettingObservation>,
+        bindings: PostgresScanBindings,
+        options: &SnapshotOptions,
+    ) -> Result<Self> {
+        options.require_default_workload_population()?;
+        let scan_request = RecordedScanRequest::from_options(Some(options)).scan_request;
+        Ok(Self(Acquisition::Postgres(Box::new(PostgresPending { input, bindings, scan_request }))))
+    }
+}
+
+pub(super) struct PostgresPending {
+    input: PostgresAcquisition<SettingObservation>,
+    bindings: PostgresScanBindings,
+    scan_request: Option<culprit_model::resources::ScanRequestSummary>,
+}
+
+impl PostgresPending {
+    pub(super) fn base(&self) -> &SnapshotBase {
+        self.input.base()
+    }
+
+    pub(super) fn compose(self) -> Result<Snapshot> {
+        let Self { input, bindings, scan_request } = self;
+        let (base, mut hypertables, settings, operations) = input.into_parts();
+        let mut fields = base.into_fields();
+        let PostgresScanBindings { workload, pressure, posture, jobs } = bindings;
+        let mut native = SnapshotNative::empty(engine_ids::POSTGRES);
+        let (workload, workload_native) = workload_rows::split(workload)?;
+        fields.workload = workload;
+        fields.scan_request = scan_request;
+        native.workload = workload_native;
+        native.pressure = pressure;
+        for (position, table) in fields.tables.iter().enumerate() {
+            if let Some(hypertable) = hypertables.remove(&(table.schema.clone(), table.name.clone())) {
+                native.tables.insert(
+                    position,
+                    TableNative {
+                        schema: table.schema.clone(),
+                        name: table.name.clone(),
+                        hypertable: Some(hypertable),
+                        mssql: None,
+                        docdb: None,
+                    },
+                );
+            }
+        }
+        if let Some(settings) = settings {
+            native.observations.push(scan_fact(source_id::SETTINGS, PostgresFact::SettingsRead(settings)));
+        }
+        if let Some(posture) = posture {
+            native.observations.push(Observation::database(crate::POSTURE_SOURCE, ObservationBody::Posture(posture)));
+        }
+        native.observations.push(Observation::database(
+            source_id::INDEXES,
+            ObservationBody::IndexUsageScope(IndexUsageScope::ConnectedMember),
+        ));
+        let ScanOperations { freeze_ages, counters, sequences, timescale_filtered } = operations;
+        let freeze =
+            freeze_ages.into_iter().map(|age| scan_fact(source_id::MULTIXACTS, PostgresFact::MultixactFreezeAge(age)));
+        let observations = counters
+            .into_iter()
+            .map(|counter| {
+                let scope = match counter.scope {
+                    FileScope::Database => MeasurementScope::Database,
+                    FileScope::Server => MeasurementScope::Server,
+                };
+                Observation::new(source_id::SIGNALS, scope, ObservationBody::Counter(counter))
+            })
+            .chain(sequences.into_iter().map(|sequence| {
+                Observation::database(source_id::SEQUENCE_CAPACITY, ObservationBody::Sequence(sequence))
+            }));
+        if timescale_filtered {
+            native.observations.extend(observations.chain(freeze));
+        } else {
+            native.observations.extend(freeze.chain(observations));
+        }
+        if let Some(jobs) = jobs {
+            native.observations.push(scan_fact(
+                crate::telemetry::TIMESCALE_JOBS_SOURCE,
+                PostgresFact::TimescaleJobs { snapshot: Box::new(jobs), read_complete: true },
+            ));
+        }
+        require_source_ownership(&native)?;
+        let base = SnapshotBase::assemble(fields, Default::default())?;
+        Snapshot::from_parts(base, native)
+    }
+}
+
+fn scan_fact(source: &str, value: PostgresFact) -> Observation {
+    Observation::database(source, ObservationBody::Engine(EngineFact::Postgres(value)))
+}

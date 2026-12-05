@@ -9,6 +9,8 @@ use crate::{
 use super::Snapshot;
 
 mod clickhouse;
+mod postgres;
+pub use postgres::PostgresScanBindings;
 mod sqlite;
 mod yugabyte;
 
@@ -17,6 +19,8 @@ pub struct SnapshotAcquisition(Acquisition);
 
 enum Acquisition {
     Checked(Box<Snapshot>),
+    Postgres(Box<postgres::PostgresPending>),
+    Yugabyte(Box<yugabyte::YugabytePending>),
     ClickHouse(Box<ClickHouseAcquisition>),
     Sqlite(Box<SqliteAcquisition>),
 }
@@ -44,12 +48,16 @@ impl SnapshotAcquisition {
     pub fn compose(self, owner: ResolvedEngine, roster: &Roster) -> Result<SnapshotDraft> {
         let base = match &self.0 {
             Acquisition::Checked(snapshot) => snapshot.base(),
+            Acquisition::Postgres(input) => input.base(),
+            Acquisition::Yugabyte(input) => input.base(),
             Acquisition::ClickHouse(input) => input.base(),
             Acquisition::Sqlite(input) => input.base(),
         };
         ResolvedServer::open(&base.fields().server, owner)?;
         let snapshot = match self.0 {
             Acquisition::Checked(snapshot) => *snapshot,
+            Acquisition::Postgres(input) => input.compose()?,
+            Acquisition::Yugabyte(input) => input.compose()?,
             Acquisition::ClickHouse(input) => Snapshot::try_from(*input)?,
             Acquisition::Sqlite(input) => Snapshot::try_from(*input)?,
         };

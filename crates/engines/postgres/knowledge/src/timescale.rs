@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use culprit_model::{Counter, SourceState};
+use crate::scan::{ScanCatalog, ScanOperations};
+use culprit_model::{Counter, SourceState, catalog::TableStorage};
 
 pub mod jobs;
 
@@ -187,5 +188,169 @@ mod tests {
         let sizes = hypertable_sizes(&captured).unwrap();
         assert_eq!(sizes[&("public", "orders")].total_bytes, Some(Counter::new(0)));
         assert_eq!(sizes[&("public", "orders")].index_bytes, None);
+    }
+}
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// TimescaleDB's logical hypertable and the managed chunks holding its rows. Counts and dimensions come from its
+/// information views; sizes on the owning TableStat include its chunks, including compressed storage.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct HypertableStorage {
+    pub chunks: Option<u32>,
+    pub compressed_chunks: Option<u32>,
+    pub dimensions: Vec<String>,
+    pub compression_enabled: bool,
+    // Managed physical objects, kept apart from application tables so row/storage totals are never double-counted.
+    pub chunk_details: Option<Vec<HypertableChunk>>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct HypertableChunk {
+    pub schema: String,
+    pub name: String,
+    pub rows: Option<f64>,
+    pub total_bytes: Option<f64>,
+    pub compressed: bool,
+}
+
+pub fn retain_application_catalog(catalog: &mut ScanCatalog, operations: &mut ScanOperations, database: &str) {
+    catalog.tables.retain(|t| !managed_schema(&t.schema));
+    catalog.hypertables.retain(|(schema, _), _| !managed_schema(schema));
+    catalog.indexes.retain(|i| !managed_schema(&i.schema));
+    catalog.columns.retain(|c| !managed_schema(&c.schema));
+    catalog.foreign_keys.retain(|f| !managed_schema(&f.schema));
+    catalog.statistics.retain(|s| !managed_schema(&s.schema));
+    catalog.constraints.retain(|c| !managed_schema(&c.schema));
+    // The database-wide freeze age still covers chunk heaps. Do not issue maintenance advice on managed chunks.
+    operations.freeze_ages.retain(|age| age.subject == database || !age.subject.starts_with("_timescaledb_"));
+    operations.timescale_filtered = true;
+}
+
+pub fn unresolved_catalog(catalog: &mut ScanCatalog) {
+    for table in &mut catalog.tables {
+        table.kind = Some("timescale-unresolved".into());
+        clear_parent_counters(table);
+        table.rows = None;
+        table.total_bytes = None;
+        table.data_bytes = None;
+        table.index_bytes = None;
+        table.storage = None;
+    }
+    for index in &mut catalog.indexes {
+        index.reads = None;
+        index.scans = None;
+        index.writes = None;
+        index.last_read = None;
+        index.size_bytes = None;
+    }
+    for stat in &mut catalog.statistics {
+        stat.rows = None;
+        stat.modifications = None;
+        stat.last_updated = None;
+    }
+}
+
+fn clear_parent_counters(table: &mut culprit_model::catalog::TableStat) {
+    table.in_row_bytes = None;
+    table.lob_bytes = None;
+    table.dead_rows = None;
+    table.xid_age = None;
+    table.last_vacuum = None;
+    table.last_analyze = None;
+    table.seq_scans = None;
+    table.seq_rows_read = None;
+    table.index_scans = None;
+    table.inserts = None;
+    table.updates = None;
+    table.deletes = None;
+    table.modifications_since_analyze = None;
+}
+
+fn bytes(value: Option<Counter>) -> Option<f64> {
+    value.map(|count| count.get() as f64)
+}
+
+pub fn apply_hypertables(catalog: &mut ScanCatalog, rows: &BTreeMap<(&str, &str), Hypertable>) {
+    for table in &mut catalog.tables {
+        let Some(row) = rows.get(&(table.schema.as_str(), table.name.as_str())) else { continue };
+        table.kind = Some("hypertable".into());
+        table.rows = row.rows;
+        table.total_bytes = bytes(row.total_bytes);
+        table.index_bytes = bytes(row.index_bytes);
+        table.data_bytes = bytes(row.table_bytes).zip(bytes(row.toast_bytes)).map(|(data, toast)| data + toast);
+        let hypertable = HypertableStorage {
+            chunks: row.num_chunks.and_then(|count| count.get().try_into().ok()),
+            compressed_chunks: row.compressed_chunks.and_then(|count| count.get().try_into().ok()),
+            dimensions: row.dimensions.clone(),
+            compression_enabled: row.compression_enabled,
+            chunk_details: None,
+        };
+        clear_parent_counters(table);
+        table.storage.get_or_insert_with(TableStorage::default);
+        catalog.hypertables.insert((table.schema.clone(), table.name.clone()), hypertable);
+    }
+}
+
+pub fn assign_chunk_storage(catalog: &mut ScanCatalog, chunks: &[Chunk]) {
+    let mut by_owner = BTreeMap::<(String, String), BTreeMap<(String, String), HypertableChunk>>::new();
+    for row in chunks {
+        let owner = (row.hypertable_schema.clone(), row.hypertable_name.clone());
+        let chunk = HypertableChunk {
+            schema: row.chunk_schema.clone(),
+            name: row.chunk_name.clone(),
+            rows: row.rows,
+            total_bytes: bytes(row.total_bytes),
+            compressed: row.is_compressed,
+        };
+        let key = (chunk.schema.clone(), chunk.name.clone());
+        by_owner
+            .entry(owner)
+            .or_default()
+            .entry(key)
+            .and_modify(|old| {
+                old.total_bytes = old.total_bytes.zip(chunk.total_bytes).map(|(a, b)| a + b);
+            })
+            .or_insert(chunk);
+    }
+    for (key, hypertable) in &mut catalog.hypertables {
+        hypertable.chunk_details = Some(by_owner.remove(key).unwrap_or_default().into_values().collect());
+    }
+}
+pub fn qualify_index_usage(catalog: &mut ScanCatalog, roots: &BTreeMap<(&str, &str), Hypertable>) {
+    catalog.indexes.retain(|index| !managed_schema(&index.schema));
+    for index in &mut catalog.indexes {
+        if roots.contains_key(&(index.schema.as_str(), index.table.as_str())) {
+            index.reads = None;
+            index.scans = None;
+            index.writes = None;
+            index.last_read = None;
+            index.size_bytes = None;
+        }
+    }
+}
+
+pub fn apply_index_sizes(catalog: &mut ScanCatalog, indexes: &[IndexSize]) {
+    for row in indexes {
+        if let Some(index) = catalog
+            .indexes
+            .iter_mut()
+            .find(|i| i.schema == row.schema_name && i.table == row.table_name && i.name == row.indexname)
+        {
+            index.size_bytes = bytes(row.bytes);
+        }
+    }
+}
+
+pub fn update_catalog_statistics(catalog: &mut ScanCatalog) {
+    for stat in &mut catalog.statistics {
+        if let Some(table) = catalog.tables.iter().find(|t| t.schema == stat.schema && t.name == stat.table) {
+            stat.rows = table.rows;
+            stat.modifications = table.modifications_since_analyze;
+            stat.last_updated = table.last_analyze.clone();
+        }
     }
 }

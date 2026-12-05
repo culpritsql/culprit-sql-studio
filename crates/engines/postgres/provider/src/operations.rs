@@ -1,18 +1,19 @@
 //! Operational failures and allocation limits from the current database's catalogs and statistics.
 use crate::read::QueryRead;
 use crate::{read::query, rows::iso, sources};
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::operations::{OperationalCounter, OperationalCounterKind as Kind};
-use culprit_core::{Coverage, FileScope, SnapshotDraft as Snapshot};
+use culprit_core::{Coverage, FileScope};
 use culprit_postgres_knowledge::maintenance::FreezeAge;
+use culprit_postgres_knowledge::scan::ScanOperations;
 
-pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut Snapshot) {
+pub(super) async fn collect(client: &mut impl QueryRead, version: u32, database: &str) -> (ScanOperations, Coverage) {
     let mut coverage = Coverage::default();
+    let mut operations = ScanOperations::default();
     if let Some(rows) = coverage.read_rows(
         &culprit_postgres_knowledge::PostgresRead::Freeze.source(),
         query(client, culprit_postgres_knowledge::maintenance::FREEZE_SQL).await,
     ) {
-        culprit_core::facts::postgres::set_multixacts(snapshot, rows.iter().filter_map(FreezeAge::decode).collect());
+        operations.freeze_ages = rows.iter().filter_map(FreezeAge::decode).collect();
     }
     let archive = format!(
         "SELECT archived_count, failed_count, {} AS stats_reset, {} AS last_archived_time, {} AS last_failed_time
@@ -29,7 +30,7 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
     if let Some(rows) = coverage.read_rows(&archive_source, archived) {
         for row in rows {
             if let Some(count) = row.failed_count {
-                snapshot.push_counter(OperationalCounter {
+                operations.counters.push(OperationalCounter {
                     kind: Kind::ArchiveFailures,
                     subject: "WAL archive (whole server)".into(),
                     scope: FileScope::Server,
@@ -51,7 +52,7 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
                     [(Kind::SubscriptionApplyErrors, "apply_errors"), (Kind::SubscriptionSyncErrors, "sync_errors")]
                 {
                     if let Some(count) = r.number(column) {
-                        snapshot.push_counter(OperationalCounter {
+                        operations.counters.push(OperationalCounter {
                             kind,
                             subject: r.string("subname"),
                             scope: FileScope::Database,
@@ -76,9 +77,9 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
     if let Some(rows) = coverage.read_rows(&sources::STANDBY_CONFLICTS, query(client, &conflicts).await) {
         for r in rows {
             if let Some(count) = r.number("count") {
-                snapshot.push_counter(OperationalCounter {
+                operations.counters.push(OperationalCounter {
                     kind: Kind::StandbyConflicts,
-                    subject: snapshot.server.database.clone(),
+                    subject: database.into(),
                     scope: FileScope::Database,
                     count,
                     since: r.text("since"),
@@ -99,9 +100,9 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
         if let Ok(rows) = query(client, &checksum_sql).await {
             for r in rows {
                 if let Some(count) = r.number("count").filter(|c| *c > 0.0) {
-                    snapshot.push_counter(OperationalCounter {
+                    operations.counters.push(OperationalCounter {
                         kind: Kind::ChecksumFailures,
-                        subject: snapshot.server.database.clone(),
+                        subject: database.into(),
                         scope: FileScope::Database,
                         count,
                         since: r.text("since"),
@@ -117,7 +118,7 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
             rows.into_iter().map(crate::native::sequences::decode).collect::<culprit_core::Result<Vec<_>>>()
         });
         if let Some(rows) = coverage.read_rows(&sources::SEQUENCE_CAPACITY, result) {
-            snapshot.extend_sequences(rows.into_iter().filter_map(crate::native::sequences::project));
+            operations.sequences.extend(rows.into_iter().filter_map(crate::native::sequences::project));
         }
     } else {
         coverage.not_applicable(
@@ -125,7 +126,7 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
             culprit_core::message!("provider.postgres.coverage.sequences"),
         );
     }
-    coverage.append_to(snapshot);
+    (operations, coverage)
 }
 
 fn archive_row(

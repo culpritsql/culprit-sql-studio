@@ -206,9 +206,7 @@ impl Provider for PostgresProvider {
 
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         options.require_default_workload_population()?;
-        let snapshot =
-            collect::snapshot(&self.connector, self.environment, connection, options, &self.freshness).await?;
-        SnapshotAcquisition::from_snapshot(snapshot)
+        collect::snapshot(&self.connector, self.environment, connection, options, &self.freshness).await
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {

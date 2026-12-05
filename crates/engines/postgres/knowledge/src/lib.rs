@@ -134,3 +134,6 @@ pub mod hot_updates;
 pub mod jit_overhead;
 
 pub mod table_bloat;
+
+pub mod catalog_scan;
+pub mod scan;

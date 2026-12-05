@@ -2804,18 +2804,19 @@ def verify_sqlite_read_ownership(root, rust):
 
 
 def verify_family_scan_ownership(root, rust):
-    provider = root / "crates/engines/yugabyte/provider"
-    if not (provider / "src/lib.rs").is_file():
-        return
-    for path, code in rust.under(provider):
-        syntax = mask_tokens(code, literals=True)
-        if match := re.search(r"\bSnapshotDraft\b|\bSnapshotAcquisition\s*::\s*from_snapshot\b", syntax):
-            raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                        "YugabyteDB scan must return its declared acquisition"))
-        if path.name in {"catalog.rs", "schema.rs"}:
-            if match := re.search(r"\b(?:yb_table_properties|pg_total_relation_size|pg_get_indexdef)\s*\(", code):
+    for engine, label in (("postgres", "PostgreSQL"), ("yugabyte", "YugabyteDB")):
+        provider = root / "crates/engines" / engine / "provider"
+        if not (provider / "src/lib.rs").is_file():
+            continue
+        for path, code in rust.under(provider):
+            syntax = mask_tokens(code, literals=True)
+            if match := re.search(r"\bSnapshotDraft\b|\bSnapshotAcquisition\s*::\s*from_snapshot\b", syntax):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                            "YugabyteDB catalog SQL belongs to its Knowledge declaration"))
+                                            f"{label} scan must return its declared acquisition"))
+            if path.name in {"catalog.rs", "indexes.rs", "relations.rs", "schema.rs"}:
+                if match := re.search(r"\b(?:yb_table_properties|pg_total_relation_size|pg_get_indexdef)\s*\(", code):
+                    raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                                f"{label} catalog SQL belongs to its Knowledge declaration"))
 
 
 def verify_family_catalog_wire_binding(root, rust):
