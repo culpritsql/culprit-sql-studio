@@ -1,5 +1,7 @@
 use super::*;
 use crate::analysis::support::tests::sample;
+use crate::{PlanVariant, QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::finding::{Actionability, Confidence, FindingRuntimeVariation};
 
 use crate::{
     DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket,
@@ -30,22 +32,20 @@ fn snapshot(query: QueryStat) -> Snapshot {
     workload.queries = vec![query];
     snapshot
 }
+fn evaluate(snapshot: &Snapshot) -> Vec<Finding> {
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+    let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+    let contributions = culprit_check_kit::Contributions::default();
+    run(source, &inputs.scan(&contributions).unwrap()).unwrap()
+}
+
 fn observation(query: QueryStat) -> Finding {
-    let snapshot = snapshot(query);
-    let mut findings = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::Check::run_in(
-            &ParameterSensitiveCheck,
-            snapshot,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-    };
+    let mut findings = evaluate(&snapshot(query));
     assert_eq!(findings.len(), 1);
     findings.remove(0)
 }
+
 fn captured_distribution(p50: f64, p99: f64, bins: &[[f64; 3]]) -> RuntimeDistribution {
     RuntimeDistribution {
         source: "test.retained-runs".into(),
@@ -201,10 +201,12 @@ fn histogram_counts_keep_their_own_denominator_without_assigning_lock_totals_to_
     let mut zero_median = histogram();
     let spread = zero_median.spread.as_mut().unwrap();
     spread.distributions = vec![captured_distribution(0.0, 900.0, &[[0.0, 0.001, 980.0], [500.0, 1_000.0, 20.0]])];
-    let Shape::Tail { counted: Some(tail), .. } = tail_shape(&zero_median).unwrap() else {
-        panic!("counted native tail")
-    };
-    assert_eq!(tail.slow_samples, 20, "zero-duration samples do not become the slow tail");
+    let observed = observation(zero_median);
+    assert_eq!(
+        observed.metrics.iter().find(|metric| metric.is("check.parameter_sensitive.metric.slow_runs")).unwrap().value,
+        0.02,
+        "zero-duration samples do not become the slow tail"
+    );
 }
 
 #[test]
@@ -223,7 +225,7 @@ fn missing_median_and_malformed_native_bins_do_not_manufacture_a_distribution() 
     let mut query = histogram();
     query.spread.as_mut().unwrap().distributions[0].p50 = None;
     query.spread.as_mut().unwrap().distributions[0].p95 = Some(RuntimeQuantile::sample(2.0));
-    assert!(tail_shape(&query).is_none(), "p95 or mean is not a median");
+    assert!(evaluate(&snapshot(query)).is_empty(), "p95 or mean is not a median");
     assert!(serde_json::from_str::<culprit_model::Counter>(r#""-1""#).is_err());
     for malformed in ["negative-bound", "reversed", "infinite"] {
         let mut query = histogram();
@@ -234,12 +236,12 @@ fn missing_median_and_malformed_native_bins_do_not_manufacture_a_distribution() 
             "infinite" => bucket.upper = RuntimeDuration::Milliseconds { value: f64::INFINITY },
             _ => unreachable!(),
         }
-        assert!(tail_shape(&query).is_none());
+        assert!(evaluate(&snapshot(query)).is_empty());
     }
     let mut query = histogram();
     query.spread.as_mut().unwrap().distributions[0] =
         captured_distribution(2.0, 4.0, &[[0.0, 2.0, 600.0], [2.0, 4.0, 380.0], [500.0, 1_000.0, 2.0]]);
-    assert!(tail_shape(&query).is_none(), "the counted tail needs several observations");
+    assert!(evaluate(&snapshot(query)).is_empty(), "the counted tail needs several observations");
 }
 
 #[test]
@@ -254,7 +256,7 @@ fn invalid_plan_counters_and_duplicate_ids_do_not_authorize_plan_comparison() {
             "foreign-population" => query.plans[0].executions = query.executions + 1.0,
             _ => unreachable!(),
         }
-        assert!(plans_shape(&query).is_none(), "{malformed}");
+        assert!(evaluate(&snapshot(query)).is_empty(), "{malformed}");
     }
 }
 
@@ -271,23 +273,22 @@ fn recorded_compilation_context_preserves_null_values_without_pretending_they_we
 
 #[test]
 fn the_same_typed_distribution_remains_an_observation_on_every_engine() {
-    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
-        let mut snapshot = snapshot(histogram());
-        snapshot.server.engine = engine.clone();
-        snapshot.pressure.get_or_insert_default().uptime_hours = Some(0.5);
-        let findings = {
-            let snapshot: &crate::SnapshotDraft = &snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::Check::run_in(
-                &ParameterSensitiveCheck,
-                snapshot,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-        };
-        assert_eq!(findings.len(), 1, "{engine:?}");
+    let fixtures = [
+        include_str!("../../../../../../../fixtures/mssql-demo.json"),
+        include_str!("../../../../../../../fixtures/postgres-demo.json"),
+        include_str!("../../../../../../../fixtures/yugabyte-demo.json"),
+        include_str!("../../../../../../../fixtures/mysql-demo.json"),
+        include_str!("../../../../../../../fixtures/sqlite-demo.json"),
+        include_str!("../../../../../../../fixtures/clickhouse-demo.json"),
+    ];
+    for fixture in fixtures {
+        let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
+        let workload = snapshot.workload.as_mut().unwrap();
+        let query = histogram();
+        workload.total_time_ms = query.total_time_ms;
+        workload.queries = vec![query];
+        let findings = evaluate(&snapshot);
+        assert_eq!(findings.len(), 1, "{:?}", snapshot.server.engine);
         assert_eq!(findings[0].actionability, Actionability::Information);
         assert!(findings[0].fix.as_ref().unwrap().sql.is_none());
     }
@@ -310,7 +311,7 @@ fn native_variant_routing_is_context_and_does_not_establish_fault_or_mingle_pare
     assert!(finding.fix.as_ref().unwrap().sql.is_none());
     query.plans[1].mean_time_ms = 3.0;
     query.plans[1].total_time_ms = query.plans[1].executions * 3.0;
-    assert!(plans_shape(&query).is_none(), "a healthy native variant is not itself a fault");
+    assert!(evaluate(&snapshot(query)).is_empty(), "a healthy native variant is not itself a fault");
 }
 
 #[test]
@@ -349,9 +350,9 @@ fn quantiles_from_separate_reads_or_without_a_lower_bound_never_prove_a_tail() {
         |value| RuntimeQuantile::HistogramUpperBound { lower: None, upper: RuntimeDuration::Milliseconds { value } };
     query.spread.as_mut().unwrap().distributions =
         vec![summary("first-read", Some(upper(2.0)), None), summary("later-read", None, Some(upper(900.0)))];
-    assert!(tail_shape(&query).is_none());
+    assert!(evaluate(&snapshot(query)).is_empty());
     query.spread.as_mut().unwrap().distributions = vec![summary("one-read", Some(upper(2.0)), Some(upper(900.0)))];
-    assert!(tail_shape(&query).is_none(), "a high estimate supplies no p99 lower bound");
+    assert!(evaluate(&snapshot(query)).is_empty(), "a high estimate supplies no p99 lower bound");
 }
 
 #[test]
@@ -365,45 +366,35 @@ fn invalid_or_unavailable_independent_reads_do_not_hide_a_good_captured_populati
             crate::RuntimeDistributionIssue::ReadUnavailable,
         ),
     );
-    assert!(tail_shape(&query).is_some());
+    assert!(!evaluate(&snapshot(query.clone())).is_empty());
     query.spread.as_mut().unwrap().distributions[1].issue =
         Some(crate::RuntimeDistributionIssue::InconsistentPopulation);
-    assert!(tail_shape(&query).is_none());
+    assert!(evaluate(&snapshot(query)).is_empty());
 }
 
 #[test]
-fn the_kit_and_legacy_entries_word_the_same_observed_runtime_variation() {
+fn registered_runtime_variation_preserves_typed_facts_on_replay() {
+    use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
+    use crate::synthesis_report::RetainedReportParts;
+
     for query in [query(), histogram()] {
-        let legacy = observation(query.clone());
         let snapshot = snapshot(query);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let engine = roster.require(&snapshot.server.engine).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
         let contributions = culprit_check_kit::Contributions::default();
-        let paired = snapshot.checked_pair().unwrap();
-        let scan = Scan::open(paired.base(), engine, &contributions).unwrap();
-        let fields = paired.base().fields();
-        let evidence = crate::analysis::checks::pressure::kit::ScanEvidence::new(
-            culprit_model::SectionProvenance {
-                engine: engine.id(),
-                scan_id: Some(fields.id.clone()),
-                database: fields.identity.clone(),
-                taken_at: fields.taken_at.clone(),
-            },
-            &snapshot,
-        );
-        let check = ParameterSensitiveDiagnosis { roster: &roster, snapshot: &evidence };
-        let found = culprit_check_kit::Check::run(&check, &scan).unwrap();
-        let [portable] = found.as_slice() else { panic!("expected one observation") };
-        assert_eq!(portable.id.as_str(), legacy.id.as_str());
-        assert_eq!(portable.severity, legacy.severity);
-        assert_eq!(portable.confidence, legacy.confidence);
-        assert_eq!(portable.actionability, legacy.actionability);
-        assert_eq!(portable.title, legacy.title);
-        assert_eq!(portable.summary, legacy.summary);
-        assert_eq!(portable.impact, legacy.impact);
-        assert_eq!(portable.metrics, legacy.metrics);
-        assert_eq!(portable.verify, legacy.verify);
-        assert_eq!(portable.caveats, legacy.caveats);
-        assert_eq!(portable.fix, legacy.fix);
+        let pipeline = crate::analysis::Pipeline::builtin();
+        let live = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &contributions).unwrap();
+        let replay = culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster: &roster, owner, contributions: &contributions },
+            |input| pipeline.build(input),
+        )
+        .unwrap();
+        let select =
+            |report: crate::Report| report.findings.into_iter().find(|f| f.check == "parameter-sensitive").unwrap();
+        let observed = select(live);
+        assert!(observed.facts.runtime_variation.is_some());
+        assert!(observed.facts.focuses_plan_view);
+        assert!(observed.fix.as_ref().unwrap().sql.is_none());
+        assert_eq!(serde_json::to_value(observed).unwrap(), serde_json::to_value(select(replay)).unwrap());
     }
 }

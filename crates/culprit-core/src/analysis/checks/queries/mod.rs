@@ -48,7 +48,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
         Kit(&PlanRegressionCheck),
         Kit(&RegressionCheck),
         Legacy(&UnstableQueryCheck),
-        Legacy(&ParameterSensitiveCheck),
+        Kit(&ParameterSensitiveCheck),
         Kit(&ParallelWorkerShortfallCheck),
         Kit(&TempSpillCheck),
     ]

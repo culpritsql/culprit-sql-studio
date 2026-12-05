@@ -13,7 +13,6 @@ fn analyze_builtins(
     evidence: &checks::pressure::kit::ScanEvidence<&crate::SnapshotDraft>,
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
-    let parameter = checks::queries::parameter_sensitive::ParameterSensitiveDiagnosis { roster, snapshot: evidence };
     let big_result = checks::signals::big_result::BigResultDiagnosis {
         snapshot: evidence,
         plans: CheckEngines::Admitted(roster).plans(),
@@ -22,7 +21,6 @@ fn analyze_builtins(
     let repeated = checks::queries::repeated_request::bind();
     let portable: &[&dyn Check] = &[
         &repeated,
-        &parameter,
         &big_result,
         &checks::queries::RegressionDiagnosis { snapshot: evidence },
         &deadlocks,
@@ -217,6 +215,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(maintenance::stale_stats::bind(source, inputs.base())),
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
         Box::new(checks::queries::temp_spill::bind(source, scan)),
+        Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
     result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan.base())?);
