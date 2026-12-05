@@ -55,7 +55,9 @@ pub fn explain_in(
         LocalCaptureAnalysisKind::Jobs => {
             let native =
                 crate::facts::EngineFact::jobs_from_source(source, read.observations.clone(), read.read_complete)?;
-            Ok(LocalSnapshotReport::Jobs(Box::new(culprit_core::analysis::jobs::explain(&native, access, roster)?)))
+            let report = culprit_core::analysis::jobs::explain(&native, access, roster)?;
+            let section = culprit_core::analysis::jobs::retained_section(owner, &report)?;
+            Ok(LocalSnapshotReport::Jobs { report: Box::new(report), section: Box::new(section) })
         }
         LocalCaptureAnalysisKind::StatementWork => {
             let native = StatementCounterSnapshot::from_source(source, read.observations.clone())?;

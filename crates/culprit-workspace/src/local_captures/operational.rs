@@ -37,7 +37,6 @@ impl LocalOperationalCapture {
 pub struct LocalSnapshotAnalysis {
     pub(super) original: LocalOperationalCapture,
     pub(super) report: LocalSnapshotReport,
-    pub(super) job_section: Option<culprit_model::JobsSection<culprit_model::JobEntryRow>>,
 }
 impl LocalSnapshotAnalysis {
     pub(crate) fn into_read(self) -> Box<CapturedOperationalRead> {
@@ -47,10 +46,6 @@ impl LocalSnapshotAnalysis {
     pub fn original(&self) -> &LocalOperationalCapture {
         &self.original
     }
-    pub fn job_section(&self) -> Option<&culprit_model::JobsSection<culprit_model::JobEntryRow>> {
-        self.job_section.as_ref()
-    }
-
     pub fn report(&self) -> &LocalSnapshotReport {
         &self.report
     }

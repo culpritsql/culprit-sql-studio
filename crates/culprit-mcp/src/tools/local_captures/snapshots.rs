@@ -50,7 +50,7 @@ fn report_value(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
         LocalSnapshotReport::Mssql(report) => return mssql::report_value(analysis, report),
         LocalSnapshotReport::Mysql(report) => return mysql::report_value(analysis, report),
         LocalSnapshotReport::ConnectionOutcomes(report) => connection_outcomes(analysis, report),
-        LocalSnapshotReport::Jobs(report) => jobs(analysis, report)?,
+        LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section)?,
         LocalSnapshotReport::CurrentRequestWork(report) => current_request_work(analysis, report)?,
         LocalSnapshotReport::StatementWork(report) => statement_work(analysis, report),
         LocalSnapshotReport::MaintenanceProgress(report) => maintenance_progress(analysis, report),
@@ -93,10 +93,13 @@ fn connection_outcomes(analysis: &LocalSnapshotAnalysis, report: &culprit_core::
     value
 }
 
-fn jobs(analysis: &LocalSnapshotAnalysis, report: &culprit_core::JobsReport) -> Result<Value> {
+fn jobs(
+    analysis: &LocalSnapshotAnalysis,
+    report: &culprit_core::JobsReport,
+    section: &culprit_model::JobsSection<culprit_model::JobEntryRow>,
+) -> Result<Value> {
     use culprit_model::presentation::section::public_jobs;
 
-    let section = analysis.job_section().ok_or_else(|| DeliveryProblem::Integrity.error())?;
     let section = public_jobs(section);
     let entries = section
         .rows

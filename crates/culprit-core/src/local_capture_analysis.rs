@@ -118,7 +118,7 @@ pub enum LocalCaptureReadPlan {
 #[derive(Debug)]
 pub enum LocalSnapshotReport {
     ConnectionOutcomes(Box<ConnectionOutcomeReport>),
-    Jobs(Box<JobsReport>),
+    Jobs { report: Box<JobsReport>, section: Box<culprit_model::JobsSection<culprit_model::JobEntryRow>> },
     CurrentRequestWork(Box<CurrentRequestWorkReport>),
     StatementWork(Box<StatementWorkReport>),
     MaintenanceProgress(Box<MaintenanceProgressReport>),
@@ -130,7 +130,7 @@ impl LocalSnapshotReport {
     pub fn kind(&self) -> LocalCaptureAnalysisKind {
         match self {
             Self::ConnectionOutcomes(_) => LocalCaptureAnalysisKind::ConnectionOutcomes,
-            Self::Jobs(_) => LocalCaptureAnalysisKind::Jobs,
+            Self::Jobs { .. } => LocalCaptureAnalysisKind::Jobs,
             Self::CurrentRequestWork(_) => LocalCaptureAnalysisKind::CurrentRequestWork,
             Self::StatementWork(_) => LocalCaptureAnalysisKind::StatementWork,
             Self::MaintenanceProgress(_) => LocalCaptureAnalysisKind::MaintenanceProgress,
