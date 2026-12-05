@@ -150,13 +150,16 @@ fn table_ddl_refs(
             items.push(TableDdlItem::sql(format!("{};", def.trim_end().trim_end_matches(';'))));
             continue;
         }
-        if spec.requires_native_index_definition() {
+        let Some(kind) = spec
+            .table_ddl_index_clustering_keyword(idx.is_clustered)
+            .filter(|_| !spec.requires_native_index_definition())
+        else {
             items.push(TableDdlItem::note(crate::message!(
                 "ui.schema_model.index_definition_missing",
                 index = q(&idx.name)
             )));
             continue;
-        }
+        };
         let keys: Vec<String> = idx
             .columns
             .iter()
@@ -166,7 +169,6 @@ fn table_ddl_refs(
             })
             .collect();
         let unique = if idx.is_unique { "UNIQUE " } else { "" };
-        let kind = spec.table_ddl_index_clustering_keyword(idx.is_clustered);
         let include = if idx.include.is_empty() {
             String::new()
         } else {

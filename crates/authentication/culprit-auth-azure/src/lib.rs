@@ -65,7 +65,7 @@ impl Audience {
     }
 }
 fn database_resource(engine: ResolvedEngine) -> Result<&'static str> {
-    engine.spec().connection.entra_resource.ok_or_else(configuration_error)
+    engine.spec().connection.authentication.and_then(|policy| policy.entra_resource).ok_or_else(configuration_error)
 }
 
 struct AccessToken {
@@ -242,8 +242,13 @@ pub mod entra;
 pub mod interactive_http;
 
 fn database_credential(engine: ResolvedEngine, token: Secret) -> culprit_auth::DatabaseCredential {
-    let username =
-        engine.spec().connection.entra_username_from_token.then(|| entra::token_user(token.expose_secret())).flatten();
+    let username = engine
+        .spec()
+        .connection
+        .authentication
+        .is_some_and(|policy| policy.entra_username_from_token)
+        .then(|| entra::token_user(token.expose_secret()))
+        .flatten();
     culprit_auth::DatabaseCredential { token, username }
 }
 

@@ -85,7 +85,7 @@ async fn opt_in_spec_a_verified_pool_snapshot_retains_duplicates_scope_and_no_in
     let budget = budget();
     budget.validate().unwrap();
     assert_eq!(budget.max_queries, 6);
-    assert_eq!(reader.calls[2].limit, MAX_ROWS + 1);
+    assert_eq!(reader.calls[2].limit, NATIVE_ROWS + 1);
     assert!(reader.calls.iter().all(|call| !call.sql.contains("dm_xe") && !call.sql.contains("sys.dm_exec_requests")));
 }
 

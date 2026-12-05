@@ -5,7 +5,6 @@ use ts_rs::TS;
 
 use crate::i18n::CatalogKey;
 
-#[cfg(feature = "native-profile")]
 use super::maintenance_kind::MaintenanceKind;
 
 /// The SQL grammar a server speaks, independently of its storage engine and measurements.
@@ -75,8 +74,7 @@ pub struct GrammarProfile {
     pub limit_offset_comma: bool,
     pub counter_update_last_insert_id: bool,
     pub implicit_statement_boundary: Option<ImplicitStatementBoundary>,
-    #[cfg(feature = "native-profile")]
-    pub maintenance: MaintenanceGrammar,
+    pub maintenance: Option<&'static MaintenanceGrammar>,
 }
 
 pub enum IdentifierQuote {
@@ -280,13 +278,11 @@ pub enum SqlToken<'a> {
     Punct(char),
 }
 
-#[cfg(feature = "native-profile")]
 pub struct MaintenanceGrammar {
     pub classify_non_create: for<'a> fn(&[SqlToken<'a>]) -> crate::Result<Option<MaintenanceKind>>,
     pub create_index: Option<CreateIndexGrammar>,
 }
 
-#[cfg(feature = "native-profile")]
 pub struct CreateIndexGrammar {
     pub modifiers: &'static [&'static str],
     pub or_replace: bool,
