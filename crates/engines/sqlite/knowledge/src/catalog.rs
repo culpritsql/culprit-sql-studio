@@ -33,7 +33,18 @@ pub const SCHEMA: &str = "/* culprit */ SELECT s.type, s.name, s.sql, t.type, t.
  AND coalesce(t.type,'') <> 'shadow' ORDER BY s.name";
 pub const COLUMNS: &str =
     "/* culprit */ SELECT cid,name,type,\"notnull\",dflt_value,pk,hidden FROM pragma_table_xinfo(?1)";
-pub const TABLE_PRIMARY_KEY: &str = "/* culprit */ SELECT EXISTS (SELECT 1 FROM pragma_table_xinfo(?1) WHERE pk > 0)";
+/// Keep the table census and its key flags in one bounded statement.
+pub fn tables_with_keys() -> String {
+    format!(
+        "/* culprit */ WITH catalog_rows(kind,name,definition,table_kind,without_rowid,table_name,root_page)
+         AS ({SCHEMA})
+         SELECT catalog_rows.*,
+             CASE WHEN table_kind='table'
+                  THEN EXISTS (SELECT 1 FROM pragma_table_xinfo(catalog_rows.name) WHERE pk>0) END
+         FROM catalog_rows WHERE kind='table' ORDER BY name"
+    )
+}
+
 pub const INDEXES: &str = "/* culprit */ SELECT name,\"unique\",origin,partial FROM pragma_index_list(?1)";
 pub const INDEX_KEYS: &str =
     "/* culprit */ SELECT seqno,name,\"desc\",coll,cid,key FROM pragma_index_xinfo(?1) WHERE key=1 ORDER BY seqno";

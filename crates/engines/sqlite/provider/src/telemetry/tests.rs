@@ -153,6 +153,15 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
             for statement in ["PRAGMA query_only", "PRAGMA trusted_schema", "BEGIN DEFERRED", "ROLLBACK"] {
                 assert!(templates.contains(statement), "{statement}: {templates}");
             }
+            if dataset == SnapshotDataset::Tables {
+                let read = culprit_sqlite_knowledge::reads::selected_read(FileDataset::Tables).unwrap();
+                let statement = culprit_sqlite_knowledge::catalog::tables_with_keys();
+                let id = digest(statement.as_bytes());
+                assert_eq!(read.statements(), [statement]);
+                let template =
+                    metrics.templates.iter().find(|row| row.template_id == id).expect("declared table query");
+                assert_eq!(template.completed_tasks, 1);
+            }
             if dataset == SnapshotDataset::Triggers {
                 let read = culprit_sqlite_knowledge::reads::selected_read(FileDataset::Triggers).unwrap();
                 assert_eq!(read.statements(), [culprit_sqlite_knowledge::catalog::SCHEMA]);

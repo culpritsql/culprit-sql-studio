@@ -319,7 +319,10 @@ fn schema(
     budget: &CollectionBudget,
     out: &mut Vec<SelectedRow>,
 ) -> Result<ReadRows> {
-    let objects = reader.query(catalog::SCHEMA, &[])?;
+    let read = reads::selected_read(dataset).ok_or_else(invalid)?;
+    let statements = read.statements();
+    let statement = statements.first().ok_or_else(invalid)?;
+    let objects = reader.query(statement, &[])?;
     let mut schema_rows = Vec::new();
     let mut index_rows = Vec::new();
     let mut column_rows = Vec::new();
@@ -345,13 +348,14 @@ fn schema(
                 &[(1, "name"), (3, "table_kind"), (4, "without_rowid"), (5, "table_name"), (6, "root_page")],
                 row[2].as_deref(),
             );
-            if dataset == FileDataset::Tables && row[3].as_deref() == Some("table") {
-                let key = reader.query(catalog::TABLE_PRIMARY_KEY, &[name])?;
-                let key = value(key.first().ok_or_else(invalid)?, 0)?;
-                if !matches!(key, "0" | "1") {
-                    return Err(invalid());
+            if dataset == FileDataset::Tables {
+                match catalog::optional(row, 7)? {
+                    Some(key @ ("0" | "1")) => {
+                        catalog.properties.insert("has_primary_key".into(), key.into());
+                    }
+                    None if row[3].as_deref() == Some("virtual") => {}
+                    _ => return Err(invalid()),
                 }
-                catalog.properties.insert("has_primary_key".into(), key.into());
             }
             out.push(SelectedRow::Catalog { sample: catalog, with_counters: dataset == FileDataset::Tables });
         }
