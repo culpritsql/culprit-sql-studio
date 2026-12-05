@@ -1,6 +1,4 @@
 use super::{SourceQualification, Summary, append_remaining_limitations, render_summary, statement::preview};
-#[cfg(test)]
-use culprit_core::reports::suspect_pages::public_section;
 use culprit_core::{GenericSection, format, t};
 
 pub(crate) fn suspect_pages(report: &GenericSection) -> String {
@@ -52,7 +50,7 @@ pub(crate) fn suspect_pages(report: &GenericSection) -> String {
 
 #[cfg(test)]
 pub(crate) fn compact(report: &GenericSection) -> serde_json::Value {
-    serde_json::to_value(public_section(report)).expect("suspect pages section is serializable")
+    serde_json::to_value(report.public_projection()).expect("suspect pages section is serializable")
 }
 
 #[cfg(test)]

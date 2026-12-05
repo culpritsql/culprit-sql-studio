@@ -1,8 +1,5 @@
 //! Publish the same section for a saved report and a local native read.
-use culprit_core::{
-    GenericSection, Report,
-    reports::suspect_pages::{SECTION_ID, public_section},
-};
+use culprit_core::{GenericSection, Report, reports::suspect_pages::SECTION_ID};
 use serde_json::Value;
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
@@ -12,7 +9,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
 }
 
 pub(crate) fn value(report: &GenericSection) -> Value {
-    serde_json::to_value(public_section(report)).expect("suspect pages section is serializable")
+    serde_json::to_value(report.public_projection()).expect("suspect pages section is serializable")
 }
 
 #[cfg(test)]
