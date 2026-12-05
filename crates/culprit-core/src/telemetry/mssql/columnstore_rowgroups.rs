@@ -7,7 +7,7 @@ pub use culprit_mssql::columnstore_rowgroups::{
     SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
 };
 
-pub(crate) fn columnstore_point_fits_source(point: &MssqlColumnstoreRowgroup, source: &CollectionDescription) -> bool {
+pub fn columnstore_point_fits_source(point: &MssqlColumnstoreRowgroup, source: &CollectionDescription) -> bool {
     let Ok((context, target, index_type, _)) = qualified_columnstore_original(source) else { return false };
     point.fits_original(&context, target, index_type)
 }

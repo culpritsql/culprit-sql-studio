@@ -113,7 +113,7 @@ async fn actual_selected_owner_known_updateability_and_eleven_dispatches_remain_
         else {
             panic!()
         };
-        assert!(point.fits_source(&description));
+        assert!(culprit_core::telemetry::columnstore_point_fits_source(point, &description));
         assert_eq!(point.context.database_writable, Some(writable));
         assert_eq!(point.size_bytes.as_deref(), Some("9007199254740993"));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

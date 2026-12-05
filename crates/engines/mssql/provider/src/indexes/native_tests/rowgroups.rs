@@ -17,7 +17,7 @@ fn points(capture: &Captured) -> Vec<&MssqlColumnstoreRowgroup> {
             else {
                 panic!("original rowgroup native fact")
             };
-            assert!(point.fits_source(capture.source().unwrap()));
+            assert!(culprit_core::telemetry::columnstore_point_fits_source(point, capture.source().unwrap()));
             point.as_ref()
         })
         .collect()
