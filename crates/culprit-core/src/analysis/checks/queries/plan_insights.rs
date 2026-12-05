@@ -1,9 +1,12 @@
 //! Plan insights as findings: the plan-level problems in queries that matter, beyond what `plan-warnings`,
 //! `filtered-scan` and `missing-index` already report. One finding per problem and table, however many queries share it.
 
+use std::sync::LazyLock;
+
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use crate::plan::{PlanRuleId, PortablePlanRule};
 use crate::{Finding, Plan, PlanKind, QueryStat, SnapshotDraft as Snapshot};
+use culprit_check_kit::CheckDecl;
 use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
 use culprit_model::{Capability, Fix, Metric, Severity, Unit, format, t};
 use culprit_mssql_portable::plan::MssqlPlanRule;
@@ -28,17 +31,34 @@ pub(crate) const MIN_SHARE: f64 = 0.01;
 
 /// The engine's own verdict, shown on a plan without costs to say how much it matters (SQLite builds an index for itself
 /// on every run): Low on the plan alone, weighed here by the statement's share of database time.
-const WEIGHED_BY_THE_STATEMENT: &[PlanRuleId] = &[crate::PlanRuleId::from_static("automatic-index")];
+const AUTOMATIC_INDEX: PlanRuleId = PlanRuleId::from_static("automatic-index");
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(crate::CheckId::parse("plan-insights").expect("declared check ID"), Category::Queries);
+    declaration.refine_role = Some(crate::FindingRole::PlanInsights);
+    declaration.explains_elapsed_time = Some(crate::ElapsedTimeExplanation::AtOwnSeverity);
+    declaration
+});
 
 pub fn plan_insights_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse("plan-insights").expect("declared check ID"),
+        id: DECLARATION.id.clone(),
         title: t!("check.plan_insights.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
         requires: vec![Capability::QueryPlans],
         description: t!("check.plan_insights.info.description"),
     }
+}
+
+fn insight_subject_key(rule: &PlanRuleId, target: &str) -> String {
+    format!("{rule}:{target}")
+}
+
+pub(crate) fn automatic_index_finding_id(table: &str) -> Option<crate::FindingId> {
+    let key = insight_subject_key(&AUTOMATIC_INDEX, &table.to_ascii_lowercase());
+    crate::FindingId::new(&DECLARATION.id, &key).ok()
 }
 
 check!(
@@ -125,7 +145,7 @@ fn cases_for_queries_in<'s>(
         for (i, plan_share) in
             crate::analysis::views::plan_advice::catalog_insights_with_shares(snapshot, q, view, engine)
         {
-            let weighed_here = WEIGHED_BY_THE_STATEMENT.contains(&i.rule);
+            let weighed_here = i.rule == AUTOMATIC_INDEX;
             if COVERED.contains(&i.rule) || (i.severity == Severity::Low && !weighed_here) {
                 continue;
             }
@@ -133,11 +153,8 @@ fn cases_for_queries_in<'s>(
             // query's.
             let step = i.nodes.first().copied().filter(|_| !whole_plan(plan, &i));
             let object = plan.nodes().into_iter().find(|n| Some(n.id) == step).and_then(|n| n.object.clone());
-            let key = format!(
-                "{}:{}",
-                i.rule,
-                object.as_deref().map(str::to_ascii_lowercase).unwrap_or_else(|| format!("query-{}", q.id))
-            );
+            let target = object.as_deref().map(str::to_ascii_lowercase).unwrap_or_else(|| format!("query-{}", q.id));
+            let key = insight_subject_key(&i.rule, &target);
             match out.iter_mut().find(|c| c.key == key) {
                 Some(existing) => {
                     if !existing.steps.iter().any(|(r, _)| r.id == q.id) {
@@ -183,7 +200,7 @@ fn severity_of(snapshot: &Snapshot, q: &QueryStat, i: &PlanInsight) -> Severity 
     let cap = by_share.min(amount_severity_of(snapshot, &[q], share));
     // An engine verdict the plan can't weigh (SQLite's automatic index) takes the statement's weight, at most Medium:
     // the plan doesn't say how much of the run the throwaway index costs.
-    if WEIGHED_BY_THE_STATEMENT.contains(&i.rule) { cap.min(Severity::Medium) } else { i.severity.min(cap) }
+    if i.rule == AUTOMATIC_INDEX { cap.min(Severity::Medium) } else { i.severity.min(cap) }
 }
 
 fn plan_insight_finding(_: &Snapshot, case: PlanInsightCase<'_>) -> Finding {
@@ -193,7 +210,7 @@ fn plan_insight_finding(_: &Snapshot, case: PlanInsightCase<'_>) -> Finding {
         Some(o) => subject(SubjectKind::Table, o.clone()),
         None => subject(SubjectKind::Query, q.id.clone()),
     };
-    let mut f = finding("plan-insights", &case.key, Category::Queries, subject);
+    let mut f = declared_finding(&DECLARATION, &case.key, Category::Queries, subject);
     f.facts.workload_dependency = Some(crate::WorkloadDependency::CurrentStatements);
     f.facts.cause = match &i.rule {
         rule if [PortablePlanRule::NonSargable.id(), PortablePlanRule::LeadingWildcard.id()].contains(rule) => {
@@ -204,7 +221,7 @@ fn plan_insight_finding(_: &Snapshot, case: PlanInsightCase<'_>) -> Finding {
         }
         rule if *rule == PortablePlanRule::Spill.id() => Some(crate::FindingCause::Spill),
         rule if *rule == MssqlPlanRule::MissingIndexHint.id() => Some(crate::FindingCause::IndexRequest),
-        rule if *rule == crate::PlanRuleId::from_static("automatic-index") => Some(crate::FindingCause::AutomaticIndex),
+        rule if *rule == AUTOMATIC_INDEX => Some(crate::FindingCause::AutomaticIndex),
         _ => None,
     };
     f.severity = case.severity;

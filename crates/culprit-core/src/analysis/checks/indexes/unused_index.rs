@@ -190,6 +190,22 @@ index_diagnosis!(
     plans
 );
 
+pub(crate) fn unused_index_finding_id(index: &IndexStat) -> Option<crate::FindingId> {
+    crate::FindingId::new(&declaration().id, &unread_subject_key(&index.schema, &index.table)).ok()
+}
+
+fn unread_subject_key(schema: &str, table: &str) -> String {
+    format!("{schema}.{table}")
+}
+
+pub(crate) fn invalid_index_finding_id(index: &IndexStat) -> Option<crate::FindingId> {
+    crate::FindingId::new(&declaration().id, &invalid_subject_key(&super::diagnosis::index_subject_key(index))).ok()
+}
+
+fn invalid_subject_key(index_name: &str) -> String {
+    format!("invalid:{index_name}")
+}
+
 fn unused_index_finding(snapshot: &Snapshot, case: UnusedIndex<'_>) -> Finding {
     legacy_finding(&declaration(), unused_index_finding_decision(snapshot, case), word_unused)
 }
@@ -214,7 +230,7 @@ fn word_unused(case: &UnusedIndex<'_>) -> Words {
 
 fn unread_decision(u: &UnreadIndexes<'_>) -> IndexDecision {
     let (schema, table) = (u.schema, u.table);
-    let table_name = format!("{schema}.{table}");
+    let table_name = unread_subject_key(schema, table);
     let mut decision = IndexDecision::new(&table_name, subject(SubjectKind::Table, &table_name));
     decision
         .facts
@@ -401,8 +417,8 @@ fn invalid_postgres_indexes<'s>(
 fn invalid_decision(v: &InvalidIndex<'_>) -> IndexDecision {
     let i = v.index;
     let table_name = format!("{}.{}", i.schema, i.table);
-    let index_name = format!("{table_name}.{}", i.name);
-    let mut decision = IndexDecision::new(format!("invalid:{index_name}"), subject(SubjectKind::Index, &index_name));
+    let index_name = super::diagnosis::index_subject_key(i);
+    let mut decision = IndexDecision::new(invalid_subject_key(&index_name), subject(SubjectKind::Index, &index_name));
     decision.facts.table = Some(table_name.clone());
     decision.facts.catalog_refs = vec![
         crate::CatalogObjectRef::Index { schema: i.schema.clone(), table: i.table.clone(), index: i.name.clone() },

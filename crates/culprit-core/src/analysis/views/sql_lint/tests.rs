@@ -168,8 +168,10 @@ fn flags_unindexed_and_mismatched_foreign_key_additions() {
         )
         .unwrap()
     };
-    assert!(out.iter().any(|f| f.id.starts_with("sql-lint:unindexed-fk:")));
-    assert!(out.iter().any(|f| f.id.starts_with("sql-lint:fk-type-mismatch:")));
+    let missing_index = format!("sql-lint:unindexed-fk:{schema}.{child}.parent_ref_id");
+    let type_mismatch = format!("sql-lint:fk-type-mismatch:{schema}.{child}.parent_ref_id");
+    assert!(out.iter().any(|f| f.id == missing_index.as_str()));
+    assert!(out.iter().any(|f| f.id == type_mismatch.as_str()));
 
     // Including a CREATE INDEX in the same migration clears the unindexed-fk warning.
     let with_index = format!("CREATE INDEX CONCURRENTLY idx_child_parent ON {child} (parent_ref_id);\n{sql}");

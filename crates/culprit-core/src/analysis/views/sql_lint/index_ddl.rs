@@ -5,9 +5,10 @@ use crate::{Finding, SnapshotDraft as Snapshot, TableStat};
 use culprit_model::finding::{Actionability, Category, Confidence, SubjectKind};
 use culprit_model::{Fix, Severity, t};
 
-use crate::analysis::support::{base_score, finding, subject};
+use crate::analysis::support::{base_score, subject};
 
 use super::lex::{compact_sql, contains_identifier, parse_paren_list, tokenize};
+use super::lint_finding;
 use super::rewrite::{AcceptedStatement, Shape};
 use super::target::{established_index, established_table};
 use super::{
@@ -54,12 +55,7 @@ pub(super) fn check_concurrent_in_tx(
     // The finding's id and subject name the statement's target; one without a name is "index" there.
     let target = named.clone().unwrap_or_else(|| "index".into());
     let kind_word = if head == "REINDEX" && upper[..conc_pos].iter().any(|t| t == "TABLE") { "TABLE" } else { "INDEX" };
-    let mut f = finding(
-        "sql-lint",
-        &format!("concurrent-in-tx:{target}"),
-        Category::Indexes,
-        subject(SubjectKind::Index, &target),
-    );
+    let mut f = lint_finding("concurrent-in-tx", &target, Category::Indexes, subject(SubjectKind::Index, &target));
     f.actionability = Actionability::NeedsAttention;
     f.confidence = Confidence::High;
     f.severity = Severity::High;
@@ -123,9 +119,9 @@ pub(super) fn check_drop_or_truncate(
             let rows = table_rows(table);
             let bytes = table_bytes(table);
             let qual = table.qualified();
-            let mut f = finding(
-                "sql-lint",
-                &format!("blocking-drop-index:{}", ix.name),
+            let mut f = lint_finding(
+                "blocking-drop-index",
+                &ix.name,
                 Category::Indexes,
                 subject(SubjectKind::Index, format!("{qual}.{}", ix.name)),
             );
@@ -213,12 +209,7 @@ pub(super) fn check_drop_or_truncate(
             let rows = table_rows(table);
             let bytes = table_bytes(table);
             let qual = table.qualified();
-            let mut f = finding(
-                "sql-lint",
-                &format!("truncate:{qual}"),
-                Category::Maintenance,
-                subject(SubjectKind::Table, &qual),
-            );
+            let mut f = lint_finding("truncate", &qual, Category::Maintenance, subject(SubjectKind::Table, &qual));
             f.actionability = Actionability::NeedsAttention;
             f.confidence = Confidence::High;
             f.severity = Severity::High;
@@ -271,8 +262,7 @@ pub(super) fn check_workload_references(
         Some(col) => format!("{}.{col}", table.name),
         None => table.name.clone(),
     };
-    let mut f =
-        finding("sql-lint", &format!("workload-break:{target}"), Category::Queries, subject(SubjectKind::Table, &qual));
+    let mut f = lint_finding("workload-break", &target, Category::Queries, subject(SubjectKind::Table, &qual));
     f.actionability = Actionability::NeedsAttention;
     f.confidence = Confidence::High;
     f.severity = Severity::High;
@@ -355,12 +345,7 @@ pub(super) fn check_maintenance(
             let rows = table_rows(table);
             let bytes = table_bytes(table);
             let qual = table.qualified();
-            let mut f = finding(
-                "sql-lint",
-                &format!("vacuum-full:{qual}"),
-                Category::Maintenance,
-                subject(SubjectKind::Table, &qual),
-            );
+            let mut f = lint_finding("vacuum-full", &qual, Category::Maintenance, subject(SubjectKind::Table, &qual));
             f.actionability = Actionability::NeedsAttention;
             f.confidence = Confidence::High;
             f.severity = Severity::High;
@@ -394,12 +379,7 @@ pub(super) fn check_maintenance(
             let rows = table_rows(table);
             let bytes = table_bytes(table);
             let qual = table.qualified();
-            let mut f = finding(
-                "sql-lint",
-                &format!("cluster:{qual}"),
-                Category::Maintenance,
-                subject(SubjectKind::Table, &qual),
-            );
+            let mut f = lint_finding("cluster", &qual, Category::Maintenance, subject(SubjectKind::Table, &qual));
             f.actionability = Actionability::NeedsAttention;
             f.confidence = Confidence::High;
             f.severity = Severity::High;
@@ -447,12 +427,8 @@ pub(super) fn check_maintenance(
                     let rows = table_rows(table);
                     let bytes = table_bytes(table);
                     let qual = table.qualified();
-                    let mut f = finding(
-                        "sql-lint",
-                        &format!("blocking-reindex:{qual}"),
-                        Category::Indexes,
-                        subject(SubjectKind::Table, &qual),
-                    );
+                    let mut f =
+                        lint_finding("blocking-reindex", &qual, Category::Indexes, subject(SubjectKind::Table, &qual));
                     f.actionability = Actionability::NeedsAttention;
                     f.confidence = Confidence::High;
                     f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
@@ -490,9 +466,9 @@ pub(super) fn check_maintenance(
                     let rows = table_rows(table);
                     let bytes = table_bytes(table);
                     let qual = table.qualified();
-                    let mut f = finding(
-                        "sql-lint",
-                        &format!("blocking-reindex:{}", ix.name),
+                    let mut f = lint_finding(
+                        "blocking-reindex",
+                        &ix.name,
                         Category::Indexes,
                         subject(SubjectKind::Index, format!("{qual}.{}", ix.name)),
                     );
@@ -660,8 +636,7 @@ fn blocking_index_finding(case: &BlockingIndex<'_>) -> Finding {
     let qual = format!("{}.{}", case.target.schema, case.target.table);
     let verdict = case.verdict();
     let words = case.word(&qual);
-    let mut finding =
-        finding("sql-lint", &format!("blocking-index:{qual}"), verdict.category, subject(SubjectKind::Table, &qual));
+    let mut finding = lint_finding("blocking-index", &qual, verdict.category, subject(SubjectKind::Table, &qual));
     finding.actionability = verdict.actionability;
     finding.confidence = verdict.confidence;
     finding.severity = verdict.severity;

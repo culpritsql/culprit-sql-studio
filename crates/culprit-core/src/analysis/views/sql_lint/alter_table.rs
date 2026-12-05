@@ -5,10 +5,11 @@ use crate::{Finding, SnapshotDraft as Snapshot, TableStat};
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
 use culprit_model::{Fix, Profile, Severity, t};
 
-use crate::analysis::support::{base_score, finding, subject};
+use crate::analysis::support::{base_score, subject};
 
 use super::index_ddl::{check_workload_references, has_mysql_online_ddl};
 use super::lex::{compact_sql, parse_paren_list, split_top_level_commas, tokenize};
+use super::lint_finding;
 use super::rewrite::{AcceptedStatement, RewriteInput, Shape};
 use super::target::established_table;
 use super::{
@@ -118,12 +119,7 @@ pub(super) fn check_alter_table(
         let rows = table_rows(table);
         let bytes = table_bytes(table);
         let qual = table.qualified();
-        let mut f = finding(
-            "sql-lint",
-            &format!("mysql-online-ddl:{qual}"),
-            Category::Maintenance,
-            subject(SubjectKind::Table, &qual),
-        );
+        let mut f = lint_finding("mysql-online-ddl", &qual, Category::Maintenance, subject(SubjectKind::Table, &qual));
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
         f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
@@ -340,9 +336,9 @@ fn check_add_not_null_without_default(
         let bytes = table_bytes(table);
         let qual = table.qualified();
         let col_name = unquote_ident(raw_col);
-        let mut f = finding(
-            "sql-lint",
-            &format!("not-null-without-default:{qual}.{col_name}"),
+        let mut f = lint_finding(
+            "not-null-without-default",
+            format_args!("{qual}.{col_name}"),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
         );
@@ -405,9 +401,9 @@ fn check_postgres_constraint_additions(
     if (is_fk || is_check) && !has_not_valid {
         let kind = if is_fk { "FOREIGN KEY" } else { "CHECK" };
         let cname = constraint_display(kind);
-        let mut f = finding(
-            "sql-lint",
-            &format!("unvalidated-constraint:{qual}:{cname}"),
+        let mut f = lint_finding(
+            "unvalidated-constraint",
+            format_args!("{qual}:{cname}"),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
         );
@@ -441,9 +437,9 @@ fn check_postgres_constraint_additions(
     } else if (is_unique || is_pk) && !has_using_index {
         let kind = if is_pk { "PRIMARY KEY" } else { "UNIQUE" };
         let cname = constraint_display(kind);
-        let mut f = finding(
-            "sql-lint",
-            &format!("blocking-unique-constraint:{qual}:{cname}"),
+        let mut f = lint_finding(
+            "blocking-unique-constraint",
+            format_args!("{qual}:{cname}"),
             Category::Indexes,
             subject(SubjectKind::Table, &qual),
         );
@@ -515,9 +511,9 @@ fn check_add_volatile_default(
         let qual = table.qualified();
         let col_name = unquote_ident(raw_col);
         let fn_display = &tokens[fn_idx];
-        let mut f = finding(
-            "sql-lint",
-            &format!("volatile-default:{qual}.{col_name}"),
+        let mut f = lint_finding(
+            "volatile-default",
+            format_args!("{qual}.{col_name}"),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
         );
@@ -613,12 +609,7 @@ fn check_column_type_or_set_not_null(
             .iter()
             .any(|f| f.facts.cause == Some(FindingCause::TableRewrite) && f.subject.name == qual)
     {
-        let mut f = finding(
-            "sql-lint",
-            &format!("table-rewrite:{qual}"),
-            Category::Maintenance,
-            subject(SubjectKind::Table, &qual),
-        );
+        let mut f = lint_finding("table-rewrite", &qual, Category::Maintenance, subject(SubjectKind::Table, &qual));
         f.facts.cause = Some(FindingCause::TableRewrite);
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
@@ -645,12 +636,7 @@ fn check_column_type_or_set_not_null(
             .iter()
             .any(|f| f.facts.cause == Some(FindingCause::ConstraintValidation) && f.subject.name == qual)
     {
-        let mut f = finding(
-            "sql-lint",
-            &format!("set-not-null:{qual}"),
-            Category::Maintenance,
-            subject(SubjectKind::Table, &qual),
-        );
+        let mut f = lint_finding("set-not-null", &qual, Category::Maintenance, subject(SubjectKind::Table, &qual));
         f.facts.cause = Some(FindingCause::ConstraintValidation);
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
@@ -712,7 +698,6 @@ fn check_foreign_key_addition(
         .iter()
         .any(|(tbl, cols)| table_matches(child_table, tbl) && index_covers_prefix(cols, child_cols));
     let cols_label = child_cols.join(", ");
-    let fk_finding_id = format!("unindexed-fk:{child_qual}.{cols_label}");
     if !covered_in_snapshot
         && !covered_in_script
         && !findings[before_count..].iter().any(|f| {
@@ -721,7 +706,12 @@ fn check_foreign_key_addition(
                 && f.facts.index_keys == child_cols
         })
     {
-        let mut f = finding("sql-lint", &fk_finding_id, Category::Indexes, subject(SubjectKind::Table, &child_qual));
+        let mut f = lint_finding(
+            "unindexed-fk",
+            format_args!("{child_qual}.{cols_label}"),
+            Category::Indexes,
+            subject(SubjectKind::Table, &child_qual),
+        );
         f.facts.cause = Some(FindingCause::ForeignKeyIndex);
         f.facts.index_keys = child_cols.to_vec();
         f.actionability = Actionability::NeedsAttention;
@@ -780,9 +770,9 @@ fn check_foreign_key_addition(
             if let (Some(c), Some(p)) = (c_info, p_info)
                 && normalized_base_type(&c.data_type) != normalized_base_type(&p.data_type)
             {
-                let mut f = finding(
-                    "sql-lint",
-                    &format!("fk-type-mismatch:{child_qual}.{}", c.name),
+                let mut f = lint_finding(
+                    "fk-type-mismatch",
+                    format_args!("{child_qual}.{}", c.name),
                     Category::Indexes,
                     subject(SubjectKind::Table, &child_qual),
                 );

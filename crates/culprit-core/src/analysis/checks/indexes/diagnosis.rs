@@ -1,6 +1,6 @@
 //! Adapter for the index diagnoses during the split between portable and native catalog evidence.
 
-use crate::{CheckEngines, CheckPlans, EngineAccess, Finding, SnapshotDraft as Snapshot};
+use crate::{CheckEngines, CheckPlans, EngineAccess, Finding, IndexStat, SnapshotDraft as Snapshot};
 use culprit_check_kit::{
     self as kit, CheckDecl, Decision, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
     Verdict, Words, evidence::RateBasis,
@@ -8,6 +8,14 @@ use culprit_check_kit::{
 use culprit_model::finding::{Actionability, Category, Confidence, Subject};
 use culprit_model::{EngineRefusal, FindingFacts, MetricKey, i18n::Message};
 use culprit_model::{Metric, Severity, Unit};
+
+pub(crate) fn index_subject_key(index: &IndexStat) -> String {
+    format!("{}.{}.{}", index.schema, index.table, index.name)
+}
+
+pub(crate) fn index_columns_subject_key(table: &str, columns: &[String]) -> String {
+    format!("{table}({})", columns.join(","))
+}
 
 /// The admitted companions belong to the same scan as the portable facts. They supply native index shape,
 /// complete read-member scope and attached plan admission to decision code only.
@@ -148,20 +156,21 @@ pub(crate) fn legacy_finding<C>(
     let words = decision.case.words(word);
     let verdict = decision.case.verdict;
     let evidence = decision.evidence;
-    let mut finding = crate::analysis::support::finding(
-        declaration.id.as_str(),
+    let mut facts = decision.facts;
+    // The old report route predates these per-fix roles. Kit consumers use the typed annotation.
+    facts.fix_kind = None;
+    facts.refine_role = declaration.refine_role.or(facts.refine_role);
+    facts.explains_elapsed_time = declaration.explains_elapsed_time.or(facts.explains_elapsed_time);
+    let mut finding = crate::analysis::support::finding_with_facts(
+        &declaration.id,
         &decision.subject_key,
         verdict.category,
         decision.subject,
+        facts,
     );
     finding.severity = verdict.severity;
     finding.confidence = verdict.confidence;
     finding.actionability = verdict.actionability;
-    finding.facts.base = decision.facts;
-    // The old report route predates these per-fix roles. Kit consumers use the typed annotation.
-    finding.facts.fix_kind = None;
-    finding.facts.refine_role = declaration.refine_role.or(finding.facts.refine_role);
-    finding.facts.explains_elapsed_time = declaration.explains_elapsed_time.or(finding.facts.explains_elapsed_time);
     finding.queries = evidence.queries;
     finding.verification_basis = evidence.verification_basis;
     finding.inactive = evidence.inactive;

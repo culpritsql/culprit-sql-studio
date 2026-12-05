@@ -73,6 +73,7 @@ macro_rules! check {
 pub(crate) mod clickhouse;
 pub(crate) mod config;
 pub(crate) mod deadlocks;
+pub(crate) mod identities;
 pub(crate) mod index_health;
 pub(crate) mod indexes;
 pub(crate) mod maintenance;

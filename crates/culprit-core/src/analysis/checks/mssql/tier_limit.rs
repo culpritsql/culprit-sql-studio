@@ -5,14 +5,14 @@ use std::sync::LazyLock;
 use super::kit;
 use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
 
+use crate::analysis::checks::identities::LOG_WRITE_LIMIT;
 use crate::analysis::checks::pressure::*;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{ResourceSample, telemetry::DataIoAccounting};
 
-const ID: &str = "tier-limit";
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = kit::declaration(
-        ID,
+        crate::analysis::checks::identities::TIER_LIMIT,
         Category::Configuration,
         &[],
         &[Requirement::Observed(|scan| scan.base().fields().resources.len() >= 8)],
@@ -29,7 +29,7 @@ kit::native_diagnosis!(
 
 pub fn tier_limit_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        id: DECLARATION.id.clone(),
         title: t!("check.tier_limit.info.title"),
         category: Category::Configuration,
         engines: vec![crate::engine_ids::MSSQL],
@@ -80,7 +80,7 @@ impl Resource {
     /// Its finding's key.
     fn key(self) -> &'static str {
         match self {
-            Resource::LogWrite => "log-write",
+            Resource::LogWrite => LOG_WRITE_LIMIT,
             Resource::Cpu => "cpu",
             Resource::DataFileIo | Resource::ComputeLocalSsdIo => "data-io",
             Resource::Workers => "workers",

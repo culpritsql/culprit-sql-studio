@@ -1834,11 +1834,29 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r'(?s)1 other check-ID or rule operation.*example/mod.rs:.*format!\("other:'):
                 BOUNDARIES.verify_ceilings(self.root)
 
+    def test_check_registered_with_shared_id_still_counts_external_string_links(self):
+        source = "crates/culprit-core/src/analysis"
+        self.write(f"{source}/checks/identities.rs", 'pub(crate) const ID: &str = "owned-check";')
+        self.write(f"{source}/checks/example.rs", '''
+            static DECLARATION: LazyLock<CheckDecl> =
+                LazyLock::new(|| kit::declaration(crate::analysis::checks::identities::ID, category, caps, requirements));
+            fn info() -> CheckInfo { CheckInfo { id: DECLARATION.id.clone() } }
+            check!(Detector: info, decide = decide, render = render);
+        ''')
+        view = self.write(f"{source}/views/example.rs",
+                          'fn link() { FindingId::parse("owned-check:table"); }')
+        with self.assertRaisesRegex(RuntimeError, r"(?s)1 other check-ID or rule operation.*views/example.rs"):
+            BOUNDARIES.verify_ceilings(self.root)
+        view.write_text("fn link() { typed_finding_id(table); }")
+        BOUNDARIES.verify_ceilings(self.root)
+
     def test_each_check_id_operation_in_each_crate_crosses_its_bound(self):
         self.write("crates/culprit-checks/src/checks/health.rs",
                    'check!(Health: info, decide = decide); fn info() -> CheckInfo { CheckInfo { id: "health".into() } }')
         operations = ('finding.check == "health"', 'finding.check != "health"', 'match finding.check.as_str() { "health" => true, _ => false }', 'finding.id == "health:shop"',
+                      'finding.id != "health:shop"', 'finding.id.as_str() == "health:shop"',
                       'finding.id.starts_with("health:")', 'id.strip_prefix(\n"health:")', 'format!(r#"health:{}"#, name)',
+                      'format_args!("health:{}", name)', 'FindingId::parse("health:shop")',
                       'item.rule == "scan-filter"', 'item.rule == "example.Mode"')
         for crate in ("culprit-checks", "culprit-synthesis", "culprit-workspace"):
             self.assertIn(crate, BOUNDARIES.CHECK_ID_CEILINGS)
@@ -1850,6 +1868,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                             BOUNDARIES.verify_ceilings(self.root)
                 self.write(f"crates/{crate}/src/pipeline/health.rs", '''
                     fn unrelated() { query.id == lookup; url.strip_prefix("https:"); format!("trace:{}", key); }
+                    fn typed_link() { finding.id == check::finding_id(subject); }
                     #[cfg(test)] mod tests { fn uses_id() { format!("health:{}", key); } }
                 ''')
                 BOUNDARIES.verify_ceilings(self.root)

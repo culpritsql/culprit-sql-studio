@@ -3,7 +3,7 @@
 //! `Summary::foreign_key_indexes`).
 
 use crate::{ForeignKeyIndex, IndexNote};
-use culprit_model::{IndexState, t};
+use culprit_model::{FindingId, IndexState, t};
 
 use super::*;
 
@@ -12,10 +12,10 @@ pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: cra
     let unused = super::unused_index::unused_indexes_in(snapshot, engine);
     let covered = redundant_indexes_in(snapshot, engine);
     let since = crate::analysis::support::since_phrase_in(snapshot, engine);
-    let finding_id = |id: String| findings.iter().find(|f| f.id == id.as_str()).map(|f| f.id.clone());
+    let finding_id = |id: Option<FindingId>| id.filter(|id| findings.iter().any(|f| &f.id == id));
     let mut out = Vec::new();
     for i in &snapshot.indexes {
-        let mut note = |tone: Severity, text: String, finding: Option<culprit_model::FindingId>| {
+        let mut note = |tone: Severity, text: String, finding: Option<FindingId>| {
             out.push(IndexNote {
                 schema: i.schema.clone(),
                 table: i.table.clone(),
@@ -30,7 +30,7 @@ pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: cra
         } else if i.reads == Some(0.0) && !i.is_primary_key && !is_partition_copy(i) {
             let wider = covered.iter().any(|(a, _)| std::ptr::eq(*a, i));
             if let Some((tone, text, finding)) = unread(snapshot, i, &unused, &since, wider, engine) {
-                note(tone, text, finding.and_then(finding_id));
+                note(tone, text, finding_id(finding));
             }
         }
         if let Some((_, b)) = covered.iter().find(|(a, _)| std::ptr::eq(*a, i)) {
@@ -39,7 +39,7 @@ pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: cra
             } else {
                 t!("view.index_notes.covered", other = &b.name)
             };
-            note(Severity::Medium, text, finding_id(format!("duplicate-index:{}.{}.{}", i.schema, i.table, i.name)));
+            note(Severity::Medium, text, finding_id(duplicate_index_finding_id(i)));
         }
     }
     out
@@ -70,7 +70,7 @@ fn unread(
     since: &str,
     wider: bool,
     access: crate::EngineAccess,
-) -> Option<(Severity, String, Option<String>)> {
+) -> Option<(Severity, String, Option<FindingId>)> {
     if !index_usage_covers_all_read_members(snapshot) {
         return Some((Severity::Low, t!("view.index_notes.incomplete_read_members"), None));
     }
@@ -86,7 +86,7 @@ fn unread(
             ),
             None => t!("view.index_notes.unused", since = since, table = &i.table),
         };
-        return Some((Severity::High, text, Some(format!("unused-index:{}.{}", i.schema, i.table))));
+        return Some((Severity::High, text, unused_index_finding_id(i)));
     }
     if let Some(fk) = fk {
         let text = if access.profile().foreign_key_requires_backing_index() {
