@@ -2,8 +2,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     Counter, DatabaseIdentity, ErrorCode, HistogramStrategy, NativeIdentity, Roster, Severity, SharedResourceIdentity,
-    SharedResourceKind, SourceContinuity, StateSourceCoverage, UtcInstant, finding::Actionability,
-    sections::JobRow,
+    SharedResourceKind, SourceContinuity, StateSourceCoverage, UtcInstant, finding::Actionability, sections::JobRow,
 };
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescriptionFields, ObservationFrame, Sample, SourcePartition,
@@ -387,4 +386,42 @@ fn histogram_advice_needs_a_catalog_target_a_fixed_guess_and_an_alternative() {
             assert!(cases.is_empty());
         }
     }
+}
+
+#[test]
+fn group_rows_bind_the_native_observer_source_and_clock_before_disclosure() {
+    use crate::group_replication::{GroupRow, MysqlGroupMember, MysqlGroupReplicationPoint};
+    use crate::reads::GroupReplication;
+
+    let observer = "aaaaaaaa-0000-4000-8000-000000000001";
+    let group = "bbbbbbbb-0000-4000-8000-000000000002";
+    let remote = "cccccccc-0000-4000-8000-000000000003";
+    let mut scope = ReadScope {
+        flavor: Flavor::Mysql,
+        database: None,
+        member: Some(crate::instance::resource(Flavor::Mysql, observer).unwrap()),
+        group_id: Some(group.to_owned()),
+    };
+    let row = GroupRow {
+        observer: observer.to_owned(),
+        point: MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
+            group_id: group.to_owned(),
+            member_id: remote.to_owned(),
+            observed_at: CLOCK.to_owned(),
+            channel: "transactions".to_owned(),
+            state: "ONLINE".to_owned(),
+            role: None,
+            version: None,
+        })),
+    };
+    assert!(GroupReplication::valid_row(&scope, &row));
+    assert_eq!(GroupReplication::observed_clock(&row), Some(CLOCK));
+    assert_eq!(GroupReplication::expected_sample_source(&row), operations::GROUP_MEMBERS_SOURCE);
+    assert!(!GroupReplication::valid_row(&scope, &row.clone().into_shared(|_| "hidden".to_owned())));
+    assert!(GroupReplication::valid_row(&scope, &row));
+    scope.member = Some(crate::instance::resource(Flavor::Mysql, remote).unwrap());
+    assert!(!GroupReplication::valid_row(&scope, &row));
+    scope.member = Some(crate::instance::resource(Flavor::Mysql, observer).unwrap());
+    scope.group_id = Some(remote.to_owned());
+    assert!(!GroupReplication::valid_row(&scope, &row));
 }
