@@ -1,7 +1,7 @@
 pub(crate) use crate::analysis::support::*;
-pub(crate) use crate::{Check, Finding, IndexStat, MissingIndex, NodeKind, QueryStat, SnapshotDraft as Snapshot};
-pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
-pub(crate) use culprit_model::{Capability, EngineId, Fix, Severity, Unit, format, t};
+pub(crate) use crate::{Finding, IndexStat, MissingIndex, NodeKind, QueryStat, SnapshotDraft as Snapshot};
+pub(crate) use culprit_model::finding::{Category, CheckInfo};
+pub(crate) use culprit_model::{Capability, EngineId, Fix, Severity, format, t};
 
 pub(crate) mod diagnosis;
 mod duplicate_index;

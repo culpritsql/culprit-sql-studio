@@ -1,6 +1,5 @@
 //! The `filtered-scan` check: Heavy queries whose plan reads a large table in full and keeps only the rows matching a filter that no index supports.
 
-use super::wording::BetweenScans;
 use super::*;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::filtered_scan as portable;

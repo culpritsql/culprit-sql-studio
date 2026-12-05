@@ -5,7 +5,7 @@ use crate::analysis::evidence::Requirement as Evidence;
 pub(crate) use crate::analysis::support::*;
 pub(crate) use crate::{EngineAccess, Finding, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
-pub(crate) use culprit_model::{Capability, Fix, ServerInfo, Severity, Unit, format, t};
+pub(crate) use culprit_model::{Fix, ServerInfo, Severity, Unit, format, t};
 
 pub(crate) mod kit;
 pub(crate) mod query_store;

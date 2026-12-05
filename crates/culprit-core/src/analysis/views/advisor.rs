@@ -275,7 +275,10 @@ fn collect_optimizer_candidates(
                 let filter = p.index.filter.clone();
                 let columns = format::list(&p.columns());
                 let verify = vec![
-                    t!("view.advisor.optimizer.verify_literal", literals = p.literals()),
+                    t!(
+                        "view.advisor.optimizer.verify_literal",
+                        literals = culprit_mssql::optimizer_index_check::condition_literals(&p.conditions)
+                    ),
                     match widens.as_deref() {
                         Some(index) => t!("view.advisor.optimizer.verify_seek", index = index),
                         None => t!("view.advisor.optimizer.verify_seek_new"),
@@ -288,7 +291,7 @@ fn collect_optimizer_candidates(
                             n = asking.len(),
                             columns = &columns,
                             index = &p.index.name,
-                            literals = p.literals(),
+                            literals = culprit_mssql::optimizer_index_check::condition_literals(&p.conditions),
                             keys = format::list(&keys[..keys.len() - p.missing_range.len()]),
                             range = format::list(&p.missing_range)
                         ));
@@ -301,7 +304,7 @@ fn collect_optimizer_candidates(
                             n = asking.len(),
                             columns = &columns,
                             index = &p.index.name,
-                            literals = p.literals(),
+                            literals = culprit_mssql::optimizer_index_check::condition_literals(&p.conditions),
                             missing = format::list(&missing)
                         ));
                         reason.push(t!("view.advisor.optimizer.rest_included", n = missing.len()));

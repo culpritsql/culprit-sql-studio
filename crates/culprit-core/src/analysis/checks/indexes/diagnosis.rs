@@ -93,7 +93,7 @@ mod tests {
                 let mut incomplete = snapshot.clone();
                 incomplete.sources.retain(|source| source.source != crate::source_id::INDEXES);
                 incomplete.sources.push(crate::SourceOutcome {
-                    source: crate::source_id::INDEXES.into(),
+                    source: crate::coverage::SourceId::parse(crate::source_id::INDEXES).unwrap(),
                     state,
                     reason: None,
                 });

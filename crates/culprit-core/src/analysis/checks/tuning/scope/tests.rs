@@ -157,9 +157,9 @@ fn malformed_recommendation_target_keeps_native_advice_without_a_command() {
     let recommendation = findings(&snapshot).into_iter().find(|finding| finding.id == "tuning-advice:force:9").unwrap();
     assert_eq!(recommendation.facts.refine_role, Some(crate::FindingRole::TuningAdvice));
     assert!(recommendation.facts.fix_kind.is_none());
-    assert!(recommendation.fix.unwrap().sql.is_none());
+    assert!(recommendation.fix.as_ref().unwrap().sql.is_none());
     assert!(!recommendation.verify.iter().any(|line| line.contains("EXEC ")));
-    assert_eq!(recommendation.facts.recommended_plan.unwrap().plan, "09");
+    assert_eq!(recommendation.facts.recommended_plan.as_ref().unwrap().plan, "09");
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn observed_window_group_keeps_positive_runtime_but_cannot_supply_plan_managemen
     select(&mut snapshot, "7");
     snapshot.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::ReplicaGroup { id: "7".into() };
     let scan = findings(&snapshot).into_iter().find(|finding| finding.id == "tuning-advice:forced-scan:9").unwrap();
-    assert!(scan.fix.unwrap().sql.unwrap().contains("@replica_group_id = 7"));
+    assert!(scan.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("@replica_group_id = 7"));
     let workload = snapshot.workload.as_mut().unwrap();
     workload.population_catalog.as_mut().unwrap().membership = crate::RuntimePopulationMembership::ObservedWindow {
         from: culprit_model::UtcInstant::parse(&workload.window_start.clone().unwrap()).unwrap(),

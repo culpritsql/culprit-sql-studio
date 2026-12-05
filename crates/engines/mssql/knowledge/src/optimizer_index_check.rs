@@ -144,6 +144,10 @@ pub enum Remainder {
     Index { keys: Vec<String>, include: Vec<String> },
 }
 
+pub fn condition_literals(conditions: &[(String, String)]) -> String {
+    format::list(&conditions.iter().map(|(column, value)| format!("{column} = {value}")).collect::<Vec<_>>())
+}
+
 impl FilteredIndex<'_> {
     pub fn columns(&self) -> Vec<String> {
         self.conditions.iter().map(|(column, _)| column.clone()).collect()
@@ -151,7 +155,7 @@ impl FilteredIndex<'_> {
 
     /// The filter as people write it: "is_deleted = 0".
     pub fn literals(&self) -> String {
-        format::list(&self.conditions.iter().map(|(column, value)| format!("{column} = {value}")).collect::<Vec<_>>())
+        condition_literals(&self.conditions)
     }
 
     /// What's left of the request once the queries use the literal, given the columns it should include (`include`,

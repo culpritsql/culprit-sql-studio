@@ -301,8 +301,6 @@ mod tests {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]

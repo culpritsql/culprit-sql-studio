@@ -300,7 +300,7 @@ SnapshotSelectionFocus.ts SortDirection.ts SourceAcquisitionSeal.ts SourceConnec
 SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourcePartition.ts SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
-SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts SqliteFact.ts SqliteFileHealth.ts
+SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts SqliteFact.ts
 SshConfig.ts StateSnapshotDescription.ts StatementCheck.ts StatementCounter.ts StatementCounterSample.ts
 StatementCounterSnapshot.ts StatementDistribution.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts

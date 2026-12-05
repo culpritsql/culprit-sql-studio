@@ -3,7 +3,7 @@
 use crate::analysis::support::{counter_days, counters_may_be_reset_in, days_between};
 use crate::{EngineAccess, SnapshotDraft as Snapshot};
 use culprit_model::i18n::CatalogKey;
-use culprit_model::{key, t};
+use culprit_model::key;
 
 #[derive(Clone, Copy)]
 pub(crate) struct CounterPeriod {

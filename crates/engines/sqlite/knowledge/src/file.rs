@@ -230,7 +230,8 @@ pub fn record_explain_parameters(plan: &mut culprit_model::plan::PortablePlan, p
     }
 }
 
-#[derive(EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, EngineOwners)]
+#[ts(export)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct SqliteFileHealth {
     pub wal_bytes: Option<f64>,

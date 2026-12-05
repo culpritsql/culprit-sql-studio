@@ -28,9 +28,7 @@ mod parameterized;
 
 #[cfg(test)]
 pub(crate) use candidates::merge_candidates;
-pub(crate) use candidates::{
-    Candidate, SCAN_ROWS, asking_queries, choose_candidate_fix, merge_candidates_in, readable_filter,
-};
+pub(crate) use candidates::{Candidate, asking_queries, choose_candidate_fix, merge_candidates_in, readable_filter};
 #[cfg(test)]
 pub(crate) use parameterized::compares_to_parameter;
 pub(crate) use parameterized::{ParameterizedFilter, Remainder};

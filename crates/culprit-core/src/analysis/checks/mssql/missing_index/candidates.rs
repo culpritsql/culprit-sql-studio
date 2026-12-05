@@ -67,7 +67,7 @@ fn on_table(i: &IndexStat, c: &Candidate) -> bool {
 /// (`is_deleted = 0`), and those it does neither for, which it checks on the rows it finds: equality columns, and a
 /// range column it has no key for after them.
 pub(crate) struct Overlap {
-    seeks: Vec<String>,
+    pub(super) seeks: Vec<String>,
     filtered: Vec<String>,
     missing: Vec<String>,
     /// The request's range column is among `missing`: the index has no key for it after the equality columns.
@@ -265,18 +265,14 @@ pub(crate) fn choose_candidate_fix(
         FixWriter {
             index_name: |index| index.name.as_str(),
             index_filter: |index| index.filter.as_deref(),
-            widen: |index, include| widen_fix_in(snapshot, access, index, include),
-            create: |keys, include, summary| {
+            widen: |index: &IndexStat, include: &[String]| widen_fix_in(snapshot, access, index, include),
+            create: |keys: &[String], include: &[String], summary: String| {
                 new_index_fix_in(snapshot, access, (&c.schema, &c.table), keys, include, linked, summary)
             },
             read_filter: readable_filter,
         },
     )
 }
-
-/// Tables of this many rows or more: reading one in full where a seek would do costs something (`plan::SCAN_ROWS`, the
-/// bar a plan's note on a whole-table read uses too).
-pub(crate) use crate::plan::SCAN_ROWS;
 
 /// Link only plans admitted at the same boundary as the rest of the check.
 pub(crate) fn asking_queries<'a>(

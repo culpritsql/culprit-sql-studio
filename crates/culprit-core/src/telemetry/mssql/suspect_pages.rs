@@ -93,7 +93,7 @@ fn selected_description(source: &CollectionDescription) -> Result<CollectionDesc
             sources: snapshot.sources.clone(),
         },
         scope: SuspectPagesScope::Selected {
-            native_database: native_database.clone(),
+            native_database: native_database.as_ref().clone(),
             database_writable: *database_writable,
         },
     })
