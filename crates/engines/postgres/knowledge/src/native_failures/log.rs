@@ -1,5 +1,20 @@
 //! Supplied PostgreSQL structured records retain native conditions and local context, not query ownership.
-use super::*;
+use std::collections::BTreeSet;
+
+use chrono::DateTime;
+use culprit_model::{
+    EngineOwners, Result, SharedResourceIdentity, SharedResourceKind,
+    ids::valid_evidence_key,
+    plan::{DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::DeadlockPattern, failure_position_key},
+    sql::redact_sql_for_grammar,
+    time::canonical_time,
+};
+use culprit_postgres_portable::{
+    ID, PROFILE,
+    plan::{MAX_POSTGRES_DEADLOCK_EDGES, postgres_deadlock_cycle_is_valid, postgres_log_lock_mode_is_valid},
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// CSV log columns are positional. Require the declared layout instead of inferring a layout from row contents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -13,7 +28,6 @@ pub enum PostgresLogFormat {
     Csv,
 }
 
-pub const MAX_POSTGRES_DEADLOCK_EDGES: usize = 128;
 const MAX_TIMESTAMP_BYTES: usize = 64;
 const MAX_LABEL_BYTES: usize = 1024;
 const MAX_STATEMENT_BYTES: usize = 64 * 1024;
@@ -23,8 +37,8 @@ pub use culprit_postgres_portable::failure_kind::PostgresFailureKind;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = ID)]
 pub struct PostgresLogFailureObservation {
     /// Position in supplied capture, not a native occurrence identity across feeds or captures.
     pub position: u32,
@@ -76,7 +90,7 @@ impl PostgresLogFailureObservation {
     }
 
     pub fn key(&self) -> Result<String> {
-        position_key("postgres-structured-log-position-v1", self.position)
+        failure_position_key("postgres-structured-log-position-v1", self.position)
     }
 
     pub fn is_valid(&self) -> bool {
@@ -111,13 +125,12 @@ impl PostgresLogFailureObservation {
             })
     }
 
-    pub(crate) fn redact(&mut self) {
+    pub fn redact(&mut self) {
         redact_statement(&mut self.statement);
         if let Some(graph) = &mut self.deadlock {
             for process in &mut graph.processes {
-                process.statement = process.statement.as_deref().map(|sql| {
-                    crate::redact::redact_sql_for_grammar(sql, crate::engines::native_policy::postgres().grammar())
-                });
+                process.statement =
+                    process.statement.as_deref().map(|sql| redact_sql_for_grammar(sql, PROFILE.grammar()));
             }
         }
     }
@@ -126,12 +139,12 @@ impl PostgresLogFailureObservation {
 /// Only native graph inputs are retained. IDs, translated explanations and fixes are derived on read.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct PostgresLogDeadlock {
     pub processes: Vec<PostgresLogDeadlockProcess>,
     pub resources: Vec<PostgresLogDeadlockResource>,
-    pub pattern: crate::DeadlockPattern,
+    pub pattern: DeadlockPattern,
 }
 impl PostgresLogDeadlock {
     pub fn is_valid(&self) -> bool {
@@ -191,8 +204,8 @@ impl PostgresLogDeadlock {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct PostgresLogDeadlockProcess {
     pub process_id: String,
     pub victim: bool,
@@ -203,8 +216,8 @@ pub struct PostgresLogDeadlockProcess {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct PostgresLogDeadlockResource {
     pub native_id: String,
     pub kind: String,
@@ -254,46 +267,6 @@ fn session_id(value: &str) -> bool {
         })
     })
 }
-pub fn postgres_log_lock_mode_is_valid(value: &str) -> bool {
-    matches!(
-        value,
-        "AccessShareLock"
-            | "RowShareLock"
-            | "RowExclusiveLock"
-            | "ShareUpdateExclusiveLock"
-            | "ShareLock"
-            | "ShareRowExclusiveLock"
-            | "ExclusiveLock"
-            | "AccessExclusiveLock"
-    )
-}
-
-/// PostgreSQL's native deadlock report describes one closed cycle. A tail into another cycle, a self-loop or
-/// disconnected cycles cannot qualify the reported graph, even when every PID has some edge.
-pub fn postgres_deadlock_cycle_is_valid<'a>(edges: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
-    let mut waits = std::collections::BTreeMap::new();
-    for (waiter, holder) in edges {
-        if waits.len() == MAX_POSTGRES_DEADLOCK_EDGES
-            || waiter == holder
-            || !positive_process_id(waiter)
-            || !positive_process_id(holder)
-            || waits.insert(waiter, holder).is_some()
-        {
-            return false;
-        }
-    }
-    let Some((&start, _)) = waits.first_key_value() else { return false };
-    if waits.len() < 2 {
-        return false;
-    }
-    let mut visited = BTreeSet::new();
-    let mut participant = start;
-    while visited.insert(participant) {
-        let Some(holder) = waits.get(participant) else { return false };
-        participant = holder;
-    }
-    participant == start && visited.len() == waits.len()
-}
 fn valid_statement(payload: &DefinitionPayload) -> bool {
     payload.is_valid()
         && match payload {
@@ -303,23 +276,56 @@ fn valid_statement(payload: &DefinitionPayload) -> bool {
 }
 fn redact_statement(payload: &mut DefinitionPayload) {
     if let DefinitionPayload::Available { text, .. } = payload {
-        *payload = DefinitionPayload::sql_with_grammar(text, crate::engines::native_policy::postgres().grammar());
+        *payload = DefinitionPayload::sql_with_grammar(text, PROFILE.grammar());
     }
 }
 
-native_failure_snapshot!(
-    PostgresLogFailuresSnapshot,
-    PostgresLogFailureObservation,
-    crate::engine_ids::POSTGRES,
-    |_| {}
-);
+/// Capture bounds qualify intake, not native event clocks or historical completeness.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = ID)]
+pub struct PostgresLogFailuresSnapshot {
+    pub source: String,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub resource: Option<SharedResourceIdentity>,
+    pub observations: Vec<PostgresLogFailureObservation>,
+}
+
+impl PostgresLogFailuresSnapshot {
+    pub fn is_valid(&self) -> bool {
+        let mut positions = BTreeSet::new();
+        valid_evidence_key(&self.source)
+            && self.observed_from.len() <= MAX_TIMESTAMP_BYTES
+            && self.observed_until.len() <= MAX_TIMESTAMP_BYTES
+            && matches!(
+                (
+                    DateTime::parse_from_rfc3339(&self.observed_from),
+                    DateTime::parse_from_rfc3339(&self.observed_until),
+                ),
+                (Ok(from), Ok(until)) if from <= until
+                    && from.offset().local_minus_utc() == 0 && until.offset().local_minus_utc() == 0
+            )
+            && self.resource.as_ref().is_none_or(|resource| {
+                resource.is_valid() && resource.kind == SharedResourceKind::Instance && resource.engine == ID
+            })
+            && self.observations.len() <= MAX_NATIVE_FAILURE_OBSERVATIONS
+            && self.observations.iter().all(|row| row.is_valid() && positions.insert(row.position))
+    }
+
+    pub fn redact_for_sharing(&mut self) {
+        for row in &mut self.observations {
+            row.redact();
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::plan::{PayloadUnavailable, REDACTION_VERSION, digest};
 
     fn observation() -> PostgresLogFailureObservation {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         PostgresLogFailureObservation {
             position: 0,
             timestamp: "2026-11-13 12:00:01.123 UTC".into(),
@@ -336,9 +342,9 @@ mod tests {
             query_id: Some("-9007199254740993".into()),
             leader_process_id: Some("0".into()),
             backend_type: Some("client backend".into()),
-            statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
+            statement: DefinitionPayload::sql_with_grammar(
                 "SELECT 'private-token' FROM items WHERE id = 42",
-                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).grammar(),
+                PROFILE.grammar(),
             ),
             deadlock: None,
         }
@@ -384,9 +390,28 @@ mod tests {
                     wait_mode: "ShareLock".into(),
                 },
             ],
-            pattern: crate::DeadlockPattern::OppositeOrder,
+            pattern: DeadlockPattern::OppositeOrder,
         });
         observation
+    }
+
+    #[test]
+    fn retained_slice_keeps_the_native_position_and_refuses_duplicate_positions() {
+        let row = observation();
+        assert_eq!(row.key().unwrap(), "7704c39c644739c6748c527a9b8f201047c644a186c2cffb2b9d00e1a5ed9634");
+        let slice = PostgresLogFailuresSnapshot {
+            source: "native-failures".into(),
+            observed_from: "2026-11-13T12:00:00Z".into(),
+            observed_until: "2026-11-13T12:00:02Z".into(),
+            resource: None,
+            observations: vec![row.clone()],
+        };
+        let persisted = serde_json::to_vec(&slice).unwrap();
+        let mut replayed: PostgresLogFailuresSnapshot = serde_json::from_slice(&persisted).unwrap();
+        assert_eq!(replayed, slice);
+        assert!(replayed.is_valid());
+        replayed.observations.push(row);
+        assert!(!replayed.is_valid());
     }
 
     #[test]

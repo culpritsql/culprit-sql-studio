@@ -1,5 +1,8 @@
 //! Retained native server conditions and their diagnostic wording.
 
+pub mod log;
+pub mod structured_logs;
+
 use culprit_model::{plan::deadlock::DeadlockPattern, t};
 pub use culprit_postgres_portable::failure_kind::PostgresFailureKind;
 

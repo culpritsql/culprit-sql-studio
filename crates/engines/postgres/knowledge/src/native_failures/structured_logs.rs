@@ -12,10 +12,10 @@ mod record;
 #[cfg(test)]
 mod tests;
 
-pub use culprit_core::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
+pub use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
 pub use record::{NativeSessionLine, PostgresFailureKind, PostgresLogRecord};
 
-pub use culprit_core::telemetry::PostgresLogFormat as LogFormat;
+pub use super::log::PostgresLogFormat;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedLogBatch {
@@ -57,7 +57,7 @@ impl ParsedLogBatch {
 /// Invalid native fields remain issues; valid earlier failures survive a later malformed or bounded record.
 pub fn parse(
     input: &[u8],
-    format: LogFormat,
+    format: PostgresLogFormat,
     limits: NativeLogLimits,
 ) -> std::result::Result<ParsedLogBatch, NativeLogProblem> {
     Ok(parse_sealed_page(input, format, limits)?.batch)
@@ -80,7 +80,7 @@ enum InputEnd {
 /// Decode a closed segment, including a final record terminated by EOF.
 pub fn parse_sealed_page(
     input: &[u8],
-    format: LogFormat,
+    format: PostgresLogFormat,
     limits: NativeLogLimits,
 ) -> std::result::Result<ParsedLogPage, NativeLogProblem> {
     parse_page(input, format, limits, InputEnd::Sealed)
@@ -89,7 +89,7 @@ pub fn parse_sealed_page(
 /// Decode complete records in a growing file or bounded read. A partial record belongs to the next read.
 pub fn parse_prefix(
     input: &[u8],
-    format: LogFormat,
+    format: PostgresLogFormat,
     limits: NativeLogLimits,
 ) -> std::result::Result<ParsedLogPage, NativeLogProblem> {
     parse_page(input, format, limits, InputEnd::Open)
@@ -97,7 +97,7 @@ pub fn parse_prefix(
 
 fn parse_page(
     input: &[u8],
-    format: LogFormat,
+    format: PostgresLogFormat,
     limits: NativeLogLimits,
     end: InputEnd,
 ) -> std::result::Result<ParsedLogPage, NativeLogProblem> {
@@ -116,8 +116,8 @@ fn parse_page(
         Err(_) => return Err(NativeLogProblem::InvalidUtf8),
     };
     let mut page = match format {
-        LogFormat::Json => json::parse(text, limits, end),
-        LogFormat::Csv13 | LogFormat::Csv => csv::parse(text, format, limits, end),
+        PostgresLogFormat::Json => json::parse(text, limits, end),
+        PostgresLogFormat::Csv13 | PostgresLogFormat::Csv => csv::parse(text, format, limits, end),
     };
     if invalid_encoding && page.batch.stopped.is_none() {
         page.batch.stopped = Some(NativeLogProblem::InvalidUtf8);
