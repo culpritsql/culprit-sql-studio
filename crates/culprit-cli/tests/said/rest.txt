@@ -349,7 +349,7 @@ ClickHouse
   system.part_log           data part event history (system.part_log) · adds detail
   system.parts.removal      removal status of inactive data parts (system.parts) · adds detail
   system.query_log.plan-comparison recorded query plans for comparison (system.query_log) · adds detail
-  system.query_log.families ClickHouse query log · adds detail
+  system.query_log.families History includes visible initial queries that accessed only this database on the observed node. Logging settings and retention determine coverage. · adds detail
 $ culprit --format text deadlocks --file -
 The source returned 1 recorded deadlock graph.
 The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.
