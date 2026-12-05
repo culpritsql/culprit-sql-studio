@@ -15,7 +15,7 @@ pub(crate) struct CollectedSettings {
 impl CollectedSettings {
     fn observed(
         observations: Vec<SettingObservation>,
-        settings_context: NativeSettingsContext,
+        settings_context: PostgresSettingsContext,
         acquisition: PostgresSettingsAcquisition,
     ) -> Self {
         let values = observations.iter().filter_map(|setting| settings_context.project(setting)).collect();
@@ -25,7 +25,7 @@ impl CollectedSettings {
     }
     fn unqualified(
         observations: Vec<SettingObservation>,
-        settings_context: NativeSettingsContext,
+        settings_context: PostgresSettingsContext,
         before: NativeReadContext,
         after: Option<NativeReadContext>,
         reason: PostgresSettingsAcquisitionGap,
@@ -49,10 +49,7 @@ impl CollectedSettings {
 /// its SQL limit/decoder and the caller's existing allowance/held connection remain unchanged.
 pub(crate) async fn scan<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<CollectedSettings> {
     let before_metadata = metadata::activity(reader, host, port).await?;
-    let settings_context = NativeSettingsContext {
-        format: NativeSettingsFormat::PostgresSettings,
-        version: before_metadata.version.to_string(),
-    };
+    let settings_context = PostgresSettingsContext::new(before_metadata.version.to_string());
     // Capture only after the legitimate first successful acquisition. Application readers retire rather than
     // replace an interrupted socket; SameConnection additionally refuses any different reader generation.
     let generation = reader.connection_generation().ok_or_else(|| CollectionStop::SourceChanged.error())?;

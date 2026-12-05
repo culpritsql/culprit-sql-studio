@@ -1,4 +1,5 @@
 use super::*;
+use crate::{DatabaseIdentity, MeasurementScope, Setting, telemetry::*};
 
 fn database() -> DatabaseIdentity {
     DatabaseIdentity::server(crate::engine_ids::POSTGRES, "settings-owner", "fixture.invalid", 5432, None)
@@ -41,10 +42,7 @@ fn observed(name: &str, value: Option<&str>) -> SettingObservation {
 }
 fn original(writable: bool) -> PostgresSettingsRead {
     PostgresSettingsRead {
-        settings_context: NativeSettingsContext {
-            format: NativeSettingsFormat::PostgresSettings,
-            version: "180006".into(),
-        },
+        settings_context: PostgresSettingsContext::new("180006".into()),
         observations: vec![observed("autovacuum", Some("off"))],
         population_complete: true,
         acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(context(writable)) },
@@ -88,11 +86,10 @@ fn unknown_changed_and_foreign_acquisition_cannot_borrow_the_flat_value_or_a_pri
         assert!(read.configuration(Some(&database())).setting("autovacuum").is_none());
         assert_eq!(read.observations[0].value_in_use.as_deref(), Some("off"));
     }
-    let mut wrong_format = original(true);
-    wrong_format.settings_context =
-        NativeSettingsContext { format: NativeSettingsFormat::MysqlGlobalVariables, version: "8.4.8".into() };
-    assert!(!wrong_format.is_valid());
-    assert!(wrong_format.configuration(Some(&database())).settings.is_empty());
+    let mut wrong_format = serde_json::to_value(original(true)).unwrap();
+    wrong_format["settings_context"]["format"] = serde_json::json!("mysql-global-variables");
+    wrong_format["settings_context"]["version"] = serde_json::json!("8.4.8");
+    assert!(serde_json::from_value::<PostgresSettingsRead>(wrong_format).is_err());
     let mut malformed_version = original(true);
     malformed_version.settings_context.version = "18.6".into();
     assert!(!malformed_version.is_valid(), "PG context retains numeric server_version_num, not a display label");

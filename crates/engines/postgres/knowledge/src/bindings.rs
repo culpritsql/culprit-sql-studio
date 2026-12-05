@@ -6,6 +6,13 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_POSTGRES_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    use crate::settings::cohort::*;
+    PostgresSettingsRead::<()>::export(&config).unwrap();
+    PostgresSettingsContext::export(&config).unwrap();
+    PostgresSettingsFormat::export(&config).unwrap();
+    PostgresSettingsAcquisition::export(&config).unwrap();
+    PostgresSettingsAcquisitionGap::export(&config).unwrap();
+    PostgresSettingsAdviceLimit::export(&config).unwrap();
     crate::maintenance::FreezeAge::export(&config).unwrap();
     crate::maintenance_progress::PostgresAnalyzeProgress::export(&config).unwrap();
     crate::maintenance_progress::PostgresClusterProgress::export(&config).unwrap();
