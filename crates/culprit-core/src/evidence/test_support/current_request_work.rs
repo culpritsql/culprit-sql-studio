@@ -419,7 +419,7 @@ pub fn assert_current_request_work_capture(
                 assert!(point.work.is_valid());
             }
             crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::CurrentRequestWork(point)) => {
-                assert!(point.fits_source_scope(source));
+                assert!(crate::telemetry::postgres_copy_fits_source(point, source));
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.progress.bytes_processed.as_deref(), Some("9007199254740993"));
                 assert_eq!(point.progress.bytes_total.as_deref(), Some("0"));
