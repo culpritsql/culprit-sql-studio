@@ -10,7 +10,7 @@ mod sources;
 
 pub use galera::*;
 pub use group_replication::*;
-pub use mariadb_thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup};
+pub use mariadb_thread_pool::*;
 pub use metadata_lock_context::*;
 pub use session_memory::*;
 pub use sources::*;

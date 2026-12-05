@@ -24,9 +24,3 @@ pub(super) fn condition_from_record(
         _ => None,
     }
 }
-
-impl crate::telemetry::MysqlDataset {
-    pub(super) fn admits_incident_original(self) -> bool {
-        matches!(self, Self::Galera | Self::GroupReplication)
-    }
-}

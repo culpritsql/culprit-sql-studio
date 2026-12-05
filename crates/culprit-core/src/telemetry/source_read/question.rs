@@ -19,24 +19,6 @@ pub(super) struct QuestionDefinition {
     pub(super) prompt: Option<fn() -> String>,
 }
 
-macro_rules! source_questions {
-    ($name:ident, $($variant:ident => ($order:literal, $authority:ident, $dataset:expr, $source:expr, $live:literal, $prompt:expr)),+ $(,)?) => {
-        #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-        #[serde(rename_all = "kebab-case")]
-        #[ts(export)]
-        #[derive(crate::EngineOwners)]
-        pub enum $name { $($variant),+ }
-        impl $name {
-            pub(super) const ALL: &'static [Self] = &[$(Self::$variant),+];
-            pub(super) const fn definition(self) -> super::question::QuestionDefinition {
-                match self { $(Self::$variant => super::question::QuestionDefinition {
-                    order: $order, authority: super::question::ReadAuthority::$authority, dataset: $dataset, source: $source, needs_live_episode: $live, prompt: $prompt,
-                }),+ }
-            }
-        }
-    };
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
@@ -95,7 +77,14 @@ impl SourceReadQuestion {
                 needs_live_episode: true,
                 prompt: Some(question.prompt()),
             },
-            Self::Mysql(question) => question.definition(),
+            Self::Mysql(question) => QuestionDefinition {
+                order: question.order(),
+                authority: ReadAuthority::Local,
+                dataset: None,
+                source: Some(question.source()),
+                needs_live_episode: true,
+                prompt: None,
+            },
         }
     }
 

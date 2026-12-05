@@ -1,5 +1,6 @@
 //! Source inventory consumed by the provider and its read recipes.
 use culprit_model::{EngineId, i18n::CatalogKey};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 /// Settings acquisition retains the execution partition of this owner's read.
 pub fn settings_acquisition_uses_execution_partition(engine: &EngineId) -> bool {
@@ -9,6 +10,12 @@ pub fn settings_acquisition_uses_execution_partition(engine: &EngineId) -> bool 
 /// A catalog read can establish this owner's database-local identity.
 pub fn supports_database_local_catalog_owner(engine: &EngineId) -> bool {
     *engine == culprit_mssql_portable::ID
+}
+
+pub fn owns_local_catalog_partition(target: &CollectionTarget, partition: &SourcePartition) -> bool {
+    supports_database_local_catalog_owner(&target.engine())
+        && matches!(partition, SourcePartition::InstanceLocal { member: Some(member), .. }
+            if member.kind == culprit_model::SharedResourceKind::Instance)
 }
 
 pub struct SourceDeclaration {

@@ -450,7 +450,7 @@ impl MssqlFact {
                 mssql_pool_settings_membership(source).is_ok() && source.is_partition_qualified()
             }
             Self::MssqlReplicationScope { .. } => {
-                mssql_replication_scope(source).is_ok() && source.is_partition_qualified()
+                source.replication_topology_scope().is_ok() && source.is_partition_qualified()
             }
             Self::TableMemoryScope { .. } => table_memory_context(source).is_ok() && source.is_partition_qualified(),
             Self::ColumnstoreRowgroupsScope { .. } => {

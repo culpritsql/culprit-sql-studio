@@ -1,11 +1,10 @@
 //! Point observations retain native facts and per-source coverage, independently of displayed wording.
 use super::*;
 mod mssql;
-mod mysql;
 mod postgres;
 use crate::{FileKind, FileScope, SourceState};
+pub use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 pub use mssql::MssqlDataset;
-pub use mysql::MysqlDataset;
 pub use postgres::PostgresDataset;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +41,27 @@ pub enum SnapshotDataset {
 }
 
 pub use culprit_protocol::RetainedPointFamily;
+
+pub(super) enum LocalResourceRead {
+    Catalog,
+    Measurement,
+}
+
+impl StateSnapshotDescription {
+    pub(super) fn local_resource_read(&self) -> Option<LocalResourceRead> {
+        if !self.is_valid() {
+            return None;
+        }
+        match self.dataset {
+            SnapshotDataset::Cleanup => Some(LocalResourceRead::Measurement),
+            SnapshotDataset::Mssql(dataset) if dataset.is_local_resource_measurement() => {
+                Some(LocalResourceRead::Measurement)
+            }
+            dataset if dataset.is_mssql_database_catalog() => Some(LocalResourceRead::Catalog),
+            _ => None,
+        }
+    }
+}
 
 impl SnapshotDataset {
     pub fn retained_point_family(self) -> Option<RetainedPointFamily> {

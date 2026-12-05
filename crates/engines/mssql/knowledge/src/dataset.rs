@@ -116,4 +116,12 @@ impl MssqlDataset {
     pub fn is_commit_point(self) -> bool {
         matches!(self, Self::DatabasePerformanceCounters | Self::HyperscaleLogComponents)
     }
+
+    pub fn is_local_catalog(self) -> bool {
+        matches!(self, Self::IndexOperations | Self::MissingIndexes)
+    }
+
+    pub fn is_local_resource_measurement(self) -> bool {
+        self == Self::TaskSpace
+    }
 }

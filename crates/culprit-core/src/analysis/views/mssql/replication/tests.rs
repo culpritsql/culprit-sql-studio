@@ -1,4 +1,6 @@
-use super::*;
+use crate::analysis::views::replication::render;
+use crate::{MeasurementScope, ReplicationCondition, ReplicationEntry, t, telemetry::*};
+use culprit_mssql::replication::samples::Sample;
 use std::collections::BTreeMap;
 
 const GROUP: &str = "11111111-2222-3333-4444-555555555555";
@@ -97,13 +99,9 @@ fn explain_database(sample: AvailabilityReplicaSample) -> ReplicationEntry {
         ))),
     };
     assert!(row.is_valid());
-    let ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(sample))) =
-        &row.fact
-    else {
-        panic!()
-    };
-    let result = availability(&row, sample);
-    assert_eq!(result.conditions, availability_conditions(sample));
+    let Some(Sample::Availability(_)) = row.fact.owner_sample() else { panic!("wrong owner projection") };
+    let result = render(&row);
+    assert_eq!(result.conditions, row.fact.owner_sample().unwrap().conditions());
     assert_eq!(result.reference.source, row.source);
     assert_eq!(result.reference.observation_key, row.fact.key());
     result
@@ -229,12 +227,9 @@ fn explain_geo(sample: GeoReplicationSample) -> ReplicationEntry {
         )))),
     };
     assert!(row.is_valid());
-    let ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(sample))) = &row.fact
-    else {
-        panic!()
-    };
-    let result = geo(&row, sample);
-    assert_eq!(result.conditions, geo_conditions(sample));
+    let Some(Sample::Geo(_)) = row.fact.owner_sample() else { panic!("wrong owner projection") };
+    let result = render(&row);
+    assert_eq!(result.conditions, row.fact.owner_sample().unwrap().conditions());
     assert_eq!(result.reference.source, row.source);
     assert_eq!(result.reference.observation_key, row.fact.key());
     result

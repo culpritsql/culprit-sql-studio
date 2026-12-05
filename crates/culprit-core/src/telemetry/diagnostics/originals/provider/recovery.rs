@@ -31,10 +31,13 @@ impl ProviderIncidentSource {
     ) -> bool {
         match record {
             TelemetryRecord::Operational(row) => match (self, &row.body) {
-                (Self::MariaThreadPool, crate::ObservationBody::CounterSet(_)) => {
-                    MariadbThreadGroup::from_observation(header, row)
-                        .is_some_and(|point| !point.stalled && point.queued == 0)
-                }
+                (Self::MariaThreadPool, crate::ObservationBody::CounterSet(_)) => header
+                    .observation
+                    .snapshot()
+                    .and_then(|snapshot| {
+                        culprit_mysql_knowledge::thread_pool::read_group(snapshot.records, &snapshot.sources, row)
+                    })
+                    .is_some_and(|point| point.accepting_work()),
                 _ => {
                     super::postgres::observes_healthy_operational(self, header, row)
                         || super::mysql::observes_healthy_operational(self, header, row)

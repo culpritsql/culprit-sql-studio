@@ -24,7 +24,6 @@ pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
 use postgres::PostgresRecords;
-pub(crate) use postgres::recorded_settings_read;
 pub use sqlite::SqliteFact;
 use yugabyte::YugabyteEnvelope;
 pub use yugabyte::YugabyteFact;
@@ -476,7 +475,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.sample_coverage_state(header),
             Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(_) => Err(CollectionStop::InvalidPage.error()),
+            Self::Mysql(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }
@@ -838,7 +837,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.redact_replication_for_sharing(),
             Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(_) => Err(CollectionStop::InvalidPage.error()),
+            Self::Mysql(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
             }
@@ -1190,13 +1189,6 @@ impl EngineFact {
             Self::Postgres(fact) => fact.secondary_recovery_context(answer, report),
             Self::Mssql(fact) => fact.secondary_recovery_context(answer, report),
             _ => Err(crate::locate_error!(crate::telemetry::CollectionStop::InvalidPage.error())),
-        }
-    }
-
-    pub(crate) fn replication_conditions(&self) -> Option<Vec<crate::ReplicationCondition>> {
-        match self {
-            Self::Mssql(fact) => fact.replication_conditions(),
-            _ => None,
         }
     }
 }

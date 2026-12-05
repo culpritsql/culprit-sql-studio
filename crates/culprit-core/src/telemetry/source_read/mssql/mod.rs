@@ -1,11 +1,10 @@
 use super::*;
-pub use culprit_mssql::source_read::MssqlQuestion;
+pub use culprit_mssql::source_read::{MssqlQuestion, SharedResourceReadScope};
 
 mod execution_profile;
 mod output_grant;
 mod query_compilation;
 mod relational_input;
-mod scope;
 mod temporary;
 mod workers;
 
@@ -13,7 +12,6 @@ pub use execution_profile::*;
 pub use output_grant::*;
 pub use query_compilation::*;
 pub use relational_input::*;
-pub use scope::*;
 pub use temporary::*;
 pub use workers::*;
 

@@ -1,12 +1,3 @@
-use crate::telemetry::MysqlDataset;
-use culprit_protocol::OperationalWindowRead;
-
-impl MysqlDataset {
-    pub(super) fn warehouse_operational_read(self) -> Option<OperationalWindowRead> {
-        (self == Self::SessionMemory).then_some(culprit_mysql_knowledge::warehouse_replay::SESSION_MEMORY_READ)
-    }
-}
-
 impl super::replay::incidents::window::operational::WindowCapture<'_> {
     pub(in crate::warehouse_projection) fn append_session_memory(
         &self,

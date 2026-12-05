@@ -5,8 +5,6 @@ import type { JobEntry } from "../../gen/JobEntry";
 import type { JobExecutionTime } from "../../gen/JobExecutionTime";
 import type { MysqlErrorLogObservation } from "../../gen/MysqlErrorLogObservation";
 import type { MysqlErrorLogSnapshot } from "../../gen/MysqlErrorLogSnapshot";
-import type { MysqlEventsSnapshot } from "../../gen/MysqlEventsSnapshot";
-import type { MysqlFact } from "../../gen/MysqlFact";
 import type { ObservationBody } from "../../gen/ObservationBody";
 import type { Report } from "../../gen/Report";
 import type { SessionMemorySnapshot } from "../../gen/SessionMemorySnapshot";
@@ -18,6 +16,9 @@ import type { JobsViewEvidence, NativeEngineViews, NativeFailureViewEvidence } f
 import { ColumnStatistics } from "./ColumnStatistics";
 import { Galera } from "./Galera";
 import { GroupReplication } from "./GroupReplication";
+
+type MysqlFact = Extract<EngineFact, { engine: "mysql" }>["fact"];
+export type MysqlEvents = Extract<MysqlFact, { kind: "scheduled-events" }>["data"];
 
 export const MYSQL_EVENTS_SOURCE = SOURCE_IDS.MYSQL_SCHEDULED_EVENTS;
 const CLUSTER_HEALTH = "cluster-health" satisfies MysqlFact["kind"];
@@ -31,7 +32,7 @@ export function mysqlClusterHealth(snapshot: Pick<Snapshot, "observations">): Cl
   return null;
 }
 
-function mysqlEventsView(data: { snapshot: MysqlEventsSnapshot; read_complete: boolean }): JobsViewEvidence {
+function mysqlEventsView(data: MysqlEvents): JobsViewEvidence {
   return {
     context: data.snapshot.context,
     read_complete: data.read_complete,

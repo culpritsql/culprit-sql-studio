@@ -8,8 +8,7 @@ ActivityReferenceCoverage.ts ActivityRequestFocus.ts ActivityRequestMemoryFocusR
 ActivityRequestSelector.ts ActivitySessionContext.ts ActivitySnapshotDescription.ts
 ActivityWait.ts ActivityWaitClass.ts ActivityWaitFocus.ts ActivityWaitFocusResult.ts ActivityWaitOwner.ts
 AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts AnalysisExtension.ts AnalysisOrigin.ts AnalysisProvenance.ts
-AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts AvailabilityGroupContext.ts
-AvailabilityReplicaContext.ts AvailabilityReplicaSample.ts
+AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockNode.ts Blocking.ts BlockingChain.ts BlockingClosureDescription.ts BlockingClosureStatus.ts
 BlockingObservation.ts BlockingReport.ts BlockingRequestState.ts BuiltinRecipeSafety.ts
 CacheEntryContextDifference.ts CacheEntryMemoryExplanation.ts CacheEntryMemoryFocus.ts CacheEntryMemoryReport.ts
@@ -105,7 +104,7 @@ FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommenda
 FindingRuntimeVariation.ts FixActionKind.ts FixWithholdingBasis.ts FocusSourceState.ts FocusedRecipeKind.ts
 FocusedRequestBinding.ts FocusedRequestMembership.ts FocusedRequestResult.ts FocusedSnapshotHeader.ts
 ForcedPlan.ts ForeignKeyIndex.ts FullTextPopulationEntry.ts FullTextPopulationOrigin.ts
-FullTextPopulationReport.ts GaleraOrigin.ts GaleraReport.ts GeoReplicationSample.ts
+FullTextPopulationReport.ts GaleraOrigin.ts GaleraReport.ts
 GrantStatementRelationship.ts GroupReplicationOrigin.ts GroupReplicationReport.ts HeadKind.ts
 HistoricalSourceOverhead.ts HistoryBasis.ts
 HyperscaleLogComponentRead.ts HypertableChunk.ts HypertableStorage.ts Impact.ts
@@ -129,14 +128,14 @@ MappedPageTarget.ts MeasurementValue.ts MemoryClerkEntry.ts
 MemoryClerkField.ts MemoryClerkReport.ts
 MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
 MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts
-Message.ts MessageValue.ts MetadataLockContextAnswer.ts
+Message.ts MessageValue.ts
 MetadataQueueAffected.ts MetadataQueueCandidate.ts MetadataQueueCandidateActor.ts MetadataQueueCascade.ts
 MetadataQueueEvidence.ts MetadataQueueExplanation.ts MetadataQueueHolder.ts MetadataQueueIssue.ts
 MetadataQueueReport.ts MetadataQueueResource.ts MetadataQueueStatus.ts MssqlAgentAccess.ts
 MssqlAgentAvailability.ts MssqlAgentCapability.ts MssqlAgentContext.ts MssqlAgentContextBound.ts
 MssqlAgentHistory.ts MssqlAgentJob.ts MssqlAgentJobActivity.ts MssqlAgentJobsMetadata.ts
 MssqlAgentJobsSnapshot.ts MssqlAgentMetadataRecheck.ts MssqlAgentObject.ts MssqlAgentService.ts
-MssqlAgentSession.ts MssqlAgentStep.ts MssqlAgentVisibility.ts MssqlAnswer.ts MssqlAzureReplicaState.ts
+MssqlAgentSession.ts MssqlAgentStep.ts MssqlAgentVisibility.ts MssqlAnswer.ts
 MssqlBlockingSessionPoint.ts MssqlCacheEntryMemory.ts MssqlCachedDefinition.ts MssqlCachedPayload.ts
 MssqlCaptureAnalysis.ts MssqlCatalogObject.ts MssqlCdcData.ts MssqlCdcError.ts
 MssqlCdcObservation.ts MssqlCdcPermission.ts MssqlCdcScanSession.ts MssqlCdcStatus.ts
@@ -169,7 +168,7 @@ MssqlPoolNativeScope.ts MssqlPoolOperationalRead.ts MssqlPoolSettingsMembership.
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts MssqlQueryCompilation.ts
 MssqlReadableResourceHistory.ts MssqlReadableResourceLimitation.ts MssqlReadableSecondaryRecoveryPoint.ts
 MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts MssqlRelationalInputBinding.ts MssqlRelationalInputProof.ts
-MssqlReplicaDatabaseProgress.ts MssqlResourceGovernorCounterContext.ts
+MssqlResourceGovernorCounterContext.ts
 MssqlResourceGovernorCounterKind.ts MssqlResourceReplicaRole.ts MssqlRetainedPlanDefinition.ts
 MssqlSelectedWorkerPoint.ts MssqlSessionContext.ts MssqlSessionReadInterval.ts MssqlSessionReadPoint.ts
 MssqlSessionReadWork.ts MssqlSessionTimeTokens.ts MssqlStatisticsSnapshot.ts MssqlStoredIndexOptions.ts
@@ -177,10 +176,7 @@ MssqlStoredTempdbDataLimits.ts MssqlTableExt.ts MssqlTableFullText.ts MssqlTable
 MssqlTableMemoryMetadata.ts MssqlTableSizeSource.ts MssqlTableSnapshot.ts MssqlTableStorageConfiguration.ts
 MssqlTableTemporalConfiguration.ts MssqlVersionCleanupSweep.ts MssqlWorkerBinding.ts MssqlWorkerRequest.ts
 MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts MssqlWorkloadGroupTempdbObservation.ts
-MysqlAnswer.ts MysqlCaptureAnalysis.ts
-MysqlDataset.ts
-MysqlPrerequisite.ts
-MysqlQuestion.ts
+MysqlCaptureAnalysis.ts
 NamedRule.ts NativeBlockingOwnerContext.ts
 NativeCatalogCounters.ts NativeCatalogDefinition.ts NativeCounterRatio.ts NativeCounterSample.ts
 NativeCounterSet.ts NativeDefinitionReference.ts NativeForcedPlan.ts NativeLockEvidence.ts NativeLogAnalysis.ts
@@ -285,8 +281,8 @@ StatementCounterSnapshot.ts StatementDistribution.ts StatementEvidence.ts Statem
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
 StatementGrantStatistics.ts StatementOrigin.ts StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
 StatementReferences.ts StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts
-StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts StorageField.ts
-StorageFileSizeBasis.ts StorageFileSummary.ts StoragePointRef.ts StoragePopulation.ts StorageRead.ts
+StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts
+StorageFileSizeBasis.ts StoragePointRef.ts StoragePopulation.ts StorageRead.ts
 StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts TableFullTextEntry.ts TableFullTextReport.ts
 TableMemoryOrigin.ts TableMemoryReport.ts TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts

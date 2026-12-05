@@ -16,6 +16,10 @@ use crate::memory_failures::{
 };
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
+use crate::replication::samples::{
+    AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
+    MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
+};
 use crate::resources::hyperscale_log_components::{
     HyperscaleLogComponent, HyperscaleLogComponentEntry, HyperscaleLogComponentReport,
 };
@@ -70,6 +74,12 @@ fn export_engine_declarations() {
     ManagedInstanceResourceReport::export(&config).unwrap();
     MssqlCatalogAvailability::export(&config).unwrap();
     MssqlHyperscaleReplica::export(&config).unwrap();
+    AvailabilityGroupContext::export(&config).unwrap();
+    AvailabilityReplicaContext::export(&config).unwrap();
+    AvailabilityReplicaSample::export(&config).unwrap();
+    GeoReplicationSample::export(&config).unwrap();
+    MssqlAzureReplicaState::export(&config).unwrap();
+    MssqlReplicaDatabaseProgress::export(&config).unwrap();
     MssqlManagedInstanceResourceHistory::export(&config).unwrap();
     MssqlManagedInstanceResourceLayout::export(&config).unwrap();
     MssqlManagedInstanceResourceSample::export(&config).unwrap();

@@ -1,7 +1,6 @@
 //! Shared pure projections from native catalog telemetry into `Snapshot` model types so live scans and archived
 //! synthesis interpret the same schema, collation, operator-class, foreign-key, constraint, and sequence facts.
 
-use crate::operations::SequenceCapacity;
 use crate::telemetry::{MeasurementValue, NativeCatalogCounters, NativeCounterSet};
 use crate::{ColumnInfo, ConstraintIssue};
 use std::collections::BTreeMap;
@@ -64,47 +63,6 @@ pub fn mysql_index_key_part(
         None => base,
     };
     if collation == Some("D") { format!("{base} DESC") } else { base }
-}
-
-/// Exact integer bounds `(min, max)` for MySQL/MariaDB `AUTO_INCREMENT` integer column types.
-pub fn mysql_integer_bounds(column_type: &str) -> Option<(&'static str, &'static str)> {
-    let ty = column_type.to_ascii_lowercase();
-    let unsigned = ty.contains("unsigned");
-    let base = ty.split(['(', ' ']).next()?;
-    Some(match (base, unsigned) {
-        ("tinyint", false) => ("-128", "127"),
-        ("tinyint", true) => ("0", "255"),
-        ("smallint", false) => ("-32768", "32767"),
-        ("smallint", true) => ("0", "65535"),
-        ("mediumint", false) => ("-8388608", "8388607"),
-        ("mediumint", true) => ("0", "16777215"),
-        ("int" | "integer", false) => ("-2147483648", "2147483647"),
-        ("int" | "integer", true) => ("0", "4294967295"),
-        ("bigint", false) => ("-9223372036854775808", "9223372036854775807"),
-        ("bigint", true) => ("0", "18446744073709551615"),
-        _ => return None,
-    })
-}
-
-/// Projects a MySQL/MariaDB `AUTO_INCREMENT` observation into a `SequenceCapacity`.
-pub fn mysql_sequence_capacity(
-    name: String,
-    table: Option<String>,
-    column_type: &str,
-    current: String,
-    increment: String,
-) -> Option<SequenceCapacity> {
-    let (minimum, maximum) = mysql_integer_bounds(column_type)?;
-    Some(SequenceCapacity {
-        name,
-        table,
-        current,
-        increment,
-        minimum: minimum.into(),
-        maximum: maximum.into(),
-        cycles: false,
-        allocated: true,
-    })
 }
 
 /// Appends `issue` to `issues` without duplicating `(schema, table, name, kind)` when both `ForeignKeys` and

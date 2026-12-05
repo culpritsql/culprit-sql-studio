@@ -21,13 +21,14 @@ impl SourceObservation {
 
 impl ActivityRequestFocus {
     pub fn is_metadata_lock_focus(&self) -> bool {
-        self.is_blocking_focus() && self.target.engine()==crate::engine_ids::MYSQL
-            && self.source=="mysql-current-activity"
-            && self.original.key.request.as_ref().is_some_and(|request|
-                culprit_mysql_knowledge::activity::activity_statement_identity(&self.original.key.session,request).as_ref()==Some(&self.statement_identity))
-            // Native foreground state, not SQL words or an elapsed-time inference.
-            && self.original.wait.as_ref().and_then(|wait|wait.native_type.as_deref())
-                .is_some_and(|native|native.eq_ignore_ascii_case("Waiting for table metadata lock"))
+        self.is_blocking_focus()
+            && culprit_mysql_knowledge::source_question::is_selected_metadata_wait(
+                &self.target.engine(),
+                &self.source,
+                &self.original.key,
+                &self.statement_identity,
+                self.original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
+            )
     }
 }
 impl SourceReadFocus {
@@ -89,121 +90,84 @@ impl SourceReadFocus {
         Ok(Some(Self::for_metadata_lock_request(request)?))
     }
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MetadataLockContextAnswer {
-    pub basis: DiagnosticEvidenceRef,
-    pub basis_context: NativeReadContext,
-    pub result: DiagnosticCaptureRef,
-    pub result_context: NativeReadContext,
-    pub source_state: crate::SourceState,
-    /// Whole authenticated selected Activity cohort, including zero rows for an ended original.
-    pub observations: Vec<DiagnosticEvidenceRef>,
-    pub evidence: MetadataQueueEvidence,
-}
-impl MetadataLockContextAnswer {
-    pub fn from_originals(
-        focus: &SourceReadFocus,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let request = focus.metadata_lock_request().ok_or_else(|| crate::locate_error!(invalid()))?;
-        let Some((snapshot, header, result)) = source.observation.metadata_lock_context() else {
-            return Err(crate::locate_error!(invalid()));
-        };
-        let focus_key = &header.focus_key;
-        let execution = &header.execution;
-        let scope = SourceReadExecutionScope::from_context(focus.question, execution)?;
-        if !focus.matches_basis(original_source, original, &scope)
-            || !source.partition_is_consistent()
-            || !source.observation.covers_request()
-            || *focus_key != focus.key()?
-            || &result.request.focus != request
-            || !capture.is_valid()
-            || capture.capture == focus.basis.capture
-            || source.captured_range()?.scope_id != capture.source_scope_id
-            || rows.len() != snapshot.observations as usize
-            || rows.len() > MAX_BLOCKING_PARTICIPANTS as usize
+pub type MetadataLockContextAnswer =
+    culprit_mysql_knowledge::source_question::MetadataLockContextAnswer<MetadataQueueEvidence>;
+
+pub fn reopen_mysql_metadata_lock_answer(
+    focus: &SourceReadFocus,
+    original_source: &CollectionDescription,
+    original: &ExportedRecord,
+    source: &CollectionDescription,
+    capture: &DiagnosticCaptureRef,
+    rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
+) -> Result<MetadataLockContextAnswer> {
+    let request = focus.metadata_lock_request().ok_or_else(|| crate::locate_error!(invalid()))?;
+    let Some((snapshot, header, result)) = source.observation.metadata_lock_context() else {
+        return Err(crate::locate_error!(invalid()));
+    };
+    let focus_key = &header.focus_key;
+    let execution = &header.execution;
+    let scope = SourceReadExecutionScope::from_context(focus.question, execution)?;
+    if !focus.matches_basis(original_source, original, &scope)
+        || !source.partition_is_consistent()
+        || !source.observation.covers_request()
+        || *focus_key != focus.key()?
+        || &result.request.focus != request
+        || !capture.is_valid()
+        || capture.capture == focus.basis.capture
+        || source.captured_range()?.scope_id != capture.source_scope_id
+        || rows.len() != snapshot.observations as usize
+        || rows.len() > MAX_BLOCKING_PARTICIPANTS as usize
+    {
+        return Err(crate::locate_error!(invalid()));
+    }
+    let mut references = BTreeSet::new();
+    let mut borrowed = Vec::new();
+    for (ordinal, (reference, row)) in rows.iter().enumerate() {
+        reference.validate_canonical_record(source, &row.record)?;
+        if reference.row_ordinal != ordinal as u32
+            || reference.capture_ref() != *capture
+            || reference.capture != row.capture
+            || reference.batch_id != row.batch_id
+            || reference.payload_sha256 != row.payload_sha256()?
+            || !references.insert(reference.key()?)
         {
             return Err(crate::locate_error!(invalid()));
         }
-        let mut references = BTreeSet::new();
-        let mut borrowed = Vec::new();
-        for (ordinal, (reference, row)) in rows.iter().enumerate() {
-            reference.validate_canonical_record(source, &row.record)?;
-            if reference.row_ordinal != ordinal as u32
-                || reference.capture_ref() != *capture
-                || reference.capture != row.capture
-                || reference.batch_id != row.batch_id
-                || reference.payload_sha256 != row.payload_sha256()?
-                || !references.insert(reference.key()?)
-            {
-                return Err(crate::locate_error!(invalid()));
-            }
-            let TelemetryRecord::Activity(observation) = &row.record else {
-                return Err(crate::locate_error!(invalid()));
-            };
-            borrowed.push(ActivityFrameRow { observation, reference: Some(*reference) });
-        }
-        let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
-        if !result.accepts_frame(&frame) {
+        let TelemetryRecord::Activity(observation) = &row.record else {
             return Err(crate::locate_error!(invalid()));
-        }
-        let answer = Self {
-            basis: focus.basis.as_ref().clone(),
-            basis_context: focus.original_context(original_source)?,
-            result: capture.clone(),
-            result_context: execution.as_ref().clone(),
-            source_state: snapshot.coverage.state,
-            observations: rows.iter().map(|(reference, _)| (*reference).clone()).collect(),
-            evidence: crate::blocking::metadata_queue(&frame)?,
         };
-        if !answer.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        Ok(answer)
+        borrowed.push(ActivityFrameRow { observation, reference: Some(*reference) });
     }
-    pub fn is_valid(&self) -> bool {
-        let Ok(scope) = LocalResourceReadScope::from_context(&self.result_context) else {
-            return false;
-        };
-        let mut keys = BTreeSet::new();
-        self.basis.is_valid()
-            && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.source_scope_id != self.basis.source_scope_id
-            && scope.matches_original_context(&self.basis_context)
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
-            && self.observations.len() <= MAX_BLOCKING_PARTICIPANTS as usize
-            && self.observations.iter().all(|reference| {
-                reference.is_valid()
-                    && reference.stream == TelemetryStream::ActivityObservations
-                    && reference.capture_ref() == self.result
-                    && reference.key().is_ok_and(|key| keys.insert(key))
-            })
-            && self.evidence.status == MetadataQueueStatus::Unavailable
-            && self.evidence.cascades.is_empty()
-            && self.evidence.issues.contains(&MetadataQueueIssue::PendingBlockerNotExposed)
-            && self.evidence.candidates.len() <= MAX_BLOCKING_PARTICIPANTS as usize
-            && self.evidence.candidates.iter().all(|candidate| candidate.is_valid())
+    let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
+    if !result.accepts_frame(&frame) {
+        return Err(crate::locate_error!(invalid()));
     }
-    pub fn matches_prerequisite(&self, prerequisite: &SourceReadPrerequisite) -> bool {
-        matches!(prerequisite,SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait {request})
-            if request.is_metadata_lock_focus() && request.parent==self.basis && request.target==self.basis_context.target
-                && request.partition==self.basis_context.partition && request.database_writable==self.basis_context.database_writable
-                && ObservationBounds::new(&self.basis_context.observed_from,&self.basis_context.observed_until)
-                    .is_some_and(|bounds|bounds.contains(&request.original_observed_at)))
+    let answer = MetadataLockContextAnswer {
+        basis: focus.basis.as_ref().clone(),
+        basis_context: focus.original_context(original_source)?,
+        result: capture.clone(),
+        result_context: execution.as_ref().clone(),
+        source_state: snapshot.coverage.state,
+        observations: rows.iter().map(|(reference, _)| (*reference).clone()).collect(),
+        evidence: crate::blocking::metadata_queue(&frame)?,
+    };
+    if !answer.is_valid() {
+        return Err(crate::locate_error!(invalid()));
     }
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        std::iter::once(&self.basis).chain(&self.observations)
+    Ok(answer)
+}
+
+impl culprit_mysql_knowledge::source_question::MetadataLockQueueEvidence for MetadataQueueEvidence {
+    fn reports_no_pending_blocker_edges(&self) -> bool {
+        self.status == MetadataQueueStatus::Unavailable
+            && self.cascades.is_empty()
+            && self.issues.contains(&MetadataQueueIssue::PendingBlockerNotExposed)
+            && self.candidates.len() <= MAX_BLOCKING_PARTICIPANTS as usize
+            && self.candidates.iter().all(|candidate| candidate.is_valid())
     }
 }
+
 impl DiagnosticEpisode {
     pub fn complete_metadata_lock_read(
         &self,
@@ -224,8 +188,7 @@ impl DiagnosticEpisode {
         {
             return Err(crate::locate_error!(invalid()));
         }
-        let answer =
-            MetadataLockContextAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
+        let answer = reopen_mysql_metadata_lock_answer(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,
             SourceReadStageState::Answered {

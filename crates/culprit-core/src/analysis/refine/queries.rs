@@ -119,18 +119,16 @@ fn add_metrics(target: &mut Finding, source: &Finding) {
 }
 /// The step in the runs a regression finding (`source`) tells, as the finding that takes it in says it ("Query Store's
 /// timeline: until …"): naming the statement where that finding is about several (`named`).
-fn timeline(
-    s: &Snapshot,
-    source: &Finding,
-    named: bool,
-    admitted: Option<(crate::EngineAccess, crate::CheckPlans<'_>)>,
-) -> Option<String> {
-    let (access, plans) = admitted?;
+fn timeline(s: &Snapshot, source: &Finding, named: bool, access: crate::EngineAccess) -> Option<String> {
     let query = single(source)?;
     match source.facts.refine_role {
         Some(FindingRole::Regression) => crate::analysis::queries::regression_timeline_in(s, query, access),
         Some(FindingRole::PlanRegression) => {
-            crate::analysis::queries::plan_regression_timeline_in(s, query, named, access, plans)
+            let wording = source.facts.plan_timeline.as_ref()?;
+            if wording.query != query || source.facts.plan_change.as_ref() != Some(&wording.change) {
+                return None;
+            }
+            Some(if named { &wording.named_query } else { &wording.single_query }.clone())
         }
         _ => None,
     }
@@ -144,19 +142,14 @@ impl Refine for Rule {
         s: &Snapshot,
         findings: &mut Vec<Finding>,
         engine: crate::EngineAccess,
-        engines: crate::CheckEngines<'_>,
+        _engines: crate::CheckEngines<'_>,
     ) -> Vec<RefinementDecision> {
-        self.apply(s, findings, Some((engine, engines.plans())))
+        self.apply(s, findings, engine)
     }
 }
 
 impl Rule {
-    fn apply(
-        &self,
-        s: &Snapshot,
-        findings: &mut Vec<Finding>,
-        admitted: Option<(crate::EngineAccess, crate::CheckPlans<'_>)>,
-    ) -> Vec<RefinementDecision> {
+    fn apply(&self, s: &Snapshot, findings: &mut Vec<Finding>, access: crate::EngineAccess) -> Vec<RefinementDecision> {
         let mut trace = Vec::new();
         while let Some(d) = decide(self.0, s, findings) {
             trace.push(merge::trace(self.0.id(), findings, d.from, d.into));
@@ -176,7 +169,7 @@ impl Rule {
             let target = &mut findings[d.into];
             match d.action {
                 Action::Timeline => {
-                    if let Some(sentence) = timeline(s, &source, false, admitted) {
+                    if let Some(sentence) = timeline(s, &source, false, access) {
                         target.summary = format!("{} {sentence}", target.summary.trim_end());
                     }
                     add_metrics(target, &source);
@@ -195,7 +188,7 @@ impl Rule {
                     let Some(q) = source.queries.first().and_then(|r| s.workload.as_ref()?.query(&r.id)) else {
                         continue;
                     };
-                    let sentence = timeline(s, &source, target.queries.len() > 1, admitted);
+                    let sentence = timeline(s, &source, target.queries.len() > 1, access);
                     target.summary = [target.summary.trim_end()]
                         .into_iter()
                         .chain(sentence.as_deref())
@@ -262,7 +255,35 @@ mod tests {
 mod scope_tests {
     use super::*;
     use crate::{QueryStoreScope, RuntimePopulationCatalog, TuningAdvice};
-    use culprit_model::finding::QueryRef;
+    use culprit_model::finding::{PlanTimelineWording, QueryRef};
+
+    #[test]
+    fn plan_story_consumes_only_narration_for_the_same_query_and_plan_change() {
+        let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+        let query = &snapshot.queries()[0].id;
+        let mut finding = support::finding(
+            "extension-regression",
+            query,
+            crate::Category::Queries,
+            support::subject(SubjectKind::Query, query),
+        );
+        finding.queries = vec![QueryRef { id: query.clone(), plan_node: None, note: None }];
+        finding.facts.refine_role = Some(FindingRole::PlanRegression);
+        let change = FindingPlanChange { from: "8".into(), to: "47".into() };
+        finding.facts.plan_change = Some(change.clone());
+        assert!(timeline(&snapshot, &finding, false, access).is_none());
+        finding.facts.plan_timeline = Some(PlanTimelineWording {
+            query: query.clone(),
+            change,
+            single_query: "This query changed plans.".into(),
+            named_query: "The named query changed plans.".into(),
+        });
+        assert_eq!(timeline(&snapshot, &finding, true, access).as_deref(), Some("The named query changed plans."));
+        finding.facts.plan_change.as_mut().unwrap().to = "54".into();
+        assert!(timeline(&snapshot, &finding, true, access).is_none());
+    }
 
     #[test]
     fn a_native_recommendation_does_not_absorb_another_population_timeline_or_heavy_query() {

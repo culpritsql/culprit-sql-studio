@@ -1,5 +1,5 @@
 //! One closed nomination owner consumes existing authenticated followup rows; no native work is admitted here.
-use super::{postgres::PostgresQuestionReceipts, *};
+use super::{mysql::MysqlQuestionReceipts, postgres::PostgresQuestionReceipts, *};
 
 impl SourceReadFocus {
     pub fn from_followup_input(
