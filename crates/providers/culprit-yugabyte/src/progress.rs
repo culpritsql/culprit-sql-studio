@@ -5,7 +5,8 @@ use crate::{
 use culprit_core::{QueryProgress, Result, format, t, telemetry::*};
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
-use culprit_pgwire::{Connector, NativeRead, ReadSession, Row};
+use culprit_pgwire::rows::Row;
+use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
 
 mod index;
 mod reader;
@@ -157,10 +158,10 @@ pub(crate) async fn read_session(
     id: &str,
     with_plan: bool,
 ) -> Result<(QueryProgress, bool)> {
-    read_from(&mut culprit_pgwire::BorrowedRead::new(session), id, with_plan, crate::fixture_owner()).await
+    read_from(&mut culprit_pgwire_host::BorrowedRead::new(session), id, with_plan, crate::fixture_owner()).await
 }
 pub(crate) async fn read_from(
-    session: &mut impl culprit_pgwire::NoticeRead,
+    session: &mut impl culprit_pgwire_host::NoticeRead,
     id: &str,
     with_plan: bool,
     owner: culprit_core::ResolvedEngine,
@@ -282,7 +283,7 @@ pub(crate) async fn read_from(
         && !worker
         && !partial
         && progress.statement.is_some()
-        && (row.flag("own") || !culprit_pgwire::elevated_read(session).await?);
+        && (row.flag("own") || !culprit_pgwire_host::elevated_read(session).await?);
     Ok((progress, allowed))
 }
 

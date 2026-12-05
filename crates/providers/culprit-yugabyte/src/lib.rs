@@ -29,7 +29,7 @@ mod wire;
 #[doc(hidden)]
 pub fn native_test_connector(
     connection: culprit_core::ResolvedConnection<'_>,
-) -> culprit_core::Result<culprit_pgwire::Connector> {
+) -> culprit_core::Result<culprit_pgwire_host::Connector> {
     wire::connector(connection)
 }
 #[cfg(test)]
@@ -43,7 +43,7 @@ use culprit_core::{
     AuthKind, ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
     SnapshotAcquisition, SnapshotOptions, t,
 };
-use culprit_pgwire::{Connector, INTERACTIVE, SqlExecutor, query_one};
+use culprit_pgwire_host::{Connector, INTERACTIVE, SqlExecutor, query_one};
 
 /// Native source declarations share the dispatch catalog; live availability and work-cost qualification remain separate.
 pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
@@ -170,7 +170,7 @@ impl YugabyteProvider {
     pub(crate) async fn recorded_local_text(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<String> {
         let mut reader = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
         let result = async {
-            if !culprit_pgwire::elevated_read(&mut reader).await? {
+            if !culprit_pgwire_host::elevated_read(&mut reader).await? {
                 return Ok(statement.sql().into());
             }
             let id = statement.source_id().ok_or_else(crate::trust::not_its_own)?;
@@ -236,7 +236,7 @@ impl Provider for YugabyteProvider {
         let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
         let result: Result<String> = async {
             let probe = probe::read_from(&mut session).await?;
-            let text = if culprit_pgwire::elevated_read(&mut session).await? {
+            let text = if culprit_pgwire_host::elevated_read(&mut session).await? {
                 let id = statement.source_id().ok_or_else(crate::trust::not_its_own)?;
                 if probe.cluster {
                     global::nodes_from(&mut session).await?;

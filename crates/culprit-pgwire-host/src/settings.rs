@@ -1,9 +1,7 @@
 //! Native `pg_settings` SQL builder and decoder, with an explicit allowlist and scope supplied by each provider.
-use crate::{
-    helpers::{flag, invalid, text},
-    rows::Row,
-};
+use crate::helpers::{flag, invalid, text};
 use culprit_core::{MeasurementScope, Result, telemetry::*};
+use culprit_pgwire::rows::Row;
 
 use crate::ArrayParameter;
 pub fn parameter<'a>(names: impl IntoIterator<Item = &'a str>) -> ArrayParameter {

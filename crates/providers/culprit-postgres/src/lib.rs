@@ -4,9 +4,9 @@ mod builtin_safety;
 pub use builtin_safety::verify as verify_builtin_safety;
 mod catalog;
 mod collect;
-pub(crate) use culprit_pgwire::connect;
+pub(crate) use culprit_pgwire_host::connect;
 mod deadlocks;
-pub(crate) use culprit_pgwire::generic;
+pub(crate) use culprit_pgwire_host::generic;
 mod jobs;
 mod memory;
 mod native;
@@ -18,7 +18,10 @@ mod progress;
 mod read;
 mod recorded;
 pub(crate) mod rows {
-    pub(crate) use culprit_pgwire::rows::*;
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) use culprit_pgwire::rows::tagged;
+    pub(crate) use culprit_pgwire::rows::{Row, TAG};
+    pub(crate) use culprit_pgwire_host::rows::{iso, query, query_one, quote_ident_for};
 
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn quote_ident(name: &str) -> String {
@@ -33,7 +36,7 @@ mod tables;
 mod telemetry;
 mod timescale;
 mod trust;
-pub mod wire;
+mod wire;
 mod workload;
 
 use async_trait::async_trait;
@@ -43,7 +46,7 @@ use culprit_core::{
     SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions, WaitStat,
     limits::OBSERVE_TIMEOUT, t,
 };
-use culprit_pgwire::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
+use culprit_pgwire_host::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
 pub use workload::{leading_keyword, plannable};
 
 /// Native source declarations share the dispatch catalog; live availability and work-cost qualification remain separate.

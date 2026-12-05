@@ -4,8 +4,9 @@ use culprit_core::MeasurementContextExt;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::{CounterScope, Coverage, SourceState};
-use culprit_pgwire::{BorrowedRead, COLLECTOR};
-use culprit_pgwire::{INTERACTIVE, query_one, tagged};
+use culprit_pgwire::rows::tagged;
+use culprit_pgwire_host::{BorrowedRead, COLLECTOR};
+use culprit_pgwire_host::{INTERACTIVE, query_one};
 use std::collections::BTreeSet;
 
 static CLUSTER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

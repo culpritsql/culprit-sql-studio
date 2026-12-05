@@ -3,6 +3,16 @@
 use super::iso_micros;
 use culprit_model::{Counter, UtcInstant};
 
+use culprit_model::{identity::NativeIdentity, plan::digest};
+
+/// Source-owned token bytes shared by PostgreSQL Activity and selected current-request readers.
+/// The caller validates native PID and generation facts; no SQL text or query hash establishes this token.
+pub fn statement_identity(pid: &str, backend_start: &str, query_start: &str) -> NativeIdentity {
+    NativeIdentity::new(digest(format!("{pid}|{backend_start}|{query_start}").as_bytes()))
+        .qualified("source", "pg_stat_activity")
+        .qualified("basis", "backend-query-start")
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ActivityRow {

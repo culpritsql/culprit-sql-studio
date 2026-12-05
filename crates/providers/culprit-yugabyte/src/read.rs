@@ -1,7 +1,8 @@
 //! App projections use the same owned PostgreSQL-wire reader as background observations.
-use culprit_pgwire::{ApplicationReadScope, Connector, INTERACTIVE};
-pub(crate) use culprit_pgwire::{
-    NoticeRead, QueryRead, ReadSession, Row, read_query as query, read_query_bounded as query_bounded,
+pub(crate) use culprit_pgwire::rows::Row;
+use culprit_pgwire_host::{ApplicationReadScope, Connector, INTERACTIVE};
+pub(crate) use culprit_pgwire_host::{
+    NoticeRead, QueryRead, ReadSession, read_query as query, read_query_bounded as query_bounded,
     read_query_one as query_one,
 };
 use std::time::Duration;

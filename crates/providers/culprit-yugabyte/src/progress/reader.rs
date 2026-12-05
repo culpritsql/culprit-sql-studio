@@ -2,7 +2,7 @@
 use super::index;
 use crate::native::{self, metadata};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_pgwire::{NoticeRead, activity};
+use culprit_pgwire_host::{NoticeRead, activity};
 
 pub(super) async fn capture(
     reader: &mut impl NoticeRead,
@@ -102,6 +102,7 @@ async fn actor(
         &culprit_yugabyte_knowledge::family::activity::target_query(false, pid, "'client backend'", ""),
         &metadata.probe.oid.to_string(),
         budget,
+        culprit_yugabyte_knowledge::family::activity::statement_identity,
     )
     .await?;
     let Some(record) = frame.records.first() else { return Ok(None) };

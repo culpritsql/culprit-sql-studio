@@ -20,7 +20,7 @@ use crate::read::{NativeRead, ReadSession};
 use crate::rows::Row;
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_pgwire::catalog::KindExt;
+use culprit_pgwire_host::catalog::KindExt;
 use culprit_read::ReadBatch;
 pub(crate) use recipes::{declarations, open as source, profile_selectors, profile_source};
 use snapshot_io::SnapshotIo;
@@ -522,7 +522,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
         self.check_profile()?;
         if matches!(self.recipe, Recipe::Catalog(_) | Recipe::Replication) {
             self.rows_read += batch.rows.len();
-            culprit_pgwire::read::check_declaration_limit(self.rows_read, self.budget.max_snapshot_rows as usize)?;
+            culprit_pgwire_host::read::check_declaration_limit(self.rows_read, self.budget.max_snapshot_rows as usize)?;
         }
         Ok(batch)
     }

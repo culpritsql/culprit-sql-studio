@@ -79,7 +79,7 @@ pub(crate) async fn collect(
                     LIMIT as u32,
                 )?;
                 let rows =
-                    session.query_array_rows(&sql, culprit_pgwire::ArrayParameter::Signed(ids), LIMIT + 1).await?;
+                    session.query_array_rows(&sql, culprit_pgwire_host::ArrayParameter::Signed(ids), LIMIT + 1).await?;
                 crate::probe::require_all_stats_from(session).await?;
                 let truncated = rows.len() > LIMIT;
                 Ok((rows.into_iter().take(LIMIT).collect(), truncated))

@@ -28,7 +28,7 @@ const STATEMENT_INFO: &str = "EXISTS(
       AND pg_catalog.has_table_privilege(c.oid,'SELECT')
       AND pg_catalog.has_function_privilege(p.oid,'EXECUTE'))";
 
-pub(crate) async fn require_all_stats_from(reader: &mut impl culprit_pgwire::QueryRead) -> Result<()> {
+pub(crate) async fn require_all_stats_from(reader: &mut impl culprit_pgwire_host::QueryRead) -> Result<()> {
     if crate::read::query_one(reader, &format!("SELECT {ALL_STATS} AS allowed"))
         .await?
         .is_some_and(|r| r.flag("allowed"))
@@ -98,14 +98,14 @@ pub(crate) fn timestamp(expression: &str) -> String {
 pub(crate) async fn read(client: &Client) -> Result<Probe> {
     read_from(&mut &*client).await
 }
-async fn one(reader: &mut impl culprit_pgwire::QueryRead, sql: &str) -> Result<culprit_pgwire::Row> {
+async fn one(reader: &mut impl culprit_pgwire_host::QueryRead, sql: &str) -> Result<culprit_pgwire::rows::Row> {
     let mut rows = reader.query(sql, 2).await?;
     if rows.len() != 1 {
         return Err(Error::invalid(t!("provider.yugabyte.error.no_identity")));
     }
     Ok(rows.remove(0))
 }
-pub(crate) async fn read_from(reader: &mut impl culprit_pgwire::QueryRead) -> Result<Probe> {
+pub(crate) async fn read_from(reader: &mut impl culprit_pgwire_host::QueryRead) -> Result<Probe> {
     // The initial probe is deliberately independent of all PostgreSQL/DocDB size and heap APIs.
     let row = one(
         reader,

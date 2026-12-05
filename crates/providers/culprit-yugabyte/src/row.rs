@@ -46,7 +46,7 @@ impl<'a> Columns<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_pgwire::Row;
+    use culprit_pgwire::rows::Row;
 
     #[test]
     fn declared_columns_distinguish_missing_null_malformed_and_measured_zero() {

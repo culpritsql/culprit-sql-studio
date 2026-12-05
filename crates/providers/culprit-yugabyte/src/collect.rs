@@ -2,7 +2,7 @@ use crate::{YugabyteProvider, catalog, probe, sources, workload};
 use culprit_core::coverage::CoverageExt as _;
 use culprit_core::engine_ids;
 use culprit_core::{Capability, Coverage, SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, SnapshotOptions, StatisticsInfo};
-use culprit_pgwire::{COLLECTOR, ReadSession};
+use culprit_pgwire_host::{COLLECTOR, ReadSession};
 use std::time::Instant;
 
 pub(crate) async fn snapshot(
@@ -134,14 +134,14 @@ async fn observe(
 
 pub(crate) async fn capture_plans(
     provider: &YugabyteProvider,
-    session: &mut impl culprit_pgwire::NoticeRead,
+    session: &mut impl culprit_pgwire_host::NoticeRead,
     probe: &probe::Probe,
     workload: &mut culprit_core::Workload,
     requested: u32,
     coverage: &mut Coverage,
 ) {
     use crate::trust::own_ysql_text_from;
-    use culprit_pgwire::elevated_read;
+    use culprit_pgwire_host::elevated_read;
     use tokio::time::{Instant, timeout_at};
     if workload.queries.is_empty() {
         return;

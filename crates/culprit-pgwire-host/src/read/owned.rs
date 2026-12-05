@@ -1,7 +1,7 @@
 use super::response::{ReadOutput, ReadRow, ReadRows};
 use super::*;
-use crate::rows::monitoring;
 use culprit_core::telemetry::{ReadProgress, ReadTaskOutcome};
+use culprit_pgwire::{Response, send_read};
 use futures_util::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio_postgres::SimpleQueryMessage;
@@ -145,10 +145,12 @@ async fn drain(
     output: ReadOutput,
 ) -> NativeResult<ReadRows> {
     progress.started.store(true, Ordering::Release);
-    let sql = policy.sql(&monitoring(&request.sql));
-    match &request.dispatch {
-        ReadDispatch::Simple => {
-            let stream = client.simple_query_raw(&sql).await.map_err(NativeReadFailure::from)?;
+    let parameter = match &request.dispatch {
+        ReadDispatch::Simple => None,
+        ReadDispatch::Array(values) => Some(values.value()),
+    };
+    match send_read(client, &request.sql, policy.statement_suffix, parameter).await? {
+        Response::Text(stream) => {
             let stream = stream.map(|message| {
                 message.map(|message| match message {
                     SimpleQueryMessage::RowDescription(_) => Message::Description,
@@ -158,9 +160,7 @@ async fn drain(
             });
             drain_messages(stream, request, progress, limits, output).await
         }
-        ReadDispatch::Array(values) => {
-            let parameters = [values.value()];
-            let stream = client.query_raw(sql.as_str(), parameters).await.map_err(NativeReadFailure::from)?;
+        Response::Typed(stream) => {
             let stream = stream.map(|row| row.map(|row| Message::Row(ReadRow::Native(row))));
             drain_messages(stream, request, progress, limits, output).await
         }

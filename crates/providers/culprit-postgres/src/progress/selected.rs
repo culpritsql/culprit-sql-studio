@@ -42,7 +42,7 @@ pub(super) fn observation(
     work: PostgresMaintenanceWork,
 ) -> Result<PostgresMaintenanceProgressObservation> {
     let actor = actor(row, database_oid, expected)?;
-    let statement = culprit_core::engines::postgres_activity_statement_identity(
+    let statement = culprit_postgres_knowledge::family::activity::statement_identity(
         &actor.session.id,
         &actor.session.generation,
         &actor.request.as_ref().ok_or_else(native::invalid)?.generation,

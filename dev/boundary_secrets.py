@@ -44,7 +44,8 @@ ACCESS_CEILINGS = {
     "culprit-notify-github": (2, 0),
     "culprit-notify-pagerduty": (1, 0),
     "culprit-notify-webhook": (1, 0),
-    "culprit-pgwire": (3, 0),
+    "culprit-pgwire": (0, 0),
+    "culprit-pgwire-host": (3, 0),
     "culprit-postgres-provider": (3, 0),
     "culprit-store-adx": (8, 0),
     "culprit-store-clickhouse": (3, 0),
@@ -55,7 +56,7 @@ INPUTS = {
     ("culprit-workspace", "NewConnection", "password"): "Secret",
     ("culprit-workspace", "NewConnection", "input"): "Secret",
     # These three configurations keep a driver-owned password between dials.
-    ("culprit-pgwire", "Connector", "config"): ("tokio_postgres", "Config"),
+    ("culprit-pgwire-host", "Connector", "config"): ("tokio_postgres", "Config"),
     ("culprit-mssql-provider", "Pool", "config"): ("tiberius", "Config"),
     ("culprit-mysql-provider", "Connector", "base"): ("mysql_async", "OptsBuilder"),
 }

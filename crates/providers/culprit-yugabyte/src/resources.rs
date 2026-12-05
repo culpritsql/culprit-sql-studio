@@ -2,9 +2,10 @@
 use crate::global;
 use culprit_core::{Coverage, Error, ErrorCode, MemoryLimit, NodeResource, NodeResources, ProcessMemory, Result};
 use culprit_model::Counter;
-use culprit_pgwire::NoticeRead;
+use culprit_pgwire::ObservedSession;
 #[cfg(test)]
-use culprit_pgwire::{BorrowedRead, ObservedSession};
+use culprit_pgwire_host::BorrowedRead;
+use culprit_pgwire_host::NoticeRead;
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
     docdb::{NodeId, NodeResources as NativeResources, resources_sql},

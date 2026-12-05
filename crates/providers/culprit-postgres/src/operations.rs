@@ -143,7 +143,7 @@ fn freeze_age(row: &crate::rows::Row) -> Option<culprit_postgres_knowledge::main
     use culprit_model::Counter;
     let count = |alias| row.value(alias).flatten().and_then(|value| Counter::parse(value).ok());
     Some(culprit_postgres_knowledge::maintenance::FreezeAge {
-        subject: culprit_pgwire::helpers::text(row, "subject").ok()?,
+        subject: culprit_pgwire_host::helpers::text(row, "subject").ok()?,
         xid_age: None,
         multixact_age: count("age"),
         freeze_max_age: count("freeze_max"),
@@ -154,7 +154,7 @@ fn archive_row(
     row: &crate::rows::Row,
 ) -> culprit_core::Result<culprit_postgres_knowledge::maintenance::ArchiveCounters> {
     use culprit_model::{Counter, UtcInstant};
-    use culprit_pgwire::helpers::invalid;
+    use culprit_pgwire_host::helpers::invalid;
     let value = |alias| row.value(alias).ok_or_else(invalid);
     let at = |alias| value(alias)?.map(UtcInstant::parse).transpose();
     Ok(culprit_postgres_knowledge::maintenance::ArchiveCounters {

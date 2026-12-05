@@ -1,7 +1,8 @@
 use super::*;
 use crate::sources;
 use culprit_core::operations::IndexUsageScope;
-use culprit_pgwire::{QueryRead, Row};
+use culprit_pgwire::rows::Row;
+use culprit_pgwire_host::QueryRead;
 use std::collections::VecDeque;
 
 const FIRST: &str = "11111111111111111111111111111111";

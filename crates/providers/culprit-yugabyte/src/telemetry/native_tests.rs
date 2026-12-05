@@ -192,7 +192,8 @@ async fn operational_sources_keep_sampling_and_retained_history_distinct_and_hea
 #[tokio::test]
 #[ignore = "requires the owned YugabyteDB fixture"]
 async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_sql_reads() {
-    use culprit_pgwire::{INTERACTIVE, tagged};
+    use culprit_pgwire::rows::tagged;
+    use culprit_pgwire_host::INTERACTIVE;
     let provider = crate::YugabyteProvider::new(&spec()).unwrap();
     let owner = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     owner.batch_execute(&tagged("SET application_name='culprit_telemetry_owner'; BEGIN READ WRITE; UPDATE public.orders SET total=total WHERE id=42")).await.unwrap();
@@ -253,7 +254,7 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
 #[ignore = "requires the owned YugabyteDB fixture"]
 async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_never_touch_the_unsafe_view() {
     let roster = culprit_portable_roster::builtin_roster();
-    use culprit_pgwire::INTERACTIVE;
+    use culprit_pgwire_host::INTERACTIVE;
     let provider = crate::YugabyteProvider::new(&spec()).unwrap();
     let client = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     client

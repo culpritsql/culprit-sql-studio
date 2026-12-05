@@ -2,7 +2,8 @@
 use crate::YugabyteProvider;
 use culprit_core::engine_ids;
 use culprit_core::{ConnectionSpec, ExplainMode, Provider};
-use culprit_pgwire::{INTERACTIVE, query_one, tagged};
+use culprit_pgwire::rows::tagged;
+use culprit_pgwire_host::{INTERACTIVE, query_one};
 
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]

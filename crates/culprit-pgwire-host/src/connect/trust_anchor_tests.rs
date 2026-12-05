@@ -1,6 +1,13 @@
 use super::*;
+use rustls::{RootCertStore, SignatureScheme, client::danger::ServerCertVerifier};
+use rustls_pki_types::{CertificateDer, ServerName, UnixTime, pem::PemObject};
+
 use rustls_pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, TrustAnchor};
 use std::{collections::HashSet, fs, path::PathBuf};
+
+fn roots(path: Option<&str>) -> Result<RootCertStore> {
+    culprit_pgwire::tls::roots(path).map_err(map_tls_failure)
+}
 
 type AnchorId<'a> = (&'a [u8], &'a [u8]);
 

@@ -7,7 +7,7 @@ pub(super) trait SnapshotIo: NativeRead {
         &mut self,
         sql: &str,
         row_limit: usize,
-        parameter: Option<culprit_pgwire::ArrayParameter>,
+        parameter: Option<culprit_pgwire_host::ArrayParameter>,
     ) -> Result<()>;
     async fn next_batch(&mut self) -> Result<ReadBatch<Row>>;
 }
@@ -17,7 +17,7 @@ impl SnapshotIo for ReadSession {
         &mut self,
         sql: &str,
         row_limit: usize,
-        parameter: Option<culprit_pgwire::ArrayParameter>,
+        parameter: Option<culprit_pgwire_host::ArrayParameter>,
     ) -> Result<()> {
         match parameter {
             Some(values) => self.begin_array_stream(sql, values, row_limit).await,

@@ -1,6 +1,7 @@
 //! Shared row decoding and SQL helpers for PostgreSQL-wire catalogs and activity projections.
-use crate::{read::QueryRead, rows::Row};
+use crate::read::QueryRead;
 use culprit_core::{Result, telemetry::CollectionStop};
+use culprit_pgwire::rows::Row;
 
 pub fn invalid() -> culprit_core::Error {
     CollectionStop::InvalidPage.error()

@@ -1,10 +1,11 @@
-//! Compatibility re-export of `culprit-pgwire` plus PostgreSQL live-fixture preview & HypoPG tests.
-pub use culprit_pgwire::*;
+//! PostgreSQL session ownership, plan capabilities and native plan decoding.
+use culprit_pgwire_host::{GenericPlan, PlanPolicy, WirePolicy};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use culprit_core::{ConnectionSpec, ExplainMode, Provider};
+    use culprit_pgwire::rows::tagged;
+    use culprit_pgwire_host::{INTERACTIVE, map_error, query_one};
 
     #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL database and CULPRIT_PREVIEW_PG_PORT / DATABASE / PASSWORD"]
@@ -87,7 +88,7 @@ mod tests {
 }
 
 use culprit_core::{Error, ErrorCode, Plan, PlanKind, ResolvedConnection, ResolvedEngine, Result, t};
-use culprit_pgwire::executor::VirtualIndexes;
+use culprit_pgwire_host::executor::VirtualIndexes;
 use culprit_postgres_portable::ID;
 
 pub(crate) static POLICY: WirePolicy = WirePolicy {
@@ -102,8 +103,8 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     },
 };
 
-pub(crate) fn connector(connection: ResolvedConnection<'_>) -> Result<culprit_pgwire::Connector> {
-    culprit_pgwire::Connector::new_in(connection, &POLICY)
+pub(crate) fn connector(connection: ResolvedConnection<'_>) -> Result<culprit_pgwire_host::Connector> {
+    culprit_pgwire_host::Connector::new_in(connection, &POLICY)
 }
 
 pub(crate) const MIN_GENERIC_VERSION: u32 = 120_000;
@@ -160,24 +161,22 @@ fn live_explain_uses_its_owner_registration() {
 #[cfg(test)]
 #[tokio::test]
 async fn wire_applies_owner_decoration_once_to_setup_reads_preparation_and_cleanup() {
-    use culprit_pgwire::{
-        connect::session_setup,
-        wire_fixture::{Send, capture_sql},
-    };
-    let setup = session_setup(culprit_pgwire::INTERACTIVE);
+    use culprit_pgwire::wire_fixture::{Send, capture_sql};
+    use culprit_pgwire_host::connect::session_setup;
+    let setup = session_setup(culprit_pgwire_host::INTERACTIVE);
     for (operation, sql) in [
         (Send::Batch, setup.as_str()),
         (Send::Monitoring, "SELECT 1"),
         (Send::Prepare, "SELECT $1::integer"),
         (Send::Batch, "ROLLBACK"),
     ] {
-        let captured = capture_sql(&POLICY, operation, sql).await;
+        let captured = capture_sql(POLICY.statement_suffix, operation, sql).await;
         if matches!(operation, Send::Monitoring) {
             let digest = culprit_core::telemetry::digest(sql.as_bytes());
             assert!(captured.contains(&format!("/* culprit:monitor */ /* culprit:template:{digest} */")));
         }
         assert!(captured.ends_with("/* culprit */"));
         assert_eq!(captured.matches("__YB_STAT_PLANS_SKIP").count(), 0);
-        assert!(captured.starts_with(sql.strip_suffix(culprit_pgwire::TAG).unwrap_or(sql).trim_end()));
+        assert!(captured.starts_with(sql.strip_suffix(culprit_pgwire::rows::TAG).unwrap_or(sql).trim_end()));
     }
 }

@@ -2,7 +2,7 @@
 use super::*;
 use culprit_core::{MeasurementScope, telemetry::*};
 
-pub use culprit_pgwire::settings::parameter;
+pub use culprit_pgwire_host::settings::parameter;
 pub use culprit_postgres_knowledge::family::settings::query;
 
 mod scan;
@@ -59,12 +59,12 @@ pub(crate) fn capture_query(limit: usize) -> String {
     query(&capture_names().collect::<Vec<_>>(), limit)
 }
 
-pub(crate) fn capture_parameter() -> culprit_pgwire::ArrayParameter {
+pub(crate) fn capture_parameter() -> culprit_pgwire_host::ArrayParameter {
     parameter(capture_names())
 }
 
 pub(crate) fn decode(row: &Row) -> Result<SettingObservation> {
-    culprit_pgwire::settings::decode_native(
+    culprit_pgwire_host::settings::decode_native(
         row,
         capture_names(),
         MeasurementScope::Server,
@@ -79,7 +79,7 @@ mod tests {
     fn capture_allowlist_excludes_credentials_and_retains_native_scope_and_units() {
         let sql = capture_query(1000);
         assert!(sql.contains("name=ANY($1::text[])"));
-        let culprit_pgwire::ArrayParameter::Text(names) = capture_parameter() else {
+        let culprit_pgwire_host::ArrayParameter::Text(names) = capture_parameter() else {
             panic!("settings bind a text array");
         };
         assert!(names.iter().any(|name| name == "track_io_timing"));

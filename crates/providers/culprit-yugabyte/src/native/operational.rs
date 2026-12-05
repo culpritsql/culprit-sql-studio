@@ -1,7 +1,7 @@
 //! Bounded native observations share their application readers. Samples and retained records never become rates.
 use super::{metadata::Metadata, *};
 use culprit_core::{MeasurementScope, SnapshotOptions};
-use culprit_pgwire::{QueryRead, ReadSession};
+use culprit_pgwire_host::{QueryRead, ReadSession};
 use std::collections::BTreeMap;
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {

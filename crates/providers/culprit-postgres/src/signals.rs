@@ -254,7 +254,7 @@ async fn storage(
 
 fn heap_storage(row: &Row) -> culprit_core::Result<culprit_postgres_knowledge::maintenance::HeapStorage> {
     use culprit_model::Counter;
-    use culprit_pgwire::helpers::{integer, invalid, text};
+    use culprit_pgwire_host::helpers::{integer, invalid, text};
     let optional = |alias| row.value(alias).ok_or_else(invalid);
     let count = |alias| optional(alias)?.map(Counter::parse).transpose();
     let real = |alias| {

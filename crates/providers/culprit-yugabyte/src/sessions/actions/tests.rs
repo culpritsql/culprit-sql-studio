@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::engine_ids;
-use culprit_pgwire::Row;
+use culprit_pgwire::rows::Row;
 use serde_json::json;
 use std::collections::VecDeque;
 

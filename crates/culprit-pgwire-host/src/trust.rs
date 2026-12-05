@@ -1,9 +1,9 @@
 //! Planner privilege isolation for PostgreSQL-wire engines (`EXPLAIN` evaluates reachable functions/operators).
-use crate::WireClient;
 use culprit_core::{Error, Result};
+use culprit_pgwire::WireClient;
 
 use crate::connect::map_error;
-use crate::rows::tagged;
+use culprit_pgwire::rows::tagged;
 
 /// Culprit's own statements here: the catalog first and only, temporary objects last.
 pub const CATALOG_PATH: &str = "SET LOCAL search_path = pg_catalog, pg_temp";
@@ -141,7 +141,7 @@ mod tests {
         }
         #[async_trait::async_trait]
         impl crate::read::QueryRead for Reader {
-            async fn query(&mut self, sql: &str, _limit: usize) -> Result<Vec<crate::rows::Row>> {
+            async fn query(&mut self, sql: &str, _limit: usize) -> Result<Vec<culprit_pgwire::rows::Row>> {
                 self.calls.push(sql.to_owned());
                 Ok(vec![])
             }

@@ -1540,15 +1540,31 @@ name = "culprit-pgwire"
 version = "0.6.5"
 dependencies = [
  "async-trait",
- "culprit-core",
  "culprit-model",
+ "culprit-protocol",
+ "culprit-read",
+ "futures-util",
+ "rustls",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-postgres",
+ "tokio-postgres-rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "culprit-pgwire-host"
+version = "0.6.5"
+dependencies = [
+ "async-trait",
+ "culprit-core",
+ "culprit-pgwire",
  "culprit-portable-roster",
  "culprit-protocol",
  "culprit-read",
  "futures-util",
  "rustls",
  "rustls-pki-types",
- "serde",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -1636,6 +1652,7 @@ dependencies = [
  "culprit-evidence",
  "culprit-model",
  "culprit-pgwire",
+ "culprit-pgwire-host",
  "culprit-plans",
  "culprit-portable-roster",
  "culprit-postgres-knowledge",
@@ -1832,6 +1849,7 @@ dependencies = [
  "culprit-notify-slack",
  "culprit-notify-teams",
  "culprit-notify-webhook",
+ "culprit-pgwire-host",
  "culprit-plans",
  "culprit-portable-roster",
  "culprit-postgres-portable",
@@ -1898,6 +1916,7 @@ dependencies = [
  "culprit-core",
  "culprit-model",
  "culprit-pgwire",
+ "culprit-pgwire-host",
  "culprit-plans",
  "culprit-portable-roster",
  "culprit-read",

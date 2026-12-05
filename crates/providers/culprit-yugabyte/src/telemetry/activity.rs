@@ -2,7 +2,7 @@
 use super::*;
 use culprit_core::MeasurementScope;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_pgwire::{NativeRead, activity as sql_activity};
+use culprit_pgwire_host::{NativeRead, activity as sql_activity};
 const MAX_BASELINE_ROWS: u32 = 500;
 const MAX_BASELINE_QUERIES: u32 = 8; // Three metadata reads at either bound, one local frame and owned setup.
 pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
@@ -39,7 +39,7 @@ pub(super) fn source(connector: Connector, request: &CollectionRequest) -> Resul
     )?))
 }
 #[async_trait::async_trait]
-impl<R: NativeRead + culprit_pgwire::NoticeRead> ObservationReader for ActivityReader<R> {
+impl<R: NativeRead + culprit_pgwire_host::NoticeRead> ObservationReader for ActivityReader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
         let capture = capture(&mut self.io, &self.host, self.port, request).await?;
         self.verified = Some(capture.description.clone());
@@ -59,7 +59,7 @@ impl<R: NativeRead + culprit_pgwire::NoticeRead> ObservationReader for ActivityR
     }
 }
 
-async fn capture<R: culprit_pgwire::NoticeRead>(
+async fn capture<R: culprit_pgwire_host::NoticeRead>(
     reader: &mut R,
     host: &str,
     port: u16,
@@ -73,8 +73,14 @@ async fn capture<R: culprit_pgwire::NoticeRead>(
         ",a.yb_backend_xid::text AS transaction_id",
         request.budget.max_snapshot_rows as usize + 1,
     );
-    let read =
-        sql_activity::observe_baseline_rows(reader, &sql, &before.probe.oid.to_string(), &request.budget).await?;
+    let read = sql_activity::observe_baseline_rows(
+        reader,
+        &sql,
+        &before.probe.oid.to_string(),
+        &request.budget,
+        culprit_yugabyte_knowledge::family::activity::statement_identity,
+    )
+    .await?;
     let after = metadata::read(reader, host, port).await?;
     if !before.same_activity_source(&after) {
         return Err(CollectionStop::SourceChanged.error());

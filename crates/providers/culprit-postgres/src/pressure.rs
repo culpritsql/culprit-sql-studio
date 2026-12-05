@@ -124,7 +124,8 @@ fn database_signals(read: &culprit_core::ConnectionOutcomeSnapshot, p: &mut Pres
 
 fn checkpoint_counts(row: &crate::rows::Row) -> Result<culprit_postgres_knowledge::maintenance::Checkpoints> {
     use culprit_model::Counter;
-    let count = |alias| row.value(alias).ok_or_else(culprit_pgwire::helpers::invalid)?.map(Counter::parse).transpose();
+    let count =
+        |alias| row.value(alias).ok_or_else(culprit_pgwire_host::helpers::invalid)?.map(Counter::parse).transpose();
     Ok(culprit_postgres_knowledge::maintenance::Checkpoints { timed: count("timed")?, requested: count("requested")? })
 }
 

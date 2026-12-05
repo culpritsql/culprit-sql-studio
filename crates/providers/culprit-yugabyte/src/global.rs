@@ -34,10 +34,10 @@ pub(crate) async fn configured_name(client: &mut impl QueryRead, base: &str) -> 
 
 #[cfg(test)]
 pub(crate) async fn nodes(session: &ObservedSession) -> Result<BTreeSet<String>> {
-    nodes_from(&mut culprit_pgwire::BorrowedRead::new(session)).await
+    nodes_from(&mut culprit_pgwire_host::BorrowedRead::new(session)).await
 }
 pub(crate) const MAX_FANOUT_NODES: usize = 16;
-pub(crate) async fn nodes_from(reader: &mut impl culprit_pgwire::NoticeRead) -> Result<BTreeSet<String>> {
+pub(crate) async fn nodes_from(reader: &mut impl culprit_pgwire_host::NoticeRead) -> Result<BTreeSet<String>> {
     let before = reader.notices();
     let rows = reader
         .query(

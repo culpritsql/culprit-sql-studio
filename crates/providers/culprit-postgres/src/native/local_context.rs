@@ -179,7 +179,7 @@ impl<R: QueryRead> QueryRead for SameConnection<'_, R> {
     async fn query_array_rows(
         &mut self,
         sql: &str,
-        values: culprit_pgwire::ArrayParameter,
+        values: culprit_pgwire_host::ArrayParameter,
         limit: usize,
     ) -> Result<Vec<Row>> {
         self.check()?;

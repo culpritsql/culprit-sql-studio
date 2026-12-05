@@ -1,12 +1,12 @@
 //! Bounded result display. Writes are drained through command completion so truncation cannot hide a late error
 //! or report a committed write before PostgreSQL finishes it.
-use crate::rows::SimpleQuery;
 use culprit_core::{
     Result, ResultSet,
     format::digits,
     limits::{MAX_RESULT_ROWS, ResultBudget, row_bytes},
     t,
 };
+use culprit_pgwire::rows::SimpleQuery;
 use futures_util::TryStreamExt;
 use serde_json::Value;
 use tokio_postgres::{SimpleQueryMessage, types::Type};
@@ -87,7 +87,7 @@ mod tests {
     use serde_json::Value;
     use tokio::io::AsyncReadExt;
 
-    use crate::wire_fixture::{connected_peer, message};
+    use culprit_pgwire::wire_fixture::{connected_peer, message};
     use tokio_postgres::Client;
 
     async fn peer(values: Vec<String>, late_error: bool) -> (Client, tokio::task::JoinHandle<()>) {
@@ -125,18 +125,13 @@ mod tests {
 
     #[tokio::test]
     async fn abandoning_an_in_flight_read_fences_the_connection_even_during_finish() {
-        use crate::connect::{ObservedSession, SettledClient};
+        use culprit_pgwire::{ObservedSession, SettledClient};
 
         for finishing in [false, true] {
             let (client, connection, mut socket) = connected_peer().await;
             let fence = culprit_read::ReadFence::default();
-            let client = SettledClient::from_observed(ObservedSession {
-                client,
-                policy: crate::policy::fixture(culprit_core::engine_ids::POSTGRES),
-                notices: Default::default(),
-                connection,
-                fence: fence.clone(),
-            });
+            let client =
+                SettledClient::from_observed(ObservedSession::fixture(client, None, connection, fence.clone()));
             let mut query = Box::pin(client.simple_query("SELECT 1"));
             // Confirm the query reached the peer before dropping the caller without its response.
             tokio::select! {

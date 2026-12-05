@@ -2,15 +2,13 @@
 pub mod application;
 mod owned;
 pub(crate) mod response;
-use crate::{
-    connect::{Connector, SessionLimits, WireClient},
-    rows::Row,
-};
+use crate::connect::{Connector, SessionLimits};
 pub use application::ApplicationReadScope;
 use culprit_core::{
     Result,
     telemetry::{CollectionBudget, CollectionStop, ReadMetricsRecorder, ReadWorkMetrics, SourceShutdown},
 };
+use culprit_pgwire::{WireClient, rows::Row};
 use culprit_read::{ReadBatch, RowOutput, SettledSession, StreamingCursor, next_stream_batch};
 use response::{ReadOutput, ReadRows};
 use std::{
@@ -97,8 +95,7 @@ impl QueryRead for &WireClient {
         WireClient::batch_execute(self, sql).await.map_err(crate::connect::map_error)
     }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
-        let sql = self.policy.sql(sql);
-        let rows = self.raw.query_raw(sql.as_str(), [values.value()]).await.map_err(crate::connect::map_error)?;
+        let rows = self.query_array(sql, values.value()).await.map_err(crate::connect::map_error)?;
         response::text_projection(rows, limit).await
     }
     async fn query_text_array(
@@ -120,11 +117,11 @@ impl QueryRead for &Client {
         crate::rows::checked_query_with_state(*self, sql, row_limit).await
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
-        Client::batch_execute(self, &crate::rows::tagged(sql)).await.map_err(crate::connect::map_error)
+        Client::batch_execute(self, &culprit_pgwire::rows::tagged(sql)).await.map_err(crate::connect::map_error)
     }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
         let rows = self
-            .query_raw(crate::rows::tagged(sql).as_str(), [values.value()])
+            .query_raw(culprit_pgwire::rows::tagged(sql).as_str(), [values.value()])
             .await
             .map_err(crate::connect::map_error)?;
         response::text_projection(rows, limit).await
@@ -135,7 +132,9 @@ impl QueryRead for &Client {
         values: Vec<String>,
         _row_limit: usize,
     ) -> Result<Vec<tokio_postgres::Row>> {
-        Client::query(self, crate::rows::tagged(sql).as_str(), &[&values]).await.map_err(crate::connect::map_error)
+        Client::query(self, culprit_pgwire::rows::tagged(sql).as_str(), &[&values])
+            .await
+            .map_err(crate::connect::map_error)
     }
 }
 #[async_trait::async_trait]
@@ -336,8 +335,9 @@ impl ReadSession {
                 if let Some(attempt) = &attempt {
                     attempt.acquired(self.connection_generation);
                 }
-                self.notices = Some(session.notices.clone());
-                session.client
+                let (client, notices) = session.into_reader();
+                self.notices = Some(notices);
+                client
             }),
             Err(_) => {
                 self.fence.mark_uncertain();
