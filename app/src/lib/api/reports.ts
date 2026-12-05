@@ -1,5 +1,6 @@
 import type { ScanRecoveryRoute } from "../../gen/ScanRecoveryRoute";
 import type { ScanRecoveryStatus } from "../../gen/ScanRecoveryStatus";
+import type { SavedAdmissionTarget } from "../../gen/SavedAdmissionTarget";
 import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
 import type { ObservedScanAttempt } from "../../gen/ObservedScanAttempt";
 import type { Dashboard } from "../../gen/Dashboard";
@@ -16,7 +17,7 @@ import { decodeDesktopAttempt, requireScan } from "../provider-acquisition";
 
 export interface ReportsApi {
   scanRecoveryStatus(route: ScanRecoveryRoute): Promise<ScanRecoveryStatus>;
-  acknowledgeScanQuiescence(route: ScanRecoveryRoute, observationId: string, sourceQuiescent: true): Promise<void>;
+  acknowledgeScanQuiescence(original: SavedAdmissionTarget, observationId: string, sourceQuiescent: true): Promise<void>;
   latestReport(name: string, windowMinutes: number | null, population: NativeIdentity | null): Promise<Report | null>;
   reportAt(name: string, reportId: string): Promise<Report>;
   scan(name: string, windowMinutes: number | null, population: NativeIdentity | null, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean, recovery?: ScanRecovery): Promise<Report>;
@@ -37,7 +38,7 @@ type ScanRecovery = { retry?: ScanRecoveryRoute; captured(route: ScanRecoveryRou
 export function desktopReports(invoke: Invoke): ReportsApi {
   return {
     scanRecoveryStatus: (route) => invoke("scan_recovery_status", { route }),
-    acknowledgeScanQuiescence: (route, observationId, sourceQuiescent) => invoke("acknowledge_scan_quiescence", { route, observationId, sourceQuiescent }),
+    acknowledgeScanQuiescence: (original, observationId, sourceQuiescent) => invoke("acknowledge_scan_quiescence", { original, observationId, sourceQuiescent }),
     latestReport: (name, windowMinutes, population) => invoke("latest_report", { name, windowMinutes, population }),
     reportAt: (name, reportId) => invoke("report_at", { name, reportId }),
     scan: async (name, windowMinutes, population, acquisition, askedFor, recovery) => {

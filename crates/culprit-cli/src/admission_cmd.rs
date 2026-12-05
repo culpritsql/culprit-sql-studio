@@ -1,7 +1,8 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
-use culprit_core::Result;
+use culprit_core::{Result, telemetry::CollectionAdmissionRecord};
 use culprit_workspace::Workspace;
+use serde::Serialize;
 use serde_json::json;
 
 #[derive(Subcommand)]
@@ -19,14 +20,18 @@ pub(crate) enum AdmissionCommand {
 pub(crate) async fn run(workspace: &Workspace, command: AdmissionCommand, out: &Out) -> Result<u8> {
     match command {
         AdmissionCommand::Status => {
-            let pending = workspace.collection_admission_summary().await?;
+            let records = workspace.collection_admission_summary().await?;
+            let pending = records
+                .iter()
+                .map(|record| PendingAdmission::inspect(workspace, record))
+                .collect::<Result<Vec<_>>>()?;
             if out.format() == Format::Json {
                 out.value(&json!({ "pending": pending }));
             } else if pending.is_empty() {
                 out.done(&culprit_core::t!("collection.admission.quiet"));
             } else {
                 for record in pending {
-                    out.done(&status_message(&record.status)?.render());
+                    record.write(out)?;
                 }
             }
         }
@@ -43,6 +48,44 @@ pub(crate) async fn run(workspace: &Workspace, command: AdmissionCommand, out: &
         }
     }
     Ok(0)
+}
+
+#[derive(Serialize)]
+struct PendingAdmission<'a> {
+    #[serde(flatten)]
+    record: &'a CollectionAdmissionRecord,
+    current_name: Option<String>,
+    original_route_current: Option<bool>,
+}
+
+impl<'a> PendingAdmission<'a> {
+    fn inspect(workspace: &Workspace, record: &'a CollectionAdmissionRecord) -> Result<Self> {
+        let Some(original) = &record.original_target else {
+            return Ok(Self { record, current_name: None, original_route_current: None });
+        };
+        let current = workspace.current_scan_recovery_route(&original.route.connection_id)?;
+        let original_route_current = Some(current.as_ref() == Some(&original.route));
+        Ok(Self { record, current_name: current.map(|route| route.name), original_route_current })
+    }
+
+    fn write(&self, out: &Out) -> Result<()> {
+        out.done(&status_message(&self.record.status)?.render());
+        if let Some(target) = &self.record.original_target {
+            let unspecified = culprit_core::t!("collection.admission.unspecified");
+            let port = target.port.map(|port| port.to_string());
+            out.done(&culprit_core::t!(
+                "collection.admission.original_target",
+                engine = target.engine.as_str(),
+                host = target.host.as_deref().unwrap_or(&unspecified),
+                port = port.as_deref().unwrap_or(&unspecified),
+                database = target.database.as_deref().unwrap_or(&unspecified)
+            ));
+        }
+        if self.original_route_current == Some(false) {
+            out.done(&culprit_core::t!("collection.admission.route_changed"));
+        }
+        Ok(())
+    }
 }
 
 fn status_message(

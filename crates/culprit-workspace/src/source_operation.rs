@@ -6,9 +6,11 @@ use crate::{
 use culprit_admission::{SourceAdmission, SourceAdmissionScope, SourceGate, SourcePermit};
 use culprit_core::{
     ProviderCall, ProviderOperationObservation, ProviderReadDisposition, Result, Roster,
-    telemetry::{CollectionStop, ConnectionTestKind, SourceAdmissionRoute, SourceShutdown},
+    telemetry::{CollectionStop, ConnectionTestKind, SourceShutdown},
 };
-use culprit_protocol::{CollectionAdmissionRecord, ScanRecoveryRoute, ScanRecoveryStatus};
+use culprit_protocol::{
+    CollectionAdmissionRecord, SavedAdmissionTarget, ScanRecoveryRoute, ScanRecoveryStatus, SourceAdmissionStart,
+};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, Weak},
@@ -73,15 +75,10 @@ impl OperationRoute<'_> {
         }
     }
 
-    fn association(&self) -> SourceAdmissionRoute {
+    fn start(&self) -> SourceAdmissionStart {
         match self {
-            Self::Saved(route, Some(test)) => {
-                SourceAdmissionRoute::SavedConnectionTest { name: route.name.clone(), test: *test }
-            }
-            Self::Saved(route, None) => SourceAdmissionRoute::SavedConnection { name: route.name.clone() },
-            Self::Draft { invocation_id } => {
-                SourceAdmissionRoute::UnsavedConnectionTest { invocation_id: invocation_id.clone() }
-            }
+            Self::Saved(route, test) => saved_start(route, *test),
+            Self::Draft { invocation_id } => SourceAdmissionStart::Draft { invocation_id: invocation_id.clone() },
         }
     }
 
@@ -111,20 +108,26 @@ impl crate::Workspace {
         crate::store::validate_name(&target.connection_id)?;
         let scope = SourceAdmissionScope::saved(&target.connection_id);
         let record = SourceAdmission::inspect_scope(self.collection_admission_path(), scope).await?;
-        let current = self.store.find_by_id(&target.connection_id)?;
-        let can_retry = match &current {
-            Some((name, row)) if *name == target.name => {
-                self.connection_service().revision_for(name, row)? == target.revision
-            }
-            _ => false,
-        };
-        Ok(ScanRecoveryStatus { record, current_name: current.map(|(name, _)| name), can_retry })
+        let current = self.current_scan_recovery_route(&target.connection_id)?;
+        let can_retry = current.as_ref() == Some(target)
+            && record.original_target.as_ref().is_none_or(|original| original.route == *target);
+        Ok(ScanRecoveryStatus { record, current_name: current.map(|route| route.name), can_retry })
     }
 
-    pub async fn acknowledge_scan_quiescence(&self, target: &ScanRecoveryRoute, observation_id: &str) -> Result<()> {
-        crate::store::validate_name(&target.connection_id)?;
-        let scope = SourceAdmissionScope::saved(&target.connection_id);
-        SourceAdmission::acknowledge_scope(self.collection_admission_path(), scope, observation_id, |scope, _| {
+    /// Compare a historical start with the row that still owns its stable ID.
+    pub fn current_scan_recovery_route(&self, connection_id: &str) -> Result<Option<ScanRecoveryRoute>> {
+        let Some((name, row)) = self.store.find_by_id(connection_id)? else { return Ok(None) };
+        let revision = self.connection_service().revision_for(&name, &row)?;
+        Ok(Some(ScanRecoveryRoute { connection_id: row.id, name, revision }))
+    }
+
+    pub async fn acknowledge_scan_quiescence(
+        &self,
+        original: &SavedAdmissionTarget,
+        observation_id: &str,
+    ) -> Result<()> {
+        crate::store::validate_name(&original.route.connection_id)?;
+        SourceAdmission::acknowledge_saved_start(self.collection_admission_path(), original, observation_id, |scope| {
             Some(self.source_gates.get(scope.clone()))
         })
         .await
@@ -132,7 +135,7 @@ impl crate::Workspace {
 
     /// Acknowledge one exact observation from the workspace summary.
     pub async fn acknowledge_collection_quiescence(&self, observation_id: &str) -> Result<()> {
-        SourceAdmission::acknowledge(self.collection_admission_path(), observation_id, |scope, _| {
+        SourceAdmission::acknowledge(self.collection_admission_path(), observation_id, |scope| {
             Some(self.source_gates.get(scope.clone()))
         })
         .await
@@ -154,6 +157,18 @@ pub(crate) fn scan_recovery_route(route: &SavedRoute) -> ScanRecoveryRoute {
         name: route.name.clone(),
         revision: route.revision.clone(),
     }
+}
+
+pub(crate) fn saved_start(route: &SavedRoute, test: Option<ConnectionTestKind>) -> SourceAdmissionStart {
+    let configured = |name: &str| (!name.trim().is_empty()).then(|| name.to_owned());
+    let target = SavedAdmissionTarget {
+        route: scan_recovery_route(route),
+        engine: route.stored.engine.clone(),
+        host: configured(&route.stored.host),
+        port: route.stored.port,
+        database: route.stored.database.as_deref().and_then(configured),
+    };
+    SourceAdmissionStart::Saved { target, test }
 }
 
 enum ProviderRef {
@@ -272,7 +287,8 @@ impl<'a> Connections<'a> {
         admitted_start_before: Option<tokio::time::Instant>,
         observation: ProviderOperationObservation,
     ) -> Result<SourceOperation<'a>> {
-        let association = route.association();
+        let start = route.start();
+        let association = start.association();
         if !association.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -295,12 +311,12 @@ impl<'a> Connections<'a> {
         }
         observation.require_open()?;
         route.require_current(self)?;
-        observation.bind_route(association.clone());
+        observation.bind_route(association);
         let id = match observation.observation_id() {
             Some(id) => id,
             None => culprit_admission::observation_identity()?.observation_id,
         };
-        admission.journal.started(id, association).await?;
+        admission.journal.started(id, start).await?;
         // A start record is bookkeeping until the exact saved revision is checked again after the write.
         let authorized = route.require_current(self).and_then(|_| observation.require_open()).and_then(|()| {
             if admitted_start_before.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {

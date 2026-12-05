@@ -5,3 +5,4 @@ pub mod durable_fs;
 pub mod recovery_config;
 
 pub use admission::{SourceAdmission, SourceAdmissionScope, SourceGate, SourcePermit, observation_identity};
+pub use culprit_protocol::{SavedAdmissionTarget, SourceAdmissionStart};

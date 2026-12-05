@@ -460,15 +460,15 @@ The workspace also keeps a durable safety record for each saved connection, incl
 culprit collect admission status --json
 ```
 
-The `pending` list names each connection as it was recorded. After independently verifying that one observation's database work has stopped, acknowledge that observation:
+The `pending` list shows the original configured database target and whether its saved route is still current. Use the original target when verifying that an observation's work has stopped, even if the alias now points somewhere else. Acknowledge that observation:
 
 ```sh
 culprit collect admission acknowledge OBSERVATION_ID --source-quiescent --json
 ```
 
-For an outbox capture, acknowledge both the outbox and workspace records. The workspace command confirms the single acknowledgement. Run status again to see what remains. An active owner prevents acknowledgement. SQL Studio shows the observation for the connection the scan used, including the recorded name and any current saved name. After checking database activity, confirm the request has stopped. **Resume scanning** is available while the captured route is still current. After a rename or replacement, acknowledge the earlier request and open the intended saved connection separately. This ownership applies to processes using the same workspace directory. Separate workspaces and hosts are not coordinated.
+For an outbox capture, acknowledge both the outbox and workspace records. The workspace command confirms the single acknowledgement. Run status again to see what remains. An active owner prevents acknowledgement. SQL Studio shows the original target and observation on the connection the scan used. After checking database activity, confirm the request has stopped. **Resume scanning** is available while both the recorded start and the captured scan still match the saved route. After a rename or endpoint edit, acknowledge the earlier request and choose the intended connection for a fresh scan. This ownership applies to processes using the same workspace directory. Separate workspaces and hosts are not coordinated.
 
-A workspace-wide safety journal from an unsupported version blocks new source work in that directory. Preserve its files and verify that prior database work has stopped before using a different workspace.
+An unsupported safety journal blocks source work in its scope. An old workspace-wide journal blocks source work for the entire workspace. Preserve its files and verify that prior database work has stopped before using a different workspace.
 
 Defaults retain up to 1 GiB of charged capture space and 256 attempts, including incomplete and quarantined attempts. `init --max-bytes` and `--max-captures` set these limits. Each attempt reserves its total-byte budget plus 256 KiB before source work; completed attempts are charged their artifact sizes plus 4 KiB. A full outbox refuses new collection before the provider starts. The SQLite database has a separate 16 MiB ceiling plus its WAL and shared-memory files. Status is paginated with `--limit` (1–500) and `--after` using the returned `next_cursor`. These local CLI commands do not automatically deliver or evict captures.
 

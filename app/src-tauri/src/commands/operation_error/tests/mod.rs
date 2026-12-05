@@ -92,6 +92,80 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+#[tokio::test]
+async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_edit() {
+    use culprit_core::telemetry::CollectionStop;
+    use culprit_workspace::{ScanRecoveryRoute, store::Store};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    async fn scan_wire(ws: &Workspace, retry: Option<&ScanRecoveryRoute>) -> Value {
+        let attempt = scan_report(ws, "shop", None, None, Some(false), retry).await.unwrap_or_else(|error| {
+            panic!("expected a desktop scan attempt, got {}", serde_json::to_value(error).unwrap())
+        });
+        serde_json::to_value(attempt).unwrap()
+    }
+
+    let directory = std::env::temp_dir().join(format!("culprit-app-recovery-target-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let factories = Arc::new(AtomicUsize::new(0));
+    let calls = factories.clone();
+    let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        culprit_core::engine_ids::POSTGRES,
+        ProviderRegistration::new(
+            Arc::new(move |_, _| {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Err(CollectionStop::CancellationUnconfirmed.error());
+                }
+                Err(database_failure())
+            }),
+            ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    ws.add_connection(NewConnection {
+        name: "shop".into(),
+        input: "postgres://reader@original.fixture.invalid:5432/shop".into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let original_wire = scan_wire(&ws, None).await;
+    assert_eq!(original_wire["kind"], "native-work-unconfirmed");
+    let first: ScanRecoveryRoute = serde_json::from_value(original_wire["recovery_route"].clone()).unwrap();
+
+    Store::new(ws.paths())
+        .update("shop", |row| {
+            row.host = "replacement.fixture.invalid".into();
+        })
+        .unwrap();
+    let fenced = scan_wire(&ws, None).await;
+    let second: ScanRecoveryRoute = serde_json::from_value(fenced["recovery_route"].clone()).unwrap();
+    assert_eq!(first.connection_id, second.connection_id);
+    assert_ne!(first.revision, second.revision);
+    assert_eq!(fenced["error"]["detail"]["collection-stopped"], "cancellation-unconfirmed");
+    let recovery = ws.scan_recovery_status(&second).await.unwrap();
+    assert!(!recovery.can_retry);
+    let original = recovery.record.original_target.unwrap();
+    assert_eq!(original.host.as_deref(), Some("original.fixture.invalid"));
+    assert_eq!(original.route, first);
+    let observation = recovery.record.status.observation_id.unwrap();
+    let mut replacement = original.clone();
+    replacement.route = second.clone();
+    replacement.host = Some("replacement.fixture.invalid".into());
+    assert!(ws.acknowledge_scan_quiescence(&replacement, &observation).await.is_err());
+    ws.acknowledge_scan_quiescence(&original, &observation).await.unwrap();
+
+    let refused = scan_wire(&ws, Some(&first)).await;
+    assert_eq!(refused["error"]["detail"]["collection-stopped"], "source-changed");
+    assert_eq!(factories.load(Ordering::SeqCst), 1);
+    let fresh = scan_wire(&ws, None).await;
+    assert_eq!(fresh["recovery_route"], fenced["recovery_route"]);
+    assert_eq!(factories.load(Ordering::SeqCst), 2);
+    drop(ws);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 #[test]
 fn desktop_projection_preserves_the_base_shape_without_a_native_failure() {
     let error = Error::invalid("Invalid operation");

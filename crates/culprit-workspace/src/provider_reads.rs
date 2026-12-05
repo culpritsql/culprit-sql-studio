@@ -149,12 +149,19 @@ impl crate::Workspace {
 
         let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
         let operation = observation.operation()?;
-        let selected = self.connection_service().saved_route(name).and_then(|route| {
-            if retry.is_some_and(|expected| *expected != scan_recovery_route(&route)) {
-                return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
-            }
-            Ok(route)
-        });
+        let changed = || culprit_core::telemetry::CollectionStop::SourceChanged.error();
+        let selected =
+            self.connection_service()
+                .saved_route(name)
+                .map_err(|error| {
+                    if retry.is_some() && error.code == culprit_core::ErrorCode::NotFound { changed() } else { error }
+                })
+                .and_then(|route| {
+                    if retry.is_some_and(|expected| *expected != scan_recovery_route(&route)) {
+                        return Err(changed());
+                    }
+                    Ok(route)
+                });
         let (call, target) = match selected {
             Ok(route) => {
                 let result =
