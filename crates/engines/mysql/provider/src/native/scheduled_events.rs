@@ -8,7 +8,7 @@ use crate::{
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 use culprit_model::UtcInstant;
 use culprit_mysql_knowledge::{
-    jobs::{self, EventRow},
+    jobs,
     reads::{Availability, AvailabilityRule, ServerFeatures},
 };
 use mysql_async::Value;
@@ -254,12 +254,12 @@ fn validate_data_owner(row: &Rec, before: &Context) -> Result<String> {
     }
     canonical_time(&text(row, "observed_at")?)
 }
-fn decode(row: &Rec, database: &str) -> Result<EventRow> {
+fn decode(row: &Rec, database: &str) -> Result<MysqlScheduledEvent> {
     let schema = text(row, "event_schema")?;
     if schema != database {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let event = EventRow {
+    let event = MysqlScheduledEvent {
         observed_at: UtcInstant::try_from(canonical_time(&text(row, "observed_at")?)?)?,
         schema,
         name: text(row, "event_name")?,

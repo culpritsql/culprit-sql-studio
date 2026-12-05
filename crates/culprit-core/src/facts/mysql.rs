@@ -413,7 +413,7 @@ impl MysqlFact {
         match self {
             Self::MysqlEventsScope { .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mysql(Self::MysqlScheduledEvent(event))) => {
-                    Ok(Some(event.fits_source(source)))
+                    Ok(Some(event_fits_source(event, source)))
                 }
                 _ => Ok(Some(false)),
             },
@@ -457,7 +457,7 @@ impl MysqlFact {
     pub(crate) fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
         match self {
             Self::CurrentRequestWork(_) => false,
-            Self::MysqlScheduledEvent(event) => event.fits_source(source),
+            Self::MysqlScheduledEvent(event) => event_fits_source(event, source),
             Self::MysqlGroupReplication(point) => group_point_fits_source(point, source),
             Self::MariadbGalera(point) => galera_point_fits_source(point, source),
             _ => true,

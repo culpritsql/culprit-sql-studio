@@ -35,7 +35,7 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
         _ => Some(MysqlEventStatus::Disabled),
     };
     let point = MysqlScheduledEvent {
-        observed_at: "2026-11-20T12:00:01Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2026-11-20T12:00:01Z").unwrap(),
         schema: "shop".into(),
         name: "nightly_event".into(),
         status,

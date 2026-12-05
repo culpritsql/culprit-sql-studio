@@ -4,48 +4,10 @@
 use super::*;
 use culprit_model::{SourceId, UtcInstant, identity};
 use culprit_mysql_knowledge::{
-    jobs::{self, EventRow, JobsScope, ScheduledEvents},
+    jobs::{self, JobsScope, ScheduledEvents},
     reads::{DeclaredRead, Flavor, ReadScope},
 };
 use culprit_protocol::{CapturedRead, CapturedReadFields, CollectionDescriptionFields, ObservationFrame, Sample};
-
-fn owner_event(event: &MysqlScheduledEvent) -> Result<EventRow> {
-    Ok(EventRow {
-        observed_at: UtcInstant::parse(&event.observed_at)?,
-        schema: event.schema.clone(),
-        name: event.name.clone(),
-        status: event.status,
-        event_type: event.event_type,
-        time_zone: event.time_zone.clone(),
-        interval_value: event.interval_value.clone(),
-        interval_field: event.interval_field.clone(),
-        execute_at_without_offset: event.execute_at_without_offset.clone(),
-        starts_without_offset: event.starts_without_offset.clone(),
-        ends_without_offset: event.ends_without_offset.clone(),
-        last_started_without_offset: event.last_started_without_offset.clone(),
-        created_without_offset: event.created_without_offset.clone(),
-        altered_without_offset: event.altered_without_offset.clone(),
-    })
-}
-
-fn wire_event(event: EventRow) -> MysqlScheduledEvent {
-    MysqlScheduledEvent {
-        observed_at: event.observed_at.into(),
-        schema: event.schema,
-        name: event.name,
-        status: event.status,
-        event_type: event.event_type,
-        time_zone: event.time_zone,
-        interval_value: event.interval_value,
-        interval_field: event.interval_field,
-        execute_at_without_offset: event.execute_at_without_offset,
-        starts_without_offset: event.starts_without_offset,
-        ends_without_offset: event.ends_without_offset,
-        last_started_without_offset: event.last_started_without_offset,
-        created_without_offset: event.created_without_offset,
-        altered_without_offset: event.altered_without_offset,
-    }
-}
 
 pub fn declared_event_budget(requested: &CollectionBudget) -> CollectionBudget {
     requested.intersection(&(ScheduledEvents::READ.budget)())
@@ -112,7 +74,7 @@ impl MysqlEventsSnapshot {
         context: NativeReadContext,
         metadata: MysqlEventsMetadata,
         coverage: StateSourceCoverage,
-        events: Vec<EventRow>,
+        events: Vec<MysqlScheduledEvent>,
         budget: &CollectionBudget,
     ) -> Result<Self> {
         let sources = vec![coverage];
@@ -139,7 +101,7 @@ impl MysqlEventsSnapshot {
                     MYSQL_SCHEDULED_EVENTS_SOURCE,
                     sample.key,
                     crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-                        crate::facts::MysqlFact::MysqlScheduledEvent(Box::new(wire_event(sample.row))),
+                        crate::facts::MysqlFact::MysqlScheduledEvent(Box::new(sample.row)),
                     )),
                 )
             })
@@ -164,7 +126,7 @@ impl MysqlEventsSnapshot {
                 else {
                     return Err(invalid());
                 };
-                let row = owner_event(event)?;
+                let row = event.as_ref().clone();
                 Ok(Sample {
                     source: SourceId::parse(sample.source.as_str())?,
                     key: sample.key.clone(),

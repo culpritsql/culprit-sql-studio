@@ -165,7 +165,7 @@ fn event_read() -> CapturedRead<jobs::ScheduledEvents> {
             source,
             key: "event-observation".into(),
             observed_at: at.clone(),
-            row: jobs::EventRow {
+            row: jobs::MysqlScheduledEvent {
                 observed_at: at,
                 schema: "orders".into(),
                 name: "roll_up".into(),

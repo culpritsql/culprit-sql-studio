@@ -60,75 +60,23 @@ impl MysqlEventsMetadata {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MysqlScheduledEvent {
-    pub observed_at: String,
-    pub schema: String,
-    pub name: String,
-    pub status: Option<MysqlEventStatus>,
-    pub event_type: Option<MysqlEventType>,
-    pub time_zone: Option<String>,
-    pub interval_value: Option<String>,
-    pub interval_field: Option<String>,
-    pub execute_at_without_offset: Option<String>,
-    pub starts_without_offset: Option<String>,
-    pub ends_without_offset: Option<String>,
-    /// Native LAST_EXECUTED records a start. NULL supplies neither a success nor a failure outcome.
-    pub last_started_without_offset: Option<String>,
-    pub created_without_offset: Option<String>,
-    pub altered_without_offset: Option<String>,
-}
-impl MysqlScheduledEvent {
-    pub fn is_valid(&self) -> bool {
-        canonical_time(&self.observed_at).is_ok()
-            && label(&self.schema, 256)
-            && label(&self.name, 256)
-            && self.time_zone.as_ref().is_none_or(|zone| valid_key(zone) && zone.len() <= 128)
-            && self.interval_value.as_ref().is_none_or(|value| label(value, 256))
-            && self.interval_field.as_ref().is_none_or(|value| label(value, 64))
-            && [
-                &self.execute_at_without_offset,
-                &self.starts_without_offset,
-                &self.ends_without_offset,
-                &self.last_started_without_offset,
-                &self.created_without_offset,
-                &self.altered_without_offset,
-            ]
-            .into_iter()
-            .all(|time| time.as_ref().is_none_or(|time| crate::telemetry::catalog::local_time(time)))
-    }
-    /// Uniqueness inside one original catalog read only; names/coarse creation times are no incarnation.
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        serde_json::to_vec(&(&self.schema, &self.name))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(invalid()))
-    }
-    pub fn understood(&self) -> bool {
-        self.status.is_some_and(|status| status != MysqlEventStatus::Unknown)
-            && self.event_type.is_some_and(|kind| kind != MysqlEventType::Unknown)
-    }
-    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: None,
-            scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { metadata })),
-        } = &source.observation
-        else {
-            return false;
-        };
-        self.is_valid()
-            && metadata.matches_source(source, snapshot)
-            && metadata.layout == MysqlEventCatalogLayout::Available
-            && source.target.database().is_some_and(|database| database.database == self.schema)
-            && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
-                .is_some_and(|bounds| bounds.contains(&self.observed_at))
-    }
+pub use culprit_mysql_knowledge::jobs::MysqlScheduledEvent;
+
+pub fn event_fits_source(event: &MysqlScheduledEvent, source: &CollectionDescription) -> bool {
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: None,
+        scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { metadata })),
+    } = &source.observation
+    else {
+        return false;
+    };
+    event.is_valid()
+        && metadata.matches_source(source, snapshot)
+        && metadata.layout == MysqlEventCatalogLayout::Available
+        && source.target.database().is_some_and(|database| database.database == event.schema)
+        && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
+            .is_some_and(|bounds| bounds.contains(event.observed_at.as_str()))
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -198,7 +146,7 @@ impl MysqlEventsSnapshot {
                 return false;
             };
             row.is_valid()
-                && event.fits_source(&source)
+                && event_fits_source(event, &source)
                 && keys.insert(&row.key)
                 && matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
                 && (!coverage.complete_scope || event.understood())

@@ -151,7 +151,7 @@ impl ReadWitness for JobsScope {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct EventRow {
+pub struct MysqlScheduledEvent {
     pub observed_at: UtcInstant,
     pub schema: String,
     pub name: String,
@@ -163,6 +163,7 @@ pub struct EventRow {
     pub execute_at_without_offset: Option<String>,
     pub starts_without_offset: Option<String>,
     pub ends_without_offset: Option<String>,
+    /// Native LAST_EXECUTED records a start, including when its outcome is unknown.
     pub last_started_without_offset: Option<String>,
     pub created_without_offset: Option<String>,
     pub altered_without_offset: Option<String>,
@@ -184,15 +185,16 @@ fn native_local_time(value: &str) -> bool {
     {
         return false;
     }
-    // A fixed offset validates components only. The stored spelling retains the native clock and its zone.
-    let fraction = fraction.map(|digits| &digits[..digits.len().min(9)]);
-    let check = fraction.map_or_else(|| format!("{date}T{seconds}Z"), |digits| format!("{date}T{seconds}.{digits}Z"));
-    parse_utc_instant(&check).is_ok()
+    chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
 }
 
-impl EventRow {
+impl MysqlScheduledEvent {
     pub fn valid_for(&self, database: &str) -> bool {
-        self.schema == database
+        self.schema == database && self.is_valid()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        culprit_model::time::canonical_time(self.observed_at.as_str()).is_ok()
             && bounded_native_text(&self.schema, 256)
             && bounded_native_text(&self.name, 256)
             && self.time_zone.as_ref().is_none_or(|zone| zone.len() <= 128 && valid_evidence_key(zone))
@@ -210,6 +212,20 @@ impl EventRow {
             .all(|clock| clock.as_deref().is_none_or(native_local_time))
     }
 
+    /// Uniqueness inside one original catalog read only; names/coarse creation times are no incarnation.
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        serde_json::to_vec(&(&self.schema, &self.name))
+            .map(|bytes| culprit_model::plan::digest(&bytes))
+            .map_err(|_| culprit_model::locate_error!(invalid()))
+    }
+    pub fn understood(&self) -> bool {
+        self.status.is_some_and(|status| status != MysqlEventStatus::Unknown)
+            && self.event_type.is_some_and(|kind| kind != MysqlEventType::Unknown)
+    }
+
     pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
         self.schema = mask_name(&self.schema);
         self.name = mask_name(&self.name);
@@ -219,7 +235,7 @@ impl EventRow {
 
 pub struct ScheduledEvents;
 impl EngineTypes for ScheduledEvents {
-    type Row = EventRow;
+    type Row = MysqlScheduledEvent;
     type Scope = JobsScope;
     type Target = ReadScope;
     type Dataset = MysqlDataset;
@@ -235,7 +251,7 @@ impl DeclaredRead for ScheduledEvents {
         row_limit: MAX_EVENTS,
         budget,
     };
-    fn valid_row(scope: &JobsScope, row: &EventRow) -> bool {
+    fn valid_row(scope: &JobsScope, row: &MysqlScheduledEvent) -> bool {
         scope.native.database_name().is_some_and(|database| row.valid_for(database))
     }
 }

@@ -185,7 +185,7 @@ MysqlCurrentRequestWorkObservation.ts MysqlDataset.ts MysqlDigestReading.ts Mysq
 MysqlEventsMetadata.ts MysqlEventsSnapshot.ts MysqlFact.ts
 MysqlMetadataLockAvailability.ts MysqlMetadataLockOrigin.ts MysqlMetadataLockPoint.ts
 MysqlMetadataLockResource.ts MysqlMetadataLockTicket.ts MysqlMetadataTransactionEvent.ts MysqlPrerequisite.ts
-MysqlQuestion.ts MysqlScheduledEvent.ts MysqlSessionContext.ts MysqlStageEvent.ts MysqlStageObservation.ts
+MysqlQuestion.ts MysqlSessionContext.ts MysqlStageEvent.ts MysqlStageObservation.ts
 MysqlStageUnavailable.ts MysqlStatusReading.ts NamedRule.ts NativeBlockingOwnerContext.ts
 NativeCatalogCounters.ts NativeCatalogDefinition.ts NativeCounterRatio.ts NativeCounterSample.ts
 NativeCounterSet.ts NativeDefinitionReference.ts NativeForcedPlan.ts NativeLockEvidence.ts NativeLogAnalysis.ts

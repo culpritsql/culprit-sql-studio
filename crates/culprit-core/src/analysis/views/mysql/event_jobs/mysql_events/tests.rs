@@ -1,7 +1,7 @@
 use super::*;
 fn read() -> MysqlEventsSnapshot {
     let point = MysqlScheduledEvent {
-        observed_at: "2026-11-20T12:00:01Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2026-11-20T12:00:01Z").unwrap(),
         schema: "shop".into(),
         name: "nightly".into(),
         status: Some(MysqlEventStatus::Disabled),
