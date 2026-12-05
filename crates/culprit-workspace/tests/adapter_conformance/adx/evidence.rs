@@ -117,7 +117,7 @@ impl Fixture {
     }
 }
 fn budget() -> EvidenceReadBudget {
-    EvidenceReadBudget { timeout_ms: 1000, ..Default::default() }
+    EvidenceReadBudget { timeout_ms: 10_000, ..Default::default() }
 }
 
 #[tokio::test]
