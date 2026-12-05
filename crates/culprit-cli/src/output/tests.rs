@@ -175,12 +175,22 @@ fn compact_scan_history_stays_visible_without_an_event_finding_or_private_origin
     for case in SuspectPageHistoryCase::ALL {
         let mut scan = report();
         scan.findings.clear();
-        let history = suspect_history(case);
+        let mut history = suspect_history(case);
+        history.header.provenance = culprit_model::SectionProvenance {
+            engine: scan.snapshot.server.engine.clone(),
+            scan_id: Some(scan.snapshot.id.clone()),
+            database: scan.snapshot.identity.clone(),
+            taken_at: culprit_core::UtcInstant::parse(&scan.snapshot.taken_at).unwrap(),
+        };
+        assert!(history.header.provenance.database.is_some());
         let original = serde_json::to_value(&history).unwrap();
         scan.sections = Some(vec![history.clone()]);
-        let engine = culprit_portable_roster::builtin_roster().require(&scan.snapshot.server.engine).unwrap();
-        let output = compact_report_in(&scan, Path::new("saved-report.json"), engine.spec());
-        let shown = &output["suspect_pages"];
+        let roster = culprit_portable_roster::builtin_roster();
+        let admitted = culprit_workspace::resolve_report(&scan, &roster).unwrap();
+        let published = disclosure::report(&admitted).unwrap();
+        let output = serde_json::to_value(report_json(&published, Some(Path::new("saved-report.json")))).unwrap();
+        assert_eq!(output["report_path"], "saved-report.json");
+        let shown = &output["sections"][0];
         assert!(output["findings"].as_array().unwrap().is_empty());
         case.assert_public_section(shown, true);
         let text = |id| {

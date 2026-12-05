@@ -1,5 +1,6 @@
 //! Project an admitted scan for publication without rerunning its checks.
 
+use culprit_core::reports::suspect_pages;
 use culprit_core::{Finding, Report, ResolvedReport, Result};
 use culprit_model::disclosure::SqlDisclosure;
 
@@ -24,6 +25,11 @@ pub(super) fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     }
     for finding in &mut report.findings {
         project_finding(finding, policy);
+    }
+    for section in report.sections.iter_mut().flatten() {
+        if section.header.id == suspect_pages::SECTION_ID {
+            *section = suspect_pages::public_section(section);
+        }
     }
     report.summary.headline = policy.opaque(&report.summary.headline).into();
     report.summary.headline_message = None;

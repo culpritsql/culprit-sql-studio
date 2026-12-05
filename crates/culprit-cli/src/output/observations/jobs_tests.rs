@@ -58,7 +58,7 @@ fn scheduled_event_brief_uses_canonical_status_and_escapes_native_controls_witho
     let report = culprit_core::analysis::jobs::explain(
         &read,
         culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_portable_roster::builtin_roster().require(&read.engine()).unwrap(),
         ),
     )
     .unwrap();

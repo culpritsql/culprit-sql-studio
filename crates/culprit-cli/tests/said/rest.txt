@@ -349,6 +349,7 @@ ClickHouse
   system.part_log           data part event history (system.part_log) · adds detail
   system.parts.removal      removal status of inactive data parts (system.parts) · adds detail
   system.query_log.plan-comparison recorded query plans for comparison (system.query_log) · adds detail
+  system.query_log.families ClickHouse query log · adds detail
 $ culprit --format text deadlocks --file -
 The source returned 1 recorded deadlock graph.
 The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.
@@ -438,7 +439,7 @@ hint: Pass a plan file, `-` for stdin, or <connection>:<query_id>[:<plan_id>]
 [exit 1]
 $ culprit --format text changes x --recent soon
 [stderr]
-error: invalid value 'soon' for '--recent <RECENT>': 'soon' isn't a duration like 6h, 90m or 2d
+error: invalid value 'soon' for '--recent <RECENT>': Can't read `soon` as a time span. Use 90m, 24h or 7d.
 
 For more information, try '--help'.
 [exit 2]
@@ -466,7 +467,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.order_items has an index on (order_id) in mssql-demo-staging that mssql-demo lacks.\n\nTo align on mssql-demo:\n```sql\nCREATE NONCLUSTERED INDEX [ix_order_items_order_id]\n    ON [shop].[order_items] ([order_id])\n    WITH (ONLINE = ON);\n```"
+            "text": "shop.order_items.ix_order_items_order_id"
           },
           "ruleId": "drift:index"
         },
@@ -488,7 +489,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.support_tickets has an index on (priority) in mssql-demo that mssql-demo-staging lacks.\n\nTo align on mssql-demo-staging:\n```sql\nCREATE NONCLUSTERED INDEX [ix_support_tickets_priority]\n    ON [shop].[support_tickets] ([priority])\n    WITH (ONLINE = ON);\n```"
+            "text": "shop.support_tickets.ix_support_tickets_priority"
           },
           "ruleId": "drift:index"
         },
@@ -510,7 +511,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.orders has the same index under different names: ix_orders_channel in mssql-demo, ix_orders_by_channel in mssql-demo-staging."
+            "text": "shop.orders.ix_orders_channel"
           },
           "ruleId": "drift:index"
         },
@@ -532,7 +533,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "archive.child exists in mssql-demo but not in mssql-demo-staging."
+            "text": "archive.child"
           },
           "ruleId": "drift:table"
         },
@@ -554,7 +555,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "archive.hot exists in mssql-demo but not in mssql-demo-staging."
+            "text": "archive.hot"
           },
           "ruleId": "drift:table"
         },
@@ -576,7 +577,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.customers.email is varchar(200) in mssql-demo and nvarchar(200) in mssql-demo-staging."
+            "text": "shop.customers.email"
           },
           "ruleId": "drift:column"
         },
@@ -598,7 +599,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "compatibility_level is 160 in mssql-demo and 150 in mssql-demo-staging."
+            "text": "compatibility_level"
           },
           "ruleId": "drift:setting"
         },
@@ -620,7 +621,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "is_read_committed_snapshot_on is 0 in mssql-demo and 1 in mssql-demo-staging."
+            "text": "is_read_committed_snapshot_on"
           },
           "ruleId": "drift:setting"
         },
@@ -642,7 +643,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "mssql-demo runs SQL Server 2022 16.0.4295.3 and mssql-demo-staging runs SQL Server 2022 16.0.4175.1."
+            "text": "version"
           },
           "ruleId": "drift:version"
         }

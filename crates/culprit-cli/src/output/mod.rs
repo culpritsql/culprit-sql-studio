@@ -915,7 +915,7 @@ impl Out {
                 .iter()
                 .map(|e| if e.id() == culprit_core::engine_ids::MYSQL { "MySQL/MariaDB" } else { e.label() })
                 .collect();
-            println!("{}  {}", self.paint(BOLD, &format!("{:<16}", c.id)), c.title);
+            println!("{}  {}", self.paint(BOLD, &format!("{:<16}", c.id.as_str())), c.title);
             println!("{}", self.paint(DIM, &format!("{:<18}{} · {}", "", engines.join(", "), c.description)));
         }
         Ok(())
