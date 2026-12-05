@@ -39,8 +39,6 @@ async fn selected_file_catalog_reopens_with_only_observed_structure() {
         .await
         .unwrap()
         .compose(owner, &roster)
-        .unwrap()
-        .into_draft()
         .unwrap();
     let kinds =
         [SnapshotDataset::Tables, SnapshotDataset::Columns, SnapshotDataset::ForeignKeys, SnapshotDataset::Indexes];

@@ -187,7 +187,7 @@ reads! {
     Columns: Columns, SCHEMA_SOURCE, catalog::ColumnRow, catalog::ColumnRow::is_valid, MaskCatalogAndOmitSql, false, 25_000, [catalog::SCHEMA, catalog::COLUMNS];
     ForeignKeys: ForeignKeys, SCHEMA_SOURCE, catalog::ForeignKeyRow, catalog::ForeignKeyRow::is_valid, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA, catalog::FOREIGN_KEYS];
     Objects: Objects, SCHEMA_SOURCE, catalog::SchemaRow, catalog::SchemaRow::is_valid, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA];
-    Triggers: Triggers, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Trigger, MaskCatalogAndOmitSql, false, 10_000, [catalog::TRIGGERS];
+    Triggers: Triggers, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Trigger, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA];
     Statistics: Statistics, STAT_SOURCE, catalog::Stat1Row, catalog::Stat1Row::is_valid, MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA_CONTAINS, catalog::STATISTICS];
     Sequences: Sequences, SEQUENCE_SOURCE, catalog::SequenceRow, |r: &catalog::SequenceRow| crate::label(&r.table), MaskCatalogAndOmitSql, false, 10_000, [catalog::SCHEMA_CONTAINS, catalog::SEQUENCES];
     Settings: Settings, FILE_SOURCE, file::PragmaRow, |r: &file::PragmaRow| r.value().is_ok(), Measurements, false, 6, [];

@@ -153,6 +153,11 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
             for statement in ["PRAGMA query_only", "PRAGMA trusted_schema", "BEGIN DEFERRED", "ROLLBACK"] {
                 assert!(templates.contains(statement), "{statement}: {templates}");
             }
+            if dataset == SnapshotDataset::Triggers {
+                let read = culprit_sqlite_knowledge::reads::selected_read(FileDataset::Triggers).unwrap();
+                assert_eq!(read.statements(), [culprit_sqlite_knowledge::catalog::SCHEMA]);
+                assert!(templates.contains("pragma_table_list"), "{templates}");
+            }
             // A reader retained while destination paging stalls must not hold up a rollback-journal commit.
             let writer = Connection::open(&fixture.0).unwrap();
             writer.busy_timeout(Duration::from_millis(20)).unwrap();
