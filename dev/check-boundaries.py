@@ -625,6 +625,11 @@ def verify_portable_graphs():
     verify_plan_manifests()
     verify_narrow_browser_plan_surface()
     verify_portable_owner_dependencies()
+    # Other roots can enable Model's native features without enabling them on a portable owner.
+    packages = [MODEL_PACKAGE, *(owner.package for owner in BUILTIN_MANIFEST.owners)]
+    subprocess.run(["cargo", "check", "--locked", "--no-default-features", "--features",
+                    f"{MODEL_PACKAGE}/native-profile", *(arg for package in packages for arg in ("-p", package))],
+                   cwd=ROOT, check=True)
     verify_browser_filters()
     verify_browser_catalog_sources()
     for package, allowed in PORTABLE_OWNERS.items():

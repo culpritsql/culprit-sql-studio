@@ -85,7 +85,9 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     counter_update_last_insert_id: false,
     implicit_statement_boundary: None,
     #[cfg(feature = "native-profile")]
-    maintenance: MaintenanceGrammar { classify_non_create: classify_maintenance, create_index: None },
+    maintenance: Some(&MaintenanceGrammar { classify_non_create: classify_maintenance, create_index: None }),
+    #[cfg(not(feature = "native-profile"))]
+    maintenance: None,
 };
 
 static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
@@ -161,22 +163,20 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     },
     session_actions: &[],
     session_id_format: SessionIdFormat::NativeId,
-    #[cfg(feature = "native-profile")]
-    live_session_id: SessionIdFormat::display,
     validate_session_id,
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
     #[cfg(feature = "native-profile")]
-    aws_iam_token_supported: false,
-    #[cfg(feature = "native-profile")]
-    aws_iam_token_refusal: None,
-    #[cfg(feature = "native-profile")]
-    aws_iam_connection_refusal: Some(culprit_model::catalog_key!("provider.clickhouse.auth")),
-    #[cfg(feature = "native-profile")]
-    entra_resource: None,
-    #[cfg(feature = "native-profile")]
-    entra_username_from_token: false,
+    authentication: Some(&culprit_model::profile::ConnectionAuthentication {
+        aws_iam_token_supported: false,
+        aws_iam_token_refusal: None,
+        aws_iam_connection_refusal: Some(culprit_model::catalog_key!("provider.clickhouse.auth")),
+        entra_resource: None,
+        entra_username_from_token: false,
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    authentication: None,
     entra_allowed_host_suffixes: &[],
     azure_database_label: "ClickHouse on Azure",
     azure_resource_type: None,
@@ -238,9 +238,12 @@ static CATALOG: CatalogProfile = CatalogProfile {
     force_plan_sql: |_, _| None,
     is_large_value_column_type: |_| false,
     #[cfg(feature = "native-profile")]
-    table_ddl_generated_column_clauses: |_, _| None,
-    #[cfg(feature = "native-profile")]
-    index_clustering_keywords: ["", ""],
+    index_ddl: Some(&culprit_model::profile::IndexDdlProfile {
+        table_ddl_generated_column_clauses: |_, _| None,
+        index_clustering_keywords: ["", ""],
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    index_ddl: None,
     fk_type_affinity: |_| None,
 };
 
@@ -338,18 +341,20 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_sampling: None,
     signal_scope: |_, _| MeasurementScope::Node,
     #[cfg(feature = "native-profile")]
-    scoped_signal_label: |_, _| None,
+    native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        scoped_signal_label: |_, _| None,
+        storage_file_label: storage_file_name,
+        wait_report_scope_and_source,
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    native_readings: None,
     page_size_kb: None,
     limitation_keys: &[catalog_key!("core.engines.clickhouse.history")],
     wait_not_per_statement,
-    #[cfg(feature = "native-profile")]
-    storage_file_label: storage_file_name,
     missing_storage_latency_reason: no_storage_latency_samples,
     missing_connection_signal_reason: default_missing_connection_signal_reason,
     missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: false,
-    #[cfg(feature = "native-profile")]
-    wait_report_scope_and_source,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,

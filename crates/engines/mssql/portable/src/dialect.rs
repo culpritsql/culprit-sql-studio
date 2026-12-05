@@ -13,7 +13,10 @@ use culprit_model::dialect::{
 #[cfg(feature = "native-profile")]
 use culprit_model::dialect::{
     CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind,
-    maintenance::{invalid, name_end, word},
+    #[cfg(feature = "native-profile")]
+    maintenance: Some(&:{invalid, name_end, word}),
+    #[cfg(not(feature = "native-profile"))]
+    maintenance: None,
 };
 
 pub(super) struct Mssql;
