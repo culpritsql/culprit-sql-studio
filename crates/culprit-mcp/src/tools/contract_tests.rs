@@ -397,6 +397,47 @@ async fn saved_waits_publishes_measured_waits_with_unavailable_jobs() {
 }
 
 #[tokio::test]
+async fn saved_waits_rechecks_grant_and_route_after_projection() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    for revoke_grant in [true, false] {
+        let host = Host::new();
+        let report = culprit_core::evidence::test_support::saved_waits_with_unavailable_jobs();
+        let (mut server, args) = save_postgres_waits(&host, &report);
+        let connection = args["connection"].as_str().unwrap();
+        let visible = server.handle("contract", "waits", args.clone()).await;
+        assert_ne!(visible.is_error, Some(true), "{}", body(&visible));
+        assert_eq!(body(&visible)["categories"][0]["top_wait"], "data file reads and writes");
+
+        let entered = Arc::new(AtomicBool::new(false));
+        let observe = entered.clone();
+        let workspace = server.ws.clone();
+        let name = connection.to_owned();
+        server.saved_report_probe = Some(Arc::new(move || {
+            assert!(!observe.swap(true, Ordering::SeqCst));
+            if revoke_grant {
+                workspace.set_agent_access(&name, AgentAccess::Off).unwrap();
+            } else {
+                workspace.set_environment(&name, culprit_core::Environment::Production).unwrap();
+            }
+        }));
+        let refused = server.handle("contract", "waits", args.clone()).await;
+        assert!(entered.load(Ordering::SeqCst), "the report was projected");
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(body(&refused)["error"], json!(hidden_connection(connection)));
+
+        server.saved_report_probe = None;
+        server.ws.set_agent_access(connection, AgentAccess::Off).unwrap();
+        let hidden = server.handle("contract", "waits", args).await;
+        assert_eq!(body(&refused), body(&hidden));
+        host.assert_source_free();
+    }
+}
+
+#[tokio::test]
 async fn dashboard_capability_action_sql_is_query_only() {
     let host = Host::new();
     let server = CulpritMcp::new(host.server.ws.clone(), Default::default());
