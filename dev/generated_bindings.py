@@ -130,6 +130,7 @@ WRITERS = {
     "yugabyte": ("culprit-yugabyte-portable", ("export_bindings_",)),
     "clickhouse": ("culprit-clickhouse-portable", ("export_bindings_",)),
     "postgres": ("culprit-postgres-portable", ("export_bindings_",)),
+    "mssql-knowledge": ("culprit-mssql", ("export_bindings_mssqlhyperscalereplica", "export_bindings_mssqlreplicationscope")),
     "sqlite-knowledge": ("culprit-sqlite-knowledge", ("export_bindings_",)),
     "core": ("culprit-core", ("export_bindings_", "export_source_catalog", "export_clickhouse_observation_sources")),
     "core-replies": ("culprit-core", ("export_composed_reply_types",)),
@@ -143,8 +144,9 @@ OWNER_ENV = {
     "roster": "CULPRIT_ROSTER_EXPORT_DIR",
 }
 RECURSIVE_REFERENCES = {
-    "core": {"core-replies", "model", "plans", "protocol", "roster", "sqlite-knowledge", *NATIVE_PLAN},
+    "core": {"core-replies", "model", "plans", "protocol", "roster", "sqlite-knowledge", "mssql-knowledge", *NATIVE_PLAN},
     "sqlite-knowledge": {"model"},
+    "mssql-knowledge": {"model", "protocol"},
     **{owner: {"model", "roster"} for owner in NATIVE_PLAN},
 }
 
@@ -158,6 +160,7 @@ def binding_owners():
         raise ValueError(f"{manifest}: repeated file")
     return {
         "core": frozenset(names),
+        "mssql-knowledge": frozenset({"MssqlHyperscaleReplica.ts", "MssqlReplicationScope.ts"}),
         "sqlite-knowledge": frozenset({"SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,
         "roster": ROSTER,
