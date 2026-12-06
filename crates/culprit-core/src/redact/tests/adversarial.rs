@@ -1,0 +1,131 @@
+//! Adversarial six-engine negative tests for SQL, prose, partition-bound, and plan-line redaction.
+
+use crate::redact::{redact_prose_for_grammar, redact_sql_for_grammar};
+
+fn assert_redacted_and_idempotent(
+    engine: &crate::EngineId,
+    grammar: &crate::dialect::GrammarProfile,
+    sql: &str,
+    canary: &str,
+) {
+    let once = redact_sql_for_grammar(sql, grammar);
+    assert!(!once.contains(canary), "{engine:?} leaked {canary:?} from {sql:?} -> {once:?}");
+    let twice = redact_sql_for_grammar(&once, grammar);
+    assert_eq!(twice, once, "{engine:?} redaction was not idempotent on {sql:?}: {once:?} -> {twice:?}");
+}
+
+#[test]
+fn contested_backslash_comment_never_leaks_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let cases = [
+        ("SELECT 'C:\\' -- 'CANARY_CONTESTED_DASH'", "CANARY_CONTESTED_DASH"),
+        ("SELECT 'C:\\' -- ' CANARY_CONTESTED_SPACE", "CANARY_CONTESTED_SPACE"),
+        ("SELECT 'C:\\' /* 'CANARY_CONTESTED_BLOCK' */", "CANARY_CONTESTED_BLOCK"),
+        ("SELECT 'C:\\' # 'CANARY_CONTESTED_HASH'", "CANARY_CONTESTED_HASH"),
+    ];
+    for owner in roster.engines() {
+        for (sql, canary) in cases {
+            assert_redacted_and_idempotent(&owner.id(), owner.grammar(), sql, canary);
+        }
+    }
+}
+
+#[test]
+fn mode_ambiguous_backslash_escapes_never_leak_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        // Divergent backslash-quote followed by another literal and comment (MySQL NO_BACKSLASH_ESCAPES, ClickHouse, PG/YB).
+        assert_redacted_and_idempotent(&id, grammar, "SELECT 'a\\', ' CANARY_AMBIG_TAIL ' -- '", "CANARY_AMBIG_TAIL");
+        // Engines that model Backslash::Escapes (PG/YB standard_conforming_strings=off, MySQL, ClickHouse)
+        // must fail closed when a single-quoted literal is valid under both backslash modes or truncated mid-query.
+        if grammar.modes.iter().any(|mode| mode.backslash == culprit_model::dialect::Backslash::Escapes) {
+            assert_redacted_and_idempotent(&id, grammar, "SELECT 'b\\' CANARY_SCS_OFF \\' '", "CANARY_SCS_OFF");
+            assert_redacted_and_idempotent(
+                &id,
+                grammar,
+                "SELECT 'a\\' CANARY_TRUNC_BS ' AND x = ' truncated",
+                "CANARY_TRUNC_BS",
+            );
+        }
+        // Double-quoted backslash ambiguity on engines that can read double quotes as strings with escapes.
+        if grammar.modes.iter().any(|mode| mode.double_quote == culprit_model::dialect::DoubleQuote::String) {
+            assert_redacted_and_idempotent(&id, grammar, r#"SELECT "a\" 'CANARY_DQ_BS' \" ""#, "CANARY_DQ_BS");
+            assert_redacted_and_idempotent(&id, grammar, r#"SELECT "a\", " CANARY_DQ_TAIL " -- ""#, "CANARY_DQ_TAIL");
+        }
+    }
+}
+
+#[test]
+fn unterminated_quoted_identifiers_fail_closed_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        assert_redacted_and_idempotent(
+            &id,
+            grammar,
+            r#"SELECT "unterminated WHERE pwd = 'CANARY_UNCLOSED_DQ' AND pin = 987654321"#,
+            "CANARY_UNCLOSED_DQ",
+        );
+        assert_redacted_and_idempotent(
+            &id,
+            grammar,
+            r#"SELECT "unterminated WHERE pwd = 'x' AND pin = 987654321"#,
+            "987654321",
+        );
+        if grammar.accept_bracket_identifiers {
+            assert_redacted_and_idempotent(
+                &id,
+                grammar,
+                "SELECT [unterminated WHERE pwd = 'CANARY_UNCLOSED_BRACKET' AND pin = 987654321",
+                "CANARY_UNCLOSED_BRACKET",
+            );
+            assert_redacted_and_idempotent(
+                &id,
+                grammar,
+                "SELECT [unterminated WHERE pwd = 'x' AND pin = 987654321",
+                "987654321",
+            );
+        }
+        if grammar.accept_backtick_identifiers {
+            assert_redacted_and_idempotent(
+                &id,
+                grammar,
+                "SELECT `unterminated WHERE pwd = 'CANARY_UNCLOSED_BACKTICK' AND pin = 987654321",
+                "CANARY_UNCLOSED_BACKTICK",
+            );
+            assert_redacted_and_idempotent(
+                &id,
+                grammar,
+                "SELECT `unterminated WHERE pwd = 'x' AND pin = 987654321",
+                "987654321",
+            );
+        }
+    }
+}
+
+#[test]
+fn modeled_double_quote_strings_are_redacted_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        let can_be_string =
+            grammar.modes.iter().any(|mode| mode.double_quote == culprit_model::dialect::DoubleQuote::String);
+        let sql = r#"SELECT * FROM users WHERE password = "CANARY_DQ_SECRET""#;
+        let out = redact_sql_for_grammar(sql, grammar);
+        let again = redact_sql_for_grammar(&out, grammar);
+        assert_eq!(again, out, "{id:?} not idempotent");
+        if can_be_string {
+            assert!(!out.contains("CANARY_DQ_SECRET"), "{id:?} leaked double-quoted literal: {out:?}");
+            let attach = redact_sql_for_grammar(r#"ATTACH "CANARY_ATTACH_DB.sqlite" AS ext"#, grammar);
+            assert!(!attach.contains("CANARY_ATTACH_DB"), "{id:?} leaked double-quoted ATTACH path: {attach:?}");
+            let prose = redact_prose_for_grammar(r#"Filter `WHERE password = "CANARY_PROSE_DQ"` failed."#, grammar);
+            assert!(!prose.contains("CANARY_PROSE_DQ"), "{id:?} leaked double-quoted literal in prose: {prose:?}");
+        } else {
+            assert!(out.contains(r#""CANARY_DQ_SECRET""#), "{id:?} should keep identifier-only double quotes: {out:?}");
+        }
+    }
+}
