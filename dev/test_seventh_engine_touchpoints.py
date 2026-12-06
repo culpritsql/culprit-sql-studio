@@ -164,14 +164,15 @@ name = "seventh_engine_proof"
 path = {json.dumps(str(test))}
 
 [features]
-typed-evidence = ["dep:culprit-protocol", "dep:culprit-check-kit"]
+typed-evidence = []
 
 [dependencies]
-culprit-model = {{ path = {json.dumps(str(crate / "culprit-model"))}, default-features = false }}
+culprit-model = {{ path = {json.dumps(str(crate / "culprit-model"))} }}
 culprit-plans = {{ path = {json.dumps(str(crate / "culprit-plans"))}, default-features = false }}
 culprit-portable-roster = {{ path = {json.dumps(str(crate / "culprit-portable-roster"))}, default-features = false, features = ["plan-codecs"] }}
-culprit-protocol = {{ path = {json.dumps(str(crate / "culprit-protocol"))}, optional = true }}
-culprit-check-kit = {{ path = {json.dumps(str(crate / "culprit-check-kit"))}, optional = true }}
+culprit-protocol = {{ path = {json.dumps(str(crate / "culprit-protocol"))} }}
+culprit-check-kit = {{ path = {json.dumps(str(crate / "culprit-check-kit"))} }}
+culprit-checks = {{ path = {json.dumps(str(crate / "culprit-checks"))} }}
 serde = {{ version = {serde_version}, features = ["derive"] }}
 serde_json = {json_version}
 """, encoding="utf-8")

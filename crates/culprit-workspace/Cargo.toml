@@ -62,6 +62,10 @@ notify-all = ["notify-slack", "notify-teams", "notify-pagerduty", "notify-webhoo
 name = "all"
 path = "tests/all.rs"
 
+[[test]]
+name = "seventh_engine_proof"
+path = "../../tests/seventh_engine_proof.rs"
+
 [[example]]
 name = "postgres_snapshot"
 required-features = ["postgres"]
