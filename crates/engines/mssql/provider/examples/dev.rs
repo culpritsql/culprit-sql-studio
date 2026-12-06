@@ -6,7 +6,7 @@
 //! cargo run -p culprit-mssql-provider --example dev -- analyze "SELECT …"
 //! cargo run -p culprit-mssql-provider --example dev -- live
 
-use culprit_core::{ExplainMode, Provider};
+use culprit_core::ExplainMode;
 use culprit_mssql_provider::{MssqlProvider, parse_ado};
 
 #[tokio::main]

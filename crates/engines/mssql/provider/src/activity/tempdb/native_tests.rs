@@ -202,7 +202,7 @@ async fn prove_task_space(pool: Arc<Pool>, session: &str, port: u16) {
 }
 
 async fn prove_factory(pool: Arc<Pool>, session: &str, port: u16, original: &TaskSpaceObservation) {
-    use culprit_core::{Environment, Provider};
+    use culprit_core::Environment;
     let provider = crate::MssqlProvider {
         pool,
         endpoint_host: "127.0.0.1".into(),

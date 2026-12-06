@@ -115,7 +115,9 @@ impl Provider for NativeFailure {
 fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
     let native: Box<dyn Provider> = if spec.engine == Some(culprit_core::engine_ids::MSSQL) {
         assert_eq!(spec.host, "127.0.0.1");
-        Box::new(culprit_mssql_provider::native_test_support::loopback_statement_provider(spec.port.unwrap()))
+        culprit_workspace::registry::bind_mssql(
+            culprit_mssql_provider::native_test_support::loopback_statement_provider(spec.port.unwrap()),
+        )
     } else {
         culprit_workspace::registry::provider(spec)?
     };

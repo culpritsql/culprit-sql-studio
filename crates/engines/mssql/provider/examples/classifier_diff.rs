@@ -9,7 +9,7 @@
 //!   cargo run -p culprit-mssql-provider --example classifier_diff -- [batches] [seed]
 
 use culprit_core::engine_ids;
-use culprit_core::{Provider, sql};
+use culprit_core::sql;
 use culprit_mssql_provider::{MssqlProvider, parse_ado};
 
 /// Reads the classifier must keep accepting.
@@ -183,7 +183,7 @@ async fn main() {
     for read in READS {
         assert!(sql::reads_only_for_grammar(read, engine), "classifier refuses a plain read: {read}");
         let types = provider.statement_types(read).await.expect("server reads a plain read").unwrap_or_default();
-        assert!(types.len() == 1 && types[0].reads_only, "{read}: {types:?}");
+        assert!(types.len() == 1 && engine.spec().is_server_read_statement(&types[0]), "{read}: {types:?}");
     }
 
     let mut rng = Rng(seed.max(1));
@@ -197,7 +197,7 @@ async fn main() {
         }
         accepted += 1;
         match provider.statement_types(&text).await {
-            Ok(Some(types)) if types.len() == 1 && types[0].reads_only => agreed += 1,
+            Ok(Some(types)) if types.len() == 1 && engine.spec().is_server_read_statement(&types[0]) => agreed += 1,
             Ok(Some(types)) => gaps.push((text, types)),
             Ok(None) => panic!("the login needs SHOWPLAN permission for this test"),
             // The server can't compile it at all, so nothing in it could run.

@@ -5,7 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::{Provider, telemetry::*};
+use culprit_core::telemetry::*;
 pub(super) mod support;
 use support::{authority, platform, target};
 

@@ -3,7 +3,7 @@
 //! CULPRIT_MSSQL_ADO='Server=127.0.0.1,14333;Database=culprit_demo;User ID=sa;Password=…;Encrypt=false;TrustServerCertificate=true' \
 //!   cargo run -p culprit-mssql-provider --example mssql_snapshot -- [connection-name] [environment] > snapshot.json
 
-use culprit_core::{Environment, Provider, SnapshotOptions};
+use culprit_core::{Environment, SnapshotOptions};
 use culprit_mssql_provider::{MssqlProvider, parse_ado};
 
 #[tokio::main]
