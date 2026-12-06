@@ -123,6 +123,7 @@ async fn operational_scan_binding_preserves_spaces_files_timeouts_unconfirmed_sh
     let history = timed_out.mssql_suspect_pages().unwrap();
     assert!(history.rows.is_empty() && !history.read_complete);
     let read = culprit_core::facts::mssql::storage_read(&timed_out).unwrap();
+    assert!(!read.read_complete);
     assert!(read.observations.is_empty());
     assert!(!read.sources.is_empty());
     assert!(read.sources.iter().all(|source| {

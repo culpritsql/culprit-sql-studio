@@ -117,5 +117,24 @@ fn pool_accounting_cannot_borrow_a_member_database_hyperscale_profile() {
     ]);
     let (at, metrics) = PoolResourceSample::decode(&Rec::of(&fields), PoolPricing::Vcore).unwrap().into_parts();
     assert_eq!(at, "2020-01-01T06:00:15.000000000Z");
-    assert_eq!(metrics.len(), 13);
+    let keys: Vec<&str> = metrics.iter().map(|metric| metric.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "cpu",
+            "data_io",
+            "log_write",
+            "workers",
+            "sessions",
+            "instance_memory",
+            "instance_cpu",
+            "edtu",
+            "instance_vcores",
+            "used_storage",
+            "allocated_storage",
+            "storage_limit",
+            "used_storage_percent",
+            "allocated_storage_percent",
+        ]
+    );
 }

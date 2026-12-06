@@ -42,9 +42,11 @@ async fn nonproduction_targets_keep_the_original_native_key_and_verified_member_
         Ok(vec![crate::activity::tests::details(42, "SELECT original_statement")]),
         Ok(vec![authority()]),
     ]);
-    let (live, _) = collect_native_from(&mut reader, true).await.unwrap();
+    let (live, database) = collect_native_from(&mut reader, true).await.unwrap();
     let context = live.action_context.as_ref().unwrap();
     assert!(context.has_qualified_local_owner());
+    assert_eq!(live.census.context.target.database(), Some(&database));
+    assert_eq!(context.target.database(), Some(&database));
     assert_eq!(context, &target().context);
     assert_eq!(live.census.rows[0].point.key, target().activity);
     assert!(live.census.rows[0].point.statement_identity.is_some(), "retain the original native handle and offsets");
