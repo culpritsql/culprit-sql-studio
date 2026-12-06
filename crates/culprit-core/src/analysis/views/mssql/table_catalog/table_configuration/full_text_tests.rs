@@ -1,8 +1,16 @@
-use super::{
-    MssqlCatalogAvailability, MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, SourceOutcome,
-    SourceState, TableFullTextEntry, explain_snapshot, source_id, t,
+use super::full_text_for_tables;
+use crate::{SnapshotDraft as Snapshot, source_id, t};
+use culprit_model::{Result, SourceOutcome, SourceState};
+use culprit_mssql::catalog::{
+    MssqlCatalogAvailability,
+    tables::{
+        MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, TableFullTextEntry, TableFullTextReport,
+    },
 };
-use crate::SnapshotDraft as Snapshot;
+
+fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableFullTextReport>> {
+    full_text_for_tables(snapshot, &snapshot.tables)
+}
 
 fn snapshot(state: Option<MssqlTableFullText>) -> Snapshot {
     let mut snapshot: Snapshot =

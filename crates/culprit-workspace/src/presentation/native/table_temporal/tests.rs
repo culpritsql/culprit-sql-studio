@@ -17,12 +17,14 @@ fn report(case: TableTemporalCase) -> TableTemporalReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::table_temporal::explain(culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
-        description: &description,
-        observations: &observations,
-        source: &source,
-        read_complete: true,
-    })
+    culprit_core::analysis::table_catalog::temporal_from_original(
+        culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
+            description: &description,
+            observations: &observations,
+            source: &source,
+            read_complete: true,
+        },
+    )
     .unwrap()
 }
 #[test]

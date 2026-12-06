@@ -32,11 +32,13 @@ fn explain(
     read_complete: bool,
 ) -> Result<TableFullTextReport> {
     let source = read_outcome(coverage, observations.len(), read_complete)?;
-    culprit_core::analysis::table_full_text::explain(culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
-        description,
-        observations,
-        source: &source,
-        read_complete,
-    })
+    culprit_core::analysis::table_catalog::full_text_from_original(
+        culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
+            description,
+            observations,
+            source: &source,
+            read_complete,
+        },
+    )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }

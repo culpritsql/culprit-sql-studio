@@ -32,11 +32,13 @@ fn explain(
     read_complete: bool,
 ) -> Result<TableTemporalReport> {
     let source = read_outcome(coverage, observations.len(), read_complete)?;
-    culprit_core::analysis::table_temporal::explain(culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
-        description,
-        observations,
-        source: &source,
-        read_complete,
-    })
+    culprit_core::analysis::table_catalog::temporal_from_original(
+        culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
+            description,
+            observations,
+            source: &source,
+            read_complete,
+        },
+    )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }
