@@ -153,3 +153,32 @@ fn missing_default_never_borrows_statement_schema_and_idle_rows_cannot_retain_pr
     context.lifecycle = SessionLifecycle::Idle;
     assert!(!context.is_valid_for(&key, true), "a previous current-schema value is not an idle current request");
 }
+
+#[test]
+fn session_native_context_delegates_generation_authority_to_each_engine_owner() {
+    use culprit_protocol::activity::ActivitySession;
+
+    let (mut pg_key, pg_ctx) = fixture_context(SessionNativeContext::Postgres(postgres()), false);
+    assert!(pg_ctx.has_session_generation_authority(&pg_key));
+    for bad in ["", "2020-01-01T11:50:00", "not-a-generation"] {
+        pg_key.session.generation = bad.into();
+        assert!(!pg_ctx.has_session_generation_authority(&pg_key), "postgres {bad:?}");
+    }
+
+    let (mut mysql_key, mysql_ctx) = fixture_context(SessionNativeContext::Mysql(mysql()), false);
+    assert!(mysql_ctx.has_session_generation_authority(&mysql_key));
+    for bad in ["", "0", "not-a-generation"] {
+        mysql_key.session.generation = bad.into();
+        assert!(!mysql_ctx.has_session_generation_authority(&mysql_key), "mysql {bad:?}");
+    }
+
+    let absent: Option<Box<ActivitySessionContext>> = None;
+    for sentinel in ["", "1900-01-01T00:00:00", "1900-01-01 00:00:00", "1900-01-01t00:00:00", "1900-01-01"] {
+        let mut key = pg_key.clone();
+        key.session.generation = sentinel.into();
+        assert!(!absent.has_session_generation_authority(&key), "absent {sentinel:?}");
+        let mut no_native = pg_ctx.clone();
+        no_native.native = None;
+        assert!(!no_native.has_session_generation_authority(&key), "no_native {sentinel:?}");
+    }
+}

@@ -56,7 +56,12 @@ pub(super) async fn prepare<R: NativeRead>(
         id: integer(row, "session_id")?,
         login: crate::sql_time::native_time(&text(row, "login_time")?)?,
     };
-    if !(1..=i16::MAX as i64).contains(&identity.id) || identity.login.starts_with("1900-01-01") {
+    if !(1..=i16::MAX as i64).contains(&identity.id)
+        || !culprit_mssql_knowledge::activity::session_context::MssqlSessionContext::login_is_established(
+            &identity.login,
+            culprit_model::identity::SessionLifecycle::Unknown,
+        )
+    {
         return Err(invalid_data());
     }
     let (authority, _metadata) =

@@ -74,14 +74,21 @@ impl MysqlSessionContext {
             })
             && lifecycle == Self::lifecycle(idle, key.request.is_some())
     }
+    pub fn has_established_generation(&self, key: &ActivityKey) -> bool {
+        Self::key_has_established_generation(key)
+    }
+
+    pub fn key_has_established_generation(key: &ActivityKey) -> bool {
+        positive(&key.session.generation)
+    }
 }
 impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
     fn is_valid(&self, key: &ActivityKey, idle: bool) -> bool {
         self.is_valid_for(Self::lifecycle(idle, key.request.is_some()), key, idle)
     }
 
-    fn has_session_generation_authority(&self, _: &ActivityKey) -> bool {
-        true
+    fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
+        self.has_established_generation(key)
     }
 }
 
@@ -91,4 +98,30 @@ fn positive(value: &str) -> bool {
 
 fn native_unsigned(value: &str) -> Option<u64> {
     value.parse::<u64>().ok().filter(|number| number.to_string() == value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::NativeActivityIdentity;
+    use culprit_protocol::activity::ActivitySession;
+
+    #[test]
+    fn mysql_session_generation_authority_requires_established_positive_generation() {
+        let context = MysqlSessionContext {
+            default_database: Some("orders".into()),
+            request_schema: None,
+            thread_type: Some("FOREGROUND".into()),
+            thread_name: Some("thread/sql/one_connection".into()),
+        };
+        let key = |generation: &str| ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: generation.into() },
+            request: None,
+            transaction: None,
+        };
+        assert!(context.has_session_generation_authority(&key("1001")));
+        for invalid in ["", "0", "not-a-generation"] {
+            assert!(!context.has_session_generation_authority(&key(invalid)), "{invalid:?}");
+        }
+    }
 }

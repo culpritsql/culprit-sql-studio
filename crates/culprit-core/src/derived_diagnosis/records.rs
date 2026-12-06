@@ -1,27 +1,11 @@
 use super::{
     ActivityClient, ActivityKey, ActivityObservation, ActivitySessionContext, ActivityWaitOwner,
-    CachedStatementContext, ChangeEvent, DefinitionPayload, DerivedDiagnosisDescription, Deserialize,
+    CachedStatementContext, ChangeEvent, DefinitionPayload, DerivedAttributionStatus, DerivedCausalRole, DerivedCause,
+    DerivedDiagnosisDescription, DerivedDisplayContext, DerivedGuidance, DerivedQuery, Deserialize,
     DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector, IncidentHistoryEntry, NativeIdentity, NativePlanIdentity,
     NativeQueryIdentity, NativeRecordIdentity, Result, Serialize, SharedResourceKind, TS, TelemetryInterval,
-    TelemetryRecord, invalid, label,
+    TelemetryRecord, invalid,
 };
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DerivedDisplayContext {
-    pub connection_alias: String,
-    pub environment: Option<String>,
-    /// An explicitly approved display label, never a native ownership key.
-    pub database_name: Option<String>,
-}
-impl DerivedDisplayContext {
-    pub fn is_valid(&self) -> bool {
-        label(&self.connection_alias)
-            && self.environment.as_deref().is_none_or(label)
-            && self.database_name.as_deref().is_none_or(label)
-    }
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -59,30 +43,6 @@ pub struct DerivedFinding {
     /// Stored fixes are historical guidance. They never authorize execution against current catalog state.
     pub guidance: DerivedGuidance,
 }
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DerivedGuidance {
-    HistoricalRequiresFreshVerification,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DerivedQuery {
-    pub identity: NativeQueryIdentity,
-    pub reference: DiagnosticEvidenceRef,
-    pub sql: DefinitionPayload,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DerivedCause {
-    pub summary: String,
-    pub evidence: Vec<DiagnosticEvidenceRef>,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -114,18 +74,6 @@ impl DerivedDiagnosis {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DerivedAttributionStatus {
-    /// No culprit is established. This is unknown, not proof that no cause exists.
-    Unestablished,
-    /// Retained candidates remain unproved and are never relabeled victims or culprits.
-    CandidatesOnly,
-    /// Listed culprits have original evidence; this does not claim exclusivity or global coverage.
-    Established,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
@@ -209,49 +157,6 @@ impl DerivedCaller {
             session_context: observation.session_context.clone(),
             evidence: reference.clone(),
         }))
-    }
-}
-
-/// The established native role is narrower than an exclusive cause or the statement that acquired a resource.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DerivedCausalRoleKind {
-    NativeBlockingOwner,
-    NativePendingRelationLockGatekeeper,
-    NativeGrantedRelationLockHolder,
-    NativeReportedTaskHolder,
-    AdmissionReservationContributor,
-    AssignedWorkerContributor,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DerivedCausalRole {
-    pub kind: DerivedCausalRoleKind,
-    pub explanation: crate::LocalizedText,
-}
-impl DerivedCausalRole {
-    pub fn new(kind: DerivedCausalRoleKind) -> Self {
-        let explanation = match kind {
-            DerivedCausalRoleKind::NativeBlockingOwner => crate::message!("view.synthesis.cause.blocking_owner"),
-            DerivedCausalRoleKind::NativePendingRelationLockGatekeeper => {
-                crate::message!("view.synthesis.cause.pending_relation_gate")
-            }
-            DerivedCausalRoleKind::NativeGrantedRelationLockHolder => {
-                crate::message!("view.synthesis.cause.granted_relation_holder")
-            }
-            DerivedCausalRoleKind::NativeReportedTaskHolder => crate::message!("view.synthesis.cause.task_holder"),
-            DerivedCausalRoleKind::AssignedWorkerContributor => {
-                crate::message!("view.worker_starvation.cause.assignment")
-            }
-            DerivedCausalRoleKind::AdmissionReservationContributor => {
-                crate::message!("view.synthesis.cause.grant_contributor")
-            }
-        };
-        Self { kind, explanation: crate::LocalizedText::new(explanation) }
     }
 }
 

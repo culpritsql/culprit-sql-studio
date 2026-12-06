@@ -33,15 +33,16 @@ impl NativeSessionDetails for SessionNativeContext {
         }
     }
 
-    fn has_established_generation(&self) -> bool {
+    fn has_established_generation(&self, key: &ActivityKey) -> bool {
         match self {
-            Self::Mssql(native) => native.has_established_generation(),
-            Self::Postgres(_) | Self::Mysql(_) => true,
+            Self::Mssql(native) => native.has_established_generation(key),
+            Self::Postgres(native) => native.has_established_generation(key),
+            Self::Mysql(native) => native.has_established_generation(key),
         }
     }
 
     fn key_has_established_generation(key: &ActivityKey) -> bool {
-        !key.session.generation.is_empty() && !key.session.generation.starts_with("1900-01-01T")
+        MssqlSessionContext::key_has_established_generation(key)
     }
 }
 

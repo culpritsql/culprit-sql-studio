@@ -615,7 +615,10 @@ fn compare_in_redacts_literals_for_all_six_engines() {
         let mut before = base.clone();
         before
             .edit_portable(|plan| {
-                plan.facts.compiled_parameters = Some("@p1 = 'secret-before-canary'".into());
+                plan.statement = Some("SELECT * FROM orders WHERE status = 'secret-before-canary'".into());
+                if engine == "mssql" {
+                    plan.facts.compiled_parameters = Some("@p1 = 'secret-param-before-canary'".into());
+                }
                 plan.root.warnings.push(culprit_model::plan::PlanWarning::ImplicitConversion);
                 plan.root.predicate =
                     Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)='secret-pred-canary'".into());
@@ -625,13 +628,22 @@ fn compare_in_redacts_literals_for_all_six_engines() {
         let mut after = base.clone();
         after
             .edit_portable(|plan| {
-                plan.facts.compiled_parameters = Some("@p1 = 'secret-after-canary'".into());
+                plan.statement = Some("SELECT * FROM orders WHERE status = 'secret-after-canary'".into());
+                if engine == "mssql" {
+                    plan.facts.compiled_parameters = Some("@p1 = 'secret-param-after-canary'".into());
+                }
                 Ok(())
             })
             .unwrap();
         let diff = compare_fixture(&before, "before", &after, "after");
         let wire = serde_json::to_string(&diff).unwrap();
-        for canary in ["secret-before-canary", "secret-after-canary", "secret-pred-canary"] {
+        for canary in [
+            "secret-before-canary",
+            "secret-after-canary",
+            "secret-pred-canary",
+            "secret-param-before-canary",
+            "secret-param-after-canary",
+        ] {
             assert!(!wire.contains(canary), "{engine} compare_in leaked {canary}: {wire}");
         }
     }

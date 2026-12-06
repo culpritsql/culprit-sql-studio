@@ -76,7 +76,10 @@ mod warehouse_fleet;
 mod warehouse_projection;
 mod warehouse_window;
 
+pub mod blocking;
 pub mod collector_fleet;
+pub mod derived_diagnosis;
+pub mod reports;
 
 pub use admission::{
     CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, CurrentRecoveryTarget,

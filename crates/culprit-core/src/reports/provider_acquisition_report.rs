@@ -1,6 +1,8 @@
 //! Current normal acquisition metadata is distinct from captured historical sources and native authority.
-use crate::{
-    Error, ProviderAcquisitionSummary, ServerInfo, SourceConnectionExplanation, SourceNativeIntervalExplanation,
+use crate::{Error, ProviderAcquisitionSummary, ServerInfo};
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::reports::provider_acquisition::{
+    OriginalProbeResult, ProbeOutcome, ProviderReaderExplanation, ReadWorkExplanation,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -12,24 +14,6 @@ use ts_rs::TS;
 pub enum RecordedProviderAcquisition {
     Available { summary: Box<ProviderAcquisitionSummary> },
     Unavailable { reason: crate::i18n::Message },
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ReadWorkExplanation {
-    pub summary: String,
-    pub template_order: Vec<u32>,
-    pub connection_work: Option<SourceConnectionExplanation>,
-    pub native_interval: Option<SourceNativeIntervalExplanation>,
-    pub limitations: Vec<String>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ProviderReaderExplanation {
-    pub reader_id: u32,
-    pub work: ReadWorkExplanation,
-    pub setup_work: Option<ReadWorkExplanation>,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -49,28 +33,6 @@ pub enum ProviderAcquisitionReport {
     Unavailable {
         reason: String,
     },
-}
-#[derive(Serialize, TS, Clone, Debug)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum OriginalProbeResult {
-    Connected {
-        server: ServerInfo,
-    },
-    Failed {
-        error: Error,
-    },
-    /// No original output was materialized after failed finalization; this establishes no original failure.
-    NotMaterialized,
-}
-#[derive(Serialize, TS, Clone, Debug)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum ProbeOutcome {
-    Connected { server: ServerInfo },
-    Failed { error: Error },
-    NativeWorkUnconfirmed { original: OriginalProbeResult, error: Error },
-    FinalizationFailed { original: OriginalProbeResult, error: Error },
 }
 #[derive(Serialize, TS, Clone, Debug)]
 #[ts(export)]

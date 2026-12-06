@@ -171,8 +171,16 @@ mod tests {
         fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
             true
         }
-        fn has_established_generation(&self) -> bool {
-            self.0
+        fn has_established_generation(&self, key: &ActivityKey) -> bool {
+            self.0 && !key.session.generation.is_empty()
+        }
+    }
+
+    struct DefaultNative;
+
+    impl NativeSessionDetails for DefaultNative {
+        fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
+            true
         }
     }
 
@@ -216,9 +224,20 @@ mod tests {
         assert!(!context.has_session_generation_authority(&key));
 
         context.native = Some(Box::new(StrictNative(true)));
+        assert!(!context.has_session_generation_authority(&self::key("")));
         for lifecycle in [SessionLifecycle::PoolResetPrelogin, SessionLifecycle::Connecting] {
             context.lifecycle = lifecycle;
             assert!(!context.has_session_generation_authority(&key), "{lifecycle:?}");
         }
+
+        let default_ctx = ActivitySessionContext {
+            lifecycle: SessionLifecycle::Running,
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: Some(Box::new(DefaultNative)),
+        };
+        assert!(!default_ctx.has_session_generation_authority(&key));
     }
 }

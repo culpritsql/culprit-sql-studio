@@ -339,7 +339,10 @@ impl ObservedPoint {
             || !session.is_valid()
             || !point.is_valid()
             || crate::sql_time::native_time(&session.generation)? != session.generation
-            || session.generation.starts_with("1900-01-01")
+            || !culprit_mssql_knowledge::activity::session_context::MssqlSessionContext::login_is_established(
+                &session.generation,
+                culprit_model::identity::SessionLifecycle::Unknown,
+            )
         {
             return Err(invalid_data());
         }

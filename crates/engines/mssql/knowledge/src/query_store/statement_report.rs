@@ -119,7 +119,11 @@ mod tests {
     #[test]
     fn truncates_long_preview_and_explains_unavailable_payload() {
         let long = "a".repeat(STATEMENT_PREVIEW_CHARACTERS + 10);
-        let available = DefinitionPayload::Available { text: long, sha256: "0".repeat(64), redaction_version: 1 };
+        let available = DefinitionPayload::Available {
+            text: long,
+            sha256: culprit_model::Digest::parse(&"0".repeat(64)).unwrap(),
+            redaction_version: 1,
+        };
         let rendered = StatementEvidence {
             binding: QueryStoreStatementBinding::Captured,
             payload: &available,

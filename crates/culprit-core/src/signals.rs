@@ -24,7 +24,7 @@ pub use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 pub use culprit_model::FileKind;
 
 mod telemetry_signals {
-    use super::{BTreeMap, Deserialize, DocdbTable, FileKind, Serialize, Snapshot, TS};
+    use super::{BTreeMap, Deserialize, DocdbTable, Serialize, Snapshot, TS};
 
     pub use culprit_mssql::query_store::compilation::CompileHistory;
 
@@ -107,32 +107,8 @@ mod telemetry_signals {
 
     pub use culprit_model::resources::{FileIo, FileReference, FileScope, FileWriteOperation, merged_from};
     pub use culprit_model::resources::{FileSize as PortableFileSize, FileSizeLimit as PortableFileSizeLimit};
-
-    /// Stable within the source namespace only when workspace ingress bound the file label.
-    pub fn file_reference_key(file: &FileReference) -> crate::Result<String> {
-        file.custody_key().ok_or_else(|| crate::telemetry::CollectionStop::InvalidPage.error())
-    }
-
-    /// Comparable pieces of the same log share counters and accounting. Keep individual file identities separately.
-    pub fn merge_logs(files: &[FileIo]) -> Vec<FileIo> {
-        let mut out: Vec<FileIo> = Vec::new();
-        for file in files {
-            if file.kind != FileKind::Log {
-                out.push(file.clone());
-                continue;
-            }
-            if let Some(log) = out.iter_mut().find(|log| log.same_log(file)) {
-                log.merge_log(file);
-                if log.name.contains("ib_redo") || log.name.contains("ib_logfile") {
-                    log.name = "redo log".into();
-                    log.name_token = None;
-                }
-            } else {
-                out.push(file.clone());
-            }
-        }
-        out
-    }
+    // bridge(core-cut): removed by the Core re-export sweep
+    pub use culprit_model::signals::{IndexEscalationCounts, IndexLockCounts, file_reference_key, merge_logs};
 
     pub use culprit_model::resources::{Replica, ReplicaCondition, ReplicaRole};
 
@@ -149,17 +125,6 @@ mod telemetry_signals {
             }
         }
         Some(indexes)
-    }
-
-    /// Timed row and page lock waits kept by one index.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct IndexLockCounts {
-        pub source_owner: Option<crate::telemetry::SharedResourceIdentity>,
-        pub reset: crate::ResetMarker,
-        pub waits: f64,
-        pub wait_ms: f64,
     }
 
     /// Per-index lock counters from an earlier scan. Missing indexes, a restart or counters that shrink do not establish
@@ -254,16 +219,6 @@ mod telemetry_signals {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub reference: Option<crate::ScanReference>,
-    }
-
-    /// One index's escalation counter and the native ownership and reset proof retained with its point.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct IndexEscalationCounts {
-        pub source_owner: crate::telemetry::SharedResourceIdentity,
-        pub reset: crate::ResetMarker,
-        pub count: f64,
     }
 
     /// How big each table's data was at an earlier scan, to tell how fast it grows.
@@ -630,10 +585,7 @@ mod telemetry_signals {
 
     #[cfg(test)]
     mod merge_tests {
-        use super::{
-            CountBaseline, FileIo, FileKind, FileScope, FileWriteOperation, PortableFileSize, PortableFileSizeLimit,
-            Snapshot, TableStorage, file_reference_key, merge_logs, merged_from,
-        };
+        use super::{CountBaseline, Snapshot, TableStorage};
         #[test]
         fn trigger_names_may_contain_the_event_separator_and_malformed_entries_are_not_facts() {
             let storage = TableStorage {
@@ -684,140 +636,6 @@ mod telemetry_signals {
             let mut unread = scan("2026-10-17T10:00:00Z", "52", "2023-04-17T10:00:21Z");
             unread.settings.clear();
             assert_eq!(CountBaseline::from_setting(&before, &unread, name), None);
-        }
-
-        fn file(name: &str, kind: FileKind, writes: f64, write_ms: f64) -> FileIo {
-            FileIo {
-                context: crate::FileIoContext::STORAGE,
-                name: name.into(),
-                name_token: None,
-                kind,
-                database: None,
-                reads: 0.0,
-                read_ms: None,
-                read_bytes: None,
-                writes,
-                write_ms: Some(write_ms),
-                write_bytes: None,
-                scope: None,
-                stats_reset: None,
-                queued_read_ms: None,
-                queued_write_ms: None,
-                logical_size: None,
-                maximum_size: None,
-                write_operation: None,
-            }
-        }
-
-        #[test]
-        fn redo_files_add_up_to_one_log() {
-            let files = vec![
-                file("#ib_redo10", FileKind::Log, 600.0, 3.0),
-                file("#ib_redo11", FileKind::Log, 900.0, 6.0),
-                file("shop/orders.ibd", FileKind::Data, 10.0, 1.0),
-            ];
-            let merged = merge_logs(&files);
-            let log = merged.iter().find(|f| f.kind == FileKind::Log).unwrap();
-            assert_eq!((log.name.as_str(), log.writes, log.write_ms), ("redo log", 1_500.0, Some(9.0)));
-            assert_eq!(merged.len(), 2);
-            // What it was made of, by the names the snapshot gives them.
-            assert_eq!(merged_from(log, &files), [files[0].reference(), files[1].reference()]);
-            let data = merged.iter().find(|f| f.kind == FileKind::Data).unwrap();
-            assert_eq!(merged_from(data, &files), [data.reference()]);
-        }
-
-        #[test]
-        fn merging_an_untimed_log_file_cannot_dilute_the_known_latency() {
-            let timed = file("#ib_redo10", FileKind::Log, 1000.0, 50_000.0);
-            let untimed = FileIo { write_ms: None, ..file("#ib_redo11", FileKind::Log, 9000.0, 0.0) };
-            let merged = merge_logs(&[timed, untimed]);
-            assert_eq!(merged[0].writes, 10_000.0);
-            assert_eq!(merged[0].avg_write_ms(), None, "the missing timings are unknown, not zero");
-        }
-
-        #[test]
-        fn merged_logs_keep_exact_governance_totals_and_withhold_independent_file_capacities() {
-            let mut first = file("log-a", FileKind::Log, 1000.0, 50_000.0);
-            first.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
-            first.queued_write_ms = Some(culprit_model::Counter::new(0));
-            first.logical_size = Some(PortableFileSize::Bytes { bytes: culprit_model::Counter::new(8192) });
-            first.maximum_size = Some(PortableFileSizeLimit::NoGrowth);
-            assert_eq!(merge_logs(&[first.clone()]), [first.clone()], "one file retains its own settings");
-            let mut second = first.clone();
-            second.name = "log-b".into();
-            second.queued_read_ms = Some(culprit_model::Counter::new(2));
-            second.maximum_size = Some(PortableFileSizeLimit::Unlimited);
-            let merged = merge_logs(&[first.clone(), second.clone()]);
-            assert_eq!(merged[0].queued_read_ms, Some(culprit_model::Counter::new(9007199254740995)));
-            assert_eq!(merged[0].queued_write_ms, Some(culprit_model::Counter::new(0)));
-            assert_eq!(merged[0].logical_size, None);
-            assert_eq!(merged[0].maximum_size, None, "one file's maximum cannot describe the log aggregate");
-            assert_eq!(merged[0].avg_write_ms(), Some(50.0), "governance counters do not alter measured latency");
-            for (left, right) in [(Some("1"), None), (Some("18446744073709551615"), Some("1"))] {
-                first.queued_read_ms =
-                    left.and_then(|value| value.parse::<u64>().ok()).map(culprit_model::Counter::new);
-                second.queued_read_ms =
-                    right.and_then(|value| value.parse::<u64>().ok()).map(culprit_model::Counter::new);
-                assert_eq!(merge_logs(&[first.clone(), second.clone()])[0].queued_read_ms, None);
-            }
-        }
-
-        #[test]
-        fn native_file_gauges_and_queued_stalls_do_not_change_source_identity() {
-            let mut file = file("native-data", FileKind::Data, 1000.0, 50_000.0);
-            file.name_token =
-                Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
-            let mut changed = file.clone();
-            changed.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
-            changed.queued_write_ms = Some(culprit_model::Counter::new(0));
-            changed.logical_size = Some(PortableFileSize::Bytes { bytes: culprit_model::Counter::new(0) });
-            changed.maximum_size = Some(PortableFileSizeLimit::Unlimited);
-            assert_eq!(
-                file_reference_key(&changed.reference()).unwrap(),
-                file_reference_key(&file.reference()).unwrap()
-            );
-        }
-
-        #[test]
-        fn file_identity_survives_sharing_without_collapsing_distinct_paths_or_native_populations() {
-            let mut native = file("/private/first/data.db", FileKind::Data, 1000.0, 50_000.0);
-            assert!(file_reference_key(&native.reference()).is_err());
-            let token =
-                |byte: &str| culprit_model::RedactionToken::parse(&format!("redacted-{}", byte.repeat(64))).unwrap();
-            native.name_token = Some(token("a"));
-            native.database = Some("shop".into());
-            native.scope = Some(FileScope::Database);
-            native.stats_reset = Some("2026-11-12T10:00:00Z".into());
-            native.context.replica_id = Some("native-replica-1".into());
-            let key = file_reference_key(&native.reference()).unwrap();
-            let mut shared = native.clone();
-            shared.name = shared.name_token.as_ref().unwrap().as_str().into();
-            assert!(!shared.name.contains("/private/"));
-            assert_eq!(file_reference_key(&shared.reference()).unwrap(), key);
-            shared.name = shared.name_token.as_ref().unwrap().as_str().into();
-            assert_eq!(file_reference_key(&shared.reference()).unwrap(), key, "sharing is idempotent");
-            for change in
-                ["path", "read-accounting", "write-accounting", "replica", "reset", "scope", "database", "operation"]
-            {
-                let mut different = native.clone();
-                match change {
-                    "path" => different.name_token = Some(token("b")),
-                    "read-accounting" => different.context.read = crate::IoAccounting::CachePage,
-                    "write-accounting" => different.context.write = crate::IoAccounting::Unknown,
-                    "replica" => different.context.replica_id = Some("native-replica-2".into()),
-                    "reset" => different.stats_reset = None,
-                    "scope" => different.scope = Some(FileScope::Server),
-                    "database" => different.database = Some("other".into()),
-                    "operation" => different.write_operation = Some(FileWriteOperation::Flush),
-                    _ => unreachable!(),
-                }
-                assert_ne!(file_reference_key(&different.reference()).unwrap(), key, "{change}");
-            }
-            shared.reads = 50_000.0;
-            shared.read_ms = Some(250_000.0);
-            shared.writes = 0.0;
-            shared.write_ms = None;
-            assert_eq!(file_reference_key(&shared.reference()).unwrap(), key, "counters do not become file identity");
         }
     }
 }
