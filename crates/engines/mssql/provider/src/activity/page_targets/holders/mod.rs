@@ -247,7 +247,12 @@ impl<R: NativeRead> ActivityReader<R> {
 
 fn validate_native_focus(focus: &HolderLookup) -> Result<()> {
     let origin = focus.origin.as_origin();
-    if RequestLocator::from_identity(origin.statement_identity).is_none() {
+    if origin.target.database().is_none()
+        || !matches!(origin.partition, SourcePartition::InstanceLocal { .. })
+        || !origin.partition.is_qualified()
+        || origin.database_writable.is_none()
+        || RequestLocator::from_identity(origin.statement_identity).is_none()
+    {
         return Err(invalid_data());
     }
     crate::sql_time::native_time(&origin.actor.session.generation)?;

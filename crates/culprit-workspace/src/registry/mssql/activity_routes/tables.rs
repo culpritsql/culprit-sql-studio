@@ -97,7 +97,7 @@ async fn table_operational_telemetry_record_roundtrips_with_available_denied_and
             ("history_table_id", Val::Int(200)),
             ("history_retention_period", Val::Int(6)),
             ("history_retention_period_unit", Val::Int(5)),
-            ("history_retention_period_unit_desc", Val::Text("MONTHS".into())),
+            ("history_retention_period_unit_desc", Val::Text("MONTH".into())),
         ],
     );
     let (_, temporal) = bind_table_row(temporal_row).await;
@@ -108,5 +108,5 @@ async fn table_operational_telemetry_record_roundtrips_with_available_denied_and
     assert_eq!(temporal.temporal_configuration.history_table_id, Some(200));
     assert_eq!(temporal.temporal_configuration.history_retention_period, Some(6));
     assert_eq!(temporal.temporal_configuration.history_retention_period_unit, Some(5));
-    assert_eq!(temporal.temporal_configuration.history_retention_period_unit_desc.as_deref(), Some("MONTHS"));
+    assert_eq!(temporal.temporal_configuration.history_retention_period_unit_desc.as_deref(), Some("MONTH"));
 }

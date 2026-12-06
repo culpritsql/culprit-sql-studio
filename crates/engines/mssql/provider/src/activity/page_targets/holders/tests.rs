@@ -294,6 +294,20 @@ async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamp
     let mut native = reader(Vec::new());
     assert!(native.read_page_task_holders(&focus, native_wire_size).await.is_err());
     assert_eq!(native.query_count(), 0);
+    let mut bad_locator = holder_lookup().await;
+    let origin = bad_locator.origin.as_origin();
+    let invalid_identity = culprit_model::NativeIdentity::new("invalid-locator");
+    bad_locator.origin = RequestOrigin {
+        target: origin.target,
+        partition: origin.partition,
+        database_writable: origin.database_writable,
+        observed_at: origin.observed_at,
+        actor: origin.actor,
+        statement_identity: &invalid_identity,
+    }
+    .into_owned();
+    assert!(native.read_page_task_holders(&bad_locator, native_wire_size).await.is_err());
+    assert_eq!(native.query_count(), 0);
     let requested = CollectionBudget {
         max_queries: 2,
         statement_timeout_ms: 5,

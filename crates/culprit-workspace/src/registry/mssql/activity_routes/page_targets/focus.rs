@@ -85,6 +85,13 @@ async fn focused_wait_capture_binds_original_focus_scope_through_installed_bindi
     };
     assert_eq!(result.focus, focus);
     assert!(result.permits_page_lookup());
+    let CollectionRead::Page { records, next_cursor } =
+        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    else {
+        panic!("focused page wait operational page")
+    };
+    assert!(next_cursor.is_none());
+    assert_eq!(records.len(), 1);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
