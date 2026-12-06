@@ -1,9 +1,6 @@
 //! One selected readonly request uses the existing held connection, recovery decoder and native bounds.
 use super::*;
-use crate::native::{
-    activity as native_activity,
-    local_context::{self, Context, SameConnection},
-};
+#[cfg(test)]
 use crate::read::QueryRead;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader, SourceProfileGuard};
 const MAX_QUERIES: u32 = 9; // metadata/member2 + actor1 + endpoint2 + actor1 + final metadata/member2 + SET1
@@ -117,42 +114,6 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
         self.io.close().await
     }
 }
-async fn actor<R: QueryRead>(
-    reader: &mut R,
-    meta: &Metadata,
-    original: &ActivityRequestFocus,
-    budget: &CollectionBudget,
-) -> Result<native_activity::ActivityFrame> {
-    let pid = original.original.key.session.id.parse::<u32>().map_err(|_| native::invalid())?;
-    native_activity::observe_rows(
-        reader,
-        &native_activity::target_query(true, pid, "'client backend'", ""),
-        &meta.database_oid,
-        budget,
-    )
-    .await
-}
-fn request_state(
-    frame: &native_activity::ActivityFrame,
-    original: &ActivityRequestFocus,
-) -> Result<BlockingRequestState> {
-    match frame.records.as_slice() {
-        [] => Ok(BlockingRequestState::Missing),
-        [record] => {
-            let row = record.facts.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-            Ok(
-                if row.key == original.original.key
-                    && row.statement_identity.as_ref() == Some(&original.statement_identity)
-                {
-                    BlockingRequestState::SameStatement
-                } else {
-                    BlockingRequestState::Changed
-                },
-            )
-        }
-        _ => Err(native::invalid()),
-    }
-}
 async fn capture<R: NativeRead>(
     reader: &mut R,
     host: &str,
@@ -162,84 +123,27 @@ async fn capture<R: NativeRead>(
 ) -> Result<FrozenObservation> {
     let (focus, execution) = selection(request)?;
     let original = focus.readable_secondary_request().ok_or_else(native::invalid)?;
-    if let Some(profile) = profile {
-        profile.ensure_active()?;
-    }
-    let opening = reader.connection_generation();
-    let meta = Box::new(Box::pin(metadata::activity(reader, host, port)).await?);
-    if meta.version / 10000 != 18 || !meta.standby {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
-    }
-    if !meta.full_visibility {
-        return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
-    }
-    if let Some(policy) = profile.and_then(SourceProfileGuard::builtin_policy) {
-        crate::builtin_safety::verify_native(policy, meta.version)?;
-    }
-    let generation =
-        reader.connection_generation().filter(|id| *id > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-    if opening.is_some_and(|id| id != generation) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let mut held = SameConnection::new(reader, generation);
-    let reader = &mut held;
-    let owner = Box::new(
-        Box::pin(Context::observe(reader, &meta)).await?.ok_or_else(|| CollectionStop::SourceUnavailable.error())?,
-    );
-    let initial = owner.read_context()?;
-    if !execution.matches_context(&initial) || !focused_request_original_scope_matches(original, &initial) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    if let Some(profile) = profile {
-        profile.bind_native(&initial, reader.connection_generation())?;
-    }
-    let first = Box::pin(actor(reader, &meta, original, &request.budget)).await?;
-    let state = request_state(&first, original)?;
-    let (before, after, end) = if state == BlockingRequestState::SameStatement {
-        let before = Box::pin(native::readable_secondary_recovery::read(reader, &meta, original)).await?;
-        let after = Box::pin(native::readable_secondary_recovery::read(reader, &meta, original)).await?;
-        let end = Box::pin(actor(reader, &meta, original, &request.budget)).await?;
-        (Some(before), Some(after), Some(end))
-    } else {
-        (None, None, None)
+    let SourceReadExecutionScope::Local(execution) = execution else {
+        return Err(native::invalid());
     };
-    let completion = Box::pin(local_context::complete(reader, host, port, &meta, Some(&owner))).await?;
-    if !completion.full_visibility
-        || !execution.matches_context(&completion.context)
-        || reader.connection_generation() != Some(generation)
-    {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    if let Some(profile) = profile {
-        profile.verify_final(&completion.context, reader.connection_generation())?;
-    }
-    let (binding, membership) = match state {
-        BlockingRequestState::SameStatement => (FocusedRequestBinding::Matched, FocusedRequestMembership::Observed),
-        BlockingRequestState::Missing => {
-            (FocusedRequestBinding::ParticipantMissing, FocusedRequestMembership::NotObserved)
-        }
-        _ => (FocusedRequestBinding::ParticipantChanged, FocusedRequestMembership::NotObserved),
+    let selection = native::readable_secondary_recovery::acquire::RecoverySelection {
+        execution,
+        original: original.request_origin(),
+        budget: &request.budget,
     };
-    let point = PostgresReadableSecondaryRecoveryPoint {
-        context: completion.context,
-        focus: Box::new(original.clone()),
-        observed_at: canonical_time(&first.at)?,
-        checked_until: canonical_time(end.as_ref().map_or(first.at.as_str(), |frame| frame.at.as_str()))?,
-        binding,
-        membership,
-        request_end: end
-            .as_ref()
-            .map(|frame| request_state(frame, original))
-            .transpose()?
-            .unwrap_or(BlockingRequestState::NotRead),
-        before,
-        after,
-    };
-    let (description, record) = postgres_recovery_source_read(point, focus)?;
-    if let Err(mismatch) = description.matches_request(request) {
-        return Err(native::invalid().with_diagnostic_from(&mismatch));
-    }
-    Ok(FrozenObservation { description, records: vec![record] })
+    let guard = profile.map(SourceProfileGuard::native_guard);
+    let required_major =
+        profile.and_then(SourceProfileGuard::builtin_policy).map(crate::builtin_safety::validated_major).transpose();
+    let read = Box::pin(native::readable_secondary_recovery::acquire::capture(
+        reader,
+        host,
+        port,
+        selection,
+        guard.as_ref(),
+        required_major,
+    ))
+    .await?;
+    culprit_core::read_adapter::bind_postgres_recovery(read, request)
 }
 #[cfg(test)]
 mod tests;

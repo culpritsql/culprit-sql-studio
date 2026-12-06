@@ -31,7 +31,7 @@ pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
 pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 
 mod postgres;
-pub use postgres::{PostgresPageBinding, bind_postgres_jobs, postgres_page_dataset};
+pub use postgres::{PostgresPageBinding, bind_postgres_jobs, bind_postgres_recovery, postgres_page_dataset};
 mod postgres_progress;
 pub use postgres_progress::{
     BoundPostgresProgress, PostgresProgressRead, bind_postgres_focused_frame, bind_postgres_progress,

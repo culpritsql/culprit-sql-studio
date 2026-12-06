@@ -196,3 +196,6 @@ fn bind_row(
 
 mod jobs;
 pub use jobs::bind_postgres_jobs;
+
+mod recovery;
+pub use recovery::bind_postgres_recovery;

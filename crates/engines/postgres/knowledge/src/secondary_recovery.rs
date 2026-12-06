@@ -137,3 +137,14 @@ impl RecoveryReplay for culprit_model::replication::NativeReplicationSample {
         })
     }
 }
+
+/// Original endpoints before the host attaches the authenticated Activity receipt.
+pub type RecoveryEndpoint = PostgresRecoveryEndpoint<
+    culprit_model::native_counters::NativeCounterSet,
+    culprit_model::replication::NativeReplicationSample,
+>;
+pub type RecoveryRead = PostgresReadableSecondaryRecoveryPoint<
+    culprit_protocol::request_work::NativeRequestOrigin,
+    culprit_model::native_counters::NativeCounterSet,
+    culprit_model::replication::NativeReplicationSample,
+>;
