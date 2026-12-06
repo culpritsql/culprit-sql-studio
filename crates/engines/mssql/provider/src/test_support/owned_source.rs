@@ -11,6 +11,9 @@ use crate::{
 #[cfg(any(test, feature = "native-test-support"))]
 use std::{sync::Arc, time::Instant};
 
+#[cfg(feature = "native-test-support")]
+mod backup;
+
 const OWNER_BYTES: usize = 24;
 const SHORT_HOST_OWNER_BYTES: usize = 14;
 // The current catalog may be master/msdb for verified administrative work. Ownership comes from the
@@ -82,7 +85,7 @@ fn valid_owner(value: &str) -> bool {
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) struct OwnedSourceFixture {
+pub struct OwnedSourceFixture {
     pub(crate) port: u16,
     pub(crate) database: String,
     pub(crate) pool: Arc<Pool>,
@@ -92,7 +95,7 @@ pub(crate) struct OwnedSourceFixture {
 
 #[cfg(any(test, feature = "native-test-support"))]
 impl OwnedSourceFixture {
-    pub(crate) async fn open(application: &str) -> culprit_model::Result<Self> {
+    pub async fn open(application: &str) -> culprit_model::Result<Self> {
         let started = Instant::now();
         let authorized = OwnedSourceAdmission::from_environment()?;
         let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").expect("owned loopback port").parse().unwrap();
@@ -112,6 +115,26 @@ impl OwnedSourceFixture {
 
     pub(crate) fn password(&self) -> &culprit_model::Secret {
         &self.password
+    }
+
+    #[cfg(feature = "native-test-support")]
+    pub fn provider(&self) -> crate::MssqlProvider {
+        crate::MssqlProvider {
+            endpoint_host: "127.0.0.1".into(),
+            endpoint_port: self.port,
+            environment: culprit_model::Environment::Development,
+            pool: self.pool.clone(),
+        }
+    }
+
+    #[cfg(feature = "native-test-support")]
+    pub fn database(&self) -> &str {
+        &self.database
+    }
+
+    #[cfg(feature = "native-test-support")]
+    pub fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        self.pool.source_shutdown()
     }
 }
 

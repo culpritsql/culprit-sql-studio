@@ -8,6 +8,7 @@ use crate::{
         owned_case::{finish_case, until_cancelled},
     },
 };
+use culprit_core::telemetry::*;
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::time::Instant;

@@ -6,7 +6,12 @@ use crate::{
     },
     value::{Rec, Val},
 };
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{Error, ErrorCode, Result, StateSourceCoverage, time::canonical_time};
+use culprit_mssql_knowledge::operations::full_text_populations::{
+    MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
+    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget,
+};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 mod sql;
 const RUNTIME_FIELDS: &[&str] = &[
     "population_database_id",
@@ -174,11 +179,11 @@ pub(crate) async fn read(
     Ok(Read { point, coverage, rows: output })
 }
 impl Read {
-    pub(crate) fn records(
+    pub(crate) fn observations(
         self,
         context: &NativeReadContext,
         target: &MssqlFullTextPopulationTarget,
-    ) -> Result<Vec<TelemetryRecord>> {
+    ) -> Result<Vec<MssqlFullTextPopulation>> {
         self.rows
             .iter()
             .enumerate()
@@ -212,14 +217,10 @@ impl Read {
                     outstanding_batch_count: number("outstanding_batch_count")?,
                     started_without_offset: optional_text(row, "started_without_offset")?,
                 };
-                let key = point.key()?;
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-                    key,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlFullTextPopulation(Box::new(point)),
-                    )),
-                )))
+                if !point.is_valid() {
+                    return Err(invalid_data());
+                }
+                Ok(point)
             })
             .collect()
     }

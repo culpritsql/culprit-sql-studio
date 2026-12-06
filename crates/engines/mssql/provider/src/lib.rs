@@ -43,11 +43,13 @@ mod instance;
 mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::collections_for as shared_resource_collections;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
     PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture, QueryPlanCapture,
     RecoveryCapture, SettingsCapture,
+};
+pub use telemetry::{
+    DeadlockCapture, DeadlockSelection, collections_for as shared_resource_collections, deadlock_selection,
 };
 mod live;
 mod local_source;
@@ -235,6 +237,22 @@ impl MssqlProvider {
 
     pub fn open_managed_instance(&self, selection: ManagedInstanceSelection) -> Result<ManagedInstanceCapture> {
         telemetry::open_managed_instance(self.pool.clone(), selection)
+    }
+
+    pub fn open_deadlocks(
+        &self,
+        selection: DeadlockSelection,
+        approval: Option<ActivityApproval>,
+        record_size: fn(&culprit_protocol::DeadlockEvent) -> Result<usize>,
+    ) -> Result<DeadlockCapture> {
+        telemetry::open_deadlocks(
+            self.pool.clone(),
+            selection,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            approval,
+            record_size,
+        )
     }
 
     pub fn open_resource_history(&self, selection: ResourceHistorySelection) -> Result<ResourceHistoryCapture> {
@@ -513,6 +531,28 @@ impl MssqlProvider {
         profile: Option<ActivityApproval>,
     ) -> Result<SettingsCapture> {
         telemetry::open_settings(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port, profile)
+    }
+
+    pub fn open_columnstore(
+        &self,
+        target: culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<telemetry::ColumnstoreCapture> {
+        telemetry::open_columnstore(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+    pub fn open_full_text(
+        &self,
+        target: culprit_mssql_knowledge::operations::full_text_populations::MssqlFullTextPopulationTarget,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<telemetry::FullTextPopulationCapture> {
+        telemetry::open_full_text(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+    pub fn open_table_memory(
+        &self,
+        target: culprit_mssql_portable::plan::MssqlObjectIdentity,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<telemetry::TableMemoryCapture> {
+        telemetry::open_table_memory(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
     pub fn open_pool_settings(
         &self,

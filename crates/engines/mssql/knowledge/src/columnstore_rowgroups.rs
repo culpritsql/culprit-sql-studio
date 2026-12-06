@@ -23,6 +23,14 @@ pub use render::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, explain};
 mod sql;
 pub use sql::{ROWGROUPS, TARGET};
 
+pub struct ColumnstoreFrame {
+    pub context: NativeReadContext,
+    pub target: MssqlColumnstoreTarget,
+    pub index_type: u8,
+    pub rows: Vec<MssqlColumnstoreRowgroup>,
+    pub complete: bool,
+}
+
 pub const SOURCE: &str = crate::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
 pub const MAX_ROWS: u32 = 128;
 pub const SCAN: ScanPolicy = ScanPolicy::Never;

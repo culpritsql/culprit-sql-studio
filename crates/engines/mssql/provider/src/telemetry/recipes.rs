@@ -12,6 +12,7 @@ enum Constructor {
     QueryHistory,
     ResourceHistory,
     ManagedInstance,
+    Deadlocks,
     Cache(CacheRead),
     Catalog(CatalogRead),
     Frozen(MssqlFrozenKind),
@@ -23,6 +24,7 @@ pub enum MssqlCollectionPlan {
     QueryHistory(HistorySelection),
     ResourceHistory(ResourceHistorySelection),
     ManagedInstance(ManagedInstanceSelection),
+    Deadlocks(DeadlockSelection),
     Cache(CacheRead, CollectionRequest),
     Catalog(CatalogRead, CollectionRequest),
     Frozen(MssqlFrozenKind, CollectionRequest),
@@ -32,6 +34,9 @@ pub enum MssqlCollectionPlan {
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
     Settings,
+    ColumnstoreRowgroups,
+    FullTextPopulations,
+    TableMemory,
     PoolSettings,
     MissingIndexes,
     CacheEntryMemory,
@@ -289,18 +294,18 @@ const REGISTRATIONS: &[Registration] = &[
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
     .baseline()
     .version(read_sources::resources::POOL_RESOURCE_HISTORY_RECIPE.version),
-    Registration::database(
+    Registration::new(
         "mssql.deadlock-history",
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-        |pool, request, host, port| Ok(Box::new(events::EventSource::new(pool, request, host, port)?)),
+        Constructor::Deadlocks,
     )
     .bounded(events::database_budget)
     .baseline()
     .version(3),
-    Registration::database(
+    Registration::new(
         "mssql.system-health-deadlocks",
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-        |pool, request, host, port| Ok(Box::new(events::EventSource::new(pool, request, host, port)?)),
+        Constructor::Deadlocks,
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(crate::instance::SUPPORTED_EDITIONS)
@@ -449,28 +454,24 @@ const REGISTRATIONS: &[Registration] = &[
     .on_editions(&[2, 3, 4, 5, 8])
     .baseline()
     .version(5),
-    Registration::database(
+    Registration::new(
         "mssql.table-memory",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::TableMemory)),
-        |pool, request, host, port| Ok(Box::new(table_memory::TableMemorySource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::TableMemory),
     )
     .bounded(table_memory::bounded_budget)
     .version(2),
-    Registration::database(
+    Registration::new(
         "mssql.columnstore-rowgroups",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::ColumnstoreRowgroups)),
-        |pool, request, host, port| {
-            Ok(Box::new(columnstore_rowgroups::RowgroupSource::new(pool, request, host, port)?))
-        },
+        Constructor::Frozen(MssqlFrozenKind::ColumnstoreRowgroups),
     )
     .bounded(columnstore_rowgroups::bounded_budget)
     .version(3),
-    Registration::database(
+    Registration::new(
         "mssql.full-text-populations",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::FullTextPopulations)),
-        |pool, request, host, port| {
-            Ok(Box::new(full_text_populations::FullTextPopulationSource::new(pool, request, host, port)?))
-        },
+        Constructor::Frozen(MssqlFrozenKind::FullTextPopulations),
     )
     .bounded(full_text_populations::bounded_budget)
     .version(2),
@@ -688,6 +689,14 @@ pub fn collections_for(resource: &SharedResourceIdentity, edition: i64) -> Vec<T
     collections
 }
 
+pub fn deadlock_selection(request: &CollectionRequest, profiled: bool) -> Result<DeadlockSelection> {
+    request.validate()?;
+    let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
+        return Err(crate::read::invalid_data());
+    };
+    DeadlockSelection::new(&request.subject, from, until, &request.budget, profiled)
+}
+
 pub(super) fn managed_instance_selection(request: &CollectionRequest) -> Result<ManagedInstanceSelection> {
     if request.collection() != TelemetryCollection::ResourceHistory {
         return Err(crate::read::invalid_data());
@@ -717,6 +726,7 @@ pub fn plan_collection(request: &CollectionRequest) -> Result<MssqlCollectionPla
     let bounded = recipe.bounded_request(request);
     bounded.budget.validate()?;
     Ok(match recipe.constructor {
+        Constructor::Deadlocks => MssqlCollectionPlan::Deadlocks(deadlock_selection(&bounded, false)?),
         Constructor::ManagedInstance => MssqlCollectionPlan::ManagedInstance(managed_instance_selection(&bounded)?),
         Constructor::ResourceHistory => MssqlCollectionPlan::ResourceHistory(resource_history_selection(&bounded)?),
         Constructor::QueryHistory => MssqlCollectionPlan::QueryHistory(history_selection(&bounded)?),
@@ -738,6 +748,15 @@ pub(super) fn open(
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
     match plan_collection(request)? {
+        MssqlCollectionPlan::Deadlocks(selection) => {
+            let native =
+                open_deadlocks(pool, selection, host, port, None, culprit_core::facts::mssql::deadlock_record_size)?;
+            Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::deadlocks(
+                native,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )))
+        }
         MssqlCollectionPlan::ManagedInstance(selection) => {
             let native = open_managed_instance(pool, selection)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_managed_instance_capture(
@@ -748,7 +767,7 @@ pub(super) fn open(
         }
         MssqlCollectionPlan::ResourceHistory(selection) => {
             let native = open_resource_history(pool, selection, host, port)?;
-            Ok(Box::new(culprit_core::facts::mssql::ResourceHistorySource::new(
+            Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::resources(
                 native,
                 request,
                 culprit_core::facts::mssql::bind_reader_work,
@@ -798,6 +817,33 @@ pub(super) fn open(
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::MissingIndexes, request) => {
             let native = missing_indexes::open(pool, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_missing_index_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::ColumnstoreRowgroups, request) => {
+            let target = culprit_core::facts::mssql::columnstore_target(&request)?.clone();
+            let native = columnstore_rowgroups::open(pool, target, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_columnstore_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::FullTextPopulations, request) => {
+            let target = culprit_core::facts::mssql::full_text_target(&request)?.clone();
+            let native = full_text_populations::open(pool, target, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_full_text_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::TableMemory, request) => {
+            let target = culprit_core::facts::mssql::table_memory_target(&request)?.clone();
+            let native = table_memory::open(pool, target, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_table_memory_capture(
                 native,
                 &request,
                 culprit_core::facts::mssql::bind_reader_work,

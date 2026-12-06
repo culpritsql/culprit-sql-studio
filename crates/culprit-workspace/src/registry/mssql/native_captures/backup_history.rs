@@ -1,22 +1,16 @@
-//! One explicitly nonce-owned backup proves the real registered source. No production backup or media access.
-use super::*;
-use crate::{
-    read::{Parameter, ReadError, invalid_data},
-    test_support::{
-        OwnedSourceFixture,
-        owned_captures::{Captured, OwnedCaptures},
-        owned_case::{finish_case, until_cancelled},
-    },
+//! Verify the original backup history through the installed SQL Server registration.
+use super::{Captured, OwnedCaptures};
+use culprit_core::{Result, SourceState, telemetry::*};
+use culprit_mssql::{
+    backup_history::{MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType},
+    row::invalid_data,
 };
-use culprit_core::SourceState;
-use culprit_core::telemetry::MssqlDataset;
+use culprit_mssql_provider::native_test_support::{OwnedSourceFixture, finish_case};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::time::Instant;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
-const FIXTURE_COMMAND_STATEMENT_MS: u32 = 30_000;
-const FIXTURE_COMMAND_TOTAL_MS: u32 = 35_000;
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned disposable loopback SQL Server fixture; one COPY_ONLY backup, not cost qualification"]
@@ -25,7 +19,7 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
     // This intervention belongs to the disposable single-member supervisor, never its optional AG route.
     assert!(std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE").is_none());
     assert!(std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP").is_none());
-    let mut captures = OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port).unwrap();
+    let mut captures = OwnedCaptures::new(fixture.provider()).unwrap();
     let cancellation = CollectionCancellation::default();
     let (expired, result) = finish_case(Instant::now() + CASE_TIMEOUT, &cancellation, async {
         let empty = capture(&mut captures, &cancellation).await?;
@@ -37,11 +31,14 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
             || header.sources[0].state != SourceState::Partial
             || header.sources[0].error_code.is_some()
             || backup_history_context(empty.source()?)?.database_writable != Some(true)
-            || empty.source()?.target.database().is_none_or(|database| database.database != fixture.database)
+            || empty.source()?.target.database().is_none_or(|database| database.database != fixture.database())
         {
             return Err(invalid_data());
         }
-        let command = backup_once(&fixture, &cancellation).await?;
+        let command = culprit_core::facts::mssql::bind_reader_work(fixture.backup_once(&cancellation).await?);
+        if command.has_unconfirmed_work() {
+            return Err(CollectionStop::CancellationUnconfirmed.error());
+        }
         let populated = capture(&mut captures, &cancellation).await?;
         let later = capture(&mut captures, &cancellation).await?;
         captures.verify_retained(&empty).await?;
@@ -74,11 +71,8 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
     assert!(point.fits_original(&context, scope, header.records));
     assert_eq!(point.scope, *scope);
     let MssqlBackupRecord::Msdb(record) = &point.record else { panic!("native completed backup set") };
-    assert_eq!(
-        tiberius::Uuid::parse_str(&record.database_guid).unwrap(),
-        tiberius::Uuid::parse_str(&scope.native_database.qualifiers["database_guid"]).unwrap()
-    );
-    assert_eq!(record.database_name, fixture.database);
+    assert!(record.database_guid.eq_ignore_ascii_case(&scope.native_database.qualifiers["database_guid"]));
+    assert_eq!(record.database_name, fixture.database());
     assert_eq!(record.backup_type, Some(MssqlBackupType::Database));
     assert_eq!(record.flags.copy_only, Some(true));
     assert_eq!(record.flags.checksums, Some(true));
@@ -119,10 +113,7 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
 }
 async fn capture(captures: &mut OwnedCaptures, cancellation: &CollectionCancellation) -> Result<Captured> {
     captures
-        .capture_with_cancellation(
-            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)),
-            cancellation,
-        )
+        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)), cancellation)
         .await
 }
 fn native_header(capture: &Captured) -> Result<(&MssqlBackupHistoryScope, &StateSnapshotDescription)> {
@@ -140,41 +131,4 @@ fn native_header(capture: &Captured) -> Result<(&MssqlBackupHistoryScope, &State
         return Err(invalid_data());
     };
     Ok((scope, snapshot))
-}
-async fn backup_once(fixture: &OwnedSourceFixture, cancellation: &CollectionCancellation) -> Result<ReadWorkMetrics> {
-    // This separately paid fixture command is authorized only after positive nonce admission. The native NEWID
-    // names a fresh artifact inside the existing container data directory; it supplies no read/capture identity.
-    let sql = format!(
-        r#"DECLARE /* culprit fixture */ @owned_backup_path nvarchar(260)=
- N'/var/opt/mssql/data/'+DB_NAME()+N'_backup_history_'+CONVERT(nvarchar(36),NEWID())+N'.bak';
-BACKUP DATABASE [{}] TO DISK=@owned_backup_path WITH COPY_ONLY,CHECKSUM,NO_COMPRESSION"#,
-        fixture.database
-    );
-    let budget = CollectionBudget {
-        max_queries: 1,
-        max_snapshot_rows: 1,
-        page_rows: 1,
-        page_bytes: 4096,
-        total_bytes: 4096,
-        statement_timeout_ms: FIXTURE_COMMAND_STATEMENT_MS,
-        total_timeout_ms: FIXTURE_COMMAND_TOTAL_MS,
-        ..Default::default()
-    };
-    budget.validate()?;
-    let mut command = ReadSession::new(fixture.pool.clone(), budget);
-    let result = until_cancelled(cancellation, async {
-        command.query(&sql, Vec::<Parameter>::new(), 1).await.map_err(ReadError::into_error)
-    })
-    .await;
-    let shutdown = command.close().await;
-    let metrics = crate::test_support::captured_read_metrics(command.source_metrics());
-    let rows = result?;
-    if shutdown != SourceShutdown::Quiescent {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    let metrics = metrics.ok_or_else(invalid_data)?;
-    if !rows.is_empty() || command.queries() != 1 || metrics.has_unconfirmed_work() {
-        return Err(invalid_data());
-    }
-    Ok(metrics)
 }

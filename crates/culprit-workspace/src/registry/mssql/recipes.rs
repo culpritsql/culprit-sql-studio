@@ -25,6 +25,7 @@ const PROFILE_READS: &[(TelemetryCollection, ProfileRead)] = &[
     (TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)), ProfileRead::State),
 ];
 
+#[cfg(any(feature = "collector", test))]
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
     PROFILE_READS.iter().map(|(collection, _)| RecipeSelector::Collection(*collection)).collect()
 }
@@ -43,6 +44,9 @@ pub(super) fn profile_source(
         ProfileRead::Activity => binding.census_source(request, Some(profile)),
         ProfileRead::Settings => binding.settings_source(request, Some(profile)),
         ProfileRead::Cleanup => binding.cleanup_source(request, Some(profile)),
-        ProfileRead::Deadlock | ProfileRead::State => binding.0.telemetry_source_for_profile(request, profile),
+        ProfileRead::Deadlock => {
+            binding.deadlock_source(request, culprit_mssql_provider::deadlock_selection(request, true)?, Some(profile))
+        }
+        ProfileRead::State => binding.0.telemetry_source_for_profile(request, profile),
     }
 }

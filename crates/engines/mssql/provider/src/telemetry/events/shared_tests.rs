@@ -45,7 +45,9 @@ fn rows() -> Vec<Rec> {
     vec![file_row(at, &named), file_row("2020-01-01T06:00:01.1234568Z", &unnamed)]
 }
 
-async fn consume(source: &mut EventSource<FakeRead>) -> (CollectionDescription, Vec<TelemetryRecord>) {
+async fn consume(
+    source: &mut culprit_core::facts::mssql::RetainedHistorySource<EventReader<FakeRead>>,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let description = source.describe().await.unwrap();
     let mut cursor = None;
     let mut all = Vec::new();
@@ -68,7 +70,7 @@ async fn consume(source: &mut EventSource<FakeRead>) -> (CollectionDescription, 
 async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_a_database_owner_or_complete_history() {
     let roster = crate::native_roster();
     let rows = rows();
-    let mut source = EventSource::with_io(
+    let mut source = fixture(
         replies(rows.clone(), rows, vec![configuration()], metadata()),
         &request(),
         "unused-label".into(),
@@ -116,12 +118,12 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 8);
     assert!(
-        source.io.calls.iter().all(|call| !call.sql.contains("sys.dm_xe_sessions")),
+        source.native().io.calls.iter().all(|call| !call.sql.contains("sys.dm_xe_sessions")),
         "active emitter state is not retained-file ownership"
     );
-    assert_eq!(source.io.closed, 1);
-    assert!(source.io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
-    assert!(source.io.calls.iter().all(|call| !call.sql.contains("dm_xe_database_session_targets")));
+    assert_eq!(source.native().io.closed, 1);
+    assert!(source.native().io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
+    assert!(source.native().io.calls.iter().all(|call| !call.sql.contains("dm_xe_database_session_targets")));
 }
 
 #[tokio::test]
@@ -133,13 +135,9 @@ async fn current_process_and_xe_witness_do_not_relabel_the_generation_of_an_olde
         from: "2019-01-01T06:00:00Z".into(),
         until: "2019-01-01T06:01:00Z".into(),
     };
-    let mut source = EventSource::with_io(
-        replies(rows.clone(), rows, vec![configuration()], metadata()),
-        &request,
-        "unused".into(),
-        1433,
-    )
-    .unwrap();
+    let mut source =
+        fixture(replies(rows.clone(), rows, vec![configuration()], metadata()), &request, "unused".into(), 1433)
+            .unwrap();
     let (description, records) = consume(&mut source).await;
     assert_eq!(records.len(), 1);
     let TelemetryRecord::Deadlock(row) = &records[0] else { panic!() };
@@ -171,13 +169,9 @@ async fn changed_native_process_or_persistent_file_configuration_prevents_comple
             _ => unreachable!(),
         }
         let final_configuration = if changed == "dropped" { vec![] } else { vec![final_configuration] };
-        let mut source = EventSource::with_io(
-            replies(rows(), rows(), final_configuration, final_instance),
-            &request(),
-            "unused".into(),
-            1433,
-        )
-        .unwrap();
+        let mut source =
+            fixture(replies(rows(), rows(), final_configuration, final_instance), &request(), "unused".into(), 1433)
+                .unwrap();
         consume(&mut source).await;
         let completion = source.finish().await;
         let shutdown = source.close().await;
@@ -192,7 +186,7 @@ async fn changed_native_process_or_persistent_file_configuration_prevents_comple
 
 #[tokio::test]
 async fn denied_or_relative_native_configuration_and_wrong_subject_never_trigger_runtime_target_fallback() {
-    let mut source = EventSource::with_io(
+    let mut source = fixture(
         FakeRead::new(vec![
             Ok(vec![metadata()]),
             Ok(vec![epoch(100)]),
@@ -204,27 +198,23 @@ async fn denied_or_relative_native_configuration_and_wrong_subject_never_trigger
     )
     .unwrap();
     assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
-    assert_eq!(source.io.calls.len(), 3);
+    assert_eq!(source.native().io.calls.len(), 3);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let mut foreign = request();
     let CollectionSubject::Shared { resource } = &mut foreign.subject else { panic!() };
     resource.native.id = "foreign-native-instance".into();
-    let mut source = EventSource::with_io(
-        FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)])]),
-        &foreign,
-        "unused".into(),
-        1433,
-    )
-    .unwrap();
+    let mut source =
+        fixture(FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)])]), &foreign, "unused".into(), 1433)
+            .unwrap();
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
-    assert_eq!(source.io.calls.len(), 2);
+    assert_eq!(source.native().io.calls.len(), 2);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn unsupported_native_file_timestamp_profiles_stop_before_configuration_or_file_dispatch() {
     for major in ["11", "13"] {
-        let mut source = EventSource::with_io(
+        let mut source = fixture(
             FakeRead::new(vec![
                 Ok(vec![replace(&metadata(), &[("major", Val::Text(major.into()))])]),
                 Ok(vec![epoch(100)]),
@@ -235,7 +225,7 @@ async fn unsupported_native_file_timestamp_profiles_stop_before_configuration_or
         )
         .unwrap();
         assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
-        assert_eq!(source.io.calls.len(), 2);
+        assert_eq!(source.native().io.calls.len(), 2);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -244,13 +234,8 @@ async fn unsupported_native_file_timestamp_profiles_stop_before_configuration_or
 async fn event_overflow_malformed_graphs_and_late_membership_change_never_become_complete_history() {
     let mut bounded = request();
     bounded.budget.max_snapshot_rows = 1;
-    let mut source = EventSource::with_io(
-        replies(rows(), vec![], vec![configuration()], metadata()),
-        &bounded,
-        "unused".into(),
-        1433,
-    )
-    .unwrap();
+    let mut source =
+        fixture(replies(rows(), vec![], vec![configuration()], metadata()), &bounded, "unused".into(), 1433).unwrap();
     source.describe().await.unwrap();
     assert_eq!(
         CollectionStop::from_error(&source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap_err()),
@@ -258,17 +243,13 @@ async fn event_overflow_malformed_graphs_and_late_membership_change_never_become
     );
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let bad = file_row("2020-01-01T06:00:01Z", &KEY_LOOKUP_XDL.replace("</deadlock>", ""));
-    let mut source = EventSource::with_io(
-        replies(vec![bad], vec![], vec![configuration()], metadata()),
-        &request(),
-        "unused".into(),
-        1433,
-    )
-    .unwrap();
+    let mut source =
+        fixture(replies(vec![bad], vec![], vec![configuration()], metadata()), &request(), "unused".into(), 1433)
+            .unwrap();
     source.describe().await.unwrap();
     assert!(source.read_page(TelemetryStream::DeadlockEvents, None).await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let mut source = EventSource::with_io(
+    let mut source = fixture(
         replies(vec![rows().remove(0)], rows(), vec![configuration()], metadata()),
         &request(),
         "unused".into(),
@@ -282,8 +263,9 @@ async fn event_overflow_malformed_graphs_and_late_membership_change_never_become
 
 #[tokio::test]
 async fn cancellation_keeps_the_same_original_reader_and_unconfirmed_close_remains_failure() {
-    let io = replies(rows(), vec![], vec![configuration()], metadata()).pause_on_query(4);
-    let mut source = EventSource::with_io(io, &request(), "unused".into(), 1433).unwrap();
+    let mut io = replies(rows(), vec![], vec![configuration()], metadata()).pause_on_query(4);
+    io.shutdown = SourceShutdown::Unconfirmed;
+    let mut source = fixture(io, &request(), "unused".into(), 1433).unwrap();
     source.describe().await.unwrap();
     assert!(
         tokio::time::timeout(
@@ -293,12 +275,11 @@ async fn cancellation_keeps_the_same_original_reader_and_unconfirmed_close_remai
         .await
         .is_err()
     );
-    assert_eq!(source.io.calls.len(), 4);
-    assert_eq!(source.io.closed, 0);
-    source.io.shutdown = SourceShutdown::Unconfirmed;
+    assert_eq!(source.native().io.calls.len(), 4);
+    assert_eq!(source.native().io.closed, 0);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert!(source.read_page(TelemetryStream::DeadlockEvents, None).await.is_err());
-    assert_eq!(source.io.calls.len(), 4);
+    assert_eq!(source.native().io.calls.len(), 4);
 }
 
 #[test]
@@ -320,7 +301,7 @@ fn shared_profile_only_intersects_caller_limits_and_never_becomes_a_database_or_
     let mut unsupported = request();
     let CollectionSubject::Shared { resource } = &mut unsupported.subject else { panic!() };
     resource.kind = SharedResourceKind::Pool;
-    assert!(EventSource::with_io(FakeRead::new(vec![]), &unsupported, "unused".into(), 1433).is_err());
+    assert!(fixture(FakeRead::new(vec![]), &unsupported, "unused".into(), 1433).is_err());
 }
 
 mod native_tests;

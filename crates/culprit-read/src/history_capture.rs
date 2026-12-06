@@ -16,6 +16,10 @@ pub trait NativeHistoryCapture: Send {
         cursor: Option<&str>,
     ) -> Result<CollectionReadFields<Self::Row, String>>;
     async fn recheck(&mut self) -> Result<Self::Completion>;
+    /// Recheck the original reader's authority before cursor validation or buffered delivery.
+    fn check_lifetime(&self) -> Result<()> {
+        Ok(())
+    }
     fn query_count(&self) -> u32;
     fn read_metrics(&self) -> Option<Self::Work>;
     async fn close(&mut self) -> SourceShutdown;

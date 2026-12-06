@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::*;
 use std::sync::atomic::{AtomicU32, Ordering};
 const EXPECTED_SESSION_SETUP_QUERIES: u32 = 1;
 struct Reader {
@@ -58,20 +59,31 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority("2020-01-01T06:00:01Z")]),
     ]
 }
+fn bound_reader(reader: Reader, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    let mut bounded = request.clone();
+    bounded.budget = bounded_budget(&request.budget);
+    let target = culprit_core::facts::mssql::full_text_target(&bounded)?.clone();
+    let native = from_reader(reader, target, bounded.budget.max_snapshot_rows, "original.invalid".into(), 1433);
+    Ok(Box::new(culprit_core::facts::mssql::bind_full_text_capture(
+        native,
+        &bounded,
+        culprit_core::facts::mssql::bind_reader_work,
+    )?))
+}
 fn source(
     data: Vec<ReadResult<Vec<Rec>>>,
     request: &CollectionRequest,
     generation: Option<u64>,
-) -> (FullTextPopulationSource<Reader>, Arc<AtomicU32>) {
+) -> (Box<dyn TelemetrySource>, Arc<AtomicU32>) {
     let closed = Arc::new(AtomicU32::new(0));
     let reader = Reader {
         io: FakeRead::new(data).with_query_limit(reader_budget(&request.budget).unwrap().max_queries),
         closed: closed.clone(),
         generation,
     };
-    (FullTextPopulationSource::from_reader(reader, request, "original.invalid".into(), 1433).unwrap(), closed)
+    (bound_reader(reader, request).unwrap(), closed)
 }
-async fn rows(source: &mut FullTextPopulationSource<Reader>) -> Vec<TelemetryRecord> {
+async fn rows(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
     let mut output = Vec::new();
     let mut cursor = None;
     loop {
@@ -100,7 +112,7 @@ async fn selected_original_rows_finish_on_the_same_native_owner_and_close_once()
         }
         let (mut source, closed) = source(data, &request(), Some(1));
         let description = source.describe().await.unwrap();
-        let output = rows(&mut source).await;
+        let output = rows(source.as_mut()).await;
         assert_eq!(output.len(), 1);
         let TelemetryRecord::Operational(row) = &output[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -140,7 +152,7 @@ async fn native_empty_denied_unsupported_and_capped_rosters_keep_their_own_cover
         });
         let (mut source, closed) = source(data, &request, Some(1));
         let description = source.describe().await.unwrap();
-        let captured = rows(&mut source).await;
+        let captured = rows(source.as_mut()).await;
         let coverage = &description.observation.snapshot().unwrap().sources[0];
         assert_eq!(captured.len(), usize::from(case == "capped"));
         if case == "capped" {
@@ -199,7 +211,7 @@ async fn changed_target_process_role_or_regressing_final_clock_cannot_publish_a_
         }
         let (mut source, closed) = source(data, &request(), Some(1));
         source.describe().await.unwrap();
-        assert_eq!(rows(&mut source).await.len(), 1);
+        assert_eq!(rows(source.as_mut()).await.len(), 1);
         assert!(!source.finish().await.is_ok_and(|completion| completion.is_verified()), "{case}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(closed.load(Ordering::SeqCst), 1);
@@ -210,8 +222,7 @@ async fn cancellation_keeps_the_same_reader_for_close_and_never_reopens_or_heals
     let closed = Arc::new(AtomicU32::new(0));
     let io = FakeRead::new(replies()).pause_on_query(5);
     let reader = Reader { io, closed: closed.clone(), generation: Some(1) };
-    let mut source =
-        FullTextPopulationSource::from_reader(reader, &request(), "original.invalid".into(), 1433).unwrap();
+    let mut source = bound_reader(reader, &request()).unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.describe()).await.is_err());
     let count = source.query_count();
     assert!(source.finish().await.is_err());
@@ -272,7 +283,7 @@ async fn a_tighter_caller_cannot_fund_a_native_dispatch_with_the_reserved_setup_
             assert_eq!(CollectionStop::from_error(&described.unwrap_err()), CollectionStop::QueryLimit);
         } else {
             described.unwrap();
-            assert_eq!(rows(&mut source).await.len(), 1);
+            assert_eq!(rows(source.as_mut()).await.len(), 1);
             let completion = source.finish().await;
             if total == 11 {
                 assert_eq!(completion.unwrap(), SourceCompletion::Verified);
