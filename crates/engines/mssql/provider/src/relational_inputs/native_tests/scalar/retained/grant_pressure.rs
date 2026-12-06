@@ -111,7 +111,7 @@ fn capture_episode<'a>(
         crate::test_support::owned_case::require_active(&cancellation)?;
         let actor = probe.actor();
         let original_actor = probe.verify_resource_route(fixture).await?;
-        assert_eq!(original_actor, native_actor(&actor));
+        assert_eq!(original_actor, actor.identity());
         let prime = probe.record(2, CacheExpectation::New).await;
         assert_context(&prime, ParameterValues::Same);
         // The pre-existing resource profile, finite sort and original stream are reused without a second actor path.
@@ -375,7 +375,7 @@ async fn capture_waiter(
     let mut another_statement = statement.clone();
     another_statement.identity.sql_handle = "0x01020304".into();
     assert!(!matches_native_statement(request, &another_statement));
-    fixture.record_observed_request_demand(native_actor(actor), &waiter)?;
+    fixture.record_observed_request_demand(actor.identity(), &waiter)?;
     Ok(Box::new((captured, waiter)))
 }
 
@@ -414,13 +414,6 @@ fn original_capture_failure_remains_primary_after_secondary_holder_cleanup_failu
         .unwrap_err();
     assert_eq!(CollectionStop::from_error(&observed), CollectionStop::CancellationUnconfirmed);
     assert_eq!(after_holder_cleanup(Ok(Ok(17)), Ok(Ok(()))).unwrap().unwrap(), 17);
-}
-
-fn native_actor(actor: &Actor) -> NativeActivityIdentity {
-    NativeActivityIdentity {
-        id: actor.id.to_string(),
-        generation: crate::sql_time::native_time(&actor.generation).unwrap(),
-    }
 }
 
 fn grants(captured: &Captured) -> Vec<&ExecutionGrantObservation> {
@@ -488,7 +481,7 @@ fn require_waiting_episode<'a>(
     original_holder: &ExecutionGrantObservation,
 ) -> culprit_core::Result<&'a ExecutionGrantObservation> {
     let report = grant_report(capture)?;
-    let actor = native_actor(actor);
+    let actor = actor.identity();
     let rows = grants(capture);
     let waiting = rows
         .iter()
@@ -630,7 +623,7 @@ async fn start_scalar_probe(fixture: &mut Fixture) -> culprit_core::Result<Box<P
     let probe = Box::new(
         Probe::granted_counted(admitted, database, IndexCoverage::LookupRequired, &application, &cancellation).await,
     );
-    fixture.register_scalar_actor(native_actor(&probe.actor()))?;
+    fixture.register_scalar_actor(probe.actor().identity())?;
     Ok(probe)
 }
 
@@ -640,7 +633,7 @@ pub(crate) async fn cache_without_collection(fixture: &mut Fixture) -> culprit_c
     let outcome = Box::pin(
         AssertUnwindSafe(async {
             let actor = probe.actor();
-            assert_eq!(probe.verify_resource_route(fixture).await?, native_actor(&actor));
+            assert_eq!(probe.verify_resource_route(fixture).await?, actor.identity());
             let prime = probe.record(2, CacheExpectation::New).await;
             assert_context(&prime, ParameterValues::Same);
             fixture.start_actor().await?;
@@ -655,7 +648,7 @@ pub(crate) async fn cache_without_collection(fixture: &mut Fixture) -> culprit_c
                     "diagnostic_completed":true,
                     "exact_original_window":window,
                     "original_cached_statement":prime.context,
-                    "original_scalar_actor":native_actor(&actor),
+                    "original_scalar_actor":actor.identity(),
                     "holder_stream_alive_before_and_after":true,
                     "holder_native_grant_sampled":false,
                     "canonical_memory_captures":0,"canonical_source_queries":0,
@@ -692,7 +685,7 @@ pub(crate) async fn source_phase_control(fixture: &mut Fixture) -> culprit_core:
     let outcome = Box::pin(
         AssertUnwindSafe(async {
             let actor = probe.actor();
-            assert_eq!(probe.verify_resource_route(fixture).await?, native_actor(&actor));
+            assert_eq!(probe.verify_resource_route(fixture).await?, actor.identity());
             let prime = probe.record(2, CacheExpectation::New).await;
             assert_context(&prime, ParameterValues::Same);
             fixture.start_actor().await?;

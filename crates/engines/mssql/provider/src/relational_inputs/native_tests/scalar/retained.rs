@@ -183,11 +183,14 @@ fn matches_native_statement(request: &ActivityObservation, statement: &CachedSta
     let Some(hash) = statement.query_hash.as_deref() else {
         return false;
     };
-    let expected = NativeIdentity::new(statement.identity.sql_handle.trim_start_matches("0x"))
-        .qualified("native_object", "sys.dm_exec_requests.sql_handle")
-        .qualified("database_id", statement.database_id.to_string())
-        .qualified("statement_start_offset", statement.identity.statement_start_bytes.to_string())
-        .qualified("statement_end_offset", statement.identity.statement_end_bytes.to_string());
+    let Some(expected) = culprit_mssql_knowledge::request_work::mssql_request_statement_identity(
+        statement.identity.sql_handle.trim_start_matches("0x"),
+        statement.identity.statement_start_bytes,
+        statement.identity.statement_end_bytes,
+        statement.database_id,
+    ) else {
+        return false;
+    };
     request.is_valid()
         && statement.is_valid()
         && request.statement_identity.as_ref() == Some(&expected)
