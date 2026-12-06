@@ -4,14 +4,22 @@
 //! MySQL `ANSI_QUOTES` mode agree with statement safety and fingerprinting.
 
 use super::scanner::{
-    RawSpan, ScanOptions, archive_dollar_quote_end, has_apparent_inner_block_opener, scan_spanned,
+    RawSpan, ScanOptions, archive_dollar_quote_end, has_apparent_inner_block_opener, is_guid, scan_spanned,
     skip_quoted_closed_bytes,
 };
 use crate::dialect::{Backslash, DoubleQuote, GrammarProfile, LineCommentKind, SqlMode};
 
-/// Query hints whose number tunes the plan (`OPTION (MAXDOP 1)`, `FAST 10`), not data: what a plan's reading of the
-/// statement depends on, kept.
+/// Maximum byte length accepted by statement, prose, and partition-bound redaction before failing closed.
+pub const MAX_REDACT_INPUT_BYTES: usize = crate::plan::MAX_PLAN_BYTES;
+
+/// Maximum integer size/precision kept inside a typed `SIZED_TYPES` specification (`nvarchar(4000)`, `decimal(12,2)`).
+const MAX_SIZED_TYPE_ARG: u32 = 65_535;
+
+/// Query hints whose number tunes the plan inside `OPTION (...)`, not data.
 const HINTS_WITH_A_NUMBER: &[&str] = &["MAXDOP", "FAST", "MAXRECURSION", "QUERYTRACEON"];
+
+/// Sized type names that also exist as scalar SQL functions and therefore only keep sizes in explicit type positions.
+const FUNCTION_COLLIDING_SIZED_TYPES: &[&str] = &["char", "time", "timestamp", "interval", "float", "binary", "bit"];
 
 /// Numbers inside these types' parentheses are sizes (`nvarchar(200)`, `decimal(12,2)`), not data.
 pub const SIZED_TYPES: &[&str] = &[
@@ -74,6 +82,9 @@ pub fn redact_finding_label_for_grammar(text: &str, grammar: &GrammarProfile) ->
 }
 
 fn redact_prose_spans(text: &str, grammar: &GrammarProfile, ansi_quotes: bool, withhold_outer_literal: bool) -> String {
+    if text.len() > MAX_REDACT_INPUT_BYTES {
+        return "…".into();
+    }
     let dq = double_quote_for(grammar, ansi_quotes);
     let bytes = text.as_bytes();
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
@@ -231,16 +242,6 @@ fn scan_outer_single_quote(
     Some(first)
 }
 
-/// `text` starts with a GUID (8-4-4-4-12 hex digits) that isn't part of a longer word.
-fn is_guid(text: &str) -> bool {
-    text.len() >= 36
-        && text.as_bytes()[..36].iter().enumerate().all(|(n, b)| match n {
-            8 | 13 | 18 | 23 => *b == b'-',
-            _ => b.is_ascii_hexdigit(),
-        })
-        && !text.get(36..).and_then(|s| s.chars().next()).is_some_and(|c| c.is_alphanumeric() || c == '_')
-}
-
 /// A list of parameters whose values are all placeholders now (`@p0 = N'?', @p1 = N'?', …`) says nothing past its
 /// first item.
 fn collapse_parameters(span: String) -> String {
@@ -266,15 +267,136 @@ fn mask_line_comment(out: &mut String, kind: LineCommentKind, raw: &str) {
     });
 }
 
-fn mask_block_comment(out: &mut String, raw: &str, body: &str, closed: bool) {
-    let safe_hint = closed
-        && body.trim_start().starts_with('+')
-        && !body.contains(['\'', '"', '$'])
-        && !has_apparent_inner_block_opener(raw);
-    if safe_hint || (closed && body.trim() == "culprit") {
+fn mask_block_comment(out: &mut String, raw: &str, body: &str, closed: bool, grammar: &GrammarProfile, mode: SqlMode) {
+    if closed && body.trim() == "culprit" {
         out.push_str(raw);
-    } else {
-        out.push_str("/* … */");
+        return;
+    }
+    if closed
+        && body.starts_with('+')
+        && !has_apparent_inner_block_opener(raw)
+        && let Some(masked) = redact_hint_body(&body[1..], grammar, mode)
+    {
+        out.push_str("/*+");
+        out.push_str(&masked);
+        out.push_str("*/");
+        return;
+    }
+    out.push_str("/* … */");
+}
+
+fn redact_hint_body(hint: &str, grammar: &GrammarProfile, mode: SqlMode) -> Option<String> {
+    let mut out = String::with_capacity(hint.len());
+    let mut expect_eq_value = false;
+    let mut safe = true;
+    scan_spanned(
+        hint,
+        ScanOptions::for_redact_mode(grammar, SqlMode { backslash: mode.backslash, double_quote: DoubleQuote::String }),
+        |_, _, span| {
+            match span {
+                RawSpan::Whitespace(ws) => out.push_str(ws),
+                RawSpan::Word(word) => {
+                    if expect_eq_value || is_boolean_or_null_word(word) || is_unquoted_hex_hash(word) {
+                        out.push('?');
+                    } else {
+                        out.push_str(word);
+                    }
+                    expect_eq_value = false;
+                }
+                RawSpan::Number(_) | RawSpan::Guid(_) => {
+                    out.push('?');
+                    expect_eq_value = false;
+                }
+                RawSpan::Punct("=") => {
+                    out.push('=');
+                    expect_eq_value = true;
+                }
+                RawSpan::Punct(p) if matches!(p, "(" | ")" | "," | "." | "?" | "@" | ":" | "+" | "-") => {
+                    out.push_str(p);
+                    if p != "." {
+                        expect_eq_value = false;
+                    }
+                }
+                _ => {
+                    safe = false;
+                    return false;
+                }
+            }
+            true
+        },
+    );
+    safe.then_some(out)
+}
+
+fn is_boolean_or_null_word(word: &str) -> bool {
+    ["true", "false", "null"].iter().any(|lit| word.eq_ignore_ascii_case(lit))
+}
+
+fn is_unquoted_hex_hash(word: &str) -> bool {
+    word.len() >= 16 && word.bytes().all(|b| b.is_ascii_hexdigit()) && word.bytes().any(|b| b.is_ascii_digit())
+}
+
+fn is_safe_setting_keyword(word: &str) -> bool {
+    ["on", "off", "default"].iter().any(|kw| word.eq_ignore_ascii_case(kw))
+}
+
+fn is_bare_type_size(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.bytes().all(|b| b.is_ascii_digit())
+        && raw.parse::<u32>().is_ok_and(|n| n <= MAX_SIZED_TYPE_ARG)
+}
+
+struct BufferedSpan {
+    start: usize,
+    end: usize,
+    text: String,
+    is_size_number: bool,
+}
+
+struct SizedTypeBuffer {
+    spans: Vec<BufferedSpan>,
+    num_count: u8,
+    expecting_num: bool,
+}
+
+impl SizedTypeBuffer {
+    fn new() -> Self {
+        Self { spans: Vec::new(), num_count: 0, expecting_num: true }
+    }
+}
+
+enum ParenKind {
+    Normal,
+    OptionClause,
+    ConvertFirstArg,
+    PragmaArgs,
+    SizedType(SizedTypeBuffer),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatementLead {
+    None,
+    Copy { saw_from: bool, saw_stdin: bool },
+    Set,
+    Pragma,
+    Ddl,
+    Other,
+}
+
+fn flush_sized_buffer(
+    buf: SizedTypeBuffer,
+    keep_numbers: bool,
+    out: &mut String,
+    pieces: &mut Vec<(usize, usize, usize, usize)>,
+) {
+    for item in buf.spans {
+        let out_start = out.len();
+        if item.is_size_number && !keep_numbers {
+            out.push('?');
+        } else {
+            out.push_str(&item.text);
+        }
+        pieces.push((item.start, item.end, out_start, out.len()));
     }
 }
 
@@ -326,6 +448,9 @@ fn redact_inner(
     double_quote: DoubleQuote,
     preserve_iso_dates: bool,
 ) -> String {
+    if text.len() > MAX_REDACT_INPUT_BYTES {
+        return "…".into();
+    }
     let modes = redact_backslash_modes(grammar);
     let primary = redact_mode(
         text,
@@ -368,9 +493,16 @@ fn redact_mode(
 ) -> RedactedRun {
     let mut out = String::with_capacity(text.len());
     let mut pieces = Vec::new();
-    // For each open parenthesis: whether it belongs to a sized type, so numbers in it are sizes.
-    let mut parens: Vec<bool> = Vec::new();
+    let mut parens: Vec<ParenKind> = Vec::new();
     let mut last_word = String::new();
+    let mut last_word_is_sized_type = false;
+    let mut after_explicit_type_intro = false;
+    let mut prev_token_allows_ddl_type = false;
+    let mut prev_was_dot = false;
+    let mut saw_any_token = false;
+    let mut stmt_lead = StatementLead::None;
+    let mut in_settings_clause = false;
+    let mut expect_setting_value = false;
     let mut insert_has_payload = false;
     let mut first_backslash_quote_out: Option<usize> = None;
     let mut saw_unclosed_quote = false;
@@ -387,6 +519,84 @@ fn redact_mode(
             closed_backtick = Some(start);
             return false;
         }
+        if matches!(parens.last(), Some(ParenKind::SizedType(_))) {
+            match span {
+                RawSpan::Whitespace(ws) => {
+                    if let Some(ParenKind::SizedType(buf)) = parens.last_mut() {
+                        buf.spans.push(BufferedSpan { start, end, text: ws.to_owned(), is_size_number: false });
+                    }
+                    return true;
+                }
+                RawSpan::Number(raw) if is_bare_type_size(raw) => {
+                    let accepted = if let Some(ParenKind::SizedType(buf)) = parens.last_mut()
+                        && buf.expecting_num
+                        && buf.num_count < 2
+                    {
+                        buf.spans.push(BufferedSpan { start, end, text: raw.to_owned(), is_size_number: true });
+                        buf.num_count += 1;
+                        buf.expecting_num = false;
+                        true
+                    } else {
+                        false
+                    };
+                    if accepted {
+                        return true;
+                    }
+                }
+                RawSpan::Punct(",") => {
+                    let accepted = if let Some(ParenKind::SizedType(buf)) = parens.last_mut()
+                        && !buf.expecting_num
+                        && buf.num_count == 1
+                    {
+                        buf.spans.push(BufferedSpan { start, end, text: ",".to_owned(), is_size_number: false });
+                        buf.expecting_num = true;
+                        true
+                    } else {
+                        false
+                    };
+                    if accepted {
+                        return true;
+                    }
+                }
+                RawSpan::Word(word) if word.eq_ignore_ascii_case("max") => {
+                    let accepted = if let Some(ParenKind::SizedType(buf)) = parens.last_mut()
+                        && buf.expecting_num
+                        && buf.num_count == 0
+                    {
+                        buf.spans.push(BufferedSpan { start, end, text: word.to_owned(), is_size_number: false });
+                        buf.expecting_num = false;
+                        true
+                    } else {
+                        false
+                    };
+                    if accepted {
+                        return true;
+                    }
+                }
+                RawSpan::Punct(")") => {
+                    if let Some(ParenKind::SizedType(buf)) = parens.pop() {
+                        let keep = !buf.expecting_num;
+                        flush_sized_buffer(buf, keep, &mut out, &mut pieces);
+                    }
+                    let out_start = out.len();
+                    out.push(')');
+                    pieces.push((start, end, out_start, out.len()));
+                    last_word.clear();
+                    last_word_is_sized_type = false;
+                    after_explicit_type_intro = false;
+                    prev_token_allows_ddl_type = false;
+                    prev_was_dot = false;
+                    return true;
+                }
+                _ => {}
+            }
+            // Anything else inside a candidate sized-type paren invalidates it: flush buffered digits as `?`.
+            if let Some(ParenKind::SizedType(buf)) = parens.pop() {
+                flush_sized_buffer(buf, false, &mut out, &mut pieces);
+                parens.push(ParenKind::Normal);
+            }
+        }
+
         let out_start = out.len();
         let mut keep_going = true;
         match span {
@@ -395,10 +605,15 @@ fn redact_mode(
             RawSpan::OpaqueText(raw) => {
                 debug_assert!(!raw.is_empty());
                 out.push('…');
+                last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
             }
-
             RawSpan::BlockComment { raw, body, closed } => {
-                mask_block_comment(&mut out, raw, body, closed);
+                mask_block_comment(&mut out, raw, body, closed, grammar, mode);
                 if !closed {
                     unclosed_or_cutoff = true;
                     keep_going = false;
@@ -413,6 +628,11 @@ fn redact_mode(
                 }
                 out.push_str("\"?\"");
                 last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
             }
             RawSpan::StringLiteral { raw, body, closed, .. } => {
                 if !closed {
@@ -438,23 +658,27 @@ fn redact_mode(
                     out.push('\'');
                 }
                 last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
             }
-            RawSpan::QuotedIdentifier { raw, open, body, closed, .. } => {
+            RawSpan::QuotedIdentifier { raw, closed, .. } => {
                 if !closed {
                     saw_unclosed_quote = true;
                     unclosed_or_cutoff = true;
                     out.push('…');
-                    last_word.clear();
                     keep_going = false;
                 } else {
                     out.push_str(raw);
-                    if open == '`' {
-                        last_word.clear();
-                    } else {
-                        last_word.clear();
-                        last_word.push_str(body);
-                    }
                 }
+                last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = stmt_lead == StatementLead::Ddl;
+                prev_was_dot = false;
+                saw_any_token = true;
             }
             RawSpan::DollarString { closed, .. } => {
                 if !closed {
@@ -463,23 +687,122 @@ fn redact_mode(
                 }
                 out.push_str("'?'");
                 last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
             }
             RawSpan::Placeholder(raw) | RawSpan::Marker(raw) => {
                 out.push_str(raw);
                 last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = raw.starts_with('@');
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
+            }
+            RawSpan::Guid(_) => {
+                out.push('?');
+                last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
             }
             RawSpan::Number(raw) => {
-                let hint = HINTS_WITH_A_NUMBER.iter().any(|h| h.eq_ignore_ascii_case(&last_word));
-                if numbers && !parens.last().copied().unwrap_or(false) && !hint {
+                let in_option = matches!(parens.last(), Some(ParenKind::OptionClause));
+                let hint = in_option
+                    && HINTS_WITH_A_NUMBER.iter().any(|h| h.eq_ignore_ascii_case(&last_word))
+                    && raw.bytes().all(|b| b.is_ascii_digit());
+                if numbers && !hint {
                     out.push('?');
                 } else {
                     out.push_str(raw);
                 }
+                last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
             }
             RawSpan::Word(word) => {
+                if stmt_lead == StatementLead::None && parens.is_empty() {
+                    stmt_lead = if word.eq_ignore_ascii_case("copy") {
+                        StatementLead::Copy { saw_from: false, saw_stdin: false }
+                    } else if word.eq_ignore_ascii_case("set") {
+                        StatementLead::Set
+                    } else if word.eq_ignore_ascii_case("pragma") {
+                        StatementLead::Pragma
+                    } else if word.eq_ignore_ascii_case("create") || word.eq_ignore_ascii_case("alter") {
+                        StatementLead::Ddl
+                    } else {
+                        StatementLead::Other
+                    };
+                } else if let StatementLead::Copy { saw_from, saw_stdin } = &mut stmt_lead
+                    && parens.is_empty()
+                {
+                    if word.eq_ignore_ascii_case("from") {
+                        *saw_from = true;
+                    } else if *saw_from && word.eq_ignore_ascii_case("stdin") {
+                        *saw_stdin = true;
+                    }
+                }
+
+                if parens.is_empty()
+                    && word.eq_ignore_ascii_case("settings")
+                    && !prev_was_dot
+                    && !["from", "join", "into", "update", "table", "view", "on"]
+                        .iter()
+                        .any(|kw| last_word.eq_ignore_ascii_case(kw))
+                {
+                    in_settings_clause = true;
+                    expect_setting_value = false;
+                } else if in_settings_clause
+                    && parens.is_empty()
+                    && !expect_setting_value
+                    && ["format", "union", "intersect", "except", "select", "into"]
+                        .iter()
+                        .any(|kw| word.eq_ignore_ascii_case(kw))
+                {
+                    in_settings_clause = false;
+                }
+
+                let is_setting_rhs = (expect_setting_value || matches!(parens.last(), Some(ParenKind::PragmaArgs)))
+                    && !is_safe_setting_keyword(word);
+                let mask_word =
+                    numbers && (is_boolean_or_null_word(word) || is_unquoted_hex_hash(word) || is_setting_rhs);
+                if mask_word {
+                    out.push('?');
+                } else {
+                    out.push_str(word);
+                }
+
+                let in_convert_first = matches!(parens.last(), Some(ParenKind::ConvertFirstArg));
+                let is_sized_name = SIZED_TYPES.iter().any(|t| t.eq_ignore_ascii_case(word));
+                let is_func_colliding = FUNCTION_COLLIDING_SIZED_TYPES.iter().any(|t| t.eq_ignore_ascii_case(word));
+                let explicit_type_pos = after_explicit_type_intro || in_convert_first;
+                let standalone_type_pos = !saw_any_token && !is_func_colliding;
+                let ddl_type_pos = prev_token_allows_ddl_type;
+                last_word_is_sized_type = is_sized_name && (explicit_type_pos || standalone_type_pos || ddl_type_pos);
+
+                if matches!(stmt_lead, StatementLead::Set) && parens.is_empty() && word.eq_ignore_ascii_case("to") {
+                    expect_setting_value = true;
+                }
+
+                after_explicit_type_intro = ["as", "type", "returns"].iter().any(|kw| word.eq_ignore_ascii_case(kw))
+                    || (after_explicit_type_intro && word.eq_ignore_ascii_case("character"));
+                prev_token_allows_ddl_type = stmt_lead == StatementLead::Ddl
+                    && !["create", "alter", "table", "column", "add", "as", "default", "constraint", "primary", "key"]
+                        .iter()
+                        .any(|kw| word.eq_ignore_ascii_case(kw));
+                prev_was_dot = false;
+                saw_any_token = true;
+
                 last_word.clear();
                 last_word.push_str(word);
-                out.push_str(word);
                 if grammar.insert_format_has_raw_payload && parens.is_empty() {
                     insert_has_payload |= last_word.eq_ignore_ascii_case("insert");
                     if insert_has_payload && last_word.eq_ignore_ascii_case("format") {
@@ -491,28 +814,115 @@ fn redact_mode(
                 }
             }
             RawSpan::Semicolon => {
-                last_word.clear();
                 out.push(';');
+                if matches!(stmt_lead, StatementLead::Copy { saw_stdin: true, .. }) && !text[end..].trim().is_empty() {
+                    out.push_str(" …");
+                    unclosed_or_cutoff = true;
+                    keep_going = false;
+                }
+                last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                stmt_lead = StatementLead::None;
+                in_settings_clause = false;
+                expect_setting_value = false;
+                insert_has_payload = false;
+                saw_any_token = true;
             }
             RawSpan::Punct("(") => {
-                parens.push(SIZED_TYPES.iter().any(|t| t.eq_ignore_ascii_case(&last_word)));
+                let kind = if numbers && last_word_is_sized_type {
+                    ParenKind::SizedType(SizedTypeBuffer::new())
+                } else if last_word.eq_ignore_ascii_case("option") {
+                    ParenKind::OptionClause
+                } else if ["convert", "convert_implicit", "try_convert"]
+                    .iter()
+                    .any(|f| last_word.eq_ignore_ascii_case(f))
+                {
+                    ParenKind::ConvertFirstArg
+                } else if stmt_lead == StatementLead::Pragma && parens.is_empty() {
+                    ParenKind::PragmaArgs
+                } else {
+                    ParenKind::Normal
+                };
+                parens.push(kind);
                 out.push('(');
                 last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
             }
             RawSpan::Punct(")") => {
                 parens.pop();
                 out.push(')');
-            }
-            RawSpan::Punct(",") => out.push(','),
-            RawSpan::Punct("::") => out.push_str("::"),
-            RawSpan::Punct(other) => {
                 last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
+            }
+            RawSpan::Punct(",") => {
+                out.push(',');
+                if matches!(parens.last(), Some(ParenKind::ConvertFirstArg)) {
+                    *parens.last_mut().unwrap() = ParenKind::Normal;
+                }
+                expect_setting_value = false;
+                last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
+            }
+            RawSpan::Punct("::") => {
+                out.push_str("::");
+                last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = true;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
+            }
+            RawSpan::Punct("=") => {
+                out.push('=');
+                if (matches!(stmt_lead, StatementLead::Set | StatementLead::Pragma) || in_settings_clause)
+                    && parens.is_empty()
+                {
+                    expect_setting_value = true;
+                }
+                last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                prev_was_dot = false;
+                saw_any_token = true;
+            }
+            RawSpan::Punct(other) => {
                 out.push_str(other);
+                if other != "." {
+                    expect_setting_value = false;
+                }
+                prev_was_dot = other == ".";
+                last_word.clear();
+                last_word_is_sized_type = false;
+                after_explicit_type_intro = false;
+                prev_token_allows_ddl_type = false;
+                saw_any_token = true;
             }
         }
         pieces.push((start, end, out_start, out.len()));
         keep_going
     });
+
+    for paren in parens.into_iter().rev() {
+        if let ParenKind::SizedType(buf) = paren {
+            flush_sized_buffer(buf, false, &mut out, &mut pieces);
+        }
+    }
 
     if saw_unclosed_quote && let Some(at) = first_backslash_quote_out {
         out.truncate(at);
@@ -567,6 +977,9 @@ pub fn strip_parts(text: &str, keep: usize) -> String {
 /// `DEFAULT`, `MAXVALUE`, and ISO date/timestamp range bounds (`'2026-10-01'`) so partition expiry checks still work
 /// on shared snapshots.
 pub fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile) -> String {
+    if bound.len() > MAX_REDACT_INPUT_BYTES {
+        return "…".into();
+    }
     if bound.eq_ignore_ascii_case("default") || bound.eq_ignore_ascii_case("maxvalue") {
         return bound.to_string();
     }

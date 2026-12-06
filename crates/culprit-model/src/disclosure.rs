@@ -1,14 +1,8 @@
 //! Publish typed SQL fields using the policy for the owner that supplied them.
 
-use std::{borrow::Cow, ops::Range};
+use std::borrow::Cow;
 
-use crate::{
-    Engine, EngineId, GrammarProfile,
-    sql::{
-        redact_sql_in_mode_for_grammar,
-        scanner::{RawSpan, ScanOptions, scan_spans},
-    },
-};
+use crate::{Engine, EngineId, GrammarProfile, sql::redact_sql_for_grammar};
 
 /// Implement this at a composition boundary with a current, verified query grant.
 /// A request's choice of output format or redaction option never supplies this witness.
@@ -127,32 +121,5 @@ fn project_plan_node(node: &mut crate::plan::PlanNode, policy: SqlDisclosure) {
 }
 
 fn mask_statement(text: &str, grammar: &GrammarProfile) -> String {
-    let ordinary = redact_sql_in_mode_for_grammar(text, grammar, false);
-    if grammar.ansi_quotes_sql_mode && redact_sql_in_mode_for_grammar(text, grammar, true) != ordinary {
-        return "…".into();
-    }
-
-    // Boolean and NULL tokens are data in a typed SQL slot. The sharing redactor
-    // also runs on prose and has different rules for these words.
-    let mut literals: Vec<Range<usize>> = Vec::new();
-    let double_quote_can_hold_values = grammar.modes.iter().any(|mode| mode.double_quote == crate::DoubleQuote::String);
-    scan_spans(&ordinary, ScanOptions::for_redact(grammar, grammar.default_double_quote), |span| {
-        let literal = match span {
-            RawSpan::Word(raw) if ["true", "false", "null"].iter().any(|literal| raw.eq_ignore_ascii_case(literal)) => {
-                Some(raw)
-            }
-            RawSpan::QuotedIdentifier { raw, open: '"', .. } if double_quote_can_hold_values => Some(raw),
-            _ => None,
-        };
-        if let Some(raw) = literal {
-            let from = raw.as_ptr() as usize - ordinary.as_ptr() as usize;
-            literals.push(from..from + raw.len());
-        }
-        true
-    });
-    let mut masked = ordinary;
-    for literal in literals.into_iter().rev() {
-        masked.replace_range(literal, "?");
-    }
-    masked
+    redact_sql_for_grammar(text, grammar)
 }
