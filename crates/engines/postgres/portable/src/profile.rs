@@ -499,7 +499,7 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     label: PRODUCTS[0].label,
     native_plan_extension: PLAN.native_plan_extension,
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
-    requires_docdb_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
+    requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
     grammar: &GRAMMAR,
     system_databases: SYSTEM_DATABASES,
     products: PRODUCTS,

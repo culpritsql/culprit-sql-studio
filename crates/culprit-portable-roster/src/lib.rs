@@ -66,8 +66,8 @@ mod tests {
             assert_eq!(narrow.native_plan_extension, from_profile.native_plan_extension);
             assert_eq!(narrow.preserves_generated_index_name_case, from_profile.preserves_generated_index_name_case);
             assert_eq!(
-                narrow.requires_docdb_sharding_for_index_catalog,
-                from_profile.requires_docdb_sharding_for_index_catalog
+                narrow.requires_sharding_for_index_catalog,
+                from_profile.requires_sharding_for_index_catalog
             );
             assert_eq!(narrow.read_unit, from_profile.read_unit);
             assert_eq!(narrow.read_per_run_key, from_profile.read_per_run_key);

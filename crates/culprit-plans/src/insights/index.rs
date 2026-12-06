@@ -141,7 +141,7 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         // these columns (or for a seek, covers all of them), or none.
         let leaf = table_leaf(&table);
         let has = table_indexes(n).and_then(|list| {
-            let requires_sharding = cx.input.policy().requires_docdb_sharding_for_index_catalog();
+            let requires_sharding = cx.input.policy().requires_sharding_for_index_catalog();
             if requires_sharding && list.iter().any(|i| i.hash_columns.is_none()) {
                 return None;
             }

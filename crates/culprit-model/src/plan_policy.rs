@@ -10,7 +10,7 @@ pub struct PlanPolicy {
     pub label: &'static str,
     pub native_plan_extension: Option<&'static str>,
     pub preserves_generated_index_name_case: bool,
-    pub requires_docdb_sharding_for_index_catalog: bool,
+    pub requires_sharding_for_index_catalog: bool,
     pub grammar: &'static GrammarProfile,
     pub system_databases: &'static [&'static str],
     pub products: &'static [ProductDescriptor],
@@ -43,8 +43,8 @@ impl PlanPolicy {
         self.preserves_generated_index_name_case
     }
 
-    pub fn requires_docdb_sharding_for_index_catalog(self) -> bool {
-        self.requires_docdb_sharding_for_index_catalog
+    pub fn requires_sharding_for_index_catalog(self) -> bool {
+        self.requires_sharding_for_index_catalog
     }
 
     pub fn native_plan_extension(self) -> Option<&'static str> {

@@ -77,7 +77,7 @@ impl Engine {
             label: profile.label(),
             native_plan_extension: profile.native_plan_extension(),
             preserves_generated_index_name_case: profile.preserves_generated_index_name_case(),
-            requires_docdb_sharding_for_index_catalog: profile.requires_docdb_sharding_for_index_catalog(),
+            requires_sharding_for_index_catalog: profile.requires_sharding_for_index_catalog(),
             grammar: profile.grammar,
             system_databases: profile.system_databases(),
             products: profile.products,

@@ -28,8 +28,8 @@ mod tests {
         assert!(std::ptr::eq(PLAN_POLICY.grammar(), PROFILE.grammar()));
         assert_eq!(PLAN_POLICY.read_per_run_key(), PROFILE.reporting.statement_metrics.reads_label);
         assert_eq!(
-            PLAN_POLICY.requires_docdb_sharding_for_index_catalog(),
-            PROFILE.requires_docdb_sharding_for_index_catalog()
+            PLAN_POLICY.requires_sharding_for_index_catalog(),
+            PROFILE.requires_sharding_for_index_catalog()
         );
     }
 
