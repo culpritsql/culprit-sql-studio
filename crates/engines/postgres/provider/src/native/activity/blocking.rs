@@ -1,5 +1,6 @@
 //! Follow only native blocker identities reached from this database's observed waiters.
 use super::*;
+pub(crate) mod capture;
 mod relation_locks;
 #[derive(Clone, Copy)]
 pub(crate) enum LockProjection {

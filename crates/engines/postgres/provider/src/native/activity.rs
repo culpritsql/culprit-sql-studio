@@ -19,7 +19,7 @@ pub(crate) use shared::selector;
 pub(crate) type ActivityFrame = shared::ActivityFrame<Row>;
 pub(crate) type ActivityRecord = shared::ActivityRecord<Row>;
 
-mod blocking;
+pub(crate) mod blocking;
 pub(crate) mod transaction_metadata;
 pub(crate) use blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unqualified_owner_ids};
 

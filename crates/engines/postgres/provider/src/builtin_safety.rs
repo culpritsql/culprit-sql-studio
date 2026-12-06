@@ -119,6 +119,7 @@ fn template_fingerprint() -> String {
         include_str!("../../../../culprit-core/src/telemetry/native_read_context.rs"),
         include_str!("telemetry/activity.rs"),
         include_str!("telemetry/blocking.rs"),
+        include_str!("native/activity/blocking/capture.rs"),
         include_str!("telemetry/readable_secondary_recovery.rs"),
         include_str!("native/readable_secondary_recovery/acquire.rs"),
         include_str!("telemetry/transaction_metadata.rs"),

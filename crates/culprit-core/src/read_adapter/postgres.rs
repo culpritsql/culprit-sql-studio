@@ -202,3 +202,6 @@ pub use recovery::bind_postgres_recovery;
 
 mod transaction;
 pub use transaction::bind_postgres_transaction;
+
+mod blocking;
+pub use blocking::bind_postgres_blocking;

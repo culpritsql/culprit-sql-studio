@@ -32,7 +32,8 @@ pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotReco
 
 mod postgres;
 pub use postgres::{
-    PostgresPageBinding, bind_postgres_jobs, bind_postgres_recovery, bind_postgres_transaction, postgres_page_dataset,
+    PostgresPageBinding, bind_postgres_blocking, bind_postgres_jobs, bind_postgres_recovery, bind_postgres_transaction,
+    postgres_page_dataset,
 };
 mod postgres_progress;
 pub use postgres_progress::{
