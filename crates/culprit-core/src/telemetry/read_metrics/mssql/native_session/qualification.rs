@@ -1,6 +1,9 @@
 //! Paid qualification phases. Ordinary source evidence carries no such auxiliary work.
-use super::{MssqlSessionReadWork, NativeReadSettlement};
+use super::MssqlSessionReadWork;
+#[cfg(test)]
+use super::NativeReadSettlement;
 use crate::telemetry::ReadWorkMetrics;
+use culprit_mssql::resources::session_read::qualification::{AccountingView, PhaseView, covers_source_window};
 use culprit_protocol::CollectionBudget;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -24,14 +27,13 @@ impl ReadPhaseAccounting {
             && self.session_setup.is_valid()
             && tasks(&self.metrics) <= u64::from(self.queries)
     }
-    fn complete(&self) -> bool {
-        self.is_valid()
-            && settled(&self.metrics)
-            && settled(&self.session_setup)
-            && tasks(&self.metrics) == u64::from(self.queries)
-    }
-    fn dispatches(&self) -> u64 {
-        u64::from(self.queries) + tasks(&self.session_setup)
+    fn view(&self) -> PhaseView<'_> {
+        PhaseView {
+            queries: self.queries,
+            valid: self.is_valid(),
+            metrics: accounting_view(&self.metrics),
+            setup: accounting_view(&self.session_setup),
+        }
     }
 }
 
@@ -50,44 +52,26 @@ impl MssqlQualificationReadWork {
     }
     /// Numerical-window admission only. This supplies neither grant nor active-cancellation certification.
     pub fn covers_source(&self, source: &ReadWorkMetrics, queries: u32) -> bool {
-        let Some(interval) = native(source).and_then(|work| work.interval.as_deref()) else {
-            return false;
-        };
-        let Some(prepared) = native(&self.preparation.metrics).and_then(|work| work.interval.as_deref()) else {
-            return false;
-        };
-        let Some(observer) = native(&self.observer.metrics).and_then(|work| work.interval.as_deref()) else {
-            return false;
-        };
-        source.is_valid()
-            && self.is_valid()
-            && self.preparation.queries > 0
-            && self.observer.queries > 0
-            && self.preparation.complete()
-            && self.observer.complete()
-            && settled(source)
-            && native(source).is_some_and(|work| work.settlement == NativeReadSettlement::Quiescent)
-            && native(&self.observer.metrics).is_some_and(|work| work.settlement == NativeReadSettlement::Quiescent)
-            && tasks(source) == u64::from(queries)
-            && u64::from(queries) + self.preparation.dispatches() + self.observer.dispatches()
-                <= u64::from(self.aggregate_budget.max_queries)
-            && [
-                source,
-                self.preparation.metrics.as_ref(),
-                self.preparation.session_setup.as_ref(),
-                self.observer.metrics.as_ref(),
-                self.observer.session_setup.as_ref(),
-            ]
-            .into_iter()
-            .try_fold(0u64, |sum, metrics| sum.checked_add(bytes(metrics)?))
-            .is_some_and(|bytes| bytes <= u64::from(self.aggregate_budget.total_bytes))
-            && interval.initial.query_ordinal == 0
-            && interval.latest.as_ref().is_some_and(|point| point.query_ordinal == queries)
-            && prepared.session == interval.session
-            && prepared.reader_generation == interval.reader_generation
-            && interval.context.matches_earlier_scope(&prepared.context)
-            && observer.session != interval.session
-            && observer.context.matches_earlier_scope(&prepared.context)
+        covers_source_window(
+            &self.aggregate_budget,
+            self.is_valid(),
+            &self.preparation.view(),
+            &self.observer.view(),
+            &accounting_view(source),
+            queries,
+        )
+    }
+}
+fn accounting_view(metrics: &ReadWorkMetrics) -> AccountingView<'_> {
+    let work = native(metrics);
+    AccountingView {
+        valid: metrics.is_valid(),
+        settled: settled(metrics),
+        tasks: tasks(metrics),
+        bytes: bytes(metrics),
+        settlement: work.map(|work| work.settlement),
+        issue: work.and_then(|work| work.issue),
+        interval: work.and_then(|work| work.interval.as_deref()),
     }
 }
 fn native(metrics: &ReadWorkMetrics) -> Option<&MssqlSessionReadWork> {
