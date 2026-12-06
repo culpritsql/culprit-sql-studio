@@ -205,7 +205,7 @@ fn focused_blocking_publishes_the_native_budget_and_selected_revision() {
         "Root-owned revision: two selected native endpoint reads invalidate revision2 receipts"
     );
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert_eq!(recipe.budget, culprit_mssql_provider::budgets::blocking(&CollectionBudget::upper_limits()));
+    assert_eq!(recipe.budget, culprit_mssql_provider::capture_budgets::blocking(&CollectionBudget::upper_limits()));
     assert!(
         matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)),
         "source-validated built-in safety is distinct from measured-cost authority"

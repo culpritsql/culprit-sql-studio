@@ -1,7 +1,8 @@
 use super::*;
+use culprit_collector_host::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_core::{
     engine_ids,
-    evidence::test_support::{SessionCensusCase, baseline_profile_expectation, session_census_evidence},
+    evidence::test_support::baseline_profile_expectation,
     telemetry::{CollectionBudget, CollectionSelection, CollectionStop, CollectionSubject, NativeReadContext},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +20,10 @@ fn census_request() -> CollectionRequest {
 }
 
 fn census_context() -> NativeReadContext {
-    session_census_evidence(SessionCensusCase::Idle).0.activity_read_context().unwrap()
+    QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed)
+        .source
+        .activity_read_context()
+        .unwrap()
 }
 
 #[tokio::test]

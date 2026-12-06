@@ -126,7 +126,7 @@ pub(crate) fn reader(io: current::Io) -> ActivityReader<current::Io> {
     ActivityReader::new(
         io,
         ReadOptions {
-            budget: crate::budgets::current_execution_profile(&CollectionBudget::default()),
+            budget: crate::capture_budgets::current_execution_profile(&CollectionBudget::default()),
             identity: IdentityDetail::Endpoint,
         },
         "fixture.invalid".into(),
