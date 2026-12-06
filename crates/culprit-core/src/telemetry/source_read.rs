@@ -1,9 +1,9 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, CollectionStop, CollectionTarget,
-    CompilationAdmissionReport, DatabaseIdentityExt, Deserialize, DiagnosticEvidenceRef, Error, ExportedRecord,
-    NativeReadContext, NativeRecordIdentity, Result, Serialize, SharedResourceKind, SnapshotCaptureHeader,
-    SourceObservation, SourcePartition, TS, TelemetryRecord, TelemetryStream, canonical_time, digest,
+    CompilationAdmissionReport, Deserialize, DiagnosticEvidenceRef, Error, ExportedRecord, NativeReadContext,
+    NativeRecordIdentity, Result, Serialize, SharedResourceKind, SnapshotCaptureHeader, SourceObservation,
+    SourcePartition, TS, TelemetryRecord, TelemetryStream, canonical_time, digest,
 };
 
 mod question;
@@ -43,51 +43,7 @@ pub use postgres::{
 };
 pub use readable_secondary_recovery::ReadableSecondaryRecoveryAnswer;
 
-/// Native updateability qualifies this exact execution expectation. It names neither a replica role nor a
-/// query/execution population, and cannot supply a member or process identity that the source did not report.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct NativeSourceReadScope {
-    pub target: crate::DatabaseIdentity,
-    pub partition: SourcePartition,
-    pub database_writable: bool,
-}
-impl NativeSourceReadScope {
-    pub fn from_context(context: &NativeReadContext) -> Result<Self> {
-        let CollectionTarget::Database(target) = &context.target else { return Err(crate::locate_error!(invalid())) };
-        let value = Self {
-            target: target.clone(),
-            partition: context.partition.clone(),
-            database_writable: context.database_writable.ok_or_else(|| crate::locate_error!(invalid()))?,
-        };
-        if !context.is_valid() || !value.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        Ok(value)
-    }
-    pub fn is_valid(&self) -> bool {
-        let target = CollectionTarget::Database(self.target.clone());
-        target.is_valid()
-            && self.target.incarnation.as_ref().is_some_and(|identity| !identity.is_empty())
-            && self.partition.is_valid_for(&target)
-            && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-            && self.partition.is_qualified()
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        hash(&("native-source-read-scope-v1", self.target.telemetry_id()?, &self.partition, self.database_writable))
-    }
-    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
-        self.is_valid() && Self::from_context(context).is_ok_and(|actual| actual.key().ok() == self.key().ok())
-    }
-    pub fn matches_target(&self, target: &CollectionTarget) -> bool {
-        self.is_valid() && target.database().is_some() && target.telemetry_id().ok() == self.target.telemetry_id().ok()
-    }
-}
+pub use culprit_protocol::NativeSourceReadScope;
 
 pub use question::SourceReadQuestion;
 /// Only compilation history requires a prior gateway answer. A native log-governance wait is itself the

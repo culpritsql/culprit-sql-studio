@@ -137,7 +137,7 @@ NativeLogArtifact.ts NativeLogFormat.ts
 NativeRecordIdentity.ts NativeResourceReplicaRole.ts
 NativeRetainedPlan.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
-NativeSettingsFormat.ts NativeSourceReadScope.ts
+NativeSettingsFormat.ts
 NothingToCheck.ts NumaNodeEntry.ts NumaNodeField.ts
 NumaNodeFieldAvailability.ts NumaNodePopulationReport.ts NumaNodeReport.ts ObjectDefinitionFact.ts
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
