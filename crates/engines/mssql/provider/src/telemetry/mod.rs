@@ -10,6 +10,9 @@ mod cached_runtime;
 mod change_capture;
 mod check_constraints;
 mod cleanup;
+mod native_clock;
+pub use cleanup::CleanupCapture;
+pub(crate) use cleanup::open as open_cleanup;
 mod columns;
 mod columnstore_rowgroups;
 mod compilation;
@@ -105,7 +108,13 @@ pub(crate) fn profile_source(
             | SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
         )) => state::profile_source(pool, request, host, port, profile),
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)) => {
-            cleanup::profile_source(pool, request, host, port, profile)
+            culprit_core::facts::mssql::require_cleanup_selection(request)?;
+            let approval =
+                culprit_core::facts::mssql::activity_read_approval(request, profile, crate::verify_builtin_safety)?;
+            let native = cleanup::open(pool, &request.budget, host, port, Some(approval))?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_cleanup_capture(native, request, |work| {
+                culprit_core::telemetry::ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
         }
         _ => Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,

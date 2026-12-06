@@ -1,8 +1,8 @@
 //! A witnessed exact absence keeps its original failure. A conditional current point is diagnostic only.
 use super::*;
 use crate::{read::NativeRead, test_support::save_cost_receipt};
-use culprit_core::engine_ids;
-use culprit_core::{ErrorCode, ErrorDetail, Result, telemetry::*};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_protocol::CollectionStop;
 use serde::Serialize;
 use serde_json::json;
 use std::path::Path;
@@ -31,10 +31,10 @@ enum CurrentModule {
 }
 
 pub(super) fn save_completed(directory: &Path, plans: &[String]) -> Result<()> {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let grammar = culprit_mssql_portable::PROFILE.grammar();
     let plans = plans
         .iter()
-        .map(|raw| culprit_core::telemetry::plan_in(raw, roster.require(&engine_ids::MSSQL).unwrap().plan_policy()))
+        .map(|raw| culprit_mssql_knowledge::request_work::original::redact_showplan_payload_in(raw, grammar))
         .collect::<Vec<_>>();
     save_cost_receipt(
         directory,
@@ -130,7 +130,7 @@ fn read_with_followup<'a, R: NativeRead>(
 }
 
 impl CurrentModule {
-    fn unavailable(error: culprit_core::Error) -> Self {
+    fn unavailable(error: Error) -> Self {
         Self::Unavailable {
             code: error.code,
             stop: match error.detail {

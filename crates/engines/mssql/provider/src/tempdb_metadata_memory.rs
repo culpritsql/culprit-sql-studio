@@ -9,7 +9,15 @@ use crate::{
     sql_time::native_time,
     value::Rec,
 };
-use culprit_core::{Error, ErrorCode, MeasurementScope, Result, t, telemetry::*};
+use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, Result, t, time::canonical_time,
+};
+use culprit_mssql_knowledge::resources::tempdb_metadata_memory::{
+    MAX_MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS,
+    MSSQL_TEMPDB_METADATA_EDITIONS, MSSQL_TEMPDB_METADATA_FEATURE_KIND, MSSQL_TEMPDB_METADATA_MIN_MAJOR,
+};
+use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
 
 const REQUIRED_COLUMNS: i64 = 6;

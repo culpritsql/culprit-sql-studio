@@ -1,4 +1,4 @@
-//! Read ordinary and paired page-task populations on the held native reader.
+//! Read ordinary, paired and focused page populations on the held native reader.
 use crate::{
     SourceReadMetrics,
     activity::{ActivityReader, IdentityDetail, ReadOptions, page_targets::PageWaitGuard},
@@ -20,7 +20,11 @@ pub(crate) fn open(
     port: u16,
     profile: Option<NativeProfileGuard>,
 ) -> Result<PagePopulationCapture> {
-    let options = ReadOptions { budget: super::page_waits::bounded_budget(budget), identity: IdentityDetail::Endpoint };
+    let bounded = match population {
+        PagePopulation::Focused { .. } => super::page_waits::focused_budget(budget),
+        _ => super::page_waits::bounded_budget(budget),
+    };
+    let options = ReadOptions { budget: bounded, identity: IdentityDetail::Endpoint };
     let reader = if let Some(guard) = profile {
         if options.budget != *budget {
             return Err(invalid_data());
@@ -48,16 +52,23 @@ impl<R: NativeRead> NativeFrozenCapture for PopulationReader<R> {
     type Work = SourceReadMetrics;
     type Frame = PagePopulationRead;
     async fn observe(&mut self) -> Result<PagePopulationRead> {
-        let captured = match &self.population {
-            PagePopulation::Database => self.reader.capture_page_wait_targets().await?,
+        let (captured, check) = match &self.population {
+            PagePopulation::Database => (self.reader.capture_page_wait_targets().await?, None),
             PagePopulation::SharedTempdb(resource) => {
-                self.reader.capture_shared_tempdb_page_wait_targets(resource).await?
+                (self.reader.capture_shared_tempdb_page_wait_targets(resource).await?, None)
             }
             PagePopulation::Paired { original, requests } => {
-                self.reader.capture_paired_page_wait_targets(original, requests).await?
+                (self.reader.capture_paired_page_wait_targets(original, requests).await?, None)
+            }
+            PagePopulation::Focused { lookup, shared } => {
+                let (read, check) = self
+                    .reader
+                    .read_page_wait_focus(lookup, shared.as_ref().map(|(resource, partition)| (resource, partition)))
+                    .await?;
+                (read, Some(check))
             }
         };
-        let (read, guard) = captured.into_population()?;
+        let (read, guard) = captured.into_population(check)?;
         self.guard = Some(guard);
         Ok(read)
     }

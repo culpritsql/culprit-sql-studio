@@ -1,16 +1,21 @@
 //! Local cleanup facts use the existing database readers and one held native owner. Paging and close
 //! remain in FrozenSource; independently unavailable families retain their original coverage.
-use super::{point, state};
+mod family;
+use crate::{SourceReadMetrics, activity::ActivityApproval};
 use crate::{
     conn::Pool,
     local_source::Context,
     read::{NativeRead, ReadSession, invalid_data},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ObservationBounds, Result, SharedResourceKind, StateSourceCoverage};
+use culprit_mssql_knowledge::{activity::profile::supports_builtin_census, cleanup::capture::CleanupRead};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
+pub(super) use family::CleanupFamily;
+
 use std::sync::Arc;
 
-const FAMILIES: [point::Family; 3] =
-    [point::Family::CleanupHorizon, point::Family::VersionStore, point::Family::PersistentVersions];
+const FAMILIES: [CleanupFamily; 3] = [CleanupFamily::Horizon, CleanupFamily::Tempdb, CleanupFamily::Persistent];
 const MAX_RECORDS: u32 = FAMILIES.len() as u32;
 // Before/final authority use platform + process + database on this same connection. The family work
 // is horizon + tempdb version-store + PVS layout/ADR/optional stats, followed by one native clock.
@@ -35,147 +40,107 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-pub(super) struct CleanupSource<R: NativeRead = ReadSession> {
-    inner: culprit_core::read_adapter::FrozenSource<CleanupReader<R>>,
-}
-struct CleanupReader<R: NativeRead> {
-    io: R,
-    host: String,
-    port: u16,
-    context: Option<Context>,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-    builtin_policy: Option<BuiltinRecipeSafety>,
-}
-impl CleanupSource {
-    pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        Self::with_io(ReadSession::collection(pool, bounded_budget(&request.budget))?, request, host, port)
-    }
-}
-pub(super) fn profile_source(
+pub type CleanupCapture = Box<dyn NativeFrozenCapture<Frame = CleanupRead, Work = SourceReadMetrics>>;
+
+pub(crate) fn open(
     pool: Arc<Pool>,
-    request: &CollectionRequest,
+    budget: &CollectionBudget,
     host: String,
     port: u16,
-    admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup) {
-        return Err(invalid_data());
-    }
-    if bounded_budget(&request.budget) != request.budget {
+    profile: Option<ActivityApproval>,
+) -> Result<CleanupCapture> {
+    let bounded = bounded_budget(budget);
+    if profile.is_some() && bounded != *budget {
         return Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,
             culprit_model::t!("collection.unsupported"),
         ));
     }
-    let guard = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-    let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-    let inner =
-        CleanupSource::with_io_and_policy(io, request, host, port, Some(guard), admission.builtin_policy().cloned())?;
-    Ok(Box::new(inner))
-}
-impl<R: NativeRead> CleanupSource<R> {
-    fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        Self::with_io_and_policy(io, request, host, port, None, None)
+    bounded.validate()?;
+    let mut io = ReadSession::collection(pool, bounded.clone())?;
+    if let Some(approval) = &profile {
+        io = io.with_profile(approval.guard().clone());
     }
-    fn with_io_and_policy(
-        io: R,
-        request: &CollectionRequest,
-        host: String,
-        port: u16,
-        profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-        builtin_policy: Option<BuiltinRecipeSafety>,
-    ) -> Result<Self> {
-        request.validate()?;
-        request.subject.require_database()?;
-        if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup) {
-            return Err(invalid_data());
-        }
-        let mut request = request.clone();
-        request.budget = bounded_budget(&request.budget);
-        request.budget.validate()?;
-        let reader = CleanupReader { io, host, port, context: None, profile, builtin_policy };
-        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &request)? })
-    }
+    Ok(from_reader(io, host, port, bounded.max_snapshot_rows, profile))
 }
 
+fn from_reader<R: NativeRead + 'static>(
+    io: R,
+    host: String,
+    port: u16,
+    max_rows: u32,
+    profile: Option<ActivityApproval>,
+) -> CleanupCapture {
+    Box::new(CleanupReader { io, host, port, max_rows, profile, observed: None })
+}
+
+struct CleanupReader<R> {
+    io: R,
+    host: String,
+    port: u16,
+    max_rows: u32,
+    profile: Option<ActivityApproval>,
+    observed: Option<(Context, String)>,
+}
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for CleanupReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
-        if let Some(profile) = &self.profile {
-            profile.ensure_active()?;
+impl<R: NativeRead> NativeFrozenCapture for CleanupReader<R> {
+    type Frame = CleanupRead;
+    type Work = SourceReadMetrics;
+    async fn observe(&mut self) -> Result<CleanupRead> {
+        if let Some(approval) = &self.profile {
+            approval.guard().ensure_active()?;
         }
         let context = Context::read(&mut self.io, &self.host, self.port).await?;
         require_cleanup_owner(&context)?;
-        if let Some(policy) = &self.builtin_policy {
-            crate::builtin_safety::verify_activity(policy, context.activity.edition, context.activity.major)?;
+        if matches!(self.profile, Some(ActivityApproval::Builtin(_)))
+            && !supports_builtin_census(context.activity.edition, context.activity.major)
+        {
+            return Err(CollectionStop::SourceChanged.error());
         }
-        if let Some(profile) = &self.profile {
-            profile
+        if let Some(approval) = &self.profile {
+            approval
+                .guard()
                 .bind_native(&cleanup_read_context(&context, &context.activity.at)?, context.connection_generation())?;
         }
         let mut records = Vec::new();
         let mut sources = Vec::new();
         for family in FAMILIES {
-            if let Some(profile) = &self.profile {
-                profile.check_connection(self.io.connection_generation())?;
+            if let Some(approval) = &self.profile {
+                approval.guard().check_connection(self.io.connection_generation())?;
             }
-            let remaining = (request.budget.max_snapshot_rows as usize).saturating_sub(records.len());
-            if remaining == 0 {
+            if records.len() >= self.max_rows as usize {
                 return Err(CollectionStop::RowLimit.error());
             }
-            let result = family.read(&mut self.io, remaining, None, None).await;
-            let mut coverage = state::record_family(family, result, remaining, &mut records)?;
-            if matches!(family, point::Family::CleanupHorizon)
-                && !context.database_wide
-                && matches!(coverage.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
-            {
-                coverage.state = culprit_model::SourceState::Partial;
-                coverage.complete_scope = false;
-            }
+            let source = family.source().name.to_owned();
+            let coverage = match family.read(&mut self.io).await {
+                Ok(Some(row)) => {
+                    let coverage = StateSourceCoverage::observed(source, 1, row.complete_scope(context.database_wide));
+                    records.push(row);
+                    coverage
+                }
+                Ok(None) => StateSourceCoverage::not_applicable(source),
+                Err(error) => crate::read::source_failure(source, error)?,
+            };
             sources.push(coverage);
         }
-        let (until, _) = state::clock(&mut self.io).await?;
+        let (until, _) = super::native_clock::clock(&mut self.io).await?;
         if ObservationBounds::new(&context.activity.at, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::Cleanup,
-            observed_from: context.activity.at.clone(),
-            observed_until: until,
-            records: records.len().try_into().map_err(|_| invalid_data())?,
-            sources,
-        };
-        let (partition, observation) = if context.is_qualified() {
-            (
-                context.source_partition()?,
-                SourceObservation::local_resource(snapshot, context.activity.writable.ok_or_else(invalid_data)?),
-            )
-        } else {
-            (SourcePartition::Target, SourceObservation::plain_snapshot(snapshot))
-        };
-        let description = CollectionDescription {
-            target: context.activity.database.clone().into(),
-            partition,
-            source: "mssql-cleanup".into(),
-            continuity: SourceContinuity::Unverified,
-            observation,
-        };
-        self.context = Some(context);
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
+        let read = CleanupRead { context: cleanup_read_context(&context, &until)?, sources, observations: records };
+        self.observed = Some((context, until));
+        Ok(read)
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        if let Some(profile) = &self.profile {
-            profile.ensure_active()?;
-            profile.check_connection(self.io.connection_generation())?;
+    async fn verify(&mut self) -> Result<bool> {
+        if let Some(approval) = &self.profile {
+            approval.guard().ensure_active()?;
+            approval.guard().check_connection(self.io.connection_generation())?;
         }
-        let original = self.context.as_ref().ok_or_else(invalid_data)?;
+        let (original, until) = self.observed.as_ref().ok_or_else(invalid_data)?;
         let after = original.recheck(&mut self.io, &self.host, self.port).await?;
         if require_cleanup_owner(&after).is_err() {
             return Ok(false);
         }
-        let until = &description.observation.snapshot().ok_or_else(invalid_data)?.observed_until;
         let same_owner = if original.is_qualified() {
             original.same_source(&after) && original.completed(&after).is_ok()
         } else {
@@ -189,6 +154,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for CleanupRea
         }
         if let Some(profile) = &self.profile {
             profile
+                .guard()
                 .verify_final(&cleanup_read_context(original, &after.activity.at)?, after.connection_generation())?;
         }
         Ok(true)
@@ -196,8 +162,8 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for CleanupRea
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics()
+    fn read_metrics(&self) -> Option<SourceReadMetrics> {
+        self.io.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
@@ -249,28 +215,6 @@ fn require_cleanup_owner(context: &Context) -> Result<()> {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     Ok(())
-}
-
-#[async_trait::async_trait]
-impl<R: NativeRead> TelemetrySource for CleanupSource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
-    }
 }
 
 #[cfg(test)]

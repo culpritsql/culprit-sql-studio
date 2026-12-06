@@ -70,7 +70,7 @@ struct SchemaPart {
 #[derive(Default)]
 struct MiscPart {
     pressure: Option<pressure::PressureReading>,
-    cleanup: Vec<culprit_core::telemetry::CleanupSnapshot>,
+    cleanup: culprit_mssql_knowledge::cleanup::capture::ScanCleanup,
     compiler_admission: Option<culprit_core::telemetry::CompilerAdmissionSnapshot>,
     query_families: Vec<culprit_model::workload::QueryFamily>,
     plan_cache: Option<culprit_mssql_knowledge::plan_cache::PlanCacheUse>,
@@ -695,6 +695,7 @@ pub(super) async fn acquire(
         (None, None)
     };
     let originals = culprit_mssql_knowledge::scan::MssqlScanOriginals {
+        cleanup: misc_part.cleanup,
         page_waits,
         jobs,
         compilation: signals.compilation,
@@ -711,10 +712,7 @@ pub(super) async fn acquire(
         plan_cache: misc_part.plan_cache,
         tuning: misc_part.tuning,
     };
-    let bindings = culprit_core::facts::mssql::MssqlScanBindings {
-        cleanup: misc_part.cleanup,
-        compiler_admission: misc_part.compiler_admission,
-    };
+    let bindings = culprit_core::facts::mssql::MssqlScanBindings { compiler_admission: misc_part.compiler_admission };
     provider.pool.ensure_available()?;
     base.identity =
         Some(workloads.database_identity(&base.server.database, &provider.endpoint_host, provider.endpoint_port)?);

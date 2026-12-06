@@ -37,7 +37,7 @@ mod sources;
 mod storage;
 mod suspect_pages;
 mod table_memory;
-mod tempdb_metadata_memory;
+use culprit_mssql::resources::tempdb_metadata_memory;
 pub(crate) mod tuning;
 pub(in crate::telemetry) mod worker_starvation;
 

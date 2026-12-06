@@ -4,7 +4,11 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::{Error, ErrorCode, ResetMarker};
+use culprit_model::{
+    Error, ErrorCode, ResetMarker,
+    native_counters::{CounterNature, MeasurementValue},
+};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[

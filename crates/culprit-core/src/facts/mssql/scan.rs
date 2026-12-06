@@ -4,17 +4,25 @@ use crate::{
     Observation, ObservationBody, PostureSnapshot, ResourceSample, SnapshotNative,
     operations::IndexUsageScope,
     source_id,
-    telemetry::{
-        CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot, DATABASE_PROPERTIES_SOURCE,
-        MSSQL_AGENT_JOBS_SOURCE,
-    },
+    telemetry::{CompilationSnapshot, CompilerAdmissionSnapshot, DATABASE_PROPERTIES_SOURCE, MSSQL_AGENT_JOBS_SOURCE},
 };
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
 use culprit_mssql::scan::MssqlScanOriginals;
 
+impl From<culprit_mssql::query_store::compilation::capture::CompilationRead> for CompilationSnapshot {
+    fn from(read: culprit_mssql::query_store::compilation::capture::CompilationRead) -> Self {
+        Self {
+            source: source_id::QUERY_COMPILATION.into(),
+            context: read.context,
+            observed_from: read.observed_from,
+            observed_until: read.observed_until,
+            observations: read.observations.into_iter().map(super::bind_keyed_compilation).collect(),
+        }
+    }
+}
+
 /// Families whose retained read still contains a host-typed activity, observation or resource projection.
 pub struct MssqlScanBindings {
-    pub cleanup: Vec<CleanupSnapshot>,
     pub compiler_admission: Option<CompilerAdmissionSnapshot>,
 }
 
@@ -123,7 +131,17 @@ impl SnapshotNative {
             source_id::INDEXES,
             ObservationBody::IndexUsageScope(IndexUsageScope::ConnectedMember),
         ));
-        for read in bindings.cleanup {
+        let cleanup = originals.cleanup;
+        for read in cleanup
+            .persistent_versions
+            .map(|sample| super::cleanup_capture::bind_sample(sample, super::bind_persistent_versions))
+            .into_iter()
+            .chain(
+                cleanup
+                    .transactions
+                    .map(|sample| super::cleanup_capture::bind_sample(sample, super::bind_cleanup_horizon)),
+            )
+        {
             self.record_mssql(read.source.clone(), MeasurementScope::Database, MssqlFact::Cleanup(Box::new(read)));
         }
         if let Some(read) = bindings.compiler_admission {
@@ -141,17 +159,10 @@ impl SnapshotNative {
             );
         }
         if let Some(read) = originals.compilation {
-            let compilation = CompilationSnapshot {
-                source: source_id::QUERY_COMPILATION.into(),
-                context: read.context,
-                observed_from: read.observed_from,
-                observed_until: read.observed_until,
-                observations: read.observations.into_iter().map(super::bind_keyed_compilation).collect(),
-            };
             self.record_mssql(
                 source_id::QUERY_COMPILATION,
                 MeasurementScope::Database,
-                MssqlFact::QueryCompilation(Box::new(compilation)),
+                MssqlFact::QueryCompilation(Box::new(read.into())),
             );
         }
         if let Some(read) = originals.posture {

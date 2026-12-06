@@ -44,6 +44,7 @@ pub(crate) struct PageWaitGuard(context::LookupContext);
 impl PageWaitCapture {
     pub(crate) fn into_population(
         self,
+        focus: Option<culprit_mssql_knowledge::request_work::page_waits::capture::PageWaitFocusCheck>,
     ) -> Result<(culprit_mssql_knowledge::request_work::page_waits::capture::PagePopulationRead, PageWaitGuard)> {
         let context = NativeReadContext {
             target: self.collection_target(),
@@ -58,6 +59,7 @@ impl PageWaitCapture {
             snapshot: self.snapshot,
             limited: self.limited,
             task_visibility_unavailable,
+            focus,
         };
         Ok((read, self.guard))
     }

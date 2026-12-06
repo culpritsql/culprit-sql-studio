@@ -110,18 +110,6 @@ impl Probe {
     }
 }
 
-pub(super) fn has_statement(xml: &str, hash: &str) -> bool {
-    culprit_mssql_portable::plan::xml::read(xml, |document| {
-        document.is_ok_and(|document| {
-            document.descendants().any(|node| {
-                node.is_element()
-                    && node.tag_name().name() == "StmtSimple"
-                    && node.attribute("QueryHash").is_some_and(|native| native.eq_ignore_ascii_case(hash))
-            })
-        })
-    })
-}
-
 fn assert_native_evidence(case: Probe, plan: &MssqlPlan) {
     assert_eq!(plan.kind, PlanKind::Actual);
     assert_eq!(plan.root.act_rows, Some(1.0), "COUNT_BIG returns one result row, not the TVP population");

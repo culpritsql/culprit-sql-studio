@@ -8,7 +8,8 @@ use crate::{
     },
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeIdentity, Result, time::canonical_time};
+use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexIdentity, MssqlIndexOperations};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_TARGETS: usize = 8;

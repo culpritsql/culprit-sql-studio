@@ -58,7 +58,6 @@ pub(super) async fn metadata_plans(
 
 /// Cancellation changes admission, not the ownership or settlement of an already dispatched actual response.
 /// The optional submission notification is not native readiness; the observer must establish its own facts.
-#[cfg(test)]
 pub(crate) async fn actual_plan_capture_admitted(
     client: &mut MsClient,
     sql: &str,

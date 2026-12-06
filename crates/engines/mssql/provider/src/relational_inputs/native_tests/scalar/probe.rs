@@ -6,10 +6,12 @@ use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 
 mod cache_observation;
+#[cfg(test)]
 mod memory_phases;
 mod metadata;
 mod post_execution;
 mod settlement;
+#[cfg(test)]
 mod stack_tests;
 pub(super) use settlement::NativeWork;
 pub(crate) use settlement::SettledScalarActor;
@@ -17,18 +19,23 @@ pub(crate) use settlement::SettledScalarActor;
 const MARKER: &str = "scalar_original_probe";
 const SOURCE_ROWS: usize = 32_768;
 const COMMON_ROWS: i64 = 24_576;
+#[cfg(test)]
 const PAYLOAD_BYTES: i64 = 256;
+#[cfg(test)]
 const STATEMENT: &str =
     "SELECT SUM(CONVERT(bigint,LEN(r.pad))) AS scalar_original_probe FROM dbo.scalar_rows r WHERE r.bucket=@bucket";
 // A single same-result aggregation gives the existing scalar input a genuine execution grant. This is
 // nonce-fixture workload only; it changes neither production acquisition nor application advice.
 const GRANT_COUNTED_STATEMENT: &str = "SELECT COUNT_BIG(r.pad) AS scalar_original_probe FROM dbo.scalar_rows r WHERE r.bucket=@bucket GROUP BY r.pad OPTION(HASH GROUP,MAXDOP 1,MIN_GRANT_PERCENT=55,MAX_GRANT_PERCENT=55)";
+#[cfg(test)]
 const COUNTED_STATEMENT: &str =
     "SELECT COUNT_BIG(r.pad) AS scalar_original_probe FROM dbo.scalar_rows r WHERE r.bucket=@bucket";
 
 #[derive(Clone, Copy)]
 enum Projection {
+    #[cfg(test)]
     PayloadBytes,
+    #[cfg(test)]
     NonNullRows,
     GrantedGroupedRows,
 }
@@ -36,21 +43,29 @@ enum Projection {
 impl Projection {
     fn statement(self) -> &'static str {
         match self {
+            #[cfg(test)]
             Self::PayloadBytes => STATEMENT,
+            #[cfg(test)]
             Self::NonNullRows => COUNTED_STATEMENT,
             Self::GrantedGroupedRows => GRANT_COUNTED_STATEMENT,
         }
     }
     fn payload_nullability(self) -> &'static str {
         match self {
+            #[cfg(test)]
             Self::PayloadBytes => "NOT NULL",
-            Self::NonNullRows | Self::GrantedGroupedRows => "NULL",
+            #[cfg(test)]
+            Self::NonNullRows => "NULL",
+            Self::GrantedGroupedRows => "NULL",
         }
     }
     fn result_per_row(self) -> i64 {
         match self {
+            #[cfg(test)]
             Self::PayloadBytes => PAYLOAD_BYTES,
-            Self::NonNullRows | Self::GrantedGroupedRows => 1,
+            #[cfg(test)]
+            Self::NonNullRows => 1,
+            Self::GrantedGroupedRows => 1,
         }
     }
 }
@@ -62,6 +77,7 @@ pub(super) enum CacheExpectation<'a> {
 }
 #[derive(Clone, Copy)]
 pub(super) enum IndexCoverage {
+    #[cfg(test)]
     Covering,
     LookupRequired,
 }
@@ -77,6 +93,7 @@ pub(super) struct Probe {
     native_work: NativeWork,
 }
 impl Probe {
+    #[cfg(test)]
     pub async fn new(fixture: &OwnedSourceFixture, database: &str, coverage: IndexCoverage) -> Self {
         Self::with_projection(
             fixture,
@@ -88,6 +105,7 @@ impl Probe {
         )
         .await
     }
+    #[cfg(test)]
     pub async fn counted(fixture: &OwnedSourceFixture, database: &str, coverage: IndexCoverage) -> Self {
         Self::with_projection(
             fixture,
@@ -125,12 +143,10 @@ impl Probe {
         cancellation: CollectionCancellation,
     ) -> Self {
         owned_case::require_active(&cancellation).unwrap();
-        let mut application = crate::test_support::connect(
-            &config(fixture.port, database, fixture.password().expose_secret(), application_name),
-            SessionKind::User,
-        )
-        .await
-        .unwrap();
+        let mut application =
+            crate::test_support::connect(&fixture.pool.fixture_config(database, application_name), SessionKind::User)
+                .await
+                .unwrap();
         let prepared = AssertUnwindSafe(async {
             owned_case::admitted(&cancellation, verify_owned_source(&mut application)).await.unwrap();
             owned_case::batch(
@@ -158,6 +174,7 @@ impl Probe {
                 &cancellation,
                 &mut application,
                 match coverage {
+                    #[cfg(test)]
                     IndexCoverage::Covering => "CREATE INDEX ix_scalar_bucket ON dbo.scalar_rows(bucket) INCLUDE(pad)",
                     IndexCoverage::LookupRequired => "CREATE INDEX ix_scalar_bucket ON dbo.scalar_rows(bucket)",
                 },
@@ -197,8 +214,7 @@ impl Probe {
                 std::panic::resume_unwind(original);
             }
         };
-        let pool =
-            Arc::new(Pool::new(config(fixture.port, database, fixture.password().expose_secret(), "culprit"), None));
+        let pool = Arc::new(Pool::new(fixture.pool.fixture_config(database, "culprit"), None));
         Self {
             application,
             pool,
@@ -211,12 +227,23 @@ impl Probe {
             native_work: NativeWork::after_setup(),
         }
     }
+    #[cfg(test)]
     pub(super) fn cancellation(&self) -> &CollectionCancellation {
         &self.cancellation
     }
     pub fn actor(&self) -> Actor {
         self.actor.clone()
     }
+    #[cfg(feature = "native-test-support")]
+    pub(super) fn capture_provider(&self) -> crate::MssqlProvider {
+        crate::MssqlProvider {
+            endpoint_host: "127.0.0.1".into(),
+            endpoint_port: self.port,
+            environment: culprit_model::Environment::Development,
+            pool: self.pool.clone(),
+        }
+    }
+
     pub(super) fn native_work(&self) -> NativeWork {
         self.native_work.clone()
     }
@@ -328,11 +355,7 @@ impl Probe {
                 };
                 phase("metadata-after-verified", &reader);
                 let hash = current.context.query_hash.as_ref().unwrap();
-                let selected = captured
-                    .plans
-                    .iter()
-                    .filter(|xml| super::super::expressions::has_statement(xml, hash))
-                    .collect::<Vec<_>>();
+                let selected = captured.plans.iter().filter(|xml| has_statement(xml, hash)).collect::<Vec<_>>();
                 let [xml] = selected.as_slice() else { panic!("one selected native scalar statement") };
                 let plan = parse_cached_statement(
                     xml,

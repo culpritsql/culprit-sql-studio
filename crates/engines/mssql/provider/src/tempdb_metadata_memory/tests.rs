@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_protocol::SourceShutdown;
 
 pub(crate) fn layout_row() -> Rec {
     Rec::of(&[

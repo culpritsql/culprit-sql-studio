@@ -69,6 +69,15 @@ impl MssqlBinding {
         Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, request, bind_source_metrics)?))
     }
 
+    fn cleanup_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        culprit_core::facts::mssql::require_cleanup_selection(request)?;
+        let reader = self.0.open_cleanup(&request.budget, activity_approval(request, admission)?)?;
+        Ok(Box::new(culprit_core::facts::mssql::bind_cleanup_capture(reader, request, bind_source_metrics)?))
+    }
     fn page_population_source(
         &self,
         request: &CollectionRequest,
@@ -332,6 +341,7 @@ impl TelemetryProvider for MssqlBinding {
                 let reader = self.0.open_agent_jobs(&request.subject, &request.budget)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_agent_capture(reader, &request, bind_source_metrics)?))
             }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Cleanup, request) => self.cleanup_source(&request, None),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::PagePopulation, request) => {
                 self.page_population_source(&request, None)
             }
@@ -352,6 +362,9 @@ impl TelemetryProvider for MssqlBinding {
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::RetainedPlans,
             )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::Cleanup,
+            )) => self.cleanup_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
@@ -366,7 +379,8 @@ impl TelemetryProvider for MssqlBinding {
                 culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::TaskSpace),
             )) => self.task_space_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks
+                | culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
             )) => self.page_population_source(request, Some(profile)),
             _ => self.0.telemetry_source_for_safety(request, profile),
         }
@@ -377,6 +391,9 @@ impl TelemetryProvider for MssqlBinding {
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         match profile.selector() {
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::Cleanup,
+            )) => self.cleanup_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
             _ => self.0.telemetry_source_for_profile(request, profile),
         }

@@ -14,7 +14,9 @@
 //! Qualify that cost under load before enabling a production profile. There is no memory-object traversal or DBCC.
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data, optional_text, signed_integer};
 use crate::value::Rec;
-use culprit_core::{MeasurementScope, Result, telemetry::*};
+use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
+use culprit_model::{MeasurementScope, NativeIdentity, Result, plan::digest};
+use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const MIN_SQL_SERVER_MAJOR: u16 = 11;

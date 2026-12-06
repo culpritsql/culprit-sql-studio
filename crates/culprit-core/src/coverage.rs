@@ -94,7 +94,7 @@ pub mod source_id {
     pub const CONFIGURED_LOG_RATES: &str = culprit_mssql::read_sources::resources::CONFIGURED_LOG_RATES.id;
     pub const HYPERSCALE_LOG_COMPONENTS: &str = culprit_mssql::read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id;
     pub const MEMORY_CLERKS: &str = culprit_mssql::read_sources::resources::MEMORY_CLERKS.id;
-    pub const TEMPDB_METADATA_MEMORY: &str = "tempdb metadata memory";
+    pub const TEMPDB_METADATA_MEMORY: &str = culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id;
     pub const MEMORY_FAILURES: &str = culprit_mssql::read_sources::resources::MEMORY_FAILURES.id;
     pub const NATIVE_FAILURES: &str = "native failures";
     pub const SCHEDULERS: &str = culprit_mssql::read_sources::resources::SCHEDULERS.id;

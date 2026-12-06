@@ -4,8 +4,9 @@ use super::super::{
 };
 use crate::evidence::NativeProjection;
 use crate::t;
-use crate::telemetry::{MssqlAgentMetadataRecheck, MssqlAgentObject, SourceObservation, failed_agent_run_steps};
+use crate::telemetry::{MssqlAgentMetadataRecheck, MssqlAgentObject, SourceObservation};
 use culprit_model::locate_error;
+use culprit_mssql::agent_jobs::incidents::failed_agent_run_steps;
 use std::collections::BTreeMap;
 
 pub struct FailedSteps<'a>(BTreeMap<(&'a str, usize), usize>);

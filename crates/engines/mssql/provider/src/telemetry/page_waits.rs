@@ -152,11 +152,7 @@ impl PageWaitSource {
         }
         if matches!(
             &request.selection,
-            CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-                focus: None,
-                ..
-            }
+            CollectionSelection::Snapshot { dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets), .. }
         ) {
             let population = culprit_core::facts::mssql::page_population_request(request)?;
             let native = super::page_population::from_reader(reader, population);
@@ -199,33 +195,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for PageWaitRe
         {
             return self.observe_writers(focus).await;
         }
-        let focused = match (&request.selection, &request.subject) {
-            (
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-                    source: None,
-                    focus: Some(SnapshotSelectionFocus::Wait(focus)),
-                    target: None,
-                    partition: None,
-                },
-                CollectionSubject::Database,
-            ) => self.reader.capture_focused_page_wait_targets(focus).await?,
-            (
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-                    source: None,
-                    focus: Some(SnapshotSelectionFocus::Wait(focus)),
-                    target: None,
-                    partition: Some(partition),
-                },
-                CollectionSubject::Shared { resource },
-            ) => self.reader.capture_shared_tempdb_page_wait_focus(focus, resource, partition).await?,
-            _ => return Err(invalid_data()),
-        };
-        let (read, guard) = focused.capture.into_population()?;
-        let frame = culprit_core::facts::mssql::bind_focused_page(read, focused.result)?;
-        self.guard = Some(guard);
-        Ok(frame)
+        Err(invalid_data())
     }
     async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
         self.reader.verify_page_wait_context(self.guard.as_ref().ok_or_else(invalid_data)?).await

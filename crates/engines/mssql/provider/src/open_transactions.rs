@@ -7,7 +7,12 @@ use crate::{
     sql_time::native_time,
     value::Rec,
 };
-use culprit_core::{Coverage, OpenTransaction, Result, TransactionActivity, telemetry::*};
+use culprit_model::{Coverage, NativeActivityIdentity, Result, resources::OpenTransaction};
+use culprit_mssql_knowledge::{
+    cleanup::capture::CleanupSample,
+    operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction, oldest_open_transaction},
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 // Logged work is established by a positive native log-record count, not by a non-NULL numeric LSN sentinel.
 const OLDEST: &str = r#"WITH candidates AS (SELECT
@@ -87,36 +92,6 @@ fn transaction(row: &Rec) -> Result<MssqlCleanupTransaction> {
         versioning_age_seconds: optional_counter(row, "versioning_age_seconds")?,
     })
 }
-pub(crate) fn observation(horizon: MssqlCleanupHorizon) -> culprit_core::Observation {
-    culprit_core::Observation::sample(
-        crate::sources::OPEN_TRANSACTIONS.name,
-        "oldest-cleanup-transaction",
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
-        )),
-    )
-}
-fn application(horizon: &MssqlCleanupHorizon, version_store_bytes: Option<f64>) -> Option<OpenTransaction> {
-    let row = horizon.oldest_confirmed.as_ref()?;
-    Some(OpenTransaction {
-        catalog_only: false,
-        session: row.session.id.clone(),
-        seconds: row.age_seconds.as_ref()?.parse::<u64>().ok()? as f64,
-        program: row.program.clone().filter(|value| !value.trim().is_empty()),
-        activity: match (row.native_status.as_deref(), row.snapshot_isolation == Some(true)) {
-            (Some("sleeping"), _) => TransactionActivity::IdleInTransaction,
-            (_, true) => TransactionActivity::Snapshot,
-            _ => TransactionActivity::Running,
-        },
-        state: None,
-        // This is explicitly this database's version-store context, not bytes attributable to the transaction.
-        held_bytes: version_store_bytes.filter(|_| row.snapshot_isolation == Some(true)),
-        holder: culprit_core::CleanupHolder::Session,
-        xid_age: None,
-        wrote: row.log_record_count.as_ref().and_then(|value| value.parse::<u64>().ok()).map(|count| count > 0),
-        database: None,
-    })
-}
 pub(crate) async fn collect(
     pool: std::sync::Arc<crate::conn::Pool>,
     probe: &crate::probe::Probe,
@@ -129,7 +104,7 @@ pub(crate) async fn collect(
 
 pub(crate) struct TransactionContext {
     pub oldest: Option<OpenTransaction>,
-    pub cleanup: Option<CleanupSnapshot>,
+    pub cleanup: Option<CleanupSample<MssqlCleanupHorizon>>,
 }
 
 async fn collect_with<R: NativeRead>(
@@ -150,12 +125,7 @@ async fn collect_with<R: NativeRead>(
         if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant_hint) } else { error }
     });
     let oldest = record_application_result(coverage, result.as_ref().map_err(Clone::clone), version_store_bytes);
-    let cleanup = result.ok().map(|horizon| CleanupSnapshot {
-        source: crate::sources::OPEN_TRANSACTIONS.name.into(),
-        observed_from,
-        observed_until,
-        observations: vec![observation(horizon)],
-    });
+    let cleanup = result.ok().map(|horizon| CleanupSample { observed_from, observed_until, value: horizon });
     TransactionContext { oldest, cleanup }
 }
 fn record_application_result(
@@ -165,7 +135,7 @@ fn record_application_result(
 ) -> Option<OpenTransaction> {
     let horizon = coverage.read(&crate::sources::OPEN_TRANSACTIONS, result)?;
     coverage.completed(&crate::sources::OPEN_TRANSACTIONS, usize::from(horizon.oldest_confirmed.is_some()));
-    let value = application(horizon, version_store_bytes);
+    let value = oldest_open_transaction(horizon, version_store_bytes);
     if horizon.oldest_unattributed_versioning.is_some() {
         coverage.partial(
             &crate::sources::OPEN_TRANSACTIONS,

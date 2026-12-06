@@ -1,6 +1,5 @@
 //! Fixture dispatch/retirement accounting is independent of cache evidence and pure interpretation.
 use super::Actor;
-use crate::{read::invalid_data, test_support::owned_captures::Captured};
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_mssql_knowledge::resources::session_read::NativeReadSettlement;
 use culprit_protocol::{CollectionStop, SourceShutdown};
@@ -75,16 +74,8 @@ impl ReaderWork {
         self.finished = true;
         self.state.readers_active.fetch_sub(1, Ordering::AcqRel);
     }
-    pub(in super::super) fn captured(self, captured: &Captured) -> Result<()> {
-        // The canonical capture owner already checks EOF, status, accounting and the exact durable original.
-        // Its source's actual settlement is still required here; missing metrics are never guessed quiescent.
-        let native = captured
-            .manifest
-            .read_metrics
-            .as_ref()
-            .and_then(|metrics| metrics.native_session_work.as_ref())
-            .ok_or_else(invalid_data)?;
-        if native.settlement() != NativeReadSettlement::Quiescent {
+    pub(in super::super) fn captured(self, settlement: NativeReadSettlement) -> Result<()> {
+        if settlement != NativeReadSettlement::Quiescent {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
         self.closed(SourceShutdown::Quiescent);
@@ -193,6 +184,18 @@ mod tests {
             drop(second);
         }
     }
+    #[test]
+    fn a_capture_retires_its_reader_only_with_native_quiescence() {
+        for settlement in
+            [NativeReadSettlement::Pending, NativeReadSettlement::Unconfirmed, NativeReadSettlement::Quiescent]
+        {
+            let work = NativeWork::after_setup();
+            let quiescent = settlement == NativeReadSettlement::Quiescent;
+            assert_eq!(work.reader().captured(settlement).is_ok(), quiescent);
+            assert_eq!(retire(work).is_ok(), quiescent);
+        }
+    }
+
     #[test]
     fn acknowledged_responses_do_not_override_a_failed_client_retirement() {
         let work = NativeWork::after_setup();

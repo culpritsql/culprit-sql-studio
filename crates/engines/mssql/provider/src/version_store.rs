@@ -1,12 +1,16 @@
 //! Cheap aggregated tempdb version-store space, attributable to this database, shared by app and export.
 use crate::read::{NativeRead, ReadError, integer, invalid_data, optional_integer};
-use culprit_core::{
+use culprit_model::{
     Coverage, MeasurementScope, Result,
-    telemetry::{
-        CleanupSnapshot, CollectionBudget, CollectionStop, CounterNature, CounterUnit, NativeCounterSample,
-        SourceShutdown,
-    },
+    measurement::CounterUnit,
+    native_counters::{CounterNature, NativeCounterSample},
+    resources::Signal,
 };
+use culprit_mssql_knowledge::{
+    cleanup::capture::CleanupSample,
+    operations::persistent_versions::{MssqlPersistentVersionStore, off_row_signal},
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 pub(crate) mod persistent;
 
@@ -35,13 +39,6 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Result<NativeCounterS
         "reserved_space_kb",
     ))
 }
-pub(crate) fn observation(sample: NativeCounterSample) -> culprit_core::Observation {
-    culprit_core::Observation::sample(
-        culprit_core::source_id::VERSION_STORE,
-        sample.key.clone(),
-        culprit_core::ObservationBody::CounterSample(sample),
-    )
-}
 pub(crate) fn bytes(sample: &NativeCounterSample) -> Option<f64> {
     (sample.is_valid()
         && sample.unit == CounterUnit::Kibibytes
@@ -52,7 +49,7 @@ pub(crate) fn bytes(sample: &NativeCounterSample) -> Option<f64> {
 }
 pub(crate) struct StoreContext {
     pub tempdb_bytes: Option<f64>,
-    pub persistent: Option<CleanupSnapshot>,
+    pub persistent: Option<CleanupSample<MssqlPersistentVersionStore>>,
     adr_enabled: Option<bool>,
 }
 impl StoreContext {
@@ -61,14 +58,8 @@ impl StoreContext {
         self.tempdb_bytes.filter(|_| self.adr_enabled == Some(false))
     }
 
-    pub fn persistent_signal(&self) -> Option<culprit_core::Signal> {
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(sample),
-        )) = &self.persistent.as_ref()?.observations.first()?.body
-        else {
-            return None;
-        };
-        persistent::signal(sample)
+    pub fn persistent_signal(&self) -> Option<Signal> {
+        off_row_signal(&self.persistent.as_ref()?.value)
     }
 }
 pub(crate) async fn application(
@@ -115,12 +106,7 @@ async fn application_with<R: NativeRead>(reader: &mut R, coverage: &mut Coverage
         result => {
             let sample = coverage.read(&crate::sources::PERSISTENT_VERSION_STORE, result.map_err(permission)).flatten();
             let adr_enabled = sample.as_ref().map(|_| true);
-            let snapshot = sample.map(|sample| CleanupSnapshot {
-                source: crate::sources::PERSISTENT_VERSION_STORE.name.into(),
-                observed_from,
-                observed_until,
-                observations: vec![persistent::observation(sample)],
-            });
+            let snapshot = sample.map(|sample| CleanupSample { observed_from, observed_until, value: sample });
             (snapshot, adr_enabled)
         }
     };

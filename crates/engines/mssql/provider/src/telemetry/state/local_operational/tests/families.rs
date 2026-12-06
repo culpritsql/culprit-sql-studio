@@ -136,8 +136,9 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
         let io = crate::storage_io::observations(
             crate::storage_io::read(&mut ordinary, crate::storage_io::Selection::Database, 500).await.unwrap(),
         );
-        let version = crate::version_store::observation(crate::version_store::read(&mut ordinary).await.unwrap());
-        let persistent = crate::version_store::persistent::observation(
+        let version =
+            culprit_core::facts::mssql::bind_version_store(crate::version_store::read(&mut ordinary).await.unwrap());
+        let persistent = culprit_core::facts::mssql::bind_persistent_versions(
             crate::version_store::persistent::read(&mut ordinary).await.unwrap().unwrap(),
         );
         let expected = log.into_iter().chain(io).chain([version, persistent]).collect::<Vec<_>>();
@@ -230,7 +231,7 @@ async fn unknown_or_disabled_versions_remain_distinct_from_observed_zero_and_ind
                 panic!()
             };
             assert_eq!(sample.off_row_kibibytes, None);
-            assert!(crate::version_store::persistent::signal(sample).is_none());
+            assert!(culprit_mssql_knowledge::operations::persistent_versions::off_row_signal(sample).is_none());
         }
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified, "{case}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

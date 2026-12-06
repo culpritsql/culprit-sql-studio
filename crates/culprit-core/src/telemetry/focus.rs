@@ -278,14 +278,11 @@ impl ActivityWaitFocusResult {
                     .is_some())
             && (self.source == FocusSourceState::Matched
                 || self.request == PageWaitRequestState::Unverified && self.wait == PageWaitRelation::Unqualified)
-            && (self.request == PageWaitRequestState::SameStatement || self.wait == PageWaitRelation::Unqualified)
+            && self.request.admits_wait_relation(self.wait)
     }
 
     /// Eligibility for bounded header work at this observation, not proof of continuous waiting or a latch owner.
     pub fn permits_page_lookup(&self) -> bool {
-        self.is_valid()
-            && self.source == FocusSourceState::Matched
-            && self.request == PageWaitRequestState::SameStatement
-            && self.wait == PageWaitRelation::OriginalObserved
+        self.is_valid() && self.source == FocusSourceState::Matched && self.request.permits_page_lookup(self.wait)
     }
 }

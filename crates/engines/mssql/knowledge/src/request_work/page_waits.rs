@@ -89,6 +89,14 @@ pub enum PageWaitRelation {
 }
 
 impl PageWaitRequestState {
+    pub fn admits_wait_relation(self, wait: PageWaitRelation) -> bool {
+        self == Self::SameStatement || wait == PageWaitRelation::Unqualified
+    }
+
+    pub fn permits_page_lookup(self, wait: PageWaitRelation) -> bool {
+        self == Self::SameStatement && wait == PageWaitRelation::OriginalObserved
+    }
+
     /// Only a newer point from the same source can prove that the original participant disappeared.
     pub fn confirms_disappearance(
         self,
@@ -112,8 +120,7 @@ pub struct PageWaitRecheck {
 
 impl PageWaitRecheck {
     pub fn is_valid(&self) -> bool {
-        canonical_time(&self.observed_at).is_ok()
-            && (self.request == PageWaitRequestState::SameStatement || self.wait == PageWaitRelation::Unqualified)
+        canonical_time(&self.observed_at).is_ok() && self.request.admits_wait_relation(self.wait)
     }
 }
 

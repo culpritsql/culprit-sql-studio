@@ -5,6 +5,37 @@ use crate::{
     value::{Rec, Val},
 };
 
+pub(crate) struct FocusedPageWaitCapture {
+    pub capture: PageWaitCapture,
+    pub result: ActivityWaitFocusResult,
+}
+impl<R: NativeRead> ActivityReader<R> {
+    pub(crate) async fn capture_focused_page_wait_targets(
+        &mut self,
+        focus: &ActivityWaitFocus,
+    ) -> Result<FocusedPageWaitCapture> {
+        self.capture_test_focus(focus, None).await
+    }
+    pub(crate) async fn capture_shared_tempdb_page_wait_focus(
+        &mut self,
+        focus: &ActivityWaitFocus,
+        resource: &SharedResourceIdentity,
+        partition: &SourcePartition,
+    ) -> Result<FocusedPageWaitCapture> {
+        self.capture_test_focus(focus, Some((resource, partition))).await
+    }
+    async fn capture_test_focus(
+        &mut self,
+        focus: &ActivityWaitFocus,
+        shared: Option<(&SharedResourceIdentity, &SourcePartition)>,
+    ) -> Result<FocusedPageWaitCapture> {
+        let lookup = culprit_core::facts::mssql::page_wait_lookup(focus)?;
+        let (capture, check) = self.read_page_wait_focus(&lookup, shared).await?;
+        let result = culprit_core::facts::mssql::bind_page_wait_check(focus, check)?;
+        Ok(FocusedPageWaitCapture { capture, result })
+    }
+}
+
 pub(crate) fn focus(row: &Rec) -> ActivityWaitFocus {
     let original = crate::activity::rows::record(row).unwrap().unwrap().observation();
     let authority = crate::activity::database_context::test_azure_authority(row).unwrap();

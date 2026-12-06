@@ -3,7 +3,10 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_boolean, optional_counter, text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ObservationBounds, Result, time::canonical_time};
+use culprit_mssql_knowledge::operations::table_memory::{MssqlTableMemory, MssqlTableMemoryMetadata};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::CollectionStop;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TargetPoint {

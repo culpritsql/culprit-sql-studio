@@ -66,7 +66,10 @@ impl TaskPoint {
                     return PageWaitRelation::Unqualified;
                 }
                 if wait_type == original.wait_type
-                    && culprit_core::telemetry::same_sql_server_page(&current, &original.resource)
+                    && culprit_mssql_knowledge::request_work::page_waits::same_sql_server_page(
+                        &current,
+                        &original.resource,
+                    )
                 {
                     PageWaitRelation::OriginalObserved
                 } else {
@@ -176,6 +179,15 @@ fn participants_sql() -> String {
 }
 
 impl Check {
+    pub(super) fn recheck_wait_lookup(
+        &self,
+        lookup: &culprit_mssql_knowledge::request_work::page_waits::capture::PageWaitLookup,
+    ) -> PageWaitRecheck {
+        let origin = lookup.origin.as_origin();
+        let state = self.verified_state(origin.actor, Some(origin.statement_identity), lookup.query_hash.as_deref());
+        self.recheck_request(state, Some(&lookup.wait_type), &lookup.resource)
+    }
+
     pub(super) fn recheck_observation(
         &self,
         original: &ActivityObservation,

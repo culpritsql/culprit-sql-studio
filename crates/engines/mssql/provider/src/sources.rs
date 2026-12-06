@@ -191,8 +191,8 @@ pub const INSTANCE_RESOURCES: Source = Source {
     delivers: &[],
 };
 pub const TEMPDB_METADATA_MEMORY: Source = Source {
-    name: source_id::TEMPDB_METADATA_MEMORY,
-    reads: culprit_model::key!("provider.mssql.source.tempdb_metadata_memory"),
+    name: read_sources::resources::TEMPDB_METADATA_MEMORY.id,
+    reads: read_sources::resources::TEMPDB_METADATA_MEMORY.reads,
     delivers: &[],
 };
 pub const MEMORY_CLERKS: Source = Source {

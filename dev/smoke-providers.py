@@ -81,7 +81,7 @@ MSSQL_DATABASE_COUNTER_TEST = ("telemetry::state::native_tests::"
                                "owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox")
 MSSQL_QUERY_HISTORY_TEST = ("telemetry::native_history::"
                             "owned_boxed_history_keeps_native_acquisition_separate_from_data_identity_and_replays_canonically")
-MSSQL_SCALAR_GRANT_TEST = ("activity::memory::native_tests::"
+MSSQL_SCALAR_GRANT_TEST = ("registry::mssql::relational_inputs::scalar_grant::"
                            "original_scalar_grant_queue_and_unchanged_work_survive_holder_release_and_retained_recovery")
 MSSQL_FULL_TEXT_TESTS = (
     "tables::native_tests::owned_full_text_enabled_and_disabled_rows_match_scan_and_stream_without_starting_a_population",
@@ -111,7 +111,7 @@ OPTIONAL_NATIVE_MODULES = {
         "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources",
         "exact_original_scalar_metadata_is_observed_without_memory_collection",
         "exact_original_scalar_metadata_is_observed_between_memory_source_phases",
-        AG_WORKLOAD_TEST, MSSQL_EMPTY_CATALOG_TEST, MSSQL_DATABASE_COUNTER_TEST, MSSQL_QUERY_HISTORY_TEST, MSSQL_SCALAR_GRANT_TEST, *MSSQL_FULL_TEXT_TESTS, MSSQL_SQL2016_TEST,
+        AG_WORKLOAD_TEST, MSSQL_EMPTY_CATALOG_TEST, MSSQL_DATABASE_COUNTER_TEST, MSSQL_QUERY_HISTORY_TEST, *MSSQL_FULL_TEXT_TESTS, MSSQL_SQL2016_TEST,
     ),
 }
 POSTGRES_OUTPUT_CONSUMER_TEST = ("checks_synthesis::explanations::context_tests::native_output_blocking::"
@@ -581,7 +581,10 @@ SELECT 1;"""
 
     def test(self, crate, selection, *, library=True, skip=None, environment=None, test_features=()):
         skips = [skip] if isinstance(skip, str) else list(skip or [])
-        skips += [module for module in OPTIONAL_NATIVE_MODULES.get(crate, ()) if module not in selection]
+        optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
+        if self.fixture.engine == "mssql" and crate == "culprit-workspace":
+            optional += (MSSQL_SCALAR_GRANT_TEST,)
+        skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
                   library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)
 
@@ -805,20 +808,19 @@ class FullTextDatabase(Database):
                  database="master", timeout=5)
 
 
-def selected_mssql_cases(selected_tests, selectors):
-    expected = [("culprit-mssql-provider", selection) for selection in selectors]
-    tests = [tuple(test) for test in selected_tests] if selected_tests else expected
-    if not tests or len(set(tests)) != len(tests) or any(test not in expected for test in tests):
+def selected_mssql_cases(selected_tests, allowed_cases):
+    tests = [tuple(test) for test in selected_tests] if selected_tests else list(allowed_cases)
+    if not tests or len(set(tests)) != len(tests) or any(test not in allowed_cases for test in tests):
         raise ValueError("this dedicated owned fixture accepts only its exact native library cases")
     return tests
 
 
 MSSQL_DEDICATED_CASES = {
-    "mssql-empty-catalog": (EmptyCatalogDatabase, (MSSQL_EMPTY_CATALOG_TEST,)),
-    "mssql-database-counters": (Database, (MSSQL_DATABASE_COUNTER_TEST,)),
-    "mssql-query-history": (EmptyCatalogDatabase, (MSSQL_QUERY_HISTORY_TEST,)),
-    "mssql-scalar-grant": (ScalarGrantDatabase, (MSSQL_SCALAR_GRANT_TEST,)),
-    "mssql-fulltext": (FullTextDatabase, MSSQL_FULL_TEXT_TESTS),
+    "mssql-empty-catalog": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_EMPTY_CATALOG_TEST),)),
+    "mssql-database-counters": (Database, (("culprit-mssql-provider", MSSQL_DATABASE_COUNTER_TEST),)),
+    "mssql-query-history": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_QUERY_HISTORY_TEST),)),
+    "mssql-scalar-grant": (ScalarGrantDatabase, (("culprit-workspace", MSSQL_SCALAR_GRANT_TEST),)),
+    "mssql-fulltext": (FullTextDatabase, tuple(("culprit-mssql-provider", case) for case in MSSQL_FULL_TEXT_TESTS)),
 }
 
 
@@ -1069,9 +1071,9 @@ def main():
             database.seed()
             database.verify(args.test)
     count = len(selected)
-    for name, (fixture_type, selectors) in MSSQL_DEDICATED_CASES.items():
+    for name, (fixture_type, allowed_cases) in MSSQL_DEDICATED_CASES.items():
         if name in args.fixtures:
-            tests = selected_mssql_cases(args.test, selectors)
+            tests = selected_mssql_cases(args.test, allowed_cases)
             fixture = replace(next(fixture for fixture in FIXTURES if fixture.name == "mssql"), name=name)
             with fixture_type(fixture) as database:
                 database.seed()

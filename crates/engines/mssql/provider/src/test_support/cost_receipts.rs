@@ -10,7 +10,7 @@ pub(crate) fn receipt_directory() -> PathBuf {
     path
 }
 
-pub(crate) fn save_cost_receipt(directory: &Path, name: &str, value: &serde_json::Value) -> culprit_core::Result<()> {
+pub fn save_cost_receipt(directory: &Path, name: &str, value: &serde_json::Value) -> culprit_model::Result<()> {
     use std::io::Write;
     let path = directory.join(format!("{name}.json"));
     let mut options = std::fs::OpenOptions::new();

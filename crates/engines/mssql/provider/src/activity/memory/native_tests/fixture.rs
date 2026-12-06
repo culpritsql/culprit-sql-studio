@@ -10,25 +10,25 @@ use super::OBSERVATION_INTERVAL;
 use super::SETTLEMENT_TIMEOUT;
 use super::SETUP_TIMEOUT;
 use super::actors::FixtureRequest;
-use super::observations;
-use super::observations::NativePoint;
+#[cfg(test)]
+use super::observations::{self, NativePoint};
 use super::profile::ResourceProfile;
 use crate::relational_inputs::native_tests::scalar::SettledScalarActor;
 use crate::{
     conn::{MsClient, Pool, SessionKind, map_error},
     read::invalid_data,
     test_support::{
-        OwnedSourceFixture, config, owned_case::finish_case, owned_case::until_cancelled, receipt_directory,
-        save_cost_receipt, verify_owned_source,
+        OwnedSourceFixture,
+        owned_case::{finish_case, run_owned_body, until_cancelled},
+        receipt_directory, save_cost_receipt, verify_owned_source,
     },
 };
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_model::{Error, NativeActivityIdentity, Result};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
-use futures_util::FutureExt;
+use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, path::PathBuf, sync::Arc};
 use tokio::time::Instant;
-
-mod body;
 
 // The table, finite population, ordering and grant hints are unchanged from the existing reservation fixture.
 const SEED: &str = "CREATE TABLE dbo.request_memory_fixture(id int NOT NULL PRIMARY KEY,payload varchar(2000) NOT NULL);INSERT dbo.request_memory_fixture SELECT TOP(10000) ROW_NUMBER() OVER(ORDER BY a.object_id,b.object_id),REPLICATE('x',2000) FROM sys.all_objects a CROSS JOIN sys.all_objects b";
@@ -110,7 +110,7 @@ impl Fixture {
                 &self.cancellation,
                 Box::pin(async {
                     let mut admin = crate::test_support::connect(
-                        &config(admitted.port, "master", admitted.password().expose_secret(), "grant-fixture-admin"),
+                        &admitted.pool.fixture_config("master", "grant-fixture-admin"),
                         SessionKind::User,
                     )
                     .await?;
@@ -148,15 +148,9 @@ impl Fixture {
         let admitted = self.admitted.as_ref().ok_or_else(invalid_data)?;
         for index in 0..MAX_FIXTURE_REQUESTS {
             let route = self.profile.as_ref().ok_or_else(invalid_data)?.route(index)?;
-            self.actor_pools.push(Pool::new(
-                config(admitted.port, &database, admitted.password().expose_secret(), &route.application),
-                None,
-            ));
+            self.actor_pools.push(Pool::new(admitted.pool.fixture_config(&database, &route.application), None));
         }
-        self.observer = Some(Arc::new(Pool::new(
-            config(admitted.port, &database, admitted.password().expose_secret(), "culprit"),
-            None,
-        )));
+        self.observer = Some(Arc::new(Pool::new(admitted.pool.fixture_config(&database, "culprit"), None)));
         Ok(())
     }
 
@@ -224,6 +218,7 @@ impl Fixture {
         self.requests.get(index).map(|actor| &actor.session).ok_or_else(invalid_data)
     }
 
+    #[cfg(test)]
     pub fn request_count(&self) -> usize {
         self.requests.len()
     }
@@ -232,6 +227,7 @@ impl Fixture {
         self.requests.iter().all(FixtureRequest::output_is_held)
     }
 
+    #[cfg(test)]
     pub fn source_pool(&self) -> Result<Arc<Pool>> {
         self.observer.clone().ok_or_else(invalid_data)
     }
@@ -251,10 +247,12 @@ impl Fixture {
         self.control_unconfirmed = false;
     }
 
+    #[cfg(test)]
     pub fn can_observe(&self) -> bool {
         self.observations < MAX_NATIVE_OBSERVATIONS && !self.cancellation.is_cancelled()
     }
 
+    #[cfg(test)]
     pub fn observation_stop(&mut self) -> Error {
         if self.cancellation.is_cancelled() {
             CollectionStop::Cancelled.error()
@@ -343,17 +341,7 @@ impl Fixture {
         Ok(())
     }
 
-    pub fn record_observed_request_demand(
-        &mut self,
-        session: NativeActivityIdentity,
-        request: &ExecutionGrantObservation,
-    ) -> Result<()> {
-        let demand = request
-            .requested_kibibytes
-            .as_deref()
-            .ok_or_else(invalid_data)?
-            .parse::<u64>()
-            .map_err(|_| invalid_data())?;
+    pub fn record_observed_request_demand(&mut self, session: NativeActivityIdentity, demand: u64) -> Result<()> {
         let current = self
             .demands
             .values()
@@ -373,6 +361,7 @@ impl Fixture {
         Error::invalid(format!("owned grant fixture control unexercised: {reason}"))
     }
 
+    #[cfg(test)]
     pub(super) async fn observe(&mut self) -> Result<NativePoint> {
         if !self.can_observe() {
             return Err(self.observation_stop());
@@ -397,6 +386,7 @@ impl Fixture {
         Ok(point)
     }
 
+    #[cfg(test)]
     fn record_demands(&mut self, point: &NativePoint) -> Result<()> {
         let mut granted = 0u64;
         for actor in &self.requests {
@@ -516,13 +506,13 @@ impl Fixture {
     }
 }
 
-pub(super) async fn run(case: Case) {
+pub(super) async fn run(case: Case, body: impl FnOnce(&mut Fixture) -> LocalBoxFuture<'_, Result<()>> + 'static) {
     // The controller must return Pending before LocalSet polls the owned body task. Its large receipt/setup
     // poll frame therefore cannot remain on the native connection stack while the body runs.
-    tokio::task::LocalSet::new().run_until(run_case(case)).await;
+    tokio::task::LocalSet::new().run_until(run_case(case, body)).await;
 }
 
-async fn run_case(case: Case) {
+async fn run_case(case: Case, body: impl FnOnce(&mut Fixture) -> LocalBoxFuture<'_, Result<()>> + 'static) {
     let started = Instant::now();
     let deadline = started + CASE_TIMEOUT;
     let mut fixture = Box::new(Fixture::new(case));
@@ -538,7 +528,7 @@ async fn run_case(case: Case) {
             let body_deadline = (Instant::now() + BODY_TIMEOUT).min(deadline - SETTLEMENT_TIMEOUT);
             // This is the only body task. It owns the existing fixture, catches the original body outcome
             // and returns that same owner. Never abort or detach it: cancellation still awaits settlement.
-            let task = tokio::task::spawn_local(body::run(case, fixture));
+            let task = tokio::task::spawn_local(run_owned_body(fixture, body));
             let (expired, completed) = finish_case(body_deadline, &cancellation, task).await;
             let (returned, outcome) = completed.expect("the owned body returns its fixture and caught outcome");
             fixture = returned;
@@ -554,7 +544,7 @@ async fn run_case(case: Case) {
         "case",
         &serde_json::json!({
             "case": case.name(),
-            "diagnostic_only":matches!(case,Case::OriginalScalarCacheControl | Case::OriginalScalarSourcePhases),
+            "diagnostic_only":case.diagnostic_only(),
             "native_owned_baseline": fixture.admitted.as_ref().map(|owner| &owner.database),
             "owned_derived_database": fixture.database,
             "workload_actors": fixture.requests.len() + fixture.additional_actors,
@@ -662,15 +652,11 @@ mod tests {
 
     #[test]
     fn native_fixture_future_frames_stay_within_their_owned_phase_budgets() {
-        let case = frame_bytes("case", &run(Case::DrainOutput));
+        let case = frame_bytes("case", &run(Case::DrainOutput, |f| Box::pin(super::super::drain::prove(f))));
         let mut fixture = Fixture::unstarted(PathBuf::new());
         let setup = frame_bytes("setup", &fixture.setup(Case::DrainOutput));
         let reservations = frame_bytes("reservation proof", &super::super::reservations::prove(&mut fixture));
         let drain = frame_bytes("drain proof", &super::super::drain::prove(&mut fixture));
-        let scalar = frame_bytes(
-            "scalar grant episode",
-            &crate::relational_inputs::native_tests::scalar::retained::grant_pressure::prove(&mut fixture),
-        );
         let settlement = frame_bytes("settlement", &fixture.settle(Instant::now()));
         // Report every actual frame before any assertion, so a red first bound cannot hide later sizes.
         for (name, bytes, limit) in [
@@ -678,7 +664,6 @@ mod tests {
             ("setup", setup, MAX_SOURCE_PHASE_FUTURE_BYTES),
             ("reservation proof", reservations, MAX_SOURCE_PHASE_FUTURE_BYTES),
             ("drain proof", drain, MAX_SOURCE_PHASE_FUTURE_BYTES),
-            ("scalar grant episode", scalar, MAX_SOURCE_PHASE_FUTURE_BYTES),
             ("settlement", settlement, MAX_SETTLEMENT_FUTURE_BYTES),
         ] {
             assert!(bytes <= limit, "{name} future grew to {bytes} bytes (limit {limit}); box the actual owned phase");
