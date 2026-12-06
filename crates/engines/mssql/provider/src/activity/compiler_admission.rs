@@ -4,13 +4,11 @@ use super::{
     participants::{Check, RequestState},
 };
 use crate::read::{NativeRead, Parameter, stops_remaining_reads};
-use culprit_model::{Error, ErrorCode, Result, identity::FocusedRequestMembership};
+use culprit_model::{Error, ErrorCode, Result, SharedResourceIdentity, identity::FocusedRequestMembership};
 use culprit_mssql_knowledge::request_work::compiler::{
     CompilerLookup, CompilerRead, CompilerWaiterObservation, Gateway, MAX_FOCUSED_COMPILER_GATEWAYS,
 };
-use culprit_protocol::{
-    CollectionStop, CollectionTarget, SharedResourceIdentity, SourcePartition, activity::ActivityWaitClass,
-};
+use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, activity::ActivityWaitClass};
 use std::collections::BTreeSet;
 
 impl<R: NativeRead> ActivityReader<R> {

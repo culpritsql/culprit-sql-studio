@@ -3,16 +3,14 @@ use super::participant::RequestObservation;
 use crate::row::{NativeRow, boolean, integer, invalid_data, signed_integer, text};
 use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::{
-    ActivityScopeBasis, Error, MeasurementScope, NativeIdentity, Result,
+    ActivityScopeBasis, Error, MeasurementScope, NativeIdentity, Result, SharedResourceIdentity,
     native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
     plan::digest,
     policy_values::SignalScope,
     resources::{Signal, SignalUnit},
     time::{ResetMarker, canonical_time},
 };
-use culprit_protocol::{
-    CollectionStop, NativeReadContext, SharedResourceIdentity, SourcePartition, request_work::NativeRequestOrigin,
-};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition, request_work::NativeRequestOrigin};
 
 pub struct CompilerLookup {
     pub origin: NativeRequestOrigin,
