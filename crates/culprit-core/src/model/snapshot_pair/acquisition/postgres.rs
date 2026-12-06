@@ -10,7 +10,7 @@ use crate::{
     facts::{EngineFact, PostgresFact},
     operations::IndexUsageScope,
     source_id,
-    telemetry::{SettingObservation, TimescaleJobsSnapshot},
+    telemetry::TimescaleJobsSnapshot,
     waits::PressureNative,
 };
 
@@ -24,7 +24,7 @@ pub struct PostgresScanBindings {
 
 impl SnapshotAcquisition {
     pub fn from_postgres(
-        input: PostgresAcquisition<SettingObservation>,
+        input: PostgresAcquisition<culprit_postgres_knowledge::family::settings::SettingRow>,
         bindings: PostgresScanBindings,
         options: &SnapshotOptions,
     ) -> Result<Self> {
@@ -35,7 +35,7 @@ impl SnapshotAcquisition {
 }
 
 pub(super) struct PostgresPending {
-    input: PostgresAcquisition<SettingObservation>,
+    input: PostgresAcquisition<culprit_postgres_knowledge::family::settings::SettingRow>,
     bindings: PostgresScanBindings,
     scan_request: Option<culprit_model::resources::ScanRequestSummary>,
 }
@@ -95,7 +95,10 @@ impl PostgresPending {
             }
         }
         if let Some(settings) = settings {
-            native.observations.push(scan_fact(source_id::SETTINGS, PostgresFact::SettingsRead(settings)));
+            native.observations.push(scan_fact(
+                source_id::SETTINGS,
+                PostgresFact::SettingsRead(Box::new(crate::facts::postgres::bind_settings_read(*settings)?)),
+            ));
         }
         if let Some(posture) = posture {
             native.observations.push(Observation::database(crate::POSTURE_SOURCE, ObservationBody::Posture(posture)));

@@ -43,6 +43,32 @@ pub trait PostgresSettingRow {
     fn postgres_setting_fields(&self) -> SettingsFields<'_>;
 }
 
+impl PostgresSettingRow for crate::family::settings::SettingRow {
+    fn postgres_setting_fields(&self) -> SettingsFields<'_> {
+        use crate::family::settings::{NAMESPACE, SOURCE};
+        use culprit_model::{catalog::MAX_NATIVE_SETTING_VALUE_BYTES, ids::valid_evidence_key};
+        let values = [
+            self.setting.as_deref(),
+            self.unit.as_deref(),
+            self.boot_value.as_deref(),
+            Some(self.context.as_str()),
+            Some(self.source.as_str()),
+        ];
+        SettingsFields {
+            valid: valid_evidence_key(&self.name)
+                && values.into_iter().flatten().all(|value| value.len() <= MAX_NATIVE_SETTING_VALUE_BYTES),
+            configuration: true,
+            source: SOURCE,
+            namespace: NAMESPACE,
+            name: &self.name,
+            scope: self.scope(MeasurementScope::Server),
+            current: self.setting.as_deref(),
+            unit: self.unit.as_deref(),
+            default: self.boot_value.as_deref(),
+        }
+    }
+}
+
 pub struct SettingsFields<'a> {
     pub valid: bool,
     pub configuration: bool,
