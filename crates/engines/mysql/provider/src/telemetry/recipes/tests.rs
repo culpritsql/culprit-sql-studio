@@ -169,9 +169,9 @@ async fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension
     for registration in REGISTRATIONS {
         let mut request = request(registration).await;
         request.budget = CollectionBudget::upper_limits();
-        assert_eq!(registration.bounded_request(&request).budget, registration.descriptor().budget);
+        assert_eq!(request.budget.intersection(&registration.declaration().budget), registration.declaration().budget);
         request.budget = strict.clone();
-        assert_eq!(registration.bounded_request(&request).budget, strict, "{}", registration.id);
+        assert_eq!(request.budget.intersection(&registration.declaration().budget), strict, "{}", registration.id);
     }
     let activity = declarations().into_iter().find(|recipe| recipe.id == "mysql.activity").unwrap();
     assert_eq!((activity.budget.max_queries, activity.budget.max_snapshot_rows), (20, 500));
@@ -211,7 +211,7 @@ async fn ordinary_catalog_and_retained_history_routes_keep_valid_above_default_b
         let registration = REGISTRATIONS.iter().find(|recipe| recipe.id == id).unwrap();
         let mut request = request(registration).await;
         request.budget = larger.clone();
-        assert_eq!(registration.bounded_request(&request).budget, larger, "{id}");
+        assert_eq!(request.budget.intersection(&registration.declaration().budget), larger, "{id}");
     }
 }
 

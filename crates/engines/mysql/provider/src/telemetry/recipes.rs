@@ -44,23 +44,22 @@ impl Acquisition {
         culprit_core::read_adapter::mysql_read_subject(self.kind())
     }
 
-    fn budget(self) -> CollectionBudget {
-        let budget = CollectionBudget::upper_limits();
+    fn clamp(self) -> fn(&CollectionBudget) -> CollectionBudget {
         match self {
-            Self::Activity => activity::bounded_budget(&budget),
-            Self::Blocking => blocking::bounded_budget(&budget),
-            Self::MetadataLocks => blocking::metadata_budget(&budget),
-            Self::RuntimeDistributions => runtime_distributions::bounded_budget(&budget),
-            Self::NativeFailures => crate::native_failures::bounded_budget(&budget),
-            Self::Jobs => crate::jobs::bounded_budget(&budget),
-            Self::SessionMemory => crate::session_memory::bounded_budget(&budget),
-            Self::Snapshot(Recipe::Settings) => settings_profile::bounded_budget(&budget),
-            Self::GroupReplication => crate::group_replication::bounded_budget(&budget),
-            Self::ThreadPool => thread_pool::budget(),
-            Self::Galera => crate::galera::bounded_budget(&budget),
-            Self::CurrentRequestWork => crate::progress::bounded_budget(&budget),
-            Self::Deadlocks => events::bounded_budget(&budget),
-            Self::Snapshot(_) => budget,
+            Self::Activity => activity::bounded_budget,
+            Self::Blocking => blocking::bounded_budget,
+            Self::MetadataLocks => blocking::metadata_budget,
+            Self::RuntimeDistributions => runtime_distributions::bounded_budget,
+            Self::NativeFailures => crate::native_failures::bounded_budget,
+            Self::Jobs => crate::jobs::bounded_budget,
+            Self::SessionMemory => crate::session_memory::bounded_budget,
+            Self::Snapshot(Recipe::Settings) => settings_profile::bounded_budget,
+            Self::GroupReplication => crate::group_replication::bounded_budget,
+            Self::ThreadPool => |_| thread_pool::budget(),
+            Self::Galera => crate::galera::bounded_budget,
+            Self::CurrentRequestWork => crate::progress::bounded_budget,
+            Self::Deadlocks => events::bounded_budget,
+            Self::Snapshot(_) => CollectionBudget::clone,
         }
     }
     fn read_on_instance(self, platform: &native::instance::Platform) -> Option<InstanceRead> {
@@ -107,7 +106,8 @@ impl Registration {
             version: self.version,
             purpose: self.purpose,
             kind: self.acquisition.kind(),
-            budget: self.acquisition.budget(),
+            budget: self.acquisition.clamp()(&CollectionBudget::upper_limits()),
+            clamp: self.acquisition.clamp(),
         }
     }
 

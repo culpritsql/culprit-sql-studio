@@ -19,11 +19,6 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(5_000);
     budget
 }
-fn bounded_request(request: &CollectionRequest) -> CollectionRequest {
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    request
-}
 struct ActivityReader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
@@ -32,35 +27,7 @@ struct ActivityReader<R = ReadSession> {
     generation: Option<u64>,
 }
 #[cfg(test)]
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
-    open(connector, request, None)
-}
-pub(super) fn profile_source(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
-) -> Result<MysqlSource> {
-    if bounded_budget(&request.budget) != request.budget {
-        return Err(native::invalid());
-    }
-    open(connector, request, Some(profile()?))
-}
-fn open(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: Option<crate::MysqlNativeProfile>,
-) -> Result<MysqlSource> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_activity() {
-        return Err(native::invalid());
-    }
-    crate::probe::database_of(&connector)?;
-    let request = bounded_request(request);
-    let connector = profile.map_or_else(|| connector.clone(), |profile| Arc::new(connector.with_profile(profile)));
-    let reader = native_source(connector, &request.budget);
-    Ok(MysqlSource::Frozen { request: Box::new(request), reader })
-}
+use super::source;
 
 pub(super) fn native_source(connector: Arc<Connector>, budget: &CollectionBudget) -> super::FrozenReader {
     Box::new(ActivityReader {

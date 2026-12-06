@@ -45,33 +45,7 @@ fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
 }
 
 #[cfg(test)]
-pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<crate::telemetry::MysqlSource> {
-    open(connector, request, None)
-}
-
-pub(crate) fn profile_source(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
-) -> Result<crate::telemetry::MysqlSource> {
-    if bounded_budget(&request.budget) != request.budget {
-        return Err(source_native::invalid());
-    }
-    open(connector, request, Some(profile()?))
-}
-
-fn open(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: Option<crate::MysqlNativeProfile>,
-) -> Result<crate::telemetry::MysqlSource> {
-    let focus = culprit_core::read_adapter::mysql_work_request(request)?;
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let connector = profile.map_or_else(|| connector.clone(), |guard| Arc::new(connector.with_profile(guard)));
-    let reader = native_source(connector, focus, &request.budget);
-    Ok(crate::telemetry::MysqlSource::Frozen { request: Box::new(request), reader })
-}
+use crate::telemetry::source;
 
 pub(crate) fn native_source(
     connector: Arc<Connector>,

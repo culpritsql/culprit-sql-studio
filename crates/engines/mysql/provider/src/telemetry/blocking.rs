@@ -53,46 +53,7 @@ fn focus(request: &CollectionRequest) -> Result<BlockingRequest> {
 }
 
 #[cfg(test)]
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
-    open(connector, request, None, Detail::Blocking)
-}
-pub(super) fn profile_source(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
-) -> Result<MysqlSource> {
-    if bounded_budget(&request.budget) != request.budget {
-        return Err(native::invalid());
-    }
-    open(connector, request, Some(profile()?), Detail::Blocking)
-}
-pub(super) fn metadata_profile_source(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
-) -> Result<MysqlSource> {
-    if metadata_budget(&request.budget) != request.budget {
-        return Err(native::invalid());
-    }
-    open(connector, request, Some(profile()?), Detail::MetadataLocks)
-}
-fn open(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: Option<crate::MysqlNativeProfile>,
-    detail: Detail,
-) -> Result<MysqlSource> {
-    let focus = culprit_core::read_adapter::mysql_blocking_request(request, detail)?;
-    crate::probe::database_of(&connector)?;
-    let mut request = request.clone();
-    request.budget = match detail {
-        Detail::Blocking => bounded_budget(&request.budget),
-        Detail::MetadataLocks => metadata_budget(&request.budget),
-    };
-    let connector = profile.map_or_else(|| connector.clone(), |profile| Arc::new(connector.with_profile(profile)));
-    let reader = native_source(connector, focus, &request.budget);
-    Ok(MysqlSource::Frozen { request: Box::new(request), reader })
-}
+use super::source;
 
 pub(super) fn native_source(
     connector: Arc<Connector>,
@@ -102,7 +63,6 @@ pub(super) fn native_source(
     Box::new(Reader {
         io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
-        detail: focus.detail,
         focus,
         budget: budget.clone(),
         verified: None,
@@ -116,7 +76,6 @@ struct Reader<R = ReadSession> {
     budget: CollectionBudget,
     verified: Option<NativeReadContext>,
     generation: Option<u64>,
-    detail: Detail,
 }
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
@@ -124,7 +83,8 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
-        let captured = Box::pin(capture(&mut self.io, &self.connector, &self.focus, &self.budget, self.detail)).await?;
+        let captured =
+            Box::pin(capture(&mut self.io, &self.connector, &self.focus, &self.budget, self.focus.detail)).await?;
         self.generation = self.io.connection_generation();
         self.verified = Some(captured.context.clone());
         Ok(FrozenCapture::Blocking(Box::new(captured)))

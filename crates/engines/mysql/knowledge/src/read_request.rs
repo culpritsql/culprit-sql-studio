@@ -7,16 +7,6 @@ use culprit_protocol::{
     request_work::{NativeRequestOrigin, RequestOrigin},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ProfiledRead {
-    Activity,
-    DeadlockHistory,
-    Settings,
-    Blocking,
-    MetadataLocks,
-    CurrentRequestWork,
-}
-
 #[derive(Clone, Copy)]
 pub enum ReadKind {
     Activity,
@@ -35,16 +25,16 @@ pub enum ReadKind {
 }
 
 impl ReadKind {
-    pub fn profile(self, id: &str) -> Option<ProfiledRead> {
-        Some(match (id, self) {
-            ("mysql.activity", Self::Activity) => ProfiledRead::Activity,
-            ("mysql.deadlock-history", Self::DeadlockHistory) => ProfiledRead::DeadlockHistory,
-            ("mysql.settings", Self::Snapshot(MysqlSnapshotKind::Settings)) => ProfiledRead::Settings,
-            ("mysql.blocking", Self::Blocking) => ProfiledRead::Blocking,
-            ("mysql.metadata-lock-context", Self::MetadataLocks) => ProfiledRead::MetadataLocks,
-            ("mysql.current-request-work", Self::CurrentRequestWork) => ProfiledRead::CurrentRequestWork,
-            _ => return None,
-        })
+    pub fn profile(self, id: &str) -> bool {
+        matches!(
+            (id, self),
+            ("mysql.activity", Self::Activity)
+                | ("mysql.deadlock-history", Self::DeadlockHistory)
+                | ("mysql.settings", Self::Snapshot(MysqlSnapshotKind::Settings))
+                | ("mysql.blocking", Self::Blocking)
+                | ("mysql.metadata-lock-context", Self::MetadataLocks)
+                | ("mysql.current-request-work", Self::CurrentRequestWork)
+        )
     }
 }
 
@@ -60,6 +50,7 @@ pub struct ReadDeclaration {
     pub purpose: ReadPurpose,
     pub kind: ReadKind,
     pub budget: CollectionBudget,
+    pub clamp: fn(&CollectionBudget) -> CollectionBudget,
 }
 
 /// One host-admitted acquisition. The host retains the original request and receipt for publication.
@@ -72,6 +63,19 @@ pub enum CaptureSelection {
     Jobs,
     Instance { identity: SharedResourceIdentity, read: InstanceRead },
     Paged(MysqlSnapshotKind),
+}
+
+impl CaptureSelection {
+    pub fn permits_profile(&self) -> bool {
+        matches!(
+            self,
+            Self::Activity
+                | Self::DeadlockHistory { .. }
+                | Self::Blocking(_)
+                | Self::CurrentRequestWork(_)
+                | Self::Paged(MysqlSnapshotKind::Settings)
+        )
+    }
 }
 
 pub struct BlockingRequest {

@@ -90,7 +90,6 @@ fn metadata_edge() -> Rec {
 }
 pub(super) fn reader(request: &CollectionRequest) -> Reader<Read> {
     Reader {
-        detail: Detail::Blocking,
         io: Read::with(vec![
             context("2020-01-01T06:00:01Z", 1),
             epoch(),

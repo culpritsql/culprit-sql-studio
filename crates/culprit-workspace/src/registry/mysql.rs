@@ -11,8 +11,8 @@ use culprit_core::{
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
 use culprit_mysql_provider::{
-    LiveLockWait, LiveReply, MysqlNativeSource, MysqlPlan, MysqlProvider, MysqlSource, compiled_read_signature,
-    component_version, declared_reads,
+    LiveLockWait, LiveReply, MysqlNativeSource, MysqlPlan, MysqlProvider, compiled_read_signature, component_version,
+    declared_reads,
 };
 use culprit_protocol::SourceShutdown;
 use culprit_read::{ReaderObservation, ReaderObserver};
@@ -160,14 +160,15 @@ impl TelemetryProvider for MysqlBinding {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        use culprit_core::read_adapter::{SourceProfileGuard, mysql_profiled_read};
-        use culprit_mysql_provider::MysqlNativeProfile;
-
-        let (selected, policy) = mysql_profiled_read(profile, verify_builtin_safety)?;
-        bind_source(self.0.open_profiled_source(request, selected, || {
-            let guard = SourceProfileGuard::new(request, profile)?;
-            Ok(MysqlNativeProfile::builtin(guard.native_guard(), move || verify_builtin_safety(&policy)))
-        })?)
+        let (selection, guard, policy) = culprit_core::read_adapter::prepare_mysql_profile(
+            request,
+            profile,
+            &declared_reads(),
+            verify_builtin_safety,
+            || self.0.check_capture_database(),
+        )?;
+        let native = culprit_mysql_provider::MysqlNativeProfile::builtin(guard, move || verify_builtin_safety(&policy));
+        bind_native_source(self.0.open_profiled_capture(selection, &request.budget, native)?, request)
     }
 
     fn telemetry_source(
@@ -191,13 +192,6 @@ impl TelemetryProvider for MysqlBinding {
                 bind_mysql_instance(request, instance)
             })
             .await
-    }
-}
-
-fn bind_source(source: MysqlSource) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-    match source {
-        MysqlSource::Frozen { request, reader } => bind_native_source(MysqlNativeSource::Frozen(reader), &request),
-        MysqlSource::Paged { request, reader } => bind_native_source(MysqlNativeSource::Paged(reader), &request),
     }
 }
 

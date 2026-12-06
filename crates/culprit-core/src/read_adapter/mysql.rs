@@ -20,7 +20,7 @@ use culprit_mysql_knowledge::{
     digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
-    read_request::{BlockingRequest, CaptureSelection, ProfiledRead, ReadDeclaration, ReadKind, ReadPurpose},
+    read_request::{BlockingRequest, CaptureSelection, ReadDeclaration, ReadKind, ReadPurpose},
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::{DiscoveredInstance, InstanceRead},
@@ -32,8 +32,6 @@ pub fn prepare_mysql_capture(
     declarations: &[ReadDeclaration],
     database: impl FnOnce() -> Result<()>,
 ) -> Result<(CaptureSelection, CollectionRequest)> {
-    use crate::telemetry::{CollectionSubject, SharedResourceKind};
-
     request.validate()?;
     let declaration = declarations
         .iter()
@@ -45,8 +43,29 @@ pub fn prepare_mysql_capture(
     let mut request = request.clone();
     request.budget = request.budget.intersection(&declaration.budget);
     request.budget.validate()?;
+    let selection = mysql_capture_selection(&request, declaration.kind, database)?;
+    if matches!(
+        declaration.kind,
+        ReadKind::Activity
+            | ReadKind::DeadlockHistory
+            | ReadKind::Blocking
+            | ReadKind::MetadataLocks
+            | ReadKind::CurrentRequestWork
+            | ReadKind::Jobs
+    ) {
+        request.budget = (declaration.clamp)(&request.budget);
+    }
+    Ok((selection, request))
+}
+
+fn mysql_capture_selection(
+    request: &CollectionRequest,
+    kind: ReadKind,
+    database: impl FnOnce() -> Result<()>,
+) -> Result<CaptureSelection> {
+    use crate::telemetry::{CollectionSubject, SharedResourceKind};
     let invalid = || CollectionStop::InvalidPage.error();
-    let selected = match declaration.kind {
+    Ok(match kind {
         ReadKind::Activity => {
             request.subject.require_database()?;
             if request.selection != CollectionSelection::plain_activity() {
@@ -64,18 +83,18 @@ pub fn prepare_mysql_capture(
             CaptureSelection::DeadlockHistory { from: from.clone(), until: until.clone() }
         }
         ReadKind::Blocking | ReadKind::MetadataLocks => {
-            let detail = match declaration.kind {
+            let detail = match kind {
                 ReadKind::MetadataLocks => BlockingDetail::MetadataLocks,
                 _ => BlockingDetail::Blocking,
             };
-            let focus = mysql_blocking_request(&request, detail)?;
+            let focus = mysql_blocking_request(request, detail)?;
             database()?;
             CaptureSelection::Blocking(Box::new(focus))
         }
-        ReadKind::CurrentRequestWork => CaptureSelection::CurrentRequestWork(Box::new(mysql_work_request(&request)?)),
+        ReadKind::CurrentRequestWork => CaptureSelection::CurrentRequestWork(Box::new(mysql_work_request(request)?)),
         ReadKind::RuntimeDistributions | ReadKind::Jobs => {
             request.subject.require_database()?;
-            let (dataset, capture) = match declaration.kind {
+            let (dataset, capture) = match kind {
                 ReadKind::Jobs => (SnapshotDataset::Jobs, CaptureSelection::Jobs),
                 _ => {
                     (SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions), CaptureSelection::RuntimeDistributions)
@@ -125,8 +144,7 @@ pub fn prepare_mysql_capture(
             };
             CaptureSelection::Instance { identity: resource, read }
         }
-    };
-    Ok((selected, request))
+    })
 }
 
 pub fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -> Result<BlockingRequest> {
@@ -246,7 +264,7 @@ pub fn mysql_read_catalog(
             };
             let selector = mysql_read_selector(declaration.kind);
             let budget = &declaration.budget;
-            let admission = if declaration.kind.profile(declaration.id).is_some() {
+            let admission = if declaration.kind.profile(declaration.id) {
                 RecipeAdmission::BuiltinSafety(Box::new(BuiltinRecipeSafety {
                     id: format!("{id}.mysql84-mariadb118-safety"),
                     version: 1,
@@ -277,9 +295,7 @@ pub fn mysql_read_catalog(
 pub fn mysql_profile_selectors(declarations: &[ReadDeclaration]) -> Vec<crate::telemetry::RecipeSelector> {
     declarations
         .iter()
-        .filter(|declaration| {
-            declaration.purpose == ReadPurpose::Baseline && declaration.kind.profile(declaration.id).is_some()
-        })
+        .filter(|declaration| declaration.purpose == ReadPurpose::Baseline && declaration.kind.profile(declaration.id))
         .map(|declaration| mysql_read_selector(declaration.kind))
         .collect()
 }
@@ -295,28 +311,38 @@ pub fn mysql_catalog_verifies(
     })
 }
 
-pub fn mysql_profiled_read(
+pub fn prepare_mysql_profile(
+    request: &CollectionRequest,
     admission: &crate::telemetry::SourceProfileAdmission,
+    declarations: &[ReadDeclaration],
     verify: impl FnOnce(&crate::telemetry::BuiltinRecipeSafety) -> Result<bool>,
-) -> Result<(ProfiledRead, crate::telemetry::BuiltinRecipeSafety)> {
-    use crate::telemetry::{FocusedRecipeKind, MysqlQuestion, RecipeSelector, SourceReadQuestion, TelemetryCollection};
-
+    database: impl FnOnce() -> Result<()>,
+) -> Result<(CaptureSelection, culprit_read::NativeProfileGuard, crate::telemetry::BuiltinRecipeSafety)> {
     let policy = admission.builtin_policy().ok_or_else(|| CollectionStop::SourceChanged.error())?;
     if !verify(policy)? {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let selected = match admission.selector() {
-        RecipeSelector::Collection(TelemetryCollection::Activity) => ProfiledRead::Activity,
-        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => ProfiledRead::DeadlockHistory,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => ProfiledRead::Settings,
-        RecipeSelector::Focused(FocusedRecipeKind::Blocking) => ProfiledRead::Blocking,
-        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => ProfiledRead::CurrentRequestWork,
-        selector if selector == SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector() => {
-            ProfiledRead::MetadataLocks
+    let declaration = declarations
+        .iter()
+        .find(|declaration| {
+            declaration.id == policy.recipe_id
+                && declaration.kind.profile(declaration.id)
+                && mysql_read_selector(declaration.kind) == admission.selector()
+        })
+        .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    if matches!(declaration.kind, ReadKind::Snapshot(MysqlSnapshotKind::Settings)) {
+        request.validate()?;
+        if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Settings) {
+            return Err(CollectionStop::InvalidPage.error());
         }
-        _ => return Err(CollectionStop::InvalidPage.error()),
-    };
-    Ok((selected, policy.clone()))
+    }
+    if (declaration.clamp)(&request.budget) != request.budget {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    let guard = super::SourceProfileGuard::new(request, admission)?;
+    request.validate()?;
+    let selection = mysql_capture_selection(request, declaration.kind, database)?;
+    Ok((selection, guard.native_guard(), policy.clone()))
 }
 
 pub fn mysql_instance_discovery_budget(

@@ -140,6 +140,7 @@ pub type PagedReader = Box<
         >,
 >;
 
+#[cfg(any(test, feature = "native-test-support"))]
 pub enum MysqlSource {
     Frozen { request: Box<CollectionRequest>, reader: FrozenReader },
     Paged { request: Box<CollectionRequest>, reader: PagedReader },
@@ -185,37 +186,8 @@ pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> 
     })?;
     Ok(MysqlSource::bind(open_capture(connector, selected, &request.budget)?, request))
 }
-pub(crate) fn profile_source(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    selected: culprit_mysql_knowledge::read_request::ProfiledRead,
-    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
-) -> Result<MysqlSource> {
-    use culprit_mysql_knowledge::read_request::ProfiledRead;
-    match selected {
-        ProfiledRead::Activity => activity::profile_source(connector, request, profile),
-        ProfiledRead::DeadlockHistory => events::profile_source(connector, request, profile),
-        ProfiledRead::Settings => settings_profile::source(connector, request, profile),
-        ProfiledRead::Blocking => blocking::profile_source(connector, request, profile),
-        ProfiledRead::MetadataLocks => blocking::metadata_profile_source(connector, request, profile),
-        ProfiledRead::CurrentRequestWork => crate::progress::profile_source(connector, request, profile),
-    }
-}
 pub(crate) fn recipes() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclaration> {
     recipes::read_declarations()
-}
-
-fn snapshot_source(connector: Arc<Connector>, request: &CollectionRequest, recipe: Recipe) -> Result<MysqlSource> {
-    request.subject.require_database()?;
-    crate::probe::database_of(&connector)?;
-    if !matches!(
-        request.selection,
-        CollectionSelection::Snapshot { source: None, focus: None, target: None, partition: None, .. }
-    ) {
-        return Err(culprit_read::invalid_source());
-    }
-    let reader = paged_native_source(connector, recipe.snapshot_kind(), &request.budget);
-    Ok(MysqlSource::Paged { request: Box::new(request.clone()), reader })
 }
 
 fn paged_native_source(connector: Arc<Connector>, kind: MysqlSnapshotKind, budget: &CollectionBudget) -> PagedReader {
