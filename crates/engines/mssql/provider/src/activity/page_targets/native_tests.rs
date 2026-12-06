@@ -4,8 +4,6 @@ pub(crate) mod ag_redo_blocking;
 #[cfg(test)]
 mod contention;
 #[cfg(test)]
-mod current_request_work;
-#[cfg(test)]
 mod durable_capture;
 pub(crate) mod fixture;
 #[cfg(test)]

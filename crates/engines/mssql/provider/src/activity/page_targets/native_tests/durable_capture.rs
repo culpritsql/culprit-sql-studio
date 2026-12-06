@@ -1,7 +1,10 @@
 //! Page scenarios adapt their admitted fixture to the shared native capture owner.
 use super::fixture::{Fixture, invalid};
+pub(in crate::activity::page_targets::native_tests) use crate::test_support::compatible_read::{
+    require_readable_source, require_successful_reads,
+};
 pub(super) use crate::test_support::owned_captures::{Captured, OwnedCaptures};
-use culprit_core::{Result, SourceState, telemetry::*};
+use culprit_core::Result;
 mod dispatch_gate;
 pub(super) use dispatch_gate::capture_at_gate_release;
 
@@ -20,33 +23,4 @@ pub(super) fn require_readable_capture(capture: &Captured) -> Result<()> {
     // scenario additionally refuses swallowed source errors; a truthful limitation is not compatibility proof.
     require_successful_reads(metrics)?;
     require_readable_source(capture.source()?)
-}
-
-pub(super) fn require_successful_reads(metrics: &ReadWorkMetrics) -> Result<()> {
-    if metrics.templates.iter().any(|template| template.failures != 0) {
-        return Err(invalid("owned native compatibility capture included a failed source read"));
-    }
-    Ok(())
-}
-
-pub(super) fn require_readable_source(source: &CollectionDescription) -> Result<()> {
-    let coverage = match &source.observation {
-        SourceObservation::Activity { snapshot: activity, header: None, scope: None } => {
-            std::slice::from_ref(&activity.coverage)
-        }
-        observation => observation
-            .snapshot()
-            .map(|snapshot| snapshot.sources.as_slice())
-            .ok_or_else(|| invalid("owned native compatibility capture omitted its declared source coverage"))?,
-    };
-    if coverage.is_empty()
-        || coverage.iter().any(|source| {
-            matches!(source.state, SourceState::Unavailable | SourceState::NotApplicable)
-                || source.error_code.is_some()
-                || source.stopped.is_some()
-        })
-    {
-        return Err(invalid("owned native compatibility capture did not read its declared source successfully"));
-    }
-    Ok(())
 }

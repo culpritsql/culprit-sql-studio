@@ -14,6 +14,7 @@ mod backup_history;
 mod blocking;
 mod census;
 mod change_feed;
+mod current_work;
 mod history;
 mod jobs;
 mod replica_workload;
@@ -46,21 +47,24 @@ impl OwnedCaptures {
         provisional: CollectionRequest,
         cancellation: &CollectionCancellation,
     ) -> Result<Captured> {
-        let recipe = culprit_mssql_provider::telemetry_recipes()
-            .into_iter()
-            .find(|recipe| recipe.accepts(&provisional))
-            .ok_or_else(|| culprit_core::Error::invalid("native fixture recipe not declared"))?;
-        let request = CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional };
-        let provider = &self.provider;
-        self.retained
-            .capture_saved(
-                "owned-native-capture-fixture",
-                fixture_capture_route(SAVED_ID),
-                request,
-                cancellation,
-                |_| InstalledSource(provider),
-            )
-            .await
+        Box::pin(async {
+            let recipe = culprit_mssql_provider::telemetry_recipes()
+                .into_iter()
+                .find(|recipe| recipe.accepts(&provisional))
+                .ok_or_else(|| culprit_core::Error::invalid("native fixture recipe not declared"))?;
+            let request = CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional };
+            let provider = &self.provider;
+            self.retained
+                .capture_saved(
+                    "owned-native-capture-fixture",
+                    fixture_capture_route(SAVED_ID),
+                    request,
+                    cancellation,
+                    |_| InstalledSource(provider),
+                )
+                .await
+        })
+        .await
     }
 
     async fn verify_retained(&mut self, capture: &Captured) -> Result<()> {
@@ -127,4 +131,14 @@ fn shutdown_state(shutdown: SourceShutdown) -> &'static str {
         SourceShutdown::Quiescent => "quiescent",
         SourceShutdown::Unconfirmed => "unconfirmed",
     }
+}
+
+fn require_readable_capture(capture: &Captured) -> Result<()> {
+    let metrics = capture
+        .manifest
+        .read_metrics
+        .as_ref()
+        .ok_or_else(|| culprit_core::Error::invalid("native source accounting absent"))?;
+    culprit_mssql_provider::native_test_support::require_successful_reads(metrics)?;
+    culprit_mssql_provider::native_test_support::require_readable_source(capture.source()?)
 }

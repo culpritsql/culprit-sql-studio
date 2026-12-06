@@ -5,6 +5,7 @@ use futures_util::future::LocalBoxFuture;
 use std::time::Instant;
 
 pub use super::workload::{CompletedWorker, WRITER_APPLICATIONS};
+mod current_work;
 
 pub struct PageFixture<'a>(&'a mut Fixture);
 
