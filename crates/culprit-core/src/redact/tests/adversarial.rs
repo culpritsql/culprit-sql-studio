@@ -238,3 +238,214 @@ fn partition_bound_redaction_respects_comments_and_exact_iso_dates_across_all_si
         assert_eq!(exact, "FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')", "{id:?} should keep exact ISO dates");
     }
 }
+
+#[test]
+fn numeric_separators_octal_hex_floats_money_and_glued_suffixes_redact_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        let sql = "SELECT 1_234_567, 0xDEAD_BEEF, 0b1010_0101, 0o755, 0x1Ap2, 1.5e-3, -42, $12.50, 123abc, 0o999";
+        for canary in ["234_567", "BEEF", "0101", "755", "p2", "1.5", "42", "$12", "12.50", "123abc", "999"] {
+            assert_redacted_and_idempotent(&id, grammar, sql, canary);
+        }
+        if grammar.dollar_quote != culprit_model::dialect::DollarQuote::Disabled {
+            let params = crate::redact::redact_sql_for_grammar("SELECT $1 FROM t WHERE a = $2", grammar);
+            assert_eq!(params, "SELECT $1 FROM t WHERE a = $2", "{id:?} must keep positional dollar markers");
+        }
+    }
+}
+
+#[test]
+fn stale_hint_and_sized_type_state_never_leaks_numbers_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        for (sql, canary) in [
+            ("SELECT col AS fast, 987654321", "987654321"),
+            ("SELECT * FROM t OPTION (FAST 10), 111222, 333444", "111222"),
+            ("SELECT * FROM t OPTION (FAST 10), 111222, 333444", "333444"),
+            ("SELECT col AS varchar, (987654321)", "987654321"),
+            ("SELECT char(83), interval(42, 10), time(123456), timestamp(1700000000)", "83"),
+            ("SELECT char(83), interval(42, 10), time(123456), timestamp(1700000000)", "42"),
+            ("SELECT char(83), interval(42, 10), time(123456), timestamp(1700000000)", "123456"),
+            ("SELECT char(83), interval(42, 10), time(123456), timestamp(1700000000)", "1700000000"),
+            ("SELECT CAST(x AS char(10 + 987654321))", "987654321"),
+            ("SELECT CAST(x AS varchar(987654321))", "987654321"),
+            (r#"SELECT "fast" 987654321"#, "987654321"),
+        ] {
+            assert_redacted_and_idempotent(&id, grammar, sql, canary);
+        }
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar("CAST(a AS decimal(12,2))", grammar),
+            "CAST(a AS decimal(12,2))",
+            "{id:?} should keep valid sized type in CAST"
+        );
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar("SELECT * FROM t OPTION (LOOP JOIN, MAXDOP 1)", grammar),
+            "SELECT * FROM t OPTION (LOOP JOIN, MAXDOP 1)",
+            "{id:?} should keep MAXDOP inside OPTION"
+        );
+    }
+}
+
+#[test]
+fn optimizer_hint_comments_redact_values_and_require_exact_prefix_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        for (sql, canary) in [
+            ("SELECT /*+ SET_VAR(init_connect=CANARY_HINT_VAL) */ 1", "CANARY_HINT_VAL"),
+            ("SELECT /*+ MAX_EXECUTION_TIME(987654321) */ 1", "987654321"),
+            ("SELECT /*  + ticket 987654321 CANARY_PADDED_HINT */ 1", "987654321"),
+            ("SELECT /*  + ticket 987654321 CANARY_PADDED_HINT */ 1", "CANARY_PADDED_HINT"),
+            ("SELECT /*+ ‘CANARY_UNICODE_HINT’ */ 1", "CANARY_UNICODE_HINT"),
+        ] {
+            assert_redacted_and_idempotent(&id, grammar, sql, canary);
+        }
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", grammar),
+            "SELECT /*+ NO_INDEX(o) */ ?",
+            "{id:?} should keep safe identifier-only optimizer hints"
+        );
+    }
+}
+
+#[test]
+fn copy_stdin_and_setting_rhs_values_redact_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        for (sql, canary) in [
+            ("COPY users FROM STDIN;\nalice\tCANARY_COPY_SECRET\n\\.", "CANARY_COPY_SECRET"),
+            ("COPY users FROM STDIN;\nalice\tCANARY_COPY_SECRET\n\\.", "alice"),
+            ("SET app.api_key = CANARY_SET_SECRET;", "CANARY_SET_SECRET"),
+            ("SET LOCAL app.token TO CANARY_SET_TO;", "CANARY_SET_TO"),
+            ("PRAGMA key = CANARY_PRAGMA_EQ;", "CANARY_PRAGMA_EQ"),
+            ("PRAGMA key(CANARY_PRAGMA_CALL);", "CANARY_PRAGMA_CALL"),
+            ("SELECT 1 SETTINGS log_comment = CANARY_CH_SETTING, max_threads = 4", "CANARY_CH_SETTING"),
+        ] {
+            assert_redacted_and_idempotent(&id, grammar, sql, canary);
+        }
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar("SELECT * FROM settings WHERE id = 1", grammar),
+            "SELECT * FROM settings WHERE id = ?",
+            "{id:?} must keep a table named settings"
+        );
+    }
+}
+
+#[test]
+fn unquoted_uuids_hex_tokens_booleans_and_nulls_redact_with_disclosure_parity_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        let uuid_sql = "SELECT 550e8400-e29b-41d4-a716-446655440000";
+        for part in ["550e8400", "e29b", "41d4", "a716", "446655440000"] {
+            assert_redacted_and_idempotent(&id, grammar, uuid_sql, part);
+        }
+        assert_redacted_and_idempotent(&id, grammar, "SELECT deadbeef0123456789abcdef", "deadbeef");
+        let val_sql = "INSERT INTO t VALUES (1, 'CANARY_VAL', true, false, null)";
+        for lit in ["CANARY_VAL", "true", "false", "null"] {
+            assert_redacted_and_idempotent(&id, grammar, val_sql, lit);
+        }
+        let disclosure = culprit_model::disclosure::SqlDisclosure::redacted(grammar);
+        for sample in [
+            uuid_sql,
+            val_sql,
+            r#"SELECT * FROM u WHERE pwd = "CANARY_DQ_PARITY""#,
+            r"SELECT 'C:\' -- 'CANARY_BS_PARITY'",
+            "SELECT * FROM t WHERE a IS NULL AND b = TRUE",
+        ] {
+            assert_eq!(
+                disclosure.sql(sample).as_ref(),
+                crate::redact::redact_sql_for_grammar(sample, grammar),
+                "{id:?} SqlDisclosure::sql must match redact_sql_for_grammar on {sample:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn yugabyte_escape_string_continuation_matches_postgres_vertical_tab() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar();
+    let yb = roster.require(&crate::engine_ids::YUGABYTE).unwrap().grammar();
+    let sql = "SELECT E'a'\n\x0b'b\\' CANARY_YB_VTAB \\' '";
+    let pg_out = crate::redact::redact_sql_for_grammar(sql, pg);
+    let yb_out = crate::redact::redact_sql_for_grammar(sql, yb);
+    assert!(!pg_out.contains("CANARY_YB_VTAB"), "postgres leaked: {pg_out:?}");
+    assert!(!yb_out.contains("CANARY_YB_VTAB"), "yugabyte leaked: {yb_out:?}");
+    assert_eq!(yb_out, pg_out);
+}
+
+#[test]
+fn untrusted_sql_utf8_nul_deep_nesting_size_cap_and_missing_literal_families_fail_closed() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let deep = format!("SELECT {}'CANARY_DEEP'{}", "(".repeat(4_000), ")".repeat(4_000));
+    let oversize = "a".repeat(culprit_model::plan::MAX_PLAN_BYTES + 1);
+
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        for (sql, canary) in [
+            ("SELECT 'a\0CANARY_NUL_IN', \0 'CANARY_NUL_OUT'", "CANARY_NUL_IN"),
+            ("SELECT 'a\0CANARY_NUL_IN', \0 'CANARY_NUL_OUT'", "CANARY_NUL_OUT"),
+            (r"SELECT E'a\é', 'é''CANARY_UTF8', /*é CANARY_UTF8_CMT*/ 1", "CANARY_UTF8"),
+            (r"SELECT E'a\é', 'é''CANARY_UTF8', /*é CANARY_UTF8_CMT*/ 1", "CANARY_UTF8_CMT"),
+            ("SELECT N'CANARY_N', B'1010', X'DEAD', U&'CANARY_U' UESCAPE '!', _utf8mb4'CANARY_CHARSET'", "CANARY_N"),
+            ("SELECT N'CANARY_N', B'1010', X'DEAD', U&'CANARY_U' UESCAPE '!', _utf8mb4'CANARY_CHARSET'", "CANARY_U"),
+            (
+                "SELECT N'CANARY_N', B'1010', X'DEAD', U&'CANARY_U' UESCAPE '!', _utf8mb4'CANARY_CHARSET'",
+                "CANARY_CHARSET",
+            ),
+            ("SELECT 'a' 'CANARY_ADJ'", "CANARY_ADJ"),
+            ("SELECT 1 -- CANARY_EOF_DASH", "CANARY_EOF_DASH"),
+            ("CREATE USER u PASSWORD 'CANARY_PWD'", "CANARY_PWD"),
+            ("ALTER LOGIN l WITH PASSWORD = 'CANARY_ALT' OLD_PASSWORD = 'CANARY_OLD'", "CANARY_ALT"),
+            ("ALTER LOGIN l WITH PASSWORD = 'CANARY_ALT' OLD_PASSWORD = 'CANARY_OLD'", "CANARY_OLD"),
+            ("SELECT * FROM OPENROWSET('p','Pwd=CANARY_OR','SELECT 1')", "CANARY_OR"),
+            ("CREATE CREDENTIAL c WITH IDENTITY = 'u', SECRET = 'CANARY_CRED'", "CANARY_CRED"),
+            ("BACKUP DATABASE d TO URL = 'https://CANARY_URL'", "CANARY_URL"),
+            ("SELECT * FROM dblink('password=CANARY_DBLINK', 'SELECT 1')", "CANARY_DBLINK"),
+            ("SELECT * FROM s3('https://CANARY_S3','CANARY_KEY','CANARY_SEC')", "CANARY_SEC"),
+            (deep.as_str(), "CANARY_DEEP"),
+        ] {
+            assert_redacted_and_idempotent(&id, grammar, sql, canary);
+        }
+        if grammar.dollar_quote != culprit_model::dialect::DollarQuote::Disabled {
+            assert_redacted_and_idempotent(
+                &id,
+                grammar,
+                "SELECT $a$x $b$CANARY_NESTED_DOLLAR$b$ z$a$, $é$CANARY_UTF8_DOLLAR$é$",
+                "CANARY_NESTED_DOLLAR",
+            );
+            assert_redacted_and_idempotent(
+                &id,
+                grammar,
+                "SELECT $a$x $b$CANARY_NESTED_DOLLAR$b$ z$a$, $é$CANARY_UTF8_DOLLAR$é$",
+                "CANARY_UTF8_DOLLAR",
+            );
+        }
+        if grammar.dollar_quote == culprit_model::dialect::DollarQuote::AsciiWordTag {
+            assert_redacted_and_idempotent(&id, grammar, "SELECT $1$CANARY_NUM_DOLLAR$1$", "CANARY_NUM_DOLLAR");
+        }
+        if grammar.hash_line_comment != culprit_model::dialect::HashLineComment::Disabled {
+            assert_redacted_and_idempotent(&id, grammar, "SELECT 1 #CANARY_HASH", "CANARY_HASH");
+        }
+        if grammar.modes.iter().any(|mode| mode.double_quote == culprit_model::dialect::DoubleQuote::String) {
+            assert_redacted_and_idempotent(&id, grammar, r#"ATTACH "CANARY_ATTACH.db" AS s"#, "CANARY_ATTACH");
+        }
+        assert_eq!(crate::redact::redact_sql_for_grammar(&oversize, grammar), "…", "{id:?} oversize SQL cap");
+        assert_eq!(crate::redact::redact_prose_for_grammar(&oversize, grammar), "…", "{id:?} oversize prose cap");
+        assert_eq!(
+            culprit_model::sql::redact_partition_bound_for_grammar(&oversize, grammar),
+            "…",
+            "{id:?} oversize partition cap"
+        );
+    }
+}
