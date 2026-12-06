@@ -51,7 +51,7 @@ struct PlanAgg {
     last_seen: Option<String>,
     forced: Option<bool>,
     runtime_costs: Option<crate::query_store::runtime::ExecutionCosts>,
-    page_server_reads: Option<Box<culprit_core::telemetry::PageServerReadSummary>>,
+    page_server_reads: Option<Box<culprit_mssql_knowledge::query_store::page_server_reads::PageServerReadSummary>>,
 }
 
 impl PlanAgg {

@@ -156,7 +156,7 @@ pub(super) async fn read<R: NativeRead>(
                         ("local_capture_permitted".into(), settings.layout.mode.accepts_local_capture().to_string()),
                         ("variant_families".into(), settings.layout.variants.native_property().into()),
                         (
-                            culprit_core::telemetry::PageServerReadAvailability::PROPERTY.into(),
+                            culprit_mssql_knowledge::query_store::page_server_reads::PageServerReadAvailability::PROPERTY.into(),
                             settings.layout.page_server_reads.native_property().into(),
                         ),
                     ]

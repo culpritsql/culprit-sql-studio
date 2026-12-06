@@ -6,6 +6,7 @@ pub mod identity;
 pub mod intervals;
 mod mode;
 pub mod options;
+pub mod page_server_reads;
 pub mod periods;
 pub mod sql;
 pub mod timeline;

@@ -1,6 +1,7 @@
 //! Permission and layout evidence for native query-variant relationships.
 use crate::row::{NativeRow, integer};
-use culprit_model::Result;
+use culprit_model::{Result, workload::QueryVariantFamily};
+use culprit_protocol::CollectionStop;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Availability {
@@ -27,6 +28,31 @@ impl Availability {
     }
 }
 
+pub fn decode(row: &NativeRow) -> Result<Option<QueryVariantFamily>> {
+    if row.str("family_variant_id").is_none() {
+        if row.columns().any(|(name, _)| {
+            (name.starts_with("parent_") || name.starts_with("dispatcher_")) && row.str(name).is_some()
+        }) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        return Ok(None);
+    }
+    let decode = || {
+        let variant = super::identity::query_identity(row)?;
+        if variant.query_id != integer(row, "family_variant_id")?.to_string() {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let parent = super::identity::prefixed_query_identity(row, "parent_")?;
+        if parent.query_id != integer(row, "dispatcher_query_id")?.to_string() {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let dispatcher = super::identity::plan_identity_for_query(row, "dispatcher_", parent.clone())?
+            .ok_or_else(|| CollectionStop::SourceChanged.error())?;
+        let family = QueryVariantFamily { variant, parent, dispatcher };
+        family.is_valid().then_some(family).ok_or_else(|| CollectionStop::SourceChanged.error())
+    };
+    decode().map(Some).map_err(|_| CollectionStop::SourceChanged.error())
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,70 @@
 //! Query Store native incarnation and logical namespace policy, independent of counter lifetimes.
-use culprit_model::{Counter, Result, identity::NativeQueryIdentity, locate_error, plan::digest, time::canonical_time};
+use culprit_model::{
+    Counter, NativePlanIdentity, NativeQueryIdentity, Result, locate_error, plan::digest, time::canonical_time,
+};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+
+use crate::row::{NativeRow, integer, text};
+
+pub fn query_identity(row: &NativeRow) -> Result<NativeQueryIdentity> {
+    prefixed_query_identity(row, "")
+}
+
+pub fn prefixed_query_identity(row: &NativeRow, prefix: &str) -> Result<NativeQueryIdentity> {
+    let field = |name: &str| format!("{prefix}{name}");
+    Ok(NativeQueryIdentity {
+        query_id: integer(row, &field("query_id"))?.to_string(),
+        qualifiers: [
+            ("context_settings_id".into(), integer(row, &field("context_settings_id"))?.to_string()),
+            ("object_id".into(), integer(row, &field("object_id"))?.to_string()),
+            ("query_hash".into(), text(row, &field("query_hash"))?),
+            ("initial_compile_at".into(), canonical_time(&text(row, &field("query_initial_compile_at"))?)?),
+        ]
+        .into(),
+    })
+}
+
+pub fn plan_identity(row: &NativeRow) -> Result<Option<NativePlanIdentity>> {
+    if [
+        "definition_plan_id",
+        "query_id",
+        "context_settings_id",
+        "object_id",
+        "query_hash",
+        "plan_hash",
+        "query_initial_compile_at",
+        "plan_initial_compile_at",
+    ]
+    .into_iter()
+    .any(|name| row.str(name).is_none())
+    {
+        return Ok(None);
+    }
+    plan_identity_for_query(row, "", query_identity(row)?)
+}
+
+pub fn plan_identity_for_query(
+    row: &NativeRow,
+    prefix: &str,
+    query: NativeQueryIdentity,
+) -> Result<Option<NativePlanIdentity>> {
+    let field = |name: &str| format!("{prefix}{name}");
+    if ["definition_plan_id", "plan_hash", "plan_initial_compile_at"]
+        .into_iter()
+        .any(|name| row.str(&field(name)).is_none())
+    {
+        return Ok(None);
+    }
+    Ok(Some(NativePlanIdentity {
+        plan_id: integer(row, &field("definition_plan_id"))?.to_string(),
+        query,
+        qualifiers: [
+            ("plan_hash".into(), text(row, &field("plan_hash"))?),
+            ("initial_compile_at".into(), canonical_time(&text(row, &field("plan_initial_compile_at"))?)?),
+        ]
+        .into(),
+    }))
+}
 
 /// Query Store's logical namespace needs no invented acquisition context from a runtime interval.
 pub fn query_store_database_namespace(target: &CollectionTarget, partition: &SourcePartition) -> Option<String> {

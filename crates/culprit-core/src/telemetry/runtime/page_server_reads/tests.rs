@@ -1,9 +1,10 @@
-use super::{NativeIdentity, PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
+use super::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
 use crate::telemetry::{
     CapturedReadRef, CapturedRecordReference, CapturedStreamRows, CollectionDescription, ExportedRecord,
     NativeMeasurementKey, QueryHistoryDescription, QueryHistoryPopulationBinding, RuntimeMeasurement,
     SourceObservation, StatementReferences, TelemetryRecord, digest,
 };
+use culprit_model::NativeIdentity;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, TelemetryInterval};
 use culprit_protocol::{SourcePartition, TelemetryStream};
 
