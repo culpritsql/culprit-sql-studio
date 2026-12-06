@@ -5,11 +5,12 @@ use crate::{
     value::Rec,
 };
 use culprit_core::{
-    QueryWaitCoverage, Result, WaitStat,
+    QueryWaitCoverage, Result,
     telemetry::{
         NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition,
     },
 };
+use culprit_model::waits::WaitStat;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct Category {
@@ -160,7 +161,7 @@ pub(crate) struct Folded {
 }
 
 pub(crate) fn fold<'a>(items: impl IntoIterator<Item = &'a Summary>) -> Folded {
-    let mut by_category: BTreeMap<&'static str, (f64, BTreeMap<String, f64>)> = BTreeMap::new();
+    let mut by_category: BTreeMap<WaitClass, (f64, BTreeMap<String, f64>)> = BTreeMap::new();
     let mut unknown_categories = BTreeSet::new();
     for item in items {
         let meaning =
@@ -176,7 +177,7 @@ pub(crate) fn fold<'a>(items: impl IntoIterator<Item = &'a Summary>) -> Folded {
         if item.total_ms == 0 {
             continue;
         }
-        let entry = by_category.entry(class.category()).or_default();
+        let entry = by_category.entry(class).or_default();
         entry.0 += item.total_ms as f64;
         *entry.1.entry(item.category.clone()).or_default() += item.total_ms as f64;
     }
@@ -184,13 +185,16 @@ pub(crate) fn fold<'a>(items: impl IntoIterator<Item = &'a Summary>) -> Folded {
         .into_iter()
         .map(|(category, (wait_ms, sources))| WaitStat {
             mechanism: None,
-            category: category.into(),
+            category: Some(category),
             wait_type: sources.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|(source, _)| source),
             wait_ms: Some(wait_ms),
             tasks: None,
         })
         .collect::<Vec<_>>();
-    values.sort_by(|a, b| b.compare_duration(a));
+    values.sort_by(|a, b| {
+        culprit_model::waits::compare_wait_duration(b.wait_ms, a.wait_ms)
+            .then_with(|| a.category.map(WaitClass::category).cmp(&b.category.map(WaitClass::category)))
+    });
     Folded { values, unknown_categories }
 }
 

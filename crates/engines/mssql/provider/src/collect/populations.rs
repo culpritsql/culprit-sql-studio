@@ -146,9 +146,10 @@ impl WorkloadPart {
             || options.workload_population.is_some()
             || !self.waits.is_empty()
         {
-            scan.base.waits = scan.native.record_waits(self.waits);
+            scan.native.wait_categories.clear();
+            scan.base.waits = self.waits;
         }
-        scan.base.workload = scan.native.record_workload(self.workload)?;
+        scan.base.workload = scan.native.record_mssql_workload(self.workload)?;
         scan.apply_coverage(self.outcome);
         Ok(())
     }

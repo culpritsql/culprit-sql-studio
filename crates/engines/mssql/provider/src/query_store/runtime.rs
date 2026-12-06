@@ -152,9 +152,9 @@ impl ExecutionCosts {
         self.executions <= MAX_EXACT_COUNT
     }
 
-    pub(crate) fn query_costs(&self, total_log_bytes: Option<f64>) -> culprit_core::QueryCosts {
+    pub(crate) fn query_costs(&self, total_log_bytes: Option<f64>) -> culprit_model::workload::QueryCosts {
         let exact = self.exact_counts();
-        culprit_core::QueryCosts {
+        culprit_model::workload::QueryCosts {
             aborted: (exact && (self.outcomes_complete || self.aborted > 0)).then_some(self.aborted as f64),
             aborted_mean_ms: (exact && self.aborted > 0).then(|| milliseconds(self.aborted_us) / self.aborted as f64),
             failed: (exact && (self.outcomes_complete || self.failed > 0)).then_some(self.failed as f64),

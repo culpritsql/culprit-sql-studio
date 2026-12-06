@@ -28,7 +28,7 @@ fn documented_native_id_name_and_policy_have_one_owner_for_scans_and_capture() {
         match meaning.disposition {
             WaitDisposition::Analyze(class) => {
                 assert_eq!(actual.values.len(), 1);
-                assert_eq!(actual.values[0].category, class.category());
+                assert_eq!(actual.values[0].category, Some(class));
                 assert_eq!(actual.values[0].wait_type.as_deref(), Some(meaning.native_name.as_str()));
                 assert_eq!(actual.values[0].wait_ms, Some(7.0));
                 assert!(actual.unknown_categories.is_empty());
@@ -46,7 +46,7 @@ fn documented_native_id_name_and_policy_have_one_owner_for_scans_and_capture() {
     assert_eq!(metadata.categories["2"].disposition, WaitDisposition::Analyze(WaitClass::Workers));
     assert_eq!(metadata.categories["23"].disposition, WaitDisposition::Analyze(WaitClass::LogGovernance));
     let governed = fold(&[summary(23, "Log Rate Governor", 19)]);
-    assert_eq!(governed.values[0].category, WaitClass::LogGovernance.category());
+    assert_eq!(governed.values[0].category, Some(WaitClass::LogGovernance));
     assert_eq!(governed.values[0].mechanism, None, "a broad category does not identify a specific RBIO mechanism");
     assert!(!coverage(true).classes.contains(&WaitClass::Rpc));
 }
@@ -63,10 +63,10 @@ fn folds_known_waits_without_idle_time_or_a_worker_wait_becoming_cpu_consumption
     let folded = fold(&rows);
     assert!(folded.unknown_categories.is_empty());
     assert_eq!(folded.values.len(), 3);
-    assert_eq!(folded.values[0].category, "Workers");
-    assert_eq!(folded.values[1].category, "CPU");
+    assert_eq!(folded.values[0].category, Some(WaitClass::Workers));
+    assert_eq!(folded.values[1].category, Some(WaitClass::Cpu));
     assert_eq!(folded.values[1].wait_ms, Some(20.0));
-    assert_eq!(folded.values[2].category, "IO");
+    assert_eq!(folded.values[2].category, Some(WaitClass::Io));
     assert_eq!(folded.values[2].wait_ms, Some(15.0));
     assert_eq!(folded.values[2].wait_type.as_deref(), Some("Buffer IO"));
 }
@@ -77,7 +77,7 @@ fn unknown_ids_names_and_native_unknown_are_explicit_without_inventing_other_or_
     let folded = fold(&rows);
     assert_eq!(folded.unknown_categories, ["0:Unknown".into(), "250:Lock".into(), "3:Memory".into()].into());
     assert_eq!(folded.values.len(), 1);
-    assert_eq!(folded.values[0].category, "Lock");
+    assert_eq!(folded.values[0].category, Some(WaitClass::Lock));
     assert_eq!(folded.values[0].wait_ms, Some(10.0));
     assert!(!semantics(WaitCaptureState::Enabled).categories.contains_key("250"));
     assert!(fold([]).values.is_empty());

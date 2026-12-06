@@ -170,7 +170,7 @@ async fn original_runtime_identity_authorizes_definition_plan_and_same_populatio
     assert_eq!(query.text, SQL);
     assert_eq!(query.executions, 2.0);
     assert_eq!(query.total_time_ms, 4.0);
-    assert_eq!(query.costs.as_ref().unwrap().failed, Some(1.0));
+    assert_eq!(query.costs.as_ref().unwrap().measurements.failed, Some(1.0));
     assert_eq!(query.plan_id.as_deref(), Some("4"));
     assert!(query.plan.is_some());
     assert_eq!(result.plans_parsed, 1);
@@ -180,7 +180,7 @@ async fn original_runtime_identity_authorizes_definition_plan_and_same_populatio
     assert_eq!(query.native_identity.as_ref(), Some(&original));
     let original_plan = crate::query_store::decode::plan_identity(&summary_row()).unwrap().unwrap();
     assert_eq!(query.native_plan_identity.as_ref(), Some(&original_plan));
-    assert_eq!(query.plans[0].native_identity.as_ref(), Some(&original_plan));
+    assert_eq!(query.plans[0].runtime.native_identity.as_ref(), Some(&original_plan));
     let database = result.database.as_ref().expect("the same Query Store reader observed the database identity");
     assert_eq!(database.database, "culprit_demo");
     assert_eq!(database.identity("saved-alias.invalid", 1433).incarnation.as_deref(), Some("logical-database-guid"));
@@ -206,7 +206,7 @@ fn cache_aggregates_cannot_acquire_a_query_store_identity_from_a_shape_or_repres
         to_query_stat(&query, None, Some(culprit_core::analysis::mssql_plan_capture::parse(PLAN).unwrap()), Vec::new());
     assert!(stat.native_identity.is_none());
     assert!(stat.native_plan_identity.is_none());
-    assert!(stat.plans[0].native_identity.is_none());
+    assert!(stat.plans[0].runtime.native_identity.is_none());
     assert_eq!(stat.executions, 2.0);
     assert_eq!(stat.total_time_ms, 4.0);
 }
@@ -290,7 +290,7 @@ async fn restricted_encrypted_or_missing_text_does_not_erase_a_known_native_iden
         assert!(query.plan.is_none());
         assert_eq!(query.executions, 2.0);
         assert_eq!(query.total_time_ms, 4.0);
-        assert_eq!(query.costs.as_ref().unwrap().failed, Some(1.0));
+        assert_eq!(query.costs.as_ref().unwrap().measurements.failed, Some(1.0));
         assert_eq!(result.query_identities.len(), 1);
         assert_eq!(reader.queries(), 9);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -374,12 +374,12 @@ async fn equal_query_identity_and_counts_after_reset_cannot_replace_the_original
     let second_query = &second.workload.queries[0];
     assert_eq!(first_query.executions, second_query.executions);
     assert_eq!(first.query_identities, second.query_identities);
-    assert_eq!(first_query.costs.as_ref().unwrap().failed, Some(1.0));
-    assert_eq!(first_query.costs.as_ref().unwrap().log_bytes, Some(100.0));
-    assert_eq!(first_query.costs.as_ref().unwrap().log_share, Some(1.0));
-    assert_eq!(second_query.costs.as_ref().unwrap().failed, Some(0.0));
-    assert_eq!(second_query.costs.as_ref().unwrap().log_bytes, Some(900.0));
-    assert_eq!(second_query.costs.as_ref().unwrap().log_share, Some(1.0));
+    assert_eq!(first_query.costs.as_ref().unwrap().measurements.failed, Some(1.0));
+    assert_eq!(first_query.costs.as_ref().unwrap().measurements.log_bytes, Some(100.0));
+    assert_eq!(first_query.costs.as_ref().unwrap().measurements.log_share, Some(1.0));
+    assert_eq!(second_query.costs.as_ref().unwrap().measurements.failed, Some(0.0));
+    assert_eq!(second_query.costs.as_ref().unwrap().measurements.log_bytes, Some(900.0));
+    assert_eq!(second_query.costs.as_ref().unwrap().measurements.log_share, Some(1.0));
     assert_eq!(reader.queries(), 16, "cached layout/window reuse needs no separate family or runtime-cost pass");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -405,9 +405,12 @@ async fn incomplete_unselected_log_population_withholds_shares_but_keeps_known_q
     assert_eq!(result.workload.query_count, 2.0);
     assert_eq!(result.workload.queries.len(), 1);
     let costs = result.workload.queries[0].costs.as_ref().unwrap();
-    assert_eq!(costs.log_bytes, Some(100.0));
-    assert_eq!(costs.log_share, None, "SUM cannot skip unknown rows and label the result a complete denominator");
-    assert_eq!(costs.failed, Some(1.0));
+    assert_eq!(costs.measurements.log_bytes, Some(100.0));
+    assert_eq!(
+        costs.measurements.log_share, None,
+        "SUM cannot skip unknown rows and label the result a complete denominator"
+    );
+    assert_eq!(costs.measurements.failed, Some(1.0));
     assert!(
         result
             .coverage

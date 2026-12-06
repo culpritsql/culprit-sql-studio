@@ -24,6 +24,7 @@ use super::{SnapshotDraft, scan_request::RecordedScanRequest};
 mod acquisition;
 pub use acquisition::{PostgresScanBindings, SnapshotAcquisition};
 mod catalog_rows;
+mod mssql_workload;
 mod target;
 mod workload_rows;
 pub(crate) use workload_rows::portable_temporary;
