@@ -33,6 +33,7 @@ pub enum MssqlFrozenKind {
     RequestMemory,
     TaskSpace,
     PagePopulation,
+    PageHolders,
     Census,
     Blocking,
 }
@@ -344,10 +345,10 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(page_waits::focused_budget)
     .version(4),
-    Registration::database(
+    Registration::new(
         "mssql.focused-page-task-holders",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders)),
-        |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::PageHolders),
     )
     .bounded(page_waits::holder_budget)
     .version(4),
@@ -721,6 +722,14 @@ pub(super) fn open(
             culprit_core::facts::mssql::require_agent_selection(&request)?;
             let native = crate::jobs::open(pool, &request.subject, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_agent_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::PageHolders, request) => {
+            use culprit_core::facts::mssql::{bind_holder_capture, holder_request, holder_wire_size};
+            let lookup = holder_request(&request)?;
+            let reader = super::page_holders::open(pool, lookup, &request.budget, holder_wire_size, host, port, None)?;
+            Ok(Box::new(bind_holder_capture(reader, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }
