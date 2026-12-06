@@ -143,6 +143,32 @@ impl SpaceReading {
             reuse_wait: row.str("reuse_wait"),
             parts,
         };
-        Ok(Self { key, space })
+        space.is_valid().then_some(Self { key, space }).ok_or_else(crate::row::invalid_data)
+    }
+}
+
+/// This database's transaction log, as a space.
+pub fn log_name(database: &str) -> String {
+    culprit_model::t!("provider.mssql.space.log", database = database)
+}
+
+/// One of this database's filegroups, as a space.
+pub fn filegroup_name(database: &str, filegroup: &str) -> String {
+    culprit_model::t!("provider.mssql.space.filegroup", database = database, filegroup = filegroup)
+}
+
+/// tempdb's data files, shared by every database on the instance.
+pub fn tempdb_name() -> String {
+    culprit_model::t!("provider.mssql.space.tempdb")
+}
+
+impl SpaceAllocationKind {
+    pub fn label(self) -> String {
+        let key = match self {
+            Self::UserObjects => culprit_model::key!("provider.mssql.space.user_objects"),
+            Self::InternalObjects => culprit_model::key!("provider.mssql.space.internal_objects"),
+            Self::VersionStore => culprit_model::key!("provider.mssql.version_store"),
+        };
+        culprit_model::i18n::t(key, &[])
     }
 }

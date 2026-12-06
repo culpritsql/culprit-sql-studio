@@ -726,6 +726,7 @@ async fn acquire(
         scan.base.identity.as_ref(),
     )
     .await;
+    let operations = culprit_core::facts::mssql::bind_operational_scan(&scan.base.server.database, operations);
     scan.native.observations.extend(operations.observations);
     scan.native.suspect_pages = operations.suspect_pages;
     scan.apply_coverage(operations.coverage);

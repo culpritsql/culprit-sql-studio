@@ -91,16 +91,7 @@ pub const CONFIGURED_LOG_RATES: Source = Source {
     reads: read_sources::resources::CONFIGURED_LOG_RATES.reads,
     delivers: &[],
 };
-pub const LOG_CAPACITY: Source = Source {
-    name: source_id::LOG_CAPACITY,
-    reads: culprit_model::key!("provider.mssql.source.log_capacity"),
-    delivers: &[],
-};
-pub const FILE_CAPACITY: Source = Source {
-    name: source_id::FILE_CAPACITY,
-    reads: culprit_model::key!("provider.mssql.source.file_capacity"),
-    delivers: &[],
-};
+pub use culprit_mssql_knowledge::operations::storage::{FILE_CAPACITY, LOG_CAPACITY};
 pub const TEMP_CAPACITY: Source = Source {
     name: read_sources::resources::TEMP_CAPACITY.id,
     reads: read_sources::resources::TEMP_CAPACITY.reads,

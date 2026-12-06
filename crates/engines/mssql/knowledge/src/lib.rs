@@ -34,6 +34,7 @@ pub mod platform;
 pub mod probe;
 pub mod publication_references;
 pub mod query_store;
+pub mod read_contract;
 pub mod read_sources;
 pub mod replica;
 pub mod replication;
