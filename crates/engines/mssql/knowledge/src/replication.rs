@@ -204,12 +204,13 @@ pub fn confirms_local_secondary(
 }
 
 /// Source coverage determines which independent replica limitations apply.
-pub fn coverage_limitations(hyperscale: bool, local_azure: bool) -> Vec<String> {
+pub fn coverage_limitations(sources: &[culprit_model::StateSourceCoverage]) -> Vec<String> {
+    let has_source = |id| sources.iter().any(|source| source.source == id);
     let mut limitations = Vec::new();
-    if hyperscale {
+    if has_source(hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE) {
         limitations.push(culprit_model::t!("view.replication.mssql.hyperscale.limit"));
     }
-    if local_azure {
+    if has_source(samples::MSSQL_AZURE_REPLICA_STATE_SOURCE) {
         limitations.push(culprit_model::t!("view.replication.mssql.azure_local.limit"));
     }
     limitations
@@ -253,6 +254,26 @@ pub fn movement_suspended_guidance() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn declared_topology_coverage_keeps_limitations_for_unavailable_sources_in_report_order() {
+        let unavailable = |id: &str| {
+            culprit_model::StateSourceCoverage::unavailable(id.into(), culprit_model::ErrorCode::PermissionDenied, None)
+        };
+        let sources = [
+            unavailable(samples::MSSQL_AZURE_REPLICA_STATE_SOURCE),
+            unavailable(samples::AVAILABILITY_STATE_SOURCE),
+            unavailable(hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE),
+        ];
+        assert_eq!(
+            coverage_limitations(&sources),
+            vec![
+                culprit_model::t!("view.replication.mssql.hyperscale.limit"),
+                culprit_model::t!("view.replication.mssql.azure_local.limit"),
+            ],
+        );
+        assert!(coverage_limitations(&sources[1..2]).is_empty());
+    }
 
     #[test]
     fn readable_secondary_recovery_requires_matching_role_and_platform_evidence() {
