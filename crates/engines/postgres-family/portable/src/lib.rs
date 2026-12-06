@@ -30,7 +30,8 @@ fn is_reserved(token: &str, reserved: &[&str]) -> bool {
 }
 
 pub fn quote(name: &str, reserved: &[&str]) -> String {
-    let simple = name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+    let simple = !name.is_empty()
+        && name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
         && !name.starts_with(|c: char| c.is_ascii_digit());
     if simple && !is_reserved(name, reserved) { name.to_owned() } else { format!("\"{}\"", name.replace('"', "\"\"")) }
 }
@@ -373,6 +374,14 @@ mod tests {
             );
         }
         assert!(!metadata_only_type_widening("numeric", Some((8, Some(2))), "numeric", Some((12, Some(3)))));
+    }
+
+    #[test]
+    fn quote_empty_identifier_returns_double_quoted_empty() {
+        assert_eq!(quote("", &[]), "\"\"");
+        assert_eq!(quote("public", &[]), "public");
+        assert_eq!(quote("select", &["select"]), "\"select\"");
+        assert_eq!(quote("a\"b", &[]), "\"a\"\"b\"");
     }
 
     #[cfg(feature = "native-profile")]

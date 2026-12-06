@@ -52,7 +52,7 @@ async fn collect_with_base(
     probe: &Probe,
     options: &SnapshotOptions,
     base: &str,
-    info_relation: &str,
+    info_relation: &culprit_postgres_knowledge::family::QuotedRelation,
     reset: Option<&str>,
 ) -> Result<Option<CollectedWorkload>> {
     let totals = query_one(client, &knowledge::totals_sql(base)).await?;
