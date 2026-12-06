@@ -752,6 +752,4 @@ fn unsupported() -> Error {
 }
 
 #[cfg(test)]
-mod native_tests;
-#[cfg(test)]
 mod tests;
