@@ -102,3 +102,34 @@ fn psp_boundary_values_are_withheld_for_every_native_spelling_while_ids_and_meas
         assert_eq!(once, crate::telemetry::plan_in(xml, mssql_plan_policy));
     }
 }
+
+#[test]
+fn plan_in_matches_native_showplan_redactor_and_digests_across_document_sizes() {
+    const COMPRESS_FROM_BYTES: usize = 32 * 1024;
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let owner = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+    for (padding, expected_sha256) in [
+        (1, "07654b4ffac86d12efd35ba441ab47540d7d1de1f6797743e82424c0b95949b7"),
+        (COMPRESS_FROM_BYTES, "3435b3a0a4140d5a7f3c2d7fceb8f1573f85647988769b6cd3ba20bc3d7e4bd6"),
+    ] {
+        let xml = format!(
+            r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 'statement-sample🦀'"><QueryPlan><ParameterList><ColumnReference Column="@p" ParameterCompiledValue="'compiled-sample🦀'"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence>{}</ShowPlanXML>"#,
+            " ".repeat(padding)
+        );
+        let archived = crate::telemetry::plan_in(&xml, owner.plan_policy());
+        let native = culprit_mssql::request_work::original::redact_showplan_payload_in(&xml, owner.grammar());
+        assert_eq!(archived, native);
+        let expected = format!(
+            r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT &apos;?&apos;"><QueryPlan><ParameterList><ColumnReference Column="@p" ParameterCompiledValue="&apos;?&apos;"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence>{}</ShowPlanXML>"#,
+            " ".repeat(padding),
+        );
+        let DefinitionPayload::Available { text, sha256, redaction_version } = archived else {
+            panic!("expected redacted XML")
+        };
+        assert_eq!(text, expected);
+        assert_eq!(sha256, expected_sha256);
+        assert_eq!(redaction_version, 1);
+        assert!(!text.contains("statement-sample🦀"));
+        assert!(!text.contains("compiled-sample🦀"));
+    }
+}

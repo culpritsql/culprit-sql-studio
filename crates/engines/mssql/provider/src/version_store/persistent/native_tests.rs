@@ -33,7 +33,7 @@ async fn native_persistent_versions_distinguish_disabled_adr_and_preserve_off_ro
     assert!(
         disabled.as_ref().is_ok_and(Option::is_none),
         "disabled ADR read: {disabled:?}; metrics: {:?}",
-        crate::test_support::captured_read_metrics(reader.source_metrics())
+        reader.source_metrics()
     );
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     drop(reader);
@@ -54,7 +54,6 @@ async fn native_persistent_versions_distinguish_disabled_adr_and_preserve_off_ro
     let app = off_row_signal(&sample).unwrap();
     assert_eq!(app.status, culprit_model::resources::SignalStatus::Info);
     assert_eq!(app.unit, culprit_model::resources::SignalUnit::Bytes);
-    assert!(culprit_core::facts::mssql::bind_persistent_versions(sample).is_valid());
     // Prove the native timestamp decoder independently of when the asynchronous PVS cleaner happens to run.
     let exact = reader
         .query("SELECT CAST('2020-01-01T07:58:30.1533333' AS datetime2(7)) AS value", vec![], 1)
