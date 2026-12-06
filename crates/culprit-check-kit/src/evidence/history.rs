@@ -41,11 +41,19 @@ pub fn ran_once<P, C, V, W, T>(query: &QueryStat<P, C, V, W, T>) -> bool {
     query.executions <= 1.0
 }
 
-pub fn query_is_history(workload: &Workload, query: &QueryStat, complete: bool) -> bool {
+pub fn query_is_history<P, C, V, W, T>(
+    workload: &Workload<P, C, V, W, T>,
+    query: &QueryStat<P, C, V, W, T>,
+    complete: bool,
+) -> bool {
     ran_once(query) || query_stopped(workload, query, complete).is_some()
 }
 
-pub fn all_stopped(workload: &Workload, queries: &[&QueryStat], complete: bool) -> bool {
+pub fn all_stopped<P, C, V, W, T>(
+    workload: &Workload<P, C, V, W, T>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+    complete: bool,
+) -> bool {
     !queries.is_empty() && queries.iter().all(|query| query_stopped(workload, query, complete).is_some())
 }
 

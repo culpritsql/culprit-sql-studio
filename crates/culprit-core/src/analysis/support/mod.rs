@@ -6,7 +6,7 @@ pub(crate) use mssql::request_memory;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::i18n::{Message, MessageValue};
+use crate::i18n::Message;
 pub use culprit_check_kit::predicate_columns::predicate_columns;
 pub use handles::{
     Handle, app_queries_in, first_verb, is_monitoring_query_in, is_monitoring_text, main_statement, mentions_word,
@@ -19,12 +19,29 @@ pub(crate) use handles::{
 };
 
 use crate::{Finding, FindingFacts, IndexStat, QueryStat, SnapshotDraft as Snapshot};
-use culprit_model::finding::{Category, Confidence, Impact, QueryRef, Subject, SubjectKind};
+use culprit_model::finding::{Category, Confidence, Impact, Subject};
 #[cfg(test)]
 use culprit_model::finding::{DashboardSignalSlot, ElapsedTimeExplanation, FindingRole};
 #[cfg(test)]
+use culprit_model::format;
+#[cfg(test)]
 use culprit_model::key;
-use culprit_model::{EngineId, Severity, format, t};
+use culprit_model::{EngineId, Severity};
+
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_check_kit::evidence::{severity_for_recent_time, severity_for_share};
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_check_kit::index_findings::{index_name, lower_set, qualified_in, score_for_share, subject};
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_check_kit::lock_advice::LockHolder;
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_check_kit::settings::{
+    days_between, parse_epoch_seconds, per_day_is_measured, setting_change as setting_change_in,
+};
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_check_kit::workload_finding::{QueryImpact, query_refs, window_phrase};
+// bridge(core-cut): removed by the Core re-export sweep
+pub use crate::SettingChange;
 
 #[cfg(test)]
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
@@ -102,55 +119,22 @@ pub(crate) fn finding_with_facts(
     }
 }
 
-pub fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
-    Subject { kind, name: name.into() }
-}
-
-/// Ranking score for findings measured in database time: √share keeps a 4% query above a 1% one without letting one giant query flatten everything else.
-pub fn score_for_share(share: f64) -> f64 {
-    culprit_check_kit::share_score(share).min(100.0)
-}
-
-pub use culprit_check_kit::evidence::{severity_for_amount, severity_for_share};
-
-/// Severity for a finding from the database time behind it (`time_ms` in the workload's window, `share` of all
-/// of it): the share says how much of the workload it is, the amount whether that's worth anyone's time. The amount is
-/// the time a day over at least an hour of window; under an hour, the window's own total, which a day holds at least.
-/// A window of unknown length (statistics never reset where the engine doesn't date them) says no amount a day: such
-/// time is never High.
-/// Where the source left time unattributed (MySQL's catch-all digest row once its table is full), shares are of the time
-/// it could attribute: the grade takes the share of everything there may be, the lower bound.
 pub fn severity_for_time(snapshot: &Snapshot, time_ms: f64, share: f64) -> Severity {
-    severity_on_amount(snapshot, rate_per_day(snapshot, time_ms), time_ms, share)
+    culprit_check_kit::workload_finding::severity_for_time(snapshot.workload.as_ref(), time_ms, share)
 }
 
-/// [`severity_for_time`] for time spent by statements (`time_ms` of `queries`' time: theirs, their spills, their
-/// waits), graded at the pace their runs came ([`rate_per_day_of`]): a burst on its total, never extrapolated to a day.
 pub fn severity_for_time_of(snapshot: &Snapshot, queries: &[&QueryStat], time_ms: f64, share: f64) -> Severity {
-    severity_on_amount(snapshot, rate_per_day_of(snapshot, queries, time_ms), time_ms, share)
+    culprit_check_kit::workload_finding::severity_for_time_of(snapshot.workload.as_ref(), queries, time_ms, share)
 }
 
-fn severity_on_amount(snapshot: &Snapshot, a_day: Option<f64>, time_ms: f64, share: f64) -> Severity {
-    culprit_check_kit::evidence::severity_for_workload_time(snapshot.workload.as_ref(), a_day, time_ms, share)
-}
-
-/// [`severity_for_time_of`] for a share of all the workload's database time spent by `queries`.
 pub fn severity_for_share_of(snapshot: &Snapshot, queries: &[&QueryStat], share: f64) -> Severity {
-    let total = snapshot.workload.as_ref().map_or(0.0, |w| w.total_time_ms);
-    severity_for_time_of(snapshot, queries, share * total, share)
+    culprit_check_kit::workload_finding::severity_for_share_of(snapshot.workload.as_ref(), queries, share)
 }
 
-/// The grade of `queries`' whole impact ([`query_impact`]): over Culprit's scans where they measured them, the share
-/// and the amount a day it is of what the database ran in those scans; otherwise their share
-/// of the workload at the pace their runs came ([`severity_for_share_of`]).
 pub fn severity_for_impact(snapshot: &Snapshot, queries: &[&QueryStat], impact: &QueryImpact) -> Severity {
-    severity_for_statement_share(snapshot, queries, impact.share)
+    culprit_check_kit::workload_finding::severity_for_impact(snapshot.workload.as_ref(), queries, impact)
 }
 
-/// The grade of `share` of database time spent by `queries` (their share as [`query_impact`] states it, or a fraction
-/// of it: what an index would save of their time), on one basis: over Culprit's scans where they measured them, the
-/// share and the amount a day it is of what the database ran in those scans; otherwise at the
-/// pace their runs came ([`severity_for_share_of`]). Never the scans' share with the time their totals hold.
 pub fn severity_for_statement_share(snapshot: &Snapshot, queries: &[&QueryStat], share: f64) -> Severity {
     snapshot.workload.as_ref().map_or_else(
         || severity_for_share_of(snapshot, queries, share),
@@ -158,89 +142,32 @@ pub fn severity_for_statement_share(snapshot: &Snapshot, queries: &[&QueryStat],
     )
 }
 
-/// The amount alone of [`severity_for_statement_share`]: what `share` of database time spent by `queries` comes to a
-/// day, on the basis their share is on (Culprit's scans where they measured them, the workload's window otherwise),
-/// graded as `severity_for_time` grades an amount. For a check that grades the share its own way.
 pub fn amount_severity_of(snapshot: &Snapshot, queries: &[&QueryStat], share: f64) -> Severity {
-    match scans_time_per_day(snapshot, queries) {
-        Some(a_day) => severity_for_amount(a_day * share),
-        None => {
-            let total = snapshot.workload.as_ref().map_or(0.0, |w| w.total_time_ms);
-            severity_for_time_of(snapshot, queries, share * total, 1.0)
-        }
-    }
+    culprit_check_kit::workload_finding::amount_severity_of(snapshot.workload.as_ref(), queries, share)
 }
 
-/// The hours [`severity_for_recent_time`] rates statement `q`'s recent time over: `hours`, or for runs that came in
-/// bursts at least a day, so their total is never extrapolated to a day it didn't run.
 pub fn burst_hours(snapshot: &Snapshot, q: &QueryStat, hours: f64) -> f64 {
-    if ran_in_bursts(snapshot, q) { hours.max(24.0) } else { hours }
+    culprit_check_kit::workload_finding::burst_hours(snapshot.workload.as_ref(), q, hours)
 }
-
-pub use culprit_check_kit::evidence::severity_for_recent_time;
 
 pub fn base_score(severity: Severity) -> f64 {
     culprit_check_kit::severity_score(severity)
 }
 
-pub use culprit_check_kit::workload_finding::QueryImpact;
-
 pub fn query_impact(snapshot: &Snapshot, queries: &[&QueryStat]) -> Option<QueryImpact> {
     culprit_check_kit::workload_finding::query_impact(snapshot.workload.as_ref()?, queries)
 }
 
-/// The database's time a day over Culprit's scans, where they measured one of `queries` ([`culprit_core::Workload::scans_of`]): what
-/// a share of database time over them is a share of. `None` where none of them is read by the scans.
-pub fn scans_time_per_day(snapshot: &Snapshot, queries: &[&QueryStat]) -> Option<f64> {
-    let w = snapshot.workload.as_ref()?;
-    queries.iter().find_map(|q| w.scans_of(q)).map(|s| s.per_day(s.workload_time_ms))
-}
-
-/// Measured workload supporting a query-driven index change, shared by checks and the advisor. Reuse the
-/// existing amount bar and plan materiality bar: fast reads can still matter through sustained aggregate cost.
-/// Schema obligations such as foreign keys have separate evidence and do not use this gate.
 pub(crate) fn index_work_is_material(snapshot: &Snapshot, queries: &[&QueryStat]) -> bool {
-    let current: Vec<_> = queries.iter().copied().filter(|q| !crate::analysis::query_is_history(snapshot, q)).collect();
-    let Some(w) = &snapshot.workload else { return false };
-    let Some(impact) = query_impact(snapshot, &current) else { return false };
-    amount_severity_of(snapshot, &current, impact.share) >= Severity::Medium
-        || current.iter().any(|q| q.executions > 0.0 && w.statement_mean_ms(q) >= culprit_plans::insights::MATERIAL_MS)
+    culprit_check_kit::workload_finding::index_work_is_material(
+        snapshot.workload.as_ref(),
+        snapshot.workload_absence_problem().is_none(),
+        queries,
+    )
 }
 
-/// Absolute query cost and its period on the same basis as the share. Mixed scan intervals cannot honestly be
-/// added into a single measured total; in that case retain the individual evidence rather than inventing a period.
 pub(crate) fn query_cost_context(snapshot: &Snapshot, queries: &[&QueryStat]) -> Option<String> {
-    query_cost_message(snapshot, queries).map(|message| message.render())
-}
-
-pub(crate) fn query_cost_message(snapshot: &Snapshot, queries: &[&QueryStat]) -> Option<Message> {
-    let w = snapshot.workload.as_ref()?;
-    let impact = query_impact(snapshot, queries)?;
-    // What the time is of: all database time, or only the runs the slow query log kept.
-    let of = if crate::analysis::queries::slow_log_only(snapshot) { "slow_log" } else { "database" };
-    let said = |time: f64, span: Message| {
-        crate::message!(
-            "support.cost.time_over",
-            time = MessageValue::Duration(time),
-            of = of,
-            span = span,
-            share = MessageValue::Percent(impact.share)
-        )
-    };
-    if queries.iter().any(|q| w.scans_of(q).is_some()) {
-        if queries.len() != 1 {
-            return None;
-        }
-        let scans = w.scans_of(queries[0])?;
-        Some(said(scans.time_ms, scans.phrase_message()))
-    } else {
-        // Plan-cache shares can weight entries with different ages. Their raw totals are not an amount over one
-        // common interval, so keep their existing per-entry evidence rather than manufacture a matching total.
-        if w.hourly_time_ms.is_some() {
-            return None;
-        }
-        Some(said(queries.iter().map(|q| q.total_time_ms).sum(), w.window_message()))
-    }
+    culprit_check_kit::workload_finding::query_cost_context(snapshot.workload.as_ref(), queries)
 }
 
 #[cfg(test)]
@@ -251,10 +178,7 @@ pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
     f.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(impact.share));
 }
 
-pub fn query_refs(queries: &[&QueryStat]) -> Vec<QueryRef> {
-    queries.iter().map(|q| QueryRef { id: q.id.clone(), plan_node: None, note: None }).collect()
-}
-
+// Cut 5: moves to culprit-mssql.
 /// Coverage established before redaction stays attached to the statement that supplied it.
 pub(crate) fn fits_index_filter(index: &IndexStat, asking: &[&QueryStat]) -> bool {
     let Some(filter) = index.filter.as_deref() else {
@@ -266,21 +190,22 @@ pub(crate) fn fits_index_filter(index: &IndexStat, asking: &[&QueryStat]) -> boo
     !asking.is_empty() && asking.iter().all(|q| culprit_mssql::index_filter::matches(&index.table, filter, &q.text))
 }
 
-/// Inserts, updates and deletes a day on a table, from the clustered index's update counter (SQL Server) or the
-/// table's row counters (Postgres, MySQL), over the days the counters have been accumulating.
 pub(crate) fn writes_per_day(snapshot: &Snapshot, schema: &str, table: &str) -> Option<f64> {
     let base = snapshot.indexes_on(schema, table).find(|i| i.is_clustered || i.is_primary_key).and_then(|i| i.writes);
     let row_writes = snapshot
         .table(schema, table)
         .and_then(|t| Some(t.inserts? + t.updates.unwrap_or(0.0) + t.deletes.unwrap_or(0.0)));
-    let writes = base.or(row_writes)?;
-    // A rate a day only over 20 hours of counters: under that it would be an extrapolation.
-    let days = counter_days(snapshot).filter(|d| per_day_is_measured(*d))?;
-    Some(writes / days)
+    culprit_check_kit::index_findings::table_writes_per_day(
+        base,
+        row_writes,
+        snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
+    )
 }
 
+// Cut 5: moves to culprit-mssql.
 pub(crate) use culprit_mssql::included_columns::LargeIncludes;
 
+// Cut 5: moves to culprit-mssql.
 /// Keep the existing observation and its table's stored allocation together.
 pub(crate) fn large_includes_in(
     snapshot: &Snapshot,
@@ -299,6 +224,7 @@ pub(crate) fn large_includes_in(
     culprit_mssql::included_columns::assess(&snapshot.columns, schema, table, include, apart)
 }
 
+// Cut 5: moves to culprit-mssql.
 /// [`large_includes_in`], and the sentence that says what was left out.
 pub(crate) fn drop_large_includes(
     snapshot: &Snapshot,
@@ -309,6 +235,7 @@ pub(crate) fn drop_large_includes(
     drop_large_includes_in(snapshot, snapshot.server.engine.clone(), schema, table, include)
 }
 
+// Cut 5: moves to culprit-mssql.
 pub(crate) fn drop_large_includes_in(
     snapshot: &Snapshot,
     id: EngineId,
@@ -319,21 +246,8 @@ pub(crate) fn drop_large_includes_in(
     large_includes_in(snapshot, id, schema, table, include).map(|l| l.note(schema, table))
 }
 
-pub fn qualified_in(dialect: &dyn crate::dialect::Dialect, schema: &str, name: &str) -> String {
-    dialect.qualified(&[schema, name])
-}
-
-pub fn index_name(table: &str, columns: &[String]) -> String {
-    let mut name = format!("IX_{table}");
-    for c in columns {
-        name.push('_');
-        name.push_str(&c.replace(' ', ""));
-    }
-    name.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(60).collect()
-}
-
 pub fn supports_online_index_in(snapshot: &Snapshot, profile: &crate::Profile) -> bool {
-    profile.supports_online_rebuild(profile.server_policy(&snapshot.server))
+    culprit_check_kit::index_findings::supports_online_index_in(&snapshot.server, profile)
 }
 
 /// Create an index that holds only the rows `filter` keeps.
@@ -346,7 +260,17 @@ pub fn create_filtered_index_sql_in(
     filter: &str,
     profile: &crate::Profile,
 ) -> Option<String> {
-    index_sql(snapshot, profile, IndexTarget::Catalog { schema, table }, keys, include, Some(filter))
+    let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
+    culprit_check_kit::index_findings::create_filtered_index_sql_in(
+        &snapshot.server,
+        kind,
+        schema,
+        table,
+        keys,
+        include,
+        filter,
+        profile,
+    )
 }
 
 pub(crate) fn create_statement_index_sql_in(
@@ -357,46 +281,16 @@ pub(crate) fn create_statement_index_sql_in(
     keys: &[&str],
     profile: &crate::Profile,
 ) -> Option<String> {
-    index_sql(snapshot, profile, IndexTarget::Statement { table, token, keys }, columns, &[], None)
-}
-
-enum IndexTarget<'a> {
-    Catalog { schema: &'a str, table: &'a str },
-    Statement { table: &'a crate::TableStat, token: &'a str, keys: &'a [&'a str] },
-}
-
-fn index_sql(
-    snapshot: &Snapshot,
-    profile: &crate::Profile,
-    target: IndexTarget<'_>,
-    keys: &[String],
-    include: &[String],
-    filter: Option<&str>,
-) -> Option<String> {
-    use crate::dialect::IndexKeys;
-    use std::borrow::Cow;
-
-    let (table, dialect, target, key_source) = match target {
-        IndexTarget::Catalog { schema, table } => {
-            let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
-            let dialect = profile.table_dialect(kind);
-            (table, dialect, Cow::Owned(dialect.qualified(&[schema, table])), IndexKeys::Catalog)
-        }
-        IndexTarget::Statement { table, token, keys } => {
-            let dialect = profile.table_dialect(table.kind.as_deref());
-            (
-                table.name.as_str(),
-                dialect,
-                Cow::Borrowed(token),
-                IndexKeys::Statement { keys, table_schema: &table.schema },
-            )
-        }
-    };
-    let name = index_name(table, keys);
-    let name = if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
-    let online = if supports_online_index_in(snapshot, profile) { crate::Online::Yes } else { crate::Online::No };
-    let index = crate::NewIndex { target: &target, unique: false, name: &name, keys, include, filter, online };
-    dialect.create_index_with_keys(&index, key_source)
+    culprit_check_kit::index_findings::create_statement_index_sql_in(
+        &snapshot.server,
+        &table.schema,
+        &table.name,
+        table.kind.as_deref(),
+        token,
+        columns,
+        keys,
+        profile,
+    )
 }
 
 pub fn drop_index_for_snapshot_in(
@@ -407,58 +301,30 @@ pub fn drop_index_for_snapshot_in(
     profile: &crate::Profile,
 ) -> String {
     let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
-    profile.table_dialect(kind).drop_index(schema, table, index)
+    culprit_check_kit::index_findings::drop_index_for_table_in(kind, schema, table, index, profile)
 }
 
-/// Days the cumulative counters (index usage, table stats) have been accumulating, from the age their source
-/// supplied. Server metadata can describe a different native owner and does not establish the counters' lifetime.
 pub fn counter_days(snapshot: &Snapshot) -> Option<f64> {
     culprit_check_kit::settings::counter_days(snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours))
 }
 
-/// Whether the counters cover enough time (20 hours) for a per-day rate that isn't an extrapolation.
-pub fn per_day_is_measured(days: f64) -> bool {
-    days * 24.0 >= crate::PER_DAY_MIN_HOURS
-}
-
 pub fn how_many_in(snapshot: &Snapshot, total: f64, days: f64, noun: &str, engine: crate::EngineAccess) -> String {
-    how_many_with(snapshot, total, days, noun, engine.profile(), || since_phrase_in(snapshot, engine))
+    culprit_check_kit::settings::how_many(
+        &snapshot.server,
+        snapshot.workload.as_ref(),
+        snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
+        &snapshot.taken_at,
+        total,
+        days,
+        noun,
+        engine.profile(),
+    )
 }
 
-fn how_many_with(
-    snapshot: &Snapshot,
-    total: f64,
-    days: f64,
-    noun: &str,
-    profile: &crate::Profile,
-    since: impl FnOnce() -> String,
-) -> String {
-    // Counters that may have started long after the server did have no length to divide by: said as counted.
-    if counters_measure_a_day_in(snapshot, days, profile) {
-        let per_day = total / days;
-        crate::t!("common.how_many.per_day", count = format::count(per_day), noun = counted(noun, per_day.round()))
-    } else {
-        crate::t!("common.how_many.since", count = format::count(total), noun = counted(noun, total), since = since())
-    }
-}
-
-/// A counted noun for `n` of it, in the current language: `noun` is the key of a plural message, such as
-/// `common.noun.time` (`{n, plural, one {time} other {times}}`).
-pub fn counted(noun: &str, n: f64) -> String {
-    crate::i18n::t(noun, &[("n", crate::i18n::Arg::Number(n))])
-}
-
-/// [`per_day_is_measured`] for counters of this snapshot: also never on counters that may have been reset since the
-/// server started ([`counters_may_be_reset_in`]), whose length is unknown.
 pub fn counters_measure_a_day_in(snapshot: &Snapshot, days: f64, profile: &crate::Profile) -> bool {
-    per_day_is_measured(days) && !counters_may_be_reset_in(snapshot, profile)
+    culprit_check_kit::settings::counters_measure_a_day(&snapshot.server, snapshot.workload.as_ref(), days, profile)
 }
 
-/// Whether MySQL's or MariaDB's performance_schema counters (table and index I/O, as well as statements) may have
-/// started after the server did: its statement digests begin well after the start. They were truncated then (setup
-/// scripts and `sys.ps_truncate_all_tables()` truncate the table and index counters with them), or no statement ran
-/// before; either way the counters' length is unknown, so they are named "since the server started or its
-/// performance_schema counters were last reset", with no span and no rate a day.
 #[cfg(test)]
 pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
     counters_may_be_reset_in(snapshot, {
@@ -477,10 +343,6 @@ pub fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &crate::Profile) -
     )
 }
 
-/// Days the usage counters have surely counted, for a claim of absence (an index never read, a table never deleted
-/// from): their age ([`counter_days`]), or, where performance_schema's may have been reset since the server started
-/// ([`counters_may_be_reset_in`]), the days its statement digests have counted: they start over together, so the server's
-/// uptime, which a reset leaves as it was, says nothing about how long the counters have watched.
 #[cfg(test)]
 fn watched_days(snapshot: &Snapshot) -> Option<f64> {
     watched_days_in(snapshot, {
@@ -492,132 +354,33 @@ fn watched_days(snapshot: &Snapshot) -> Option<f64> {
 }
 
 pub fn watched_days_in(snapshot: &Snapshot, profile: &crate::Profile) -> Option<f64> {
-    if profile.per_node_index_usage_resets() {
-        if !snapshot
-            .source_outcome(crate::source_id::DOCDB_INDEX_USAGE)
-            .is_some_and(|o| matches!(o.state, crate::SourceState::Collected | crate::SourceState::Empty))
-        {
-            return None;
-        }
-        // Each contributing node can reset independently. The latest proven reset bounds absence, but cannot be
-        // used as the denominator of older positive totals from the other nodes.
-        return snapshot
-            .indexes
-            .iter()
-            .filter(|i| i.reads.is_some())
-            .map(|i| days_between(i.counters_since.as_deref()?, &snapshot.taken_at))
-            .collect::<Option<Vec<_>>>()?
-            .into_iter()
-            .filter(|d| *d >= 0.0)
-            .reduce(f64::min);
-    }
-    if counters_may_be_reset_in(snapshot, profile) {
-        return snapshot.workload.as_ref().and_then(|w| w.measurement_hours()).map(|hours| hours / 24.0);
-    }
-    counter_days(snapshot)
-}
-
-/// Whether the counters started at a statistics reset rather than at the last restart (PostgreSQL keeps statistics
-/// across a clean restart, and `pg_stat_reset()` starts them over without one).
-fn counters_since_reset(snapshot: &Snapshot, engine: crate::EngineAccess) -> bool {
-    use crate::engines::CounterResetBasis;
-    match engine.profile().counter_reset_basis() {
-        CounterResetBasis::AlwaysResetTimestamp => snapshot.pressure.as_ref().and_then(|p| p.uptime_hours).is_some(),
-        CounterResetBasis::CompareWithServerStart => {
-            let (Some(hours), Some(started)) =
-                (snapshot.pressure.as_ref().and_then(|p| p.uptime_hours), snapshot.server.started_at.as_deref())
-            else {
-                return false;
-            };
-            days_between(started, &snapshot.taken_at).map(|d| d * 24.0).is_some_and(|h| (h - hours).abs() > 0.1)
-        }
-        CounterResetBasis::ServerRestart => false,
-    }
-}
-
-pub fn days_between(from: &str, to: &str) -> Option<f64> {
-    let a = parse_epoch_seconds(from)?;
-    let b = parse_epoch_seconds(to)?;
-    Some((b - a) / 86_400.0)
-}
-
-/// Seconds since 1970 for an ISO timestamp (`2026-10-14T08:54:29Z`, with or without an offset); None for anything
-/// that isn't a real date and time. The one parser is `culprit_core::format::epoch_seconds`.
-pub fn parse_epoch_seconds(text: &str) -> Option<f64> {
-    crate::format::epoch_seconds(text)
-}
-
-/// How long the server's counters have counted: since what, and for how long when that is known.
-enum Counted {
-    /// Only since what ("since the server last restarted"), with no span.
-    Since(String),
-    Days {
-        days: String,
-        since: String,
-    },
-    Hours {
-        n: f64,
-        since: String,
-    },
-    Minutes {
-        n: f64,
-        since: String,
-    },
-}
-
-fn counted_since(snapshot: &Snapshot, engine: crate::EngineAccess) -> Counted {
-    let profile = engine.profile();
-    if counter_days(snapshot).is_none()
-        && let Some(key) = profile.unknown_counter_start_key(profile.server_policy(&snapshot.server))
-    {
-        return Counted::Since(crate::i18n::t(key, &[]));
-    }
-    // MariaDB's userstat counters run from when userstat was turned on (or flushed), which the server doesn't say —
-    // even when server uptime is known!
-    if let Some(key) = profile
-        .unknown_counter_start_key(profile.server_policy(&snapshot.server))
-        .filter(|k| *k == crate::key!("support.since.userstat"))
-    {
-        return Counted::Since(crate::i18n::t(key, &[]));
-    }
-    // Truncated with the statements (`sys.ps_truncate_all_tables`), the table and index counters' start is unknown:
-    // named for what it may be, with no span.
-    if counters_may_be_reset_in(snapshot, profile) {
-        return Counted::Since(t!("support.since.performance_schema"));
-    }
-    let since =
-        if counters_since_reset(snapshot, engine) { t!("support.since.reset") } else { t!("support.since.restart") };
-    match counter_days(snapshot) {
-        Some(days) if days >= 2.0 => Counted::Days { days: days_counted(days), since },
-        Some(days) if days * 24.0 < 1.0 => Counted::Minutes { n: (days * 24.0 * 60.0).round().max(1.0), since },
-        // An hour and a half or more rounds to 2 hours: "in the hour" is under that.
-        Some(days) => Counted::Hours { n: (days * 24.0).round(), since },
-        None => Counted::Since(t!("support.since.unknown")),
-    }
+    culprit_check_kit::settings::watched_days(
+        &snapshot.server,
+        snapshot.workload.as_ref(),
+        snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
+        &snapshot.taken_at,
+        &snapshot.sources,
+        crate::source_id::DOCDB_INDEX_USAGE,
+        snapshot.indexes.iter().filter(|i| i.reads.is_some()).map(|i| i.counters_since.as_deref()),
+        profile,
+    )
 }
 
 pub fn since_phrase_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> String {
-    match counted_since(snapshot, engine) {
-        Counted::Since(since) => since,
-        Counted::Days { days, since } => t!("support.since.days", days = days, since = since),
-        Counted::Hours { n, since } => t!("support.since.hours", n = n, since = since),
-        Counted::Minutes { n, since } => t!("support.since.minutes", n = n, since = since),
-    }
+    culprit_check_kit::settings::since_phrase(
+        &snapshot.server,
+        snapshot.workload.as_ref(),
+        snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
+        &snapshot.taken_at,
+        engine.profile(),
+    )
 }
-
-/// Days counted, never more than were: a tenth under 10 (9.51 days are "9.5", not "10"), whole days from 10 on. One
-/// implementation for prose, metrics (`format::days`) and the app's `format.ts`.
-pub use crate::format::days_counted;
 
 #[cfg(test)]
 pub fn runs_phrase(snapshot: &Snapshot, executions: f64) -> String {
     culprit_check_kit::workload_finding::runs_phrase(snapshot.workload.as_ref(), executions)
 }
 
-/// How often statement `q` ran, for a sentence that names its window right after it ("It ran {} at 2 ms on average:
-/// 25% of all database time in the last 6 days"): the count and, where it's part of the answer, when
-/// ([`culprit_core::Workload::cadence`]). A rate a day only for runs that came that way: "750 times" and ", on Oct 11,
-/// 15:51–15:55 UTC" for a burst, the count alone for fewer runs than the window has days.
 #[cfg(test)]
 pub fn statement_runs(snapshot: &Snapshot, q: &QueryStat) -> (String, String) {
     culprit_check_kit::workload_finding::statement_runs(snapshot.workload.as_ref(), q)
@@ -628,184 +391,87 @@ pub fn runs_of(snapshot: &Snapshot, q: &QueryStat) -> String {
     culprit_check_kit::workload_finding::runs_of(snapshot.workload.as_ref(), q)
 }
 
-/// How often statements ran together, said whole: [`runs_of`] for one; for several a rate a day only where every one
-/// of them ran that way ([`culprit_core::Workload::runs_per_day_of`]), otherwise what was counted and over how long.
 #[cfg(test)]
 pub fn runs_of_all(snapshot: &Snapshot, queries: &[&QueryStat]) -> String {
     culprit_check_kit::workload_finding::runs_of_all(snapshot.workload.as_ref(), queries)
 }
 
-/// Whether statement `q`'s runs came in bursts ([`culprit_core::Cadence::Burst`]): said by when they came, graded on
-/// their total.
-pub fn ran_in_bursts(snapshot: &Snapshot, q: &QueryStat) -> bool {
-    snapshot.workload.as_ref().is_some_and(|w| w.cadence(q).is_burst())
-}
-
-/// What Culprit's own scans measured of `q` on a source of running totals, as the sentence that says what it costs,
-/// where they measured it ([`culprit_core::Workload::scans_of`]): what runs now, with the totals since the source began
-/// counting beside it where those differ twofold ([`culprit_core::Workload::totals_beside`]). `of` names what the share
-/// is of ("of all database time"). "It ran about 1.7K times a day at 4.0 ms on average over 74 hours of Culprit's own
-/// scans: 43% of all database time in them (about 388 runs a day and 2.6 ms on average over the 1277 days since
-/// statistics were reset)."
 #[cfg(test)]
 pub fn scans_sentence(snapshot: &Snapshot, q: &QueryStat, of: &str) -> Option<String> {
     culprit_check_kit::workload_finding::scans_sentence(snapshot.workload.as_ref(), q, of)
 }
 
-/// Absolute cost of the same distinct statements the top-findings share counts.
 pub(crate) fn top_findings_cost<'a>(
     snapshot: &'a Snapshot,
     findings: impl IntoIterator<Item = &'a Finding>,
 ) -> Option<String> {
-    top_findings_cost_message(snapshot, findings).map(|message| message.render())
+    culprit_check_kit::workload_finding::top_findings_cost(
+        snapshot.workload.as_ref(),
+        findings.into_iter().map(|f| &f.base),
+    )
 }
 
 pub(crate) fn top_findings_cost_message<'a>(
     snapshot: &'a Snapshot,
     findings: impl IntoIterator<Item = &'a Finding>,
 ) -> Option<Message> {
-    query_cost_message(snapshot, &top_queries(snapshot, findings))
+    culprit_check_kit::workload_finding::top_findings_cost_message(
+        snapshot.workload.as_ref(),
+        findings.into_iter().map(|f| &f.base),
+    )
 }
 
-/// The distinct statements behind the top three active findings.
-fn top_queries<'a>(
-    snapshot: &'a Snapshot,
-    findings: impl IntoIterator<Item = &'a crate::Finding>,
-) -> Vec<&'a QueryStat> {
-    let Some(w) = snapshot.workload.as_ref() else { return Vec::new() };
-    let ids: std::collections::BTreeSet<&str> = findings
-        .into_iter()
-        .filter(|f| f.is_actionable())
-        .take(3)
-        .flat_map(|f| f.queries.iter().map(|q| q.id.as_str()))
-        .collect();
-    w.queries.iter().filter(|q| ids.contains(q.id.as_str())).collect()
-}
-
-/// Share of database time behind the top three active findings: their distinct queries, each counted once, so
-/// two findings about the same query don't double it. The one number both the summary and the dashboard state. A
-/// statement Culprit's scans measured counts at its share over them ([`culprit_core::Workload::statement_share`]).
 pub fn top_findings_share<'a>(
     snapshot: &'a Snapshot,
     findings: impl IntoIterator<Item = &'a crate::Finding>,
 ) -> Option<f64> {
-    let w = snapshot.workload.as_ref()?;
-    let queries = top_queries(snapshot, findings);
-    if queries.is_empty() {
-        return None;
-    }
-    let share: f64 = queries
-        .iter()
-        .map(|q| if w.scans_of(q).is_some() { w.statement_share(q) } else { w.share(q.total_time_ms) })
-        .sum();
-    Some(share.min(1.0))
+    culprit_check_kit::workload_finding::top_findings_share(
+        snapshot.workload.as_ref(),
+        findings.into_iter().map(|f| &f.base),
+    )
 }
 
-/// What the share behind the top three active findings ([`top_findings_share`]) is over, when Culprit's scans measured
-/// every statement behind them: "89 hours of Culprit's scans". `None` otherwise: it is over the workload's window.
 pub fn top_findings_scans_message<'a>(
     snapshot: &'a Snapshot,
     findings: impl IntoIterator<Item = &'a crate::Finding>,
 ) -> Option<Message> {
-    let w = snapshot.workload.as_ref()?;
-    let spans: Option<Vec<crate::ScanSpan>> = top_queries(snapshot, findings).iter().map(|q| w.scans_of(q)).collect();
-    spans?.into_iter().max_by(|a, b| a.hours.total_cmp(&b.hours)).map(|s| s.phrase_message())
+    culprit_check_kit::workload_finding::top_findings_scans_message(
+        snapshot.workload.as_ref(),
+        findings.into_iter().map(|f| &f.base),
+    )
 }
 
-/// "the last 7 days" for windowed history, "the 35 minutes since statistics were reset" for cumulative counters.
-pub fn window_phrase(workload: &crate::Workload) -> String {
-    workload.window_phrase()
-}
-
-/// The window a summary names: the one the scan asked for. Query Store keeps whole intervals (an hour by default), so
-/// `--window 6h` reads up to an interval more, and the rounding is said when it shows: "the last 6 hours (Query Store
-/// keeps whole intervals, so this covers 7)". Data that covers less than asked for is named as it is.
 pub(crate) fn summary_window_with(
     snapshot: &Snapshot,
     profile: impl FnOnce() -> &'static crate::Profile,
 ) -> Option<Message> {
-    let w = snapshot.workload.as_ref()?;
-    let asked = snapshot.options.as_ref().map(|o| f64::from(o.window_in_minutes()) / 60.0);
-    let Some(asked) = asked.filter(|a| {
-        w.is_windowed()
-            && profile().rounds_windowed_workload_to_intervals()
-            && w.measurement_hours().is_some_and(|hours| hours > *a)
-            && w.measurement_hours().is_some_and(|hours| hours <= a + 1.5)
-    }) else {
-        return Some(w.window_message());
-    };
-    use crate::SpanLength::{Days, Hours, Minutes};
-    let (said, covered) = (crate::span_length(asked), crate::span_length(w.measurement_hours().unwrap_or_default()));
-    let window = crate::last_span_message(asked);
-    if said == covered {
-        return Some(window);
-    }
-    // "7" after "6 hours"; the unit too when it differs (in its unit, or one against several).
-    let covered = match (said, covered) {
-        (Days(a), Days(n)) | (Hours(a), Hours(n)) | (Minutes(a), Minutes(n)) if (a == 1.0) == (n == 1.0) => {
-            MessageValue::Digits(n.to_string())
-        }
-        _ => crate::span_words_message(w.measurement_hours().unwrap_or_default()).into(),
-    };
-    Some(crate::message!("support.window.query_store_intervals", window = window, covered = covered))
+    culprit_check_kit::workload_finding::summary_window_with(
+        snapshot.workload.as_ref(),
+        snapshot.options.as_ref(),
+        profile,
+    )
 }
 
-/// `value` from the workload window as a daily rate for comparing with a threshold, over at least an hour of data
-/// ([`culprit_core::RATE_MIN_HOURS`]); None under that, so minutes of history never pass for a busy day. Sentences that
-/// say "a day" use [`culprit_core::Workload::per_day_measured`] or [`runs_phrase`] instead.
 pub fn rate_per_day(snapshot: &Snapshot, value: f64) -> Option<f64> {
     snapshot.workload.as_ref()?.rate_per_day(value)
 }
 
-/// [`rate_per_day`] for a part of statements' counts (`value` of `queries`' runs, time, rows or log), at the pace their
-/// runs came ([`culprit_core::Workload::rate_per_day_of`]): a burst's total, never extrapolated to a day; runs on a few
-/// days over those days. With several statements, each one's part in proportion to its time (its runs where none has
-/// any). Every statement-level threshold a day (a "busy" bar, an amount behind a severity) is judged on it.
-pub fn rate_per_day_of(snapshot: &Snapshot, queries: &[&QueryStat], value: f64) -> Option<f64> {
-    let w = snapshot.workload.as_ref()?;
-    culprit_check_kit::workload_finding::rate_per_day_of(w, queries, value)
-}
-
-/// Days of cumulative counters (see [`counter_days`]) when they cover at least an hour
-/// ([`culprit_core::RATE_MIN_HOURS`]): enough to compare a rate with a threshold. Sentences that say "a day" also need
-/// [`per_day_is_measured`], or say what was counted with [`how_many`].
 pub fn counter_days_for_rate(snapshot: &Snapshot) -> Option<f64> {
-    counter_days(snapshot).filter(|d| d * 24.0 >= crate::RATE_MIN_HOURS)
+    culprit_check_kit::settings::counter_days_for_rate(snapshot.pressure.as_ref().and_then(|p| p.uptime_hours))
 }
 
-/// A cumulative counter's `total` (since the server started or statistics were reset) as a daily rate for comparing
-/// with a threshold (see [`counter_days_for_rate`]).
 pub fn counter_rate_per_day(snapshot: &Snapshot, total: f64) -> Option<f64> {
-    counter_days_for_rate(snapshot).map(|d| total / d)
+    culprit_check_kit::settings::counter_rate_per_day(snapshot.pressure.as_ref().and_then(|p| p.uptime_hours), total)
 }
 
-/// A counter's own declared reset, without borrowing the server or workload clock.
 pub fn counter_days_since(snapshot: &Snapshot, reset: &crate::ResetMarker) -> Option<f64> {
-    crate::counter_rates::counter_span_seconds(reset, &snapshot.taken_at).map(|seconds| seconds / 86400.0)
+    culprit_check_kit::settings::counter_days_since(reset, &snapshot.taken_at)
 }
+
 pub fn counter_rate_per_day_since(snapshot: &Snapshot, total: f64, reset: &crate::ResetMarker) -> Option<f64> {
-    counter_days_since(snapshot, reset)
-        .and_then(|days| crate::counter_rates::AdmittedCounterRate::new(total, days * 86400.0))
-        .map(crate::counter_rates::AdmittedCounterRate::per_day)
+    culprit_check_kit::settings::counter_rate_per_day_since(total, reset, &snapshot.taken_at)
 }
 
-pub fn lower_set(items: &[String]) -> Vec<String> {
-    let mut v: Vec<String> = items.iter().map(|s| s.to_ascii_lowercase()).collect();
-    v.sort();
-    v.dedup();
-    v
-}
-
-pub use crate::SettingChange;
-
-/// How to change a server setting where this server runs. On a server you manage it is SQL, as the engine spells it
-/// (`Profile::change_setting`: `ALTER SYSTEM` and a reload on PostgreSQL, `SET PERSIST`/`SET GLOBAL` on MySQL and
-/// MariaDB…); a managed service refuses those, so there it is the platform's own control (a DB parameter group, server
-/// parameters, database flags) and no SQL. A setting the engine keeps per database, which the database's owner may set
-/// (`Profile::database_setting`: PostgreSQL's `random_page_cost`, `work_mem`), is set for this database first there:
-/// it changes nothing else on the instance and needs no parameter group or reboot; the platform's control is the
-/// route for every database. Every check that suggests a setting words it with this, so advice is always something the
-/// reader can run.
 #[cfg(test)]
 fn setting_change(server: &crate::ServerInfo, name: &str, value: &str) -> SettingChange {
     setting_change_in(server, name, value, {
@@ -815,10 +481,6 @@ fn setting_change(server: &crate::ServerInfo, name: &str, value: &str) -> Settin
         owner.spec()
     })
 }
-
-pub use culprit_check_kit::settings::setting_change as setting_change_in;
-
-pub use culprit_check_kit::lock_advice::LockHolder;
 
 #[cfg(test)]
 fn log_next_waits(snapshot: &Snapshot, slow_ms: Option<f64>) -> LockHolder {
@@ -833,6 +495,7 @@ pub fn log_next_waits_in(snapshot: &Snapshot, slower_than: Option<f64>, profile:
     log_lock_waits(&snapshot.server, &snapshot.settings, slower_than, profile)
 }
 
+// Cut 5: moves to engine knowledge dispatch (Postgres / MySQL lock capture).
 pub(crate) fn log_lock_waits(
     server: &crate::ServerInfo,
     settings: &[culprit_model::catalog::Setting],
@@ -860,9 +523,6 @@ fn lock_advice(snapshot: &Snapshot, query: &QueryStat, waits: Option<f64>) -> cu
     )
 }
 
-/// How to find what holds the locks statement `q` waits for, in the words every check that names a lock wait uses: Live
-/// while it waits, where its waits come at least once an hour (`waits`, at least; every run without it); otherwise the
-/// next ones logged ([`log_next_waits`]); and for a statement that no longer runs, nothing to catch until it comes back.
 pub fn find_lock_holder_in(
     snapshot: &Snapshot,
     q: &QueryStat,
@@ -881,6 +541,7 @@ pub fn find_lock_holder_in(
     )
 }
 
+// Cut 5: moves to culprit-mssql.
 /// A statistic a plan was compiled with, as SQL Server's plan XML names it (its `StatisticsInfo`, kept in the plan's raw
 /// XML; the parser keeps nothing else of it): unquoted names.
 pub struct PlanStatistic {
@@ -889,6 +550,7 @@ pub struct PlanStatistic {
     pub name: String,
 }
 
+// Cut 5: moves to culprit-mssql.
 /// The statistics `plan` was compiled with ([`PlanStatistic`]): none for a plan without raw XML, or another engine's.
 pub fn plan_statistics(plan: &crate::Plan) -> Vec<PlanStatistic> {
     let Some(raw) = plan.raw.as_deref() else { return Vec::new() };

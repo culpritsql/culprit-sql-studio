@@ -4,8 +4,9 @@ use super::{
     is_monitoring_query_in, is_monitoring_text, log_next_waits, mentions_word, parse_epoch_seconds, query_cost_context,
     query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change,
     severity_for_statement_share, severity_for_time_of, statement_handle, statement_handle_of, statement_runs,
-    statistics_maintenance_table, t, watched_days,
+    statistics_maintenance_table, watched_days,
 };
+use crate::t;
 use culprit_model::Capability;
 
 #[test]
@@ -475,14 +476,6 @@ fn native_internal_catalog_reads_are_not_application_queries() {
         .count(),
         1
     );
-}
-
-#[test]
-fn epoch_parsing_handles_offsets() {
-    let a = parse_epoch_seconds("2026-10-01T00:00:00Z").unwrap();
-    let b = parse_epoch_seconds("2026-10-01T02:00:00+02:00").unwrap();
-    assert_eq!(a, b);
-    assert_eq!(days_between("2026-10-01T00:00:00Z", "2026-10-11 12:00:00").unwrap(), 10.5);
 }
 
 #[test]

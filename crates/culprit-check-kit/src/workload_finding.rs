@@ -1,10 +1,15 @@
 //! Measured statement impact and wording shared by workload diagnoses.
 
+use std::collections::BTreeSet;
+
 use crate::{Evidence, ImpactEvidence, ScoreBasis};
-use culprit_model::finding::QueryRef;
-use culprit_model::span::{SpanLength, last_span, span_length};
-use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{Profile, format, t};
+use culprit_model::finding::{Finding, QueryRef};
+use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::plan::MATERIAL_MS;
+use culprit_model::snapshot_options::SnapshotOptions;
+use culprit_model::span::{SpanLength, last_span, last_span_message, span_length, span_words_message};
+use culprit_model::workload::{QueryStat, ScanSpan, Workload};
+use culprit_model::{Profile, Severity, WorkloadKind, format, message, t};
 
 fn workload_window_phrase<P, C, V, W, T>(
     workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
@@ -379,4 +384,251 @@ pub fn scans_sentence<P, C, V, W, T>(
             t!("support.scans.steady", runs = runs, mean = mean, average = average, span = span, share = share, of = of)
         }
     })
+}
+
+pub fn slow_log_only<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>) -> bool {
+    workload.is_some_and(|w| w.kind() == Some(WorkloadKind::SlowLog))
+}
+
+/// The database's time a day over Culprit's scans, where they measured one of `queries` (`Workload::scans_of`): what
+/// a share of database time over them is a share of. `None` where none of them is read by the scans.
+pub fn scans_time_per_day<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+) -> Option<f64> {
+    let w = workload?;
+    queries.iter().find_map(|q| w.scans_of(q)).map(|s| s.per_day(s.workload_time_ms))
+}
+
+/// Whether statement `q`'s runs came in bursts (`Cadence::Burst`): said by when they came, graded on their total.
+pub fn ran_in_bursts<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, q: &QueryStat<P, C, V, W, T>) -> bool {
+    workload.is_some_and(|w| w.cadence(q).is_burst())
+}
+
+/// The hours `severity_for_recent_time` rates statement `q`'s recent time over: `hours`, or for runs that came in
+/// bursts at least a day, so their total is never extrapolated to a day it didn't run.
+pub fn burst_hours<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    q: &QueryStat<P, C, V, W, T>,
+    hours: f64,
+) -> f64 {
+    if ran_in_bursts(workload, q) { hours.max(24.0) } else { hours }
+}
+
+/// Severity for a finding from the database time behind it (`time_ms` in the workload's window, `share` of all of it).
+pub fn severity_for_time<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    time_ms: f64,
+    share: f64,
+) -> Severity {
+    let a_day = workload.and_then(|w| w.rate_per_day(time_ms));
+    crate::evidence::severity_for_workload_time(workload, a_day, time_ms, share)
+}
+
+/// [`severity_for_time`] for time spent by statements (`time_ms` of `queries`' time), graded at the pace their runs
+/// came (`rate_per_day_of`): a burst on its total, never extrapolated to a day.
+pub fn severity_for_time_of<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+    time_ms: f64,
+    share: f64,
+) -> Severity {
+    let a_day = workload.and_then(|w| rate_per_day_of(w, queries, time_ms));
+    crate::evidence::severity_for_workload_time(workload, a_day, time_ms, share)
+}
+
+/// [`severity_for_time_of`] for a share of all the workload's database time spent by `queries`.
+pub fn severity_for_share_of<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+    share: f64,
+) -> Severity {
+    let total = workload.map_or(0.0, |w| w.total_time_ms);
+    severity_for_time_of(workload, queries, share * total, share)
+}
+
+/// The grade of `queries`' whole impact ([`query_impact`]).
+pub fn severity_for_impact<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+    impact: &QueryImpact,
+) -> Severity {
+    match workload {
+        Some(w) => severity_for_statement_share(w, queries, impact.share),
+        None => severity_for_share_of(None, queries, impact.share),
+    }
+}
+
+/// The amount alone of [`severity_for_statement_share`]: what `share` of database time spent by `queries` comes to a
+/// day, on the basis their share is on, graded as `severity_for_time` grades an amount.
+pub fn amount_severity_of<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+    share: f64,
+) -> Severity {
+    match scans_time_per_day(workload, queries) {
+        Some(a_day) => crate::evidence::severity_for_amount(a_day * share),
+        None => {
+            let total = workload.map_or(0.0, |w| w.total_time_ms);
+            severity_for_time_of(workload, queries, share * total, 1.0)
+        }
+    }
+}
+
+/// Measured workload supporting a query-driven index change, shared by checks and the advisor. Reuse the
+/// existing amount bar and plan materiality bar: fast reads can still matter through sustained aggregate cost.
+pub fn index_work_is_material<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    complete_workload: bool,
+    queries: &[&QueryStat<P, C, V, W, T>],
+) -> bool {
+    let Some(w) = workload else { return false };
+    let current: Vec<_> =
+        queries.iter().copied().filter(|q| !crate::evidence::query_is_history(w, q, complete_workload)).collect();
+    let Some(impact) = query_impact(w, &current) else { return false };
+    amount_severity_of(Some(w), &current, impact.share) >= Severity::Medium
+        || current.iter().any(|q| q.executions > 0.0 && w.statement_mean_ms(q) >= MATERIAL_MS)
+}
+
+/// Absolute query cost and its period on the same basis as the share. Mixed scan intervals cannot honestly be
+/// added into a single measured total; in that case retain the individual evidence rather than inventing a period.
+pub fn query_cost_context<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+) -> Option<String> {
+    query_cost_message(workload, queries).map(|message| message.render())
+}
+
+pub fn query_cost_message<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    queries: &[&QueryStat<P, C, V, W, T>],
+) -> Option<Message> {
+    let w = workload?;
+    let impact = query_impact(w, queries)?;
+    // What the time is of: all database time, or only the runs the slow query log kept.
+    let of = if slow_log_only(Some(w)) { "slow_log" } else { "database" };
+    let said = |time: f64, span: Message| {
+        message!(
+            "support.cost.time_over",
+            time = MessageValue::Duration(time),
+            of = of,
+            span = span,
+            share = MessageValue::Percent(impact.share)
+        )
+    };
+    if queries.iter().any(|q| w.scans_of(q).is_some()) {
+        if queries.len() != 1 {
+            return None;
+        }
+        let scans = w.scans_of(queries[0])?;
+        Some(said(scans.time_ms, scans.phrase_message()))
+    } else {
+        // Plan-cache shares can weight entries with different ages. Their raw totals are not an amount over one
+        // common interval, so keep their existing per-entry evidence rather than manufacture a matching total.
+        if w.hourly_time_ms.is_some() {
+            return None;
+        }
+        Some(said(queries.iter().map(|q| q.total_time_ms).sum(), w.window_message()))
+    }
+}
+
+pub fn query_refs<P, C, V, W, T>(queries: &[&QueryStat<P, C, V, W, T>]) -> Vec<QueryRef> {
+    queries.iter().map(|q| QueryRef { id: q.id.clone(), plan_node: None, note: None }).collect()
+}
+
+/// The distinct statements behind the top three active findings.
+pub fn top_queries<'a, P, C, V, W, T, F: 'a>(
+    workload: Option<&'a Workload<P, C, V, W, T>>,
+    findings: impl IntoIterator<Item = &'a Finding<F>>,
+) -> Vec<&'a QueryStat<P, C, V, W, T>> {
+    let Some(w) = workload else { return Vec::new() };
+    let ids: BTreeSet<&str> = findings
+        .into_iter()
+        .filter(|f| f.is_actionable())
+        .take(3)
+        .flat_map(|f| f.queries.iter().map(|q| q.id.as_str()))
+        .collect();
+    w.queries.iter().filter(|q| ids.contains(q.id.as_str())).collect()
+}
+
+/// Absolute cost of the same distinct statements the top-findings share counts.
+pub fn top_findings_cost<'a, P, C, V, W, T, F: 'a>(
+    workload: Option<&'a Workload<P, C, V, W, T>>,
+    findings: impl IntoIterator<Item = &'a Finding<F>>,
+) -> Option<String> {
+    top_findings_cost_message(workload, findings).map(|message| message.render())
+}
+
+pub fn top_findings_cost_message<'a, P, C, V, W, T, F: 'a>(
+    workload: Option<&'a Workload<P, C, V, W, T>>,
+    findings: impl IntoIterator<Item = &'a Finding<F>>,
+) -> Option<Message> {
+    query_cost_message(workload, &top_queries(workload, findings))
+}
+
+/// Share of database time behind the top three active findings: their distinct queries, each counted once, so
+/// two findings about the same query don't double it.
+pub fn top_findings_share<'a, P, C, V, W, T, F: 'a>(
+    workload: Option<&'a Workload<P, C, V, W, T>>,
+    findings: impl IntoIterator<Item = &'a Finding<F>>,
+) -> Option<f64> {
+    let w = workload?;
+    let queries = top_queries(Some(w), findings);
+    if queries.is_empty() {
+        return None;
+    }
+    let share: f64 = queries
+        .iter()
+        .map(|q| if w.scans_of(q).is_some() { w.statement_share(q) } else { w.share(q.total_time_ms) })
+        .sum();
+    Some(share.min(1.0))
+}
+
+/// What the share behind the top three active findings ([`top_findings_share`]) is over, when Culprit's scans measured
+/// every statement behind them: "89 hours of Culprit's scans". `None` otherwise: it is over the workload's window.
+pub fn top_findings_scans_message<'a, P, C, V, W, T, F: 'a>(
+    workload: Option<&'a Workload<P, C, V, W, T>>,
+    findings: impl IntoIterator<Item = &'a Finding<F>>,
+) -> Option<Message> {
+    let w = workload?;
+    let spans: Option<Vec<ScanSpan>> = top_queries(Some(w), findings).iter().map(|q| w.scans_of(q)).collect();
+    spans?.into_iter().max_by(|a, b| a.hours.total_cmp(&b.hours)).map(|s| s.phrase_message())
+}
+
+/// "the last 7 days" for windowed history, "the 35 minutes since statistics were reset" for cumulative counters.
+pub fn window_phrase<P, C, V, W, T>(workload: &Workload<P, C, V, W, T>) -> String {
+    workload.window_phrase()
+}
+
+/// The window a summary names: the one the scan asked for. Query Store keeps whole intervals (an hour by default), so
+/// `--window 6h` reads up to an interval more, and the rounding is said when it shows.
+pub fn summary_window_with<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    options: Option<&SnapshotOptions>,
+    profile: impl FnOnce() -> &'static Profile,
+) -> Option<Message> {
+    let w = workload?;
+    let asked = options.map(|o| f64::from(o.window_in_minutes()) / 60.0);
+    let Some(asked) = asked.filter(|a| {
+        w.is_windowed()
+            && profile().rounds_windowed_workload_to_intervals()
+            && w.measurement_hours().is_some_and(|hours| hours > *a)
+            && w.measurement_hours().is_some_and(|hours| hours <= a + 1.5)
+    }) else {
+        return Some(w.window_message());
+    };
+    use SpanLength::{Days, Hours, Minutes};
+    let (said, covered) = (span_length(asked), span_length(w.measurement_hours().unwrap_or_default()));
+    let window = last_span_message(asked);
+    if said == covered {
+        return Some(window);
+    }
+    // "7" after "6 hours"; the unit too when it differs (in its unit, or one against several).
+    let covered = match (said, covered) {
+        (Days(a), Days(n)) | (Hours(a), Hours(n)) | (Minutes(a), Minutes(n)) if (a == 1.0) == (n == 1.0) => {
+            MessageValue::Digits(n.to_string())
+        }
+        _ => span_words_message(w.measurement_hours().unwrap_or_default()).into(),
+    };
+    Some(message!("support.window.query_store_intervals", window = window, covered = covered))
 }
