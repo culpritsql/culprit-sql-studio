@@ -1,9 +1,9 @@
 use super::*;
 use culprit_core::{
     ErrorCode, MeasurementScope, SnapshotOptIn, SourceState,
-    telemetry::{CollectionBudget, CollectionStop, SourceShutdown},
+    telemetry::{CollectionBudget, SourceShutdown},
 };
-use culprit_pgwire_host::{NativeRead, QueryRead};
+use culprit_pgwire_host::NativeRead;
 use culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS as SOURCE_NAME;
 use culprit_postgres_provider::native_test_support::scripted::{Reader, metadata_with, row};
 use inspection::collect_memory as collect_from;

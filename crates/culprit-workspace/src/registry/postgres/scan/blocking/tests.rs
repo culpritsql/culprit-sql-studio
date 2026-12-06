@@ -1,7 +1,6 @@
 use super::*;
 
 use culprit_postgres_knowledge::family::activity::{query_for_version, query_layout};
-use std::collections::VecDeque;
 
 fn selected_evidence(frame: &ActivityFrame) -> culprit_core::telemetry::ActivityEvidence {
     let rows = frame
@@ -126,6 +125,7 @@ async fn only_reached_cross_database_blockers_join_the_same_native_frame_and_gua
         Ok(vec![edges(20, &[30])]),
         Ok(vec![context(idle, &[20])]),
         Ok(vec![lock(10), lock(20)]),
+        Ok(vec![]),
     ]);
     blockers(&mut reader, &mut frame, options()).await.unwrap();
     assert_eq!(reader.calls.len(), 5);
@@ -157,7 +157,6 @@ async fn only_reached_cross_database_blockers_join_the_same_native_frame_and_gua
         "foreign relation IDs cannot borrow local catalog names"
     );
     let keys = selected.observations.iter().map(|row| row.key.clone()).collect();
-    reader.replies.push_back(Ok(vec![]));
     enrich(&mut reader, &mut frame, &keys, 1024, true, inspection::owner().grammar()).await.unwrap();
     let sql = &reader.calls[5].0;
     assert!(

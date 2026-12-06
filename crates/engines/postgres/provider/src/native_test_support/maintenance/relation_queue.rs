@@ -386,10 +386,9 @@ impl MaintenanceFixture {
     }
 }
 
-#[cfg(test)]
 impl MaintenanceFixture {
     /// A storage-only constructor: no client, runtime, native owner proof or database is created.
-    pub(crate) fn unconnected_relation_future_fixture() -> Self {
+    pub fn unconnected_relation_future_fixture() -> Self {
         let roster = crate::native_roster();
         let specification = ConnectionSpec {
             engine: Some(culprit_postgres_knowledge::ID),
@@ -426,7 +425,7 @@ impl MaintenanceFixture {
             transaction_metadata: None,
         }
     }
-    pub(crate) fn relation_unpolled_work(&self) -> (u32, u32, u32, u32) {
+    pub fn relation_unpolled_work(&self) -> (u32, u32, u32, u32) {
         (self.fixture_queries, self.connections_started, self.phase_observations, self.queue().actor_queries())
     }
 }

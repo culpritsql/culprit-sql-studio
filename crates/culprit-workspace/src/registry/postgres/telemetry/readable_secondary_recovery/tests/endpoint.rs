@@ -1,6 +1,5 @@
 use super::*;
 use crate::registry::postgres::fixtures::{self as fixture, AT, BACKEND, REQUEST};
-use culprit_core::telemetry::*;
 use culprit_postgres_provider::native_test_support::inspection::{
     self,
     metadata::{self, Metadata},

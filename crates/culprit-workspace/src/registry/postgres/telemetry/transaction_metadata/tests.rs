@@ -432,7 +432,6 @@ async fn continuation_request() -> CollectionRequest {
 }
 #[tokio::test]
 async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_original_proof() {
-    let roster = culprit_postgres_provider::native_test_support::inspection::roster();
     let request = continuation_request().await;
     let mut source = frozen(scripted_at(SECOND_AT), &request);
     let description = source.describe().await.unwrap();

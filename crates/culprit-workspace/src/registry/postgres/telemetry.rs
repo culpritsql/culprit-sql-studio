@@ -102,7 +102,7 @@ mod statement_profile;
 #[cfg(test)]
 use culprit_pgwire::rows::Row;
 #[cfg(test)]
-use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
+use culprit_pgwire_host::{NativeRead, ReadSession};
 #[cfg(test)]
 use culprit_postgres_provider::native_test_support::inspection::metadata::Metadata;
 #[cfg(test)]

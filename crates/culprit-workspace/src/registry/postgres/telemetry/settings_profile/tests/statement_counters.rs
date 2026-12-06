@@ -103,7 +103,7 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
             source
                 .reader()
                 .native()
-                .io
+                .fixture_io()
                 .original
                 .calls
                 .iter()
@@ -115,7 +115,7 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
             source
                 .reader()
                 .native()
-                .io
+                .fixture_io()
                 .original
                 .calls
                 .iter()

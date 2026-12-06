@@ -14,7 +14,7 @@ pub(crate) fn not_its_own() -> culprit_model::Error {
         .with_hint(message!("provider.postgres.plans.monitoring_login"))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub async fn begin(reader: &mut impl culprit_pgwire_host::QueryRead, elevated: bool) -> culprit_model::Result<()> {
     culprit_pgwire_host::trust::begin(reader, elevated, withheld).await
 }

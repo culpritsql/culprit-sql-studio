@@ -6,7 +6,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStop,
     activity::{ActivityBlockingStatus, ActivityWaitOwner, BlockingClosureStatus, TransactionWaitOwner},
 };
-use inspection::{ActivityFrame, decode_row, live_blocking::*};
+use inspection::{ActivityFrame, live_blocking::*};
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
