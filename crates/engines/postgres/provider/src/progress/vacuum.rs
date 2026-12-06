@@ -1,7 +1,11 @@
 //! VACUUM counters retain their native units and version-specific availability.
 use super::selected;
 use crate::rows::Row;
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ActivityKey, Result};
+use culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand;
+use culprit_postgres_knowledge::maintenance_progress::{
+    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress,
+};
 
 pub(super) const SOURCE: &str = "pg_stat_progress_vacuum";
 

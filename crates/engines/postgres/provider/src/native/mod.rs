@@ -22,9 +22,10 @@ pub(crate) mod statements;
 #[cfg(test)]
 mod transaction_metadata;
 use crate::{read::QueryRead, rows::Row};
-use culprit_core::{Result, telemetry::CollectionStop};
+use culprit_model::Result;
+use culprit_protocol::CollectionStop;
 
-pub(crate) fn invalid() -> culprit_core::Error {
+pub(crate) fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 pub(crate) fn text(row: &Row, field: &str) -> Result<String> {

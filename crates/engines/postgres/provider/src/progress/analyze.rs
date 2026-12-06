@@ -1,7 +1,11 @@
 //! ANALYZE reports sampling and extended-statistics work, not a whole-command percentage.
 use super::selected;
 use crate::rows::Row;
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ActivityKey, Result};
+use culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand;
+use culprit_postgres_knowledge::maintenance_progress::{
+    PostgresAnalyzeProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+};
 
 pub(super) const SOURCE: &str = "pg_stat_progress_analyze";
 

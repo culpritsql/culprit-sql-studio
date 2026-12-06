@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::DatabaseIdentity;
+use culprit_model::DatabaseIdentity;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,7 +33,11 @@ impl Metadata {
     }
 
     pub(crate) fn activity_epoch(&self) -> String {
-        culprit_core::telemetry::postgres_activity_epoch(&self.database_oid, &self.started_at, self.version)
+        culprit_postgres_knowledge::secondary_recovery::postgres_activity_epoch(
+            &self.database_oid,
+            &self.started_at,
+            self.version,
+        )
     }
     /// Activity does not depend on extension installation, statement instrumentation or relation block size.
     pub fn same_activity_source(&self, other: &Self) -> bool {
@@ -105,8 +109,7 @@ async fn read_context<R: QueryRead>(reader: &mut R, host: &str, port: u16, catal
       FROM pg_catalog.pg_database d WHERE d.datname=pg_catalog.current_database()", iso("pg_catalog.pg_postmaster_start_time()"), iso("pg_catalog.clock_timestamp()"), super::replication::ReplayPauseAccess::PROJECTION);
     let row = one(reader, &sql).await?;
     crate::probe::ensure_postgres(&text(&row, "build")?)?;
-    let database =
-        DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, &text(&row, "database")?, host, port, None);
+    let database = DatabaseIdentity::server(culprit_postgres_portable::ID, &text(&row, "database")?, host, port, None);
     let statements = match (row.text("pgss_schema"), row.text("pgss_columns")) {
         (Some(schema), Some(columns)) => Some(StatementCatalog {
             schema,

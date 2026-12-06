@@ -17,6 +17,29 @@ mod index;
 pub(crate) use index::read_wait;
 mod maintenance;
 mod reader;
+use culprit_core::read_adapter::{
+    BoundPostgresProgress as CapturedProgress, PostgresProgressRead as Acquired, bind_postgres_progress,
+};
+async fn capture<R: crate::read::QueryRead>(
+    io: &mut R,
+    endpoint: (&str, u16),
+    pid: u32,
+    original: Option<&ActivityRequestFocus>,
+    budget: &CollectionBudget,
+    mode: reader::Mode,
+    grammar: &culprit_model::GrammarProfile,
+) -> Result<Acquired> {
+    if original.is_some_and(|focus| {
+        !focus.is_valid() || matches!(mode, reader::Mode::CurrentWork) && !focus.is_current_request_work_focus()
+    }) {
+        return Err(native::invalid());
+    }
+    let read =
+        reader::capture(io, endpoint, pid, original.map(ActivityRequestFocus::request_origin), budget, mode, grammar)
+            .await?;
+    bind_postgres_progress(read, original)
+}
+
 mod selected;
 mod source;
 mod vacuum;
@@ -88,20 +111,12 @@ pub(crate) async fn capture_from<R: NativeRead>(
     budget: &CollectionBudget,
 ) -> Result<MaintenanceProgressSnapshot> {
     let pid = pid(session)?;
-    match reader::capture(
-        reader,
-        (host, port),
-        pid,
-        original,
-        budget,
-        reader::Mode::Retained,
-        crate::fixture_owner().grammar(),
-    )
-    .await?
-    .progress
+    match capture(reader, (host, port), pid, original, budget, reader::Mode::Retained, crate::fixture_owner().grammar())
+        .await?
+        .progress
     {
-        reader::CapturedProgress::Maintenance(snapshot) => Ok(snapshot),
-        reader::CapturedProgress::CurrentWork(_) => Err(native::invalid()),
+        CapturedProgress::Maintenance(snapshot) => Ok(snapshot),
+        CapturedProgress::CurrentWork(_) => Err(native::invalid()),
     }
 }
 
@@ -110,7 +125,7 @@ pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Resu
     let mut budget = bounded_budget(&CollectionBudget::default());
     budget.max_queries = MAX_LIVE_PROGRESS_QUERIES;
     let mut io = ReadSession::new(connector.clone(), budget.clone());
-    let captured = reader::capture(
+    let captured = capture(
         &mut io,
         (&connector.host, connector.port),
         pid,
@@ -126,7 +141,7 @@ pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Resu
     Ok(project(session, captured?))
 }
 
-fn project(session: &str, captured: reader::Acquired) -> QueryProgress {
+fn project(session: &str, captured: Acquired) -> QueryProgress {
     let context = captured.progress.context();
     let request_key = captured.actor.as_ref().and_then(|actor| {
         actor.statement_identity.as_ref().and_then(|identity| context.request_key(&actor.key, identity))
@@ -142,7 +157,7 @@ fn project(session: &str, captured: reader::Acquired) -> QueryProgress {
         progress.wait = actor.wait.and_then(|wait| wait.native_type);
     }
     match captured.progress {
-        reader::CapturedProgress::Maintenance(snapshot) => {
+        CapturedProgress::Maintenance(snapshot) => {
             if let Some(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
@@ -158,7 +173,7 @@ fn project(session: &str, captured: reader::Acquired) -> QueryProgress {
                     fraction.map(|_| t!("provider.postgres.progress.basis", view = &snapshot.source));
             }
         }
-        reader::CapturedProgress::CurrentWork(snapshot) => {
+        CapturedProgress::CurrentWork(snapshot) => {
             if let Some(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(

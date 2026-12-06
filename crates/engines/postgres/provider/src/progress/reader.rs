@@ -8,32 +8,24 @@ use crate::{
     },
     read::QueryRead,
 };
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{
+    Error, ErrorCode, Result, StateSourceCoverage,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_postgres_knowledge::{
+    family::activity_point::{self, BackendPoint},
+    request_work::acquisition::{PostgresProgressFrame, ProgressRead},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, NativeReadContext, SourcePartition,
+    request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin},
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Mode {
     Retained,
     CurrentWork,
     Live,
-}
-
-pub(super) struct Acquired {
-    pub progress: CapturedProgress,
-    pub actor: Option<ActivityObservation>,
-    pub sql: Option<String>,
-}
-
-pub(super) enum CapturedProgress {
-    Maintenance(MaintenanceProgressSnapshot),
-    CurrentWork(CurrentRequestWorkSnapshot),
-}
-impl CapturedProgress {
-    pub fn context(&self) -> &NativeReadContext {
-        match self {
-            Self::Maintenance(snapshot) => &snapshot.context,
-            Self::CurrentWork(snapshot) => &snapshot.context,
-        }
-    }
 }
 
 enum NativeProgress {
@@ -51,12 +43,7 @@ impl NativeProgress {
             }),
         }
     }
-    fn finish(
-        self,
-        context: NativeReadContext,
-        original: Option<&ActivityRequestFocus>,
-        binding: FocusedRequestBinding,
-    ) -> Result<CapturedProgress> {
+    fn finish(self, context: NativeReadContext, binding: FocusedRequestBinding) -> PostgresProgressFrame {
         let (source, unavailable, records) = match &self {
             Self::Maintenance(read) => (read.source, read.unavailable, u32::from(read.observation.is_some())),
             Self::CurrentWork(read) => (copy::COPY_SOURCE, read.unavailable, u32::from(read.observation.is_some())),
@@ -76,51 +63,26 @@ impl NativeProgress {
                 matches!(&self, Self::CurrentWork(_)) && records != 0 && context.has_qualified_local_owner(),
             ),
         };
-        let result = FocusedRequestResult {
-            focus: original.cloned().map(Box::new),
-            database_writable: context.database_writable,
-            binding,
-            membership,
-        };
+        let outcome = FocusedRequestOutcome { binding, membership };
         match self {
-            Self::Maintenance(read) => {
-                let observations = read
-                    .observation
-                    .into_iter()
-                    .map(|point| bind_postgres_maintenance(point, source))
-                    .collect::<Result<Vec<_>>>()?;
-                let snapshot =
-                    MaintenanceProgressSnapshot { source: source.into(), context, coverage, result, observations };
-                if !snapshot.is_valid() {
-                    return Err(native::invalid());
-                }
-                Ok(CapturedProgress::Maintenance(snapshot))
-            }
-            Self::CurrentWork(read) => {
-                let observations = read
-                    .observation
-                    .into_iter()
-                    .map(|point| bind_postgres_copy(point, source))
-                    .collect::<Result<Vec<_>>>()?;
-                let snapshot = CurrentRequestWorkSnapshot {
-                    profile: CurrentRequestWorkProfile::PostgresCopy,
-                    source: source.into(),
-                    context,
-                    coverage,
-                    result,
-                    observations,
-                };
-                if !snapshot.is_valid() {
-                    return Err(native::invalid());
-                }
-                Ok(CapturedProgress::CurrentWork(snapshot))
-            }
+            Self::Maintenance(read) => PostgresProgressFrame::Maintenance(FocusedRequestRead {
+                context,
+                coverage,
+                outcome,
+                observations: read.observation.into_iter().collect(),
+            }),
+            Self::CurrentWork(read) => PostgresProgressFrame::CurrentWork(FocusedRequestRead {
+                context,
+                coverage,
+                outcome,
+                observations: read.observation.into_iter().collect(),
+            }),
         }
     }
 }
 
 struct Actor {
-    facts: ActivityObservation,
+    facts: BackendPoint,
     sql: Option<String>,
 }
 
@@ -128,23 +90,21 @@ pub(super) async fn capture<R: QueryRead>(
     reader: &mut R,
     endpoint: (&str, u16),
     pid: u32,
-    original: Option<&ActivityRequestFocus>,
+    original: Option<RequestOrigin<'_>>,
     budget: &CollectionBudget,
     mode: Mode,
-    grammar: &culprit_core::dialect::GrammarProfile,
-) -> Result<Acquired> {
+    grammar: &culprit_model::GrammarProfile,
+) -> Result<ProgressRead> {
     let (host, port) = endpoint;
-    validate_original(original)?;
     if original.is_some_and(|focus| {
-        focus.original.key.session.id != pid.to_string()
-            || matches!(mode, Mode::CurrentWork) && !focus.is_current_request_work_focus()
+        focus.target.engine() != culprit_postgres_portable::ID || focus.actor.session.id != pid.to_string()
     }) {
         return Err(native::invalid());
     }
     let before = metadata::activity(reader, host, port).await?;
     // backend_type is the native evidence separating this manual/client profile from autovacuum workers.
     if before.version < 100_000 {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let owner = Context::observe(reader, &before).await?;
     let initial = match &owner {
@@ -165,8 +125,8 @@ pub(super) async fn capture<R: QueryRead>(
         return Err(CollectionStop::SourceChanged.error());
     }
     let context = local_context::complete(reader, host, port, &before, owner.as_ref()).await?.context;
-    Ok(Acquired {
-        progress: progress.finish(context, original, binding)?,
+    Ok(ProgressRead {
+        progress: progress.finish(context, binding),
         sql: first.as_ref().and_then(|actor| actor.sql.clone()),
         actor: first.map(|actor| actor.facts),
     })
@@ -177,7 +137,7 @@ async fn read_progress<R: QueryRead>(
     before: &metadata::Metadata,
     current: &Actor,
     mode: Mode,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::GrammarProfile,
 ) -> Result<NativeProgress> {
     if matches!(mode, Mode::CurrentWork) {
         return Ok(NativeProgress::CurrentWork(
@@ -212,25 +172,18 @@ async fn read_progress<R: QueryRead>(
     Ok(NativeProgress::Maintenance(read))
 }
 
-fn validate_original(original: Option<&ActivityRequestFocus>) -> Result<()> {
-    if original.is_some_and(|focus| !focus.is_valid() || focus.target.engine() != culprit_core::engine_ids::POSTGRES) {
-        return Err(native::invalid());
-    }
-    Ok(())
-}
-
-fn validate_original_source(original: Option<&ActivityRequestFocus>, current: &NativeReadContext) -> Result<()> {
+fn validate_original_source(original: Option<RequestOrigin<'_>>, current: &NativeReadContext) -> Result<()> {
     if let Some(focus) = original {
         if focus.target.telemetry_id()? != current.target.telemetry_id()?
             || matches!((focus.database_writable, current.database_writable), (Some(before), Some(after)) if before != after)
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let qualified = matches!(&focus.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) });
+        let qualified = matches!(focus.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) });
         if qualified && !current.has_qualified_local_owner() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        if qualified && !focused_request_original_scope_matches(focus, current) {
+        if qualified && !focus.matches_scope(current) {
             return Err(CollectionStop::SourceChanged.error());
         }
     }
@@ -251,30 +204,32 @@ async fn actor<R: QueryRead>(
             budget.max_sql_bytes
         ),
     };
-    let frame = native::activity::observe_rows(
-        reader,
-        &native::activity::target_query(metadata.version >= 140_000, pid, "'client backend'", &extra),
-        &metadata.database_oid,
-        budget,
-    )
+    let query = culprit_postgres_knowledge::family::activity::target_query(
+        metadata.version >= 140_000,
+        pid,
+        "'client backend'",
+        &extra,
+    );
+    let frame = activity_point::acquire(&metadata.database_oid, budget.max_snapshot_rows as usize, |cap| async move {
+        reader.query(&query, cap).await
+    })
     .await?;
-    let Some(record) = frame.records.first() else { return Ok(None) };
-    let facts = record
-        .facts
-        .as_ref()
-        .ok_or_else(|| Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")))?
-        .clone();
+    if frame.limited {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    let Some((row, facts)) = frame.records.into_iter().next() else { return Ok(None) };
+    let facts =
+        facts.ok_or_else(|| Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")))?;
     let sql = matches!(mode, Mode::Live)
-        .then(|| record.native_text("current_sql"))
+        .then(|| row.text("current_sql"))
         .flatten()
         .filter(|sql| !sql.is_empty() && sql != "<insufficient privilege>");
     Ok(Some(Actor { facts, sql }))
 }
 
-fn actor_matches(actor: Option<&Actor>, focus: &ActivityRequestFocus) -> bool {
+fn actor_matches(actor: Option<&Actor>, focus: RequestOrigin<'_>) -> bool {
     actor.is_some_and(|actor| {
-        actor.facts.key == focus.original.key
-            && actor.facts.statement_identity.as_ref() == Some(&focus.statement_identity)
+        &actor.facts.key == focus.actor && actor.facts.statement_identity.as_ref() == Some(focus.statement_identity)
     })
 }
 
@@ -289,12 +244,12 @@ fn same_actor(before: Option<&Actor>, after: Option<&Actor>) -> bool {
 }
 
 fn binding(
-    original: Option<&ActivityRequestFocus>,
+    original: Option<RequestOrigin<'_>>,
     context: &NativeReadContext,
     actor: Option<&Actor>,
 ) -> FocusedRequestBinding {
     let Some(focus) = original else { return FocusedRequestBinding::Independent };
-    if !focused_request_original_scope_matches(focus, context) {
+    if !focus.matches_scope(context) {
         return FocusedRequestBinding::UnverifiedOriginalScope;
     }
     match actor {

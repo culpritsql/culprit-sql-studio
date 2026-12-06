@@ -1,7 +1,11 @@
 //! The native command column distinguishes CLUSTER from VACUUM FULL.
 use super::selected;
 use crate::{native, rows::Row};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ActivityKey, Result};
+use culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand;
+use culprit_postgres_knowledge::maintenance_progress::{
+    PostgresClusterProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+};
 
 pub(super) const SOURCE: &str = "pg_stat_progress_cluster";
 

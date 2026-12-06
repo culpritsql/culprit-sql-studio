@@ -3,7 +3,7 @@
 //! This is not a proven physical-host UUID. Unix sockets or denied control access produce an explicit error,
 //! never a connection-name, role, PID, timeline or start-time fallback.
 use super::*;
-use culprit_core::telemetry::*;
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, time::canonical_time};
 
 pub(crate) struct Instance {
     pub identity: SharedResourceIdentity,
@@ -14,9 +14,9 @@ const MIN_SUPPORTED_VERSION: u32 = 100_000;
 
 pub(crate) async fn read<R: QueryRead>(reader: &mut R, version: u32) -> Result<Instance> {
     if version < MIN_SUPPORTED_VERSION {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     let sql = format!(
@@ -44,7 +44,7 @@ pub(super) fn endpoint(address: &str, port: &str, system: &str) -> Result<Shared
     // The control file's signed bigint preserves the native identifier's bits.
     let system = system.parse::<i64>().ok().filter(|id| *id != 0).ok_or_else(invalid)?;
     let identity = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::POSTGRES,
+        engine: culprit_postgres_portable::ID,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new(system.to_string()).qualified("kind", "postgres-system-identifier"),
         native: NativeIdentity::new(address).qualified("port", port.to_string()),

@@ -14,6 +14,14 @@ pub use ratios::{
     NativeCounterRatio,
 };
 
+/// Counter value as `f64` when present and parseable.
+pub fn counter_number(set: &NativeCounterSet, key: &str) -> Option<f64> {
+    match &set.counters.iter().find(|sample| sample.key == key)?.value {
+        MeasurementValue::Integer(raw) => raw.parse::<f64>().ok(),
+        MeasurementValue::Real(value) => Some(*value),
+    }
+}
+
 fn valid_counter(value: &str) -> bool {
     crate::Counter::from_native_decimal(value).is_some()
 }
