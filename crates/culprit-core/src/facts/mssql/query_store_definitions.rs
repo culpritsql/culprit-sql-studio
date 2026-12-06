@@ -1,10 +1,37 @@
 //! Scope the original Query Store identities and their redacted definitions to the recorded source.
 use crate::{Result, telemetry::*};
-use culprit_mssql::query_store::definitions::{DefinitionsPage, ReferencedPlan, StoredDefinition};
-pub fn bind_query_store_reference(
-    plan: ReferencedPlan<'_>,
-    source: &CollectionDescription,
-) -> Result<StatementReferences> {
+use culprit_mssql::query_store::{
+    definitions::{ReferencedPlan, StoredDefinition},
+    history::{HistoryPage, HistoryRow},
+};
+
+pub fn bind_query_store_page(page: HistoryPage, source: &CollectionDescription) -> Result<CollectionRead> {
+    let (records, next_cursor) = match page {
+        HistoryPage::Stopped(reason) => return Ok(CollectionRead::Stopped(reason)),
+        HistoryPage::Page { records, next_cursor } => (records, next_cursor),
+    };
+    let mut bound = Vec::with_capacity(records.len());
+    for row in records {
+        let record = match row {
+            HistoryRow::Definition(definition) => bind_definition(definition, source)?,
+            HistoryRow::Fragment { mut measurement, referent } => {
+                let key = measurement.key_mut();
+                key.references = bind_reference(referent, source)?;
+                if !source.accepts_measurement(key) {
+                    return Ok(CollectionRead::Stopped(CollectionStop::SourceChanged));
+                }
+                if !measurement.is_valid() {
+                    return Err(culprit_mssql::row::invalid_data());
+                }
+                measurement.into()
+            }
+        };
+        bound.push(record);
+    }
+    Ok(CollectionRead::Page { records: bound, next_cursor })
+}
+
+fn bind_reference(plan: ReferencedPlan, source: &CollectionDescription) -> Result<StatementReferences> {
     match plan {
         ReferencedPlan::Missing(id) => Ok(StatementReferences {
             query: None,
@@ -20,16 +47,6 @@ pub fn bind_query_store_reference(
                 definition_id: Some(identity.definition_id(source)?),
             }),
         }),
-    }
-}
-pub fn bind_query_store_definitions(page: DefinitionsPage, source: &CollectionDescription) -> Result<CollectionRead> {
-    match page {
-        DefinitionsPage::Stopped(reason) => Ok(CollectionRead::Stopped(reason)),
-        DefinitionsPage::Page { records, next_cursor } => {
-            let records =
-                records.into_iter().map(|original| bind_definition(original, source)).collect::<Result<_>>()?;
-            Ok(CollectionRead::Page { records, next_cursor })
-        }
     }
 }
 fn bind_definition(original: StoredDefinition, source: &CollectionDescription) -> Result<TelemetryRecord> {

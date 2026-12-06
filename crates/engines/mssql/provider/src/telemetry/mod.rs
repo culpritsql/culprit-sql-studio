@@ -296,9 +296,13 @@ use culprit_core::facts::mssql::{bind_query_store_history, bind_query_store_sour
 use culprit_core::{
     Result,
     telemetry::{
-        CollectionDescription, CollectionRead, CollectionRequest, CollectionStop, ReadWorkMetrics, TelemetryRecord,
-        TelemetrySource, TelemetryStream,
+        CollectionDescription, CollectionRead, CollectionRequest, CollectionStop, ReadWorkMetrics, TelemetrySource,
+        TelemetryStream,
     },
+};
+use culprit_mssql_knowledge::query_store::{
+    fragment::QueryStoreFragment,
+    history::{HistoryPage, HistoryRow},
 };
 use cursor::{Cursor, PlanRange};
 use std::collections::BTreeSet;
@@ -358,12 +362,12 @@ impl<R: crate::read::NativeRead> Source<R> {
         &mut self,
         stream: TelemetryStream,
         token: Option<&str>,
-    ) -> std::result::Result<CollectionRead, ReadError> {
+    ) -> std::result::Result<HistoryPage, ReadError> {
         if matches!(stream, TelemetryStream::QueryDefinitions | TelemetryStream::PlanDefinitions) {
             self.admitted().await?;
             let description = self.description.as_ref().ok_or_else(decode::malformed)?;
             let interval = &description.history.interval.native_id;
-            let native = self
+            return self
                 .definitions
                 .page(
                     &mut self.session,
@@ -373,12 +377,7 @@ impl<R: crate::read::NativeRead> Source<R> {
                     token,
                     description.history.settings.layout,
                 )
-                .await?;
-            return culprit_core::facts::mssql::bind_query_store_definitions(
-                native,
-                &bind_query_store_source(&description.history),
-            )
-            .map_err(ReadError::Source);
+                .await;
         }
         if self.definitions.is_frozen() {
             return Err(decode::malformed().into());
@@ -388,10 +387,10 @@ impl<R: crate::read::NativeRead> Source<R> {
             && description.history.settings.wait_capture
                 == culprit_protocol::wait_semantics::WaitCaptureState::Unavailable
         {
-            return Ok(CollectionRead::Stopped(CollectionStop::SourceUnavailable));
+            return Ok(HistoryPage::Stopped(CollectionStop::SourceUnavailable));
         }
         let Some(query) = self.prepare_page(stream, token)? else {
-            return Ok(CollectionRead::Page { records: vec![], next_cursor: None });
+            return Ok(HistoryPage::Page { records: vec![], next_cursor: None });
         };
         self.admitted().await?;
         let rows = self.session.query(&query.sql, query.parameters, self.request.budget.page_rows as usize + 1).await?;
@@ -435,14 +434,14 @@ impl<R: crate::read::NativeRead> Source<R> {
         stream: TelemetryStream,
         rows: Vec<Rec>,
         range: Option<(Cursor, Population, PlanRange)>,
-    ) -> Result<CollectionRead> {
+    ) -> Result<HistoryPage> {
         let description = self.description.as_ref().ok_or_else(decode::malformed)?;
         let overflow = rows.len() > self.request.budget.page_rows as usize;
         let selected = range.as_ref().map(|(_, population, range)| (*population, range.clone()));
         let mut cursor = match range {
             Some((mut cursor, _population, range)) => {
                 if overflow && let Err(reason) = cursor.split(range) {
-                    return Ok(CollectionRead::Stopped(reason));
+                    return Ok(HistoryPage::Stopped(reason));
                 }
                 Some(cursor)
             }
@@ -454,17 +453,16 @@ impl<R: crate::read::NativeRead> Source<R> {
             None => None,
         };
         if overflow {
-            return Ok(CollectionRead::Page {
+            return Ok(HistoryPage::Page {
                 records: vec![],
                 next_cursor: cursor.map(|cursor| cursor.encode()).transpose()?,
             });
         }
-        let source = bind_query_store_source(&description.history);
         let mut records = Vec::with_capacity(rows.len());
         for row in &rows {
             let population = Population::from_row(row)?;
             if description.history.settings.layout.partitioned != matches!(population, Population::ReplicaGroup(_)) {
-                return Ok(CollectionRead::Stopped(CollectionStop::SourceChanged));
+                return Ok(HistoryPage::Stopped(CollectionStop::SourceChanged));
             }
             if let Some((selected, range)) = &selected {
                 let plan = decode::integer(row, "plan_id")?;
@@ -472,35 +470,25 @@ impl<R: crate::read::NativeRead> Source<R> {
                     || plan >= range.upper
                     || matches!(selected, Population::ReplicaGroup(_)) && population != *selected
                 {
-                    return Ok(CollectionRead::Stopped(CollectionStop::SourceChanged));
+                    return Ok(HistoryPage::Stopped(CollectionStop::SourceChanged));
                 }
             }
-            let definition = self
-                .definitions
-                .reference(row, |plan| culprit_core::facts::mssql::bind_query_store_reference(plan, &source))?;
-            let record =
-                TelemetryRecord::from(culprit_mssql_knowledge::query_store::fragment::decode(row, stream, definition)?);
-            if matches!(&record, TelemetryRecord::QueryRuntime(runtime)
+            let referent = self.definitions.reference(row)?;
+            let measurement = culprit_mssql_knowledge::query_store::fragment::decode(row, stream, Default::default())?;
+            if matches!(&measurement, QueryStoreFragment::QueryRuntime(runtime)
                 if runtime.page_server_reads.as_ref().is_none_or(|statistics| statistics.availability != description.history.settings.layout.page_server_reads))
             {
-                return Ok(CollectionRead::Stopped(CollectionStop::SourceChanged));
+                return Ok(HistoryPage::Stopped(CollectionStop::SourceChanged));
             }
-            if !record.is_valid() {
+            if !measurement.is_valid() || !referent.is_valid() {
                 return Err(decode::malformed());
             }
-            records.push(record);
+            records.push(HistoryRow::Fragment { measurement, referent });
         }
-        if records.iter().any(|record| {
-            record.measurement_key().is_none_or(|key| {
-                !source.accepts_measurement(key)
-                    || !key
-                        .native
-                        .qualifiers
-                        .get("plan_id")
-                        .is_some_and(|id| id.parse::<i64>().is_ok_and(|id| id < description.plan_upper_bound))
-            })
-        }) {
-            return Ok(CollectionRead::Stopped(CollectionStop::SourceChanged));
+        for row in &rows {
+            if decode::integer(row, "plan_id")? >= description.plan_upper_bound {
+                return Ok(HistoryPage::Stopped(CollectionStop::SourceChanged));
+            }
         }
         if description.range_population() == cursor::PopulationRange::AllGroups {
             for row in &rows {
@@ -514,10 +502,10 @@ impl<R: crate::read::NativeRead> Source<R> {
                 };
                 groups.insert(group);
                 if groups.len()
-                    > culprit_core::MAX_RUNTIME_POPULATIONS
-                        .min(culprit_core::telemetry::MAX_QUERY_HISTORY_DIMENSION_VALUES)
+                    > culprit_model::workload::MAX_RUNTIME_POPULATIONS
+                        .min(culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES)
                 {
-                    return Ok(CollectionRead::Stopped(CollectionStop::RowLimit));
+                    return Ok(HistoryPage::Stopped(CollectionStop::RowLimit));
                 }
             }
         }
@@ -534,7 +522,7 @@ impl<R: crate::read::NativeRead> Source<R> {
         } else {
             None
         };
-        Ok(CollectionRead::Page { records, next_cursor })
+        Ok(HistoryPage::Page { records, next_cursor })
     }
 }
 
@@ -559,7 +547,12 @@ impl<R: crate::read::NativeRead> TelemetrySource for Source<R> {
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
         self.progress.reading(stream, cursor)?;
-        let result = match self.page(stream, cursor).await {
+        let page = self.page(stream, cursor).await.and_then(|page| {
+            let description = self.description.as_ref().ok_or_else(decode::malformed)?;
+            culprit_core::facts::mssql::bind_query_store_page(page, &bind_query_store_source(&description.history))
+                .map_err(ReadError::Source)
+        });
+        let result = match page {
             Ok(page) => Ok(page),
             Err(ReadError::Stopped(reason)) => Ok(CollectionRead::Stopped(reason)),
             Err(ReadError::Source(error)) => {

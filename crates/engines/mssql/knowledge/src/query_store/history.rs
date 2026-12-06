@@ -53,3 +53,11 @@ impl HistorySettings {
         .into()
     }
 }
+
+/// Native definitions stay attached to their measurements while the host assigns archive IDs.
+pub enum HistoryRow {
+    Fragment { measurement: super::fragment::QueryStoreFragment, referent: super::definitions::ReferencedPlan },
+    Definition(super::definitions::StoredDefinition),
+}
+
+pub type HistoryPage = culprit_protocol::CollectionReadFields<HistoryRow, String>;

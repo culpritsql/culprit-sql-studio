@@ -28,7 +28,7 @@ pub use worker_capture::{bind_worker_capture, worker_request};
 mod query_store_history;
 pub use query_store_history::{bind_query_store_history, bind_query_store_source};
 mod query_store_definitions;
-pub use query_store_definitions::{bind_query_store_definitions, bind_query_store_reference};
+pub use query_store_definitions::bind_query_store_page;
 mod cache_capture;
 pub use cache_capture::{CacheBinding, cache_dataset};
 mod cache_definitions;

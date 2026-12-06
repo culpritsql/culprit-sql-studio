@@ -30,9 +30,16 @@ pub enum StoredDefinition {
     Plan(StoredPlan),
 }
 
-pub enum ReferencedPlan<'a> {
-    Identified(&'a NativePlanIdentity),
+pub enum ReferencedPlan {
+    Identified(std::sync::Arc<NativePlanIdentity>),
     Missing(i64),
 }
 
-pub type DefinitionsPage = culprit_protocol::CollectionReadFields<StoredDefinition, String>;
+impl ReferencedPlan {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Missing(_) => true,
+            Self::Identified(identity) => identity.is_valid(),
+        }
+    }
+}

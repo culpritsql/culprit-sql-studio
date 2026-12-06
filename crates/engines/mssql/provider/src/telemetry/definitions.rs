@@ -6,12 +6,12 @@ use culprit_model::{
     NativePlanIdentity, NativeQueryIdentity, ResolvedEngine, Result,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_mssql_knowledge::query_store::definitions::{
-    DefinitionsPage, ReferencedPlan, StoredDefinition, StoredPlan, StoredQuery,
-};
+use culprit_mssql_knowledge::query_store::definitions::{ReferencedPlan, StoredDefinition, StoredPlan, StoredQuery};
+use culprit_mssql_knowledge::query_store::history::{HistoryPage, HistoryRow};
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_CURSOR_BYTES, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 const MAX_REFERENCED_PLANS: usize = 10_000;
 const LENGTH_BATCH_ROWS: usize = 128;
@@ -25,7 +25,7 @@ mod family_tests;
 
 #[derive(Default)]
 pub(super) struct Definitions {
-    plans: BTreeMap<i64, NativePlanIdentity>,
+    plans: BTreeMap<i64, Arc<NativePlanIdentity>>,
     queries: BTreeMap<i64, NativeQueryIdentity>,
     missing: BTreeSet<i64>,
     frozen: bool,
@@ -43,7 +43,7 @@ impl Definitions {
         self.frozen
     }
 
-    pub(super) fn reference<T>(&mut self, row: &Rec, bind: impl FnOnce(ReferencedPlan<'_>) -> Result<T>) -> Result<T> {
+    pub(super) fn reference(&mut self, row: &Rec) -> Result<ReferencedPlan> {
         if self.frozen {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -59,20 +59,19 @@ impl Definitions {
                 return Err(CollectionStop::SourceChanged.error());
             }
             self.missing.insert(id);
-            return bind(ReferencedPlan::Missing(id));
+            return Ok(ReferencedPlan::Missing(id));
         };
         let query_id = identity.query.query_id.parse().map_err(|_| decode::malformed())?;
         if identity.plan_id != id.to_string()
             || self.missing.contains(&id)
-            || self.plans.get(&id).is_some_and(|before| before != &identity)
+            || self.plans.get(&id).is_some_and(|before| before.as_ref() != &identity)
             || self.queries.get(&query_id).is_some_and(|before| before != &identity.query)
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let references = bind(ReferencedPlan::Identified(&identity))?;
-        self.queries.insert(query_id, identity.query.clone());
-        self.plans.insert(id, identity);
-        Ok(references)
+        self.queries.entry(query_id).or_insert_with(|| identity.query.clone());
+        let plan = self.plans.entry(id).or_insert_with(|| Arc::new(identity));
+        Ok(ReferencedPlan::Identified(Arc::clone(plan)))
     }
 
     pub(super) async fn page<R: NativeRead>(
@@ -83,7 +82,7 @@ impl Definitions {
         stream: TelemetryStream,
         token: Option<&str>,
         layout: crate::query_store::layout::NativeLayout,
-    ) -> std::result::Result<DefinitionsPage, ReadError> {
+    ) -> std::result::Result<HistoryPage, ReadError> {
         self.frozen = true;
         let offset = cursor_offset(token, stream, interval)?;
         let ids: Vec<_> = match stream {
@@ -96,9 +95,9 @@ impl Definitions {
         }
         if offset == ids.len() {
             return Ok(if stream == TelemetryStream::PlanDefinitions && !self.missing.is_empty() {
-                DefinitionsPage::Stopped(CollectionStop::MissingDefinitions)
+                HistoryPage::Stopped(CollectionStop::MissingDefinitions)
             } else {
-                DefinitionsPage::Page { records: vec![], next_cursor: None }
+                HistoryPage::Page { records: vec![], next_cursor: None }
             });
         }
         let end = (offset + LENGTH_BATCH_ROWS.min(budget.page_rows as usize)).min(ids.len());
@@ -129,7 +128,13 @@ impl Definitions {
         let variant_families = layout.variants == crate::query_store::variants_sql::Availability::Readable;
         let mut records = Vec::with_capacity(count);
         for selected_row in rows.iter().zip(selected) {
-            records.push(self.decode(selected_row, stream, limit, variant_families, session.engine())?);
+            records.push(HistoryRow::Definition(self.decode(
+                selected_row,
+                stream,
+                limit,
+                variant_families,
+                session.engine(),
+            )?));
         }
         let next = offset + count;
         let next_cursor =
@@ -141,7 +146,7 @@ impl Definitions {
             } else {
                 None
             };
-        Ok(DefinitionsPage::Page { records, next_cursor })
+        Ok(HistoryPage::Page { records, next_cursor })
     }
 
     fn decode(
@@ -193,7 +198,7 @@ impl Definitions {
             }
             TelemetryStream::PlanDefinitions => {
                 let identity = decode::plan_identity(row)?.ok_or_else(|| CollectionStop::SourceChanged.error())?;
-                if self.plans.get(&id) != Some(&identity) {
+                if self.plans.get(&id).map(Arc::as_ref) != Some(&identity) {
                     return Err(CollectionStop::SourceChanged.error());
                 }
                 Ok(StoredDefinition::Plan(StoredPlan {
