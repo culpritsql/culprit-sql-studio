@@ -38,8 +38,6 @@ impl RequestObservation for crate::activity::MssqlActivityPoint {
             || self.database.as_deref().is_none_or(|observed| observed == database)
     }
     fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        if let DefinitionPayload::Available { text, .. } = &self.statement {
-            self.statement = DefinitionPayload::sql_with_grammar(text, grammar);
-        }
+        culprit_protocol::request_work::redact_request_statement(&mut self.statement, grammar);
     }
 }

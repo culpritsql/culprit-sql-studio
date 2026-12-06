@@ -70,8 +70,8 @@ fn output_request() -> CollectionRequest {
 fn output() -> Rec {
     replace(&row(), &[("wait_type", Val::Text("ASYNC_NETWORK_IO".into())), ("blocking_session_id", Val::Int(0))])
 }
-fn source(request: &CollectionRequest, rows: Vec<crate::read::ReadResult<Vec<Rec>>>) -> MemorySource<FakeRead> {
-    MemorySource::from_reader(reader_with_identity(rows, IdentityDetail::AzureDatabase), request).unwrap()
+fn source(request: &CollectionRequest, rows: Vec<crate::read::ReadResult<Vec<Rec>>>) -> MemorySource {
+    from_reader(reader_with_identity(rows, IdentityDetail::AzureDatabase), request).unwrap()
 }
 #[tokio::test]
 async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_original_close_without_a_second_census() {
@@ -171,7 +171,7 @@ async fn every_failed_native_phase_stops_followups_and_preserves_unconfirmed_ret
                 "fixture.invalid".into(),
                 1433,
             );
-            let mut source = MemorySource::from_reader(reader, &request).unwrap();
+            let mut source = from_reader(reader, &request).unwrap();
             let result = source.describe().await;
             if index == 5 {
                 result.unwrap();
@@ -217,7 +217,7 @@ async fn changed_request_or_a_missing_subject_has_no_detail_read_and_scalar_long
     };
     request.original.wait = None;
     request.original.elapsed_ms = Some("999999999".into());
-    assert!(MemorySource::from_reader(reader_with_identity(vec![], IdentityDetail::AzureDatabase), &scalar).is_err());
+    assert!(from_reader(reader_with_identity(vec![], IdentityDetail::AzureDatabase), &scalar).is_err());
 }
 
 #[tokio::test]

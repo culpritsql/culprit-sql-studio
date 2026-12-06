@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
+pub mod capture;
 mod workload_group_tempdb;
 pub use workload_group_tempdb::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
 

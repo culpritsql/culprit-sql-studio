@@ -13,8 +13,18 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_counter, optional_text, text},
     value::Rec,
 };
-use culprit_core::{MeasurementScope, Result, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{
+    ActivityKey, MeasurementScope, NativeIdentity, Result, SharedResourceKind, plan::DefinitionPayload,
+};
 use culprit_mssql_knowledge::request_work::memory::NativeExecutionGrant;
+use culprit_mssql_knowledge::request_work::memory::{
+    ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState, GrantStatementRelationship,
+    MAX_REQUEST_MEMORY_OBSERVATIONS, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
+    RequestGrantAssociation,
+};
+use culprit_protocol::{CollectionStop, NativeReadContext, activity::ActivityDetailStatus};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MIN_NATIVE_MAJOR: i64 = 11;
@@ -34,6 +44,12 @@ pub(crate) struct MemoryCapture {
     pub observations: Vec<NativeExecutionGrant>,
 }
 impl MemoryFrame {
+    pub fn finish(self) -> Result<MemoryCapture> {
+        let context = self.context.clone();
+        let owner = self.owner.clone();
+        let complete_scope = self.complete_scope;
+        Ok(MemoryCapture { context, owner, complete_scope, observations: self.into_observations()? })
+    }
     pub fn into_observations(self) -> Result<Vec<NativeExecutionGrant>> {
         let mut requests = self
             .activity
@@ -67,18 +83,14 @@ impl<R: NativeRead> ActivityReader<R> {
     pub(crate) async fn capture_memory(&mut self) -> Result<MemoryCapture> {
         let mut frame = self.observe_memory().await?;
         self.enrich_memory(&mut frame).await?;
-        let context = frame.context.clone();
-        let owner = frame.owner.clone();
-        let complete_scope = frame.complete_scope;
-        Ok(MemoryCapture { context, owner, complete_scope, observations: frame.into_observations()? })
+        frame.finish()
     }
     pub(crate) async fn observe_memory(&mut self) -> Result<MemoryFrame> {
-        self.observe_memory_for(None, None).await
+        self.observe_memory_for(None).await
     }
     async fn observe_memory_for(
         &mut self,
-        focus: Option<&ActivityRequestFocus>,
-        expected: Option<&SourceReadExecutionScope>,
+        focus: Option<&culprit_mssql_knowledge::request_work::memory::capture::GrantLookup>,
     ) -> Result<MemoryFrame> {
         if self.observed {
             return Err(invalid_data());
@@ -106,9 +118,9 @@ impl<R: NativeRead> ActivityReader<R> {
             crate::read::require_primary(initial.activity.writable)?;
         }
         if let Some(focus) = focus {
-            super::participants::matches_owner(focus.request_origin(), &focus.epoch, &initial)?;
+            super::participants::matches_owner(focus.origin.as_origin(), &focus.epoch, &initial)?;
         }
-        if let Some(expected) = expected
+        if let Some(expected) = focus.and_then(|focus| focus.execution.as_ref())
             && !expected.matches_context(&initial.completed(&initial)?)
         {
             return Err(CollectionStop::SourceChanged.error());

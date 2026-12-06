@@ -1,92 +1,42 @@
-//! Select the original native grant participant before any guarded SQL enrichment; absence is not recovery.
+//! Select original native grant participants before any guarded SQL enrichment.
 use super::*;
-use culprit_mssql_knowledge::source_read::MssqlQuestion;
-
-pub(crate) struct FocusedMemoryCapture {
-    pub capture: MemoryCapture,
-    pub result: ActivityRequestMemoryFocusResult,
-}
+use culprit_mssql_knowledge::request_work::memory::capture::{GrantLookup, GrantParticipants};
+use culprit_protocol::request_work::RequestOrigin;
 
 impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_focused_memory(
+    pub(crate) async fn capture_grant_participants(
         &mut self,
-        focus: &ActivityRequestFocus,
-    ) -> Result<FocusedMemoryCapture> {
-        self.capture_memory_focus(focus, None).await
-    }
-    pub(crate) async fn capture_output_memory(
-        &mut self,
-        focus: &ActivityRequestFocus,
-        execution: &SourceReadExecutionScope,
-    ) -> Result<FocusedMemoryCapture> {
-        if !focus.is_output_memory_focus()
-            || !execution.accepts_question(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention))
-        {
+        lookup: &GrantLookup,
+    ) -> Result<(MemoryCapture, GrantParticipants)> {
+        let origin = lookup.origin.as_origin();
+        if super::super::RequestLocator::from_identity(origin.statement_identity).is_none() {
             return Err(invalid_data());
         }
-        self.capture_memory_focus(focus, Some(execution)).await
-    }
-    async fn capture_memory_focus(
-        &mut self,
-        focus: &ActivityRequestFocus,
-        execution: Option<&SourceReadExecutionScope>,
-    ) -> Result<FocusedMemoryCapture> {
-        if !focus.is_request_memory_focus()
-            || focus.source != culprit_core::source_id::SESSIONS
-            || super::super::RequestLocator::from_identity(&focus.statement_identity).is_none()
-        {
-            return Err(invalid_data());
-        }
-        let mut frame = self.observe_memory_for(Some(focus), execution).await?;
-        let selected = select(&mut frame, focus)?;
-        let original =
-            if selected.subject.is_some() { BTreeSet::from([focus.original.key.clone()]) } else { BTreeSet::new() };
+        let mut frame = self.observe_memory_for(Some(lookup)).await?;
+        let participants = select(&mut frame, origin)?;
+        let original = if matches!(participants, GrantParticipants::Observed { .. }) {
+            BTreeSet::from([origin.actor.clone()])
+        } else {
+            BTreeSet::new()
+        };
         self.enrich_memory_for(&mut frame, &original).await?;
-        let result = ActivityRequestMemoryFocusResult {
-            focus: focus.clone(),
-            observed_from: frame.owner.activity.at.clone(),
-            observed_until: frame.context.at.clone(),
-            source: FocusSourceState::Matched,
-            membership: selected.membership,
-            subject: selected.subject,
-            resource: selected.resource,
-            peers: selected.peers,
-        };
-        let capture = MemoryCapture {
-            owner: frame.owner.clone(),
-            context: frame.context.clone(),
-            complete_scope: frame.complete_scope,
-            observations: frame.into_observations()?,
-        };
-        if !result.matches_observations(&capture.observations) {
-            return Err(invalid_data());
-        }
-        Ok(FocusedMemoryCapture { capture, result })
+        Ok((frame.finish()?, participants))
     }
 }
-
-struct Selection {
-    membership: RequestMemoryMembership,
-    subject: Option<NativeIdentity>,
-    resource: Option<NativeIdentity>,
-    peers: Vec<NativeIdentity>,
-}
-
-fn select(frame: &mut MemoryFrame, focus: &ActivityRequestFocus) -> Result<Selection> {
-    let original = &focus.original;
-    let numeric_key =
-        format!("{}:{}", original.key.session.id, original.key.request.as_ref().ok_or_else(invalid_data)?.id);
+fn select(frame: &mut MemoryFrame, origin: RequestOrigin<'_>) -> Result<GrantParticipants> {
+    let actor = origin.actor;
+    let numeric_key = format!("{}:{}", actor.session.id, actor.request.as_ref().ok_or_else(invalid_data)?.id);
     let unverified = frame.grants.iter().any(|row| {
         row.identity.id == numeric_key
             && row.request.as_ref().is_none_or(|request| {
-                request.key != original.key || request.statement_identity.as_ref() != Some(&focus.statement_identity)
+                &request.key != actor || request.statement_identity.as_ref() != Some(origin.statement_identity)
             })
     });
-    let database = focus.target.database().ok_or_else(invalid_data)?;
+    let database = origin.target.database().ok_or_else(invalid_data)?;
     let mut subjects = frame.grants.iter().filter(|row| {
         row.identity.id == numeric_key
             && row.request.as_ref().is_some_and(|request| {
-                request.key == original.key && request.statement_identity.as_ref() == Some(&focus.statement_identity)
+                &request.key == actor && request.statement_identity.as_ref() == Some(origin.statement_identity)
             })
             && row.is_admission_participant(&database.database)
     });
@@ -113,17 +63,10 @@ fn select(frame: &mut MemoryFrame, focus: &ActivityRequestFocus) -> Result<Selec
         .map(|request| (&request.key, &request.statement_identity))
         .collect::<BTreeSet<_>>();
     frame.activity.records.retain(|row| participants.contains(&(&row.facts.key, &row.facts.statement_identity)));
-    Ok(Selection {
-        membership: if subject.is_some() {
-            RequestMemoryMembership::Observed
-        } else if unverified {
-            RequestMemoryMembership::Unverified
-        } else {
-            RequestMemoryMembership::NotObserved
-        },
-        resource: subject.as_ref().and_then(|row| row.resource.clone()),
-        subject: subject.map(|row| row.identity),
-        peers,
+    Ok(match subject {
+        Some(grant) => GrantParticipants::Observed { subject: grant.identity, resource: grant.resource, peers },
+        None if unverified => GrantParticipants::Unverified,
+        None => GrantParticipants::NotObserved,
     })
 }
 

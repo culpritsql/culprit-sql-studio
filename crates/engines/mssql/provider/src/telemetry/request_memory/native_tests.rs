@@ -19,7 +19,8 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
             ..Default::default()
         },
     };
-    let mut source = MemorySource::new(fixture.pool.clone(), &requested, "127.0.0.1".into(), fixture.port).unwrap();
+    let mut source =
+        super::super::recipes::open(fixture.pool.clone(), &requested, "127.0.0.1".into(), fixture.port).unwrap();
     let before = source.query_count();
     let captured: Result<_> = async {
         let description = source.describe().await?;

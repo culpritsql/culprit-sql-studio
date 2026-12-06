@@ -4,7 +4,7 @@ use crate::{
         focus::tests::{native_row, original_focus, replies},
         tests::{context, reader_with_identity},
     },
-    resources::test_support::{FakeRead, replace},
+    resources::test_support::replace,
     value::Val,
 };
 use culprit_core::telemetry::MssqlDataset;
@@ -19,13 +19,13 @@ fn request() -> CollectionRequest {
         budget: crate::request_memory::bounded_budget(&CollectionBudget::default()),
     }
 }
-fn source(changed_owner: bool) -> MemorySource<FakeRead> {
+fn source(changed_owner: bool) -> MemorySource {
     let mut replies = replies(vec![native_row()], true);
     if changed_owner {
         *replies.last_mut().unwrap() =
             Ok(vec![replace(&context(), &[("physical_incarnation", Val::Text("changed-native-generation".into()))])]);
     }
-    MemorySource::from_reader(reader_with_identity(replies, IdentityDetail::AzureDatabase), &request()).unwrap()
+    from_reader(reader_with_identity(replies, IdentityDetail::AzureDatabase), &request()).unwrap()
 }
 
 #[tokio::test]
