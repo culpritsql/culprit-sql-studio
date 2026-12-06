@@ -22,6 +22,14 @@ impl culprit_protocol::RangeDomain for NativeRange {
         source.observation.covers_request() && source.partition_is_consistent()
     }
 
+    fn target(source: &CollectionDescription) -> Option<&CollectionTarget> {
+        Some(&source.target)
+    }
+
+    fn logical_source_id(source: &CollectionDescription) -> Result<String> {
+        source.logical_source_id()
+    }
+
     fn captured_range(source: &CollectionDescription) -> Result<culprit_protocol::CapturedRange> {
         source.captured_range()
     }

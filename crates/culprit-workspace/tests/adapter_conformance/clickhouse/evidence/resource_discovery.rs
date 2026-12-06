@@ -84,7 +84,9 @@ async fn genuine_publication_projection_roundtrips_through_the_existing_physical
         .await
         .unwrap();
     assert_eq!(page.candidates.len(), 1);
-    assert!(culprit_core::evidence::matches_resource_hint(&page.candidates[0], &fixture.range).unwrap());
+    assert!(
+        culprit_evidence::analytical::evidence::matches_resource_hint(&page.candidates[0], &fixture.range).unwrap()
+    );
     assert_eq!(page.candidates[0].position.resource_id, source.target.telemetry_id().unwrap());
     assert_eq!(
         page.candidates[0].database,
@@ -160,7 +162,9 @@ async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_h
         .await
         .unwrap();
     assert_eq!(page.candidates.len(), 1);
-    assert!(culprit_core::evidence::matches_resource_hint(&page.candidates[0], &fixture.range).unwrap());
+    assert!(
+        culprit_evidence::analytical::evidence::matches_resource_hint(&page.candidates[0], &fixture.range).unwrap()
+    );
     let (source, rows) = test_support::informational_query_evidence();
     let raw =
         Fixture::new_for_streams(source, rows, &[TelemetryStream::QueryRuntime, TelemetryStream::QueryWaits]).await;

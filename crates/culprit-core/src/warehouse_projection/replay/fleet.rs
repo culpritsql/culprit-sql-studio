@@ -148,7 +148,7 @@ async fn evaluate_fleet(
             }
             Err(error) => return Err(error.into()),
         };
-        if !crate::evidence::matches_resource_hint(hint, &range)? {
+        if !culprit_evidence::analytical::evidence::matches_resource_hint(hint, &range)? {
             return Err(DeliveryProblem::Integrity.error().into());
         }
         if !selection.accepts_acquisition(&range.manifest().collected_from, &range.manifest().collected_until) {
