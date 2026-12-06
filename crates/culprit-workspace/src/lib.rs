@@ -108,6 +108,7 @@ mod ssh;
 pub mod store;
 pub mod trends;
 mod types;
+pub mod window;
 
 use std::sync::Arc;
 

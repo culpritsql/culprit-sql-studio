@@ -22,26 +22,23 @@ pub struct DeadlocksArgs {
     pub file: Option<PathBuf>,
 }
 
-/// `90m`, `24h`, `7d`, or a bare number of hours.
+/// `90m`, `24h`, `7d`, or a bare number of hours, bounded to 90 days.
 pub fn parse_since(text: &str) -> Result<f64> {
-    let t = text.trim().to_ascii_lowercase();
-    let (number, unit) = t.split_at(t.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(t.len()));
-    let n: f64 = number
-        .trim()
-        .parse()
-        .map_err(|_| Error::invalid(t!("cli.since.unreadable", text = text)).with_hint(t!("cli.since.hint")))?;
-    let hours = match unit {
-        "" | "h" | "hour" | "hours" => n,
-        "m" | "min" | "minutes" => n / 60.0,
-        "d" | "day" | "days" => n * 24.0,
-        _ => {
-            return Err(Error::invalid(t!("cli.since.unit", unit = unit)).with_hint(t!("cli.since.hint")));
+    use culprit_workspace::window::SinceParseError;
+
+    culprit_workspace::window::parse_since_hours(text).map_err(|error| match error {
+        SinceParseError::Unreadable(given) => {
+            Error::invalid(t!("cli.since.unreadable", text = given)).with_hint(t!("cli.since.hint"))
         }
-    };
-    if hours.is_nan() || hours <= 0.0 {
-        return Err(Error::invalid(t!("cli.since.positive")));
-    }
-    Ok(hours)
+        SinceParseError::UnknownUnit(unit) => {
+            Error::invalid(t!("cli.since.unit", unit = unit)).with_hint(t!("cli.since.hint"))
+        }
+        SinceParseError::NotPositive => Error::invalid(t!("cli.since.positive")),
+        SinceParseError::TooLong(given) => {
+            Error::invalid(culprit_core::parse_window("91d").unwrap_err().replace("\"91d\"", &format!("\"{given}\"")))
+                .with_hint(t!("cli.since.hint"))
+        }
+    })
 }
 
 pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
@@ -335,6 +332,10 @@ mod tests {
         assert_eq!(parse_since("6").unwrap(), 6.0);
         assert!(parse_since("soon").is_err());
         assert!(parse_since("0h").is_err());
+        assert_eq!(parse_since("90d").unwrap(), 2160.0);
+        for rejected in ["0m", "-1h", "NaN", "91d", "999999d", "1e100d"] {
+            assert!(parse_since(rejected).is_err(), "since={rejected}");
+        }
         assert_eq!(hours_phrase(24.0), "the last 24 hours");
         assert_eq!(hours_phrase(168.0), "the last 7 days");
         // How many were found, over what and where, as it was said before its words moved into the catalog.

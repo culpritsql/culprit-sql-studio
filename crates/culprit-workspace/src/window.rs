@@ -1,0 +1,190 @@
+//! One bounded workload window (`1m..=90d`) and bounded lookback (`--since`) parser shared by all front doors
+//! and Workspace services.
+//!
+//! Policy for `0` and `> 90` days:
+//! - Numeric day/minute arguments (`window_days`, desktop `window_minutes`, internal `SnapshotOptions` reads)
+//!   clamp to `1..=90` days (`1..=129_600` minutes), preserving compatibility with existing MCP/desktop/scan callers.
+//! - Text duration arguments (`window = "0m" | "91d" | "90d1m"` and `since = "0h" | "-1h" | "91d" | "1e100d"`)
+//!   are rejected with a typed error so malformed or unbounded caller text is never silently accepted.
+
+use culprit_core::{MAX_WINDOW_MINUTES as MODEL_MAX_WINDOW_MINUTES, MINUTES_PER_DAY};
+
+/// Shortest accepted workload window: 1 minute.
+pub const MIN_WINDOW_MINUTES: u32 = 1;
+/// Longest accepted workload window in whole days: 90 days.
+pub const MAX_WINDOW_DAYS: u32 = 90;
+/// Longest accepted workload window in minutes: 90 days (`129_600` minutes).
+pub const MAX_WINDOW_MINUTES: u32 = MODEL_MAX_WINDOW_MINUTES;
+/// Longest accepted `--since` lookback in hours: 90 days (`2160.0` hours).
+pub const MAX_SINCE_HOURS: f64 = (MAX_WINDOW_DAYS as f64) * 24.0;
+
+/// A workload history window guaranteed to lie within `MIN_WINDOW_MINUTES..=MAX_WINDOW_MINUTES`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WindowMinutes(u32);
+
+impl WindowMinutes {
+    /// Clamp a raw minute count into `1..=MAX_WINDOW_MINUTES`.
+    pub fn clamped_minutes(minutes: u32) -> Self {
+        Self(minutes.clamp(MIN_WINDOW_MINUTES, MAX_WINDOW_MINUTES))
+    }
+
+    /// Clamp a raw whole-day count into `1..=MAX_WINDOW_DAYS` and convert to minutes.
+    pub fn clamped_days(days: u32) -> Self {
+        Self(days.clamp(1, MAX_WINDOW_DAYS).saturating_mul(MINUTES_PER_DAY))
+    }
+
+    /// Parse a human window string (`6h`, `90m`, `2d`, `1d12h`), rejecting `0` and `> 90d`.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        culprit_core::parse_window(text).map(Self)
+    }
+
+    /// The bounded window in minutes (`1..=129_600`).
+    pub const fn minutes(self) -> u32 {
+        self.0
+    }
+}
+
+/// Failure when resolving mutually exclusive `window` text and `window_days`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowResolutionError {
+    Conflict,
+    Invalid(String),
+}
+
+/// Resolve an optional duration string (`window`) or whole-day count (`window_days`), enforcing the 90-day cap.
+pub fn resolve_window(
+    window: Option<&str>,
+    window_days: Option<u32>,
+) -> Result<Option<WindowMinutes>, WindowResolutionError> {
+    match (window, window_days) {
+        (Some(_), Some(_)) => Err(WindowResolutionError::Conflict),
+        (Some(text), None) => WindowMinutes::parse(text).map(Some).map_err(WindowResolutionError::Invalid),
+        (None, Some(days)) => Ok(Some(WindowMinutes::clamped_days(days))),
+        (None, None) => Ok(None),
+    }
+}
+
+/// Resolve an already-parsed `--window` value alongside an optional `--window-days` value, enforcing `1m..=90d`.
+pub fn resolve_parsed(window: Option<WindowMinutes>, window_days: Option<u32>) -> Option<WindowMinutes> {
+    window.or_else(|| window_days.map(WindowMinutes::clamped_days))
+}
+
+/// Clamp an optional raw minute window passed to Workspace reporting helpers.
+pub fn bound_optional_minutes(window_minutes: Option<u32>) -> Option<u32> {
+    window_minutes.map(|minutes| WindowMinutes::clamped_minutes(minutes).minutes())
+}
+
+/// Failure when parsing a bounded lookback duration (`--since`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SinceParseError {
+    Unreadable(String),
+    UnknownUnit(String),
+    NotPositive,
+    TooLong(String),
+}
+
+/// Parse a lookback duration (`90m`, `24h`, `7d`, `hour`/`hours`, `min`/`minutes`, `day`/`days`, or bare hours)
+/// into a positive finite number of hours capped at [`MAX_SINCE_HOURS`] (90 days).
+pub fn parse_since_hours(text: &str) -> Result<f64, SinceParseError> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(SinceParseError::Unreadable(trimmed.to_owned()));
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    let split = lowered.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(lowered.len());
+    let (number, unit) = lowered.split_at(split);
+    // Reject non-numeric prefixes like "NaN" or "inf" (where split == 0 so number is empty).
+    if number.trim().is_empty() {
+        return Err(SinceParseError::Unreadable(trimmed.to_owned()));
+    }
+    let value: f64 = number.trim().parse().map_err(|_| SinceParseError::Unreadable(trimmed.to_owned()))?;
+    if value.is_nan() || value <= 0.0 {
+        return Err(SinceParseError::NotPositive);
+    }
+    let hours = match unit {
+        "" | "h" | "hour" | "hours" => value,
+        "m" | "min" | "minutes" => value / 60.0,
+        "d" | "day" | "days" => value * 24.0,
+        _ => return Err(SinceParseError::UnknownUnit(unit.to_owned())),
+    };
+    if !hours.is_finite() || hours > MAX_SINCE_HOURS {
+        return Err(SinceParseError::TooLong(trimmed.to_owned()));
+    }
+    Ok(hours)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_minutes_enforces_one_minute_to_ninety_days_table() {
+        for (days, expected) in [
+            (0, MINUTES_PER_DAY),
+            (1, MINUTES_PER_DAY),
+            (90, MAX_WINDOW_MINUTES),
+            (91, MAX_WINDOW_MINUTES),
+            (u32::MAX, MAX_WINDOW_MINUTES),
+        ] {
+            assert_eq!(WindowMinutes::clamped_days(days).minutes(), expected, "days={days}");
+            assert_eq!(resolve_window(None, Some(days)).unwrap().unwrap().minutes(), expected, "resolve days={days}");
+        }
+        for (minutes, expected) in [
+            (0, 1),
+            (1, 1),
+            (MAX_WINDOW_MINUTES, MAX_WINDOW_MINUTES),
+            (MAX_WINDOW_MINUTES + 1, MAX_WINDOW_MINUTES),
+            (u32::MAX, MAX_WINDOW_MINUTES),
+        ] {
+            assert_eq!(WindowMinutes::clamped_minutes(minutes).minutes(), expected, "minutes={minutes}");
+            assert_eq!(bound_optional_minutes(Some(minutes)), Some(expected), "bound minutes={minutes}");
+        }
+        assert_eq!(resolve_window(Some("90d"), None).unwrap().unwrap().minutes(), MAX_WINDOW_MINUTES);
+        assert_eq!(resolve_window(Some("1m"), None).unwrap().unwrap().minutes(), 1);
+        for rejected in ["0m", "0h", "0d", "90d1m", "91d", "999999d", "1e100d", "-1h", "NaN"] {
+            assert!(resolve_window(Some(rejected), None).is_err(), "text={rejected}");
+        }
+        assert_eq!(resolve_window(Some("6h"), Some(2)), Err(WindowResolutionError::Conflict));
+        assert_eq!(resolve_window(None, None), Ok(None));
+    }
+
+    #[test]
+    fn since_parser_enforces_positive_finite_ninety_day_ceiling_table() {
+        assert_eq!(parse_since_hours("90m"), Ok(1.5));
+        assert_eq!(parse_since_hours("24h"), Ok(24.0));
+        assert_eq!(parse_since_hours("7d"), Ok(168.0));
+        assert_eq!(parse_since_hours("90d"), Ok(MAX_SINCE_HOURS));
+        assert_eq!(parse_since_hours("6"), Ok(6.0));
+        assert_eq!(parse_since_hours("12 hours"), Ok(12.0));
+        for rejected in ["", "0m", "0h", "-1h", "-5", "NaN", "inf", "91d", "999999d", "1e100d", "2161h", "soon"] {
+            assert!(parse_since_hours(rejected).is_err(), "since={rejected}");
+        }
+    }
+
+    #[test]
+    fn workspace_latest_report_enforces_the_same_one_minute_to_ninety_day_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let ws = crate::Workspace::open_in(dir.path(), roster);
+        ws.add_connection(crate::NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@fixture.invalid/shop".into(),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        let fixture: culprit_core::Report =
+            serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
+        for (id, minutes) in [("20261001T010000", 1), ("20261001T020000", MAX_WINDOW_MINUTES)] {
+            let mut report = fixture.clone();
+            report.snapshot.id = id.into();
+            report.snapshot.connection = "shop".into();
+            report.snapshot.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(minutes));
+            crate::reports::save_for_connection(&ws, "shop", &report).unwrap();
+        }
+        assert_eq!(ws.latest_report("shop", Some(0)).unwrap().unwrap().snapshot.id, "20261001T010000");
+        assert_eq!(ws.latest_report("shop", Some(1)).unwrap().unwrap().snapshot.id, "20261001T010000");
+        assert_eq!(ws.latest_report("shop", Some(MAX_WINDOW_MINUTES)).unwrap().unwrap().snapshot.id, "20261001T020000");
+        assert_eq!(ws.latest_report("shop", Some(u32::MAX)).unwrap().unwrap().snapshot.id, "20261001T020000");
+    }
+}
