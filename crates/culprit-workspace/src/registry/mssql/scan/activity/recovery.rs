@@ -206,10 +206,11 @@ async fn recovery_request() -> CollectionRequest {
     focus.source = culprit_core::source_id::SESSIONS.into();
     focus.original.database = owner.target.database().map(|database| database.database.clone());
     focus.original_observed_at = "2020-01-01T05:59:59Z".into();
-    let mut statement_identity = NativeIdentity::new("AABB");
-    statement_identity.qualifiers.insert("begin".into(), "0".into());
-    statement_identity.qualifiers.insert("end".into(), "-1".into());
-    statement_identity.qualifiers.insert("database_id".into(), "7".into());
+    let statement_identity = NativeIdentity::new("AABB")
+        .qualified("native_object", "sys.dm_exec_requests.sql_handle")
+        .qualified("statement_start_offset", "0")
+        .qualified("statement_end_offset", "-1")
+        .qualified("database_id", "7");
     focus.statement_identity = statement_identity.clone();
     focus.original.statement_identity = Some(statement_identity);
     let parent = CollectionDescription {
