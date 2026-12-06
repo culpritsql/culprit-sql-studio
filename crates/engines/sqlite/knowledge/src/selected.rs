@@ -1,7 +1,11 @@
 //! The selected file read owns its native row meaning. Core only binds these values into its envelopes.
 use std::collections::BTreeMap;
 
-use culprit_model::{Counter, DatabaseIdentity, NativeIdentity, Result, StateSourceCoverage, UtcInstant, plan::digest};
+use culprit_model::{
+    Counter, DatabaseIdentity, NativeIdentity, Result, StateSourceCoverage, UtcInstant,
+    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSet},
+    plan::digest,
+};
 use culprit_protocol::{
     CapturedRead, CapturedReadFields, CollectionBudget, CollectionDescriptionFields, CollectionStop, ObservationFrame,
     Sample, SourcePartition,
@@ -43,6 +47,15 @@ pub struct CatalogPoint {
 pub enum GaugeUnit {
     Bytes,
     Count,
+}
+
+impl From<GaugeUnit> for CounterUnit {
+    fn from(unit: GaugeUnit) -> Self {
+        match unit {
+            GaugeUnit::Bytes => Self::Bytes,
+            GaugeUnit::Count => Self::Count,
+        }
+    }
 }
 
 pub struct Gauge {
@@ -145,7 +158,13 @@ pub fn accepts_catalog_counters(dataset: FileDataset, object_type: &str, counter
         && counter_count == 0
 }
 
-pub fn gauge_unit(dataset: FileDataset, identity: &str, name: &str, source: &str, field: &str) -> Option<GaugeUnit> {
+pub(crate) fn gauge_unit(
+    dataset: FileDataset,
+    identity: &str,
+    name: &str,
+    source: &str,
+    field: &str,
+) -> Option<GaugeUnit> {
     match dataset {
         FileDataset::Operational if name == identity && name == field && source == FILE_SOURCE => {
             match FilePragma::from_name(name)? {
@@ -174,6 +193,17 @@ pub fn gauge_unit(dataset: FileDataset, identity: &str, name: &str, source: &str
         }
         _ => None,
     }
+}
+
+/// Validate a retained SQLite counter-set observation against this dataset's gauge rules.
+pub fn accepts_counter_set(dataset: FileDataset, point: &NativeCounterSet) -> bool {
+    !point.counters.is_empty()
+        && point.counters.iter().all(|counter| {
+            counter.nature == CounterNature::Gauge
+                && matches!(&counter.value, MeasurementValue::Integer(value) if value.parse::<u64>().is_ok())
+                && gauge_unit(dataset, &point.identity.id, &counter.key, &counter.native_object, &counter.native_name)
+                    .is_some_and(|unit| counter.unit == CounterUnit::from(unit))
+        })
 }
 
 /// A missing row carries no evidence of an empty WAL.
@@ -623,5 +653,74 @@ mod tests {
         assert!(!accepts_catalog_counters(FileDataset::Tables, "table", 1));
         assert!(!accepts_catalog_counters(FileDataset::Objects, "table", 0));
         assert!(!accepts_catalog_counters(FileDataset::Triggers, "trigger", 0));
+    }
+
+    #[test]
+    fn accepts_counter_set_enforces_gauge_nature_u64_values_and_dataset_units() {
+        use culprit_model::native_counters::NativeCounterSample;
+
+        let make = |identity: &str, samples: Vec<NativeCounterSample>| NativeCounterSet {
+            ratios: Vec::new(),
+            ratio_gaps: Vec::new(),
+            identity: NativeIdentity::new(identity),
+            scope: MeasurementScope::Database,
+            counters: samples,
+            properties: BTreeMap::new(),
+        };
+        let sample = |key: &str, value: u64, unit: CounterUnit, object: &str, name: &str| {
+            NativeCounterSample::gauge(key, value, unit, MeasurementScope::Database, object, name)
+        };
+
+        assert!(!accepts_counter_set(FileDataset::Operational, &make("page_size", vec![])));
+        assert!(accepts_counter_set(
+            FileDataset::Operational,
+            &make("page_size", vec![sample("page_size", 4096, CounterUnit::Bytes, FILE_SOURCE, "page_size")]),
+        ));
+        assert!(accepts_counter_set(
+            FileDataset::Operational,
+            &make("page_count", vec![sample("page_count", 10, CounterUnit::Count, FILE_SOURCE, "page_count")]),
+        ));
+        assert!(accepts_counter_set(
+            FileDataset::Operational,
+            &make("wal-file", vec![sample("wal-file-bytes", 8192, CounterUnit::Bytes, "wal-file", "bytes")]),
+        ));
+        assert!(accepts_counter_set(
+            FileDataset::Sequences,
+            &make("orders", vec![sample("last-rowid", 99, CounterUnit::Count, SEQUENCE_SOURCE, "seq")]),
+        ));
+        assert!(accepts_counter_set(
+            FileDataset::Statistics,
+            &make("[\"orders\",\"idx\"]", vec![sample("estimate-127", 50, CounterUnit::Count, STAT_SOURCE, "stat")]),
+        ));
+        assert!(!accepts_counter_set(
+            FileDataset::Statistics,
+            &make("[\"orders\",\"idx\"]", vec![sample("estimate-128", 50, CounterUnit::Count, STAT_SOURCE, "stat")]),
+        ));
+        assert!(!accepts_counter_set(
+            FileDataset::Statistics,
+            &make("[\"orders\",\"idx\"]", vec![sample("estimate-00", 50, CounterUnit::Count, STAT_SOURCE, "stat")]),
+        ));
+        assert!(!accepts_counter_set(
+            FileDataset::Operational,
+            &make("page_size", vec![sample("page_size", 4096, CounterUnit::Count, FILE_SOURCE, "page_size")]),
+        ));
+        assert!(!accepts_counter_set(
+            FileDataset::Settings,
+            &make("page_size", vec![sample("page_size", 4096, CounterUnit::Bytes, FILE_SOURCE, "page_size")]),
+        ));
+
+        let mut wrong_nature = sample("page_size", 4096, CounterUnit::Bytes, FILE_SOURCE, "page_size");
+        wrong_nature.nature = CounterNature::Cumulative;
+        assert!(!accepts_counter_set(FileDataset::Operational, &make("page_size", vec![wrong_nature])));
+
+        let mut real_value = sample("page_size", 4096, CounterUnit::Bytes, FILE_SOURCE, "page_size");
+        real_value.value = MeasurementValue::Real(4096.0);
+        assert!(!accepts_counter_set(FileDataset::Operational, &make("page_size", vec![real_value])));
+
+        for bad in ["-1", "18446744073709551616", "not-a-number"] {
+            let mut invalid_int = sample("page_size", 4096, CounterUnit::Bytes, FILE_SOURCE, "page_size");
+            invalid_int.value = MeasurementValue::Integer(bad.into());
+            assert!(!accepts_counter_set(FileDataset::Operational, &make("page_size", vec![invalid_int])), "{bad}");
+        }
     }
 }
