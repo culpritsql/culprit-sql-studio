@@ -124,7 +124,7 @@ impl Provider for MssqlBinding {
     }
 
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
-        self.0.wait_sample(seconds).await
+        self.0.wait_sample(seconds).await.map(WaitSample::from)
     }
 
     async fn period_stats(

@@ -492,7 +492,7 @@ impl Family {
             .await
             .map_err(ReadError::into_error)?
             .into_iter()
-            .map(TelemetryRecord::WaitCounter)
+            .map(|sample| TelemetryRecord::WaitCounter(sample.into()))
             .collect(),
         };
         Ok(ReadOutcome::Observed(Records::complete(records)))

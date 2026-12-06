@@ -311,7 +311,7 @@ impl MssqlProvider {
             .await
     }
 
-    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_model::waits::WaitSample> {
         let probe = self.pool.observe(|c| Box::pin(probe::run(c))).await?;
         if !probe.can_read_dmvs() {
             return Err(waits_unreadable(probe.grant_hint()));

@@ -397,12 +397,14 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         .map_err(crate::read::ReadError::into_error)
         .unwrap();
     assert!(!native_waits.is_empty());
-    assert!(native_waits.iter().all(|row| row.is_valid()
-        && row.scope == culprit_core::MeasurementScope::Server
-        && row.reset == culprit_core::ResetMarker::Unknown));
+    assert!(native_waits.into_iter().map(culprit_core::telemetry::WaitCounterObservation::from).all(
+        |row| row.is_valid()
+            && row.scope == culprit_core::MeasurementScope::Server
+            && row.reset == culprit_core::ResetMarker::Unknown
+    ));
     let sampled = crate::pressure::sample(&mut wait_reader, false, 1).await.unwrap();
     assert!(sampled.seconds >= 1.0);
-    assert!(sampled.categories.iter().all(|row| row.measured_wait_ms().is_some_and(|ms| ms >= 0.0)));
+    assert!(sampled.categories.iter().all(|row| row.wait_ms.is_some_and(|ms| ms.is_finite() && ms >= 0.0)));
     assert_eq!(wait_reader.close().await, SourceShutdown::Quiescent);
     let baseline = Period {
         start: (now - chrono::Duration::hours(2)).to_rfc3339(),
