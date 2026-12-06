@@ -110,7 +110,6 @@ mod waits;
 mod words;
 mod workload;
 
-use culprit_core::SnapshotAcquisition;
 use culprit_model::{
     Environment, Result, ServerInfo, SessionAction,
     interactive::{ExplainMode, ResultSet},
@@ -298,16 +297,30 @@ impl MssqlProvider {
         Ok(probe::server_info(&probe, have, missing, self.pool.engine()))
     }
 
-    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        collect::snapshot(self, connection, options).await
-    }
-
-    pub async fn acquire_populations(
+    pub async fn read_snapshot(
         &self,
         connection: &str,
         options: &SnapshotOptions,
-    ) -> Result<culprit_core::PopulationAcquisition> {
-        collect::snapshot_populations(self, connection, options).await
+    ) -> Result<(culprit_mssql_knowledge::scan::MssqlAcquisition, culprit_core::facts::mssql::MssqlScanBindings)> {
+        Box::pin(collect::acquire(self, connection, options, false)).await
+    }
+
+    pub async fn read_populations(
+        &self,
+        connection: &str,
+        options: &SnapshotOptions,
+    ) -> Result<(culprit_mssql_knowledge::scan::MssqlAcquisition, culprit_core::facts::mssql::MssqlScanBindings)> {
+        Box::pin(collect::acquire(self, connection, options, true)).await
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub async fn acquire(
+        &self,
+        connection: &str,
+        options: &SnapshotOptions,
+    ) -> Result<culprit_core::SnapshotAcquisition> {
+        let (input, bindings) = self.read_snapshot(connection, options).await?;
+        culprit_core::SnapshotAcquisition::from_mssql_readings(input, bindings, options)
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<mssql::MssqlPlan> {
