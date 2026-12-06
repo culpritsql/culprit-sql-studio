@@ -6,13 +6,13 @@ use ts_rs::TS;
 macro_rules! native_analyses {
     ($kind:ident, $report:ident, specialized { $($other:ident => $plan:expr),* $(,)? },
      snapshots { $($name:ident($body:ty) => $snapshot:expr),* $(,)? }) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
         #[serde(rename_all = "snake_case")]
         #[ts(export)]
         pub enum $kind { $($other,)* $($name,)* }
         impl $kind {
             pub(super) const ALL: &'static [Self] = &[$(Self::$other,)* $(Self::$name,)*];
-            pub(super) fn read_plan(self) -> LocalCaptureReadPlan {
+            pub(super) fn read_plan(self) -> crate::LocalCaptureReadPlan {
                 match self { $(Self::$other => $plan,)* $(Self::$name => $snapshot,)* }
             }
         }

@@ -4,7 +4,7 @@ use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation
 use crate::{Observation, Result};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_mysql_knowledge::jobs::{self, ScheduledEventRecord};
-use culprit_protocol::{CollectionBudget, NativeReadContext};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
 
 pub use jobs::{
     EventAcquisition, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,

@@ -9,7 +9,9 @@ use crate::telemetry::WaitCounterObservation;
 use culprit_model::StateSourceCoverage;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
 use culprit_protocol::{CollectionBudget, CollectionStop, ObservationReadContext};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use ts_rs::TS;
 
 const MAX_WAIT_COUNTER_SOURCES: usize = 128;
 

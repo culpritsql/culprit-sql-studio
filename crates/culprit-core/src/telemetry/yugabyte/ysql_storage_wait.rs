@@ -4,7 +4,9 @@ use crate::MeasurementScope;
 use crate::telemetry::{CollectionDescription, NativeCounterSet, SnapshotDataset};
 use culprit_model::{NativeIdentity, ObservationBounds};
 use culprit_protocol::{SourcePartition, TelemetryStream};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use ts_rs::TS;
 
 pub const YSQL_ASH_SOURCE: &str = "yb_active_session_history";
 const MIN_SAMPLE_SPAN_SECONDS: i64 = 5;

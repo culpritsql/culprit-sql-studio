@@ -5,6 +5,8 @@ use crate::telemetry::{
     CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, SettingObservation, TelemetryRecord,
 };
 use culprit_protocol::{CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub fn validate_mssql_pool_settings_read<'a>(
     source: &'a CollectionDescription,

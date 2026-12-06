@@ -7,6 +7,8 @@ use crate::telemetry::{
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds};
 use culprit_protocol::{CollectionStop, NativeReadContext};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// Native actors from one original Activity capture, without SQL, client details or copied counter bodies.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

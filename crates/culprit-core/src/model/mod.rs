@@ -70,6 +70,7 @@ pub use culprit_model::catalog::StatisticsInfo;
 pub use culprit_model::format::span_when;
 
 mod telemetry_model {
+    use super::current_format;
     use super::{
         Ability, Cadence, Capability, CapabilityAction, CounterScope, CounterSet, Deserialize, Engine, EngineAbilities,
         EngineId, Environment, IndexNative, IndexState, MissingCapability, PER_DAY_MIN_HOURS, PlanAttachment,

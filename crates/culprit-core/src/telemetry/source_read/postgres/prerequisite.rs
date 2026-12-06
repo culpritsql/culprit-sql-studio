@@ -6,6 +6,8 @@ use crate::telemetry::source_read::{basis_is_activity, invalid};
 use crate::telemetry::{ActivityRequestFocus, TelemetryRecord, TransactionMetadataWait};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::CollectionTarget;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]

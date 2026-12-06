@@ -9,7 +9,7 @@ use culprit_protocol::DiagnosticCaptureRef;
 
 macro_rules! native_answers {
     ($name:ident, $question:ident, $( $variant:ident($body:ty) => $identity:ident ),+ $(,)?) => {
-        #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+        #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq)]
         #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
         #[ts(export)]
         #[derive(crate::EngineOwners)]
@@ -26,17 +26,17 @@ macro_rules! native_answers {
                     $( Self::$variant(_) => $question::$identity, )+
                 }
             }
-            pub(in crate::telemetry::source_read) fn basis(&self) -> &DiagnosticEvidenceRef {
+            pub(in crate::telemetry::source_read) fn basis(&self) -> &culprit_protocol::DiagnosticEvidenceRef {
                 match self {
                     $( Self::$variant(value) => &value.basis, )+
                 }
             }
-            pub(in crate::telemetry::source_read) fn result(&self) -> &DiagnosticCaptureRef {
+            pub(in crate::telemetry::source_read) fn result(&self) -> &culprit_protocol::DiagnosticCaptureRef {
                 match self {
                     $( Self::$variant(value) => &value.result, )+
                 }
             }
-            pub(in crate::telemetry::source_read) fn references(&self) -> std::vec::IntoIter<&DiagnosticEvidenceRef> {
+            pub(in crate::telemetry::source_read) fn references(&self) -> std::vec::IntoIter<&culprit_protocol::DiagnosticEvidenceRef> {
                 match self { $( Self::$variant(value) => value.references().collect::<Vec<_>>().into_iter(), )+ }
             }
         }

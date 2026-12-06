@@ -14,6 +14,8 @@ use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, ObservationBound
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
 };
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]

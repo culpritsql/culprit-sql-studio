@@ -10,6 +10,7 @@ use super::{
     validation::point_fits,
 };
 use chrono::{DateTime, Utc};
+use culprit_clickhouse_knowledge::evidence::{CLICKHOUSE_PART_RETENTION_SOURCE, CLICKHOUSE_WORKER_POOL_SOURCE};
 
 #[test]
 fn original_condition_keeps_the_canonical_diagnostic_wire_and_owner() {

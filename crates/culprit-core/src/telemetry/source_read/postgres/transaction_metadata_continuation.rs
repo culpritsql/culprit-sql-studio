@@ -13,6 +13,8 @@ use crate::telemetry::{
 };
 use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds};
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity, TelemetryStream};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
